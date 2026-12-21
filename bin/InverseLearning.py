@@ -323,16 +323,10 @@ def givens_local_step(
     return delta_theta, g.reshape(orig_shape)
 
 
-def _paired_change(w, x, error):
-    """Per-edge local correlation in the active polarity, [destination, source]."""
-    work_dtype = torch.float64 if torch.float64 in (w.dtype, x.dtype, error.dtype) else torch.float32
-    with torch.autocast(x.device.type, enabled=False):
-        w = w.to(work_dtype)
-        x = x.to(work_dtype).reshape(-1, 2, w.shape[1])
-        e = error.to(work_dtype).reshape(-1, 2, w.shape[0])
-        same = e.flatten(0, 1).T @ x.flatten(0, 1)
-        cross = e.flatten(0, 1).T @ x.flip(1).flatten(0, 1)
-        return torch.where(w >= 0, same, -cross) / max(len(x), 1)
+def dense_change(x, error):
+    """Local correction for independent destination and source coordinates."""
+    x = x.reshape(-1, x.size(-1))
+    return error.reshape(len(x), -1).T @ x / max(len(x), 1)
 
 
 def _frame_change(op, inputs, outputs, rate):
@@ -426,9 +420,9 @@ class InverseSigmaPiStackTrainer:
         cur = x_lanes
         for stage in self.stages:
             pi_out = stage.pi(cur)
-            flat, lead = stage.sigma._flatten_lanes(pi_out)
-            z_lin = stage.sigma.operator().forward(pi_out.movedim(-1, 0)).movedim(0, -2).flatten(-2)
-            sig_out = stage.sigma(pi_out)
+            lead = pi_out.shape[:-1]
+            z_lin = stage.sigma.operator().apply(pi_out.movedim(-1, 0)).movedim(0, -1)
+            sig_out = stage.sigma.readout(z_lin)
             y_act = (sig_out.transpose(-1, -2) if stage.sigma.lane_dim == -2 else sig_out).reshape(
                 *lead, stage.sigma._out2)
             if stage.reduce_output:
@@ -438,7 +432,6 @@ class InverseSigmaPiStackTrainer:
             records.append({
                 "x_in": cur,
                 "pi_out": pi_out,
-                "flat": flat,
                 "z_lin": z_lin,
                 "y_act": y_act,
                 "sig_out": sig_out,
@@ -485,7 +478,7 @@ class InverseSigmaPiStackTrainer:
             lr_stage = cfg.lr * (cfg.layer_lr_ratio ** (L - 1 - k))
 
             # Sigma4 discrepancy
-            lead = rec["pi_out"].shape[:-2]
+            lead = rec["pi_out"].shape[:-1]
             if stage.reduce_output:
                 raw_out = rec["out"]
                 err = target_k - raw_out
@@ -506,19 +499,17 @@ class InverseSigmaPiStackTrainer:
             if stage.sigma.nonlinear:
                 delta_z = delta_z * (1.0 - rec["y_act"] * rec["y_act"]).clamp_min(0.05)
 
-            delta_z = self._precision_scale(f"sigma_{k}", delta_z) / math.sqrt(gain)
+            delta_z = self._precision_scale(f"sigma_{k}", delta_z)
             # Clip local z step before inverting to prevent explosion on unbounded naive runs.
             delta_z = delta_z.clamp(-2.0, 2.0)
 
             sigma, pi = stage.sigma, stage.pi
             op = sigma.operator()
             lr_sig = lr_stage / math.sqrt(sigma.nInput) if cfg.fan_in_normalize else lr_stage
-            error = sigma._unflatten_lanes(delta_z, lead, sigma.nOutput)
-            signal = _paired_change(op.weight, rec["pi_out"], error)
-            linear = sigma._unflatten_lanes(rec["z_lin"], lead, sigma.nOutput)
-            frame = _frame_change(op, rec["pi_out"], linear, cfg.frame_rate * lr_sig)
-            if sigma.nonneg:
-                signal *= torch.where(sigma.weight >= 0, 1., -1.)
+            p = rec["pi_out"]
+            energy = p.square().sum(-1).mean().clamp_min(1e-4)
+            signal = dense_change(p, delta_z) / energy
+            frame = _frame_change(op, p, rec["z_lin"], cfg.frame_rate * lr_sig)
             buffered_updates.append((sigma.weight, frame + lr_sig * signal - cfg.weight_decay * sigma.weight))
             if sigma.bias is not None:
                 change = lr_sig * delta_z.reshape(-1, sigma._out2).mean(0)
@@ -526,7 +517,7 @@ class InverseSigmaPiStackTrainer:
                                          if sigma.normalized else change))
 
             # Transport a local correction through the inverse of this exact map.
-            dx = op.reverse(error.movedim(-1, 0)).movedim(0, -1)
+            dx = op.inverse(delta_z.movedim(-1, 0)).movedim(0, -1)
             # Bound the update of near-null modes without changing the inverse.
             dx = dx / dx.abs().amax().clamp_min(1.)
             if diagnostics:
@@ -540,18 +531,18 @@ class InverseSigmaPiStackTrainer:
                 orth_cosines.append(float((rem * projected).sum() /
                                           (rem.norm() * projected.norm()).clamp_min(1e-12)))
             lr_pi = lr_stage / pi.nInput if cfg.fan_in_normalize else lr_stage
-            logs = membership_log(rec["x_in"])
+            logs = pi.literals(membership_log(rec["x_in"]))
             dlog = dx * rec["pi_out"]
             product = pi.operator()
-            update = _paired_change(product.weight, logs, dlog)
+            update = dense_change(logs, dlog)
             frame = _frame_change(product, logs, membership_log(rec["pi_out"]), cfg.frame_rate * lr_pi)
             if pi.biasWeight is not None:
-                raised = lr_pi * dlog.sum(-2).reshape(-1, pi.nOutput).mean(0)
+                raised = lr_pi * dlog.reshape(-1, pi.nOutput).mean(0)
                 buffered_updates.append((pi.biasWeight, magnitude_step(pi.biasWeight, -raised)))
             buffered_updates.append((pi.raw, (frame + lr_pi * update).T[None] - lr_pi * cfg.weight_decay * pi.raw))
 
             if k > 0:
-                correction = pi.operator().reverse(dlog.movedim(-1, 0)).movedim(0, -1)
+                correction = pi.restore(product.inverse(dlog.movedim(-1, 0)).movedim(0, -1))
                 correction = correction / correction.abs().amax((-2, -1), keepdim=True).clamp_min(1.)
                 target_k = h_bound[k]
                 proposal = (target_k + correction * target_k).clamp(1e-4, 1.)
@@ -564,7 +555,8 @@ class InverseSigmaPiStackTrainer:
         for param, step_val in buffered_updates:
             param.add_(torch.where(torch.isfinite(step_val).all(), step_val.clamp(-0.5, 0.5), 0.))
         for stage in self.stages:
-            raw = stage.pi.raw
+            stage.sigma.weight.clamp_min_(0.)
+            raw = stage.pi.raw.clamp_min_(0.)
             raw.div_(raw.abs().sum(1, keepdim=True).clamp_min(1.))
         self.enforce_svd_constraints_()
         if not diagnostics:

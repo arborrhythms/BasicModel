@@ -349,7 +349,8 @@ def prepare_frame_load(layer, state, prefix):
         extra = getattr(layer, 'rf_capacity', 0)
     else:
         ref = next(layer.parameters(recurse=False))
-        m, n, extra = layer.nOutput, layer.nInput, 0
+        m, n = ref.shape if ref.ndim == 2 else ref[0].T.shape
+        extra = 0
     r = min(m, n)
     for k, size in zip(keys, ((m + extra, r), (r,), (n, r)), strict=True):
         if k not in state or state[k].shape != size:
@@ -808,6 +809,21 @@ class Operator:
             net = self.M @ (a - b)
             out = torch.stack((total + net, total - net), -1) * .5
         return out.reshape(self.weight.size(1), *logs.shape[1:]).to(logs)
+
+    def literal_logs(self, logs, x):
+        """One batched GEMM for the log map and two exact support checks.
+
+        A fractional factor uses the finite log floor. A mandatory missing
+        literal or an entirely disconnected product must instead emit zero.
+        """
+        with torch.autocast(x.device.type, enabled=False):
+            w = self.weight
+            live = (x > 0).to(w.dtype)
+            maps = torch.stack((w, (w > 0).to(w.dtype), (w >= 1).to(w.dtype)))
+            values = torch.stack((logs.to(w.dtype), live, 1 - live))
+            product, present, absent = torch.bmm(maps, values.reshape(3, len(x), -1))
+            result = torch.where((present > 0) & (absent == 0), product, -torch.inf)
+            return result.reshape(len(w), *logs.shape[1:]).to(logs)
 
     def product(self, logs, x):
         """Exit the log chart, preserving absent inputs and mandatory zeroes."""

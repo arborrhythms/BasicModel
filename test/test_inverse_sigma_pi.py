@@ -2,6 +2,7 @@
 import os
 import sys
 
+import pytest
 import torch
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -88,21 +89,17 @@ def test_svd_s_max_enforces_energy_and_orthogonality():
                 assert abs(dot) < 1e-4
 
 
-def test_sigmapi4_stack_inverse_trains_xor_without_autograd():
+@pytest.mark.parametrize("low", (0., 0.1))
+def test_sigmapi4_stack_inverse_trains_xor_without_autograd(low):
     x_signed = torch.tensor([[-1.0, -1.0], [-1.0, 1.0], [1.0, -1.0], [1.0, 1.0]])
     x_lanes = torch.stack((
-        torch.where(x_signed > 0, x_signed, 0.1),
-        torch.where(x_signed < 0, -x_signed, 0.1),
+        torch.where(x_signed > 0, x_signed, low),
+        torch.where(x_signed < 0, -x_signed, low),
     ), dim=-2)
-    # The paired maps treat both poles alike, so a signed output of the two
-    # inputs alone changes sign when both inputs do, and XOR does not. A
-    # constant "true", for on one pole only, lets a product tell the poles apart.
-    x_lanes = torch.cat((x_lanes, torch.tensor([1.0, 0.0]).view(1, 2, 1).expand(4, 2, 1)), dim=-1)
     y_target = torch.tensor([[-1.0], [1.0], [1.0], [-1.0]])
 
-    stack = SigmaPi4Stack(3, 1, hidden=12, pairs=2, mode="householder", s_max=1.0)
-    # Remove stack's internal fixed-seed construction determinism bias by re-initializing Pi4 if needed,
-    # keeping zero autograd state.
+    stack = SigmaPi4Stack(2, 1, hidden=12, pairs=2, mode="householder", s_max=1.0)
+    assert all(not stage.sigma.nonlinear for stage in stack.stages)
     cfg = InverseSigmaPiConfig(
         lr=0.25,
         layer_lr_ratio=0.5,

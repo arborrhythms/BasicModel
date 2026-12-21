@@ -13218,3 +13218,115 @@ Final check, `-m pytest test/test_where_two_place.py test/test_teacher_gate.py t
 | `pairs=2` | 0.967, 0.962, 0.963 | 0.875 |
 
 The signs are right in 3 or 4 of the 4 cases and the loss falls, slowly. Cause: a normalized `Pi4` shares a total of 1 over its `2 × hidden` lanes, so each product is near 0.04; the Sigma step is the error times that input, scaled by `lr/sqrt(nInput)` and divided by the square root of the readout gain, and the gain reaches its cap of 20 by step 100, after which the weights move about 0.02 in 300 steps. A trial (not on the branch) that divides the Sigma step by the energy of the products it read gives 0.68, 0.75, 0.80 (`pairs=1`) and 0.63, 0.56, 0.59 (`pairs=2`) at 300 steps: better, still above the bar. No change to the learner was made; it needs a decision.
+
+## Independent literal DNF phase 1
+
+CPU review from `292bc0dab5`. Dense layers alone changed. Conceptual-order
+SparseSigma4, SparseGraph and paired routing retain their old semantics.
+Old dense checkpoints must be migrated explicitly. A stage has 2PK + 2MP
+edge weights. Predictor stacks also retain learned offsets. Dense Pi batches
+the log product, connected-input mask and mandatory-zero mask in one bmm.
+Sigma reads the unsigned products with one linear map and a shared unit
+reference denominator. The old six-input round-trip fixture needed at least
+twelve independent products for a left inverse. Its hidden width is now
+sixteen, with the original tolerances. Pi can return its gain for reversing
+a capped observation. No gain can recover information lost to deficient rank.
+
+### Dense learning and negation
+
+- Two-input XOR, 12 products, two pairs, no constant wire, no tanh and no
+  autograd. The original low membership 0.1 was retained. Random dense
+  products with independent lanes and NLMS alone stalled at 0.905129 MSE
+  after 300 steps. Where width permits, initialize the complete literal
+  combinations with equal exponents, independent of labels. An intermediate
+  no-offset trial reached 0.024857. With stack offsets the loss went from
+  1 to 0.802764 at 10, 0.056480 at 100 and 0.082001 at 300. Predictions
+  in 00, 01, 10, 11 order were −0.713642, +0.713642, +0.713642, −0.713643.
+  All four signs passed. Readout gain reached 20. Loss was not monotone.
+- [Independent-lane tests](../test/test_independent_lanes.py) exercise
+  pole exchange and involution on all four corners. Neither stays zero,
+  both remains both under Not and maps to (1/3, 1/3) under normalized
+  identity Sigma, reversible to (1, 1). Three products express positive
+  conjunction and the sum of negative witnesses before shared scaling.
+  A unit fish-positive edge to bird-negative gives (0, 0.5) while the
+  opposite fish cue gives (0, 0).
+- Contrastive training on the two opposite unit cues targeting the other
+  pole at 0.4 reduced MSE from 0.080000 to 0.036756, 0.004596 and 0.000681
+  at 10, 50 and 100 steps. Held-out strengths 0.25, 0.50 and 0.75 gave
+  6/6 correct pole choices. Dense visualization of (0, 0.4) returned
+  (0, 0) before learning and (1, 0) with the refuting witness. No evidence
+  was supplied by the unused pole. This tests dense reversal only.
+
+### Live checks
+
+`python bin/Teacher.py --gate --model data/MM_early.xml --min-age 1.00 --target 1.00 --epochs 2 --batch-size 16 --no-backprop --sigma-pi-cost-critic --output DIR`
+first exposed stale checkpoint frame dimensions. After deriving them from
+the literal matrix, two fresh runs passed age 1.00 after reload (41.70 and
+41.68 s, 3766.89 and 3683.08 MiB peak). Each scored delayed recall 8/8,
+forms 8/8, echo 19/19 and Felix 10/11. No age 1.50 claim.
+
+- Repeated the same 300-step standalone test with hard binary poles (inactive
+  lane 0 rather than 0.1). MSE was 1.0, 0.213643, 0.000003462 and 0.00296035
+  at steps 0, 10, 100 and 300. Final predictions were −0.945657, +0.945525,
+  +0.945524, −0.945658. Both variants now run as regressions.
+- `python bin/Models.py data/XOR_exact.xml` (1200 epochs, CPU, AMP and
+  autoload off) reconstructed all four inputs and classified 4/4 in each
+  run. Predictions in the same order were 0.4733, 0.5106, 0.5208, 0.4955
+  and 0.4833, 0.5139, 0.5087, 0.4942. MSE from the printed predictions
+  was 0.234670 and 0.238870. These runs missed 0.05. The CLI
+  inherited the default autograd optimizer for the numeric reader
+  on conceptual field features. It does not train the standalone XOR stack.
+  No CLI substitution or sparse change was made.
+- Extended checks including Viterbi and conceptual orders gave 261 passes,
+  3 failures and one Metal-only test outside CPU selection. All three failures
+  repeated on untouched 292bc0dab5. The Viterbi XML roundtrip fails the
+  sparseGraph prerequisite. The conceptual union and weak-member tests
+  disagree with current sparse presence. Phase 2 remains deferred.
+
+Final CPU selection (RUN_SLOW=1 RUN_SLOW_FRACTION=1, one thread, 8 GiB
+worker cap) passed 249 tests in 81.35 s, peak 2195.02 MiB. Included
+independent_lanes, inverse_sigma_pi, sigma4_pi4, sigma4, sigma_pi_everywhere,
+sigma_pi_offsets, tetralemma_leaf (148/148), unified_operator,
+item11_ergodic, sigmapi_tail, sigmapi and item135_symbol_access. Only the
+hardware-specific test_sigma4_pi4_mps_inductor_fullgraph was deselected
+for Antigravity. Documentation links and covers passed 164/164 in 18.68 s.
+Verify the batched log/support product, diagonal scatter, joint normalization,
+checkpoint reload and fresh age gate on Metal before any sparse rollout.
+
+### XOR exact CLI numeric error
+
+The two earlier CLI runs inherited `noBackprop=false`. Instrumenting
+`LocalLearningSession.numeric_target` confirmed it was never called.
+The supervised readout could learn the common offset near 0.5 while
+hardly separating the four rows. The XML now explicitly selects the
+existing local numeric learner. It scales feature columns by their
+observed maxima and divides the residual update by row energy. A unit
+step therefore applies the full normalized correction. The readout
+still learns from the conceptual field, with no new inputs or decoder.
+
+`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 python bin/Models.py data/XOR_exact.xml`
+ran 256 epochs with peak RSS 847.16 MiB. The CLI measures squared error
+before display rounding and averages reconstruction over both coordinates.
+
+| Input | Target | Output MSE | Reconstruction MSE |
+|---|---:|---:|---:|
+| 00 | 0 | 0 | 0 |
+| 01 | 1 | 3.552713679e-15 | 0 |
+| 10 | 1 | 3.552713679e-15 | 0 |
+| 11 | 0 | 0 | 0 |
+| Mean | | 1.776356840e-15 | 0 |
+
+Controls on the original field geometry gave mean output MSE 0.000199626
+with local learning at 1/64 for 1200 epochs. At unit rate for 256 epochs
+the largest per-row squared error across four trials was 1.421085472e-14.
+All reconstructed exactly, but all three separate cross-place certificates
+failed their joint-weight check. With eight candidates and 768 columns
+the initial scale was only 0.5/768. The final two-place recipe uses 16
+percept seats (288 columns including delay and proprioception) and 32
+candidates. This changes checkpoint dimensions for this fixture.
+The existing joint-weight threshold remains intact.
+
+A second fresh run of the final XML yielded exact zero for both errors
+on every row. The two CLI tests and three cross-place certificates passed
+in 34.33 s. Documentation links, covers and symbol access passed 166 tests
+in 18.28 s. The CLI regression now checks each row before display rounding.

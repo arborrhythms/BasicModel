@@ -45,7 +45,6 @@ def _forbid_solves(monkeypatch):
 # ---------------------------------------------------------------------------
 
 def test_sigma4_and_pi4_preserve_four_corners_and_disputed_both():
-    torch.manual_seed(0)
     # NEITHER (0,0), FOR (1,0), AGAINST (0,1), BOTH (1,1), DISPUTED (0.2, 0.2)
     corners = torch.tensor([
         [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0], [0.2, 0.2], [0.7, 0.3]],
@@ -79,8 +78,8 @@ def test_sigma4_and_pi4_preserve_four_corners_and_disputed_both():
     torch.testing.assert_close(pi.reverse(z), pi_in, rtol=1e-3, atol=1e-4)
 
     # Fused SigmaPi4Layer roundtrip (no early collapse inside layer):
-    # left-invertible when nOutput >= nHidden >= nInput.
-    sp = SigmaPi4Layer(6, 8, 10, mode="householder", reduce_output=False)
+    # left-invertible when 2*nOutput >= nHidden >= 2*nInput (unsigned products).
+    sp = SigmaPi4Layer(6, 16, 10, mode="householder", reduce_output=False)
     # Its Pi starts at exponents of a half, so the products of squares add up to one.
     x_sp = within_one(corners.clamp(0.05, 0.95)).square().transpose(-1, -2)
     torch.testing.assert_close(sp.reverse(sp(x_sp)), x_sp, rtol=1e-3, atol=1e-6)
@@ -116,7 +115,6 @@ def test_sigma4_negate_and_measure():
     ((10, 6), "givens"),
 ])
 def test_sigma4_svd_matches_naive_pinv_and_forbids_solves(monkeypatch, shape, mode):
-    torch.manual_seed(1)
     n_in, n_out = shape
     sig = Sigma4(n_in, n_out, nonlinear=True, hasBias=True, mode=mode, naive=False)
     sig_naive = Sigma4(n_in, n_out, nonlinear=True, hasBias=True, mode=mode, naive=True)
@@ -145,7 +143,6 @@ def test_sigma4_svd_matches_naive_pinv_and_forbids_solves(monkeypatch, shape, mo
 
 
 def test_pi4_matches_naive_and_enforces_contraction_without_solves(monkeypatch):
-    torch.manual_seed(2)
     pi = Pi4(6, 8, lane_dim=-2, free=False, contractive=True, cgls_steps=16, naive=False)
     pi_naive = Pi4(6, 8, lane_dim=-2, free=False, contractive=True, cgls_steps=16, naive=True)
     pi_naive.load_state_dict(pi.state_dict())
@@ -173,7 +170,6 @@ def test_pi4_matches_naive_and_enforces_contraction_without_solves(monkeypatch):
 
 
 def test_sparse_pi4_and_sparse_sigma4_match_v3_without_unit_solve(monkeypatch):
-    torch.manual_seed(3)
     # Build SparsePi4 vs SparsePiLDU
     pi4 = SparsePi4(6, 6, 32, cgls_steps=16, naive=False)
     pi3 = SparsePiLDU(6, 6, 32)
@@ -234,7 +230,6 @@ def test_sparse_pi4_and_sparse_sigma4_match_v3_without_unit_solve(monkeypatch):
 
 def test_meaning_action_householder_pcg_matches_naive_solve_ex(monkeypatch):
     from Layers import cube_unchart
-    torch.manual_seed(4)
     size = 8
     act_pcg = MeaningAction(2 * size, capacity=4, reflections=4)
     act_pcg.naive = False
@@ -276,7 +271,7 @@ def test_sigma4_pi4_stack_and_sparse_compile_fullgraph():
     dev = _device()
 
     torch._dynamo.reset()
-    stack = SigmaPi4Stack(8, 6, hidden=12, pairs=2, seed=0, reduce_output=True).to(dev)
+    stack = SigmaPi4Stack(8, 6, hidden=12, pairs=2, reduce_output=True).to(dev)
     x = torch.rand(4, 2, 8, device=dev) * 0.8 + 0.1
     # Initially outputs exact zeros (zero=True on final stage)
     assert torch.equal(stack(x), torch.zeros(4, 6, device=dev))

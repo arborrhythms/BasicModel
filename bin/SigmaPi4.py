@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 
-from SigmaPiOperator import Operator, factors, paired, frame_of, materialize, row_inverse
+from SigmaPiOperator import Operator, factors, frame_of, materialize, row_inverse
 
 from RoundTensors import index_range, as_index
 import torch
@@ -371,7 +371,7 @@ def _published(layer, parameter, chart):
             if noise is not None and layer.training:
                 w = w + (noise.offset[0].T if chart == 'pi' else noise.offset)
             nonneg = getattr(layer, 'nonneg', False)
-            op = Operator(w.abs() if nonneg else w, chart=chart, frame=frame,
+            op = Operator(w.abs() if nonneg else w, chart=chart, nonneg=True, frame=frame,
                           projected=nonneg or (noise is not None and layer.training))
             op.local_frame = True
             return op
@@ -386,7 +386,7 @@ def _published(layer, parameter, chart):
         return layer._published[1]
 
     def build():
-        return Operator(layer.coefficients(), chart=chart, lazy=True)
+        return Operator(layer.coefficients(), chart=chart, lazy=True, nonneg=True)
     if (torch.compiler.is_compiling() or parameter.is_inference()
             or (torch.is_grad_enabled() and parameter.requires_grad)):
         return build()
@@ -395,7 +395,7 @@ def _published(layer, parameter, chart):
            torch.is_inference_mode_enabled(), None if noise is None else noise.offset._version)
     previous = layer.__dict__.get("_published")
     if previous is None or previous[0] != key:
-        previous = key, Operator(layer.coefficients().detach().clone(), chart=chart, lazy=True)
+        previous = key, Operator(layer.coefficients().detach().clone(), chart=chart, lazy=True, nonneg=True)
         layer._published = previous
     return previous[1]
 
@@ -412,12 +412,9 @@ def magnitude_step(b, change):
 
 
 class Pi4(Layer):
-    """One signed exponent per edge, operating on both membership poles, and
-    one log offset per product (``biasWeight``), the aperture of its cone.
-    The offset of a ``free`` or a normalized Pi is ``-|biasWeight|``: it
-    starts at zero, and no product leaves ``[0, 1]`` by it."""
+    """Independent products over interleaved evidence literals."""
 
-    def __init__(self, nInput: int, nOutput: int, *, lanes: int = 2,
+    def __init__(self, nInput: int, nOutput: int, *, out_lanes=2, lanes: int = 2,
                  lane_dim: int = -2, free: bool = False, contractive: bool = True,
                  hasBias: bool = True, cross_lanes: bool = False,
                  cgls_steps: int = 12, d_max: float | None = None,
@@ -428,6 +425,10 @@ class Pi4(Layer):
         if lanes != 2 or lane_dim not in (-1, -2):
             raise ValueError("Pi4 requires a pair of evidence lanes")
         self.lanes, self.lane_dim = lanes, lane_dim
+        if out_lanes not in (1, 2):
+            raise ValueError("invalid product lanes")
+        self.out_lanes, self.nonneg = out_lanes, True
+        nInput, nOutput = 2*nInput, out_lanes*nOutput
         self.free, self.contractive = free, contractive
         self.d_max = float(meronomy_d_max_stable() if d_max is None else d_max)
         if free:
@@ -436,13 +437,19 @@ class Pi4(Layer):
             mass = .5 if scale is None else float(scale) * nInput / 2
             self.raw = nn.Parameter(F.normalize(magnitude, p=1, dim=1) * mass)
         else:
-            self.d = nn.Parameter(torch.full((min(nInput, nOutput),), -5.))
+            # Independent off-diagonal exponents start silent.
+            self.d = nn.Parameter(torch.eye(nOutput, nInput) * -5.)
         if hasBias:
             self.biasWeight = nn.Parameter(torch.full((nOutput,), 0. if free or self.normalized else -5.))
         else:
             self.register_parameter("biasWeight", None)
 
     def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        if not self.free and prefix + "d" in state_dict and state_dict[prefix + "d"].shape != self.d.shape:
+            raise RuntimeError(f"{prefix}legacy Pi4 diagonal requires independent-lane migration")
+        saved = state_dict.get(prefix + "raw")
+        if saved is not None and (not self.free or saved.shape != self.raw.shape):
+            raise RuntimeError(f"{prefix}legacy Pi4 requires independent-lane migration")
         if any(prefix + key in state_dict for key in ("raw_L", "svd.raw_sigma", "raw_U")):
             raise RuntimeError(f"{prefix}legacy Pi4 requires explicit signed-operator migration")
         if self.free and self.biasWeight is not None and prefix + 'raw' in state_dict:
@@ -453,14 +460,15 @@ class Pi4(Layer):
     def coefficients(self):
         if self.free:
             raw = self.noise(self.raw) if hasattr(self, 'noise') else self.raw
-            return raw[0].T
-        d = self.d.clamp_min(0.) if self.normalized else F.softplus(self.d)
+            return _magnitude(raw[0].T)
+        diagonal = self.d.diagonal()
+        scale = diagonal.clamp_min(0.) if self.normalized else F.softplus(diagonal)
         if self.contractive:
-            d = (1. + d).clamp_max(self.d_max)
-        return F.pad(torch.diag(d), (0, self.nInput - len(d), 0, self.nOutput - len(d)))
+            scale = (1. + scale).clamp_max(self.d_max)
+        return torch.diagonal_scatter(_magnitude(self.d), scale)
 
     def weights(self):
-        return self.coefficients().T.abs().expand(2, -1, -1)
+        return self.coefficients()
 
     def offset(self, logs):
         """The log offset of each product, shaped for ``logs`` ``[out, ...]``."""
@@ -482,33 +490,38 @@ class Pi4(Layer):
             return t.transpose(-1, -2)
         return t
 
-    def forward(self, m):
-        x = self._to_lane_second_last(m).movedim(-1, 0)
+    def literals(self, x):
+        return self._to_lane_second_last(x).transpose(-1, -2).flatten(-2)
+
+    def restore(self, x):
+        return self._from_lane_second_last(x.unflatten(-1, (-1, 2)).transpose(-1, -2))
+
+    def forward(self, m, *, return_gain=False):
+        x = self.literals(m).movedim(-1, 0)
         op = self.operator()
-        logs = op.forward(membership_log(x))
+        logs = op.literal_logs(membership_log(x), x)
         if self.biasWeight is not None:
             logs = logs + self.offset(logs)
-        out = op.product(logs, x)
-        if self.normalized:
-            from SigmaPiOperator import partition
-            out = partition(out, (0, -1))
-        return self._from_lane_second_last(out.movedim(0, -1))
+        out = logs.clamp_max(0).exp()
+        from SigmaPiOperator import divider
+        out, gain = divider(out, (0,), enabled=self.normalized)
+        out = out.movedim(0, -1)
+        result = out if self.out_lanes == 1 else self.restore(out)
+        return (result, gain) if return_gain else result
 
-    def reverse(self, z):
-        observed = self._to_lane_second_last(z).movedim(-1, 0)
+    def reverse(self, z, *, gain=None):
+        observed = (z if self.out_lanes == 1 else self.literals(z)).movedim(-1, 0)
+        if gain is not None:
+            from SigmaPiOperator import divider
+            observed = divider.reverse(observed, gain)
         logs = membership_log(observed)
         if self.biasWeight is not None:
             logs = logs - self.offset(logs)
         op = self.operator()
-        # A null inverse row must stay absent, not become exp(0) == 1.
-        # Only a log correction (as in InverseLearning) can omit this mask.
-        chart = op.reverse_product(logs).clamp_max(0)
-        routes = op.M.sign()
-        present = paired(routes, (observed > 0).float())
-        mandatory = torch.where(op.M.abs() >= 1., routes, 0.)
-        hard = paired(mandatory, (observed <= 0).float())
-        x = torch.where((present > 0) & (hard == 0), chart, -torch.inf).exp()
-        return self._from_lane_second_last(x.movedim(0, -1))
+        chart = op.inverse(logs).clamp_max(0)
+        live = op.M.gt(0).float() @ observed.gt(0).float().reshape(len(observed), -1)
+        x = torch.where(live.reshape_as(chart) > 0, chart.exp(), 0.)
+        return self.restore(x.movedim(0, -1))
 
 
 class Sigma4(Layer):
@@ -517,7 +530,7 @@ class Sigma4(Layer):
     one more column of the same simplex: no lane of it is negative, all of
     it together is at most one, and the output's mass is capped at one."""
 
-    def __init__(self, nInput: int, nOutput: int, *, nonlinear: bool = True,
+    def __init__(self, nInput: int, nOutput: int, *, in_lanes=2, nonlinear: bool = True,
                  hasBias: bool = False, lane_dim: int = -1, mode: str = "auto",
                  nonneg: bool = False, cgls_steps: int = 12,
                  n_reflections: int = 16, n_sweeps: int = 1,
@@ -526,28 +539,34 @@ class Sigma4(Layer):
         super().__init__(int(nInput), int(nOutput))
         from SigmaPiOperator import normalized_enabled
         self.normalized = normalized_enabled()
-        self.nonlinear = bool(nonlinear) and not self.normalized
+        self.nonlinear = False
         self.hasBias = bool(hasBias)
         self.lane_dim = int(lane_dim)
         self.mode = str(mode)
-        self.nonneg = bool(nonneg)
+        self.nonneg = True
+        if in_lanes not in (1, 2):
+            raise ValueError("invalid source lanes")
+        self.in_lanes = in_lanes
         self.cgls_steps = int(cgls_steps)
         self.zero = bool(zero)
         self.naive = bool(naive)
 
-        self._in2, self._out2 = 2 * nInput, 2 * nOutput
+        self._in2, self._out2 = in_lanes * nInput, 2 * nOutput
         self.s_max = s_max
-        self.weight = nn.Parameter(torch.zeros(nOutput, nInput) if zero else torch.eye(nOutput, nInput))
+        self.weight = nn.Parameter(torch.zeros(self._out2, self._in2) if zero else torch.eye(self._out2, self._in2))
         self.bias = nn.Parameter(torch.zeros(self._out2)) if hasBias else None
 
     def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        saved = state_dict.get(prefix + "weight")
+        if saved is not None and saved.shape != self.weight.shape:
+            raise RuntimeError(f"{prefix}legacy Sigma4 requires independent-lane migration")
         if any(prefix + key in state_dict for key in ("raw_L", "svd.raw_sigma", "raw_U")):
             raise RuntimeError(f"{prefix}legacy Sigma4 requires explicit signed-operator migration")
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
     def coefficients(self):
         w = self.noise(self.weight) if hasattr(self, 'noise') else self.weight
-        w = w.abs() if self.nonneg else w
+        w = _magnitude(w)
         if self.normalized:
             from SigmaPiOperator import column_simplex
             return column_simplex(w)[0]
@@ -579,28 +598,33 @@ class Sigma4(Layer):
         return y.transpose(-1, -2) if self.lane_dim == -2 else y
 
     def offset(self, out):
-        """The offset of each lane, shaped for ``out`` ``[out, ..., 2]``."""
+        """One offset per independent output literal."""
         b = self.bias
         if self.normalized:
             b = _magnitude(b)
             b = b / b.sum().clamp_min(1.)
-        return b.to(out).view(self.nOutput, *([1] * (out.ndim - 2)), 2)
+        return b.to(out)
 
     def forward(self, x):
-        out = self.operator().forward(self._source(x))
+        flat = x if self.in_lanes == 1 else self._flatten_lanes(x)[0]
+        return self.readout(self.operator().apply(flat.movedim(-1, 0)).movedim(0, -1))
+
+    def readout(self, out):
+        """One denominator for all output literals, including both poles."""
         if self.bias is not None:
             out = out + self.offset(out)
-            if self.normalized:
-                from SigmaPiOperator import partition
-                out = partition(out, (0, -1))
-        return self._restore(torch.tanh(out) if self.nonlinear else out)
+        if self.normalized:
+            out = out / (1 + out.sum(-1, keepdim=True))
+        return self._unflatten_lanes(out, out.shape[:-1], self.nOutput)
 
     def reverse(self, y):
-        a = self._source(bounded_atanh(y, EPS_LOG) if self.nonlinear else y)
+        flat = self._source(y).movedim(0, -2).flatten(-2)
+        if self.normalized:
+            flat = flat / (1 - flat.sum(-1, keepdim=True)).clamp_min(EPS_LOG)
         if self.bias is not None:
-            a = a - self.offset(a)
-        op = self.operator()
-        return self._restore(op.inverse(a) if self.nonneg else op.reverse(a))
+            flat = flat - self.offset(flat)
+        x = self.operator().inverse(flat.movedim(-1, 0)).movedim(0, -1)
+        return x if self.in_lanes == 1 else self._unflatten_lanes(x, x.shape[:-1], self.nInput)
 
     @staticmethod
     def negate(pair: torch.Tensor, lane_dim: int = -1) -> torch.Tensor:
@@ -633,16 +657,16 @@ class SigmaPi4Layer(Layer):
         super().__init__(int(nInput), int(nOutput))
         self.nHidden = int(nHidden)
         self.reduce_output = bool(reduce_output)
-        self.pi = Pi4(nInput, nHidden, lane_dim=-2, free=True, naive=naive)
+        self.pi = Pi4(nInput, nHidden, out_lanes=1, hasBias=False, lane_dim=-2, free=True, naive=naive)
         self.sigma = Sigma4(
-            nHidden, nOutput, lane_dim=-2, mode=mode,
+            nHidden, nOutput, in_lanes=1, lane_dim=-2, mode=mode,
             n_reflections=n_reflections,
             nonneg=nonneg_sigma, s_max=s_max, zero=zero, naive=naive)
         # An isolated expanding stage starts with independently recoverable
         # coordinates. Predictor stacks initialize their mixed features below.
-        if nHidden >= nInput and not zero:
+        if nHidden >= 2*nInput and not zero:
             with torch.no_grad():
-                self.pi.raw.copy_(torch.eye(nInput, nHidden)[None] * .5)
+                self.pi.raw.copy_(torch.eye(2*nInput, nHidden)[None] * .5)
         self.layers.extend((self.pi, self.sigma))
         from util import TheXMLConfig
         self.ergodic = TheXMLConfig.get('architecture.ergodic', default=False) if ergodic is None else ergodic
@@ -719,7 +743,7 @@ class SigmaPi4Layer(Layer):
 
 
 def batched_marker_stacks(stacks, value):
-    """Each marker uses its own versioned paired operator and learning receipt."""
+    """Each marker uses its own versioned literal operator and learning receipt."""
     return torch.stack([stack(value[i]) for i, stack in enumerate(stacks)])
 
 
@@ -772,28 +796,27 @@ class SigmaPi4Stack(nn.Module):
             with torch.no_grad():
                 for level, stage in enumerate(self.stages):
                     raw = stage.pi.raw
+                    stage.pi.biasWeight = nn.Parameter(raw.new_zeros(middle))
+                    stage.sigma.bias = nn.Parameter(raw.new_zeros(stage.sigma._out2))
                     if level:
                         # Start subsequent products as unit-mass pass-throughs.
                         # A second dense random mixture washes out contrast.
-                        nn.init.eye_(raw[0])
+                        raw.zero_()
+                        nn.init.eye_(raw[0, ::2])
+                    elif inputs < hidden.bit_length():
+                        # Cover the full Boolean cube when it fits. Each product
+                        # selects one literal per input, independent of labels.
+                        index = torch.arange(hidden, device=raw.device)
+                        axis = torch.arange(inputs, device=raw.device)[:, None]
+                        literal = 2 * axis + ((index >> axis) & 1)
+                        raw[0].zero_().scatter_(0, literal, 1. / inputs)
                     else:
-                        raw.uniform_(-1., 1.)
-                        mass = 1. if pairs > 1 else .5
-                        raw.copy_(F.normalize(raw, p=1, dim=1) * mass)
+                        raw.uniform_(0., 1.)
+                        raw.copy_(F.normalize(raw, p=1, dim=1) * .5)
                     if not stage.sigma.zero:
-                        # Alternating pole offsets break global swap symmetry
-                        # without preferring either pole across the population.
-                        bias = raw.new_zeros(stage.sigma._out2)
-                        bias[::4] = 1.
-                        bias[3::4] = 1.
-                        if stage.sigma.normalized:
-                            # As much, all together, as one product gives.
-                            bias /= bias.sum() * (middle + 1)
-                        stage.sigma.bias = nn.Parameter(bias)
+                        stage.sigma.weight.zero_()
+                        nn.init.eye_(stage.sigma.weight[::2])
                         continue
-                    # What the stack answers when nothing is read. Silent at
-                    # first, as the stage's weights are.
-                    stage.sigma.bias = nn.Parameter(raw.new_zeros(stage.sigma._out2))
                     if stage.reduce_output:
                         # The readout already clips the measured difference.
                         stage.sigma.nonlinear = False
@@ -801,7 +824,7 @@ class SigmaPi4Stack(nn.Module):
                 raw = self.stages[0].pi.raw
                 with torch.no_grad():
                     count = min(int(few), inputs)
-                    keep = torch.rand(raw.shape[0], hidden, inputs).argsort(-1)[..., :count]
+                    keep = torch.rand(raw.shape[0], hidden, 2*inputs).argsort(-1)[..., :count]
                     start = torch.zeros_like(raw).transpose(-1, -2)
                     start.scatter_(-1, keep, torch.rand(raw.shape[0], hidden, count) / count)
                     raw.copy_(start.transpose(-1, -2))

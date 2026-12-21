@@ -262,13 +262,13 @@ class MotorNetwork(nn.Module):
                     raw = state[key + 'pi.raw']
                     last = prefix + f'stages.{i+1}.pi.raw' not in state
                     size = self.query_width + WHERE_WIRES if last else self.width
-                    layer = SigmaPi4Layer(raw.size(1), raw.size(2), size,
+                    layer = SigmaPi4Layer(raw.size(1) // 2, raw.size(2), size,
                                          reduce_output=last, ergodic=False).eval()
                     layer.load_state_dict({k[len(key):]: v for k, v in state.items()
                                            if k.startswith(key) and k[len(key):] in layer.state_dict()},
                                           assign=True)
                     if inputs is None:
-                        inputs = raw.new_full((1, 2, raw.size(1)), .5)
+                        inputs = raw.new_full((1, 2, raw.size(1) // 2), .5)
                     inputs = layer(inputs).clamp(-1 if last else 0, 1)
                 state[prefix + 'sparse.tonic'] = torch.atanh(inputs[0].clamp(-.999999, .999999))
                 state[prefix + 'sparse.sigma'] = torch.full_like(self.sparse.sigma, .125)

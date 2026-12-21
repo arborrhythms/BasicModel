@@ -23,29 +23,30 @@ def test_dynamic_support_is_a_restriction_not_an_output_slice():
     assert not torch.allclose(op.reverse(partial)[:2], restricted[:2])
 
 
-def test_predictor_and_graph_share_paired_map():
+def test_predictor_uses_independent_literal_map():
     from SigmaPi4 import SigmaPi4Layer
     stage = SigmaPi4Layer(3, 4, 5)
     for layer in (stage.pi, stage.sigma):
         op = layer.operator()
         assert isinstance(op, Operator)
-        assert op.weight.shape == (layer.nOutput, layer.nInput)
+        assert op.nonneg and op.weight.shape == ((4, 6) if layer is stage.pi else (10, 4))
         assert op.U.dtype == op.V.dtype == op.sigma.dtype == torch.float32
         torch.testing.assert_close((op.U * op.sigma) @ op.V.T, op.weight)
         torch.testing.assert_close(op.M, torch.linalg.pinv(op.weight))
-        for matrix, fn in ((op.weight, op.forward), (op.M, op.reverse)):
-            a = torch.rand(matrix.size(1), 2, 1).expand(-1, -1, 2)
-            b = fn(a)
-            assert b.abs().sum() > 0
-            torch.testing.assert_close(b[..., 0], b[..., 1])
-            assert (fn(a + torch.rand_like(a)) >= b).all()
+        a = torch.rand(op.weight.size(1), 4)
+        b = op.apply(a)
+        assert b.abs().sum() > 0
+        torch.testing.assert_close(b, op.weight @ a)
+        torch.testing.assert_close(op.inverse(b), op.M @ b)
+        assert (op.apply(a + torch.rand_like(a)) >= b).all()
 
 
 def test_paired_product_signed_zero_and_absence():
     from SigmaPi4 import Pi4
     pi = Pi4(3, 3, free=True, lane_dim=-1)
     with torch.no_grad():
-        pi.raw.copy_(torch.tensor([[[1., 0., 0.], [0., -1., 0.], [0., 0., 0.]]]))
+        pi.raw.zero_()
+        pi.raw[0, [0, 1, 2, 3], [0, 1, 3, 2]] = 1.
     x = torch.tensor([[[0., .5], [.25, 0.], [1., 1.]]])
     torch.testing.assert_close(pi(x), torch.tensor([[[0., .5], [0., .25], [0., 0.]]]))
     assert not pi(torch.zeros_like(x)).any()
@@ -75,10 +76,10 @@ def test_predictor_publication_reload_and_legacy_rejection():
     model = Sigma4(3, 2).requires_grad_(False)
     first = model.operator()
     assert first is model.operator()
-    model.weight.neg_()
+    model.weight.mul_(.5)
     second = model.operator()
     assert first is not second
-    torch.testing.assert_close(first.weight, -second.weight)
+    torch.testing.assert_close(first.weight, 2 * second.weight)
     copy = Sigma4(3, 2).requires_grad_(False)
     copy.load_state_dict(model.state_dict())
     torch.testing.assert_close(copy.operator().M, second.M)
