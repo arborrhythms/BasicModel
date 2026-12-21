@@ -12385,3 +12385,17 @@ Sequential `ArborStudio.local` receipts (`/tmp/int-arbor-c66/`, `BASICMODEL_DEVI
 - Host alloc/sync churn: `Tensor.new_tensor` (`207–367 ms`), `torch.tensor` (`90–134 ms`), `MLXTraining.__torch_dispatch__` (`178 ms`, `8,380` calls), `MemberCut.observe_ordered` (`138–139 ms`), `TemporaryPools.closure` (`131 ms` B9), `_mps_deviceSynchronize` (`133 ms`), `_mps_emptyCache` (`33 ms`).
 - Negligible items (`< 2%` combined): `symbols` (`0.17 ms`), `pos` (`3.1 ms`), `present` (`1.7 ms`), `draws` (`0.4–2.5 ms`), `strokes` (`0.001 ms`), `checks` (`27–31 ms`).
 
+## Item 0.5 curriculum extensions & ArborStudio MPS baseline (`7520288f2a`)
+
+Added `'number properties'`, `'multi-step reasoning'`, and `'simple proofs'` to [SyntheticMath.py](../bin/SyntheticMath.py), Stage-1-only embodied mirror training (`mirror_stage1_training_examples`), `stage_training_examples`, and `bounded_corpus_qa_examples` to [AssessmentStages.py](../bin/AssessmentStages.py), and `Teacher.teach_assessment_stages` + `--teach-stages` CLI to [Teacher.py](../bin/Teacher.py) (strict `validation` mastery gating, `20%` spiral review, periodic checkpointing, zero `test` leakage).
+
+- **Local CPU check:** `192 passed, 2 failed` (`test_synthetic_math.py`, `test_assessment_stages.py`, `test_teacher_gate.py`, `test_doc_links.py`, `test_document_covers.py`). Every new and existing test in `test_synthetic_math.py`, `test_assessment_stages.py`, `test_doc_links.py`, and `test_document_covers.py` passed; the 2 failures are pre-existing `test_teacher_gate.py::test_gate_requires_clean_reload_and_keeps_training_disjoint` checks asserting the retired `architecture/singlePump` XML element (recorded in [FutureWork](FutureWork.md)).
+- **Sequential `ArborStudio.local` MPS `bf16` trials (`/tmp/int-arbor-05/`, `PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35`, `MODEL_COMPILE=none`, `data/MM_early.xml` with `sceneShape = 8 8 8`):**
+
+| Trial | Status | Key numbers & findings |
+| --- | --- | --- |
+| `1_baseline_31stages` (`Assessment.py --model data/MM_early.xml --stages --mnist --mirror --examples 2 --sentences 0 --split test`) | `EXIT=1` | Hit pre-existing capacity limit `torch.AcceleratorError: word surface exceeds wordSurfaceCapacity 64` at `bin/Interpret.py:499` (`spelling_seats`) via `Models._lex_embed_stem` during the 31-stage sweep. Recorded in [FutureWork](FutureWork.md) for Claude (no bug fix inside Item 0.5). |
+| `2_phase12_local_train` (`Teacher.py --model data/MM_early.xml --teach-stages --no-backprop --sigma-pi-cost-critic --batch-size 16 --count 2 --rounds 2 --stage mnist_digits --stage digit_recognition --stage letter_recognition --stage blocksworld --stage mirror_self_recognition --bounded-qa`) | `EXIT=1` (`learning`) | **Clean end-to-end execution in `92.18 s`** (`382` words presented, **`4.14 words/s`** eager uncompiled — confirming packed `B=48` `mlx-native` Teacher bricks are needed for the `200 w/s` Item 0.1 run). Strict mastery halted at first unmet stage (`mirror_self_recognition`, age `2.0`, `0/7` val); held-out `test` recorded `0/20` visual (`4` stages) and `0/7` mirror (`0` unavailable), saved `final.ckpt` + `stages-report.json`. |
+| `3_age150_local_probe` (`Teacher.py --model data/MM_early.xml --gate --min-age 1.00 --target 1.50 --epochs 3 --no-backprop --sigma-pi-cost-critic --batch-size 16`) | **`EXIT=0`** | **`passed: true`, `achieved_age: 1.0` in `155.33 s`** (`status: exhausted` on Felix's final case) — `one word: 8/8`, `recognise a form: 8/8`, **`echo: 19/19`**, **`Felix: 10/11`**, `speed: 1.59`, `chart_speed: 4.93`. |
+
+

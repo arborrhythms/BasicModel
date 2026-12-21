@@ -2948,6 +2948,9 @@ Moved out of [todo](../todo.md) so Item 1.0 can close on engineering/performance
 ### 4. Legacy Cleanup, Device Quirks & Repo Hygiene
 
 - **Cold callers after retiring grammar `ask`:** migrate `test_item18_trust.py`, `test_item18_extend.py`, `test_item17_query.py`, `test_retire_mode.py`, and recheck `test_sentence_compose.py`. Retire legacy `SymbolField` (unused under default `singlePump`).
+- **Item 0.5 baseline & test-hygiene findings (2026-12-21, `7520288f2a`):**
+  - `Assessment.py --model data/MM_early.xml --stages --mnist --mirror --examples 2 --sentences 0 --split test` on `ArborStudio.local` MPS `bf16` raises `torch.AcceleratorError: word surface exceeds wordSurfaceCapacity 64` at `bin/Interpret.py:499` (`spelling_seats`) via `Models._lex_embed_stem` (`_stage_snapshot_bytes`) during the 31-stage sweep (a real model/capacity limit on multi-sentence stage prompts).
+  - `test/test_teacher_gate.py::test_gate_requires_clean_reload_and_keeps_training_disjoint` (`[0.0-1]` and `[0.7-0]`) still asserts `recipe.findtext('architecture/singlePump') == 'true'` after `singlePump` was retired.
 - **Fixed seeds:** remove remaining `313` `manual_seed(` calls across `133` files under `test/`.
 - **Device quirks:** `_tiny_canonical_model` calls `init_device("cpu")` unconditionally (~230 callers); `Salience.descend`'s static chart caps accelerators at 4,096 lower-order rows while CPU is uncapped; `WhereRegistry.place`/`address` copy CPU inputs via `as_tensor`; `MLPTransformChooser`'s `fork_rng(devices=[])` advances the MPS RNG stream.
 - **Dangling `origin/codex/*` branches (19 audited against `e943ce1368`):**
