@@ -49,7 +49,8 @@ Current countdown milestone: **Item 1.0** (engineering, speed, local-learning gr
    - [x] Reserve extra established Pi destinations in eight-row pages before training. The default remains one page.
    - [ ] Combined MPS `bf16` verification & graduation of opt-in stages: Stage 1 (`projectOnDemand`), Stage 2 (`sensoryField`), `synchronousRounds`, Stage 3 (3-way vs. 4-way pipelined rounds), Stage 4 expectation audit (all 6 mechanisms), and multi-order perceptual state isolation.
 5. **Concurrent two-way pump, predictive/active-inference credit & isolated STM roots (v1.0 spec, 2026-12-20):**
-   - [ ] [Spec](doc/plans/2026-12-20-two-way-pump-and-stm-roots.md) — Stage 1: fix `CostTape.returns` terminal/step scale compression, audit/separate `OperatorCritic.corrections` `dx` roles (representation vs. cost-minimizing control), and add STM isolation invariant test (in-degree 0, zero mid-sentence descent). Stage 2: opt-in `architecture.twoWayPump=false` 1-round staggered `Ascent(t) ‖ Descent(t)` with prediction-vs-will error separation; benchmark low-$B$ and `B=48 S=4` before flipping default.
+   - [x] [Stage 1](doc/plans/2026-12-20-two-way-pump-and-stm-roots.md) rebalanced step and terminal budgets, split critic fitting from writer control and tested STM isolation.
+   - [ ] Stage 2 is opt-in with `architecture.twoWayPump=false`. CPU age 1.00, delayed field and held-order checks, device audits and zero steady eager-backend graphs passed. Resolve the one-ULP paired Brick-1 reconstruction difference and verify real overlap, episode parity and speed at low B and B=48 S=4 before changing the default. See [CPU receipts](doc/Testing.md#two-way-pump-and-item-10-cpu-checks-from-e63d0bcda6).
 
 ### Assigned to Claude (Deferred Bugs & Test Hygiene)
 

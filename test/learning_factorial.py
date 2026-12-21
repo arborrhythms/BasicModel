@@ -64,12 +64,16 @@ def main():
     p.add_argument('--bricks', type=int, default=2)
     p.add_argument('--batch-size', type=int, default=2)
     p.add_argument('--depth', type=int, default=2)
+    p.add_argument('--cells', nargs='+', choices=[k for k, _ in cells()],
+                   help='limit paired runs to named cells in flag order')
     a = p.parse_args()
     trial = a.trial if a.trial is not None else secrets.randbits(32)
     out = a.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
     report = dict(flags=FLAGS, trial=trial, commands={}, rows={}, failed={})
     for key, flags in cells():
+        if a.cells and key not in a.cells:
+            continue
         command = ['test/bench_tree_pump.py', '--seed', str(trial), '--batch-size', str(a.batch_size),
                    '--bricks', str(a.bricks), '--sentences-per-brick', str(a.depth),
                    '--member-streams', str(out/'members.pt'), *flags]
