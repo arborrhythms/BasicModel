@@ -43,17 +43,6 @@ def _small_model(tmp_path, monkeypatch, *, architecture=None, rules="look done e
     return model
 
 
-def _stage_learns(credit, name, stage):
-    """A motor stage's credit: the gradient on its ``pi.raw`` (an
-    optimizer's parameter) or, once ``getOptimizer`` has started the
-    inverse session (``nominate`` reads through one), the output error its
-    inverse receipt takes, which the session's commit applies."""
-    if hasattr(stage, '_inverse_receipt'):
-        return credit[name + '._inverse_receipt'] > 0
-    grad = stage.pi.raw.grad
-    return grad is not None and bool(grad.isfinite().all()) and bool(grad.ne(0).any())
-
-
 def _known_rows(model):
     owner = model._concept_owner()
     return sorted({
@@ -63,16 +52,11 @@ def _known_rows(model):
     })
 
 
-@pytest.mark.parametrize('cut', (True, False), ids=('cut', 'uncut'))
-def test_motor_network_reads_live_symbols_and_backprops_to_symbols_tail_and_weights(tmp_path, monkeypatch, cut):
+def test_motor_network_reads_live_symbols_and_credits_the_symbols_and_its_sparse_reader(tmp_path, monkeypatch):
     from BasicPercepts import WHERE_WIRES
     from test_item17_places import nominate
 
-    # This test exercises the dense motor stages, not SparseMotor.
     model = _small_model(tmp_path, monkeypatch)
-    # training.localBoundaryCut, read when nominate's getOptimizer starts
-    # the inverse session.
-    model.local_boundary_cut = cut
     try:
         nominate(model, ("alpha", "beta"))
         # The names were read in eval; what follows is what training reaches
@@ -81,10 +65,6 @@ def test_motor_network_reads_live_symbols_and_backprops_to_symbols_tail_and_weig
         owner = model._concept_owner()
         mnet = model.outputSpace.motor_network
         assert isinstance(mnet, MotorNetwork)
-        # Non-zero tail scale so tail gradients flow cleanly into pool_tail.
-        with torch.no_grad():
-            mnet.tail_scale.fill_(0.05)
-
         V = int(owner.nVectors)
         rows = _known_rows(model)
         assert len(rows) >= 2
@@ -126,22 +106,14 @@ def test_motor_network_reads_live_symbols_and_backprops_to_symbols_tail_and_weig
         from chooser_fixtures import learned_credit
         credit = learned_credit(mnet, loss)
         loss.backward()
-        # The symbols are read beside the stack too; the tail only through it.
+        # The query weighs the live symbols, which take its credit.
         assert sym_leaf.grad is not None and bool(sym_leaf.grad.ne(0).any())
-        # tail_scale weighs the tail on its way into the stack. The stack
-        # passes its credit down to it, with the local boundary cut or
-        # without. The cut stops at the tail, which the motor only observes.
-        if cut:
-            assert tail.grad is None or not bool(tail.grad.any())
-        else:
-            assert tail.grad is not None and bool(tail.grad.ne(0).any())
-        assert mnet.tail_scale.grad is not None and bool(mnet.tail_scale.grad.ne(0).any())
-        assert _stage_learns(credit, 'stages.0', mnet.stages[0])
-        last = len(mnet.stages) - 1
-        if hasattr(mnet.stages[-1], '_inverse_receipt'):
-            assert _stage_learns(credit, f'stages.{last}', mnet.stages[-1])
-        else:
-            assert any(p.grad is not None and bool(p.grad.ne(0).any()) for p in mnet.stages[-1].sigma.parameters())
+        # The sparse reader (products of a field row and a proprioceptive
+        # row) emits the query and the displacement: each of its weights
+        # takes credit. It reads no pooled tail.
+        assert tail.grad is None or not bool(tail.grad.any())
+        for name in ('sparse.pi', 'sparse.sigma', 'sparse.tonic'):
+            assert credit[name] > 0, name
         assert mnet.where_scale.grad is not None and bool(mnet.where_scale.grad.ne(0).any())
 
         # The same nonzero learned displacement scales with the grid.
@@ -312,19 +284,11 @@ def test_motor_stroke_and_paint_canvas_fullgraph_compile(tmp_path, monkeypatch):
         model.End()
 
 
-@pytest.mark.parametrize("depth", [1, 2])
-def test_motor_layers_read_cognition_once_per_stage(tmp_path, monkeypatch, depth):
-    from SigmaPi4 import SigmaPi4Layer
-    from util import TheXMLConfig
-
+def test_the_sparse_motor_reader_is_read_once_for_each_projection(tmp_path, monkeypatch):
     use_eager_reading(monkeypatch)
-    model = _tiny_canonical_model(tmp_path, monkeypatch, architecture_overrides={
-        "motorLayers": depth, "ramsifiedOrders": depth == 1})
+    model = _tiny_canonical_model(tmp_path, monkeypatch)
     try:
         motor = model.outputSpace.motor_network
-        assert TheXMLConfig.get("architecture.ramsifiedOrders") is (depth == 1)
-        assert len(motor.stages) == depth
-        assert all(isinstance(stage, SigmaPi4Layer) for stage in motor.stages)
         # An empty concept bank has no rows for the query to score.
         from test_item17_places import nominate
         monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', False)
@@ -335,22 +299,19 @@ def test_motor_layers_read_cognition_once_per_stage(tmp_path, monkeypatch, depth
         state = CognitiveState.from_open(torch.rand(2, motor.rows, 2, requires_grad=True))
         encoded = model.shared_encoding(state)
         calls = []
-        hooks = [layer.register_forward_hook(lambda module, args, out: calls.append(module))
-                 for layer in motor.stages]
+        hook = motor.sparse.register_forward_hook(lambda module, args, out: calls.append(module))
         try:
             values, where = motor(state, encoded=encoded)
         finally:
-            for hook in hooks:
-                hook.remove()
-        assert calls == list(motor.stages)
+            hook.remove()
+        assert calls == [motor.sparse]
         assert values.shape == state.symbols.shape
         assert where.shape[0] == len(state.symbols)
         cost = values[:, known[0], 0].sum()
         from chooser_fixtures import learned_credit
         credit = learned_credit(motor, cost)
-        cost.backward()
-        for i, layer in enumerate(motor.stages):
-            assert _stage_learns(credit, f'stages.{i}', layer)
+        for name in ('sparse.pi', 'sparse.sigma', 'sparse.tonic'):
+            assert credit[name] > 0, name
 
         def project(symbols):
             live = state.with_symbols(symbols)
