@@ -389,6 +389,10 @@ def test_pi4_and_sigma4_exact_triangular_ldu_inverse(monkeypatch):
                     p.add_(torch.randn_like(p) * 0.2)
             pi_ref = Pi4(7, 7, lane_dim=-2, free=False, contractive=True, cross_lanes=cross_lanes, naive=True).to(dtype)
             pi_ref.load_state_dict(pi.state_dict())
+            # The claim is of the triangular map itself. Column normalization
+            # (the default since ca71a1bfbf) divides by what else is lit and
+            # has no exact way back.
+            pi.normalized = pi_ref.normalized = False
 
             m = torch.rand(4, 2, 7, dtype=dtype) * 0.7 + 0.15
             z = pi(m)

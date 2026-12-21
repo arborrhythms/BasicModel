@@ -119,6 +119,10 @@ def test_aligned_model_accepts_unequal_inventory_capacities(tmp_path):
     assert grammar_seats[2] == len(operation_names(TheGrammar.rules_upward))
     from util import TheXMLConfig
     nodes = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
+    # The sparse graph also seats the rows a full receptive field is
+    # promoted to, one page of them by default.
+    pages = int(TheXMLConfig.get('architecture.promotionPages', default=1))
+    nodes += min(ConceptualSpace.PROMOTED_ROWS, nodes) * pages
     seats = model._layer_reservations(TheGrammar)
     assert seats == tuple(seat + nodes for seat in grammar_seats)
     caps = model._concept_owner()._order_caps()

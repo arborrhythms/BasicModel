@@ -20,15 +20,15 @@ from util import init_config, init_device
 from What import What
 
 
-@pytest.fixture(params=[False, True], ids=['ordinary', 'inverse'])
+# The one reading loop is the sparse graph's pump, which trains by the
+# inverse (``SparseGraph.prepared``). ``sparseGraph`` is no option since
+# 23087a81f7 and the pipelined loop went in 7495dcdb5e, so a model without
+# ``inverseSigmaPi`` reads no sentence: there is no optimizer-owned variant
+# to compile.
+@pytest.fixture(params=[True], ids=['inverse'])
 def xor_model(request, tmp_path):
     init_device("cpu")
     cfg = str(_ROOT / "data" / "XOR_grammar.xml")
-    if not request.param:
-        variant = tmp_path / 'ordinary.xml'
-        variant.write_text(Path(cfg).read_text().replace(
-            '<training>', '<training><inverseSigmaPi>false</inverseSigmaPi>').replace('<architecture>', '<architecture><sparseGraph>false</sparseGraph>'))
-        cfg = str(variant)
     init_config(path=cfg, defaults_path=str(_ROOT / "data" / "model.xml"))
     data = Data()
     model, _ = BaseModel.from_config(cfg, data=data)

@@ -1583,6 +1583,8 @@ class Attends:
         else:
             rem_carry = None
         stream_plan = getattr(s, 'stream_plan', None)
+        # A stream alone uses these; the traced body reads their cells without one.
+        limits = window = lanes = current_live = None
         if stream_plan is not None:
             limits = sentence_limits(stream_plan, self.model.attention_budget)
             window = getattr(s, 'stream_window', None)

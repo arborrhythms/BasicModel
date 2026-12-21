@@ -23,9 +23,11 @@ def test_serial_reading_keeps_prediction_separate_from_placed_rows(monkeypatch):
     assert not cs.placement_context(0).any()
     cs._observed_knowing[0,3,0] = 1.
     # The observed row holds; its whole reads it through the store's
-    # Sigma, tanh of its one entry (which starts at a random size).
+    # Sigma: its one entry (which starts at a random size) as it stands,
+    # held within 0 to 1. A column-normalized Sigma is linear
+    # (``NormalizeConcepts``, default true since 208fc64bae).
     assert cs.placement_context(0)[3] == 1.
-    assert cs.placement_context(0)[first] == torch.tanh(_entry(cs, first, 3))
+    assert cs.placement_context(0)[first] == _entry(cs, first, 3).clamp(0, 1)
 
 
 def test_batch_rows_never_prime_each_other():
@@ -43,7 +45,7 @@ def test_batch_rows_never_prime_each_other():
     cs._observed_knowing[1,6,0] = 1.
     assert cs.placement_context(0)[3]==1 and cs.placement_context(0)[6]==0
     assert cs.placement_context(1)[6]==1 and cs.placement_context(1)[3]==0
-    assert cs.placement_context(0)[first]==torch.tanh(_entry(cs, first, 3))
+    assert cs.placement_context(0)[first]==_entry(cs, first, 3).clamp(0, 1)
 
 
 def test_part_graph_uses_the_constructed_relation_capacity(monkeypatch):
