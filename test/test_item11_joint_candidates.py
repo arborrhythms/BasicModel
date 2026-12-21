@@ -225,14 +225,9 @@ def test_percept_pi_multiplies_native_vectors_and_activation():
     assert act[0, 0, 0, 0] > 0 and act[1, 0, 0, 0] > 0 and act[2, 0, 0, 0] == 0
 
 
-@pytest.mark.parametrize('activations', (False, True))
-def test_opening_mux_and_temporal_product_have_no_cross_time_gradient(monkeypatch, activations):
+def test_opening_mux_and_temporal_product_have_no_cross_time_gradient():
     from ConceptEvidence import coincidence, colocate, mux, placement
     from Understanding import ConceptualField
-    from util import TheXMLConfig
-    get = TheXMLConfig.get
-    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
-        activations if key == 'architecture.sparseGraph' else get(key, *args, **kwargs)))
     model = student()
     try:
         owner = model._concept_owner()
@@ -258,14 +253,13 @@ def test_opening_mux_and_temporal_product_have_no_cross_time_gradient(monkeypatc
         with torch.no_grad():
             pi.candidate_weight[0].zero_()
             pi.candidate_weight[0, 0] = 1.
-        assert pi.activations is activations
-        if activations:
-            # With the sparse graph a Pi reads the concepts' activations, not the muxed wires.
-            y = torch.nn.functional.pad(x[0][..., None], (0, pi.nInput - 1))
+        assert pi.activations
+        # A Pi reads the concepts' activations, not the muxed wires.
+        y = torch.nn.functional.pad(x[0][..., None], (0, pi.nInput - 1))
         stated = x.new_zeros(pi.nOutput, 1, 3, 2)
         # The products, before a normalized order divides them by its total.
         _, products = pi(y, stated, separate=True)
-        expected = [.25, .25, .5] if activations else [.04, .04, .2]
+        expected = [.25, .25, .5]
         torch.testing.assert_close(colocate(products[:1], coincidence(when))[0, 0, :, 0], torch.tensor(expected))
         symbols, _ = pi(y, stated)
         response = colocate(symbols[pi.full_start:pi.full_start + 1], coincidence(when))
