@@ -1592,6 +1592,11 @@ class Attends:
                 if window is not None and window.live is not None:
                     return window.live[lanes, index]
                 return stream_active_live(s.full_live, s.word_slots, stream_plan, index)
+        else:
+            # The loop body closes over these. A captured ``while_loop``
+            # reads every cell of its body, so each holds a value even
+            # where no stream is read.
+            limits = window = lanes = current_live = None
 
         if programs:
             import ContinuousBrick
