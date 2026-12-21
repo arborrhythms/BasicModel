@@ -78,27 +78,6 @@ def test_equal_mass_implications_and_unexpected_evidence_can_change_choice(monke
     assert not implications[:, 2].any() and not contrary[:, 2].any()
 
 
-def test_live_menu_enqueue_and_thought_do_not_project(tmp_path, monkeypatch):
-    from RoundProfile import measure
-    from test_item14_tree_operators import supplied, leaves
-    from test_item18_expect import lesson, read
-    from test_item17_places import nominate
-
-    model = lesson(tmp_path, monkeypatch, 'look done enqueue dequeue')
-    try:
-        nominate(model, ('alpha',))
-        trees = supplied(model, monkeypatch, ['dequeue'])
-        with torch.no_grad():
-            _, profile = measure(lambda: read(model, 'alpha'))
-        assert len(leaves(trees[-2])) == 1 and not leaves(trees[-1])
-    finally:
-        model.End()
-    assert profile['networks']['Attention']['calls'] > profile['networks']['Sensation']['calls'] > 0
-    traversals = profile['traversals']
-    assert any(key.startswith('Sensation/') for key in traversals)
-    assert not any(key.startswith(('Attention/', 'Cognition/')) for key in traversals)
-
-
 def test_withheld_detail_cannot_enter_visible_context_or_its_gradient():
     from LookForecast import LookForecast
     evidence = torch.rand(B, 2, V, 2, requires_grad=True)
@@ -127,58 +106,3 @@ def test_mixed_projection_demand_uses_one_dispatch_packet():
         lambda: dispatch([1, 2], [False, False], torch.tensor([True, False])))
     assert result == (False, True, {1, 2})
     assert reads['by_method'] == {'tolist': 1}
-
-
-@pytest.mark.parametrize('speak', [False, True])
-def test_fixed_schedule_looks_once_and_preserves_reconstruction(monkeypatch, speak):
-    from Assessment import begin_echo_lesson
-    from Attention import ComposeRounds
-    from Language import LanguageSpace
-    from RoundProfile import measure
-    from test_item11_joint_candidates import student
-
-    act = LanguageSpace.TREE_OPERATORS.index("act")
-    choose = ComposeRounds.choose
-
-    def script(self, chooser, scores, *args, **kwargs):
-        turn = int(self.turn)
-        if turn == 0:
-            column = chooser._look_menu_columns[0]
-        elif turn == 1:
-            column = chooser._push_menu_column[0]
-        elif turn == 2 and speak:
-            column = chooser._tree_menu_columns[act]
-        else:
-            column = chooser._look_menu_columns[1]
-        forced = torch.full_like(scores, -16.)
-        forced[:, column] = 16.
-        return choose(self, chooser, forced, *args, **kwargs)
-
-    monkeypatch.setattr(ComposeRounds, 'choose', script)
-
-    def run(enabled):
-        model = student()
-        try:
-            begin_echo_lesson(model)
-            model.eval()
-            model._install_unit_span_fn()
-            model._fixed_round_schedule = True
-            assert model.project_on_demand is False
-            model.project_on_demand = enabled
-            with torch.no_grad():
-                report, profile = measure(lambda: model.understand(model.inputSpace.prepInput(['hi'])))
-            return report.input_reconstruction.sentence_costs, profile
-        finally:
-            model.End()
-
-    # Replay the process's fresh draw, including the model initialization.
-    initial = torch.get_rng_state()
-    reference, full = run(False)
-    torch.set_rng_state(initial)
-    # Project-on-demand may stop before the fixed schedule's last round,
-    # so the two runs need not leave the generator in one state.
-    actual, demand = run(True)
-    assert torch.equal(actual, reference)
-    assert full['networks']['Sensation']['calls'] > demand['networks']['Sensation']['calls'] == 1
-    assert full['networks']['Action']['calls'] > demand['networks']['Action']['calls'] == int(speak)
-    assert not any(key.startswith('Attention/') for key in demand['traversals'])

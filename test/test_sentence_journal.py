@@ -58,72 +58,6 @@ def test_program_reads_the_journal_by_its_column_and_keeps_value_gradients():
     assert clock_reads == [7]
 
 
-def test_word_and_closing_leave_inactive_rows_unchanged(tmp_path, monkeypatch):
-    from test_meronomy_ladder import _build_ladder_variant
-    import util
-    monkeypatch.setattr(util, 'TheCompileBackend', 'none')
-    model = _build_ladder_variant(tmp_path, 'row_isolation', [
-        ('<architecture>', '<architecture><composeTemperature>0.2</composeTemperature>'),
-        ('<occurrenceCapacity>8</occurrenceCapacity>', '<occurrenceCapacity>16</occurrenceCapacity>')])
-    model._tensor_peer_while_eager = True
-    model._chart_compose_per_word = lambda: None
-    model._install_unit_span_fn()
-    from reading_fixtures import read_in_source_order, take_offered_rules
-    read_in_source_order(model, monkeypatch)
-    # The loop takes the rounds (item 1.4, step 4 iii): each is supplied.
-    take_offered_rules(model, monkeypatch)
-    chooser = model.languageSpace._tree_layer(2).chooser
-    score_unary = chooser.score_unary
-    def prefer_unary(*args, **kwargs):
-        stop, unary = score_unary(*args, **kwargs)
-        return stop, torch.full_like(unary, 1e6)
-    monkeypatch.setattr(chooser, 'score_unary', prefer_unary)
-    allowed = None
-    operations, stray, changed, inactive_words = [], [], [], []
-    choose = model.languageSpace.choose_operation
-    def observe_choice(state, gate, **kwargs):
-        result = choose(state, gate, **kwargs)
-        if kwargs.get('legality'):
-            return result
-        choice = result[0] if isinstance(result, tuple) else result
-        operations.append(int(choice.applied.sum()))
-        if allowed is not None:
-            stray.append(int((choice.applied & ~allowed).sum()))
-        return result
-    monkeypatch.setattr(model.languageSpace, 'choose_operation', observe_choice)
-    run = model._run_sentence_word_bricks
-    def observe_words(*args, **kwargs):
-        compose = args[-1]
-        def observe(payload, index, live, lang, stm, *, at_close=None, **kwargs):
-            nonlocal allowed
-            if kwargs.get('legal'):
-                # A reading of what the round could take changes nothing.
-                return compose(payload, index, live, lang, stm, at_close=at_close, **kwargs)
-            allowed = payload[7].reshape(-1).bool()
-            inactive = ~allowed
-            inactive_words.append(int(inactive.sum()))
-            before = tuple(v.clone() for v in (*lang, *stm))
-            result = compose(payload, index, live, lang, stm, at_close=at_close, **kwargs)
-            for field, (old, new) in enumerate(zip(before, (*result[0], *result[1]))):
-                if not torch.equal(old[inactive], new[inactive]):
-                    changed.append((model._open_sentence_slot, int(index), field))
-            return result
-        return run(*args[:-1], observe, **kwargs)
-    monkeypatch.setattr(model, '_run_sentence_word_bricks', observe_words)
-    try:
-        raw = model.inputSpace.prepInput(['2 plus 3', ''])
-        with torch.no_grad():
-            model(raw)
-        assert sum(inactive_words) > 0
-        assert sum(operations) > 0
-        assert not any(stray), f'operations outside the open sentence: {stray}; changed={changed}'
-        assert changed == [], f'inactive row state changed: {changed}'
-    finally:
-        model.End()
-        model.symbolSpace.soft_reset()
-        torch._dynamo.reset()
-
-
 def test_deep_meaning_projection_accepts_configured_sentences():
     from Language import LanguageSpace
     words = 1200
@@ -183,45 +117,6 @@ def test_program_keeps_the_identity_leaf_stamp_before_reference_resolution():
     assert entry.concept_ids.tolist()==[101,102]
     assert model.symbolSpace._word_reference_orders.tolist()==[[0,2]]
     assert clock_reads == [7]
-
-
-
-def test_identity_admission_uses_the_deposited_word_order(tmp_path, monkeypatch, eager_reading):
-    from Memory import ShortTermMemory
-    import ChunkJournal
-    from Memory import STMChunks
-    from test_compiled_word_chunk import _tiny_canonical_model
-    from What import What
-    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8',
-        concept_rows=128, input_width=16, batch_size=1, chooser_depth=1,
-        training_overrides={'reconstructionPlacement': 'eager'},
-        architecture_overrides={'answerSynthesis': False})
-    model._tensor_peer_while_eager = True
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(model, monkeypatch)
-    model._chart_compose_per_word = lambda: None
-    deposit, push = ShortTermMemory.functional_push_step_masked, ChunkJournal.push
-    expected, observed = [], []
-    def deposited(*args, **kwargs):
-        result = deposit(*args, **kwargs)
-        expected.append(STMChunks.stack_view(result)[2][:, 0].clone())
-        return result
-    def opening(state, scope, active, **kwargs):
-        if active.any():
-            torch.testing.assert_close(STMChunks.stack_view(state)[2][:,0][active], expected[-1][active], rtol=0, atol=0)
-            observed.append(True)
-        return push(state, scope, active, **kwargs)
-    monkeypatch.setattr(ShortTermMemory, 'functional_push_step_masked', staticmethod(deposited))
-    monkeypatch.setattr(ChunkJournal, 'push', opening)
-    try:
-        # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
-        from nomination_fixtures import nominated_sentences; nominated_sentences(model, ['a b'])
-        raw = model.inputSpace.prepInput(['a b'])
-        model.runBatch(train=False, batchSize=1, split='validation',
-            batch_override=(raw, torch.empty(1, 0)), questions=(What.present(0, split='validation'),))
-        assert observed
-    finally:
-        model.End()
 
 
 def test_unresolved_typed_admission_keeps_the_scored_source_reference():

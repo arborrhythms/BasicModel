@@ -155,24 +155,6 @@ def test_radix_multibyte_percept_stamps_sigma():
     assert int(cb.fold_sequence(chunk)[0]) == Codebook.FOLD_SIGMA
 
 
-def test_forward_keeps_the_property_basis_without_a_word_analysis_dictionary(monkeypatch):
-    m = _model()
-    # The words reach WholeSpace's analysis when a push puts them on the tree;
-    # the loop forces no push and an untaught chooser under learned legality
-    # takes none, so the reading is supplied (in the test only).
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(m, monkeypatch)
-    ws = m.wholeSpace
-    basis = ws.subspace.what
-    assert isinstance(basis, Codebook) and basis.ramsification is not None
-    before = basis.getW().detach().clone()
-    with torch.no_grad():
-        m.forward(_batch(m))
-    assert not hasattr(ws, 'analysis_store')
-    assert ws._stage0_indices is None
-    torch.testing.assert_close(basis.getW(), before, rtol=0, atol=0)
-
-
 def test_property_passes_never_mint_symbolic_word_winners():
     m = _model()
     assert len(m.conceptualSpaces) > 1
@@ -265,8 +247,6 @@ def test_codebook_extras_roundtrip():
     assert cb2.ramsification_max_order == 3
     assert torch.equal(cb2.ramsification, cb.ramsification)
     assert cb2.abstraction_order(4) == 2               # derived, stable
-
-
 
 
 def test_model_blob_carries_ps_ramsification():

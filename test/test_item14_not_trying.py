@@ -131,52 +131,6 @@ def _finished(monkeypatch):
     return seen
 
 
-def test_d_a_walk_that_tries_and_misses_costs_less_than_one_that_takes_nothing(
-        tmp_path, monkeypatch, eager_reading):
-    """With ``look`` and ``done`` running, a sentence read with no look
-    and read with one look that finds nothing (both forced from outside, in
-    the test only): the first takes ``done`` alone and pays MAX_N; the
-    second does not, and costs less. Each pays C(O) on its answer's length
-    alone, at ``minimalWFF`` 8, and nothing for its look or its ``done``."""
-    import Attention
-    from Assessment import begin_echo_lesson
-    from Language import answer_length_cost
-    from test_item14_single_output import running, forced_looks
-    from test_item17_echo import echo
-    from test_item17_places import nominate
-    model = running(tmp_path, monkeypatch, 'look', architecture={'minimalWFF': 8})
-    try:
-        begin_echo_lesson(model)
-        nominate(model, ('This', 'is', 'Felix', 'Felix This is'))
-        seen = _finished(monkeypatch)
-        forcing = forced_looks(monkeypatch)
-        select = Attention.select_occurrence
-
-        def missed(probabilities, **kwargs):
-            return torch.full_like(select(probabilities, **kwargs), -1)
-        monkeypatch.setattr(Attention, 'select_occurrence', missed)
-        costs = {}
-        for looks in (0, 1):
-            forcing.clear(); forcing['looks'] = looks; seen.clear()
-            with torch.no_grad():
-                echo(model, 0, 'Felix This is', train=False, optimizer=None)
-            model.End()
-            (path,) = seen
-            print('looks', looks, '| cost', path['cost'], '| not trying', float(path['not_trying'][0]),
-                  '| answer', path['answer'], '| its charge', path['length'])
-            costs[looks] = path
-        none = model.languageSpace.not_trying_cost
-        assert float(costs[0]['not_trying'][0]) == none
-        assert float(costs[1]['not_trying'][0]) == 0.
-        for path in costs.values():
-            length, capacity = path['answer']
-            assert capacity > 0
-            assert path['length'] == float(answer_length_cost(length.float(), capacity)[0])
-        assert costs[1]['cost'] < costs[0]['cost']
-    finally:
-        model.End()
-
-
 def test_e_the_gradient_reaches_the_compose_chooser_and_lowers_done(tmp_path, monkeypatch, eager_reading):
     """With ``look`` and ``done`` running, the cost of not trying on a
     sentence has a gradient on the compose chooser's weights, and a step

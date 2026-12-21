@@ -99,50 +99,6 @@ def test_1_a_row_of_the_first_pi_has_one_modality(tmp_path, monkeypatch, eager_r
         model.End()
 
 
-def test_2_a_words_symbol_returns_its_rows_and_no_others(tmp_path, monkeypatch, eager_reading):
-    """A request of one word's symbol alone, on a sentence of four known
-    words: the look returns that word's row and the rows of its runs and
-    bytes; no row of a form found only in another word, and no row of a
-    longer form that holds the word."""
-    import SentenceAttends
-    words = ('This', 'is', 'Felix', 'Ciao')
-    text = ' '.join(words)
-    from taught_cut import taught_cut
-    model = model_with(tmp_path, monkeypatch, words + (text,), cut=taught_cut())
-    try:
-        bank = opened_bank(model, monkeypatch, text)
-        from test_item17_places import staged
-        target = 'Felix'
-        at = staged(model).index(target)
-        concepts = model._attention_word_concepts
-        # This request is for Felix alone. Its untaught Sigma also reads
-        # neighboring percepts at random weights.
-        from symbol_fixtures import centre_only
-        owner = model._concept_owner()
-        centre_only(owner, *sorted(set(owner._concept_allocator.brought.values())))
-        lo, hi = (int(v) for v in bank.where[0, at])
-        request = SentenceAttends.word_request(model, concepts, torch.tensor([at]))
-        with torch.no_grad():
-            _, _, lit = SentenceAttends.look(model, bank, request, bank.activity)
-            rows, values = SentenceAttends.returned(bank, lit)
-        returned = [int(r) for r in rows[0].tolist() if r >= 0]
-        read = spans_read(model, bank)
-        inside = {row for row, spans in read.items() if spans and all(lo <= a and b <= hi for a, b in spans)}
-        within = {row for row, spans in read.items() if any(lo <= a and b <= hi for a, b in spans)}
-        elsewhere = {row for row, spans in read.items() if spans and all(b <= lo or a >= hi for a, b in spans)}
-        longer = {row for row, spans in read.items() if any(a <= lo and hi <= b and b - a > hi - lo for a, b in spans)}
-        print(dict(word=target, span=(lo, hi), returned=returned,
-                   values=[round(float(v), 4) for v in values[0][rows[0] >= 0]],
-                   within=sorted(within), inside_only=sorted(inside), elsewhere=sorted(elsewhere),
-                   longer=sorted(longer)))
-        assert returned
-        assert inside <= set(returned), "the word's row and its runs' and bytes' rows are returned"
-        assert not set(returned) & elsewhere, 'no row of a form found only in another word'
-        assert not set(returned) & (longer - within), 'no row of a longer form that holds the word'
-    finally:
-        model.End()
-
-
 def test_3_a_concepts_ask_is_its_own_and_its_symbol_is_passed_only_from_above(tmp_path, monkeypatch, eager_reading):
     """The request is over concepts. A what's concept and a place's concept
     asked together pass what each passes asked alone. Its symbol's Pi
@@ -337,69 +293,5 @@ def test_6_a_concept_for_in_one_slot_and_against_in_another_shows_both(tmp_path,
         print(dict(slot_for=evidence[0].tolist(), slot_against=evidence[1].tolist(), symbol=lanes.tolist()))
         assert float(evidence[0, 0]) > 0 and float(evidence[1, 1]) > 0
         assert float(lanes[0]) > 0 and float(lanes[1]) > 0, 'both lanes, nothing netted between slots'
-    finally:
-        model.End()
-
-
-def test_7_the_answers_charge_reaches_the_request_of_a_look(tmp_path, monkeypatch, eager_reading):
-    """On a training step whose looks, the last word first, are pushed and
-    whose oldest tree entry is then acted on (spoken output
-    requires an act emission, a6802ab33b; Alec, 2026-12-07: "if act() is not
-    voluntary chosen, no action happens"), each look's request that word's
-    symbol (taken as a leaf and made small, in the test only), the gradient
-    of the answer's cost reaches a request. Under ``viterbiCredit`` the
-    ascent is detached (``_pump_up``) and the look takes one-step Bellman
-    credit instead, so answer loss reaches the request only with that
-    credit off (as in ``test_item14_single_output``'s test c)."""
-    import SentenceAttends
-    import SentencePath
-    from AttentionLesson import supplied_reading
-    from test_item14_single_output import supervise
-    from test_item17_echo import echo
-    text = 'This is Felix'
-    from taught_cut import taught_cut
-    model = model_with(tmp_path, monkeypatch, ('This', 'is', 'Felix', text), cut=taught_cut(),
-                       rules='look enqueue act done', architecture={'viterbiCredit': False})
-    try:
-        assert not model.attention_network.viterbi_credit
-        supervise(model, monkeypatch, [text])
-        # The looks, the push of each unit, act, then done, forced
-        # in the test only.
-        from test_item14_tree_operators import supplied
-        supplied(model, monkeypatch, ['act'])
-        requests = []
-
-        def kept_request(model_, concepts, index):
-            # Choose an interior perceptual request in this model's learned
-            # coordinates. A fixed conceptual amplitude can invert to more
-            # than the occurrence owns, or to its absent polarity.
-            owner = model_._concept_owner()
-            target = int(concepts[0, index[0]])
-            percept = owner.basic_percepts.words[target]
-            sigma = owner.order_zero
-            value = sigma.value.new_tensor([[[[.25, 0.]]]])
-            zero = owner._read_percept_lanes(value, [percept], range(sigma.nOutput),
-                publish=False, keep=False)[:, :, 0]
-            request = torch.cat((zero, zero.new_zeros(owner.nVectors - len(zero), 1, 2)))
-            request = request.detach().requires_grad_()
-            requests.append(request)
-            return request
-        monkeypatch.setattr(SentenceAttends, 'word_request', kept_request)
-        cost, norms = SentencePath.answer_cost, []
-
-        def differentiated(model_, construction, *args, **kwargs):
-            value = cost(model_, construction, *args, **kwargs)
-            live = [request for request in requests if request.requires_grad]
-            if live:
-                grads = torch.autograd.grad(value.sum(), live, retain_graph=True, allow_unused=True)
-                norms.append([0. if g is None else float(g.norm()) for g in grads])
-            requests.clear()
-            return value
-        monkeypatch.setattr(SentencePath, 'answer_cost', differentiated)
-        with supplied_reading(model, [['Felix', 'This', 'is']]):
-            echo(model, 0, text, train=True, optimizer=model.getOptimizer())
-        model.End()
-        print(dict(gradient_on_each_look_request=norms))
-        assert norms and any(value > 0 for row in norms for value in row)
     finally:
         model.End()

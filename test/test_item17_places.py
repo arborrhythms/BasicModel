@@ -261,46 +261,6 @@ def test_a_place_concept_asked_lights_its_own_readings_band(tmp_path, monkeypatc
         model.End()
 
 
-def test_the_request_for_a_place_at_an_untaught_start(tmp_path, monkeypatch):
-    """Measure the request and its gradient over place concepts after one training presentation."""
-    import SentenceAttends
-    from test_item18_expect import read
-    model = model_for(tmp_path, monkeypatch)
-    # The looks are chosen among the legal operators: with learned legality
-    # (item 1.2, on by default) the untaught chooser takes no look.
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
-    try:
-        nominate(model, ('This is Felix.', 'That is Ciao.', 'Here is Felix.', 'Who is there?'))
-        basic, concept = declared_places(model)
-        asked = []
-        read(model, 'This is Felix.', training=True, optimizer=model.getOptimizer(lr=.01))
-        model.End()
-        original = model.inputSpace.look_network.look
-        def requested(encoded, active=None):
-            request = original(encoded, active)
-            if request.requires_grad:
-                request.retain_grad()
-            asked.append(request)
-            return request
-        monkeypatch.setattr(model.inputSpace.look_network, 'look', requested)
-        read(model, 'This is Felix.', training=True, optimizer=model.getOptimizer(lr=0.))
-        model.End()
-        rows = torch.tensor(sorted(concept.values()))
-        values = [request[rows, 0, 0].detach() for request in asked]
-        grads = [request.grad[rows, 0] if request.grad is not None else None for request in asked]
-        codes = model._concept_owner().similarity_codebook.W.detach()[rows]
-        print(dict(looks=len(asked), asked=[v.tolist() for v in values],
-                   gradient=[None if g is None else g.abs().sum().item() for g in grads],
-                   requires_grad=[request.requires_grad for request in asked],
-                   whole_gradient=[None if r.grad is None else r.grad.abs().sum().item() for r in asked],
-                   codes_norm=codes.norm(dim=-1).tolist()))
-        assert asked and float(values[0].max() - values[0].min()) < 1e-3
-        # A focused look delivers a gradient to at least one requested place concept.
-        assert any(g is not None and float(g.abs().sum()) > 0. for g in grads)
-    finally:
-        model.End()
-
-
 def staged_forms(model, text):
     """The forms a reading of ``text`` stages, in order."""
     from test_item18_expect import read

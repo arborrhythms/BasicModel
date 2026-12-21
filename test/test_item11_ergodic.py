@@ -20,67 +20,6 @@ def task(motor, enabled):
     return network, network, lambda: network(lanes)
 
 
-@pytest.mark.parametrize('motor', [False, True])
-def test_parameter_draw_escapes_zero_symmetry_and_learns_clean_target(motor):
-    target = torch.tensor([[.25, -.25], [-.25, .25]])
-    for enabled in (False, True):
-        network, stage, read = task(motor, enabled)
-        with torch.no_grad():
-            for param in network.parameters():
-                param.zero_()
-        opt = torch.optim.Adam(network.parameters(), lr=.025)
-        # Opposite labels cancel for any input-independent output. At zero
-        # the clean exponents have zero derivative; verify symmetry breaks
-        # within the opening redraws (a single redraw can land entirely <= 0).
-        saw_pi_grad = False
-        saw_asym = False
-        for step in range(80):
-            opt.zero_grad()
-            value = read()
-            (value - target).square().mean().backward()
-            if step < 4:
-                saw_pi_grad = saw_pi_grad or bool(stage.pi.raw.grad.ne(0).any())
-                saw_asym = saw_asym or bool(value[:, 0].ne(value[:, 1]).any())
-                if step == 3:
-                    assert saw_pi_grad == enabled
-                    assert saw_asym == enabled
-            if not enabled:
-                assert not stage.pi.raw.grad.ne(0).any()
-                assert not value[:, 0].ne(value[:, 1]).any()
-            network.paramUpdate()
-            opt.step()
-        network.eval()
-        result = read()
-        if enabled:
-            assert (result - target).square().mean() < target.square().mean() / 2
-        else:
-            assert torch.equal(result, torch.zeros_like(target))
-            assert all(not p.any() for p in network.parameters())
-
-
-@pytest.mark.parametrize('motor', [False, True])
-def test_disabled_zero_sigma_and_eval_are_bit_exact_including_gradients(motor):
-    clean, _, base = task(motor, False)
-    noisy, stage, observed = task(motor, True)
-    noisy.load_state_dict(clean.state_dict(), strict=True)
-    def evaluate(model, fn):
-        result = fn()
-        return result, torch.autograd.grad(result.sum(), tuple(model.parameters()), allow_unused=True)
-    reference = evaluate(clean, base)
-    noisy.eval()
-    torch.testing.assert_close(evaluate(noisy, observed), reference, rtol=0, atol=0)
-    noisy.train()
-    noisy.set_sigma(0)
-    torch.testing.assert_close(evaluate(noisy, observed), reference, rtol=0, atol=0)
-    noisy.set_sigma(.5)
-    current = observed()
-    assert not torch.equal(current, reference[0])
-    assert torch.equal(current, observed())  # recomputation within a step
-    noisy.paramUpdate()
-    assert not torch.equal(current, observed())
-    assert stage.pi.weights().min() >= 0
-
-
 @pytest.mark.parametrize('certainty', [False, True])
 def test_certainty_anneals_only_updated_channels(certainty):
     layer = SigmaPi4Layer(4, 3, 2, ergodic=True, certainty=certainty, nonneg_sigma=True)
@@ -117,46 +56,6 @@ def test_compiled_draw_is_reusable_without_retracing(enabled):
     assert count.frame_count == 1
 
 
-def test_xml_and_cached_model_step_reach_motor_and_stack_once(monkeypatch):
-    from Models import BaseModel
-    from SigmaPi4 import SigmaPi4Stack
-    from util import TheXMLConfig
-
-    values = {'architecture.ergodic': True, 'architecture.training.certainty': True,
-              }
-    get = TheXMLConfig.get
-    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs:
-                        values[key] if key in values else get(key, *args, **kwargs))
-    owner = torch.nn.Module()
-    owner.spaces = ()
-    owner.ergodic = True
-    owner.motor = MotorNetwork(4, 12, encoding=NS(fields_width=2, proprio_width=1, stm_width=1))
-    owner.stack = SigmaPi4Stack(2, 4)
-    stage = owner.motor.stages[0]
-    first, pi = owner.stack.stages[0].pi.noise, stage.pi.noise
-    BaseModel.set_sigma(owner, 0)
-    assert not first.offset.any() and not pi.offset.any()
-    BaseModel.set_sigma(owner, .5)
-    owner.stack.stages[0].pi.raw.grad = torch.ones_like(owner.stack.stages[0].pi.raw)
-    monkeypatch.setattr(owner, "modules", lambda: pytest.fail("rescanned module tree"))
-    stage.pi.raw.grad = torch.ones_like(stage.pi.raw)
-    BaseModel.paramUpdate(owner)
-    assert first.observations.eq(1).all() and pi.observations.eq(1).all()
-    assert first.offset.any() and pi.offset.any()
-
-
-def test_motor_query_fullgraph_keeps_parameter_gradients():
-    network, _, read = task(True, True)
-    compiled = torch.compile(read, backend='aot_eager', fullgraph=True)
-    for _ in range(2):
-        expected, actual = read(), compiled()
-        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
-        params = tuple(network.stages.parameters())
-        torch.testing.assert_close(torch.autograd.grad(actual.sum(), params),
-                                   torch.autograd.grad(expected.sum(), params), rtol=0, atol=0)
-        network.paramUpdate()
-
-
 def test_wide_zero_exponents_have_consistent_descent_at_motor_rate():
     layer = SigmaPi4Layer(128, 32, 16, ergodic=True, nonneg_sigma=True, zero=True)
     pi = layer.pi
@@ -182,21 +81,3 @@ def test_wide_zero_exponents_have_consistent_descent_at_motor_rate():
     assert pi(x).mean() < 1
     # Without exploration the weights began at exactly zero.
     assert layer.sigma.coefficients().mean() > 0
-
-
-def test_sigma_cache_follows_installation_and_replacement():
-    from Models import BaseModel
-    owner = torch.nn.Module()
-    owner.spaces = ()
-    owner.ergodic = True
-    BaseModel.set_sigma(owner, 0.)
-    for _ in range(2):
-        owner.motor_network = MotorNetwork(4, 12, encoding=NS(
-            fields_width=2, proprio_width=1, stm_width=1), ergodic=True, certainty=True)
-        pi = owner.motor_network.stages[0].pi
-        BaseModel.set_sigma(owner, 0.)
-        assert not pi.noise.offset.any()
-        BaseModel.set_sigma(owner, .5)
-        pi.raw.grad = torch.ones_like(pi.raw)
-        BaseModel.paramUpdate(owner)
-        assert pi.noise.offset.any() and pi.noise.observations.eq(1).all()

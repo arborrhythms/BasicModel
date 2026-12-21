@@ -17,43 +17,6 @@ def test_inventory_comparison_checks_optimizer_and_stream(tmp_path):
         with pytest.raises(AssertionError,match=key):compare_states(a,b)
 
 
-@pytest.mark.usefixtures('taught_models')
-def test_stepped_trace_and_provenance_preserve_read_and_state(tmp_path,monkeypatch,eager_reading):
-    import Assessment
-    from postmerge_word_lanes import native_provenance,word_deposits
-    from test_assessment import snapshot,equal
-    from test_compiled_word_chunk import _tiny_canonical_model
-    model=_tiny_canonical_model(tmp_path,monkeypatch,batch_size=1)
-    model._tensor_peer_while_eager=True
-    # A word is deposited only at a round that enqueues it, and the loop
-    # forces no enqueue (572b84e38b, f33463d869): the reading is supplied.
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(model,monkeypatch)
-    try:
-        # The forms are words, nominated by MTM before these readings.
-        from nomination_fixtures import nominated_forms
-        nominated_forms(model,['alpha beta novel'])
-        model.understand(model.inputSpace.prepInput(['alpha beta']));model.End()
-        before=snapshot(model)
-        plain=Assessment.read_sentence(model,'alpha novel',trace=True)
-        records=[]; deposits=[]
-        # The stepped observer of the walk is Assessment's own trace since
-        # the loop of looks (it follows Attends.run); the lane observers stay.
-        with native_provenance(records.append), word_deposits(deposits.append):
-            observed=Assessment.read_sentence(model,'alpha novel',trace=True)
-        assert records and records[-1]['words']
-        assert any(row['kind']=='deposit' and row['count'] for row in deposits)
-        assert all(not row['negative'] for row in deposits if row['kind']=='deposit')
-        trace=observed['attention']['trace']
-        assert trace and trace['requests'] and trace['turns']
-        assert trace['actions'][0]==observed['attention']['actions']
-        observed['attention']['trace']=plain['attention']['trace']
-        assert observed==plain
-        equal(snapshot(model),before)
-    finally:
-        model.End();model.symbolSpace.soft_reset()
-
-
 def test_size_observer_keeps_maximum_and_counts_only_targets():
     from host_object_inventory import Sizes
     sizes=Sizes([])

@@ -12860,7 +12860,7 @@ The two environment switches are gone. The dynamo and inductor setup-failure `pr
 - `make_fx`: 2 calls in the graph. `torch.export.export`: 2 calls. A `torch.while_loop` body: the right value, nothing written.
 - A model built from a file that names `debugTrace` leaves `choose`, `choice` and `reading` events after one sentence.
 
-Tests that read the file in place of a patch: `test_loop_of_looks.py::test_5_a_read_with_no_sentence_admits_no_word` (it counted calls through a wrapped `choose_look`; passes) and `test_item17_looks.py::test_38a_every_word_is_read_once` (it kept readings through a wrapped `Attends.run`; the file gives it the reading, and it fails on what the pump read, as listed below).
+Tests that read the file in place of a patch: `test_loop_of_looks.py::test_5_a_read_with_no_sentence_admits_no_word` (it counted calls through a wrapped `choose_look`; passes) and `test_debug_trace.py::test_the_model_file_names_the_file_and_a_reading_is_recorded_in_it`, which reads a real model's choices and reading from the file with nothing patched.
 
 ### Removed: the older fused Sigma/Pi, `sigmaPiVersion`, the pipelined schedule
 
@@ -12879,9 +12879,9 @@ Pump run, the 45 files that used `serial_loop` and the files edited, `-n 6 -rf`:
 | 23 | in `test_item14_tree_operators.py` (12), `test_attention_look_act.py` (8), `test_motor_cortex.py` (3): fail the same on untouched `ed485ef0a2` (those three files there: 26 failed, 40 passed) |
 | 1 | the XOR test |
 
-No function fails on the branch that passes on `ed485ef0a2`, other than the 74 that the removed fixture used to move to the other loop; one passes that failed (`test_item14_tree_operators.py::test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing`). Three of the 77 that used the fixture pass under the pump. **The 74 are still in the tree and fail**: the brief says to remove the fixture's callers, and deleting them was not done in this round.
+No function fails on the branch that passes on `ed485ef0a2`, other than the 74 that the removed fixture used to move to the other loop; one passes that failed (`test_item14_tree_operators.py::test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing`). Three of the 77 that used the fixture pass under the pump. **The 74 were then deleted** as the fixture's callers, with six files they left empty (`test_field_learning.py`, `test_grammar_object_leaves.py`, `test_item13_pending_utterance.py`, `test_item14_interpret_uncompiled.py`, `test_item17_root_trace.py`, `test_sentence_gradients.py`). After the deletion the 37 edited test files with `test_doc_links.py` and `test_document_covers.py`, `-n 6 -rf`: **23 failed, 456 passed, 5 skipped, 1 xfailed** in 1000.95 s; the 21 failing functions are all among the 22 that already failed in the 2026-12-20 run. What they claimed is no longer tested under the pump, `test_38a_every_word_is_read_once` among them: the pump read `[0, 1, 2, 2, 2, 2, …]` for `alpha gamma` where the test wanted each unit once.
 
-Passed under the removed loop, fail under the pump (41):
+Deleted: passed under the removed loop, failed under the pump (41):
 
 - `test_cognitive_state_and_attention_network.py`: `test_sentence_loop_runs_only_single_attention_mlp_and_populates_cognitive_state`
 - `test_field_learning.py`: `test_supplied_reading_interprets_each_word_of_the_sentence`
@@ -12916,7 +12916,7 @@ Passed under the removed loop, fail under the pump (41):
 - `test_sentence_gradients.py`: `test_first_and_later_words_keep_the_same_grad_carry_contract`
 - `test_sentence_journal.py`: `test_identity_admission_uses_the_deposited_word_order`, `test_word_and_closing_leave_inactive_rows_unchanged`
 
-Failed under both (33):
+Deleted: failed under both (33):
 
 - `test_abstraction_order_canonical.py`: `test_forward_keeps_the_property_basis_without_a_word_analysis_dictionary`
 - `test_item10_conceptual_selection.py`: `test_live_menu_enqueue_and_thought_do_not_project`
