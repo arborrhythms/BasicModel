@@ -217,7 +217,7 @@ def local(module):
 
 
 def cost_proposals(critic, tape, targets, destinations, *, chunk_rows=2048):
-    """Reduce only after local inversion, preserving contradictory witnesses.
+    """Fit private critic weights to G and return only cost-reducing control dx.
 
     Eager bricks scatter directly into private Q buffers (chunked along T so
     wide field slices stay bounded). During graph export MLX lacks indexed
@@ -241,7 +241,7 @@ def cost_proposals(critic, tape, targets, destinations, *, chunk_rows=2048):
                 tk_c = active[t0:t1].flatten()
                 at_c = ch_c.clamp_min(0)
                 feat_c = tape.state[t0:t1].unsqueeze(2).expand(-1, -1, K, -1).reshape(-1, critic.inputs)
-                dw, ds, db, dx_c = critic.corrections(feat_c, ch_c, goals[t0:t1].flatten(), tk_c, op_inverse=op_inverse)
+                dw, ds, db, dx_c = critic.corrections(feat_c, ch_c, goals[t0:t1].flatten(), tk_c, op_inverse=op_inverse, input_role='control')
                 scale_c = inv_count.index_select(0, at_c)
                 for buffer, change in zip(destinations, (dw, ds, db)):
                     buffer.index_add_(0, at_c, change * scale_c.reshape(-1, *([1] * (change.ndim - 1))))
@@ -252,7 +252,7 @@ def cost_proposals(critic, tape, targets, destinations, *, chunk_rows=2048):
     at = choices.clamp_min(0)
     features = tape.state.unsqueeze(2).expand(-1, -1, rows.size(-1), -1).reshape(-1, critic.inputs)
     goals = goals.flatten()
-    dw, ds, db, dx = critic.corrections(features, choices, goals, take)
+    dw, ds, db, dx = critic.corrections(features, choices, goals, take, input_role='control')
     with torch.autocast(features.device.type, enabled=False):
         if torch.compiler.is_compiling():
             ids = torch.arange(len(critic.names), device=features.device)

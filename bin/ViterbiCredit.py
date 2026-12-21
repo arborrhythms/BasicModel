@@ -411,8 +411,13 @@ class CostTape(NamedTuple):
         """Exact segmented suffix returns. A shorter external page may supply
         (next Q, legal, episode) to bootstrap lanes continuing past its cut.
         """
-        scale = 1.25 * (horizon * max_step + max_terminal)
-        step = self.cost.clamp(0., max_step) / scale
+        # A large illegal-action bound must not dilute terminal accuracy.
+        # Give a worst-case trajectory at most one terminal budget while
+        # preserving all ratios between legal step costs and short horizons.
+        worst = horizon * max_step
+        budget = min(worst, max_terminal) if max_terminal else worst
+        scale = 1.25 * (budget + max_terminal) or 1.
+        step = self.cost.clamp(0., max_step) * (budget / worst if worst else 1.) / scale
         last = torch.where(self.active, self.episode, -1).amax(0)
         lane = torch.arange(last.size(0), device=last.device) % terminal.size(0)
         if terminal.ndim == 1:
