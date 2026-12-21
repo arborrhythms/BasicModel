@@ -646,3 +646,41 @@ def test_native_frontier_passes_plain_and_bound_layouts_to_one_kernel():
         out, ready, steps = _lower(Backend, op, args, {}, None, None)
         assert (out.shape, ready.shape, steps.shape) == (values.shape, flag.shape, (2,))
     _mlx_kernel.cache_clear()
+
+
+def test_full_directory_slice_shares_commit_port_and_partial_slice_survives():
+    from NativeScan import ResidentStages, _rounds
+    from torch.fx.experimental.proxy_tensor import make_fx
+
+    def page(x):
+        computed = x + 1
+        whole = torch.ops.aten.slice.Tensor(computed, 0, 0, x.size(0))
+        subset = computed[1:]
+        return _rounds([computed], 1)[0], computed, whole, subset
+
+    x = torch.randn(9, 2)
+    module = make_fx(page, tracing_mode='fake')(x)
+    marker, = (n for n in module.graph.nodes if n.target == torch.ops.basicmodel.native_rounds.default)
+    stages = ResidentStages(module, marker, lambda m: lambda *a: (*m(*a), True), None, 1)
+    carry, saved, subset, valid = stages.open(x)
+    assert valid and carry is saved and len(stages.saved_names) == 2
+    value, base, same, part, valid = stages.commit((carry + 1,), saved, subset)
+    assert valid and base is same
+    assert torch.equal(value, (x + 1) + 1) and torch.equal(part, base[1:])
+
+
+def test_stable_span_lowering_resists_reversed_ties(monkeypatch):
+    import numpy as np
+    from NativeScan import _lower
+    original = np.argsort
+    def reverse_ties(x, axis):
+        return x.shape[axis] - 1 - original(np.flip(x, axis), axis=axis, kind='stable')
+    monkeypatch.setattr(np, 'argsort', reverse_ties)
+    x = torch.tensor([[3, 1, 3, 1], [0, 0, 0, 0], [-1, 1, -1, 1]])
+    for dim in (0, -1):
+        for descending in (False, True):
+            options = dict(stable=True, descending=descending, dim=dim)
+            actual = _lower(np, 'sort', (x.numpy(),), options, None, None)
+            expected = x.sort(**options)
+            for a, b in zip(actual, expected, strict=True):
+                assert torch.equal(torch.from_numpy(a), b)

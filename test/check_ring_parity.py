@@ -27,7 +27,7 @@ def parameter_errors(reference, actual, names):
         difference = (left.double() - right.double()).abs()
         errors[name] = dict(max_abs=difference.max().item() if difference.numel() else 0.,
                             changed=int((left != right).sum()), dtypes=[str(left.dtype), str(right.dtype)])
-    key = 'precommit.sigma.1.'
+    key = 'precommit.sigma.0.' if 'precommit.sigma.0.steps' in reference else 'precommit.sigma.1.'
     if key + 'steps' in reference and key + 'steps' in actual:
         left = reference[key + 'steps'].double()
         right = actual[key + 'steps'].detach().cpu().double()
@@ -40,7 +40,7 @@ def parameter_errors(reference, actual, names):
             tick = int(trace.abs().argmax())
             bias = int(reference[key + 'bias_column'])
             errors[key + 'x'].update(row=row, pole=pole, peak_sample=tick,
-                                     source='current' if row < bias else 'bias' if row == bias else 'delay',
+                                     source='percept' if bias < 0 else 'current' if row < bias else 'bias' if row == bias else 'delay',
                                      peak_pair=[float(a[tick]), float(b[tick])],
                                      support_flips=int(((a == 0) ^ (b == 0)).sum()),
                                      changed_samples=int(trace.count_nonzero()),
@@ -120,6 +120,7 @@ def execute(args, sequential):
             return execute_page
         NativeScan.compile_page = cpu_page
 
+    journal = f'sigma.{args.sigma_order}.'
     learning = {}
     first_order = None
     if args.audit_sigma_steps:
@@ -127,16 +128,23 @@ def execute(args, sequential):
         record = Operator.record_sample
 
         def sample(op, x, y):
-            if op is getattr(getattr(first_order, '_graph_matrix', None), 'op', None):
+            # Post-commit publication may open an independent, fresh bank.
+            # Stop at the same pre-adoption cut as the aggregate snapshot.
+            if journal + 'count' not in learning and op is getattr(getattr(first_order, '_graph_matrix', None), 'op', None):
                 # The opening sample precedes the recorded loop. The cursor
                 # and journal subsequently travel as ordinary written ports.
-                if 'sigma.1.steps' not in learning:
-                    learning['sigma.1.steps'] = x.new_zeros((args.audit_sigma_steps, *x.shape))
-                    learning['sigma.1.cursor'] = x.new_zeros(1, dtype=torch.long)
-                pos = learning['sigma.1.cursor']
-                learning['sigma.1.steps'].index_copy_(0, pos.clamp_max(args.audit_sigma_steps - 1),
+                if journal + 'steps' not in learning or not op.samples:
+                    learning[journal + 'steps'] = x.new_zeros((args.audit_sigma_steps, *x.shape))
+                    learning[journal + 'cursor'] = x.new_zeros(1, dtype=torch.long)
+                pos = learning[journal + 'cursor']
+                live = getattr(op, 'sample_live', None)
+                if live is not None:
+                    # The aggregate excludes masked drain ticks. Do not
+                    # advance the audit cursor on those ticks either.
+                    x = torch.where(live, x, 0.)
+                learning[journal + 'steps'].index_copy_(0, pos.clamp_max(args.audit_sigma_steps - 1),
                                                        x.unsqueeze(0))
-                pos.add_(1)
+                pos.add_(1 if live is None else live)
             return record(op, x, y)
 
         Operator.record_sample = sample
@@ -180,7 +188,8 @@ def execute(args, sequential):
     def capture(self, *a, **kw):
         nonlocal first_order
         if args.audit_sigma_steps:
-            first_order = self._concept_owner()._concept_allocator.layer(0).orders[0]
+            owner = self._concept_owner()
+            first_order = owner.order_zero if args.sigma_order == 0 else owner._concept_allocator.layer(0).orders[0]
         if compiled and args.engine in ('reference', 'reference-brick') and not records:
             from MLXTraining import ReferenceScan
             self._mlx_runtime = ReferenceScan()
@@ -200,16 +209,29 @@ def execute(args, sequential):
                            for name in ('name','entry','pending','event')},
                       parameters={name:digest(x) for name,x in self.named_parameters()})
         if args.audit_sigma_steps:
-            count = int(learning['sigma.1.cursor'].item())
-            if not 0 < count <= args.audit_sigma_steps or count != int(learning['sigma.1.count'].item()):
-                raise RuntimeError('incomplete first-order Sigma journal')
-            steps = learning['sigma.1.steps'][:count]
-            learning['sigma.1.steps'] = steps
-            total = learning['sigma.1.x'].cpu()
-            learning['sigma.1.bias_column'] = total.new_tensor(first_order._bias_column, dtype=torch.long)
+            count = int(learning[journal + 'cursor'].item())
+            if not 0 < count <= args.audit_sigma_steps or count != int(learning[journal + 'count'].item()):
+                raise RuntimeError(f'incomplete {journal} journal ({count} vs {learning[journal + "count"]})')
+            steps = learning[journal + 'steps'][:count]
+            learning[journal + 'steps'] = steps
+            total = learning[journal + 'x'].cpu()
+            learning[journal + 'bias_column'] = total.new_tensor(getattr(first_order, '_bias_column', -1), dtype=torch.long)
             gap = (steps.cpu().double().sum(0) - total.double()).abs().max()
-            print('Sigma 1 samples', count, 'max accumulation error', float(gap), flush=True)
+            print('Sigma', args.sigma_order, 'samples', count, 'max accumulation error', float(gap), flush=True)
         values = dict(self.named_parameters())
+        if args.audit_places:
+            # Inspect published addresses and code state at the same cut as
+            # parameter digests. Do not insert observations inside the scan.
+            basic = self._concept_owner().basic_percepts
+            ports = {'places.used': basic._place_cone_used,
+                     'places.keys': basic._place_cone_keys,
+                     'places.wires': basic._place_cone_bits.view(torch.float32)}
+            for name, module in self.named_modules():
+                if isinstance(module, MemberCut):
+                    for field in ('codes', 'mean', 'centroid', 'samples', 'uses'):
+                        ports[f'members.{name}.{field}'] = getattr(module, field)
+            values.update(ports)
+            record['parameters'].update((k, digest(x)) for k, x in ports.items())
         if args.audit_learning:
             if not learning:
                 raise RuntimeError('no local learning receipts captured')
@@ -258,7 +280,15 @@ def execute(args, sequential):
     with patch.object(sys,'argv',argv), patch.object(Attends,'run',observed), \
             patch.object(MemberCut,'_generator',generator), patch.object(BasicModel,'runBatch',capture), \
             patch.object(PumpPrograms,'run',ticks if sequential else unexpected_vm if compiled else PumpPrograms.run):
-        bench_tree_pump.main()
+        if args.cpu_bf16:
+            if os.environ.get('BASICMODEL_DEVICE') != 'cpu':
+                raise ValueError('--cpu-bf16 requires BASICMODEL_DEVICE=cpu')
+            def context(*, scaler=True):
+                return torch.autocast('cpu', dtype=torch.bfloat16), None
+            with patch('Models.amp_context', context):
+                bench_tree_pump.main()
+        else:
+            bench_tree_pump.main()
     if len(records) != args.bricks:
         raise RuntimeError('incomplete brick accounting')
     (args.out/(args.mode+'.json')).write_text(json.dumps(records))
@@ -286,8 +316,12 @@ def main():
         'recorded', 'reference', 'reference-brick', 'resident-cpu', 'stages-cpu', 'scan-cpu', 'mlx-native', 'mlx-brick', 'inductor-round', 'inductor-brick'))
     p.add_argument('--audit-learning', action='store_true',
                    help='also compare pre-adoption sample sums, counts, unused mass and Q proposals')
+    p.add_argument('--audit-places', action='store_true',
+                   help='compare the first-Pi place registry and member learner state after publication')
+    p.add_argument('--sigma-order', type=int, choices=(0, 1), default=1)
+    p.add_argument('--cpu-bf16', action='store_true', help='explicitly autocast CPU batches for numerical replay')
     p.add_argument('--audit-sigma-steps', type=int, default=0, metavar='CAPACITY',
-                   help='record each first-order Sigma input before accumulation, including opening')
+                   help='record each selected Sigma input before accumulation, including opening')
     p.add_argument('--trial',type=int)
     p.add_argument('--mode',choices=('sequential','replay'))
     args = p.parse_args()

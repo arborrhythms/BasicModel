@@ -11530,6 +11530,24 @@ For Antigravity, repeat the unit command under MPS BF16 with `--engine mlx-nativ
 
 **CPU receipts.** 207 tests passed in 52.73 s. The two-brick scan matched sequential execution bitwise, including the first-order sample journal and all published parameters. An earlier fresh trial (1729924768) also matched both bricks, with a Brick 1 FP64 re-sum gap of 4.50e-6. The first isolated worktree run lacked the parent Ethics and Freedom documents, causing four link failures. Restoring the normal parent documentation layout resolved all four without modifying tests or link targets.
 
+## CPU resident replay and order-zero tracing from 204433af55
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+python -m pytest -q test/test_resident_mlx.py test/test_doc_links.py test/test_document_covers.py --tb=short
+python test/check_ring_parity.py --engine scan-cpu --dynamic --parallel-wff --compare-drain --audit-sigma-steps 256 --sigma-order 0 --rounds 32 --trial 1958787893 --out /tmp/sig64d
+BASICMODEL_PROFILE_STAGES=1 MLX_DISABLE_COMPILE=1 PYTHONPATH=/tmp/pymlx63:bin:test python test/check_ring_parity.py --cpu-bf16 --engine mlx-brick --rounds 32 --trial 1958787893 --out /tmp/bfring64
+BASICMODEL_PROFILE_STAGES=1 MLX_DISABLE_COMPILE=1 PYTHONPATH=/tmp/pymlx63:bin:test python test/check_ring_parity.py --cpu-bf16 --audit-places --engine mlx-brick --rounds 32 --trial 1958787893 --out /tmp/bfring64b
+```
+
+The resident and documentation suite passed 194 tests. The dynamic CPU scan matched sequential ticks across two bricks. The new per-order audit counted 39 and 29 live order-zero samples. The largest difference between a double sum of those inputs and the stored fp32 accumulation was 7.03e−6 and 7.93e−6 on both sides. Post-adoption reads and inactive drain samples are outside this comparison. Use the same command with --engine mlx-native on ArborStudio to distinguish input change, support flip and accumulation error at the worst row. No CPU result explains a Metal difference of 0.0556 through summation alone.
+
+The last two runs used MLX 0.33.0 with a sitecustomize.py setting mx.set_default_device(mx.cpu), MLX JIT disabled and explicit CPU bf16 autocast on model batches. The first used the parent lowering. The next removed full-directory identity slices and made the MLX stable sort contract explicit, including tied span nominations. --audit-places also compares place keys, used count, prefix bits and member codes, means, centroids and usage after publication. The hardware handoff should omit --cpu-bf16, MLX_DISABLE_COMPILE and the CPU-only PYTHONPATH prefix.
+
+Both CPU MLX comparisons exited nonzero. On B=2 the logical saved ports dropped from 182.26/152.49 to 149.76/119.98 MiB. Exclusive ports dropped from 130.77/108.82 to 98.26/76.32 MiB. Peak was effectively flat at 481.05 versus 481.07 MiB. The two CPU scan times increased from 8505/10532 to 12738/11931 ms on a shared machine. The sort repair addresses equal-key nominations during opening, and does not establish a scan speedup.
+
+Source, counts, strokes, MTM, ring, place seats, keys and wires, identity.basic.pi.raw_values and what.W matched on both replay bricks. Member codes differed by at most 1.49e−8 and 5.96e−8. The largest named parameter differences were 1.014e−5 and 2.261e−5 on order-zero-indexed higher-order candidate banks. Reconstruction was 0.64816600/0.84701431 sequential and 0.64816493/0.84701300 on replay. The CPU results rule out a deterministic large error in these CPU layouts. They do not establish Metal parity. On hardware compare place and member receipts before attributing the 1.0 first-Pi change or the 0.2586 what.W difference to numeric rounding.
+
 ## ArborStudio MPS bf16 & `mlx-brick` verification (`508e73f7d7`)
 
 Merged `origin/codex/item10-mlx-members` (`d265c30d89`) onto `096d4e4837` (`508e73f7d7`). Local CPU verification passed `175/175` tests (`test_resident_mlx.py`, `test_identity_credit.py`, `test_doc_links.py`). All ArborStudio runs executed sequentially at `/private/tmp/arbor-verify` (`508e73f7d7`, `BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1`).

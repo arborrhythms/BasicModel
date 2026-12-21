@@ -157,7 +157,25 @@ def _lower(mx, op, args, kw, dtype, shape):
         else:
             d = kw.get("dim", a[0] if a else -1)
             desc = kw.get("descending", a[1] if len(a) > 1 else False)
-        order = mx.argsort(-x if desc else x, axis=d)
+        if op == "sort" and kw.get("stable") and x.shape[d] > 1:
+            # The stable span sorts in merge_occurrences compose two keys
+            # and then partition duplicate nominations. A backend tie here
+            # changes which place reaches the first Pi and member learner.
+            # Restore original order within each equal run without encoding
+            # potentially large input values in the key.
+            order = mx.argsort(x, axis=d)
+            if desc:
+                order = order[_axis(x, d, slice(None, None, -1))]
+            ordered = mx.take_along_axis(x, order, d)
+            different = ordered[_axis(x, d, slice(1, None))] != ordered[_axis(x, d, slice(None, -1))]
+            n = x.shape[d]
+            index_type = mx.int32 if n <= 46340 else mx.int64
+            first = mx.zeros_like(ordered[_axis(x, d, slice(1))], dtype=index_type)
+            runs = mx.cumsum(mx.concatenate((first, different.astype(index_type)), axis=d), axis=d)
+            key = runs * n + order.astype(index_type)
+            order = mx.take_along_axis(order, mx.argsort(key, axis=d), d)
+        else:
+            order = mx.argsort(-x if desc else x, axis=d)
         if op == "topk":
             order = order[_axis(x, d, slice(a[0]))]
         return mx.take_along_axis(x, order, d), order.astype(mx.int64)
@@ -429,6 +447,20 @@ def split_members(module, marker, compile_region, compile_tile, mx):
 class ResidentStages:
     """Keep the recurrence out of the opening and publication compilers."""
     def __init__(self, module, marker, compile_region, advance, width):
+        # Functionalization repeatedly slices the whole concept directory.
+        # Such a read aliases an existing input and needs no separate port
+        # or recurrent instruction. Retain proper subsets and strided reads.
+        for node in tuple(module.graph.nodes):
+            if node.target != torch.ops.aten.slice.Tensor:
+                continue
+            src = node.args[0]
+            before_value, after_value = src.meta.get('val'), node.meta.get('val')
+            if (isinstance(before_value, torch.Tensor) and isinstance(after_value, torch.Tensor)
+                    and before_value.shape == after_value.shape
+                    and before_value.stride() == after_value.stride()
+                    and before_value.storage_offset() == after_value.storage_offset()):
+                node.replace_all_uses_with(src)
+                module.graph.erase_node(node)
         nodes = tuple(module.graph.nodes)
         self.width = width
         split = nodes.index(marker)
