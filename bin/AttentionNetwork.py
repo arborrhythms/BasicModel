@@ -261,7 +261,11 @@ class AttentionNetwork(nn.Module):
         self.__dict__['_prefix_cache'] = None
         #: Whether the first layer and the heads are Sigma/Pi stacks
         #: (``architecture.sigmaPiPredictors``).
-        self.sigma_pi_critic = bool(TheXMLConfig.training('sigmaPiCostCritic', False))
+        if not TheXMLConfig.training('sigmaPiCostCritic', True):
+            raise ValueError('sigmaPiCostCritic=false is retired. Remove the setting to use the Sigma/Pi cost critic.')
+        owner = getattr(operation_layer, '_rule_owner', None)
+        names = getattr(owner, 'rule_names', None)
+        self.sigma_pi_critic = (names is not None) if sigma_pi is None else False
         self.use_sigma_pi = self.sigma_pi_critic or bool(
             TheXMLConfig.get('architecture.sigmaPiPredictors', default=True) if sigma_pi is None else sigma_pi)
         self.width = int(TheXMLConfig.get('architecture.attentionWidth') if width is None else width)
@@ -320,9 +324,6 @@ class AttentionNetwork(nn.Module):
         # A direct, initially indifferent connection from unit_pending.
         self.pending_gain = nn.Parameter(torch.zeros(()))
         self.progress_menu = nn.Parameter(torch.zeros(3, menu_size))
-        # The final row is the explicit idle action.
-        self.register_buffer('local_cost', torch.zeros(menu_size + 1, self.width + 1))
-        self.register_buffer('action_coverage', torch.zeros(menu_size + 1))
 
     def _init_outputs(self, encoding, operation_layer, menu_size):
         from LookNetwork import sigma_pi_stack
@@ -433,9 +434,9 @@ class AttentionNetwork(nn.Module):
             # The child aligns its own named rows before copying parameters.
             return super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                                   missing_keys, unexpected_keys, error_msgs)
-        # Earlier non-local checkpoints have no cost observations.
+        # Drop retired linear cost-table buffers from earlier checkpoints.
         for name in ('local_cost', 'action_coverage'):
-            state_dict.setdefault(prefix + name, torch.zeros_like(getattr(self, name)))
+            state_dict.pop(prefix + name, None)
         # A menu of another size: the rows it does not give start as built.
         current = self.state_dict()
         # Blink is appended to the named menu. Restore the entire learned
@@ -697,15 +698,7 @@ class AttentionNetwork(nn.Module):
                                   logits[:, -1:].expand(-1, 3), (state, q))
         idle = None if self.idle_head is None else F.linear(h, self.idle_head, self.idle_bias)
         scores = self.scores(h, stm)
-        features = F.pad(h.float(), (0, 1), value=1.)
-        cost = features @ self.local_cost.T
-        scores = scores - cost[:, :scores.size(1)]
-        if idle is not None:
-            idle = idle - cost[:, -1:] * idle.new_tensor([0., 1., 0.])
-        raw = [encoded.fields, encoded.tail, encoded.proprio]
-        if self.has_stm:
-            raw.append(encoded.stm)
-        return AttentionRound(scores, encoded, idle, torch.cat([features, *raw], 1))
+        return AttentionRound(scores, encoded, idle, self.predict_value(h))
 
 
 

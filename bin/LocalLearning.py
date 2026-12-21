@@ -2,7 +2,7 @@
 import torch
 
 
-def enable_local_learning(architecture, *, critic=False):
+def enable_local_learning(architecture, *, critic=True):
     """Select local learning in a private training or assessment recipe."""
     from xml.etree import ElementTree as ET
     training = architecture.find('training')
@@ -11,11 +11,9 @@ def enable_local_learning(architecture, *, critic=False):
     flag = training.find('noBackprop')
     if flag is not None and (flag.text or '').strip().lower() in ('false', '0'):
         raise ValueError('noBackprop=false is retired. Remove the setting to use local learning.')
-    if critic:
-        cost = training.find('sigmaPiCostCritic')
-        if cost is None:
-            cost = ET.SubElement(training, 'sigmaPiCostCritic')
-        cost.text = 'true'
+    cost = training.find('sigmaPiCostCritic')
+    if not critic or (cost is not None and (cost.text or '').strip().lower() in ('false', '0')):
+        raise ValueError('sigmaPiCostCritic=false is retired. Remove the setting to use the Sigma/Pi cost critic.')
 
 
 def delta(x, error, eps=1.e-6):
@@ -406,43 +404,17 @@ class LocalTrainingStep:
             self.reconstruct(layer.weight, update / live.sum().clamp_min(1))
 
     def attention(self, network, state, parts):
-        if getattr(network, 'sigma_pi_critic', False):
-            from Language import round_cost, illegal_operator_cost
-            from util import TheXMLConfig
-            horizon = max(1, int(TheXMLConfig.get('architecture.attentionBudget', default=64)))
-            max_step = min(1., max(0., round_cost() + illegal_operator_cost()))
-            weight = float(TheXMLConfig.get('architecture.inverseChainWeight', default=0.))
-            if state.concurrent is not None:
-                max_step += (state.concurrent.size(-1) + 2) * round_cost()
-            returns = state.returns(parts.float().sum(-1), horizon, max_step, inverse_weight=weight, learning=self)
-            return self.cost_credit(network, state, returns)
-        # Multi-sentence cost is available only at close. Never repeat
-        # the answer on earlier segments when a path has one final score.
-        terminal = parts.float().sum(-1)
-        if terminal.ndim == 1:
-            last = state.drain(state.pending.action >= 0).final.episode.amax(1)
-            terminal = terminal[:, None] * (last[:, None] == torch.arange(
-                state.final.action.size(1), device=last.device))
-        result = state.finish(terminal)
-        counts = result.coverage.clamp_min(1)
-        width = network.local_cost.size(1)
-        self.q(network.local_cost, result.change[:, :width] / counts[:, None])
-        self.stats.setdefault(network.action_coverage, torch.zeros_like(counts)).add_(result.coverage)
-        # Grammar/idle rows are disjoint. A lower cost is a higher logit.
-        features = result.witnesses[:, :width-1] / counts[:, None]
-        error = -result.errors / counts
-        self.q(network.idle_head, torch.stack((features[-1]*0, error[-1]*features[-1], features[-1]*0)))
-        self.q(network.idle_bias, error[-1] * error.new_tensor([0., 1., 0.]))
-        h = features[:-1]
-        signal = torch.diag(error[:-1] / network.SIGMA_PI_LOGIT_SCALE)
-        dh = real_target(network.op_head, h, signal, self.q)
-        # The final seven witnesses are the phase indicators. Keep each
-        # chosen row's normalized error paired with its own phase.
-        progress = -result.change[:, -7:] / counts[:, None]
-        self.progress(network, progress)
-        raw = result.witnesses[:, width:-7] / counts[:, None]
-        idle = error[-1] * network.idle_head[1]
-        real_target(network.encoder, raw, torch.cat((dh, idle[None])), self.q)
+        if not getattr(network, 'sigma_pi_critic', False):
+            raise ValueError('sigmaPiCostCritic=false is retired. Remove the setting to use the Sigma/Pi cost critic.')
+        from Language import round_cost, illegal_operator_cost
+        from util import TheXMLConfig
+        horizon = max(1, int(TheXMLConfig.get('architecture.attentionBudget', default=64)))
+        max_step = min(1., max(0., round_cost() + illegal_operator_cost()))
+        weight = float(TheXMLConfig.get('architecture.inverseChainWeight', default=0.))
+        if state.concurrent is not None:
+            max_step += (state.concurrent.size(-1) + 2) * round_cost()
+        returns = state.returns(parts.float().sum(-1), horizon, max_step, inverse_weight=weight, learning=self)
+        return self.cost_credit(network, state, returns)
 
     @torch.no_grad()
     def publish_offline(self, session=None):

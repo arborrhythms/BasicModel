@@ -151,7 +151,7 @@ The read is not yet budgeted: the encoder still reads every admitted row.
 
 ### Dual chooser credit: cost-to-go and cost inversion
 
-Under `noBackprop=true` + `sigmaPiCostCritic`, credit assignment separates spatial/within-tick inversion from temporal control while keeping both halves local and backprop-free (see [FormalSpec.md](FormalSpec.md#dual-chooser-credit-cost-to-go-and-cost-inversion)):
+Under local learning (`noBackprop=true`, `sigmaPiCostCritic=true`, both now always enabled), credit assignment separates spatial/within-tick inversion from temporal control while keeping both halves local and backprop-free (see [FormalSpec.md](FormalSpec.md#dual-chooser-credit-cost-to-go-and-cost-inversion)):
 
 | Surface | Domain | How credit is computed | Tape? |
 | --- | --- | --- | --- |

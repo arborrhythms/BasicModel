@@ -443,7 +443,7 @@
       <refillDrainFirst>false</refillDrainFirst>
       <continuousRefill>false</continuousRefill>
       <noBackprop>true</noBackprop>
-      <sigmaPiCostCritic>false</sigmaPiCostCritic>
+      <sigmaPiCostCritic>true</sigmaPiCostCritic>
       <sigmaPiCostHidden>8</sigmaPiCostHidden>
       <sentencesPerBrick>1</sentencesPerBrick>
       <!-- Order-one sparse components; admission requires four witnesses. -->

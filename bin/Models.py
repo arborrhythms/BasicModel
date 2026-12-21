@@ -8254,7 +8254,6 @@ class BasicModel(BaseModel):
         }
         import GraphPump
         import IdentityCredit
-        from ViterbiCredit import pump_transition
         self._compiled_sentence_regions.update(
             pump_deposit=_compile_region(GraphPump.deposit, static=not exact_pump),
             bind_round=_compile_region(IdentityCredit.bind_round, static=True))
@@ -8285,7 +8284,6 @@ class BasicModel(BaseModel):
                 encoding._compiled_roots = _compile_region(type(encoding).root_view, static=True)
         if critic is not None:
             critic._compiled_cost = _compile_region(type(critic).forward, static=True)
-        self._compiled_sentence_regions['pump_transition'] = _compile_region(pump_transition, static=True)
         _lang = getattr(self, "languageSpace", None)
         if _lang is not None and hasattr(_lang, "sync_enabled_tree_ops"):
             _lang.sync_enabled_tree_ops()
@@ -17668,6 +17666,8 @@ class BasicModel(BaseModel):
         self.lexer = _resolve_lexer()
         if not TheXMLConfig.training("noBackprop", True):
             raise ValueError("noBackprop=false is retired. Remove the setting to use local learning.")
+        if not TheXMLConfig.training("sigmaPiCostCritic", True):
+            raise ValueError("sigmaPiCostCritic=false is retired. Remove the setting to use the Sigma/Pi cost critic.")
         self.no_backprop = True
         self.inverse_sigma_pi = TheXMLConfig.training("inverseSigmaPi", True)
         self.local_boundary_cut = TheXMLConfig.training("localBoundaryCut", True)
@@ -17701,8 +17701,6 @@ class BasicModel(BaseModel):
         self.inverse_chain_weight = float(TheXMLConfig.get("architecture.inverseChainWeight", default=0.))
         if not 0 <= self.inverse_chain_weight < float("inf"):
             raise ValueError("inverseChainWeight must be finite and nonnegative")
-        if self.inverse_chain_weight and not TheXMLConfig.training("sigmaPiCostCritic", False):
-            raise ValueError("inverseChainWeight requires sigmaPiCostCritic")
         self.candidate_shrink = float(TheXMLConfig.get("architecture.candidateShrink", default=.01))
         self.expectation_beta = float(TheXMLConfig.get("architecture.expectationBeta", default=.1))
         if not 0 <= self.expectation_beta <= 1:

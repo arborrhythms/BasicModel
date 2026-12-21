@@ -1648,49 +1648,42 @@ class Attends:
              inputs.current.new_zeros((budget + 1, B_init)))
             if viterbi_enabled and not critic else None
         )
-        local_costs = (critic or hasattr(s.attention_network, 'local_cost')) and self.model.training
+        local_costs = critic and self.model.training
         if local_costs and getattr(getattr(self.model, '_inverse_session', None), 'only', None) is not None:
             # The lesson supplies a direct response label, no policy credit.
             local_costs = False
             viterbi_carry = None
         self._local_decisions = None
         if local_costs:
-            from ViterbiCredit import Bellman, pump_transition
-            transition = (s.regions or {}).get('pump_transition', pump_transition)
             from Language import round_cost
+            from ViterbiCredit import CostTape
             immediate = round_cost()
             segments = stream_plan.max_packed if stream_plan is not None else 1
-            if critic:
-                from ViterbiCredit import CostTape
-                # One bounded page per sentence. Closed pages retain their
-                # terminal slot until score() returns the labels together.
-                cap = max(1, self.model.attention_budget) + 1
-                viterbi_carry = CostTape.empty(inputs.current, cap, B_init * segments,
-                                               s.attention_network.critic.inputs)
-                if parallel:
-                    viterbi_carry = viterbi_carry.parallel(STMChunks.entries(grammar[2][0]))
-                if getattr(self.model, 'inverse_chain_weight', 0.):
-                    from ViterbiCredit import ClosedChain
-                    # Ordered exactly like the reducer columns. Missing rules
-                    # (including blink and decay) use the terminal sentinel.
-                    language = self.model.languageSpace
-                    layers = (*language._tree_layer(2).ops, *language._tree_layer(1).unary_ops)
-                    ops = [getattr(layer, "gl", layer) for layer in layers]
-                    reversible = [getattr(op, "invertible", False) and not getattr(op, "lossy", False)
-                                  for op in ops]
-                    # The grammar's sum is an arithmetic mean, distinct
-                    # from the scalar plus and minus operators.
-                    modes = [{"plus": 2, "minus": 3}.get(getattr(op, "rule_name", None),
-                             int(getattr(op, "polarity_effect", None) == "invert")) for op in ops]
-                    inverse_flags = torch.tensor([reversible + [False], modes + [0]],
-                                                 dtype=torch.long, device=inputs.current.device)
-                    chain = ClosedChain.empty(inputs.current, cap, B_init * segments,
-                                              inputs.current.size(1), grammar[2][0][STMChunks.ROWS].size(1))
-                    viterbi_carry = viterbi_carry._replace(chain=chain)
-            else:
-                viterbi_carry = Bellman.empty(inputs.current, B_init, segments,
-                    len(s.attention_network.local_cost),
-                    s.attention_network.local_cost.size(1) + s.attention_network.encoder.stages[0].pi.nInput + 7)
+            # One bounded page per sentence. Closed pages retain their
+            # terminal slot until score() returns the labels together.
+            cap = max(1, self.model.attention_budget) + 1
+            viterbi_carry = CostTape.empty(inputs.current, cap, B_init * segments,
+                                           s.attention_network.critic.inputs)
+            if parallel:
+                viterbi_carry = viterbi_carry.parallel(STMChunks.entries(grammar[2][0]))
+            if getattr(self.model, 'inverse_chain_weight', 0.):
+                from ViterbiCredit import ClosedChain
+                # Ordered exactly like the reducer columns. Missing rules
+                # (including blink and decay) use the terminal sentinel.
+                language = self.model.languageSpace
+                layers = (*language._tree_layer(2).ops, *language._tree_layer(1).unary_ops)
+                ops = [getattr(layer, "gl", layer) for layer in layers]
+                reversible = [getattr(op, "invertible", False) and not getattr(op, "lossy", False)
+                              for op in ops]
+                # The grammar's sum is an arithmetic mean, distinct
+                # from the scalar plus and minus operators.
+                modes = [{"plus": 2, "minus": 3}.get(getattr(op, "rule_name", None),
+                         int(getattr(op, "polarity_effect", None) == "invert")) for op in ops]
+                inverse_flags = torch.tensor([reversible + [False], modes + [0]],
+                                             dtype=torch.long, device=inputs.current.device)
+                chain = ClosedChain.empty(inputs.current, cap, B_init * segments,
+                                          inputs.current.size(1), grammar[2][0][STMChunks.ROWS].size(1))
+                viterbi_carry = viterbi_carry._replace(chain=chain)
         receipts = tree_map(lambda t: t.new_zeros((budget, *t.shape)), report)
         initial = (rounds, inputs, (walk.accepted, walk.descended, walk.values), grammar, receipts,
                    None if s.forecasts is None else inputs.memory.new_zeros(
@@ -1855,14 +1848,10 @@ class Attends:
                     geo = s.attention_network.encoding._geometry
                     observed = geo.take(inputs.current.transpose(0, 1)).transpose(0, 1)
                     cost = cost + immediate * carry.mental_error(observed, geo.live)
-                if critic:
-                    cursor = stream_carry[-1] if stream_carry is not None else turn
-                    if not parallel:
-                        viterbi_carry = viterbi_carry.record(cursor, features, chosen, cost, episode,
-                                                            active & legal.any(1), scheduled[11][4])
-                else:
-                    viterbi_carry = transition(viterbi_carry, q, legal, chosen, episode, active,
-                                                cost, features, rounds.closed)
+                cursor = stream_carry[-1] if stream_carry is not None else turn
+                if not parallel:
+                    viterbi_carry = viterbi_carry.record(cursor, features, chosen, cost, episode,
+                                                        active & legal.any(1), scheduled[11][4])
             elif viterbi_carry is not None:
                 v_values, v_costs = viterbi_carry
                 if rounds.value is not None:
@@ -3275,7 +3264,7 @@ class Attends:
             done_open=done_open, open_rows=open_rows, push_open=push_open, tree_open=tree_open,
             reverse_open=reverse_open, learned_legality=learned, rule_exec=rule_exec, **options)
         rounds, operator, rows, rule, push, tree = rounds
-        if not critic and not hasattr(s.attention_network, 'local_cost') and getattr(s.attention_network, 'viterbi_credit', False) and attention.value is not None:
+        if not critic and getattr(s.attention_network, 'viterbi_credit', False) and attention.value is not None:
             rounds = rounds._replace(value=attention.value)
         scheduled = (rounds, left, operator['fragment'], rows, rule, push, tree,
                 operator.get('penalties', operator['failed']), operator['reverse'], encoded, operator.get('acting'))
@@ -3286,7 +3275,7 @@ class Attends:
                 extra = (WffRound.plan(self.model, chooser, held_stack, grammar[2][1], scores,
                                        idle, push, rule, availability, open_rows & ~rounds.closed),)
             extra += highlight
-            if (critic or hasattr(s.attention_network, 'local_cost')) and self.model.training:
+            if critic and self.model.training:
                 # Read the actual masked draw, including the idle action. Map
                 # compact executable columns back to the permanent menu rows.
                 stages = operator['stages']
@@ -3298,24 +3287,11 @@ class Attends:
                     chooser._reverse_menu_columns if reverse_open is not None else chooser._reverse_menu_columns[:0],
                     scores.new_full((1,), scores.size(1), dtype=torch.long)))
                 chosen = columns[stages.actions[:, 1]]
-                if critic:
-                    features, costs = attention.value
-                    legal = torch.zeros_like(costs, dtype=torch.bool).scatter(
-                        1, columns.expand_as(logits), torch.isfinite(logits))
-                    stroke = torch.where(operator['stroke'], columns[stages.actions[:, 2]], -1)
-                    return (*scheduled, (costs, legal, chosen, features, stroke), *extra)
-                q = scores.new_full((len(scores), len(s.attention_network.local_cost)), torch.inf,
-                                    dtype=torch.float32)
-                q = q.scatter(1, columns.expand_as(logits), -logits.float())
-                progress = q.new_zeros(len(q), 7)
-                if s.has_act and chooser._push_menu_column.numel() and buffer.painted is not None:
-                    unseen = words_left & ~(live & state.accepted).any(-1)
-                    pending = buffer.unit >= 0
-                    painted = buffer.painted[3] > 0
-                    empty = unseen & ~pending & ~painted
-                    progress = torch.stack((empty, ~unseen & ~pending & ~painted, painted,
-                                            empty, unseen & pending & ~painted, ~unseen & ~painted, painted), 1)
-                return (*scheduled, (q, torch.isfinite(q), chosen, torch.cat((attention.value, progress), 1)), *extra)
+                features, costs = attention.value
+                legal = torch.zeros_like(costs, dtype=torch.bool).scatter(
+                    1, columns.expand_as(logits), torch.isfinite(logits))
+                stroke = torch.where(operator['stroke'], columns[stages.actions[:, 2]], -1)
+                return (*scheduled, (costs, legal, chosen, features, stroke), *extra)
             return (*scheduled, operator.get('replay'), *extra)
         focus = (inputs.current.new_ones(s.read.rows, len(rows), 2)
                  if committed is None else committed[1])

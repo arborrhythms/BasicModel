@@ -167,7 +167,7 @@ For known delayed inputs $x_H$, subtract their forward contribution in the appro
 
 ## 8. Q Learning
 
-Attention chooses among legal operations using the current conceptual field, STM roots, proprioception and phase. Enabling local learning with the $\Sigma/\Pi$ cost critic selects a local cost critic with a separate prediction for each operation, including idle (both are off by default). Lower predicted cost is preferred. Structural and legality constraints remain outside the prediction.
+Attention chooses among legal operations using the current conceptual field, STM roots, proprioception and phase. The default local learner uses a per-operator $\Sigma/\Pi$ cost critic (`noBackprop=true`, `sigmaPiCostCritic=true`) with a separate prediction for each operation, including idle. Lower predicted cost is preferred. Structural and legality constraints remain outside the prediction.
 
 The critic records each executed choice on a per-lane tape. For an episode ending at $T$, the return at $t$ includes all remaining step costs and the terminal cost. Let $H$ be the horizon, $c_{\max}$ the step bound and $C_{\max}>0$ the terminal bound. For a positive step budget, define
 

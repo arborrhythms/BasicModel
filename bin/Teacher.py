@@ -1384,10 +1384,12 @@ class Teacher:
     def educate_to_age(cls, config, output, target, epochs=2, *, prepare=True, resume=None, baseline=None,
                        vocabulary=False, reinforce=None, guide_recall=True, prior_attempts=None,
                        review=True, batch_size=16, gate=False, reinforcement=None,
-                       no_backprop=True, sigma_pi_cost_critic=False, activation_placement=False, attention_downward=False):
+                       no_backprop=True, sigma_pi_cost_critic=True, activation_placement=False, attention_downward=False):
         """Train the first unmet lesson, then certify advances on fresh students."""
         if not no_backprop:
             raise ValueError('noBackprop=false is retired. Omit it to use local learning.')
+        if not sigma_pi_cost_critic:
+            raise ValueError('sigmaPiCostCritic=false is retired. Omit it to use the Sigma/Pi cost critic.')
         config, output = Path(config), Path(output)
         if batch_size < 1 or (gate and (resume or prior_attempts)):
             raise ValueError('gate requires a fresh student and a positive batch size')
@@ -1396,14 +1398,11 @@ class Teacher:
         if target not in {age for age, _, _ in chart()} or epochs < 1:
             raise ValueError('choose a measured target age and a positive epoch limit')
         output.mkdir(parents=True, exist_ok=False)
-        if sigma_pi_cost_critic or activation_placement or batch_size > 1:
+        if activation_placement or batch_size > 1:
             # The saved recipe is used again for certification. Leave the user's XML untouched.
             from xml.etree import ElementTree
             xml = ElementTree.parse(config)
             arch = xml.find('architecture')
-            if sigma_pi_cost_critic:
-                from LocalLearning import enable_local_learning
-                enable_local_learning(arch, critic=sigma_pi_cost_critic)
             if activation_placement:
                 for key in ('activationPlacement', 'NormalizePercepts'):
                     element = arch.find(key)
@@ -2121,8 +2120,8 @@ def main(argv=None):
     parser.add_argument('--attention-downward', action='store_true')
     parser.add_argument('--activation-placement', action='store_true',
                         help='Use focused placement and normalized sparse orders during training and reload')
-    parser.add_argument('--sigma-pi-cost-critic', action='store_true',
-                        help='Use the local per-operator Attention cost critic')
+    parser.add_argument('--sigma-pi-cost-critic', action='store_true', default=True,
+                        help='Use the local per-operator Attention cost critic (always enabled)')
     parser.add_argument('--no-backprop', action='store_true', default=True, help='Local learning during age training and reload')
     parser.add_argument('--epochs', type=int)
     parser.add_argument('--target', type=float)
@@ -2168,13 +2167,10 @@ def main(argv=None):
         config_path = Path(args.model)
         temp_cfg = None
         try:
-            if args.sigma_pi_cost_critic or args.activation_placement or args.batch_size > 1:
+            if args.activation_placement or args.batch_size > 1:
                 from xml.etree import ElementTree
                 xml = ElementTree.parse(config_path)
                 arch = xml.find('architecture')
-                if args.sigma_pi_cost_critic:
-                    from LocalLearning import enable_local_learning
-                    enable_local_learning(arch, critic=args.sigma_pi_cost_critic)
                 if args.activation_placement:
                     for key in ('activationPlacement', 'NormalizePercepts'):
                         element = arch.find(key)

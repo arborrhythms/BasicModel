@@ -77,7 +77,7 @@ The multi-way schedules (`synchronousRounds`, `pipelinedRounds`, `laggedRounds`)
 ## Attention
 
 - **Reads:** `CognitiveState` (present + delayed primed concept lanes, temporary `BindSymbolLinks` pools, `Proprioception`, optional percept rows) and `STM` live roots in prefix order (`SharedEncoding.pump_fields` / `root_view`). Nothing else.
-- **Output:** one score per menu operator (`OperatorCritic` under `noBackprop=true` + `sigmaPiCostCritic`).
+- **Output:** one score per menu operator (`OperatorCritic`; `noBackprop=true` and `sigmaPiCostCritic=true` are always enabled; the legacy linear `local_cost` / `Bellman` chooser is retired).
 - **Motor commitment:** under `singlePump=true`, `act` commits strokes directly from the pre-edit snapshot; only accepted strokes enter the next ascent via `Proprioception`.
 
 ## State

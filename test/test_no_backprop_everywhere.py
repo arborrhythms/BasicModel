@@ -61,38 +61,6 @@ def test_recording_operator_is_pure_inside_cond():
     assert not op.samples
 
 
-def test_one_step_chain_needs_four_encounters():
-    from ViterbiCredit import Bellman
-    q = torch.zeros(4, 1)
-    lane = torch.zeros(1, dtype=torch.long)
-    for encounter in range(4):
-        state = Bellman.empty(q, 1, 1, 4, 1)
-        for i in range(4):
-            legal = torch.arange(4)[None] == i
-            state = state.observe(q.T, legal, lane + i, lane, legal.any(1), lane.float(), torch.ones(1, 1))
-        result = state.finish(torch.ones(1, 1))
-        q += result.change
-        assert torch.isfinite(q).all()
-        torch.testing.assert_close(q[:, 0], (torch.arange(4) >= 3 - encounter).float())
-
-
-def test_cost_learning_masks_illegal_and_drains_each_segment_once():
-    from ViterbiCredit import Bellman
-    q = torch.tensor([[4., 3., -100.], [1., 2., -100.]])
-    active = torch.ones(2, dtype=torch.bool)
-    x = torch.ones(2, 1)
-    first = torch.zeros(2, dtype=torch.long)
-    legal = q >= 0
-    state = Bellman.empty(q, 2, 2, 3, 1)
-    state = state.observe(q, legal, first, first, active, x[:, 0], x)
-    state = state.observe(q, legal, first + 1, torch.tensor([0, 1]), active, x[:, 0], x)
-    state = state.observe(q, ~torch.ones_like(legal), first, first, ~active, x[:, 0], x)
-    result = state.finish(torch.tensor([[4., 0.], [2., 5.]]))
-    torch.testing.assert_close(result.coverage, torch.tensor([2., 2., 0.]))
-    torch.testing.assert_close(result.errors, torch.tensor([2., 6., 0.]))
-    assert result.change.isfinite().all()
-
-
 def test_shared_parameter_protects_only_conflicting_rows():
     from LocalLearning import LocalTrainingStep
     step = LocalTrainingStep(1.)
@@ -112,7 +80,7 @@ def forbid(monkeypatch):
     monkeypatch.setattr(torch.optim.Optimizer, '__init__', forbidden)
 
 
-def config(tmp_path, name, *, critic=False):
+def config(tmp_path, name, *, critic=True):
     from pathlib import Path
     from xml.etree import ElementTree as ET
     xml = ET.parse(Path(__file__).resolve().parents[1] / 'data' / name)
@@ -123,8 +91,7 @@ def config(tmp_path, name, *, critic=False):
     return str(path)
 
 
-@pytest.mark.parametrize('critic', (False, True))
-def test_math_chain_local_brick(monkeypatch, tmp_path, critic):
+def test_math_chain_local_brick(monkeypatch, tmp_path):
     from Models import BaseModel
     from data import Data
     from HostReads import accelerator_rules
@@ -134,7 +101,7 @@ def test_math_chain_local_brick(monkeypatch, tmp_path, critic):
     data = Data()
     data.load('math_chain')
     data.refresh_math_chain(answer_line=False)
-    model, _ = BaseModel.from_config(config(tmp_path, 'BasicModel_dev4096.xml', critic=critic), data=data)
+    model, _ = BaseModel.from_config(config(tmp_path, 'BasicModel_dev4096.xml'), data=data)
     try:
         model._batch_size_calibrated = True
         model._install_unit_span_fn()
@@ -143,23 +110,18 @@ def test_math_chain_local_brick(monkeypatch, tmp_path, critic):
         assert isinstance(opt, LocalLearningSession)
         assert not any(p.requires_grad for p in model.parameters())
         network = model.attention_network
-        assert network.sigma_pi_critic == critic
-        if critic:
-            assert not any(hasattr(network, k) for k in (
-                'local_cost', 'progress_menu', 'progress_idle', 'pending_gain', 'idle_head', 'idle_bias', 'op_head'))
-            encoder = {k: v.clone() for k, v in network.encoder.named_parameters()}
-            head = network.critic.cost_sigma if network.critic.normalized else network.critic.bias
-            counts = network.critic.coverage
-        else:
-            head = network.op_head.stages[-1].sigma.weight
-            counts = network.action_coverage
+        assert network.sigma_pi_critic
+        assert not any(hasattr(network, k) for k in (
+            'local_cost', 'action_coverage', 'progress_menu', 'progress_idle', 'pending_gain', 'idle_head', 'idle_bias', 'op_head'))
+        encoder = {k: v.clone() for k, v in network.encoder.named_parameters()}
+        head = network.critic.cost_sigma if network.critic.normalized else network.critic.bias
+        counts = network.critic.coverage
         before = head.clone()
         with accelerator_rules(), torch.no_grad():
             model.runEpoch(optimizer=opt, batchSize=2, max_batches=1)
         assert not torch.equal(before, head)
         assert counts.sum() > 0
-        if critic:
-            assert all(torch.equal(v, encoder[k]) for k, v in network.encoder.named_parameters())
+        assert all(torch.equal(v, encoder[k]) for k, v in network.encoder.named_parameters())
         import pytest
         from Meaning import require_sentence_tensor
         original = model._commit_sentence
@@ -322,7 +284,6 @@ def test_local_fixation_reaches_encoder(monkeypatch):
 def export_functional_pump():
     """Trace the tensor step. Publication of the two inverse maps is outside the pump."""
     from SigmaPiOperator import Operator
-    from ViterbiCredit import Bellman
     from Layers import membership_log
 
     class Pump(torch.nn.Module):
@@ -342,10 +303,10 @@ def export_functional_pump():
             inverse = self.sigma.reverse(target)
             down = self.pi.reverse_product(membership_log(inverse.clamp(0, 1))).exp()
             features = h.transpose(0, 1).flatten(1)
-            state = Bellman.empty(q, len(q), 1, len(y), features.size(1))
-            state = state.observe(q, legal, action, torch.zeros_like(action), legal.any(1),
-                                  torch.zeros_like(cost), features).finish(cost[:, None])
-            return action, down, accumulated + state.change
+            selected = torch.where(picked.T, q, 0.).sum(1)
+            delta = torch.where(legal.any(1), cost - selected, 0.)
+            update = (picked.T.float() / (features.square().sum(1) + 1.e-6)[:, None] * delta[:, None]).T @ features
+            return action, down, accumulated + update
 
     pump = Pump()
     args = torch.rand(4, 2, 2), torch.tensor([[True, False, True], [False, True, False]]), torch.ones(2), torch.zeros(3, 8)
@@ -577,27 +538,6 @@ def test_aligned_descent_reuses_accumulator_and_matches_permuted_addresses(monke
     for p, buffer, once in zip(module.parameters(), buffers, initial):
         assert session.changes[p]['R'] is buffer
         torch.testing.assert_close(buffer, 2 * once)
-
-
-@torch.no_grad()
-def test_compiled_pump_transition_matches_lane_rollover():
-    from ViterbiCredit import Bellman, pump_transition
-    compiled = torch.compile(pump_transition, backend='eager', fullgraph=True)
-    q = torch.rand(3, 4)
-    legal = torch.ones_like(q, dtype=torch.bool)
-    legal[:, 3] = False
-    q[:, 3] = torch.inf
-    state = Bellman.empty(q, 3, 2, 4, 7)
-    actual = state
-    for episode, done in (([0, 0, 0], [True, False, False]),
-                          ([1, 0, 0], [False, True, False]),
-                          ([1, 1, 0], [True, True, True])):
-        args = (q, legal, q.argmin(-1), torch.tensor(episode), legal.any(1),
-                torch.rand(3), torch.rand(3, 7), torch.tensor(done))
-        state = pump_transition(state, *args)
-        actual = compiled(actual, *args)
-        torch.testing.assert_close(actual, state)
-
 
 
 @torch.no_grad()
@@ -1034,6 +974,16 @@ def test_retired_training_selector_rejected_before_learning(tmp_path):
         enable_local_learning(xml.find('architecture'))
     with pytest.raises(ValueError, match='noBackprop=false is retired'):
         BaseModel.from_config(str(recipe), data=Data())
+    xml_critic = ET.parse(Path(__file__).resolve().parents[1] / 'data/XOR_exact.xml')
+    ET.SubElement(xml_critic.find('architecture/training'), 'sigmaPiCostCritic').text = 'false'
+    legacy_critic = tmp_path / 'legacy_critic.xml'
+    xml_critic.write(legacy_critic)
+    with pytest.raises(ValueError, match='sigmaPiCostCritic=false is retired'):
+        enable_local_learning(xml_critic.find('architecture'))
+    with pytest.raises(ValueError, match='sigmaPiCostCritic=false is retired'):
+        enable_local_learning(ET.parse(Path(__file__).resolve().parents[1] / 'data/XOR_exact.xml').find('architecture'), critic=False)
+    with pytest.raises(ValueError, match='sigmaPiCostCritic=false is retired'):
+        BaseModel.from_config(str(legacy_critic), data=Data())
 
 
 def test_empty_routed_group_teaches_neither_edges_nor_bias():
