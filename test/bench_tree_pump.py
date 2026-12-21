@@ -18,6 +18,23 @@ from SentenceAttends import Attends
 from test_item10_sentence_bricks import _install_space_cut
 
 
+def retention(device):
+    """Boundary-only diagnostic. Count each Python-visible backing store once."""
+    import gc
+    def census():
+        seen = {}
+        for tensor in gc.get_objects():
+            if type(tensor) not in (torch.Tensor, torch.nn.Parameter) or tensor.device.type != device.type:
+                continue
+            if tensor.layout == torch.strided:
+                storage = tensor.untyped_storage()
+                seen[storage._cdata] = storage.nbytes()
+        return sum(seen.values()) / 2**20
+    before = census()
+    objects = gc.collect()
+    return dict(before_mib=before, after_mib=census(), collected=objects)
+
+
 def host_shares(trace, outside):
     """Inclusive caller wall times. Nested rows overlap and must not be summed."""
     import pstats
@@ -41,6 +58,16 @@ def host_shares(trace, outside):
         seconds = sum(v[3] for v in entries)
         result[key] = dict(calls=sum(v[1] for v in entries), ms=round(seconds*1000, 3),
                            pct=round(100*seconds/outside, 3) if outside > 0 else None)
+    # Attribute allocator waits at the Python call site, outside timed work.
+    for operation in ('new_tensor', 'to'):
+        uploads = []
+        for (_, _, name), stat in stats.items():
+            if not name.startswith(f"<method '{operation}' of 'torch."):
+                continue
+            for (path, line, caller), (calls, _, _, duration) in stat[4].items():
+                uploads.append(dict(site=f'{Path(path).name}:{line}:{caller}',
+                                    calls=calls, ms=round(duration * 1000, 3)))
+        result[operation] = sorted(uploads, key=lambda row: -row['ms'])[:16]
     return result
 
 
@@ -108,6 +135,8 @@ def main(native=None, warming=False):
                         help='Compatibility spelling. Dispatch always stays on device.')
     parser.add_argument('--assess-every', type=int, help='Check fixed held-out two-form reading every N packed bricks')
     parser.add_argument('--bricks', type=int, default=2)
+    parser.add_argument('--audit-retention', action='store_true',
+                        help='inventory live tensor storage before/after GC at the brick break')
     parser.add_argument('--host-profile', type=Path,
                         help='write per-brick cProfile files for attribution only (adds overhead)')
     parser.add_argument('--submit-every', type=int, default=None,
@@ -213,13 +242,10 @@ def run(args, parser, native, warming):
         parser.error('warm measurement requires at least two bricks per group')
     rehearsal = os.getenv('BASICMODEL_ROUND_REHEARSAL')
     reference = []
-    programs = {}
     if args.prewarm:
         # Use a throwaway process so the measurement starts with fresh
-        # weights, RNG, compiler guards and Metal allocator. Only tensor-free
-        # programs from this invocation's private directory cross over.
+        # weights, RNG, compiler guards and Metal allocator. Compare receipts only.
         import subprocess
-        import PumpPrograms
         if not args.rounds_per_commit:
             parser.error('--prewarm needs --rounds-per-commit')
         with tempfile.TemporaryDirectory() as directory:
@@ -229,13 +255,6 @@ def run(args, parser, native, warming):
                            env=dict(os.environ, BASICMODEL_ROUND_REHEARSAL=directory))
             reference = [json.loads(line) for line in
                          (Path(directory) / 'drain.jsonl').read_text().splitlines()]
-            for path in Path(directory).glob('*.json'):
-                key, width, code = json.loads(path.read_text())
-                programs[key] = code
-                # The IR printer gives void operators (including asserts)
-                # an empty assignment. The parser accepts the bare call.
-                code = code.replace('\n   = ', '\n  ')
-                PumpPrograms.bind_round(torch._C.parse_ir(code), (bytes.fromhex(key), width))
         print('MEASURE', flush=True)
     streams = args.batch_size if args.logical_streams is None else args.logical_streams
     if args.batch_size < 1 or streams < 1 or streams % args.batch_size:
@@ -326,15 +345,28 @@ def run(args, parser, native, warming):
             if args.drain_elements is not None and args.drain_elements < 0:
                 parser.error('negative tile size')
 
-            def controlled_match(*inputs, tiled=False, distance_maps=None):
+            def controlled_match(*inputs, tiled=False, distance_maps=None, text_range=None):
                 size = args.drain_elements
                 result = original_match(*inputs, tiled=tiled if size is None else bool(size),
-                                        tile_elements=size, distance_maps=distance_maps)
+                                        tile_elements=size, distance_maps=distance_maps,
+                                        text_range=None if size == 0 else text_range)
+
+                def text_only(full):
+                    if text_range is None:
+                        return full
+                    lo, hi = text_range
+                    nearest = full.argmax(-1)
+                    keep = inputs[0].ne(0).any(-1) & (nearest >= lo) & (nearest < hi)
+                    return full[..., lo:hi] * keep[..., None]
+
+                if size == 0:
+                    result = text_only(result)
                 if args.check_drain:
                     with torch.no_grad():
                         # Independent full-address oracle, including repeated coordinates.
                         other = original_match(*inputs, tiled=True,
                                                tile_elements=max(1, (size or (1 << 23)) // 4))
+                        other = text_only(other)
                         drain_errors.append((result.detach() - other).abs().amax())
                 return result
             patch.setattr(FieldReverse, 'where_match', controlled_match)
@@ -612,34 +644,6 @@ def run(args, parser, native, warming):
                         return counted
                     patch.setattr(module, name, count(getattr(module, name)))
             calls = Counter()
-            native_builds = []
-            if args.rounds_per_commit:
-                import PumpPrograms
-                binds = {}
-                if rehearsal or args.prewarm:
-                    bind = PumpPrograms.bind_round
-                    def export_body(graph, signature):
-                        key, width = signature
-                        index = len(results)
-                        binds[index] = key.hex()
-                        if rehearsal:
-                            path = Path(rehearsal) / (key.hex() + '.json')
-                            path.write_text(json.dumps([key.hex(), width, str(graph)]))
-                        elif key.hex() not in programs:
-                            original = programs[reference[index]['round_key']].splitlines()
-                            current = str(graph).splitlines()
-                            mismatch = next((i for i, pair in enumerate(zip(original, current))
-                                             if pair[0] != pair[1]), min(len(original), len(current)))
-                            print('ROUND_MISS', json.dumps(dict(brick=index, line=mismatch,
-                                prior=original[mismatch:mismatch+2], actual=current[mismatch:mismatch+2],
-                                instructions=[len(original), len(current)])), flush=True)
-                        return bind(graph, signature)
-                    patch.setattr(PumpPrograms, 'bind_round', export_body)
-                build_round = PumpPrograms.compile_round
-                def counted_build(*a, **kw):
-                    native_builds.append(len(results))
-                    return build_round(*a, **kw)
-                patch.setattr(PumpPrograms, 'compile_round', counted_build)
             def batch(owner, *a, **kw):
                 nonlocal previous, last_event
                 entered = time.perf_counter()
@@ -711,6 +715,8 @@ def run(args, parser, native, warming):
                 if args.host_profile:
                     args.host_profile.mkdir(parents=True, exist_ok=True)
                     trace.dump_stats(str(args.host_profile / f'brick-{len(results)}.prof'))
+                if args.audit_retention:
+                    report['retention'] = retention(device)
                 report['active_inventory'] = getattr(owner, '_active_inventory_rows', None)
                 if args.check_drain:
                     if not drain_errors:
@@ -764,8 +770,6 @@ def run(args, parser, native, warming):
                     report['event_gap_ms'] = None if last_event is None else last_event.elapsed_time(begin)
                     last_event = end
                 previous = finished
-                if args.rounds_per_commit:
-                    report['round_builds'] = native_builds.count(len(results))
                 if args.logical_streams is not None:
                     report.update(group=group, streams=streams, group_brick=len(results) % args.bricks)
                     stride = len(context['ds'].inputs) // streams
@@ -775,8 +779,6 @@ def run(args, parser, native, warming):
                 if args.rounds_per_commit:
                     metrics = {k: report[k] for k in ('words', 'lane_counts', 'lane_rounds',
                                                       'input_reconstruction')}
-                    if rehearsal or args.prewarm:
-                        metrics['round_key'] = binds.get(len(results))
                     if rehearsal:
                         with (Path(rehearsal) / 'drain.jsonl').open('a') as fh:
                             print(json.dumps(metrics), file=fh)
@@ -827,7 +829,7 @@ def run(args, parser, native, warming):
                 raise RuntimeError('MLX method changed between scans')
             steady = [r for i, r in enumerate(results) if i % args.bricks]
             if not rehearsal and not warming and args.require_warm and any(
-                    r['graphs'] or r.get('round_builds', 0) or r.get('mlx', {}).get('rebuilt', False)
+                    r['graphs'] or r.get('mlx', {}).get('rebuilt', False)
                     or r.get('compiled', {}).get('rebuilt', False)
                     for r in steady):
                 raise RuntimeError('measurement rejected: compilation after warmup')

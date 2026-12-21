@@ -538,7 +538,9 @@ class ResidentStages:
         views = {torch.ops.aten.expand.default, torch.ops.aten.view.default,
                  torch.ops.aten.permute.default, torch.ops.aten.transpose.int,
                  torch.ops.aten.unsqueeze.default, torch.ops.aten.squeeze.dim,
-                 torch.ops.aten.detach.default, torch.ops.aten.alias.default}
+                 torch.ops.aten.detach.default, torch.ops.aten.alias.default,
+                 torch.ops.aten.t.default, torch.ops.aten._unsafe_view.default,
+                 torch.ops.aten.unfold.default}
         # Recreate publication-only scratch updates only when their base
         # is a literal fill or an existing input. Otherwise retaining two
         # computed operands can cost more than retaining the result.
@@ -728,7 +730,7 @@ def _history_ports(child, order, width, count, args, draws):
 
 def _layout_limit():
     # Unbounded reuse is explicit: each distinct program owns GPU resources.
-    number = int(os.getenv("BASICMODEL_MLX_LAYOUT_CAPACITY", "16"))
+    number = int(os.getenv("BASICMODEL_MLX_LAYOUT_CAPACITY", "64"))
     if number < 0:
         raise ValueError('negative MLX layout capacity')
     return number or sys.maxsize

@@ -176,7 +176,7 @@ def test_terminal_order_keeps_pi_contrast_without_parent_samples():
 
 
 def test_program_replay_writes_distinct_samples_across_grouped_pages():
-    import PumpPrograms
+    import ContinuousBrick
     from BreakPacket import BreakPacket
     store = SimpleNamespace(_tensor_row_keys=range(2), orders=[], field_pi=[])
     owner = SimpleNamespace(order_zero=None, similarity_codebook=SimpleNamespace(W=torch.eye(2)),
@@ -190,9 +190,9 @@ def test_program_replay_writes_distinct_samples_across_grouped_pages():
         return value + 1, mask.clone()
     with packet.training_brick(2, 'cpu', queued=True):
         with accelerator_rules(), HostReads() as census:
-            PumpPrograms.run(step, (torch.ones(2, 2, 2), torch.tensor([True, False])), 5, session, packet)
+            ContinuousBrick.run(step, (torch.ones(2, 2, 2), torch.tensor([True, False])), 5)
             placement.begin_page(1, 3)
-            PumpPrograms.run(step, (torch.full((1, 2, 2), 6.), torch.tensor([True])), 3, session, packet)
+            ContinuousBrick.run(step, (torch.full((1, 2, 2), 6.), torch.tensor([True])), 3)
         census.assert_boundary()
         packet.before_step()
     assert placement.observations()[:, 0].tolist() == [1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 7, 8]

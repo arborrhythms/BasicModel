@@ -191,7 +191,7 @@ Training loop and I/O.
 | `numTrials` | int | `1` | Independent training runs per invocation. |
 | `numEpochs` | int | `3` | Epochs per trial. |
 | `batchSize` | int | `64` | Contiguous streams through the dataset. Each batch row `b` receives the next item from stream `b`, so temporal context is coherent across steps. Capped at split length, so small eval sets yield one rectangular batch. |
-| `roundsPerCommit` | nonnegative int | `0` | Opt-in compiled start/round/end interval cutoff (`PumpPrograms`) for the queued sparse single-pump no-backprop path. `0` disables. |
+| `roundsPerCommit` | nonnegative int | `0` | Opt-in admission cutoff with native scan or sequential tensor regions (`ContinuousBrick`) for the queued sparse single-pump no-backprop path. `0` disables. |
 | `packSentences` | bool | `false` | For self-supervised word-loop training, pack consecutive complete sentences independently in each contiguous batch row up to `serialWordCapacity`. Row-local sentence boundaries are explicit and reset softly; sentences are never split, clipped, transposed, or reordered. Under the canonical `<analysis>meronomy</analysis>` the brick budget and the row layout count the ladder's units (whitespace and digit units included), not whitespace words. Environment override: `BASIC_PACK_SENTENCES`. |
 | `numWorkers` | int | `0` | DataLoader prefetch workers. `0` = synchronous in-process batch assembly. |
 | `learningRate` | float | `0.001` | Adam learning rate. |

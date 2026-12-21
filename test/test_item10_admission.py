@@ -64,10 +64,10 @@ def test_resident_search_backlog_drops_only_obsolete_requests():
 
 def test_require_native_fails_before_recording(monkeypatch):
     import pytest
-    import PumpPrograms
+    import ContinuousBrick
     monkeypatch.setenv('BASICMODEL_REQUIRE_NATIVE_ROUND', '1')
-    with pytest.raises(RuntimeError, match='recorded round VM'):
-        PumpPrograms.run(None, None, 2, None, None)
+    with pytest.raises(RuntimeError, match='sequential round fallback'):
+        ContinuousBrick.run(None, None, 2)
 
 
 def test_missing_ltm_domains_do_not_grow_the_catalog_or_match_events():

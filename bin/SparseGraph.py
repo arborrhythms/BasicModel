@@ -251,6 +251,14 @@ def product_support(weights, narrow):
     return torch.where((count > 0)[:, None], required, positive).float(), count.clamp_min(1)
 
 
+@torch.compiler.assume_constant_result
+def _log_epsilon():
+    # This architectural constant must stay a literal. With dynamic shapes
+    # Dynamo otherwise lifts the module float to a double scalar on Metal.
+    from Layers import EPS_LOG
+    return EPS_LOG
+
+
 def activation_products(source, ids, weights, narrow, aggregate, rf=None):
     """Pi on occupied concept seats. Unseated inputs are exactly zero.
 
@@ -258,7 +266,8 @@ def activation_products(source, ids, weights, narrow, aggregate, rf=None):
     Wide candidates keep the log floor for soft factors. Account for every
     absent column analytically so no occurrence by inventory page is needed.
     """
-    from Layers import EPS_LOG, membership_log
+    from Layers import membership_log
+    epsilon = _log_epsilon()
     with torch.autocast(source.device.type, enabled=False):
         x = source.transpose(0, 1).float().clamp(0., 1.)
         at = ids.T
@@ -288,11 +297,11 @@ def activation_products(source, ids, weights, narrow, aggregate, rf=None):
             w = weights[skip:, safe].movedim(0, 1) * valid[:, None]
         # x is already clamped. The extra derivative mask in membership_log
         # is needed only on the autograd path.
-        logs = x.clamp_min(EPS_LOG).log() if not torch.is_grad_enabled() else membership_log(x)
+        logs = x.clamp_min(epsilon).log() if not torch.is_grad_enabled() else membership_log(x)
         if packed and len(rf) == 6:
             floor, offset = rf[4:]
         else:
-            floor = weights.new_full((), EPS_LOG).log()
+            floor = weights.new_full((), epsilon).log()
             offset = weights[narrow:].sum(1)*floor
         differences = (logs-floor).flatten(2)
         positive = (x > 0).float().flatten(2)

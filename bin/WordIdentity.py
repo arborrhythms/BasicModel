@@ -367,7 +367,6 @@ class WordIdentity(nn.Module):
                             for raw in self.words if raw not in self._unseated)
             columns = [(row, self.word_rows[raw], self.atoms.get(('part', text_of(raw)), -1))
                        for row, raw in seated]
-            roots, words, parts = table.left.new_tensor(columns, dtype=torch.long).reshape(-1, 3).T.contiguous()
             longest = max((len(raw) for _, raw in seated), default=0)
             # An explicitly taught run can be a part before it is a word.
             ordered_runs = []
@@ -376,7 +375,11 @@ class WordIdentity(nn.Module):
                 row = raw[0] if len(raw) == 1 else self._table_rows.get(raw)
                 if row is not None:
                     ordered_runs.append((row, rank))
-            runs = table.left.new_tensor(sorted(ordered_runs), dtype=torch.long).reshape(-1, 2).T.contiguous()
+            seats = torch.tensor(columns, device='cpu', dtype=torch.long).reshape(-1, 3).T
+            runs = torch.tensor(sorted(ordered_runs), device='cpu', dtype=torch.long).reshape(-1, 2).T
+            packet = torch.cat((seats.flatten(), runs.flatten())).to(table.left.device, non_blocking=True)
+            roots, words, parts = packet[:seats.numel()].view_as(seats).unbind()
+            runs = packet[seats.numel():].view_as(runs)
             cached = self.words, stamp, (roots, words, parts, longest), runs
             self.__dict__['_registered_roots'] = cached
         return cached[2]
@@ -533,10 +536,12 @@ class WordIdentity(nn.Module):
             ranks.extend(-1 if len(atom[1]) == 1 else added_rank[atom[1]] for _, _, atom in entries)
             if self.property_width:
                 catalogs.extend(self.catalog_code(atom) for _, _, atom in entries)
-        addresses = torch.tensor(rows, dtype=torch.long, device=device)
+        # Group the three parallel address vectors into one device transfer.
+        addresses, ranks, forms = torch.tensor([rows, ranks, forms], dtype=torch.long,
+            device='cpu').to(device, non_blocking=True).unbind()
         catalog = (torch.stack(catalogs).to(device) if catalogs else
                    torch.empty(len(rows), self.property_width, device=device))
-        bank = tuple(spellings), addresses, catalog, addresses.new_tensor(ranks), addresses.new_tensor(forms)
+        bank = tuple(spellings), addresses, catalog, ranks, forms
         self._catalog[key] = stamp, bank
         return bank
 

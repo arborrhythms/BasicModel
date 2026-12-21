@@ -218,7 +218,7 @@ class Temporal(NamedTuple):
             ahead = unread & (start >= last[:, 1:])
             unread = torch.where(ahead.any(1, keepdim=True), ahead, unread)
         first = torch.where(unread, start, end.amax(1, keepdim=True)).amin(1, keepdim=True)
-        return activity.masked_fill(self.current_drive()[:, None] & (start != first), 0.)
+        return torch.where(self.current_drive()[:, None] & (start != first), 0., activity)
 
     def declined(self):
         """The words read ``[B, W]`` whose learned choice is to stay unsaid in

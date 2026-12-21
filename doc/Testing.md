@@ -12836,3 +12836,132 @@ Sequential `ArborStudio.local` receipts (`/tmp/int-arbor-c69/`, `BASICMODEL_DEVI
 | `3_ind_dyn_wff_pack` (`MODEL_COMPILE=inductor`, `B=48 S=4`, `bricks=4`, `--dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm`) | `EXIT=1` | **`float64` MPS Inductor error CLEARED!** Brick 0 (`24.83 w/s`, `graphs: 43`, `wff: 80/80`, `alloc: 3,029 MiB`) and Brick 1 (`53.90 w/s`, `graphs: 6`, `wff: 47/47`, **`alloc: 4,174 MiB`, `+1.15 GiB` growth!**) both completed. Brick 2 OOMed at `FieldReverse.py:522` (`_where_tiles`, `264.00 MiB` at `8.10 + 1.54 > 9.83 GiB`). |
 | `4_mlx_native_drain` (`check_ring_parity.py --engine mlx-native --dynamic --parallel-wff --compare-drain --audit-learning --sigma-order 0 --audit-sigma-steps 256`) | `EXIT=1` | **Smoking gun isolated on `percept 22` (`row 2070`):** `flip_samples: [7, 8, 9, 10, 11, 12]`, `prior_current_pairs: [[0.0, 0.000215331616345793]] × 6`! Current `percept 22` stayed at `0.0002153316` instead of dropping to `0.0` at sample 5 on `mlx-native` (inspect `Temporal.illuminate` / `BasicPercepts.consume`). |
 
+
+## Item 1.0 graduation run
+
+Review branch from `ed485ef0a2`. **No default changed for two-way pumping,
+normalization, dynamic refill or parallel WFF.** The performance and native
+parity gates remain open. Run the following from BasicModel on ArborStudio.
+Use a fresh directory. The single launcher runs independent processes in
+sequence, keeps each log and writes commands, trial numbers, exit codes and
+speed results to `summary.json`. Inspect failed cells even when a later
+independent gate passes.
+
+```sh
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 MODEL_COMPILE=none BASIC_AUTOLOAD=0
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+export PYTHONPATH=bin:test OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTORCH_ENABLE_MPS_FALLBACK=1
+unset BASICMODEL_MLX_KEEP_CACHES BASICMODEL_MLX_KEEP_CACHE BASICMODEL_MPS_KEEP_CACHE
+unset BASICMODEL_MLX_CACHE_LIMIT_MIB BASICMODEL_MLX_LAYOUT_CAPACITY BASICMODEL_MLX_AUDIT BASICMODEL_PROFILE_STAGES MLX_MAX_FUSE_DISTANCE
+r=$(mktemp -d)
+echo "$r"
+.venv/bin/python test/item10_graduation.py --out "$r/results"
+```
+
+- Compare unprofiled 10-brick native B=48 S=4 steady throughput (>200 words/s,
+  zero warm rebuilds) with the separate fuse-distance 8 audit. The new
+  `host_inclusive` entries for `new_tensor` and `to` attribute inclusive
+  waits by caller. These times cannot distinguish data size from queue waits.
+  Inspect the synchronized whole-brick cache sweeps (128, 1024 and 0 MiB,
+  where 0 means uncapped). Compare saved and exclusive saved MiB, scan time
+  and publication. Require exact places and review all other deltas. No
+  rounding tolerance was added. Cache capacity defaults to 64 layouts, still
+  configurable. Publication-only transpose, unfold and unsafe-view nodes can
+  be reconstructed at commit in functional graphs.
+- Check four packed bricks under the watermark, <44 initial graphs, no
+  warm compilation, and equal work before reading throughput ratios. The
+  separate retention probe counts distinct Python-visible tensor storages
+  before and after collection at the break. Compare with allocated/driver
+  MiB. It excludes native-only allocations. Compare serial, parallel and
+  packed admissions, publications, ready reads, idle lanes and losses. A
+  successful process is insufficient for WFF or refill graduation.
+- The native replay now journals per-lane coverage without reading live
+  device values. Compare `sequential-coverage-1.json` and
+  `replay-coverage-1.json` under `mlx-native`. Columns are occurrence, push,
+  covered, nonzero slots before, nonzero slots after. On the CPU fixture
+  `Temporal.illuminate` was never invoked. At sample 4 lane 1 consumed
+  occurrence 0, marked it covered and reduced support from 3 slots to 2.
+  The current percept 22 disappears at sample 5 and delay 2070 at 6. Check
+  the first difference in selection versus masking before attributing the
+  six native flips. Explicit per-lane gather and where now replace advanced
+  indexing and masked fill. No proof yet that Metal reproduces the CPU cut.
+- Verify placement, bounded hub saturation and recall, all 12 valid factorial
+  cells and the paired Stage 5 policies with fresh age gates. Each policy
+  compares inherited versus unit reference and holds evaluation documents
+  fixed across control, local, cost and binding arms. Mechanism and age
+  failures remain failures while independent measurements proceed.
+  Confirm matched prefixes before interpreting the 0.33544 to 0.74418 shift.
+
+### CPU observations
+
+One thread, 8 GiB worker cap, AMP/autoload off, ordinary compilation disabled.
+The native reference benchmark explicitly selects the CPU ATen substitute.
+TorchScript recording was removed. Native scan owns compiled repetition.
+The fallback repeats tensor regions with live weights and the normal stroke
+journal. The old `recorded` audit spelling selects the portable reference scan.
+The old prewarm subprocess compares receipts only, with no serialized JIT IR.
+Check ring dispatch time separately before adopting that fallback.
+
+`test/check_ring_parity.py --engine scan-cpu --dynamic --parallel-wff --compare-drain --audit-learning --sigma-order 0 --audit-sigma-steps 256 --audit-coverage --trial 1958787893 --rounds 32` with a fresh output path matched sequential execution exactly on two bricks (3726.17 MiB peak).
+
+`test/bench_tree_pump.py --batch-size 2 --sentences-per-brick 2 --bricks 4 --seed 1958787893 --no-backprop --sigma-pi-cost-critic --parallel-wff --dynamic-batch-rounds 32 --pack-drain --audit-retention --check-drain`
+completed at 2.399 steady words/s (2314.58 MiB peak). An earlier diagnostic
+ran at 2.534 words/s (2844.55 MiB). All four address comparisons had zero
+maximum error. Text drains normalize and resolve ties on the full address
+axis per tile before saving only text. The occurrence-by-byte page is now
+allocated after address reduction.
+
+| Brick | Python-visible MiB after GC | WFF published/attempts | Scheduled all-done lane ticks | Peer wait |
+| --- | ---: | ---: | ---: | ---: |
+| 0 | 1127.15 | 2/2 | 0 | 12 |
+| 1 | 1128.21 | 2/2 | 28 | 0 |
+| 2 | 1130.38 | 0/0 | 0 | 8 |
+| 3 | 1136.07 | 2/2 | 42 | 0 |
+
+These are schedule bounds. Eager CPU can stop early. Collection did not
+release a material storage delta. The +1.15 GiB Metal increase was not
+reproduced. Compacting live lanes, eliminating accelerator tail work and
+closing the publication gap remain open. The independent Temporal menu,
+cached root pressure head and 48-lane producer reset already existed on
+the base. Their tests establish independent action margins, ready code
+selection and reset parity, not successful utterance of arbitrary cached ideas.
+
+Dynamic CPU capture on three inventory widths (24, 29, 37) reduced
+principal and product graph counts from 2+2 to 1+1. The first dynamic
+product trial lifted `Layers.EPS_LOG` to a float64 placeholder. Treating
+the constant as a literal removed it. Both graphs now check exact results
+and absence of double tensors. This does not measure the Metal graph count.
+
+For `learning_factorial.py`, fresh trial 147936023, B=1 depth=1, the two
+reconstruction costs per cell were 1000 (0.679485, 0.486194), 1001
+(0.682345, 0.307712), 1010 (0.682542, 0.606266), 1011 (0.682785,
+0.577327). Binding × normalization interaction was −0.002618 then +0.149543.
+One document trained and one evaluated with two-way pumping, normalization
+and the binding critic gave 0/1 on the pronoun smoke check. This is not
+held-out graduation.
+
+Paired CPU profile using `MODEL_COMPILE=mlx-native` with the CPU reference
+engine, `test/reference_scan.py --batch-size 2 --sentences-per-brick 2 --rounds-per-commit 32 --bricks 2 --seed 1958787893 --no-backprop --sigma-pi-cost-critic --unexplained-mass --host-profile DIR`.
+B1 contained 13 words. Both runs rebuilt once and produced reconstruction
+0.6412538290023804 then 0.7097306251525879.
+
+| B1 | seconds | words/s | process peak MiB | rung ms | stem ms | where_match ms | observe_ordered ms | new_tensor calls |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| ed485ef0a2 | 14.977 | 0.868 | 2593.17 | 184.008 | 28.136 | 31.13 | 5.09 | 32 |
+| review | 12.870 | 1.010 | 2100.25 | 166.638 | 22.165 | 30.71 | 4.62 | 15 |
+
+Timing was variable. Initial baseline, intermediate and earlier post-change
+runs gave 1.223, 1.121 and 0.927 words/s at 3548.5, 3264.88 and 2415.83 MiB.
+Tensor.to calls were 2507, 2512 and 2513. The paired review's leading
+new_tensor caller was spelling_seats on B0 (1.108 ms), opening_moves on
+B1 (0.018 ms). CPU timing cannot identify a Metal wait. Ordered MemberCut
+and transfer counts remain targets pending the native caller profile.
+
+CPU tests with RUN_SLOW and RUN_SLOW_FRACTION both 1 covered resident MLX,
+local compile, parallel WFF, two-place where, pump migration, activation
+placement, admission, symbol access, word identity and document covers.
+145 passed in 92.05 s with the known missing Proprioception.where_code
+import at test_where_two_place.py line 58 (2356.31 MiB peak). The expanded
+local compile and Stage 5 boundary run passed 7/7 in 7.02 s including four
+overlapping checks. The launcher dry run produced 17 commands.
+The documentation link suite passed 150/150 in 22.51 s (534.42 MiB peak).

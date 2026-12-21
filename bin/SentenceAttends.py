@@ -2638,9 +2638,8 @@ class Attends:
                 return choose_each(active, body(*carry, pending=active), carry)
 
             if programs and page is None:
-                import PumpPrograms
-                from BreakPacket import current
-                result = PumpPrograms.run(advance, result, budget, self.model._inverse_session, current())
+                import ContinuousBrick
+                result = ContinuousBrick.run(advance, result, budget)
             elif page is not None and budget > 1:
                 # First contact reserves local destinations and lazy table reads.
                 result = page.repeat(advance, advance(result), budget - 1,

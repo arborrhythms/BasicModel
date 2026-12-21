@@ -107,3 +107,34 @@ def test_dynamic_wff_order_reductions_share_first_specialization(monkeypatch):
         doubles = [node.name for node in graph.graph.nodes
                    if getattr(node.meta.get('example_value'), 'dtype', None) == torch.float64]
         assert not doubles
+
+
+def test_packed_principal_and_products_share_inventory_specializations():
+    from Layers import EPS_LOG
+    from SparseGraph import activation_products, principal_window, product_support
+    builds = []
+
+    def capture(graph, inputs):
+        builds.append(graph)
+        return graph.forward
+
+    principal = torch.compile(principal_window, fullgraph=True, dynamic=True, backend=capture)
+    products = torch.compile(activation_products, fullgraph=True, dynamic=True, backend=capture)
+    with torch.no_grad():
+        for seats, inventory in ((5, 24), (7, 29), (10, 37)):
+            values = torch.rand(seats, 4, 9, 2)
+            ids = torch.arange(seats)[:, None].expand(seats, 4)
+            rows = torch.arange(inventory)
+            args = values, ids, rows, False, rows, 8
+            assert torch.equal(principal(*args), principal_window(*args))
+            weights = torch.rand(16, inventory)
+            support, minimum = product_support(weights, 0)
+            pair = torch.nn.functional.pad(torch.stack((weights.T, support.T), 1), (0, 0, 0, 0, 0, 1))
+            floor = weights.new_full((), EPS_LOG).log()
+            packed = support, minimum, False, pair, floor, weights.sum(1) * floor
+            args = values, ids, weights, 0, True, packed
+            for actual, expected in zip(products(*args), activation_products(*args), strict=True):
+                assert torch.equal(actual, expected)
+    assert len(builds) == 2
+    assert not any(getattr(node.meta.get('example_value'), 'dtype', None) == torch.float64
+                   for graph in builds for node in graph.graph.nodes)

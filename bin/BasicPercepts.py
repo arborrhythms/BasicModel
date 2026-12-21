@@ -75,14 +75,15 @@ def occurrence_gate(events, expected, location, beta, *, two_way=False):
 
 def consume(bank, own, index, pushed):
     """Suppress competing covers of the selected interval, never a disjoint repeat."""
-    batch = torch.arange(len(index), device=index.device)
-    at = index.clamp_min(0)
-    lo, hi = bank.span[batch, at].unbind(-1)
+    # Keep the occurrence axis explicit. A pair of advanced indices plus
+    # None relies on backend-specific indexing during native replay.
+    at = index.clamp_min(0)[:, None]
     start, end = bank.span.unbind(-1)
-    overlap = (start < hi[:, None]) & (end > lo[:, None])
+    lo, hi = start.gather(1, at), end.gather(1, at)
+    overlap = (start < hi) & (end > lo)
     taken = pushed & (index >= 0)
-    own = own.masked_fill(taken[:, None] & overlap, 0.)
-    same = bank.token == bank.token[batch, at, None]
+    own = torch.where(taken[:, None] & overlap, 0., own)
+    same = bank.token == bank.token.gather(1, at)
     return own, taken & ~(same & (own > 0)).any(-1)
 
 
@@ -3683,10 +3684,12 @@ class BasicPercepts(nn.Module):
                       for value, pair in zip(valued, self.occurrences[:len(self.index)])]
             width = max(map(len, groups), default=0)
             pad = torch.iinfo(torch.long).min
-            members = rows.new_tensor([list(group) + [pad] * (width - len(group))
-                                       for group in groups] + [[pad] * width], dtype=torch.long)
+            directory = torch.tensor([list(group) + [pad] * (width - len(group)) + [int(value)]
+                                      for group, value in zip(groups, valued, strict=True)]
+                                     + [[pad] * width + [0]], dtype=torch.long, device='cpu')
+            directory = directory.to(rows.device, non_blocking=True)
             has_any_whole = any(bool(group) for group in groups)
-            cached = self.index, len(self.index), members, rows.new_tensor(valued + [False], dtype=torch.bool), has_any_whole
+            cached = self.index, len(self.index), directory[:, :width], directory[:, width].bool(), has_any_whole
             self.__dict__['_property_members'] = cached
         members = cached[2]
         known = (rows >= 0) & (rows < len(self.index))

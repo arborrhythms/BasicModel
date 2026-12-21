@@ -320,6 +320,7 @@ def run(args):
                      'training/sigmaPiCostCritic': stage in ('cost','bind'),
                      'bindTargetCritic': stage == 'bind',
                      'NormalizeConcepts': args.normalize_concepts,
+                     'twoWayPump': getattr(args, 'two_way_pump', False),
                      'normalizationUnexplainedMass': args.unexplained_mass}
             for key, enabled in flags.items():
                 node = architecture.find(key)
@@ -428,6 +429,7 @@ if __name__=='__main__':
     parser.add_argument('--out',type=Path,required=True)
     parser.add_argument('--unexplained-mass',action='store_true')
     parser.add_argument('--stage5', choices=('control','local','cost','bind'))
+    parser.add_argument('--two-way-pump', action='store_true')
     parser.add_argument('--normalize-concepts', action='store_true')
     parser.add_argument('--seed',type=int)
     parser.add_argument('--batch-size',type=int,default=4)

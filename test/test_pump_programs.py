@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-import PumpPrograms as programs
+import ContinuousBrick as programs
 from BreakPacket import BreakPacket
 from ContinuousBrick import SentenceReplay
 from InputWorkers import RefillProducer
@@ -57,7 +57,7 @@ def transaction(fault_tick):
     def execute():
         with packet.training_brick(2, 'cpu', queued=True):
             _, _, done, stopped, _, history, segments, _ = programs.run(
-                command, (turn, *streams), plan.round_bound, session(), packet)
+                command, (turn, *streams), plan.round_bound)
             used = q.end(stopped, done, history, segments, 5, packet,
                          lambda n: producer.publish(cursor, brick, n))
             packet.before_step()
@@ -91,79 +91,57 @@ def test_replayed_failure_rolls_back_the_entire_group():
 
 
 def test_repeat_reads_live_parameters_and_preserves_boolean_masks():
-    initial = torch.ones(3)
+    from MLXTraining import Page, ReferenceScan
     weight = torch.randn(3)
-    recorder = programs.Recorder((initial,))
-    with recorder:
-        mask = (initial > 0) & True
-        result = torch.where(mask, initial + weight.abs(), initial)
-    program = recorder.compile((result,))
-    assert 'prim::Loop' in str(program.graph)
-    assert 'aten::item' not in str(program.graph)
-    weight.fill_(2.)
-    with torch.jit.optimized_execution(False):
-        actual, = program(5, initial, *recorder.inputs[1:])
-    assert torch.equal(actual, torch.full_like(initial, 11.))
+    def step(state):
+        x, = state
+        return (torch.where((x > 0) & True, x + weight.abs(), x),)
+    runtime = ReferenceScan()
+    for n in (1., 2.):
+        weight.fill_(n)
+        x = torch.tensor([1., -1., 1.])
+        y, = Page(runtime).repeat(step, (x,), 5, None, standalone=True)
+        assert torch.equal(y, torch.tensor([1 + n*5, -1., 1 + n*5]))
 
 
 def test_native_loop_dispatches_compiled_region_with_current_tensor_ports():
-    shift = torch.compile(lambda x, amount: x + amount, backend='eager', fullgraph=True)
-    kernel = programs.region(shift)
+    kernel = torch.compile(lambda x, amount: x + amount, backend='eager', fullgraph=True)
     x = torch.randn(4)
     amount = torch.randn_like(x)
-    recorded = programs.Recorder((x,))
-    with recorded:
-        result = kernel(x, amount=amount)
-    program = recorded.compile((result,))
-    assert 'basicmodel::pump_region' in str(program.graph)
-    token = programs._calls.set(recorded.regions)
-    try:
-        amount.fill_(1.)
-        with torch.jit.optimized_execution(False):
-            shifted, = program(3, x, *recorded.inputs[1:])
-        assert torch.equal(shifted, x + 1 + 1 + 1)
-    finally:
-        programs._calls.reset(token)
+    kernel(x, amount=amount)
+    amount.fill_(1.)
+    shifted, = programs.run(lambda state: (kernel(state[0], amount=amount),), (x,), 3)
+    assert torch.equal(shifted, x + 1 + 1 + 1)
 
 
 def test_inductor_ports_restore_individual_precision_scopes():
-    kernel = programs.region(torch.compile(torch.mm, backend='eager', fullgraph=True))
-    x = torch.randn(4, 4)
-    y = torch.randn(4, 4)
-    w = torch.eye(4)
-    r = programs.Recorder((x, y))
-    with r, torch.autocast('cpu', dtype=torch.bfloat16):
-        lower = kernel(x, w)
-        with torch.autocast('cpu', enabled=False):
-            local = kernel(y, w)
-    program = r.compile((lower, local))
-    token = programs._calls.set(r.regions)
-    try:
-        with torch.jit.optimized_execution(False), torch.autocast('cpu', enabled=False):
-            a, b = program(1, x, y, *r.inputs[2:])
-        assert a.dtype == lower.dtype == torch.bfloat16
-        assert b.dtype == local.dtype == torch.float32
-        assert torch.equal(a, lower) and torch.equal(b, local)
-    finally:
-        programs._calls.reset(token)
+    kernel = torch.compile(torch.mm, backend='eager', fullgraph=True)
+    x, y, w = torch.randn(4, 4), torch.randn(4, 4), torch.eye(4)
+    def step(state):
+        with torch.autocast('cpu', dtype=torch.bfloat16):
+            a = kernel(state[0], w)
+            with torch.autocast('cpu', enabled=False):
+                return a, kernel(state[1], w)
+    a, b = programs.run(step, (x, y), 1)
+    assert a.dtype == torch.bfloat16 and b.dtype == torch.float32
+    assert torch.equal(a, x.bfloat16()) and torch.equal(b, y)
+
+
+def captured(fn, dynamic=True):
+    builds = []
+    def backend(graph, args):
+        builds.append(graph)
+        return graph.forward
+    return torch.compile(fn, fullgraph=True, backend=backend, dynamic=dynamic), builds
 
 
 def test_program_cache_rebinds_live_tensors_and_distinguishes_constants():
-    def bind(x, weight, factor):
-        r = programs.Recorder((x,))
-        with r:
-            value = x + factor * weight
-        return r.compile((value,)), r.inputs
-
+    fn, builds = captured(lambda x, w, factor: x + factor*w, dynamic=False)
     x = torch.randn(6)
-    first, _ = bind(x, torch.randn_like(x), 2.)
-    w = torch.randn_like(x)
-    second, ports = bind(x, w, 2.)
-    third, _ = bind(x, w, 3.)
-    assert first is second and second is not third
-    with torch.jit.optimized_execution(False):
-        y, = second(1, *ports)
-    assert torch.equal(y, x + 2*w)
+    for factor in (2., 2., 3.):
+        w = torch.randn_like(x)
+        assert torch.equal(fn(x, w, factor), x + factor*w)
+    assert len(builds) == 2
 
 
 def test_drain_tiling_keeps_every_address_and_endpoint_exact():
@@ -205,17 +183,11 @@ def test_metal_prefetch_encodes_without_recording_an_event_on_a_worker(monkeypat
 
 
 def test_shape_lists_rebind_instead_of_specializing_native_round():
-    def record(x):
-        recorder = programs.Recorder((x,))
-        with recorder:
-            out = x.view(len(x), -1) + 1
-        return recorder.compile((out,)), recorder.inputs
-    small, _ = record(torch.ones(2, 3))
-    large, ports = record(torch.ones(7, 3))
-    assert small is large
-    with torch.jit.optimized_execution(False):
-        result, = large(2, *ports)
-    assert torch.equal(result, torch.full((7, 3), 3.))
+    fn, builds = captured(lambda x: x.view(len(x), -1) + 1)
+    for size in (2, 7):
+        x = torch.ones(size, 3)
+        assert torch.equal(fn(fn(x)), torch.full_like(x, 3.))
+    assert len(builds) == 1
 
 
 def test_drain_defers_only_the_successor_that_does_not_fit():
@@ -237,18 +209,10 @@ def test_drain_defers_only_the_successor_that_does_not_fit():
 
 def test_integer_clamp_ceilings_rebind_without_changing_round():
     x = torch.tensor([-1, 914, 1250])
-    first = None
+    fn, builds = captured(lambda x, ceiling: x.clamp(0, ceiling))
     for ceiling in (913, 915, 991, 999, 1181, 1201):
-        r = programs.Recorder((x,))
-        with r:
-            y = x.clamp(0, ceiling)
-        program = r.compile((y,))
-        if first is None:
-            first = program
-        assert program is first
-        with torch.jit.optimized_execution(False):
-            actual, = program(2, x, *r.inputs[1:])
-        assert torch.equal(actual, x.clamp(0, ceiling))
+        assert torch.equal(fn(x, ceiling), x.clamp(0, ceiling))
+    assert len(builds) == 1
 
 
 def test_native_end_reads_wrapped_lane_without_portable_gather():
@@ -293,18 +257,10 @@ def test_parallel_gate_uniform_draws_preserve_interleaved_scan_order():
 
 def test_packed_history_slices_rebind_both_ends_without_a_round_miss():
     x = torch.arange(512)
-    first = None
+    fn, builds = captured(lambda x, lo, hi: x[lo:hi])
     for lo, hi in ((368, 459), (372, 464)):
-        r = programs.Recorder((x,))
-        with r:
-            y = x[lo:hi]
-        fn = r.compile((y,))
-        if first is None:
-            first = fn
-        assert fn is first
-        with torch.jit.optimized_execution(False):
-            actual, = fn(1, x, *r.inputs[1:])
-        assert torch.equal(actual, x[lo:hi])
+        assert torch.equal(fn(x, lo, hi), x[lo:hi])
+    assert len(builds) == 1
 
 
 def test_private_wff_journal_retains_storage_and_freezes_inactive_pages():
