@@ -245,3 +245,52 @@ def test_observer_reports_discarded_mint_and_unadmitted_leaf_by_reason(monkeypat
     assert result['provenance']['cat']['missing_reason']=='mint_not_retained_in_written_clause'
     assert result['provenance']['unread']['missing_reason']=='leaf_not_admitted'
     assert result['provenance']['absent']['missing_reason']=='sentence_not_observed'
+
+
+def test_native_observer_preserves_multi_sentence_slots_across_sid_zero_batches(monkeypatch):
+    from types import SimpleNamespace
+    import torch
+    from identity_measurement import native_observer, grade_capture, score_document
+    from test_clause_acceptance import SentenceFixture
+    from chunk_fixtures import record, higher_word
+    from reading_fixtures import application
+    from ClauseJournal import finish_clause
+    from Occurrence import operand_name
+    fixture = SentenceFixture(monkeypatch)
+    fixture.noun('cat', order=1)
+    higher_word(fixture, 'cat')
+    first, _, _ = record(fixture, application('runs', ('lower_unary', 'cat')))
+    second, _, _ = record(fixture, application('runs', ('lower_unary', 'cat')))
+    entries = [first, second]
+    model = SimpleNamespace(
+        languageSpace=fixture.language,
+        symbolSpace=SimpleNamespace(ltm_store=fixture.store),
+        inputSpace=SimpleNamespace(_word_active_mask=torch.ones(1, 2, dtype=torch.bool)),
+        _sentence_sources=[(('doc0', 0),)],
+        _sentence_observation=lambda *a, **k: dict(entries=(entries.pop(0),)),
+        _parse_program=lambda *a: (torch.arange(2)[None],))
+    with native_observer(model) as captured:
+        model._sentence_observation(None, 0, torch.ones(1, dtype=torch.bool), admit=True)
+        c0 = finish_clause(fixture.language, first, registry=fixture.registry)
+        w0 = {}
+        fixture.store.write_clause(c0, written_rows=w0, stream=0)
+        addr0 = operand_name(fixture.store.row_name(w0[id(c0.children[0])]))
+
+        model._sentence_sources = [(('doc0', 1),)]
+        model._sentence_observation(None, 0, torch.ones(1, dtype=torch.bool), admit=True)
+        c1 = finish_clause(fixture.language, second, registry=fixture.registry)
+        w1 = {}
+        fixture.store.write_clause(c1, written_rows=w1, stream=0)
+        addr1 = operand_name(fixture.store.row_name(w1[id(c1.children[0])]))
+
+        # Absent padding row on sentence 2 must not overwrite sentence 0.
+        model._sentence_sources = [()]
+        entries.append(None)
+        model._sentence_observation(None, 0, torch.zeros(1, dtype=torch.bool), admit=True)
+        label = dict(id='multi', family='determiner', probe=None,
+                     mentions=[dict(id='m0', sentence=0, word=0), dict(id='m1', sentence=1, word=0)],
+                     row_pair=dict(mentions=['m0', 'm1'], expected=2))
+        graded = grade_capture(label, captured, 0)
+        assert sorted(captured.keys()) == [0, 1]
+        assert graded['references'] == {'m0': addr0, 'm1': addr1}
+        assert score_document(label, graded)['rows']['resolved']

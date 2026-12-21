@@ -164,20 +164,44 @@ def native_observer(model):
     the writer supplies actual addresses for newly retained occurrences.
     """
     import torch
-    captured={}; current_sid=[None]
+    captured={}; current_doc_sid={}; close_audits={}
     model._reference_close_audit = {}
     source_leaves = {}
     observe=model._sentence_observation
     store=model.symbolSpace.ltm_store
+    def _doc_sentence(b, sid):
+        rows = getattr(model, '_sentence_sources', ())
+        if b < len(rows) and rows[b]:
+            from Occurrence import address_at
+            return int(address_at(model, b, int(sid))[1])
+        return int(sid)
+    def _drain_close_audits():
+        pending = getattr(model, '_reference_close_audit', None)
+        if not pending:
+            return
+        for (aud_sid, aud_b), records in list(pending.items()):
+            doc_sid = current_doc_sid.get(aud_b, int(aud_sid))
+            close_audits[(doc_sid, aud_b)] = pending.pop((aud_sid, aud_b))
     def observation(state,sid,active,**kwargs):
+        _drain_close_audits()
         value=observe(state,sid,active,**kwargs)
         if not kwargs.get('admit'):
             return value
-        current_sid[0]=int(sid)
         positions=model._parse_program(sid)[0]
         isp=model.inputSpace
-        records=[]
-        for b,program in enumerate(value['entries']):
+        entries=value['entries']
+        B=len(entries)
+        rows = getattr(model, '_sentence_sources', ())
+        for b,program in enumerate(entries):
+            if active is not None and torch.is_tensor(active) and b < len(active) and not bool(active[b]):
+                continue
+            if program is None and rows and (b >= len(rows) or not rows[b]):
+                continue
+            doc_sid = _doc_sentence(b, sid)
+            current_doc_sid[b] = doc_sid
+            slot_records = captured.setdefault(doc_sid, [dict(tokens={}) for _ in range(B)])
+            if len(slot_records) < B:
+                slot_records.extend(dict(tokens={}) for _ in range(B - len(slot_records)))
             tokens={}
             if program is not None:
                 source=isp._word_active_mask[b].nonzero().flatten().tolist()
@@ -186,7 +210,7 @@ def native_observer(model):
                     if position<0 or leaf>=len(program.word_rows) or position not in source:
                         continue
                     word=source.index(position)
-                    source_leaves[int(sid), b, leaf] = word
+                    source_leaves[doc_sid, b, leaf] = word
                     reference=requests.get(leaf)
                     reason = (None if valid_reference(reference) else
                               'mint_awaits_row_write' if reference == -1 else
@@ -197,13 +221,13 @@ def native_observer(model):
                         word_id=int(program.word_ids[leaf]),
                         requested=leaf in requests,
                         source='selected' if valid_reference(reference) else 'unresolved')
-            records.append(dict(tokens=tokens))
-        captured[int(sid)]=records
+            slot_records[b] = dict(tokens=tokens)
         return value
     def writing(write,target,clause,*args,**kwargs):
         row=write(clause,*args,**kwargs)
-        sid=current_sid[0]; b=kwargs.get('stream',-1)
-        if sid in captured and 0<=b<len(captured[sid]):
+        b=kwargs.get('stream',-1)
+        doc_sid=current_doc_sid.get(b)
+        if doc_sid is not None and doc_sid in captured and 0<=b<len(captured[doc_sid]):
             written=kwargs.get('written_rows') or {}
             by_word=defaultdict(set)
             def visit(node):
@@ -221,7 +245,7 @@ def native_observer(model):
                         if isinstance(index, int) else index[1])
                 for child in (*node.children,*node.companions): visit(child)
             visit(clause)
-            for token in captured[sid][b]['tokens'].values():
+            for token in captured[doc_sid][b]['tokens'].values():
                 matches=by_word.get(token['word_id'],set())
                 if (token['selected_reference']==-1 and token['requested']
                         and not valid_reference(token['reference'])):
@@ -243,7 +267,8 @@ def native_observer(model):
     finally:
         # Grade after the document closes. Revision may have re-tied an
         # earlier occurrence; its address, not the initial choice, is final.
-        for (sid, b), records in getattr(model, '_reference_close_audit', {}).items():
+        _drain_close_audits()
+        for (doc_sid, b), records in close_audits.items():
             for record in records:
                 index = store.index_of_row(record['occurrence'])
                 reference = None
@@ -254,10 +279,10 @@ def native_observer(model):
                         from Occurrence import operand_name
                         reference = operand_name(reference[-1]) if reference[0] == 'ltm' else reference[-1]
                 for leaf in record['leaves']:
-                    word = source_leaves.get((sid, b, leaf))
-                    if word is None or sid not in captured or b >= len(captured[sid]):
+                    word = source_leaves.get((doc_sid, b, leaf))
+                    if word is None or doc_sid not in captured or b >= len(captured[doc_sid]):
                         continue
-                    token = captured[sid][b]['tokens'].get(word)
+                    token = captured[doc_sid][b]['tokens'].get(word)
                     if token is not None:
                         token.update(reference=reference if valid_reference(reference) else None,
                             occurrence=record['occurrence'], source='document close',

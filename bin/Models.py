@@ -21506,7 +21506,18 @@ class BasicModel(BaseModel):
         rejected = observation.get('rejected_literals')
         if rejected is not None:
             silent = silent | (active & rejected)
-        silent = silent & (observation['arrival_count'] > 0) & (~spoke)
+        # A sentence that has words, tried at least one operator, and closed
+        # with no tree must still pay compose.silence; otherwise taking one
+        # non-enqueue operator and done avoids both not_trying and silence.
+        word_mask = getattr(getattr(self, 'inputSpace', None), '_word_active_mask', None)
+        has_words = (word_mask.any(1).to(active.device, dtype=torch.bool)
+                     if torch.is_tensor(word_mask) and word_mask.ndim == 2 and word_mask.shape[0] == len(active)
+                     else torch.zeros_like(active))
+        loop_rounds = None if loop_ops is None else getattr(loop_ops, 'rounds', None)
+        tried = (loop_rounds.to(active.device) > 0 if torch.is_tensor(loop_rounds)
+                 else torch.ones_like(active))
+        unread_silence = active & has_words & tried & (lang[11][:, sid] <= 0)
+        silent = ((silent & (observation['arrival_count'] > 0)) | unread_silence) & (~spoke)
         errors.add('compose.silence', silent.to(root), category='reconstruction',
                    objective='reconstruction', side='R', kind='relative')
         record = observation['record']
