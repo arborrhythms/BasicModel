@@ -284,6 +284,7 @@ class AttentionNetwork(nn.Module):
             self.tail_proj = silent(8)
             self.proprio_proj = silent(encoding.proprio_width)
             self.stm_proj = silent(encoding.stm_width) if encoding.stm_width else None
+        # DEPRECATED(remove) 2026-12-21: the pipelined schedule (``pipelinedRounds``, ``laggedRounds``, ``synchronousRounds``) and every branch it selects.
         self.lagged_rounds = bool(TheXMLConfig.get('architecture.laggedRounds', default=False))
         self.synchronous_rounds = (not TheXMLConfig.get('architecture.pipelinedRounds', default=False)
                                    or TheXMLConfig.get('architecture.synchronousRounds', default=False))

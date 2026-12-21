@@ -57,6 +57,7 @@ def eager_reading(monkeypatch):
     use_eager_reading(monkeypatch)
 
 
+# DEPRECATED(remove) 2026-12-21: the pipelined schedule (``pipelinedRounds``, ``laggedRounds``, ``synchronousRounds``) with this fixture and the cases that use it.
 @pytest.fixture
 def serial_loop(monkeypatch):
     """Build each model with the loop of separate rounds (``pipelinedRounds``

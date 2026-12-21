@@ -834,7 +834,7 @@ class OrthogonalSVDLinear(nn.Module):
 
 
 class PiLayer2(Layer):
-    r"""Deprecated 2026-12-21, to be removed: the version before ``architecture.sigmaPiVersion`` 4.
+    r"""DEPRECATED(remove) 2026-12-21: the version before ``architecture.sigmaPiVersion`` 4.
     Use :class:`SigmaPi4.Pi4`.
 
     Membership-domain analysis fold (MeronomySpec §4; MeronomyPlan
@@ -943,7 +943,7 @@ class PiLayer2(Layer):
 
 
 class SigmaLayer2(Layer):
-    r"""Deprecated 2026-12-21, to be removed: the version before ``architecture.sigmaPiVersion`` 4.
+    r"""DEPRECATED(remove) 2026-12-21: the version before ``architecture.sigmaPiVersion`` 4.
     Use :class:`SigmaPi4.Sigma4`.
 
     Membership-domain synthesis fold (MeronomySpec §4; MeronomyPlan
@@ -1009,7 +1009,7 @@ class SigmaLayer2(Layer):
 
 
 class PiLayer3(Layer):
-    r"""Deprecated 2026-12-21, to be removed: the version before ``architecture.sigmaPiVersion`` 4.
+    r"""DEPRECATED(remove) 2026-12-21: the version before ``architecture.sigmaPiVersion`` 4.
     Use :class:`SigmaPi4.Pi4`.
 
     A Pi of unsigned rows on two lanes.
@@ -1103,7 +1103,7 @@ class PiLayer3(Layer):
 
 
 class SigmaLayer3(Layer):
-    r"""Deprecated 2026-12-21, to be removed: the version before ``architecture.sigmaPiVersion`` 4.
+    r"""DEPRECATED(remove) 2026-12-21: the version before ``architecture.sigmaPiVersion`` 4.
     Use :class:`SigmaPi4.Sigma4`.
 
     A Sigma of signed concepts: ``y = tanh(x U)``, one number in
@@ -1161,7 +1161,7 @@ class SigmaLayer3(Layer):
 
 
 class SigmaPiLayer(Layer):
-    r"""Deprecated 2026-12-21, to be removed: the version before ``architecture.sigmaPiVersion`` 4.
+    r"""DEPRECATED(remove) 2026-12-21: the version before ``architecture.sigmaPiVersion`` 4.
     Use :class:`SigmaPi4.SigmaPi4Layer`.
 
     A Pi and then a Sigma, fused, with no way back.

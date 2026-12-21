@@ -12357,4 +12357,6 @@ So one Pi and one Sigma hold XOR once a product can read something that is true 
 | Skip the projections a tick does not use (`projectOnDemand`, `_projection_demand`) | `SentenceAttends.py`, taken only when `synchronous_rounds` is off | No counterpart found: every pump runs its whole ascent. This is the one saving that could still apply, on pumps that take no look |
 | One Sigma read for all streams (`project_on_demand and synchronous_rounds`) | `Spaces.py`, the `batched` branch | Already taken by the pump where the Sigma is inverse-trained |
 
-None of this was timed. The one candidate to carry over is skipping unused projections on pumps without a look.
+None of this was timed. Skipping unused projections on pumps without a look is kept as an open question (`QUESTION 2026-12-21` in `bin/Models.py`).
+
+**Flags.** Deprecated code carries `DEPRECATED(remove) 2026-12-21`: the docstrings of the older classes, each read of `sigmaPiVersion`, the reads of the pipelined switches in `bin/Models.py` and `bin/AttentionNetwork.py`, and the `serial_loop` fixture. `grep -rn "DEPRECATED(remove)" bin test` lists them (20 places).

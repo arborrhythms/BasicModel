@@ -6622,7 +6622,7 @@ class SparseLDULayer(Layer):
 
 
 class SparsePiLDU(SparseLDULayer):
-    r"""Deprecated 2026-12-21, to be removed: building this class itself, as ``architecture.sigmaPiVersion``
+    r"""DEPRECATED(remove) 2026-12-21: building this class itself, as ``architecture.sigmaPiVersion``
     below 4 does. It stays as the base of :class:`SigmaPi4.SparsePi4`.
 
     A sparse Pi on the sparse LDU, in the log domain under
@@ -6834,7 +6834,7 @@ class SparsePiLDU(SparseLDULayer):
 
 
 class SelectedSigma(Layer):
-    r"""Deprecated 2026-12-21, to be removed: building this class itself, as ``architecture.sigmaPiVersion``
+    r"""DEPRECATED(remove) 2026-12-21: building this class itself, as ``architecture.sigmaPiVersion``
     below 4 does. It stays as the base of :class:`SigmaPi4.SparseSigma4`.
 
     A Sigma as an LDU: ``W = L D U`` in :class:`InvertibleLinearLayer`'s
@@ -9833,6 +9833,7 @@ class ConceptStore(Layer):
         # Each column's value from its two lanes (:meth:`NotLayer.difference`);
         # each order's Sigma reads it and its not-value.
         self.negation = NotLayer(self.nInput)
+        # DEPRECATED(remove) 2026-12-21: ``sigmaPiVersion`` below 4 and the classes it selects.
         _sp_ver = int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4))
         if _sp_ver >= 4:
             # The bound views and the code projection read as the orders do.

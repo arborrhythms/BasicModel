@@ -6,7 +6,7 @@ from Legacy import SigmaPiLayer
 
 
 class SigmaPiStack(nn.Module):
-    """Deprecated 2026-12-21, to be removed: the version before ``architecture.sigmaPiVersion`` 4.
+    """DEPRECATED(remove) 2026-12-21: the version before ``architecture.sigmaPiVersion`` 4.
     Use :class:`SigmaPi4.SigmaPi4Stack`.
 
     ``pairs`` fused :class:`SigmaPiLayer` pairs, each a Pi and a Sigma.

@@ -4054,6 +4054,7 @@ class _MarkerKernel(UnaryOperation):
         from util import TheXMLConfig
         self.meaning_layout = layout
         self.kernel_index = index
+        # DEPRECATED(remove) 2026-12-21: ``sigmaPiVersion`` below 4 and the classes it selects.
         if int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4:
             from SigmaPi4 import SigmaPi4Stack
             self.stack = SigmaPi4Stack(
