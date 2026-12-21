@@ -24,7 +24,6 @@
       <!-- The local numeric reader normalizes each witnessed feature by
            its batch maximum and each correction by the row energy.
            A unit step applies that correction once. -->
-      <noBackprop>true</noBackprop>
       <numEpochs>256</numEpochs>
       <learningRate>1</learningRate>
       <maskRate>0</maskRate>

@@ -287,7 +287,7 @@ class AttentionNetwork(nn.Module):
         # DEPRECATED(remove) 2026-12-21: constant since the pipelined schedule was removed; the branches that test it false are dead.
         self.synchronous_rounds = True
         if self.sigma_pi_critic:
-            if not TheXMLConfig.training('noBackprop', False):
+            if not TheXMLConfig.training('noBackprop', True):
                 raise ValueError('sigmaPiCostCritic requires noBackprop')
             self.viterbi_credit = True
             self.encoder.requires_grad_(False)
@@ -324,7 +324,7 @@ class AttentionNetwork(nn.Module):
         # A direct, initially indifferent connection from unit_pending.
         self.pending_gain = nn.Parameter(torch.zeros(()))
         self.progress_menu = nn.Parameter(torch.zeros(3, menu_size))
-        if TheXMLConfig.training('noBackprop', False):
+        if TheXMLConfig.training('noBackprop', True):
             # Last row is the pipeline's explicit idle action.
             self.register_buffer('local_cost', torch.zeros(menu_size + 1, self.width + 1))
             self.register_buffer('action_coverage', torch.zeros(menu_size + 1))
@@ -332,7 +332,7 @@ class AttentionNetwork(nn.Module):
     def _init_outputs(self, encoding, operation_layer, menu_size):
         from LookNetwork import sigma_pi_stack
         from util import TheXMLConfig
-        self.field_delay = 2 if TheXMLConfig.get('architecture.twoWayPump', default=False) else 1
+        self.field_delay = 2 if TheXMLConfig.get('architecture.twoWayPump', default=True) else 1
         self.downward = None
         self.field_width = 0
         if encoding.concept_dim:

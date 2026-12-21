@@ -18208,7 +18208,7 @@ class BasicModel(BaseModel):
         # (lexing is analytic cutting); IS-side <lexer> rejected loudly.
         from Spaces import resolve_lexer as _resolve_lexer
         self.lexer = _resolve_lexer()
-        self.no_backprop = TheXMLConfig.training("noBackprop", False)
+        self.no_backprop = TheXMLConfig.training("noBackprop", True)
         self.inverse_sigma_pi = TheXMLConfig.training("inverseSigmaPi", True)
         self.local_boundary_cut = TheXMLConfig.training("localBoundaryCut", True)
         self.sentences_per_brick = int(TheXMLConfig.get("architecture.training.sentencesPerBrick", default=1))
@@ -18230,7 +18230,7 @@ class BasicModel(BaseModel):
         self.continuous_refill = (self.rounds_per_commit > 0 or self.refill_drain_first or self.refill_commit_every > 0
                                   or self.dynamic_batch_rounds > 0 or bool(
                                       TheXMLConfig.get("architecture.training.continuousRefill", default=False)))
-        self.two_way_pump = TheXMLConfig.get("architecture.twoWayPump", default=False)
+        self.two_way_pump = TheXMLConfig.get("architecture.twoWayPump", default=True)
         self.parallel_wff = TheXMLConfig.get("architecture.parallelWff", default=False)
         self.wff_assignments = int(TheXMLConfig.get("architecture.wffAssignments", default=8))
         if not 1 <= self.wff_assignments <= 16:

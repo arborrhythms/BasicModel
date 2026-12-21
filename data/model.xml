@@ -27,7 +27,7 @@
     <sensoryField>false</sensoryField>
     <sensoryPermeability>0.1</sensoryPermeability>
     <expectationBeta>0.1</expectationBeta>
-    <twoWayPump>false</twoWayPump>
+    <twoWayPump>true</twoWayPump>
     <viterbiCredit>true</viterbiCredit>
     <sigmaPiPredictors>true</sigmaPiPredictors>
     <!-- Mental age in years before the first assessment. -->
@@ -442,7 +442,7 @@
       <dynamicBatchRounds>0</dynamicBatchRounds>
       <refillDrainFirst>false</refillDrainFirst>
       <continuousRefill>false</continuousRefill>
-      <noBackprop>false</noBackprop>
+      <noBackprop>true</noBackprop>
       <sigmaPiCostCritic>false</sigmaPiCostCritic>
       <sigmaPiCostHidden>8</sigmaPiCostHidden>
       <sentencesPerBrick>1</sentencesPerBrick>

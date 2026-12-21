@@ -126,11 +126,11 @@ def main(native=None, warming=False):
     parser.add_argument('--pack-drain', action='store_true',
                         help='pick an admission horizon from complete sentence endpoints')
     parser.add_argument('--drain-first', action='store_true')
-    parser.add_argument('--two-way-pump', action='store_true')
+    parser.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--parallel-wff', action='store_true')
     parser.add_argument('--sparse-graph', action='store_true', default=True, help=argparse.SUPPRESS)
     parser.add_argument('--sigma-pi-cost-critic', action='store_true')
-    parser.add_argument('--no-backprop', action='store_true')
+    parser.add_argument('--no-backprop', action='store_true', default=True)
     parser.add_argument('--no-branch-on-choice', action='store_true',
                         help='Compatibility spelling. Dispatch always stays on device.')
     parser.add_argument('--assess-every', type=int, help='Check fixed held-out two-form reading every N packed bricks')
@@ -274,7 +274,9 @@ def run(args, parser, native, warming):
     flags = {'projectOnDemand':args.project_on_demand, 'sensoryField':args.sensory_field,
              'twoWayPump':args.two_way_pump}
     for key, enabled in flags.items():
-        if enabled:
+        if key == 'twoWayPump' and not enabled:
+            config = config.replace('<architecture>', '<architecture><twoWayPump>false</twoWayPump>')
+        elif enabled:
             if f'<{key}>false</{key}>' in config:
                 config = config.replace(f'<{key}>false</{key}>', f'<{key}>true</{key}>')
             else:
@@ -323,8 +325,6 @@ def run(args, parser, native, warming):
         config = config.replace('<architecture>', '<architecture><NormalizePercepts>false</NormalizePercepts>')
     if args.inverse_chain_weight:
         config = config.replace('<architecture>', f'<architecture><inverseChainWeight>{args.inverse_chain_weight}</inverseChainWeight>')
-    if args.no_backprop:
-        config = config.replace('<training>', '<training><noBackprop>true</noBackprop>')
     if args.sigma_pi_cost_critic:
         config = config.replace('<training>', '<training><sigmaPiCostCritic>true</sigmaPiCostCritic>')
     if not args.viterbi:
@@ -825,7 +825,7 @@ def run(args, parser, native, warming):
             if not rehearsal and not warming and args.require_warm and any(
                     r['graphs'] or r.get('mlx', {}).get('rebuilt', False)
                     or r.get('compiled', {}).get('rebuilt', False)
-                    for r in steady):
+                    for r in (results if args.prewarm_native else steady)):
                 raise RuntimeError('measurement rejected: compilation after warmup')
             if steady:
                 total = sum(r['words'] for r in steady)

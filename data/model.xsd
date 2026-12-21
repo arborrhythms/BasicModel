@@ -133,7 +133,7 @@
           <xs:maxInclusive value="1"/>
         </xs:restriction></xs:simpleType>
       </xs:element>
-      <xs:element name="twoWayPump" type="xs:boolean" minOccurs="0" default="false"/>
+      <xs:element name="twoWayPump" type="xs:boolean" minOccurs="0" default="true"/>
       <!-- Debug hooks: the one file that records what the model did. Absent or empty: off. -->
       <xs:element name="debugTrace" type="xs:string" minOccurs="0"/>
       <xs:element name="viterbiCredit" type="xs:boolean" minOccurs="0" default="true"/>
@@ -930,7 +930,7 @@
       <!-- DataLoader prefetch workers. 0 means synchronous in-process
            batch assembly. -->
       <xs:element name="numWorkers" type="xs:nonNegativeInteger" minOccurs="0"/>
-      <xs:element name="noBackprop" type="xs:boolean" minOccurs="0" default="false"/>
+      <xs:element name="noBackprop" type="xs:boolean" minOccurs="0" default="true"/>
       <xs:element name="sigmaPiCostCritic" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="sigmaPiCostHidden" minOccurs="0" default="8">
         <xs:simpleType><xs:restriction base="xs:integer">

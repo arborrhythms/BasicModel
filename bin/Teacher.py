@@ -1389,12 +1389,10 @@ class Teacher:
     def educate_to_age(cls, config, output, target, epochs=2, *, prepare=True, resume=None, baseline=None,
                        vocabulary=False, reinforce=None, guide_recall=True, prior_attempts=None,
                        review=True, batch_size=16, gate=False, reinforcement=None, single_pump=False,
-                       no_backprop=False, sigma_pi_cost_critic=False, activation_placement=False, attention_downward=False):
+                       no_backprop=True, sigma_pi_cost_critic=False, activation_placement=False, attention_downward=False):
         """Train the first unmet lesson, then certify advances on fresh students."""
-        if activation_placement and not no_backprop:
-            raise ValueError('activationPlacement requires noBackprop')
-        if sigma_pi_cost_critic and not no_backprop:
-            raise ValueError('sigmaPiCostCritic requires noBackprop')
+        if not no_backprop:
+            raise ValueError('noBackprop=false is retired. Omit it to use local learning.')
         config, output = Path(config), Path(output)
         if batch_size < 1 or (gate and (resume or prior_attempts)):
             raise ValueError('gate requires a fresh student and a positive batch size')
@@ -1403,12 +1401,12 @@ class Teacher:
         if target not in {age for age, _, _ in chart()} or epochs < 1:
             raise ValueError('choose a measured target age and a positive epoch limit')
         output.mkdir(parents=True, exist_ok=False)
-        if no_backprop or activation_placement or batch_size > 1:
+        if sigma_pi_cost_critic or activation_placement or batch_size > 1:
             # The saved recipe is used again for certification. Leave the user's XML untouched.
             from xml.etree import ElementTree
             xml = ElementTree.parse(config)
             arch = xml.find('architecture')
-            if no_backprop:
+            if sigma_pi_cost_critic:
                 from LocalLearning import enable_local_learning
                 enable_local_learning(arch, critic=sigma_pi_cost_critic)
             if activation_placement:
@@ -2129,8 +2127,8 @@ def main(argv=None):
     parser.add_argument('--activation-placement', action='store_true',
                         help='Use focused placement and normalized sparse orders during training and reload')
     parser.add_argument('--sigma-pi-cost-critic', action='store_true',
-                        help='Use the local per-operator Attention cost critic (requires --no-backprop)')
-    parser.add_argument('--no-backprop', action='store_true', help='Local learning during age training and reload')
+                        help='Use the local per-operator Attention cost critic')
+    parser.add_argument('--no-backprop', action='store_true', default=True, help='Local learning during age training and reload')
     parser.add_argument('--single-pump', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--epochs', type=int)
     parser.add_argument('--target', type=float)
@@ -2158,13 +2156,9 @@ def main(argv=None):
     mode.add_argument('--teach-stages', action='store_true',
                       help='teach and assess developmental/visual/exam stages with strict mastery gating')
     args = parser.parse_args(argv)
-    if args.activation_placement and not args.no_backprop:
-        parser.error('--activation-placement requires --no-backprop')
-    if args.sigma_pi_cost_critic and not args.no_backprop:
-        parser.error('--sigma-pi-cost-critic requires --no-backprop')
     age_run = args.gate or args.target is not None
-    if (args.single_pump or args.no_backprop) and not (age_run or args.teach_stages):
-        parser.error('--single-pump and --no-backprop require an age target, gate, or --teach-stages')
+    if args.single_pump and not (age_run or args.teach_stages):
+        parser.error('--single-pump requires an age target, gate, or --teach-stages')
     if args.gate != (args.min_age is not None):
         parser.error('--gate requires --min-age and vice versa')
     if age_run and (args.resume_course or args.reading or args.cut_only or args.smoke or args.teach_stages or
@@ -2182,11 +2176,11 @@ def main(argv=None):
         config_path = Path(args.model)
         temp_cfg = None
         try:
-            if args.no_backprop or args.activation_placement or args.batch_size > 1:
+            if args.sigma_pi_cost_critic or args.activation_placement or args.batch_size > 1:
                 from xml.etree import ElementTree
                 xml = ElementTree.parse(config_path)
                 arch = xml.find('architecture')
-                if args.no_backprop:
+                if args.sigma_pi_cost_critic:
                     from LocalLearning import enable_local_learning
                     enable_local_learning(arch, critic=args.sigma_pi_cost_critic)
                 if args.activation_placement:
@@ -2208,7 +2202,7 @@ def main(argv=None):
                 temp_cfg = Path(temp_name)
                 xml.write(temp_cfg, encoding='utf-8', xml_declaration=True)
                 config_path = temp_cfg
-            with torch.set_grad_enabled(torch.is_grad_enabled() and not args.no_backprop):
+            with torch.no_grad():
                 model, _ = BaseModel.from_config(str(config_path), data=Data())
                 try:
                     report = Teacher.teach_assessment_stages(
@@ -2268,7 +2262,7 @@ def main(argv=None):
             speech = Teacher.load_speech(args.local_root)
             _, counts = next(graded_cohorts('exercises.jsonl', ['cardinality']))
             reinforcement = speech[0], counts
-        with torch.set_grad_enabled(torch.is_grad_enabled() and not args.no_backprop):
+        with torch.no_grad():
             report = Teacher.educate_to_age(
                 args.model, output, target, args.epochs, review=args.review,
                 no_backprop=args.no_backprop, sigma_pi_cost_critic=args.sigma_pi_cost_critic,
