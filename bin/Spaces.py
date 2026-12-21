@@ -17591,7 +17591,8 @@ class ConceptualSpace(Space):
             if width <= 0 or not len(store.orders):
                 return field.new_zeros(max(width, 0), *field.shape[1:])
             B = field.shape[1]
-            addresses = addresses.to(field.device)
+            if addresses.device != field.device:
+                addresses = addresses.to(field.device)
             if addresses.ndim == 1:
                 addresses = addresses[:, None].expand(-1, B)
             seats = addresses[start:end]
@@ -17689,10 +17690,11 @@ class ConceptualSpace(Space):
                 return _fn
 
             # Each seat is of one order, read through that order's Sigma.
-            total = field.new_zeros(width, *field.shape[1:])
+            total = None
             for sigma, local in per_order:
-                total = total + sigma(values_sub, cols, local, stream_rows=True, paired=True,
-                                      observer_values=_obs_for(sigma))
+                part = sigma(values_sub, cols, local, stream_rows=True, paired=True,
+                             observer_values=_obs_for(sigma))
+                total = part if total is None else total + part
             return total
         if addresses.ndim == 2:
             return torch.cat([self._concept_rung_presence(field[:, b:b+1], start, end,
@@ -17922,6 +17924,7 @@ class ConceptualSpace(Space):
         # index_copy below only writes the new order. Previous orders
         # stay fixed until this call ends. Never share with a later pump.
         ascent = []
+        occupied = support.any(-1)[None, ..., None] if support is not None else None
         for k in range(1, len(caps)):
             start, count = sum(caps[:k]), caps[k]
             if not packed:
@@ -17958,7 +17961,7 @@ class ConceptualSpace(Space):
             if support is not None:
                 # A bias or a delayed column cannot create a reading in
                 # an empty temporal slot (e.g. an empty image bracket).
-                candidate = candidate * support.any(-1)[None, ..., None]
+                candidate = candidate * occupied
             if attachment is not None:
                 candidate = torch.maximum(candidate, field[start:end])
             if normalize:

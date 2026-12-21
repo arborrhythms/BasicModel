@@ -47,6 +47,7 @@ class SparsePositivePi(SparsePositiveSVDLayer):
         self.register_buffer('row_owner', torch.arange(self.max_out, dtype=torch.long), persistent=False)
         self.entry_capacity = entries
         self.n_rows = 0
+        self._fresh_tail = True
         self._nnz = 0
         self.members = {}
         self.keys = []
@@ -93,13 +94,24 @@ class SparsePositivePi(SparsePositiveSVDLayer):
             raise OverflowError('the first Pi has no room for another entry')
         ids = [self.member(k) for k in uniq]
         vals = [float(weight)] * len(ids) if weights is None else [float(w) for w in weights][:len(ids)]
-        self._in_append = True
-        try:
-            for dest_row, _ in self.admit_all(row, ids, vals):
+        # Append owns the unused base rows. A short, deduplicated row
+        # needs neither a device read to find free slots nor a scatter.
+        # Out-of-order writes and tied extensions use the general writer.
+        if self._fresh_tail and len(ids) <= self.max_k and len(vals) == len(ids):
+            if ids:
+                at = (row, slice(len(ids)))
+                self.indices[at].copy_(torch.tensor(ids, dtype=self.indices.dtype, device='cpu'), non_blocking=True)
+                self.mask[at].fill_(True)
+                target = self.raw_values.data[at]
+                if weights is None:
+                    target.fill_(max(0., vals[0]))
+                else:
+                    target.copy_(torch.tensor([max(0., v) for v in vals], dtype=target.dtype,
+                                              device='cpu'), non_blocking=True)
+        else:
+            for dest_row, _ in super().admit_all(row, ids, vals):
                 if dest_row != row:
                     self.row_owner[dest_row] = row
-        finally:
-            self._in_append = False
         self.n_rows = row + 1
         self._nnz += len(ids)
         self._row_member_keys.append(uniq)
@@ -226,9 +238,9 @@ class SparsePositivePi(SparsePositiveSVDLayer):
     def admit_all(self, row, inputs, weights):
         """Force invalidation of host member-key cache when an entry is mutated directly."""
         dest = super().admit_all(row, inputs, weights)
-        # Keep _row_member_keys coherent only while append() owns the write; direct callers invalidate.
-        if not self.__dict__.get('_in_append', False):
-            self._row_member_keys = []
+        if row >= self.n_rows:
+            self._fresh_tail = False
+        self._row_member_keys = []
         return dest
 
     @torch.no_grad()
@@ -254,6 +266,7 @@ class SparsePositivePi(SparsePositiveSVDLayer):
         self._svd_active_buf.fill_(False)
         self._svd_active = False
         self.n_rows, self.members, self.keys = 0, {}, []
+        self._fresh_tail = True
         self._row_member_keys = []
         self._nnz = 0
         self._col_rows = {}

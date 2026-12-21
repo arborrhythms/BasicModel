@@ -400,6 +400,19 @@ class ConceptualField:
             object.__setattr__(self, name, None if value is None else value.clone())
 
 
+    def with_changes(self, **changes):
+        """Share unchanged frozen receipts. Snapshot only incoming tensors."""
+        if changes.keys() - self.__dataclass_fields__.keys():
+            raise TypeError('unknown conceptual field')
+        result = object.__new__(type(self))
+        for name in self.__dataclass_fields__:
+            old = getattr(self, name)
+            value = changes.get(name, old)
+            if value is not old and value is not None:
+                value = value.clone()
+            object.__setattr__(result, name, value)
+        return result
+
     @classmethod
     def from_composition(cls, names, evidence, where, when, wires):
         """Take sole ownership of the freshly composed field, snapshot shared metadata."""

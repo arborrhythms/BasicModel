@@ -1443,8 +1443,10 @@ class SparsePositiveSVDLayer(Layer):
             source, target = self.tied_next.new_tensor(links).unbind(1)
             self.tied_next[source] = target
         if placed:
-            at = self.indices.new_tensor(tuple(placed)).unbind(1)
-            self.indices[at] = self.indices.new_tensor([inp for inp, _ in placed.values()])
+            rows, slots, sources = self.indices.new_tensor(
+                [(r, k, inp) for (r, k), (inp, _) in placed.items()]).unbind(1)
+            at = (rows, slots)
+            self.indices[at] = sources
             self.mask[at] = True
             self.raw_values.data[at] = self.raw_values.new_tensor([value for _, value in placed.values()])
         if error is not None:

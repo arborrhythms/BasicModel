@@ -65,7 +65,6 @@ def primed(owner, field, *, prepared_prime=None):
     """The field after the open pass's one priming round
     (:func:`ConceptSpread.prime`): every concept's values after it
     (:attr:`ConceptualField.primed`), and at each seat its row's."""
-    from dataclasses import replace
     from ConceptSpread import prime
     after = prime(owner, field_concepts(owner, field), prepared=prepared_prime)
     # Padding is not a reading. A recurrent prediction has no location
@@ -82,7 +81,7 @@ def primed(owner, field, *, prepared_prime=None):
     streams = torch.arange(rows_at.shape[1], device=rows_at.device)[None]
     at = after[rows_at.clamp(0, V - 1), streams]                              # [S, B, readings, 2]
     evidence = torch.where(seated[..., None, None], at, field.evidence * occupied)
-    return replace(field, evidence=evidence, primed=after)
+    return field.with_changes(evidence=evidence, primed=after)
 
 
 def observe_field(model, sid, a0):
@@ -93,8 +92,7 @@ def observe_field(model, sid, a0):
     perception = getattr(owner, '_percept_field', None)
     from ScalarPercepts import join
     if getattr(model.inputSpace, '_scalar_values', None) is not None and perception is not None:
-        from dataclasses import replace
-        field = replace(field, what=perception.active_what(), wires=getattr(owner, '_cs_field_wires', None))
+        field = field.with_changes(what=perception.active_what(), wires=getattr(owner, '_cs_field_wires', None))
     field = join(model, sid, field)
     from IntuitionField import open_field as intuit
     return intuit(model, field)
@@ -109,8 +107,7 @@ def open_field(model, sid, a0, prepared_prime=None, observation=None):
     wires = getattr(owner, '_cs_field_wires', None)
     if wires is not None:
         # A reading the bank has no occurrence for (a joined scalar) has none.
-        from dataclasses import replace
-        field = replace(field, wires=F.pad(wires, (0, 0, 0, field.where.shape[1] - wires.shape[1])))
+        field = field.with_changes(wires=F.pad(wires, (0, 0, 0, field.where.shape[1] - wires.shape[1])))
     model._sentence_open_fields[int(sid)] = field
     publish(model, field)
     return field
@@ -381,8 +378,7 @@ def reconstruction(model, field):
     delimiter read said again at its own place (:func:`delimiters_read`)."""
     said = delimiters_read(model, field)
     if said is not None:
-        from dataclasses import replace
-        field = replace(field, said=said)
+        field = field.with_changes(said=said)
     session = getattr(model, '_inverse_session', None)
     carrier = model.conceptualSpace.subspace.carrier_like()
     if getattr(model, '_opening_prediction', None) is not None:

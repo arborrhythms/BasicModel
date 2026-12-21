@@ -316,8 +316,8 @@ class WordIdentity(nn.Module):
             return raw[0]  # FormLinks seats every byte at its integer value.
         if raw not in self._table_rows:
             table = self.forms_table
-            data = table.left.new_tensor([list(raw)])
-            lengths = table.left.new_tensor([len(raw)])
+            batch = table.left.new_tensor([len(raw), *raw])
+            data, lengths = batch[None, 1:], batch[:1]
             row = int(table.read(data, lengths, admit=False)[0])
             if row < 0:
                 row = int(table.insert(data, lengths)[0])
@@ -769,10 +769,12 @@ class WordIdentity(nn.Module):
         if not words:
             return
         basis = self.store._basis
-        rows = torch.tensor([self.word_rows[word] for word in words], device=basis.W.device)
-        forms = None
         if getattr(self, 'forms_table', None) is not None:
-            forms = rows.new_tensor([self._table_row(word) for word in words])
+            rows, forms = torch.tensor([(self.word_rows[word], self._table_row(word)) for word in words],
+                                       device=basis.W.device).unbind(1)
+        else:
+            rows = torch.tensor([self.word_rows[word] for word in words], device=basis.W.device)
+            forms = None
         if self._reads_table():
             value = self._table_codes(forms).to(basis.W)
         else:
