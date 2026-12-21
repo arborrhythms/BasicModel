@@ -19,6 +19,15 @@ stay where they are.
   expansion, pair reads and Space catalog maintenance to the brick boundary.
   Any operation shown to stall the measured brick or retain its buffers under
   the 0.35 watermark remains an [Item 1.0 blocker](../todo.md).
+- **Cross-order 1-tick Sigma/Pi pipelining (Alec, 2026-12-21).** Today ascent
+  (`_compose_at_rows`) and descent (`Salience.imagine`) loop serially over
+  geometrically tapering orders (`room >> order`), producing small Metal GEMMs
+  at upper orders (`64–256` rows at `L=1`). Reading order `k - 1` from one tick
+  ago removes the intra-tick dependency so all orders can be stacked into one
+  large Pi GEMM and one large Sigma GEMM per direction (roughly `4x` fewer
+  kernel launches and higher Metal occupancy), at the architectural cost of
+  `K`-tick propagation latency across `K` orders. Deferred until after Item 1.0
+  because it changes single-tick semantics and round budgets.
 
 ## Learned identity components: the gates still owed
 

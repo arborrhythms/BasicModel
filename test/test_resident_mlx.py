@@ -1011,3 +1011,96 @@ def test_default_native_geometry_cache_reuses_two_sweeps(monkeypatch):
     for cold in (True, False):
         for n in range(32):
             assert engine._method((n, n + 512), object, ())[1] == cold
+
+
+def test_native_superstep_matches_single_tick_and_catches_interior_failure(monkeypatch):
+    from types import SimpleNamespace
+    import NativeScan
+
+    # Minimal mock matching the subset of mlx.core used by compile_step and NativeRuntime._execute.
+    class _FakeArray:
+        def __init__(self, t):
+            self._t = t.clone() if torch.is_tensor(t) else torch.tensor(t)
+        @property
+        def dtype(self):
+            return self._t.dtype
+        @property
+        def shape(self):
+            return tuple(self._t.shape)
+        def __add__(self, other):
+            return _FakeArray(self._t + (other._t if isinstance(other, _FakeArray) else other))
+        def __lt__(self, other):
+            return _FakeArray(self._t < (other._t if isinstance(other, _FakeArray) else other))
+        def __and__(self, other):
+            return _FakeArray(self._t & (other._t if isinstance(other, _FakeArray) else other))
+        def astype(self, dt):
+            return _FakeArray(self._t.to(dt))
+
+    def _from_dlpack(x):
+        return _FakeArray(torch.from_dlpack(x) if isinstance(x, _FakeArray) else x)
+
+    fake_mx = SimpleNamespace(
+        bool_=torch.bool, float32=torch.float32, int64=torch.int64, int32=torch.int32,
+        array=lambda v, dt=None: _FakeArray(torch.tensor(v, dtype=dt) if dt is not None else torch.tensor(v)),
+        zeros=lambda s, dt: _FakeArray(torch.zeros(s, dtype=dt)),
+        all=lambda x: _FakeArray(x._t.all()),
+        compile=lambda f: f,
+        async_eval=lambda *a: None,
+        eval=lambda *a: None,
+        from_dlpack=lambda x: _FakeArray(x),
+        get_peak_memory=lambda: 0,
+        clear_cache=lambda: None,
+        set_cache_limit=lambda v: v,
+        set_wired_limit=lambda v: v,
+    )
+    monkeypatch.setattr(torch, 'from_dlpack', lambda x: x._t if isinstance(x, _FakeArray) else x)
+    # Test superstep execution + interior assertion catch with a tiny runtime call.
+    def step(state, limit):
+        nxt = state + 1
+        torch._assert_async(nxt < limit, 'interior')
+        return (nxt,)
+
+    monkeypatch.setitem(__import__('sys').modules, 'mlx', SimpleNamespace(core=fake_mx))
+    monkeypatch.setitem(__import__('sys').modules, 'mlx.core', fake_mx)
+    monkeypatch.setattr(NativeScan, '_lower', lambda mx, op, args, kw, dt, sh: (
+        args[0] + args[1] if op == 'add' else
+        args[0] < args[1] if op == 'lt' else
+        (_ for _ in ()).throw(AssertionError(op))
+    ))
+    monkeypatch.setenv('BASICMODEL_MLX_SUPERSTEP', '4')
+    monkeypatch.setenv('BASICMODEL_MLX_EVAL_EVERY', '4')
+    compiled = NativeScan.compile_step(step, (torch.tensor(0), torch.tensor(100)))
+    assert compiled.superstep == 4
+
+    from BreakPacket import BreakPacket
+    rt = NativeScan.NativeRuntime(capacity=4)
+    rt.methods['k'] = compiled
+    # Count=7: 1 superstep of 4 + 3 single-tick tail steps, all valid.
+    with BreakPacket().brick(1, torch.device('cpu')):
+        out = rt._execute(fake_mx, False, 'k', None, (torch.tensor(0), torch.tensor(100)), [0], 1, 7, 0.0)
+    assert int(out[0].item()) == 7
+
+    # Fail strictly on interior tick 2 (value reaches 2 == limit 2 inside the 4-tick superstep).
+    import pytest
+    with pytest.raises(ValueError, match='MLX scan assertion'):
+        with BreakPacket().brick(1, torch.device('cpu')):
+            rt._execute(fake_mx, False, 'k', None, (torch.tensor(0), torch.tensor(2)), [0], 1, 4, 0.0)
+
+
+def test_silence_append_caches_empty_referent():
+    from types import SimpleNamespace
+    from Interpret import SilenceLayer
+    store = SimpleNamespace(
+        slots=torch.zeros(4, 2), trust=torch.zeros(4), referent=torch.full((4, 2), 9, dtype=torch.long),
+        activity=torch.zeros(4), activity_config=SimpleNamespace(default=0.0),
+        row_names=torch.zeros(4, dtype=torch.long), count=torch.tensor(0), capacity=4,
+        episodic_capacity=0, _idea_revision=0, _observation_revision=0,
+        _coordinate_counts=[torch.zeros(2)], _coordinate_joint=[torch.zeros(2, 2)],
+        names_issued=torch.tensor(0), _append_cache_state=lambda: torch.tensor(True),
+    )
+    SilenceLayer._append(store, torch.tensor([[True, False]]), torch.zeros(1, 2, 2))
+    cached = store.__dict__['_empty_referent']
+    assert cached.tolist() == [0, -1]
+    assert store.referent[0].tolist() == [0, -1]
+    SilenceLayer._append(store, torch.tensor([[True, False]]), torch.zeros(1, 2, 2))
+    assert store.__dict__['_empty_referent'] is cached

@@ -231,7 +231,12 @@ class SilenceLayer(GrammarLayer):
             column.index_copy_(0, seats, torch.where(gate, fill, rows))
         write(store.slots, 0. if points is None else packed)
         write(store.trust, 0.)
-        write(store.referent, store.referent.new_tensor([0, -1]))
+        ref_key = (store.referent.device, store.referent.dtype)
+        empty_ref = store.__dict__.get('_empty_referent')
+        if empty_ref is None or (empty_ref.device, empty_ref.dtype) != ref_key:
+            empty_ref = store.referent.new_tensor([0, -1])
+            store.__dict__['_empty_referent'] = empty_ref
+        write(store.referent, empty_ref)
         write(store.activity, store.activity_config.default)
         write(store.row_names, store.names_issued + step + 1)
         if hasattr(store, 'tree_links'):

@@ -169,6 +169,10 @@ def _lower(mx, op, args, kw, dtype, shape):
         else:
             d = kw.get("dim", a[0] if a else -1)
             desc = kw.get("descending", a[1] if len(a) > 1 else False)
+        if op == "topk" and a[0] == 1 and x.shape[d] > 0:
+            order = (mx.argmax(x, axis=d, keepdims=True) if desc
+                     else mx.argmin(x, axis=d, keepdims=True))
+            return mx.take_along_axis(x, order, d), order.astype(mx.int64)
         if op == "sort" and kw.get("stable") and x.shape[d] > 1:
             # The stable span sorts in merge_occurrences compose two keys
             # and then partition duplicate nominations. A backend tie here
@@ -353,7 +357,35 @@ def audit_lowering(body):
         print('MLX lowering', lowering_counts(body), flush=True)
 
 
-def compile_step(step, inputs, *, loop=None, round_methods=None):
+def _run_steps(mx, fn, state, fixed, count, valid):
+    eval_every = int(os.getenv("BASICMODEL_MLX_EVAL_EVERY", "16"))
+    if eval_every < 0:
+        raise ValueError("BASICMODEL_MLX_EVAL_EVERY must be >= 0")
+    step_k = getattr(fn, "superstep_fn", None)
+    k = getattr(fn, "superstep", 1)
+    i = 0
+    next_eval = eval_every if eval_every else count + 1
+    if step_k is not None and k > 1:
+        while i + k <= count:
+            result = step_k(*state, *fixed)
+            state = result[:-1]
+            valid = valid & result[-1]
+            i += k
+            if i >= next_eval and i < count:
+                mx.async_eval(state, valid)
+                next_eval += eval_every
+    while i < count:
+        result = fn(*state, *fixed)
+        state = result[:-1]
+        valid = valid & result[-1]
+        i += 1
+        if i >= next_eval and i < count:
+            mx.async_eval(state, valid)
+            next_eval += eval_every
+    return state, valid
+
+
+def compile_step(step, inputs, *, loop=None, round_methods=None, allow_superstep=True):
     import mlx.core as mx
     from torch.fx.experimental.proxy_tensor import make_fx
 
@@ -412,12 +444,21 @@ def compile_step(step, inputs, *, loop=None, round_methods=None):
             out = _lower(mx, op, args, kwargs, work, tuple(value.shape) if single else None)
             if single and out.shape != tuple(value.shape):
                 raise ValueError(f"{op} produced {out.shape}, expected {tuple(value.shape)}")
-            return out.astype(dtype) if single else out
+            return out.astype(dtype) if single and out.dtype != dtype else out
 
-    def compile_region(module):
+    def _superstep():
+        raw = os.getenv("BASICMODEL_MLX_SUPERSTEP", "4")
+        k = int(raw)
+        if k < 1:
+            raise ValueError("BASICMODEL_MLX_SUPERSTEP must be >= 1")
+        return k
+
+    def compile_region(module, *, allow_superstep=False):
         for node in module.graph.nodes:
             if str(node.target) == 'basicmodel.member_scan.default':
-                return split_members(module, node, compile_region, compile_step, mx)
+                return split_members(
+                    module, node, compile_region,
+                    lambda f, ex: compile_step(f, ex, allow_superstep=False), mx)
         def run(*args):
             trace = Trace(module)
             trace.valid = mx.array(True)
@@ -426,10 +467,47 @@ def compile_step(step, inputs, *, loop=None, round_methods=None):
             for ok in trace.bounds.values():
                 trace.valid = trace.valid & mx.all(ok)
             return (*result, trace.valid)
-        return mx.compile(run)
+        step_1 = mx.compile(run)
+        k = _superstep() if allow_superstep else 1
+        if k <= 1:
+            return step_1
+        out_nodes = module.graph.output_node().args[0]
+        placeholders = [n for n in module.graph.nodes if n.op == 'placeholder']
+        width = len(out_nodes)
+        if width > len(placeholders):
+            return step_1
+        for i in range(width):
+            ov = out_nodes[i].meta.get('val')
+            pv = placeholders[i].meta.get('val')
+            if not (torch.is_tensor(ov) and torch.is_tensor(pv)
+                    and ov.shape == pv.shape and ov.dtype == pv.dtype):
+                return step_1
+        def run_k(*args):
+            state, fixed = args[:width], args[width:]
+            valid = mx.array(True)
+            bounds = {}
+            for _ in range(k):
+                trace = Trace(module)
+                trace.valid = valid
+                trace.bounds = bounds
+                state = trace.run(*state, *fixed)
+                valid = trace.valid
+            for ok in bounds.values():
+                valid = valid & mx.all(ok)
+            return (*state, valid)
+        step_k = mx.compile(run_k)
+        class _CompiledStep:
+            __slots__ = ("step_1", "superstep", "superstep_fn")
+            def __init__(self, s1, kk, sk):
+                self.step_1 = s1
+                self.superstep = kk
+                self.superstep_fn = sk
+            def __call__(self, *args):
+                return self.step_1(*args)
+        return _CompiledStep(step_1, k, step_k)
 
     if loop is None:
-        return compile_region(body)
+        return compile_region(body, allow_superstep=allow_superstep)
     return ResidentStages(body, marker, compile_region, advance, loop.width)
 
 
@@ -636,12 +714,7 @@ class ResidentStages:
                           open_active_mib=mx.get_active_memory()/2**20)
         del opening
         opened = time.perf_counter()
-        for i in range(ticks):
-            result = self.round(*state, *fixed)
-            state = result[:-1]
-            valid = valid & result[-1]
-            if i % 4 == 3:
-                mx.async_eval(state, valid)
+        state, valid = _run_steps(mx, self.round, state, fixed, ticks, valid)
         if profile:
             mx.eval(state, valid)
             layout['scan_active_mib'] = mx.get_active_memory()/2**20
@@ -883,15 +956,17 @@ class NativeRuntime:
         )
         state, fixed = arrays[:width], arrays[width:]
         valid = mx.array(True)
-        for i in range(count):
-            result = fn(*state, *fixed)
-            state = result[:-1]
-            valid = valid & result[-1]
-            if i % 4 == 3:
-                mx.async_eval(state, valid)
-        mx.eval(state, valid)
-        current().require(torch.from_dlpack(valid).to(device), "MLX scan assertion or index overflow")
-        outputs = [torch.from_dlpack(state[j]).to(device) for j in live]
+        state, valid = _run_steps(mx, fn, state, fixed, count, valid)
+        live_arrays = tuple(state[j] for j in live)
+        mx.eval(*live_arrays, valid)
+        valid_t = torch.from_dlpack(valid)
+        if valid_t.device != device:
+            valid_t = valid_t.to(device)
+        current().require(valid_t, "MLX scan assertion or index overflow")
+        outputs = []
+        for a in live_arrays:
+            t = torch.from_dlpack(a)
+            outputs.append(t if t.device == device else t.to(device))
         elapsed = time.perf_counter() - bound
         self.last_call = {
             "rebuilt": rebuild,
@@ -904,7 +979,7 @@ class NativeRuntime:
         }
         # The allocators share the same physical pool, but cannot reuse
         # one another's cached buffers during publication.
-        del arrays, state, fixed, result
+        del arrays, state, fixed
         if not _keep_cache('MLX', keep):
             mx.clear_cache()
         return outputs

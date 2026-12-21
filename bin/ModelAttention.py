@@ -266,7 +266,9 @@ def stage_input(model):
     stream_plan = getattr(model, '_active_stream_plan', None)
     if stream_plan is not None and len(pending) == B:
         from Meaning import require_sentence_tensor
-        limits = stream_plan.count.new_tensor([m.remaining + m.spent for m in pending])
+        limits = torch.tensor([m.remaining + m.spent for m in pending],
+                              dtype=stream_plan.count.dtype, device='cpu').to(
+            stream_plan.count.device, non_blocking=True)
         require_sentence_tensor(limits == stream_plan.count * model.attention_budget,
                                 'packed sources disagree with the stream allowance')
     elif stream_plan is not None:
