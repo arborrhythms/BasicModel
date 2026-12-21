@@ -11140,7 +11140,7 @@ What changed in the results:
 - **`reading_forest`.** `test_assessment.py::test_probe_restores_memory_clocks_parameters_and_random_streams` failed with `IndexError: pop from empty list`. A sentence read after another may take rules over roots the earlier sentence left in the tree; its journal holds those rules and not the pushes (here two pushes and seven `part` rules), and the display kept a stack of this sentence's words alone. `Assessment.reading_forest` now shows such an operand as `['context']`. `test_a_reading_that_folds_earlier_roots_shows_them_as_context` covers it.
 - **Host read in a brick.** After the merge, the five single-pump and packed-training cases of `test_brick_host_boundary.py` failed with `1 brick Models.py:15281:set_present __int__`: the pump-counted clock read its tick on the host on CPU. `set_present(tick, host=False)` keeps it on the device; the file passes 38 of 38.
 - **Reading certificate.** `test_checkpoint_certifies_sampled_and_evaluation_reading` fails on `e63d0bcda6` and on the merge. The reader it trains is younger than five, so the check now reports "not qualified at that age"; its 122 cases are still measured and written to `results.json`.
-- **Sensory gate.** Evidence on one lane is now dropped where the last descent expected the other lane alone (`test_encounter_keeps_raw_sources_and_delayed_modality` was 0.5 of the evidence there).
+- **Sensory gate.** Evidence on one lane was dropped where the last descent expected the other lane alone (`test_encounter_keeps_raw_sources_and_delayed_modality` was 0.5 of the evidence there). The rational blend of the [next round](#attention-stage-a-on-204433af55-rational-blend-and-the-echo-regression-2026-12-20) treats each lane by itself, so this no longer holds.
 
 Not measured: MLX and Inductor speed, MPS, host-boundary counts on an accelerator, and any trained reading score with the focus idea.
 
@@ -11843,3 +11843,171 @@ Merged `origin/codex/item10-cpu-closure` (`f7030d3e6b`) onto `835befc535` (`258/
 - **`inductor-round` Metal ring parity:** hit PyTorch Inductor MPS bug `TypeError: empty(): argument 'dtype' must be torch.dtype, not str` inside `bitwise_and` (`dtype_propagation.py`).
 - **`verify_opt_in_stages.py` (`B=4 bricks=2`, MPS `bf16`):** `expectation`, `isolation`, and `producer-b4` passed (`0`); `base`/`project`/`sensory`/`combined` hit `--require-warm` on 2 bricks; `three-b4` and `four-b4` hit `RuntimeError: expected mat1 and mat2 to have the same dtype, but got: c10::BFloat16 != float`.
 - **`learning_factorial.py` (`B=4 depth=2 bricks=2`, MPS `bf16`, `12/12` cells `EXIT=0`):** Brick 0 / Brick 1 `input_reconstruction` — `0000`: `0.6356 / 0.7111`, `0010`: `0.6494 / 0.6834`, `0011`: `0.6498 / 0.8141`, `1000`: `0.6459 / 0.7616`, `1010`: `0.6611 / 0.6607`, **`1011`: `0.6615 / 0.8411`**, `1110`: `0.6611 / 0.6607`, **`1111`: `0.6615 / 0.8411`**. Notice `bind-target-critic` + `normalize-concepts` accounts for a **`+0.180`** Brick-1 reconstruction jump (`0.6607 → 0.8411`).
+
+### Two-way pump and Item 1.0 CPU checks from e63d0bcda6
+
+All model runs used the following shell environment. The test worktree shares the parent WikiOracle documentation directory for the relative Ethics and Freedom links.
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+python -m pytest -q test/test_two_way_pump.py --tb=short
+python -m pytest -q test/test_attention_downward.py test/test_no_backprop_everywhere.py test/test_parallel_wff.py --tb=short
+python -m pytest -q test/test_two_way_pump.py test/test_resident_mlx.py test/test_attention_downward.py test/test_no_backprop_everywhere.py test/test_parallel_wff.py test/test_single_pump.py test/test_model_defaults.py test/test_doc_links.py test/test_document_covers.py --tb=short
+python -m pytest -q test/test_two_way_pump.py test/test_resident_mlx.py test/test_doc_links.py test/test_document_covers.py --tb=short
+```
+
+Stage 1 passed 3 new and 70 existing checks. At horizon 64 with unit bounds, a terminal cost change of 1 now contributes 0.4 instead of 0.0123077. A maximal trajectory contributes another 0.4. Critic parameter targets still fit observed returns. Writer control inverts a positive predicted cost toward zero and leaves negative rebates alone. The combined run had 295 passes and 5 failures. Four links needed the parent documentation directory. The timing test assumed three active turns even on early closure. The rerun passed 198/198 after exercising the fixed device schedule and checking its frozen tail and episode resets.
+
+The opt-in schedule issues the return branch immediately after its originating apex. The branch owns that ascent's held gains and pre-edit motor snapshot. D(t+1) and A(t+1) are scheduled serially on CPU. A(t+1) reads D(t), so a field request at t receives control credit from t+2, subject to both links being live within the same episode. The motor canvas is computed on the return branch before sealing. There is no additional chooser call for drain. This verifies the delayed return register, not concurrent Metal execution. Contaminated lanes withhold higher-order Sigma and log-Pi residuals. The requested-minus-observed shortfall goes to the control cost only.
+
+```sh
+sed 's|<architecture>|<architecture><twoWayPump>true</twoWayPump>|' data/MM_early.xml >/tmp/two-way63.xml
+python bin/Teacher.py --gate --model /tmp/two-way63.xml --epochs 2 --min-age 1.00 --no-backprop --sigma-pi-cost-critic --output /tmp/two-age63
+python test/probe_brick_host_boundary.py --tree-pump --queue-audit --solve-audit --decomposition-audit --no-backprop --sigma-pi-cost-critic --unexplained-mass --batch-size 2 --sentences-per-brick 2 --bricks 2 --require-warm --seed 1 --two-way-pump
+```
+
+Fresh reload achieved age 1.00 in 76.65 s, speed 2.496 and chart speed 2.881. Scores were 8/8 one word, 8/8 recognise a form, 19/19 echo and 10/11 Felix. The queue probe completed 33 words in eight sentences. Reconstruction was 0.63272524 and 0.69290668. No producer reads, direct solves, iterative solves, native decompositions or post-initialization Jacobi calls. Nine row inverse applications per brick used existing factors.
+
+#### CPU reproduction of compiler guards and dtype boundaries
+
+```sh
+for mode in three four; do
+  python test/audit_pump_cpu.py bf16 --batch-size 4 --sentences-per-brick 2 --bricks 2 --seed 1 --no-backprop --sigma-pi-cost-critic --issue-mode "$mode"
+done
+for flag in '' --two-way-pump; do
+  TORCH_LOGS=recompiles python test/audit_pump_cpu.py regions --batch-size 4 --sentences-per-brick 2 --bricks 2 --seed 1 --no-backprop --sigma-pi-cost-critic --require-warm $flag
+done
+```
+
+The helper packages the diagnostic wrappers originally run from /tmp/mix63.py and /tmp/profile63.py. The dtype check explicitly autocasts the CPU batch to bf16. Both pipelines processed 71 words, with three-way reconstruction 0.672686/0.714828 and four-way 0.672686/0.715089. Two previously mixed local products now cast both operands to fp32. Metal still needs an independent check.
+
+The region check explicitly invokes Dynamo fullgraph with the eager backend, since the normal compile wrapper bypasses capture when MODEL_COMPILE=none. Before marking dynamic axes the staggered run had 30/3 graphs. The second brick widened STM percept witnesses from 23 to 30 in journal push and reset, and language history from 14 to 16 in tree attachment. After marking the variable axes, both schedules had 30/0 graphs. Staggered reconstruction was unchanged by the guard fix at 0.66479993/0.43194449. The unpaired default run scored 0.66479993/0.43194455. Both consumed the same 29/28 words and 7/6 sentences.
+
+The Metal round workaround replaces any/all in the admitted round with integer reductions and a Boolean comparison. The installed Metal reduction generator uses a string accumulator dtype that can reach tensor promotion in bitwise_and. CPU tests check mask semantics, not the generated Metal kernel. Parallel WFF cost fitting now chunks complete decisions even within a single time slab, caps expanded witnesses at 1024 for normal menus and releases the prior gradient-sized proposals before the next gather. At B=48, four pages and 12 simultaneous slots, the previous minimum was 2304 witnesses. The new tile is 1020. The 0.35 watermark still requires measurement.
+
+#### Reconstruction attribution
+
+The reported 1010→1011 comparison changes NormalizeConcepts alone with binding already enabled. Its Brick-1 difference is +0.1804. The identical 1110→1111 contrast rules out an additional cost-critic effect at the printed precision. The autograd 0010→0011 difference is +0.1307. Concept normalization introduces competition across live poles, changes the amplitudes reaching the next Pi and hence the first update. Inverting a recorded gain does not undo a different subsequent update. These measurements alone cannot attribute an interaction to binding. The factorial report now computes bind_x_normalize as (1011−1010)−(1001−1000) and its analogues, rejecting mismatched admission prefixes. The historical summary lacks 1001.
+
+#### Matched stream and native replay follow-up
+
+```sh
+export PYTHONHASHSEED=1
+python test/probe_brick_host_boundary.py --tree-pump --queue-audit --solve-audit --decomposition-audit --no-backprop --sigma-pi-cost-critic --unexplained-mass --batch-size 2 --sentences-per-brick 2 --bricks 2 --require-warm --seed 1 --member-streams /tmp/entropy63.pt
+python test/probe_brick_host_boundary.py --tree-pump --queue-audit --solve-audit --decomposition-audit --no-backprop --sigma-pi-cost-critic --unexplained-mass --batch-size 2 --sentences-per-brick 2 --bricks 2 --require-warm --seed 1 --member-streams /tmp/entropy63.pt --two-way-pump
+unset PYTHONHASHSEED
+```
+
+Use a fresh member-stream file for each pair. Both passed all queue/solve/decomposition checks with [2,2] completions per brick, 16 then 17 words and zero steady graphs. Brick 0 matched at 0.6327252388000488. Brick 1 was 0.6929067373275757 serial and 0.6929066777229309 staggered. One fp32 ULP remains with matched admission entropy. The delay and evidence merge change the field available for local updates. Exact closed-loop parity remains open.
+
+```sh
+python -m pip install --target /tmp/pymlx63 mlx==0.33.0
+cat >/tmp/pymlx63/sitecustomize.py <<'PY'
+import mlx.core as mx
+mx.set_default_device(mx.cpu)
+assert mx.default_device() == mx.cpu
+PY
+MLX_DISABLE_COMPILE=1 BASICMODEL_PROFILE_STAGES=1 PYTHONPATH=/tmp/pymlx63:bin:test python test/check_ring_parity.py --engine mlx-brick --rounds 32 --trial 1958787893 --out /tmp/mringclean63
+MLX_DISABLE_COMPILE=1 BASICMODEL_PROFILE_STAGES=1 PYTHONPATH=/tmp/pymlx63:bin:test python test/check_ring_parity.py --engine mlx-brick --rounds 32 --trial 1958787893 --out /tmp/mringend63
+```
+
+The parent uses MODEL_COMPILE=none. The parity driver selects mlx-brick only for its replay subprocess. The initial CPU JIT run was stopped while building C++ kernels. Both measured runs explicitly disabled MLX JIT and used MLX CPU arrays. No Metal was used. The member draw partition now encodes the physical member address in the sort key because the native argsort lowering did not encode the stable tie contract. This removes one way the same draw could select different byte codes. It does not prove that Metal broke those ties.
+
+At B=2 S=2 the CPU replay kept source, counts, strokes, ring, MTM, identity.basic.pi.raw_values and what.W identical across both bricks. Exact parity still failed on reconstruction (0.64818537/0.84698766 versus 0.64818788/0.84698832) and other parameters (maxima 1.014e−5 and 2.262e−5). Moving commit-only clones and scratch writes reduced saved logical ports from 183.57/153.80 to 182.26/152.49 MiB. Excluding shared array references gives 130.77/108.82 MiB. Peak remained about 502.5 MiB. The 32.5 MiB clone became a 32.5 MiB slice, and a separate 32.5 MiB scatter remained. Prioritize those bases before moving more views. Scan timings changed from 15647/19610 to 12088/14639 ms under varying CPU contention. Neither speed nor Metal parity can be inferred from these CPU runs.
+
+```sh
+python -m pytest -q test/test_two_way_pump.py test/test_item10_admission.py test/test_model_defaults.py test/test_doc_links.py test/test_document_covers.py --tb=short
+MLX_DISABLE_COMPILE=1 PYTHONPATH=/tmp/pymlx63:bin:test python test/check_ring_parity.py --engine mlx-native --dynamic --parallel-wff --compare-drain --audit-learning --trial 1958787893 --rounds 32 --out /tmp/dynmlx63
+```
+
+The final pump, admission, defaults and documentation check passed 183/183.
+
+The dynamic MLX CPU diagnostic got past logit and stopped at basicmodel.wff_tail. NativeScan now routes both plain and bound WFF frontiers to the same Metal threadgroup schedule as Torch, copying initial values and readiness into private result arrays before evaluating dependencies. The CPU launch test checks the plain and routed port layouts, template arguments and output shapes. The Metal source and MLX device execution still require ArborStudio. The CPU-only MLX backend cannot run this Metal kernel.
+
+For Antigravity, run the following after restoring the normal MLX library path, with MLX JIT enabled. Also repeat the clean-baseline ind_base, ind_ring, ind_ring_pack, ind_dyn_wff_pack and inductor-round commands at the original 0.35 watermark. Check steady graph counts, peak allocation, and exact replay differences separately.
+
+```sh
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 MODEL_COMPILE=none BASIC_AUTOLOAD=0
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+python test/check_ring_parity.py --engine mlx-native --dynamic --parallel-wff --compare-drain --audit-learning --trial 1958787893 --rounds 32 --out /tmp/dyn-metal63
+BASICMODEL_PROFILE_STAGES=1 python test/check_ring_parity.py --engine mlx-brick --rounds 32 --trial 1958787893 --out /tmp/resident-metal63
+python test/learning_factorial.py --out /tmp/factor-metal63 --batch-size 4 --depth 2 --bricks 2 --cells 1000 1001 1010 1011 --trial 3007749224
+```
+
+Under the CPU environment above, the following command generated trial 3007749224. Append `--trial 3007749224` to reproduce the draw with a fresh output directory.
+
+```sh
+python test/learning_factorial.py --out /tmp/f63pump --batch-size 4 --depth 2 --bricks 2 --cells 1000 1001 1010 1011
+```
+
+All four runs consumed 29 then 28 words with lane counts [2,1,2,2] then [2,1,2,1]. Brick 1 normalization increased reconstruction loss from 0.523753 to 0.590373 without binding, and decreased it from 0.588050 to 0.436178 with binding. The interaction was −0.218491 (Brick 0 −0.001515). This trial reverses the historical Metal contrast. The original +0.1804 describes that particular bound pair and cannot establish a systematic binding penalty. Repeat the four cells with the original trial and member draws to isolate a backend effect.
+
+Final combined CPU run after the frontier launch changes passed **304 tests** with 12 warnings in 218.49 seconds.
+
+```sh
+python -m pytest -q test/test_two_way_pump.py test/test_resident_mlx.py test/test_attention_downward.py test/test_no_backprop_everywhere.py test/test_parallel_wff.py test/test_single_pump.py test/test_model_defaults.py test/test_doc_links.py test/test_document_covers.py --tb=short
+```
+
+## Codex two-way pump landing & ArborStudio MPS/MLX gate (`b6e0a38fef` + held Claude Stage A trial)
+
+Integrated `origin/codex/two-way-pump-stage` (`b3f1d6ecab`) onto `b9a60f6b62` at `b6e0a38fef`. Tested a local trial merge with `origin/claude/attention-stage-a` (`1e08358000`) at `81929214d9` (`199/201` targeted CPU passed, only untracked `Spaces 2.py` in `test_model_defaults` and a 1-arg `_pump_up` monkeypatch in `test_two_way_pump.py`, fixed and rerun **`12/12` passed** including `test_assessment.py` `reading_forest`/`restores`).
+
+**Option 1 decision (2026-12-20):** Keep **Codex (`b6e0a38fef`)** on `main` (fresh MPS `bf16` `age 1.00` **PASSED**) and hold `claude/attention-stage-a` off `main` until its two ArborStudio regressions below are fixed.
+
+### ArborStudio MPS `bf16` / native MLX results (`PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35`)
+
+- **Codex-only `b6e0a38fef` fresh `age 1.00` (`Teacher.py --gate --model data/MM_early.xml --epochs 2 --min-age 1.00 --no-backprop --sigma-pi-cost-critic`):** **PASSED (`EXIT=0`) in `59.75 s`** — `one word: 8/8`, `recognise a form: 8/8`, **`echo: 19/19`**, `Felix: 10/11`, `speed: 1.56`, `chart_speed: 4.91`.
+
+| Gate (trial `81929214d9`, Codex + Claude Stage A) | Status | Key numbers & findings |
+| --- | --- | --- |
+| `1_mlx_native` (`B=48 S=4`, 4 bricks) | `EXIT=0` | `152.93` agg / `158.99` "steady" (`181.92` B0 → `170.62` B1 → `164.25` B2 → **`144.53` B3**), `rebuilt=False × 4`, `100.0%` word units, `1,262.0 MiB` MLX peak. **Not yet steady:** `mlx.execute_s` grew `2.23 → 2.65 s` as active rows filled `2048 → 8124` (cap `8140`), and host/commit time jumped **`2.25 → 2.91 s` (+0.66 s)** at B3 — run 8–10 bricks and profile commit. |
+| `2_dyn_metal` (`mlx-native --dynamic --parallel-wff`) | `EXIT=1` | **Cleared `logit` and new Metal `wff_tail` kernel end-to-end.** Remaining diff is numeric `parameters` only (`wff_composer.weight` `6.96e-6`, `sigma.0.x` `0.0556`). |
+| `3_mlx_brick` (`B=2`, 32 rounds) | `EXIT=1` | Still diverges on `reconstruction`/`strokes`/`parameters`: `identity.basic.pi.raw_values` (`max_abs=1.0`, `32` changed), `what.W` (`max_abs=0.2586`, `101` changed). |
+| `4_ind_ring_pack` (`B=48 S=4`, `--pack-drain`) | `EXIT=1` | **Cleared Brick-1 Inductor recompile (`graphs=0` on B1–B3).** `104.61` B1 / `99.30` B2 / `111.03` B3 `words/s`, `100.0%` word units; `--require-warm` tripped only on TorchScript `PumpPrograms.py` `ROUND_MISS` (`round_builds=1`, slice `368→372` / `459→464`). |
+| `5_ind_round` (`inductor-round`, `depth=2`) | `EXIT=1` | **Cleared `bitwise_and` Metal crash.** Runs end-to-end with numeric rounding on `parameters` only (`2.5e-4` order 0 down to `2.8e-10` order 3). |
+| `6_ind_dyn_wff_pack` (`B=48 S=4`) | `EXIT=1` | Still OOM at `0.35` watermark (`8.46 + 1.54 > 9.83 GiB` in `BreakPacket._fold`). |
+| `7_opt_in_stages` (`B=4`, 2 bricks) | `EXIT=1` | **`7/9` passed** (`expectation`, `isolation`, `base-b4`, `project-b4`, `sensory-b4`, `combined-b4`, `producer-b4`). `four-b4` **cleared `bf16` matmul mismatch** (`graphs=1` on B1 legacy). `three-b4` hit Claude Stage A bug: `AttributeError: 'AttentionRound' object has no attribute 'percepts'` (`bin/SentenceAttends.py:2621`). |
+| `8_age100` (fresh MPS `bf16`, `--epochs 2`) | `EXIT=1` | **`achieved_age: 0.75` (`137.57 s`)** — `one word: 8/8`, `recognise a form: 8/8`, **`echo: 17/19`** (plateaued at `17/19` across both echo epochs). Bisected cleanly to Claude Stage A (`b6e0a38fef` passed `19/19`). |
+
+## Attention Stage A on 204433af55: rational blend and the echo regression (2026-12-20)
+
+`origin/main` (`204433af55`) merged into `claude/attention-stage-a`. All runs on CPU; nothing was run on MPS or MLX. The gate command, from the repository root:
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+.venv/bin/python bin/Teacher.py --gate --model data/MM_early.xml --epochs 2 --min-age 1.00 --no-backprop --sigma-pi-cost-critic --output <dir>
+```
+
+The gate gives the same scores each time it is run on the same code, so each row is one run.
+
+| Code | Age | Echo | Felix | Seconds |
+| --- | ---: | ---: | ---: | ---: |
+| `204433af55` (`main`) | 1.00 | 19/19 | 10/11 | 67 |
+| `8444a7c934` (the persistence, pump-clock and modifier-order merge alone) | 1.00 | 19/19 | 10/11 | |
+| `1e08358000` (Stage A as held) | 0.75 | 17/19 | | 151 |
+| the merge with `main`, rational blend, nothing else changed | 0.75 | 17/19 | | 151 |
+| that, with the focus added to the field in place of gating it | 0.75 | 17/19 | | |
+| that, with nothing written to proprioception's idea and own rows | 0.75 | 17/19 | | |
+| that, with `Temporal.illuminate` restored in the ascent | 1.00 | 19/19 | 10/11 | |
+| this branch | 1.00 | 19/19 | 10/11 | 53 |
+| this branch with `expectationBeta` 0.5, the world's weight $b = 1$ | 1.00 | 19/19 | 10/11 | 71 |
+
+**The echo regression.** Stage A had removed `Temporal.illuminate`, which lights only the extents at the next unread start of the present source. Without it the first echo measure, before any echo practice, was 8/19 with the letters out of order (`This` as `ihTs`), and after practice 17/19 (`This` as `isTh`, `There` as `hereT`: a word inside the word said first). The rule, `GraphPump.last_place` and their two tests in `test_direct_pump.py` are restored. The sensory gate, the focus idea, the removed percepts of Attention and the persistence work are not the cause.
+
+**The stale read.** `SentenceAttends.py` cleared `proposal.percepts` at a rollover under `synchronousRounds`; `AttentionRound` has no such field. The clear is removed. `verify_opt_in_stages` was not rerun.
+
+**The blend.** `SensoryField.combine_top_down(bottom_up, top_down, b=1.0, alpha=0.0, mode='rational')`, with `'multiplicative'`, `'quadratic'` and `'linear'` registered, and `top_down_errors` for the two errors. The sensory gate was already $I((1-\beta)+\beta O)$ on `main`, which is the rational blend at $b = (1-\beta)/\beta$ and no attachment, so `encounter` and the focus now call it that way and `expectationBeta` remains the dial ($b = 9$ at the default 0.1). The two-way pump's calls keep the gate they had, named `'multiplicative'`. See [Attention](Attention.md#where-attention-meets-evidence).
+
+Tests, each with `BASICMODEL_DEVICE=cpu MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 .venv/bin/python -m pytest -q -p no:cacheprovider --tb=short -n 6 --dist load -rfEs --max-worker-restart=4 <files>`:
+
+| Files | Passed | Failed |
+| --- | ---: | --- |
+| `test_attention_stage_a.py`, `test_two_way_pump.py`, `test_single_pump.py`, `test_attention_downward.py`, `test_item10_stage3.py`, `test_assessment.py`, `test_model_defaults.py` | 93 | 1: `test_item10_stage3.py::test_committed_schedule_gradients_and_registered_restart`, which fails on `204433af55` too |
+| `test_two_way_pump.py`, `test_resident_mlx.py`, `test_attention_downward.py`, `test_no_backprop_everywhere.py`, `test_parallel_wff.py`, `test_single_pump.py`, `test_model_defaults.py`, `test_doc_links.py`, `test_document_covers.py`, `test_attention_stage_a.py`, `test_assessment.py`, `test_direct_pump.py`, `test_brick_host_boundary.py`, `test_reading_pretraining.py`, `test_item10_admission.py` | 392, and 1 not qualified at that age | 4: the three fixation cases and the intermittent test below |
+| The comparison group of the section above without the two document files, with `test_two_way_pump.py` and `test_single_pump.py` | 342, 4 skipped, 2 not qualified at that age | 29: the 28 of the section above and the intermittent test below |
+
+**An intermittent test.** `test_parallel_wff.py::test_live_lexical_close_runs_inside_one_pump` draws its start values afresh and fails on some draws. Run alone 40 times: 7 failures on `204433af55`, 13 on `8444a7c934`, 12 on this branch, 12 with the focus added in place of gating, 11 with nothing written to proprioception. The higher rate is on the persistence merge already, before Stage A. Not diagnosed.
+
+**Not fixed in this round.** The 28 listed failures stand. `test_item55_mechanisms.py::test_surface_inverses` passed a hand-made route without the `logits` the lesson recorder reads; with them it reaches the failure of the other two cases of that file (no native reading is kept). XOR under normalized columns in `LocalLearning.stage_target` was not touched.
+

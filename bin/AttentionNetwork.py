@@ -168,8 +168,12 @@ class OperatorCritic(nn.Module):
             basis = torch.where(seen[:, None, None], self.cost_pi.float(), 0.)
             return torch.where(seen[:, None, None], cost_pi_inverse(basis), 0.)
 
-    def corrections(self, state, action, target, active, *, op_inverse=None):
-        """Local targets on realized rows. Return event deltas and input credit."""
+    def corrections(self, state, action, target, active, *, op_inverse=None, input_role='fit'):
+        """Fit weights to realized returns. Invert either a representation
+        target (fit) or a lower cost target (control) for the input only.
+        """
+        if input_role not in ('fit', 'control'):
+            raise ValueError('unknown critic input role')
         from SigmaPi4 import smooth_lanes
         from SigmaPiOperator import cost_pi_inverse, cost_pi_product
         with torch.autocast(state.device.type, enabled=False):
@@ -222,6 +226,11 @@ class OperatorCritic(nn.Module):
             same = dp[:, :, None] * logs[:, :1] + dn[:, :, None] * logs[:, 1:]
             cross = dp[:, :, None] * logs[:, 1:] + dn[:, :, None] * logs[:, :1]
             dw = torch.where(powers >= 0, same, -cross) / logs.square().sum((1, 2), keepdim=True).clamp_min(1.e-6)
+            if input_role == 'control':
+                # Do not spend a negative rebate by trying to raise it to zero.
+                lower = torch.where(active, -z.clamp_min(0.), 0.)
+                shift = torch.where(norm > 2.**-40, sigma * lower[:, None] / norm.clamp_min(2.**-40), 0.)
+                dp, dn = move(pos, .5 * shift), move(neg, -.5 * shift)
             # log(sigmoid(x)) - log(sigmoid(-x)) == x.
             dx = (inverse.index_select(0, slot) @ (dp - dn).unsqueeze(-1)).squeeze(-1)
             return dw, ds[:, None], db, dx
@@ -334,6 +343,7 @@ class AttentionNetwork(nn.Module):
     def _init_outputs(self, encoding, operation_layer, menu_size):
         from LookNetwork import sigma_pi_stack
         from util import TheXMLConfig
+        self.field_delay = 2 if TheXMLConfig.get('architecture.twoWayPump', default=False) else 1
         self.downward = None
         self.field_width = 0
         if encoding.concept_dim:

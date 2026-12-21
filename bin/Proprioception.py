@@ -103,7 +103,7 @@ def carried(kept, asked, decay):
     if asked is None:
         return decay * kept
     asked = asked.to(held).clamp(0., 1.)
-    written = combine_top_down(torch.maximum(held, asked), asked, 1.)
+    written = combine_top_down(torch.maximum(held, asked), asked, alpha=0., mode='multiplicative')
     return decay * written.transpose(1, 2).flatten(1)
 
 

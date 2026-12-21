@@ -41,6 +41,7 @@ void wff_tail(
     const int tid = 0, stride = 1;
     for (int lane = 0; lane < batch; ++lane) {
 #endif
+    // MLX_FRONTIER_BEGIN
     SHARED int order[256];
     SHARED int count;
     int base = lane * nodes;
@@ -132,6 +133,7 @@ void wff_tail(
             }
         }
     }
+    // MLX_FRONTIER_END
 #ifndef __METAL_VERSION__
     }
 #endif

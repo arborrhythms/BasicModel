@@ -61,12 +61,15 @@ def form_geometry(basic, row, *, width_only=False):
     return 0 if run is None else len(run), run, None
 
 
-def occurrence_gate(events, expected, location, beta):
+def occurrence_gate(events, expected, location, beta, *, two_way=False):
     """Combine .what and .where at the same occurrence before any reduction."""
     from SensoryField import encounter
     prediction = expected[:, :, None].to(events)
     if location is not None:
         prediction = prediction * location[None].to(events)
+    if two_way:
+        from SensoryField import combine_top_down
+        return combine_top_down(events, prediction, alpha=beta, mode='multiplicative')
     return encounter(events, prediction, beta).experience
 
 
@@ -3051,7 +3054,7 @@ class BasicPercepts(nn.Module):
         field = self.read_bank(bank, tick.activity, located=located)
         if not located:
             from GraphPump import gate
-            return tick._replace(percepts=gate(field, tick.expectation, tick.beta),
+            return tick._replace(percepts=gate(field, tick.expectation, tick.beta, two_way=tick.prediction is not None),
                                  wires=tick.owner._reading_wires(bank, None))
         direction = tick.location
         location = None
@@ -3066,7 +3069,7 @@ class BasicPercepts(nn.Module):
             inside = (start >= lo[:, None]) & (end <= hi[:, None]) & (end > start)
             aperture = torch.where((hi > lo)[:, None], inside, True)[..., None]
             location = aperture if location is None else location * aperture
-        events = occurrence_gate(field.events, tick.expectation, location, tick.beta)
+        events = occurrence_gate(field.events, tick.expectation, location, tick.beta, two_way=tick.prediction is not None)
         # Containment alone must not turn a union of parts into a new identity.
         # Only a witnessed row of this extent can be a native motor address.
         extent = bank.span[..., 1] - bank.span[..., 0]

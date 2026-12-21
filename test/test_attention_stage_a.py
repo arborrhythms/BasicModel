@@ -12,49 +12,113 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1] / 'bin'), str(Path(__fil
 from SensoryField import combine_top_down, encounter  # noqa: E402
 
 
-def test_the_blend_passes_silence_selection_negation_and_dispute_as_the_table_gives_them():
-    alpha = .75
-    evidence = torch.tensor([.8, .6])
-    table = {(0., 0.): (alpha, alpha), (1., 0.): (1., 0.), (0., 1.): (0., 1.), (1., 1.): (1., 1.)}
-    for attention, gates in table.items():
-        met = combine_top_down(evidence, torch.tensor(attention), alpha)
-        torch.testing.assert_close(met, evidence * torch.tensor(gates))
+def test_the_blend_is_the_rational_one_and_gives_the_four_corners_of_its_table():
+    for b, alpha in ((1., 0.), (1., .05), (9., 0.), (0., 2.)):
+        total = b + 1. + alpha
+        table = {(0., 0.): 0., (1., 0.): b / total, (0., 1.): alpha / total, (1., 1.): 1.}
+        for (evidence, attention), value in table.items():
+            met = combine_top_down(torch.full((2,), evidence), torch.full((2,), attention), b, alpha)
+            torch.testing.assert_close(met, torch.full((2,), value))
+    evidence, attention = torch.rand(64, 2), torch.rand(64, 2)
+    # The defaults are the world at weight 1 and no attachment.
+    assert torch.equal(combine_top_down(evidence, attention),
+                       combine_top_down(evidence, attention, 1., 0., 'rational'))
+    torch.testing.assert_close(combine_top_down(evidence, attention), (evidence + attention * evidence) / 2)
+    torch.testing.assert_close(combine_top_down(evidence, attention, .5, .25),
+                               (.5 * evidence + attention * evidence + .25 * attention) / 1.75)
+    assert torch.equal(combine_top_down(evidence, attention, float('inf')), evidence)
 
 
-def test_the_blend_lights_nothing_the_evidence_did_not_bring():
+def test_without_attachment_nothing_is_lit_and_open_attention_is_the_identity():
     attention = torch.rand(64, 2)
-    for alpha in (.1, .5, 1.):
-        assert not combine_top_down(torch.zeros(64, 2), attention, alpha).any()
+    for b in (0., 1., 9.):
+        assert not combine_top_down(torch.zeros(64, 2), attention, b).any()
         absent_for = torch.stack((torch.zeros(64), torch.rand(64)), -1)
-        assert not combine_top_down(absent_for, attention, alpha)[:, 0].any()
+        assert not combine_top_down(absent_for, attention, b)[:, 0].any()
+        # Each lane by itself: attention on one lane does nothing to the other.
+        moved = attention.clone()
+        moved[:, 1] = torch.rand(64)
+        evidence = torch.rand(64, 2)
+        assert torch.equal(combine_top_down(evidence, moved, b)[:, 0], combine_top_down(evidence, attention, b)[:, 0])
+    evidence = torch.rand(64, 2)
+    assert torch.equal(combine_top_down(evidence, torch.ones(64, 2)), evidence)
+    # Attachment is the only thing that lights an absent lane.
+    lit = combine_top_down(torch.zeros(64, 2), attention, 1., .05)
+    torch.testing.assert_close(lit, .05 * attention / 2.05)
 
 
-def test_the_blend_is_the_sensory_encounter_where_nothing_stands_against():
-    observed, expected, beta = torch.rand(32, 2), torch.rand(32), .3
-    attention = torch.stack((expected, torch.zeros_like(expected)), -1)
-    met = combine_top_down(observed, attention, 1 - beta)
-    torch.testing.assert_close(met[:, 0], observed[:, 0] * ((1 - beta) + beta * expected))
-    # One expectation for an occurrence, nothing against: the same mix.
-    single = encounter(observed[:, 0], expected, beta)
-    torch.testing.assert_close(single.experience, observed[:, 0] * ((1 - beta) + beta * expected))
-    assert torch.equal(single.surprise, observed[:, 0] - expected)
+def test_the_two_errors_mirror_each_other():
+    from SensoryField import top_down_errors
+    evidence, attention = torch.rand(64, 2), torch.rand(64, 2)
+    b, alpha = .7, .3
+    mind, world = top_down_errors(evidence, attention, b, alpha)
+    met = combine_top_down(evidence, attention, b, alpha)
+    assert torch.equal(mind, met - attention) and torch.equal(world, met - evidence)
+    torch.testing.assert_close(mind, (b * (evidence - attention) + attention * (evidence - 1)) / (b + 1 + alpha))
+    torch.testing.assert_close(world, (alpha * (attention - evidence) + evidence * (attention - 1)) / (b + 1 + alpha))
+    # Exchanging the world with the mind, and their weights, exchanges the errors.
+    mirrored_mind, mirrored_world = top_down_errors(attention, evidence, alpha, b)
+    torch.testing.assert_close(mirrored_mind, world)
+    torch.testing.assert_close(mirrored_world, mind)
+    # Wide open with no attachment the world is met exactly; an expectation
+    # the world does not bring is the mind's whole error.
+    assert not top_down_errors(evidence, torch.ones(64, 2))[1].any()
+    missing_mind, _ = top_down_errors(torch.zeros(4, 2), torch.ones(4, 2))
+    assert torch.equal(missing_mind, -torch.ones(4, 2))
+    assert not combine_top_down(torch.zeros(4, 2), torch.ones(4, 2)).any()
 
 
-def test_with_everything_passing_only_a_negation_takes_a_presented_lane_away():
+def test_the_sensory_encounter_is_the_rational_blend_at_the_world_weight_of_its_beta():
+    from SensoryField import world_weight
+    observed, expected, beta = torch.rand(32, 2), torch.rand(32, 2), .3
+    met = encounter(observed, expected, beta)
+    torch.testing.assert_close(met.experience, observed * ((1 - beta) + beta * expected))
+    assert torch.equal(met.experience, combine_top_down(observed, expected, world_weight(beta)))
+    assert torch.equal(met.surprise, observed - expected)
+    # One expectation for an occurrence: the same mix.
+    single = encounter(observed[:, 0], expected[:, 0], beta)
+    torch.testing.assert_close(single.experience, observed[:, 0] * ((1 - beta) + beta * expected[:, 0]))
+    # No expectation at all is the world alone; all expectation is the product.
+    assert torch.equal(encounter(observed, expected, 0.).experience, observed)
+    assert torch.equal(encounter(observed, expected, 1.).experience, observed * expected)
+
+
+def test_the_gate_mode_passes_silence_selection_negation_and_dispute_as_its_table_gives_them():
+    alpha = .25
+    evidence = torch.tensor([.8, .6])
+    table = {(0., 0.): (1 - alpha, 1 - alpha), (1., 0.): (1., 0.), (0., 1.): (0., 1.), (1., 1.): (1., 1.)}
+    for attention, gates in table.items():
+        met = combine_top_down(evidence, torch.tensor(attention), alpha=alpha, mode='multiplicative')
+        torch.testing.assert_close(met, evidence * torch.tensor(gates))
+    # With everything passing, only a negation takes a presented lane away.
     presence = torch.rand(32, 1)
     wanted, denied = torch.rand(32), torch.rand(32)
-    met = combine_top_down(presence, torch.stack((wanted, denied), -1), 1.)
+    met = combine_top_down(presence, torch.stack((wanted, denied), -1), alpha=0., mode='multiplicative')
     torch.testing.assert_close(met[:, 0], presence[:, 0] * (1. - denied * (1. - wanted)))
     torch.testing.assert_close(met[:, 1], presence[:, 0] * (1. - wanted * (1. - denied)))
-    assert torch.equal(combine_top_down(presence, torch.zeros(32, 2), 1.), presence.expand(32, 2))
+    assert torch.equal(combine_top_down(presence, torch.zeros(32, 2), alpha=0., mode='multiplicative'),
+                       presence.expand(32, 2))
+    # The gate with one expectation and nothing against is the old sensory mix.
+    observed, expected = torch.rand(32), torch.rand(32)
+    torch.testing.assert_close(encounter(observed, expected, .3, mode='multiplicative').experience,
+                               observed * (.7 + .3 * expected))
 
 
-def test_the_two_lanes_are_treated_alike_and_an_unknown_mode_is_refused():
-    evidence, attention = torch.rand(16, 2), torch.rand(16, 2)
-    met = combine_top_down(evidence, attention, .6)
-    torch.testing.assert_close(combine_top_down(evidence.flip(-1), attention.flip(-1), .6), met.flip(-1))
+def test_the_other_modes_are_registered_and_an_unknown_one_is_refused():
+    from SensoryField import TOP_DOWN_MODES
+    assert set(TOP_DOWN_MODES) == {'rational', 'multiplicative', 'quadratic', 'linear'}
+    evidence, attention, alpha = torch.rand(16, 2), torch.rand(16, 2), .6
+    torch.testing.assert_close(combine_top_down(evidence, attention, alpha=alpha, mode='quadratic'),
+                               (1 - alpha) ** 2 * evidence + 2 * alpha * (1 - alpha) * attention * evidence
+                               + alpha ** 2 * attention)
+    torch.testing.assert_close(combine_top_down(evidence, attention, alpha=alpha, mode='linear'),
+                               (1 - alpha) * evidence + alpha * attention)
+    for mode in TOP_DOWN_MODES:
+        met = combine_top_down(evidence, attention, 1., alpha, mode)
+        torch.testing.assert_close(combine_top_down(evidence.flip(-1), attention.flip(-1), 1., alpha, mode), met.flip(-1))
+        assert (met >= 0).all() and (met <= 1).all()
     with pytest.raises(ValueError, match='additive'):
-        combine_top_down(evidence, attention, .6, mode='additive')
+        combine_top_down(evidence, attention, mode='additive')
 
 
 def _geometry(rows, widths):
@@ -92,17 +156,19 @@ def test_a_focus_gates_the_field_and_cannot_light_an_absent_concept():
     focus[:, 3, 0] = 1.          # and name one the field does not hold
     focus[:, 2, 0] = 1.          # for, of a concept present only against
     issuing = torch.tensor([True, False])
-    source, changed = focus_field(field, focus, _geometry(rows, (rows,)), issuing, .75)
+    source, changed = focus_field(field, focus, _geometry(rows, (rows,)), issuing, 3.)
     source = source.squeeze(2)
     assert changed.tolist() == [True, False]
     assert torch.equal(source[:, 1], field[:, 1])
     assert source[0, 0, 0] == field[0, 0, 0]                    # the selected row whole
-    torch.testing.assert_close(source[1, 0, 0], field[1, 0, 0] * .75)   # an unmentioned one at alpha
+    torch.testing.assert_close(source[1, 0, 0], field[1, 0, 0] * .75)   # an unmentioned one at b / (b + 1)
     assert not source[3, 0].any()                              # nothing lit that was absent
-    assert source[2, 0, 0] == 0 and source[2, 0, 1] == 0       # selected for: the against lane is taken away
+    # Named for, present only against: nothing lit for, and the other lane as unmentioned.
+    assert source[2, 0, 0] == 0
+    torch.testing.assert_close(source[2, 0, 1], field[2, 0, 1] * .75)
     # A stream whose focus names nothing keeps its field.
     current = field.unsqueeze(2)
-    assert torch.equal(attend(current, torch.zeros_like(current), torch.ones(2, dtype=torch.bool), .75), current)
+    assert torch.equal(attend(current, torch.zeros_like(current), torch.ones(2, dtype=torch.bool), 3.), current)
 
 
 def test_the_idea_is_one_bounded_vector_and_silent_where_nothing_is_named():

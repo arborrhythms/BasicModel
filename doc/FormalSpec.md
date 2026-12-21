@@ -156,6 +156,29 @@ $$
 
 Delayed edges supply prior-tick activations inside the same graph to capture relational and verbal arity. **Imagination** runs top-down: descending from symbolic or conceptual intent through the inverse $\Sigma$ and $\Pi$ maps projects expected or requested percepts into perceptual space, guiding the next look without overwriting observed sensory receipts.
 
+### Dependent Co-Origination, Attachment ($\alpha$), and Mind/World Errors
+
+Where bottom-up input $I \in [0, 1]$ meets top-down attention $O \in [0, 1]$ on each evidence lane `(for, against)`, experience luminosity is governed by the normalized rational blend:
+
+$$
+z(I, O) = \frac{b\, I + O I + \alpha\, O}{b + 1 + \alpha} \in [0, 1],
+$$
+
+where $b \ge 0$ is the will/salience of the **world**, $O I$ is the interaction term capturing the **dependent co-origination** of perception and attention, and $\alpha \ge 0$ is the **attachment / will of the organism**.
+
+- **Zero attachment ($\alpha = 0$, default waking knowing mind):** $z = I \cdot \frac{b + O}{b + 1}$. Absent input yields $z = 0$ identically (strict zero hallucination), the interaction term still rewards co-arising agreement, and wide-open expectation $O = (1, 1)$ is an exact unmasked identity ($z = I$).
+- **Active attachment / will / imagination ($\alpha > 0$):** smoothly introduces autonomous top-down presence $\frac{\alpha}{b + 1 + \alpha} O$ (approaching pure imagination $z \to O$ as $b = 0, \alpha \to \infty$).
+
+Measured against $z$, the subtractive differences partition into mirror-symmetric **Mind Error** (trains $\Sigma/\Pi$) and **World Error** (drives motor action and gaze), invariant under $(I, b) \leftrightarrow (O, \alpha)$:
+
+$$
+e_{\text{mind}} = z - O = \frac{b(I - O) + O(I - 1)}{b + 1 + \alpha},
+\qquad
+e_{\text{world}} = z - I = \frac{\alpha(O - I) + I(O - 1)}{b + 1 + \alpha}.
+$$
+
+At wide-open awareness ($\alpha = 0,\ O = (1, 1)$), World Error vanishes identically ($e_{\text{world}} = 0$). At $\alpha = 0,\ I = 0,\ O = 1$, luminosity stays strictly zero ($z = 0$, zero hallucination) while Mind Error is $-1$ (signaling the missing expectation). In short: $z$ governs **appearance** (luminosity), while the mirror-symmetric differences govern **change** (learning and action).
+
 See Appendix A ([orders_ladder.svg](diagrams/orders_ladder.svg)).
 
 ## 10. Spaces and Memory

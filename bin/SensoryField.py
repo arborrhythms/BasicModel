@@ -1,4 +1,5 @@
 """Synchronous sensory records. Only a read combines the two sources."""
+import math
 from typing import NamedTuple
 
 import torch
@@ -13,51 +14,99 @@ def permeability(value):
     return value
 
 
-def _multiplicative(bottom_up, top_down, alpha):
-    """Each lane's evidence times its gate ``alpha + (1 - alpha) a - alpha
-    a' (1 - a)``, ``a`` its own lane of attention and ``a'`` the other,
-    held in 0 to 1. Evidence that is absent stays absent."""
-    wanted, denied = top_down.unbind(-1)
-    gates = torch.stack((alpha + (1. - alpha) * wanted - alpha * denied * (1. - wanted),
-                         alpha + (1. - alpha) * denied - alpha * wanted * (1. - denied)), -1)
+def _rational(bottom_up, top_down, b, alpha):
+    """``(b I + O I + alpha O) / (b + 1 + alpha)``, lane by lane. With no
+    attachment (``alpha`` 0) it is ``I (b + O) / (b + 1)``: absent
+    evidence stays exactly absent, and attention wide open on a lane
+    leaves that lane exactly as it came."""
+    if math.isinf(b):
+        return bottom_up * torch.ones_like(top_down)
+    total = b + 1. + alpha
+    met = bottom_up * ((b + top_down) / total)
+    return met if alpha == 0 else met + (alpha / total) * top_down
+
+
+def _multiplicative(bottom_up, top_down, b, alpha):
+    """Each lane's evidence times its gate ``(1 - alpha) + alpha a - (1 -
+    alpha) a' (1 - a)``, ``a`` its own lane of attention and ``a'`` the
+    other, held in 0 to 1. Attention only gates, and an attention against
+    a lane with nothing for it takes that lane away."""
+    gates = (1. - alpha) + alpha * top_down - (1. - alpha) * top_down.flip(-1) * (1. - top_down)
     return bottom_up * gates.clamp(0., 1.)
 
 
+def _quadratic(bottom_up, top_down, b, alpha):
+    """``(1 - alpha)^2 I + 2 alpha (1 - alpha) O I + alpha^2 O``."""
+    return ((1. - alpha) ** 2 * bottom_up + 2. * alpha * (1. - alpha) * top_down * bottom_up
+            + alpha ** 2 * top_down)
+
+
+def _linear(bottom_up, top_down, b, alpha):
+    """``(1 - alpha) I + alpha O``: no term for the two arising together."""
+    return (1. - alpha) * bottom_up + alpha * top_down
+
+
 #: The ways top-down attention may meet bottom-up evidence, by name. A new
-#: way (additive, learned) is registered here and nowhere else.
-TOP_DOWN_MODES = {'multiplicative': _multiplicative}
+#: way is registered here and nowhere else.
+TOP_DOWN_MODES = {'rational': _rational, 'multiplicative': _multiplicative,
+                  'quadratic': _quadratic, 'linear': _linear}
 
 
-def combine_top_down(bottom_up, top_down, alpha, mode='multiplicative'):
-    """What stands where top-down attention ``top_down`` ``[..., 2]`` (for,
-    against, each 0 to 1) meets bottom-up evidence ``bottom_up`` (``[...,
-    2]``, or ``[..., 1]`` for a presence with nothing against): the one
-    place the two are combined, in sensory cortex and at every conceptual
-    order. ``alpha``, in ``(0, 1]``, is how much evidence passes where
-    attention says nothing.
+def combine_top_down(bottom_up, top_down, b=1., alpha=0., mode='rational'):
+    """What stands where top-down attention ``O`` (``top_down``, each lane
+    0 to 1) meets bottom-up evidence ``I`` (``bottom_up``): the one place
+    the two are combined, in sensory cortex and at every conceptual order.
+    ``b`` is the weight of the world, ``alpha`` the attachment, the weight
+    of what attention asks for by itself.
 
-    Under ``'multiplicative'`` attention only gates: silence ``(0, 0)``
-    passes ``alpha`` of the evidence, a selection ``(1, 0)`` passes it
-    whole, a negation ``(0, 1)`` takes it away, and a dispute ``(1, 1)``
-    passes both lanes. Nothing is lit that the evidence did not bring."""
+    ``'rational'`` (the default) gives ``z = (b I + O I + alpha O) / (b +
+    1 + alpha)`` on each lane by itself. With ``alpha`` 0 nothing is lit
+    that the evidence did not bring, unattended evidence passes at ``b /
+    (b + 1)``, and attention wide open, ``O = (1, 1)``, is the identity.
+    ``b`` may be infinite: the world alone.
+
+    The other modes read ``alpha`` alone, as the share that attention
+    takes: ``'multiplicative'`` (a gate, in which attention against a lane
+    with nothing for it takes the lane away), ``'quadratic'`` and
+    ``'linear'``."""
     try:
         blend = TOP_DOWN_MODES[mode]
     except KeyError:
         raise ValueError(f'unknown top-down combine mode: {mode!r}') from None
-    return blend(bottom_up, top_down, alpha)
+    return blend(bottom_up, top_down.to(bottom_up).clamp(0, 1), b, alpha)
 
 
-def encounter(observed, expected, beta, mode='multiplicative'):
+def top_down_errors(bottom_up, top_down, b=1., alpha=0., mode='rational'):
+    """How far the mind and the world each stand from what the blend made
+    of them: ``(z - O, z - I)``. The first is the mind's error, the second
+    the world's. Under ``'rational'`` each is the other with ``(I, b)`` and
+    ``(O, alpha)`` exchanged."""
+    met = combine_top_down(bottom_up, top_down, b, alpha, mode)
+    return met - top_down.to(met).clamp(0, 1), met - bottom_up
+
+
+def world_weight(beta):
+    """The world's weight ``b`` at which the rational blend with no
+    attachment is ``I ((1 - beta) + beta O)``: ``(1 - beta) / beta``, and
+    the world alone where ``beta`` is 0."""
+    return math.inf if beta == 0 else (1. - beta) / beta
+
+
+def encounter(observed, expected, beta, mode='rational'):
     """Preserve the modality and raw comparison. Only activation is mixed
-    (:func:`combine_top_down`, the expectation as the attention and
-    ``1 - beta`` as what passes unexpected)."""
+    (:func:`combine_top_down`, the expectation as the attention):
+    ``observed ((1 - beta) + beta expected)`` under ``'rational'``, and
+    ``beta`` as the share of attention under the other modes."""
+    if mode == 'rational':
+        return Readout(observed, expected, observed - expected,
+                       combine_top_down(observed, expected, world_weight(beta)))
     if expected.shape[-1] != 2:
         # One expectation for the whole occurrence: nothing stands against.
-        expected = torch.stack(torch.broadcast_tensors(expected, torch.zeros_like(expected)), -1)
-        return Readout(observed, expected[..., 0], observed - expected[..., 0],
-                       combine_top_down(observed[..., None], expected, 1 - beta, mode)[..., 0])
+        lanes = torch.stack(torch.broadcast_tensors(expected, torch.zeros_like(expected)), -1)
+        return Readout(observed, expected, observed - expected,
+                       combine_top_down(observed[..., None], lanes, alpha=beta, mode=mode)[..., 0])
     return Readout(observed, expected, observed - expected,
-                   combine_top_down(observed, expected, 1 - beta, mode))
+                   combine_top_down(observed, expected, alpha=beta, mode=mode))
 
 
 class Readout(NamedTuple):

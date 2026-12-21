@@ -12,28 +12,54 @@ Status: **Approved design spec (2026-12-20).** Synthesizes Claude's discussion d
 
 ## 2. Swappable Top-Down × Bottom-Up Blend (`combine_top_down`)
 
-Replace `written_presence` / ad-hoc sensory masking with a **single swappable helper** `combine_top_down(bottom_up, top_down, alpha, mode='multiplicative')`, applied uniformly across both **sensory cortex** and **conceptual orders** whenever top-down attention meets bottom-up evidence.
+Replace `written_presence` / ad-hoc sensory masking with a **single swappable helper** `combine_top_down(bottom_up, top_down, b=1.0, alpha=0.0, mode='rational')`, applied uniformly across both **sensory cortex** and **conceptual orders** whenever top-down attention $O$ meets bottom-up input $I$.
 
-Isolating the combination behind `mode` ensures future experiments (including additive/hallucination variants) require changing only one function — with zero caller churn.
+Here $b \ge 0$ is the **will/salience of the world** (input weight), $O I$ is the interaction term (**dependent co-origination** of perception and attention), and $\alpha \ge 0$ is the **attachment / will of the organism** (autonomous top-down forcing). Isolating the combination behind `mode` ensures future experiments require changing only one function — with zero caller churn.
 
-### Default Mode (`'multiplicative'`, Zero Hallucination)
+### Default Mode (`'rational'`, Normalized Co-Origination with Attachment Dial)
 
-For each evidence lane $p \in \{+, -\}$ (`For`, `Against`) with opposite lane $\bar{p}$, bottom-up evidence $x^p \ge 0$, top-down attention $a^p \in [0, 1]$, and baseline pass-through $\alpha \in (0, 1]$ (where $\alpha = 1 - \beta$ matches `SensoryField.encounter`):
+For each evidence lane $p \in \{+, -\}$ (`For`, `Against`), bottom-up input $I^p \in [0, 1]$, and top-down attention $O^p \in [0, 1]$:
 
-$$g_p(a) = \operatorname{clamp}_{[0, 1]}\!\Bigl(\alpha + (1 - \alpha)\,a^p - \alpha\,a^{\bar{p}}(1 - a^p)\Bigr), \qquad f_p(x, a) = x^p \cdot g_p(a).$$
+$$z_p(I, O) = \frac{b\, I^p + O^p I^p + \alpha\, O^p}{b + 1 + \alpha} \in [0, 1].$$
 
-| Top-down attention $a = (a^+, a^-)$ | Gate $g_+(a)$ on $x^+$ | Behavior |
-| --- | --- | --- |
-| Silent / unmentioned $(0, 0)$ | $\alpha$ | Baseline pass-through ($\alpha x^+$); unattended evidence fades gently via `primingDecay` |
-| Confirmed / selected $(1, 0)$ | $1$ | Full pass-through ($x^+$); matches `SensoryField.encounter` |
-| Explicitly negated $(0, 1)$ | $0$ | Masked out ($0$); also clears stale latches / read occurrences |
-| Disputed / both $(1, 1)$ | $1$ (both lanes) | Both poles pass; contradiction remains explicit |
+| $(I^p, O^p)$ | Value $z_p(I, O)$ | At $b=1,\ \alpha=0$ (knowing mind) | At $b=1,\ \alpha=0.05$ (subtle will) | Meaning |
+| --- | --- | ---: | ---: | --- |
+| $(0, 0)$ | $0$ | $0.000$ | $0.000$ | Absent in both streams |
+| $(1, 0)$ | $\frac{b}{b + 1 + \alpha}$ | $0.500$ | $0.488$ | Unattended input |
+| $(0, 1)$ | $\frac{\alpha}{b + 1 + \alpha}$ | **$0.000$** | $0.024$ | Pure top-down / autonomous will (`0` when unattached) |
+| $(1, 1)$ | $1$ | $1.000$ | $1.000$ | Confirmed / co-arising |
 
 **Key invariants:**
-- **Zero pure-additive hallucination** in `'multiplicative'` mode: $x^p = 0 \implies f_p = 0$ identically.
-- **Strict generalization:** positive-only attention ($a^{\bar{p}} = 0$) reduces identically to `SensoryField.encounter`; $\alpha = 1$ reduces identically to `written_presence`.
-- **Two-lane symmetry:** `For` and `Against` are never collapsed unless explicitly negated.
-- **Future swap hook:** future modes (e.g. `'additive'` / hallucination-capable or learned gating) register in `combine_top_down` behind an XML/config switch without changing `SensoryField`, `BasicPercepts`, `Salience`, or `GraphPump`.
+- **Exact $[0, 1]$ range with zero clamping:** weights sum to $b + 1 + \alpha$.
+- **Mirror symmetry:** invariant under $(I, b) \leftrightarrow (O, \alpha)$.
+- **Zero attachment ($\alpha = 0$ — default waking knowing mind without attraction or aversion):**
+  $$z_p(I, O)\Big|_{\alpha=0} = I^p \cdot \frac{b + O^p}{b + 1}.$$
+  - **Strict zero hallucination:** $I^p = 0 \implies z_p = 0$ identically (preserving sparse $\Pi$'s exact-zero log chart and preventing hallucination loops).
+  - **Live interaction term:** $\frac{1}{b+1}\, O^p I^p$ still amplifies confirmed inputs over unattended $\frac{b}{b+1}$.
+  - **Wide-open awareness ($O = (1, 1)$ at $\alpha = 0$):** $z_p(I, 1)\big|_{\alpha=0} = I^p$ identically — exact unmasked identity with zero floor on absent rows and zero World Error.
+- **Active attachment / will / imagination ($\alpha > 0$):** smoothly introduces autonomous top-down presence $\frac{\alpha}{b+1+\alpha} O^p$ (e.g., $2.4\%$ at $b=1, \alpha=0.05$; pure imagination/dreaming $z \to O$ as $b = 0, \alpha \to \infty$).
+- **Two-lane symmetry:** `For` and `Against` remain strictly separate per lane unless explicitly masked on $I^p$ (e.g., `Against`-lane latch clearing / negation in §4).
+
+### Mirror-Symmetric Mind Error and World Error
+
+Measured against $z$, the subtractive differences partition cleanly into **Mind Error** (trains $\Sigma, \Pi$) and **World Error** (drives `act()` / gaze):
+
+$$e_{\text{mind}} = z - O = \frac{b(I - O) + O(I - 1)}{b + 1 + \alpha}, \qquad e_{\text{world}} = z - I = \frac{\alpha(O - I) + I(O - 1)}{b + 1 + \alpha}.$$
+
+- At **$\alpha = 0,\ O = (1, 1)$ (wide-open awareness):** $e_{\text{world}} = 0$ identically.
+- At **$\alpha = 0,\ I = 0,\ O = 1$ (missing expectation):** $z = 0$ (zero hallucination) and $e_{\text{mind}} = -1$ (full Mind Error).
+- As **$b \to \infty$ (world dominates):** $z \to I$, $e_{\text{world}} \to 0$, $e_{\text{mind}} \to I - O$.
+- As **$\alpha \to \infty$ (organism will dominates):** $z \to O$, $e_{\text{mind}} \to 0$, $e_{\text{world}} \to O - I$.
+
+### Swappable Comparison Modes
+
+- **`'multiplicative'` (zero-hallucination two-lane gate):** Legacy/Stage-A gate with opposite-lane attenuation $g_p(O) = \operatorname{clamp}_{[0, 1]}(\bar{\alpha} + \alpha\, O^p - \bar{\alpha}\, O^{\bar{p}}(1 - O^p))$, $f_p(I, O) = I^p g_p(O)$ ($\bar{\alpha} = 1 - \alpha$). Equivalent in spirit to the $\alpha = 0$ zero-hallucination regime of `'rational'` with explicit opposing-lane masking.
+- **`'quadratic'` (symmetric polynomial):** $f_p(I, O) = (1 - \alpha)^2 I^p + 2\alpha(1 - \alpha)\, O^p I^p + \alpha^2 O^p$. Retains quadratic suppression at small $\alpha$ for ablation comparisons against `'rational'`.
+- **`'linear'` (no interaction term):** $f_p(I, O) = (1 - \alpha)\, I^p + \alpha\, O^p$. Exact idempotence, no coincidence bonus.
+
+Future variants register in `combine_top_down` behind an XML/config switch without changing `SensoryField`, `BasicPercepts`, `Salience`, or `GraphPump`.
+
+> **Implementation status (2026-12-20):** Codex (`b6e0a38fef`) and held `claude/attention-stage-a` (`1e08358000`) currently use legacy `'multiplicative'` with `alpha = 1 - beta`. Switching the code default to `'rational'` (`b = 1.0`, `alpha = 0.0`, `O = (1, 1)` open awareness) is assigned in the next Codex + Claude round.
 
 ## 3. Budgeted Focus Idea & Oculomotor Proprioception
 
@@ -59,7 +85,7 @@ Reserve $K$ internal (non-sensor-overwritten, e.g. $K = 16$ or $32$) two-lane pr
 ## 5. Staged Implementation Plan
 
 ### Stage A — Inside the Existing Single Pump (Next)
-1. Implement `combine_top_down(bottom_up, top_down, alpha, mode='multiplicative')` in a single module (e.g. `bin/SensoryField.py` or `bin/BasicPercepts.py`) and route both sensory and conceptual top-down/bottom-up merges through it.
+1. Implement `combine_top_down(bottom_up, top_down, b=1.0, alpha=0.0, mode='rational')` in `bin/SensoryField.py` with `'multiplicative'`, `'quadratic'`, and `'linear'` registered as swappable modes, and route both sensory and conceptual top-down/bottom-up merges through it.
 2. Keep `0a0ed5424f` activation persistence + `primingDecay` + pump-counted clock; keep `modifier(subject, predicate)` (`89e9cd9e20`).
 3. Reserve $K$ internal two-lane proprioceptive RNN rows in `Proprioception.py` (with reverse-restored descent write + `primingDecay` + `Against`-lane reset) and verify a synthetic multi-round verb-carry test beyond unit delay.
 4. Replace dense sidecar `.where`/look-history inputs with the budgeted high-order focus idea emitted before the single descent and fed back into proprioception.
@@ -71,7 +97,7 @@ Once Stage A passes all pre-reading gates, `.where` pre-training, and age 5–6 
 - Express Attention itself as a sparse $\Sigma/\Pi$ subgraph over Cognitive State using the same `DividingNeuron` + `normalizationUnexplainedMass=true` path as the conceptual orders (retiring dense `Sigma4`/`Pi4` projections and their separate hard-`partition` normalization).
 
 ## 6. Open Experimental Checks
-1. Optimal baseline pass-through $\alpha$ (and whether sensory cortex and conceptual orders should share $\alpha$ or have separate defaults).
+1. Optimal world weight $b$ and organism attachment $\alpha$ (default `b = 1.0, alpha = 0.0`; whether sensory cortex and conceptual orders should share `(b, alpha)` or use higher $\alpha$ at upper orders / `imagine`).
 2. Internal RNN bank size $K$ (start with $16$ or $32$) and whether `Against`-lane reset fully prevents latch lockup across long sequences.
 3. Minimum `.where` spatial pre-training curriculum (single-object placement → successive locations) required before age 5–6 reading converges without `fixation_gain`.
-4. Whether future `'additive'` / hallucination-capable `combine_top_down` modes improve sparse recall without degrading precision.
+4. Controlled comparison of default `'rational'` ($z = (bI + OI + \alpha O)/(b + 1 + \alpha)$) against swappable `'multiplicative'`, `'quadratic'`, and `'linear'` `combine_top_down` modes (sparse recall vs. hallucination precision).

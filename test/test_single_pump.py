@@ -37,9 +37,7 @@ def test_encounter_keeps_raw_sources_and_delayed_modality():
     evidence = torch.tensor([[[[0.,1.]]], [[[1.,0.]]]])
     raw = Field(evidence)
     mixed = gate(raw, torch.tensor([[[1.,0.]], [[0.,0.]]]), .5)
-    # Evidence against what is expected is dropped; unexpected evidence
-    # passes at the baseline.
-    assert mixed is not raw and torch.equal(mixed.values, torch.tensor([[[[0., 0.]]], [[[.5, 0.]]]]))
+    assert mixed is not raw and torch.equal(mixed.values, evidence * .5)
     assert torch.equal(gate(raw, torch.ones(2,1,2), 1.).values, evidence)
     assert raw.values.sum() == 2
 
@@ -229,7 +227,7 @@ def test_a_focus_preserves_unrelated_streams_and_lights_nothing_absent():
     with torch.no_grad():
         focus[1, :, 0, 0] = .5          # a concept the field does not hold
         focus[2, :, 0, 0] = .5
-    combined = attend(source, focus, torch.tensor([True, False]), .75)
+    combined = attend(source, focus, torch.tensor([True, False]), 3.)
     assert torch.equal(combined[:, 1], source[:, 1])
     assert not combined[1].any()
     assert combined[2, 0, 0, 0] == .5 * .875

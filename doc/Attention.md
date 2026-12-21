@@ -113,35 +113,52 @@ percepts = sigmoid(write · h + write_bias)
 
 ### Where attention meets evidence
 
-Top-down attention and bottom-up evidence are combined in one function, `SensoryField.combine_top_down(bottom_up, top_down, alpha, mode='multiplicative')`, in sensory cortex and at the conceptual orders alike. Each lane's evidence is multiplied by a gate $g_p = \operatorname{clamp}_{[0,1]}(\alpha + (1-\alpha)\,a^p - \alpha\,a^{\bar p}(1 - a^p))$, with $a^p$ attention on that lane and $a^{\bar p}$ on the other:
+Top-down attention $O$ and bottom-up evidence $I$ are combined in one function, `SensoryField.combine_top_down(bottom_up, top_down, b=1.0, alpha=0.0, mode='rational')`, in sensory cortex and at the conceptual orders alike. The default mode, `'rational'`, gives on each lane by itself
 
-| Attention (for, against) | Gate on the for lane | |
-| --- | --- | --- |
-| silent `(0, 0)` | $\alpha$ | evidence passes at the baseline |
-| selected `(1, 0)` | 1 | evidence passes whole; the against lane is taken away |
-| negated `(0, 1)` | 0 | the for lane is taken away |
-| disputed `(1, 1)` | 1 on both | both lanes pass |
+$$z = \frac{b\,I + O\,I + \alpha\,O}{b + 1 + \alpha},$$
 
-Attention only gates: where the evidence is absent the result is absent, so a focus or an expectation lights nothing that was not found. At the sensory gate this also means that evidence on one lane is dropped where the last descent expected the other lane alone. Its callers:
+with $b$ the weight of the world and $\alpha$ the attachment, the weight of what attention asks for by itself.
 
-| Where | Evidence | Attention | $\alpha$ |
+| $(I, O)$ | $z$ | At $b = 1$, $\alpha = 0$ | |
+| --- | --- | ---: | --- |
+| $(0, 0)$ | 0 | 0 | absent in both |
+| $(1, 0)$ | $b / (b + 1 + \alpha)$ | 0.5 | unattended evidence |
+| $(0, 1)$ | $\alpha / (b + 1 + \alpha)$ | 0 | attention alone |
+| $(1, 1)$ | 1 | 1 | both |
+
+With no attachment ($\alpha = 0$) the blend is $I\,(b + O)/(b + 1)$: where the evidence is absent the result is exactly absent, so a focus or an expectation lights nothing that was not found, and attention wide open on a lane, $O = 1$, leaves that lane exactly as it came. `b` may be infinite, which is the world alone. The two lanes do not meet: attention on one lane does nothing to the other.
+
+`SensoryField.top_down_errors` gives how far each side stands from the blend, the mind's error $z - O$ and the world's error $z - I$. Each is the other with $(I, b)$ and $(O, \alpha)$ exchanged. Nothing in the pump reads them yet.
+
+Three other modes are registered in `SensoryField.TOP_DOWN_MODES`, and a caller names one with `mode`. They read `alpha` alone, as the share that attention takes:
+
+| Mode | Result on a lane |
+| --- | --- |
+| `'multiplicative'` | $I \cdot \operatorname{clamp}_{[0,1]}\bigl((1-\alpha) + \alpha\,O^p - (1-\alpha)\,O^{\bar p}(1 - O^p)\bigr)$: a gate, in which attention against a lane with nothing for it takes that lane away |
+| `'quadratic'` | $(1-\alpha)^2 I + 2\alpha(1-\alpha)\,O I + \alpha^2 O$ |
+| `'linear'` | $(1-\alpha)\,I + \alpha\,O$ |
+
+Its callers:
+
+| Where | Evidence | Attention | Mode and weights |
 | --- | --- | --- | --- |
-| The sensory gate before order zero (`SensoryField.encounter`, from `GraphPump.gate` and `BasicPercepts.occurrence_gate`) | the percepts' values | the last descent's expectation | `1 - expectationBeta` |
-| The percept lanes under state attention (`ConceptualSpace._read_percept_lanes`) | each percept's presence | the row filter | 1: what the input presents stays, and only a negation removes it |
-| The conceptual field before the descent (`GraphPump.attend`) | the field as the ascent and the operators left it | the focus idea | `1 - expectationBeta` |
-| Proprioception's own rows (`Proprioception.carried`) | what each row holds | what the descent asks of it | 1 |
+| The sensory gate before order zero (`SensoryField.encounter`, from `GraphPump.gate` and `BasicPercepts.occurrence_gate`) | the percepts' values | the last descent's expectation | `'rational'`, $\alpha = 0$, $b = (1 - \beta)/\beta$ for $\beta$ = `expectationBeta` (`SensoryField.world_weight`). This is $I\,((1 - \beta) + \beta\,O)$, the mix the gate had before, so the default $\beta = 0.1$ is $b = 9$ and $b = 1$ is $\beta = 0.5$ |
+| The conceptual field before the descent (`GraphPump.attend`) | the field as the ascent and the operators left it | the focus idea | the same |
+| The percept lanes under state attention (`ConceptualSpace._read_percept_lanes`) | each percept's presence | the row filter | `'multiplicative'`, $\alpha = 0$: what the input presents stays, and only a negation removes it |
+| Proprioception's own rows (`Proprioception.carried`) | what each row holds | what the descent asks of it | `'multiplicative'`, $\alpha = 0$: a row asked against and not for is cleared |
+| The sensory gate and the conceptual orders under `architecture.twoWayPump` (`GraphPump.gate`, `BasicPercepts.occurrence_gate`, `ConceptualSpace._compose_at_rows`) | the percepts' values, each order's candidates | the delayed return | `'multiplicative'`, $\alpha = \beta$ |
 
-`mode` names the way the two are combined (`SensoryField.TOP_DOWN_MODES`). Only `'multiplicative'` is registered. An additive or learned blend is added there and no caller changes.
+There is no XML switch for the mode: a caller passes it.
 
 ### The focus idea
 
-With `architecture.attentionDownward`, Attention's downward head gives what it asks of each admitted concept row on each lane (`AttentionNetwork.emphasis`). Before the one descent of the pump, `GraphPump.focus_idea` keeps the `FOCUS_BUDGET` (16) strongest rows of the orders above zero (of every order, where the geometry holds none above), the strongest at one, and names no other. `GraphPump.highlight` lets that idea meet the field (the table above): the named rows pass whole and the rest at $\alpha$, in a stream whose idea names anything. The descent then carries the field down, and `GraphPump.idea_code` writes the idea to proprioception.
+With `architecture.attentionDownward`, Attention's downward head gives what it asks of each admitted concept row on each lane (`AttentionNetwork.emphasis`). Before the one descent of the pump, `GraphPump.focus_idea` keeps the `FOCUS_BUDGET` (16) strongest rows of the orders above zero (of every order, where the geometry holds none above), the strongest at one, and names no other. `GraphPump.highlight` lets that idea meet the field (the rational blend above): each named lane passes whole and the rest at $b/(b+1)$, in a stream whose idea names anything. The descent then carries the field down, and `GraphPump.idea_code` writes the idea to proprioception.
 
 The read is not yet budgeted: the encoder still reads every admitted row.
 
 ### The age for reading in order
 
-No rule fixes the order in which the words of a sentence are looked at: the order is what the focus idea and the model's own rows learn. Reading several words in order is therefore asked only from the age of five (`Assessment.SERIAL_READING_AGE`, `Assessment.serial_reading`). The reading certificate (`Teacher.pretrain_reading`) measures a younger reader the same way and records `qualification` beside its score; a check of serial reading on such a reader reports "not qualified at that age" (the `age_outcome` fixture) in place of a pass or a failure.
+One rule of order remains. While the present source is being read, the ascent lights only the extents that begin at its next unread start (`Temporal.illuminate`, from the span of the tree's newest root, `GraphPump.last_place`). Echoing one word letter by letter at age 1.00 depends on it: without it the gate's echo fell from 19 of 19 to 17 of 19. Beyond that rule the order in which the words of a sentence are looked at is what the focus idea and the model's own rows learn. Reading several words in order is therefore asked only from the age of five (`Assessment.SERIAL_READING_AGE`, `Assessment.serial_reading`). The reading certificate (`Teacher.pretrain_reading`) measures a younger reader the same way and records `qualification` beside its score; a check of serial reading on such a reader reports "not qualified at that age" (the `age_outcome` fixture) in place of a pass or a failure.
 
 ### Residual into Attention
 

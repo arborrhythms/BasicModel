@@ -73,6 +73,7 @@ def main(native=None, warming=False):
     parser.add_argument('--pack-drain', action='store_true',
                         help='pick an admission horizon from complete sentence endpoints')
     parser.add_argument('--drain-first', action='store_true')
+    parser.add_argument('--two-way-pump', action='store_true')
     parser.add_argument('--parallel-wff', action='store_true')
     parser.add_argument('--sparse-graph', action='store_true', default=True, help=argparse.SUPPRESS)
     parser.add_argument('--sigma-pi-cost-critic', action='store_true')
@@ -221,7 +222,7 @@ def run(args, parser, native, warming):
     base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
     config = base.read_text()
     flags = {'projectOnDemand':args.project_on_demand, 'sensoryField':args.sensory_field,
-             'pipelinedRounds':args.issue_mode != 'pump', 'laggedRounds':args.issue_mode == 'four',
+             'twoWayPump':args.two_way_pump, 'pipelinedRounds':args.issue_mode != 'pump', 'laggedRounds':args.issue_mode == 'four',
              'synchronousRounds':args.issue_mode == 'three'}
     for key, enabled in flags.items():
         if enabled:

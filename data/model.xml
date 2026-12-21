@@ -28,6 +28,7 @@
     <sensoryPermeability>0.1</sensoryPermeability>
     <synchronousRounds>false</synchronousRounds>
     <expectationBeta>0.1</expectationBeta>
+    <twoWayPump>false</twoWayPump>
     <pipelinedRounds>false</pipelinedRounds>
     <laggedRounds>false</laggedRounds>
     <viterbiCredit>true</viterbiCredit>

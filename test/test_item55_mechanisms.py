@@ -317,9 +317,9 @@ def test_surface_inverses(tmp_path, monkeypatch):
     from GrammarLessons import ComposeLessonStates
     lesson = ComposeLessonStates()
     lesson.record(3,slab[:1],dict(load_depth=torch.tensor([2])),
-        dict(valid=torch.tensor([True]),kind=torch.tensor([3]),op=torch.tensor([0]),position=torch.tensor([0]),probabilities=torch.ones(1,1)))
+        dict(valid=torch.tensor([True]),kind=torch.tensor([3]),op=torch.tensor([0]),position=torch.tensor([0]),probabilities=torch.ones(1,1),logits=torch.zeros(1,1)))
     lesson.record(4,slab[:1].flip(1),dict(load_depth=torch.tensor([2])),
-        dict(valid=torch.tensor([True]),kind=torch.tensor([0]),op=torch.tensor([0]),position=torch.tensor([0]),probabilities=torch.ones(1,1)))
+        dict(valid=torch.tensor([True]),kind=torch.tensor([0]),op=torch.tensor([0]),position=torch.tensor([0]),probabilities=torch.ones(1,1),logits=torch.zeros(1,1)))
     attempted = torch.zeros(1,6,dtype=torch.bool);attempted[:,3:5]=True
     states = lesson.sentence(0,torch.tensor([0,1]),attempted=attempted)
     assert states[0]['spans'] == ((0,),(1,)) and states[1]['spans'] == ((1,),(0,))

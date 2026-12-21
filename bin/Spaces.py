@@ -16958,7 +16958,7 @@ class ConceptualSpace(Space):
             # everything passing unmentioned, only an explicit negation
             # takes a presented percept's lane away.
             from SensoryField import combine_top_down
-            filtered = combine_top_down(values[..., 0:1], row_filter[:, :, None, :].to(values), 1.)
+            filtered = combine_top_down(values[..., 0:1], row_filter[:, :, None, :].to(values), alpha=0., mode='multiplicative')
             if self.percept_delay:
                 values, inputs = self.delayed_percepts(
                     values, inputs, publish=publish, keep=keep, present_only=present_only,
@@ -17802,14 +17802,21 @@ class ConceptualSpace(Space):
         local = session is not None and reader.model.training and (
             torch.is_grad_enabled() or (getattr(reader.model, "no_backprop", False) and session.active and not torch.compiler.is_compiling()))
         learning = session.receipts if local else None
+        higher = learning
+        if learning is not None and getattr(reader.model, 'two_way_pump', False):
+            from GraphPump import WorldReceipts
+            valid = tick.active & before.current.ne(0).any((1, 2))
+            if tick.highlighted is not None:
+                valid = valid & ~tick.highlighted[1]
+            higher = WorldReceipts(learning, valid)
         down, = Salience.imagine(self, (source,),
                                  previous=(None if prior is None else prior.transpose(0, 1),),
-                                 replay=True, learning=learning, held=tick.held, original=before.current)
+                                 replay=True, learning=higher, held=tick.held, original=before.current)
         return tick._replace(down=down, learning=learning)
 
 
     def bound_content(self, percepts, previous=None, field_caps=None, *, opening=False, row_filter=None,
-                      proprio=None, attachment=None, held=None, sensed=None):
+                      proprio=None, attachment=None, held=None, sensed=None, prediction=None, alpha=1.):
         """Read the conceptual field from the percepts at this look's inventory rows.
         ``proprio`` ``[B, SEATS]``: proprioception's rows, which the order-zero
         Sigma reads beside the percepts' (``ConceptualSpace.proprioceptive_input``)."""
@@ -17826,11 +17833,11 @@ class ConceptualSpace(Space):
         if opening and self.percept_delay:
             previous = zero.new_zeros(self.nVectors, zero.shape[1], 2)
         knowing, acts, selected = self._compose_at_rows(zero, caps, inventory, packed=True, previous=previous, reading=percepts, held=held,
-                                                       **({} if attachment is None else dict(attachment=attachment)))
+                                                       prediction=prediction, alpha=alpha, **({} if attachment is None else dict(attachment=attachment)))
         return knowing, binding, zero.detach(), acts, selected
 
 
-    def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None, reading=None, attachment=None, held=None, scales=None):
+    def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None, reading=None, attachment=None, held=None, scales=None, prediction=None, alpha=1.):
         """Read each higher order at the seats selected for this look."""
         from ConceptEvidence import symbols, placement, coincidence
         store = _concept_alloc_of(self).layer(0)
@@ -17857,6 +17864,13 @@ class ConceptualSpace(Space):
                 oz_u = getattr(oz_op, 'unknown', None) if oz_op is not None else None
                 b0 = unexplained_bias(reading.values, oz_u, prev_gain=reading.gain)
             a_0 = concept_softmax(a_0, gains=scales, bias=norm_bias, incoming_bias=b0)
+        if prediction is not None:
+            from SensoryField import combine_top_down
+            at = inventory.clamp_min(0)
+            prior = (prediction.index_select(0, at) if at.ndim == 1 else
+                     prediction[at, torch.arange(B, device=at.device)])
+            prior = prior.unsqueeze(2)
+            a_0 = combine_top_down(a_0, prior[:len(a_0)], alpha=1-alpha, mode='multiplicative')
         n0 = int(a_0.shape[0])
         field = torch.cat((a_0, a_0.new_zeros(S - n0, B, L, 2)))
         if attachment is not None:
@@ -17930,6 +17944,8 @@ class ConceptualSpace(Space):
                         sigma_u = getattr(sg_op, 'unknown', None) if sg_op is not None else None
                     b_sigma = unexplained_bias(sigma_acts, sigma_u, prev_gain=sigma_gain)
                 candidate = concept_softmax(candidate, gains=scales, bias=norm_bias, incoming_bias=b_sigma)
+            if prediction is not None:
+                candidate = combine_top_down(candidate, prior[start:end], alpha=1-alpha, mode='multiplicative')
             rank = symbols(candidate).amax(-1)
             score = None
             if p_rel is not None:
@@ -20941,7 +20957,7 @@ class ConceptualSpace(Space):
                 enabled=getattr(self, 'normalize_percepts', False), bias=getattr(self, 'normalization_bias', False)))
             result = self.bound_content(subspace.percepts, subspace.previous, subspace.caps,
                                         proprio=subspace.proprio, attachment=subspace.attachment, held=held,
-                                        sensed=subspace.sensed)
+                                        sensed=subspace.sensed, prediction=subspace.prediction, alpha=1-subspace.beta)
             # A partial window cannot be indexed as a complete order bank.
             cache = tuple(held) if held and len(held) == len(result[1][0]) - 1 else ()
             return subspace._replace(composition=result, held=cache)

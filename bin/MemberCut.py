@@ -66,6 +66,17 @@ def byte_counts(surface, spans):
 _TINY = 2. ** -10
 
 
+def admission_order(met):
+    """Stable partition even on a backend that ignores aten.sort.stable.
+
+    Each draw addresses a rank. Breaking ties by the physical byte address
+    keeps a rank attached to the same code on both sides of the MLX cut.
+    """
+    width = met.size(-1)
+    address = torch.arange(width, device=met.device, dtype=torch.int32)
+    return torch.argsort(address + (~met).to(torch.int32) * width, dim=-1)
+
+
 def observe_ordered(tensors, rate, keep):
     """Ordered member updates. The first five tensors carry between tiles."""
     codes, mean, centroid, n, samples, counts, total, present, held, others = tensors
@@ -251,7 +262,7 @@ class MemberCut(nn.Module):
         # one of the first ``count``. A member present is admitted, so
         # ``count`` is at least 1 where the draw is used; with one admitted
         # member the other is the member itself, and it does not move away.
-        order = torch.argsort((~met).to(torch.int32), dim=-1, stable=True)
+        order = admission_order(met)
         count = met.sum(-1, keepdim=True)
         pick = (torch.rand(met.shape, device=device, generator=self._generator(device)) * count).long()
         others = order.gather(-1, pick.clamp_max(met.shape[-1] - 1))

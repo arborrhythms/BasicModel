@@ -205,6 +205,21 @@ class Temporal(NamedTuple):
         now, prior = self.scores.detach().unbind(1)
         return self.live[:, 0] & (now > 0) & (~self.live[:, 1] | (now > prior))
 
+    def illuminate(self, span, activity, last=None):
+        """When reading the present source, attend its next unread start.
+
+        Every overlapping extent beginning there competes in the graph.
+        Coverage advances only on commit. A delayed or silent source
+        leaves the whole sensory field available.
+        """
+        start, end = span.unbind(-1)
+        unread = (activity > 0) & (end > start)
+        if last is not None:
+            ahead = unread & (start >= last[:, 1:])
+            unread = torch.where(ahead.any(1, keepdim=True), ahead, unread)
+        first = torch.where(unread, start, end.amax(1, keepdim=True)).amin(1, keepdim=True)
+        return activity.masked_fill(self.current_drive()[:, None] & (start != first), 0.)
+
     def declined(self):
         """The words read ``[B, W]`` whose learned choice is to stay unsaid in
         a sentence that holds a word to say."""

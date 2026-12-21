@@ -62,11 +62,10 @@ def attach(model, chooser, rule, column, grammar, inputs):
     if kernel is not _attach_tree:
         for t in (before[C.PERCEPTS], before[C.PERCEPT_ACTIVITY]):
             torch._dynamo.maybe_mark_dynamic(t, 2)
-    if kernel is not _attach_tree and getattr(model, '_packed_replay', None) is not None:
         # The completed operation journal is as long as this brick's drain.
         # Parse nodes have two slots per operation. Even pass-through
         # columns returned by _attach_tree participate in Dynamo guards.
-        widths = (lang[1].size(1), lang[25].size(1))
+        widths = (lang[0].size(1), lang[1].size(1), lang[25].size(1))
         for item in lang:
             if torch.is_tensor(item) and item.ndim > 1 and item.size(1) in widths:
                 torch._dynamo.maybe_mark_dynamic(item, 1)

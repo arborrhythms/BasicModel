@@ -165,7 +165,7 @@ def choice_target(chooser, source, rows, errors, submit, *, generation=False):
         change = real_target(chooser.tool_to_hidden, tools, direction, submit)
         submit(chooser.menu_head, torch.zeros_like(chooser.menu_head).index_add(0, rows, direction))
         with torch.autocast(errors.device.type, enabled=False):
-            real_target(chooser.sp_trunk, x, errors @ op, submit)
+            real_target(chooser.sp_trunk, x, errors.float() @ op.float(), submit)
     else:
         x = torch.cat((read, read, tools, pos), -1)
         h = F.relu(sigma_pi_read(chooser.sp_trunk, x))
@@ -244,42 +244,58 @@ def local(module):
 
 
 def cost_proposals(critic, tape, targets, destinations, *, chunk_rows=2048):
-    """Reduce only after local inversion, preserving contradictory witnesses.
+    """Fit private critic weights to G and return only cost-reducing control dx.
 
-    Eager bricks scatter directly into private Q buffers (chunked along T so
+    Eager bricks scatter directly into private Q buffers (chunked over complete decision groups so
     wide field slices stay bounded). During graph export MLX lacks indexed
     writes, so use the equivalent unchunked routing matrix.
     """
     rows, active, goals = tape.witnesses(targets)
+    # Concurrent witnesses fan out to two log coordinates, signed updates
+    # and inverse buffers. Bound the number of expanded hidden-by-input
+    # matrices even if one time slab already exceeds the requested limit.
+    if tape.concurrent is not None and not torch.compiler.is_compiling():
+        chunk_rows = min(chunk_rows, 1024)
     if not torch.compiler.is_compiling() and rows.numel() > chunk_rows:
         T, B, K = rows.shape
-        chunk_t = max(1, chunk_rows // max(1, B * K))
+        # Keep a complete set of K choices together for the dx reduction.
+        chunk = max(1, chunk_rows // K)
+        if B * K <= chunk_rows:
+            chunk = chunk // B * B
+        states = tape.state.flatten(0, 1)
+        goals = goals.flatten()
         choices_all = rows.flatten()
         take_all = active.flatten()
         at_all = choices_all.clamp_min(0)
         with torch.autocast(tape.state.device.type, enabled=False):
             coverage = torch.zeros_like(critic.coverage).index_add_(0, at_all, take_all.float())
             inv_count = coverage.clamp_min(1.).reciprocal()
-            op_inverse = critic.seen_inverses(choices_all, take_all)
+            # Coverage is already reduced. Avoid an [operators,T*B*K]
+            # comparison for concurrent WFF choices.
+            op_inverse = critic.seen_inverses(torch.arange(len(coverage), device=coverage.device), coverage > 0)
             dx_out = torch.empty((T, B, critic.inputs), device=tape.state.device, dtype=torch.float32)
-            for t0 in range(0, T, chunk_t):
-                t1 = min(T, t0 + chunk_t)
-                ch_c = rows[t0:t1].flatten()
-                tk_c = active[t0:t1].flatten()
-                at_c = ch_c.clamp_min(0)
-                feat_c = tape.state[t0:t1].unsqueeze(2).expand(-1, -1, K, -1).reshape(-1, critic.inputs)
-                dw, ds, db, dx_c = critic.corrections(feat_c, ch_c, goals[t0:t1].flatten(), tk_c, op_inverse=op_inverse)
+            for start in range(0, T * B, chunk):
+                stop = min(T * B, start + chunk)
+                take = slice(start*K, stop*K)
+                ch_c = choices_all[take]
+                tk_c = take_all[take]
+                at_c = at_all[take]
+                feat_c = states[start:stop, None].expand(-1, K, -1).reshape(-1, critic.inputs)
+                dw, ds, db, dx_c = critic.corrections(feat_c, ch_c, goals[take], tk_c,
+                                                      op_inverse=op_inverse, input_role='control')
                 scale_c = inv_count.index_select(0, at_c)
                 for buffer, change in zip(destinations, (dw, ds, db)):
                     buffer.index_add_(0, at_c, change * scale_c.reshape(-1, *([1] * (change.ndim - 1))))
-                dx_out[t0:t1] = dx_c.reshape(t1 - t0, B, K, -1).sum(2)
+                dx_out.view(-1, critic.inputs)[start:stop] = dx_c.reshape(stop-start, K, -1).sum(1)
+                # Release the [T*B*K,H,D] update before the next gather.
+                del dw, ds, db, change, dx_c, feat_c
         return coverage, dx_out
     choices = rows.flatten()
     take = active.flatten()
     at = choices.clamp_min(0)
     features = tape.state.unsqueeze(2).expand(-1, -1, rows.size(-1), -1).reshape(-1, critic.inputs)
     goals = goals.flatten()
-    dw, ds, db, dx = critic.corrections(features, choices, goals, take)
+    dw, ds, db, dx = critic.corrections(features, choices, goals, take, input_role='control')
     with torch.autocast(features.device.type, enabled=False):
         if torch.compiler.is_compiling():
             ids = torch.arange(len(critic.names), device=features.device)
@@ -350,11 +366,14 @@ class LocalTrainingStep:
         # Never send credit to the encoder or through a rollover.
         if getattr(network, 'downward', None) is not None:
             # The critic's paired field coordinates immediately precede phase.
-            linked = tape.active[1:] & tape.active[:-1] & (tape.episode[1:] == tape.episode[:-1])
+            lag = getattr(network, 'field_delay', 1)
+            linked = tape.active[lag:] & tape.active[:-lag] & (tape.episode[lag:] == tape.episode[:-lag])
+            if lag == 2:
+                linked = linked & tape.active[1:-1] & (tape.episode[1:-1] == tape.episode[:-2])
             width = network.field_width
-            change = dx[1:, :, -width-3:-3]
+            change = dx[lag:, :, -width-3:-3]
             correction = torch.where(linked[..., None], change, 0.).clamp(-1., 1.)
-            real_target(network.downward, tape.state[:-1, :, :network.width].flatten(0, 1),
+            real_target(network.downward, tape.state[:-lag, :, :network.width].flatten(0, 1),
                         correction.flatten(0, 1), self.q)
 
     @torch.no_grad()
@@ -805,7 +824,7 @@ class LocalLearningSession(LocalTrainingStep):
         if x.size(1) > layer.in_features:
             weight = torch.cat((weight, layer.anonymous), 1)
         with torch.autocast(err.device.type, enabled=False):
-            dx = err @ weight
+            dx = err.float() @ weight.float()
         # Sequential normalized delta within a small presentation. The
         # correction remains private until commit. This avoids cancellation
         # between similar exposures when the row weights are large.

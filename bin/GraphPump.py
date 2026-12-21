@@ -5,6 +5,22 @@ from typing import NamedTuple
 import torch
 
 
+class ReturnPath(NamedTuple):
+    expected: torch.Tensor
+    focus: torch.Tensor
+    region: torch.Tensor
+    feedback: torch.Tensor
+
+    @classmethod
+    def capture(cls, pump):
+        return cls(pump.expected, pump.focus, pump.region, pump.feedback)
+
+    def reset(self, mask, opening):
+        fresh = ReturnPath.capture(opening)
+        return ReturnPath(*(torch.where(mask[None, :, None] if i < 2 else mask[:, None], a, b)
+                            for i, (a, b) in enumerate(zip(fresh, self))))
+
+
 class Pump(NamedTuple):
     # Physical rows, streams, evidence lanes. These describe the *next* encounter.
     expected: torch.Tensor
@@ -17,6 +33,11 @@ class Pump(NamedTuple):
     compilation: object = None
     # What the last pump found of each physical row, both lanes.
     sensed: torch.Tensor | None = None
+    pending: ReturnPath | None = None
+
+    def stagger(self, issued):
+        """Retire D(t) and stage D(t+1). The final stroke is already in its canvas."""
+        return issued._replace(**self.pending._asdict(), pending=ReturnPath.capture(issued))
 
     def reset(self, mask, opening):
         return Pump(self.expected if opening is None else torch.where(mask[None, :, None], opening.expected, self.expected),
@@ -27,7 +48,8 @@ class Pump(NamedTuple):
                     None if self.seed is None else torch.where(mask[:, None, None], 0., self.seed),
                     None if self.region is None else torch.where(mask[:, None], 0, self.region),
                     None if self.compilation is None else self.compilation.reset(mask),
-                    None if self.sensed is None else torch.where(mask[None, :, None], 0., self.sensed))
+                    None if self.sensed is None else torch.where(mask[None, :, None], 0., self.sensed),
+                    self.pending if self.pending is None or opening is None else self.pending.reset(mask, opening))
 
 
 def opening_signals(model, walk, inputs, live):
@@ -59,10 +81,12 @@ def opening(model, walk, inputs, live):
                 sensed=torch.zeros_like(expected))
 
 
-def gate(percepts, expected, beta):
+def gate(percepts, expected, beta, *, two_way=False):
     """Keep the raw bank for targets. Apply modality once before Order 0."""
-    from SensoryField import encounter
-    values = encounter(percepts.values, expected[:, :, None].to(percepts.values), beta).experience
+    from SensoryField import encounter, combine_top_down
+    request = expected[:, :, None].to(percepts.values)
+    values = (combine_top_down(percepts.values, request, alpha=beta, mode='multiplicative') if two_way else
+              encounter(percepts.values, request, beta).experience)
     return replace(percepts, values=values)
 
 
@@ -115,15 +139,16 @@ def idea_code(focus, basis):
     return torch.where(named > 0, code, 0.).detach()
 
 
-def attend(current, focus, selected, alpha, mode='multiplicative'):
+def attend(current, focus, selected, b, alpha=0., mode='rational'):
     """Where a stream's focus names anything, the field as the focus leaves
-    it (:func:`SensoryField.combine_top_down`): the named rows whole, the
-    rest at ``alpha``, a row named against taken away. A focus lights
-    nothing the field does not hold. A silent focus leaves the field."""
+    it (:func:`SensoryField.combine_top_down`, ``b`` the world's weight):
+    each named lane whole, the rest at ``b / (b + 1)``. With no attachment
+    a focus lights nothing the field does not hold. A silent focus leaves
+    the field."""
     from SensoryField import combine_top_down
     focus = focus.clamp(0., 1.)
     spoke = selected & (focus > 0).any(3).any(2).any(0)
-    return torch.where(spoke[None, :, None, None], combine_top_down(current, focus, alpha, mode), current)
+    return torch.where(spoke[None, :, None, None], combine_top_down(current, focus, b, alpha, mode), current)
 
 
 def output(canvas, junctions, capacity):
@@ -165,6 +190,7 @@ class Ascent(NamedTuple):
     held: tuple = ()
     region: torch.Tensor | None = None
     sensed: torch.Tensor | None = None
+    prediction: torch.Tensor | None = None
 
 
 def cognize(model, tick):
@@ -212,18 +238,19 @@ def highlight(tick, emphasis, geometry, issuing):
         torch._dynamo.mark_dynamic(field, 0)
     reader = tick.reader
     net = getattr(reader._walk_state, 'attention_network', None)
-    alpha = 1. - float(getattr(getattr(reader, 'model', None), 'expectation_beta', .1))
+    from SensoryField import world_weight
+    world = world_weight(float(getattr(getattr(reader, 'model', None), 'expectation_beta', .1)))
     focus = focus_idea(emphasis, geometry)
     kernel = None if torch.compiler.is_compiling() else getattr(net, '_compiled_highlight', None)
-    result = (kernel or focus_field)(field, focus, geometry, issuing, alpha)
+    result = (kernel or focus_field)(field, focus, geometry, issuing, world)
     basis = getattr(reader, '_downward_basis', None)
     idea = None if basis is None else idea_code(torch.where(issuing[:, None, None], focus, 0.), basis)
     return tick._replace(highlighted=result, idea=idea)
 
 
-def focus_field(field, focus, geometry, issuing, alpha):
+def focus_field(field, focus, geometry, issuing, world):
     current = geometry.take(field).unsqueeze(2)
-    met = attend(current, focus.to(field).transpose(0, 1).unsqueeze(2), issuing, alpha)
+    met = attend(current, focus.to(field).transpose(0, 1).unsqueeze(2), issuing, world)
     delta = torch.where(geometry.live[:, None, None], (met-current).squeeze(2), 0.)
     source = field.index_add(0, geometry.rows, delta).unsqueeze(2)
     return source, delta.ne(0).any((0, 2))
@@ -347,6 +374,19 @@ def bottom_rows(bank, articulation, capacity):
         projected = projected._replace(lexical=lexical._replace(
             percepts=project(lexical.percepts, len(bank) + extra.numel())))
     return addresses.masked_fill(~unique, 0), unique, projected
+
+
+class WorldReceipts:
+    """Mask both Sigma and log-Pi residuals before local accumulation."""
+    def __init__(self, sink, valid):
+        self.sink = sink
+        self.valid = valid
+
+    def append(self, receipt):
+        space, order, (rows, error, ids, inputs, cols, logs, saved, pools) = receipt
+        keep = self.valid[None, :, None, None]
+        self.sink.append((space, order, (rows, torch.where(keep, error, 0.), ids, inputs,
+                                         cols, torch.where(keep, logs, 0.), saved, pools)))
 
 
 def manifest(tick):
@@ -606,6 +646,17 @@ def deposit(tree, peak, rows, codes, where, when, when_start, percepts, activity
         where=where, when=when, chunk_state=stamp, region=peak.span,
         percepts=percepts, percept_activity=activity,
         replace_lowest_recency=len(tree) <= STMChunks.TYPES)
+
+
+def last_place(tree):
+    """The span ``[B, 2]`` of the newest root of the tree, ``-1`` in a row
+    whose tree is empty: the place last attended, as the graph holds it. A
+    reduction's root spans its operands, so its end is the last one read."""
+    from Memory import STMChunks
+    newest = STMChunks.at(tree)
+    span = STMChunks.gather(tree[STMChunks.REGION], newest.clamp_min(0))
+    held = (newest >= 0) & (span[:, 1] > span[:, 0])
+    return torch.where(held[:, None], span, -1)
 
 
 def responses(rows, sensory, layout):
