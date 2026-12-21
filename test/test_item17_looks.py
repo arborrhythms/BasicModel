@@ -625,7 +625,11 @@ def test_31a_the_way_down_keeps_each_row_where_nothing_differs_in_the_model(tmp_
     import SentenceAttends
     from test_item18_expect import read
     from taught_cut import taught_cut
-    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut())
+    # Exactly: with each order's sum as it is read. An order normalized over
+    # its concepts (``NormalizeConcepts``, the default since 208fc64bae)
+    # divides on the way up and gives the way down a field that differs.
+    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(),
+                             architecture_overrides=dict(NormalizeConcepts=False))
     try:
         banks = held_banks(monkeypatch)
         read(model, 'alpha gamma')
