@@ -11776,6 +11776,47 @@ Merged `origin/codex/item10-cpu-closure` (`f7030d3e6b`) onto `835befc535` (`258/
 - **`verify_opt_in_stages.py` (`B=4 bricks=2`, MPS `bf16`):** `expectation`, `isolation`, and `producer-b4` passed (`0`); `base`/`project`/`sensory`/`combined` hit `--require-warm` on 2 bricks; `three-b4` and `four-b4` hit `RuntimeError: expected mat1 and mat2 to have the same dtype, but got: c10::BFloat16 != float`.
 - **`learning_factorial.py` (`B=4 depth=2 bricks=2`, MPS `bf16`, `12/12` cells `EXIT=0`):** Brick 0 / Brick 1 `input_reconstruction` — `0000`: `0.6356 / 0.7111`, `0010`: `0.6494 / 0.6834`, `0011`: `0.6498 / 0.8141`, `1000`: `0.6459 / 0.7616`, `1010`: `0.6611 / 0.6607`, **`1011`: `0.6615 / 0.8411`**, `1110`: `0.6611 / 0.6607`, **`1111`: `0.6615 / 0.8411`**. Notice `bind-target-critic` + `normalize-concepts` accounts for a **`+0.180`** Brick-1 reconstruction jump (`0.6607 → 0.8411`).
 
+### Ten-brick host attribution from 204433af55
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+python test/bench_tree_pump.py --batch-size 2 --sentences-per-brick 2 --bricks 10 --no-backprop --sigma-pi-cost-critic --seed 1 --host-profile /tmp/profile64
+python test/bench_tree_pump.py --batch-size 2 --sentences-per-brick 2 --bricks 10 --no-backprop --sigma-pi-cost-critic --seed 1 --host-profile /tmp/after64
+python -m pstats /tmp/after64/brick-9.prof
+```
+
+The first command profiled the parent and the second used the no-grad minimum. Use separate profile directories. The benchmark accepts `--bricks 10` and excludes the first brick from STEADY. Each TREE record now includes active_inventory and, where available, outside_execute_s. This difference includes preparation and end synchronization. It cannot by itself measure CPU commit. Use the per-brick profiles for attribution and rerun without profiling for speed.
+
+B=2 S=2 CPU held 8092 active seats for all ten bricks. The parent recorded 22.2–25.5 ms in commit. Priming rose from 43.6 to 66.5 ms (B1 to B9), largely in cs_lookup (17.0 to 36.6 ms). The no-grad minimum removes two wire masks and the derivative correction. At B9 lesser fell from 85.4 to 18.0 ms across all callers and cs_lookup to 20.4 ms. All ten reconstruction values matched. The profiled runs differed in CPU contention (4.04 versus 2.07 words/s steady). No superlinear commit growth appeared in this small run. It did not reproduce the hardware occupancy ramp.
+
+Antigravity should repeat the original B=48 S=4 mlx-native gate with `--bricks 10 --host-profile /tmp/host48`, compare B2/B3/B9 caller profiles and active rows, then remove --host-profile for the timing gate.
+
+The focused run below returned 174 passed, 1 failed. The failure compared a replayed row with its original in test_the_harness_imagines_as_the_loop_does. The isolated test passed on the untouched parent and the branch. In the latter run all 151 no-grad calls matched the original expression exactly. This does not identify the source of the intermittent failure.
+
+```sh
+python -m pytest -q test/test_where_two_place.py test/test_item14_parthood_imagine.py test/test_doc_links.py test/test_document_covers.py --tb=short
+# On the parent
+python -m pytest -q test/test_item14_parthood_imagine.py::test_the_harness_imagines_as_the_loop_does --tb=short
+# On the branch
+python - <<'PY'
+import pytest, torch, BasicPercepts
+original = BasicPercepts.lesser
+checked = 0
+def shadow(x, y):
+    global checked
+    actual = original(x, y)
+    if not torch.is_grad_enabled():
+        reference = torch.where(x < y, x, y) + torch.where(x == y, x - x.detach(), 0.)
+        assert torch.equal(actual, reference)
+        checked += 1
+    return actual
+BasicPercepts.lesser = shadow
+status = pytest.main(['-q', 'test/test_item14_parthood_imagine.py::test_the_harness_imagines_as_the_loop_does', '--tb=short'])
+print('checked', checked)
+raise SystemExit(status)
+PY
+```
+
 ### Two-way pump and Item 1.0 CPU checks from e63d0bcda6
 
 All model runs used the following shell environment. The test worktree shares the parent WikiOracle documentation directory for the relative Ethics and Freedom links.

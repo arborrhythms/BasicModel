@@ -427,6 +427,10 @@ def attended_presence(gain, presence):
 
 def lesser(a, b):
     """The lesser of ``a`` and ``b``; at a tie the derivative reaches both."""
+    # The tie correction carries derivatives only. Avoid materializing
+    # both full row-by-occurrence masks during local learning.
+    if not torch.is_grad_enabled():
+        return torch.minimum(a, b)
     return torch.where(a < b, a, b) + torch.where(a == b, a - a.detach(), 0.)
 
 

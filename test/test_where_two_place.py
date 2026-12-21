@@ -102,3 +102,16 @@ def test_spatial_match_reads_two_place_direction_directly():
     score = spatial_match(bank, direction)
     assert score.shape == (1, 3)
     assert score[0, 1] != score[0, 0]
+
+
+def test_local_field_factor_is_exact_and_autograd_ties_reach_both_ports():
+    from BasicPercepts import field_factor, lesser
+    entries = torch.tensor([[[0., 0.]], [[.3, .7]], [[.7, .3]]])
+    lanes = entries[None]
+    reference = field_factor(lanes, entries)
+    with torch.no_grad():
+        assert torch.equal(field_factor(lanes, entries), reference)
+    a = entries.clone().requires_grad_()
+    b = entries.clone().requires_grad_()
+    gradients = torch.autograd.grad(lesser(a, b).sum(), (a, b))
+    assert all(torch.equal(g, torch.ones_like(a)) for g in gradients)

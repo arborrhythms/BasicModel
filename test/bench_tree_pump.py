@@ -82,6 +82,8 @@ def main(native=None, warming=False):
                         help='Compatibility spelling. Dispatch always stays on device.')
     parser.add_argument('--assess-every', type=int, help='Check fixed held-out two-form reading every N packed bricks')
     parser.add_argument('--bricks', type=int, default=2)
+    parser.add_argument('--host-profile', type=Path,
+                        help='write per-brick cProfile files for attribution only (adds overhead)')
     parser.add_argument('--submit-every', type=int, default=None,
                         help='Record a nonblocking Metal event every N pumps (0 disables)')
     parser.add_argument('--timeline', action='store_true',
@@ -636,7 +638,13 @@ def run(args, parser, native, warming):
                 thread_start = time.thread_time()
                 start = time.perf_counter()
                 packets = owner.environment.packet.enqueued
-                result = orig(owner, *a, **kw)
+                if args.host_profile:
+                    import cProfile
+                    trace = cProfile.Profile()
+                    with trace:
+                        result = orig(owner, *a, **kw)
+                else:
+                    result = orig(owner, *a, **kw)
                 submitted = time.perf_counter()
                 if events:
                     end.record()
@@ -669,6 +677,10 @@ def run(args, parser, native, warming):
                     input_reconstruction=None if loss is None else float(loss),
                     alloc=mem.get('mps_alloc_bytes', 0)/2**20, driver=mem.get('mps_driver_bytes', 0)/2**20,
                     calls=dict(calls), exclusive_ms={k:round(v*1000,2) for k,v in counters.items()})
+                if args.host_profile:
+                    args.host_profile.mkdir(parents=True, exist_ok=True)
+                    trace.dump_stats(str(args.host_profile / f'brick-{len(results)}.prof'))
+                report['active_inventory'] = getattr(owner, '_active_inventory_rows', None)
                 if args.check_drain:
                     if not drain_errors:
                         raise RuntimeError('no .where drain observed')
@@ -682,6 +694,8 @@ def run(args, parser, native, warming):
                 if runtime is not None and hasattr(runtime, 'last_call'):
                     kind = 'compiled' if 'unit' in runtime.last_call else 'mlx'
                     report[kind] = runtime.last_call
+                    if 'execute_s' in runtime.last_call:
+                        report['outside_execute_s'] = wall - runtime.last_call['execute_s']
                 if args.profile_submit:
                     report['exclusive_thread_ms'] = report.pop('exclusive_ms')
                 if stream and (owner._active_stream_plan.refill_until or args.continuous_refill):
