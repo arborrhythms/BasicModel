@@ -1,6 +1,6 @@
 # Attention on Cognitive State: Focus Idea, Two-Lane Blend & Proprioceptive RNN
 
-Status: **Approved design spec (2026-12-20).** Synthesizes Claude's discussion draft (`origin/claude/attention-cognitive-state`, `6fec487793`) with Alec's architectural rulings. Implementation proceeds in two stages: **Stage A** (minimal integration inside the existing single pump) followed optionally by **Stage B** (Attention itself as a sparse $\Sigma/\Pi$ subgraph of the main graph).
+Status: **Approved design spec (2026-12-20).** Synthesizes Claude's discussion draft (`origin/claude/attention-cognitive-state`, `6fec487793`) with Alec's architectural rulings. Complements [Concurrent Two-Way Pump, Local Predictive/Active-Inference Credit & Isolated STM Roots (v1.0)](2026-12-20-two-way-pump-and-stm-roots.md). Implementation proceeds in two stages: **Stage A** (minimal integration inside the existing single pump) followed optionally by **Stage B** (Attention itself as a sparse $\Sigma/\Pi$ subgraph of the main graph).
 
 ## 1. Core Principles
 
