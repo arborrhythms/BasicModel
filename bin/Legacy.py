@@ -834,7 +834,10 @@ class OrthogonalSVDLinear(nn.Module):
 
 
 class PiLayer2(Layer):
-    r"""Membership-domain analysis fold (MeronomySpec §4; MeronomyPlan
+    r"""Deprecated 2026-12-21, to be removed: the version before ``architecture.sigmaPiVersion`` 4.
+    Use :class:`SigmaPi4.Pi4`.
+
+    Membership-domain analysis fold (MeronomySpec §4; MeronomyPlan
     Stage 2): the part-maker / intersection.
 
     A NEW class beside the legacy :class:`PiLayer`, which stays untouched
@@ -940,7 +943,10 @@ class PiLayer2(Layer):
 
 
 class SigmaLayer2(Layer):
-    r"""Membership-domain synthesis fold (MeronomySpec §4; MeronomyPlan
+    r"""Deprecated 2026-12-21, to be removed: the version before ``architecture.sigmaPiVersion`` 4.
+    Use :class:`SigmaPi4.Sigma4`.
+
+    Membership-domain synthesis fold (MeronomySpec §4; MeronomyPlan
     Stage 2): the whole-maker / union, as the De Morgan wrap of a pi
     kernel:
 
@@ -1003,7 +1009,10 @@ class SigmaLayer2(Layer):
 
 
 class PiLayer3(Layer):
-    r"""A Pi of unsigned rows on two lanes.
+    r"""Deprecated 2026-12-21, to be removed: the version before ``architecture.sigmaPiVersion`` 4.
+    Use :class:`SigmaPi4.Pi4`.
+
+    A Pi of unsigned rows on two lanes.
 
     The input and the output hold the lanes on the second last axis,
     ``[..., lane, i]``: lane 0 is for, lane 1 against. A row of a lane has
@@ -1094,7 +1103,10 @@ class PiLayer3(Layer):
 
 
 class SigmaLayer3(Layer):
-    r"""A Sigma of signed concepts: ``y = tanh(x U)``, one number in
+    r"""Deprecated 2026-12-21, to be removed: the version before ``architecture.sigmaPiVersion`` 4.
+    Use :class:`SigmaPi4.Sigma4`.
+
+    A Sigma of signed concepts: ``y = tanh(x U)``, one number in
     ``[-1, 1]`` for each concept.
 
     Each input has one signed weight. Its positive part is the input's for
@@ -1149,7 +1161,10 @@ class SigmaLayer3(Layer):
 
 
 class SigmaPiLayer(Layer):
-    r"""A Pi and then a Sigma, fused, with no way back.
+    r"""Deprecated 2026-12-21, to be removed: the version before ``architecture.sigmaPiVersion`` 4.
+    Use :class:`SigmaPi4.SigmaPi4Layer`.
+
+    A Pi and then a Sigma, fused, with no way back.
 
     The input is lanes, ``[..., lane, i]``; a signed input ``x`` is read as
     ``torch.stack((x, -x), -2)``, whose floor at zero gives its two unsigned

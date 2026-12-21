@@ -12332,3 +12332,29 @@ The installed `executorch` is 1.6.0 at `git_version 4776f71b6f0daa5dfc7d758d5836
 - **What runs instead.** `MLXInterpreter::run_chain` executes the delegate's own instruction list one instruction at a time, building lazy `mlx::core` arrays. `MLXInterpreter::exec_scan` loops over the steps in C++, slices each step's input with `mlx::core::take`, runs the body chain with `accumulate_only=true` and stacks the outputs. `evaluate_state_tensors` calls `::mlx::core::eval(live)` when the pending bytes pass a threshold, and `MLXBackend::execute` ends with `::mlx::core::async_eval(prepared_outputs)`.
 
 So the `mlx` path of the harness gets MLX's lazy graph and one evaluation per call, and none of the fusion `mx.compile` gives `mlx-native`. Nothing was run on MLX for this; it is read from the installed package and its source.
+
+### Rulings of 2026-12-21: XOR from the Pi layer, older Sigma and Pi versions, the pipelined schedule
+
+**The fused layer is its Pi and then its Sigma.** `SigmaPi4Layer(5, 7, 3)` against a separate `Pi4(5, 7)` and `Sigma4(7, 3)` loaded with its weights, on 11 random rows: the forward and the way back differ by exactly 0, in evaluation and in training mode. `SigmaPi4Layer._direct` is `self.sigma(self.pi(lanes))` and the training bridge (`InverseLearning._LocalBridge.forward`) calls the same method.
+
+**XOR does come from the Pi layer, given a constant input.** Every map of the pair treats the two poles alike: `SigmaPiOperator.paired` gives `for = w⁺·for + w⁻·against` and `against = w⁺·against + w⁻·for`, and a `Pi4` product has the same exponents on both lanes. Exchanging the poles of every input therefore exchanges the poles of the output (measured difference exactly 0 for one stage). A signed output can then only be a function that changes sign when every input does. XOR of two inputs keeps its value there, so no weights give it. Measured on `SigmaPi4Layer(3, 4, 1, reduce_output=True)` with normalized columns and hand-set weights, four products (a and not b, not a and b, a and b, neither) summed with weights +1, +1, −1, −1:
+
+| Third input | Output for inputs (−,−), (−,+), (+,−), (+,+) |
+| --- | --- |
+| a constant "true" `(1, 0)`, read by each product | −0.669, 0.669, 0.669, −0.669 |
+| the same weights with the constant unread | 0, 0, 0, 0 |
+
+So one Pi and one Sigma hold XOR once a product can read something that is true on one pole only. The stand-alone test gives the stack the two inputs and nothing else. With the constant added the test's trainer still does not learn it in 300 steps (loss 1.0 to 0.967, 0.962, 0.963 over three constructions, against 0.9997 without), so that test has two things open: the missing constant, and a learner that finds the products too slowly. A random two-stage stack measured a pole-exchange difference of about 5% of its output (8.9e-6 of 1.7e-4, in double precision); where that comes from is not found.
+
+**Older versions marked deprecated** (docstrings only, no behaviour change): `Legacy.PiLayer2`, `SigmaLayer2`, `PiLayer3`, `SigmaLayer3`, `SigmaPiLayer`, and `SigmaPiStack.SigmaPiStack`, all reached only with `architecture.sigmaPiVersion` below 4 or from `ExtendPrototype.py` and the benchmark; and building `Layers.SparsePiLDU` or `Layers.SelectedSigma` directly, which stay as the bases of `SparsePi4` and `SparseSigma4`. Not marked, for Alec to say: `Layers.SigmaLayer` and `Layers.PiLayer` (the grammar layers, 52 and 45 uses in `bin/`), the four-route `bin/Sigma4.py` (used by `ExtendPrototype.py` and two test files), `SparseGraph.Sigma` and `Pi`, `OrderZero.SparsePositivePi`, `Symbols.FieldPi`, `Layers.OrderFieldPi` and `SigmaPiOperator.SignedSigmaMap`.
+
+**What the pipelined schedule holds, before its deprecation.** `architecture.pipelinedRounds` turns the single pump off (`Models.py`, `self.single_pump = not ...pipelinedRounds`); `twoWayPump` and `parallelWff` refuse to run with it.
+
+| Idea in the pipelined schedule | Where | Under the single pump |
+| --- | --- | --- |
+| Cognition, Sensation and Action in one tick after Attention | `SentenceAttends._body_step` with `synchronous_rounds` off | The pump is one ascent, Attention with its direct operation, and one descent: already one pass |
+| Attention issues the next tick's commands while the others run the last (`laggedRounds`, `Attention.RegisteredRound`: lane, episode and tick tags, write reservations) | `SentenceAttends.py` `if lagged:` branches | `twoWayPump` staggers the return by one clock (`GraphPump.ReturnPath`). The tags that reject a stale write have no counterpart there; worth keeping as an idea if the two-way pump is ever run across sentences |
+| Skip the projections a tick does not use (`projectOnDemand`, `_projection_demand`) | `SentenceAttends.py`, taken only when `synchronous_rounds` is off | No counterpart found: every pump runs its whole ascent. This is the one saving that could still apply, on pumps that take no look |
+| One Sigma read for all streams (`project_on_demand and synchronous_rounds`) | `Spaces.py`, the `batched` branch | Already taken by the pump where the Sigma is inverse-trained |
+
+None of this was timed. The one candidate to carry over is skipping unused projections on pumps without a look.

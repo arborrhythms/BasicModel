@@ -6622,7 +6622,10 @@ class SparseLDULayer(Layer):
 
 
 class SparsePiLDU(SparseLDULayer):
-    r"""A sparse Pi on the sparse LDU, in the log domain under
+    r"""Deprecated 2026-12-21, to be removed: building this class itself, as ``architecture.sigmaPiVersion``
+    below 4 does. It stays as the base of :class:`SigmaPi4.SparsePi4`.
+
+    A sparse Pi on the sparse LDU, in the log domain under
     :class:`PiLayer2`'s law: an output's value is the product of its
     inputs' memberships, each to the power of W's entry,
 
@@ -6831,7 +6834,10 @@ class SparsePiLDU(SparseLDULayer):
 
 
 class SelectedSigma(Layer):
-    r"""A Sigma as an LDU: ``W = L D U`` in :class:`InvertibleLinearLayer`'s
+    r"""Deprecated 2026-12-21, to be removed: building this class itself, as ``architecture.sigmaPiVersion``
+    below 4 does. It stays as the base of :class:`SigmaPi4.SparseSigma4`.
+
+    A Sigma as an LDU: ``W = L D U`` in :class:`InvertibleLinearLayer`'s
     row-vector form, ``s @ L @ D @ U``, full on the symbols each concept (an
     output) reads,
 
