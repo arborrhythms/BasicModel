@@ -12201,3 +12201,17 @@ Merged `origin/codex/native-scan-bounds` (`158241d753` → `7c4fbd211e`) cleanly
 | `5_age100_default` (fresh MPS `bf16`, `--epochs 2 --min-age 1.00`) | **`EXIT=0`** | **PASSED in `55.87 s`** — `one word: 8/8`, `recognise a form: 8/8`, **`echo: 19/19`**, `Felix: 10/11`, `speed: 1.67`, `chart_speed: 5.21`. |
 | `6_age100_two_way` (`twoWayPump=true` + rational blend, fresh MPS `bf16`, `--epochs 2 --min-age 1.00`) | **`EXIT=0`** | **PASSED in `56.39 s`** — `one word: 8/8`, `recognise a form: 8/8`, **`echo: 19/19`**, `Felix: 10/11`, `speed: 1.65`, `chart_speed: 5.19`. |
 
+## ArborStudio MLX fusion, `twoWayPump` & `NormalizeConcepts` sweep (`8921dd2b42`)
+
+Hardware-only Item 1.0 sweep on `ArborStudio.local` (`PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35`, `mlx 0.33.0`, `/private/tmp/arbor-verify` at `56e070eeeb`, code-identical to `8921dd2b42`):
+
+| Gate | Status | Key numbers & findings |
+| --- | --- | --- |
+| `B1a_mlx_fuse8` (`MLX_MAX_FUSE_DISTANCE=8`, `B=48 S=4`, 10 bricks, `--prewarm-native --require-warm`) | **`EXIT=0`** | **New high `STEADY: 173.25 words/s`** (`7,241` words in `41.80 s`, **`+3.02 w/s`** over default `170.23`; agg `162.08 w/s`; warmup `87.89 s` vs `72.11 s`). **B0–B9:** `192.67 / 185.41 / 169.29 / 163.70 / 185.01 / 181.34 / 179.37 / 163.51 / 177.31 / 158.65 w/s`, `exec_s: 2.19–2.77 s`, `out_s: 1.90–2.36 s`, `rebuilt=False × 10`, `mlx_peak_mib: 1,403.9 MiB` (`+8.4 MiB`), `100.0%` word units. |
+| `B1b_mlx_recomp1` (`MLX_COMPILE_RECOMPUTE=1`) | **`EXIT=0`** | `STEADY: 169.25 words/s` (B0 peak `192.17`, `peak: 1,394.8 MiB`) — `-0.98 w/s`, no gain. |
+| `B1c_mlx_fuse8_recomp1` (`MLX_MAX_FUSE_DISTANCE=8` + `MLX_COMPILE_RECOMPUTE=1`) | **`EXIT=0`** | `STEADY: 168.79 words/s` (B0 peak `191.68`, `peak: 1,408.6 MiB`) — `-1.44 w/s`, no gain. |
+| `B2a_two_way_10bricks` (`twoWayPump=true`, `mlx-native`, `B=48 S=4`, 10 bricks) | **`EXIT=0`** | **`STEADY: 169.82 words/s`** (vs. `170.23` serial = **`0.2%` overhead**; B0–B9 `191.25 / 172.78 / 178.63 / 160.83 / 179.44 / 179.58 / 163.71 / 173.12 / 165.33 / 158.21 w/s`), `rebuilt=False × 10`, `peak: 1,393.6 MiB`, `100.0%` word units. |
+| `B2b` paired MPS `bf16` parity (`B=2 S=2 bricks=2`, matched `entropy.pt`, `PYTHONHASHSEED=1`) | **`EXIT=0`** | **Exact match on both bricks:** serial & `twoWayPump` both scored `0.6209133863449097` (B0) and `0.6637305617332458` (B1), `0/0/0` direct/iterative/native decompositions, `0` Jacobi, `7` row inverse calls, `100.0%` word units. |
+| `B3a_norm_concepts_age100` (`NormalizeConcepts=true` explicit, fresh MPS `bf16`) | **`EXIT=0`** | **PASSED in `53.63 s`** — `one word: 8/8`, `recognise a form: 8/8`, **`echo: 19/19`**, `Felix: 10/11`, `speed: 1.66`, `chart_speed: 5.47`. |
+| `B3b_parthood_mps` (`test_graph_idea_homomorphism.py` on MPS `bf16` vs. CPU `fp32`) | `EXIT=1` | **`5 passed, 2 failed` identically on both MPS `bf16` (`14.48 s`) and CPU `fp32` (`24.08 s`)** — zero MPS/`bf16` regression (`test_graph_intersection_union_and_overlap_with_visualize` and `test_taxonomic_codes_replicate_graph_mereology_after_placement_trials`: `0.09901817 < 0.08385254`). Pre-existing failure queued for Claude. |
+
