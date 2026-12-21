@@ -167,22 +167,19 @@ def test_motor_network_owned_by_output_and_checkpoint_compatible(tmp_path, monke
         model.End()
 
 
-def test_act_accumulates_brush_strokes_and_expresses_live_detail_omitted_from_stm(tmp_path, monkeypatch):
+def test_act_accumulates_brush_strokes_across_rounds_and_the_output_earns_credit(tmp_path, monkeypatch):
     from AgeChart import Question
     from Assessment import _text_row
-    from SentenceAttends import Attends
     from What import What
     from reading_fixtures import push_action, pushing
     from test_item17_places import nominate
 
-    # act strokes through Attends._act on the dense motor stages; singlePump
-    # commits strokes directly.
+    # The pump commits each stroke through GraphPump.act: the motor reads the
+    # tree's native addresses (MotorNetwork.junctions), not live cognition.
     model = _small_model(tmp_path, monkeypatch, rules="look done enqueue remember act")
     try:
         nominate(model, ("alpha", "beta"))
-        rows = _known_rows(model)
-        assert len(rows) >= 2
-        row_a, row_b = rows[0], rows[1]
+        assert len(_known_rows(model)) >= 2
 
         chooser = model._stm_reducer()
         orig_choose = chooser.choose_look
@@ -199,23 +196,15 @@ def test_act_accumulates_brush_strokes_and_expresses_live_detail_omitted_from_st
             options["replay_action"] = action
             return orig_choose(key, can_look, **options)
 
-        # Inject a live-cognition symbol (row_b) omitted from STM/WFF right after remember() clears STM.
-        orig_act = Attends._act
-        injected = []
-
-        def act_with_omitted_detail(self, inputs, acting, painted, *, pool_tail=None, encoded=None, **kwargs):
-            boost = torch.zeros_like(inputs.current)
-            boost[0, row_b, 0] = 1.0
-            boosted = inputs.with_cognitive(inputs.cognitive_state().with_symbols(inputs.current + boost))
-            injected.append(float(boosted.current[0, row_b, 0].detach()))
-            return orig_act(self, boosted, acting, painted, pool_tail=pool_tail, encoded=encoded, **kwargs)
-
         monkeypatch.setattr(chooser, "choose_look", scripted_choice)
-        monkeypatch.setattr(Attends, "_act", act_with_omitted_detail)
+        # An untrained temporal selection drives neither source and says
+        # nothing: state a present drive, so act says the leaf the tree holds.
+        with torch.no_grad():
+            model.outputSpace.motor_network.temporal_selection[:, 0].fill_(4.)
 
         assert isinstance(model.outputSpace.motor_network, MotorNetwork)
         reading = model.understand(model.inputSpace.prepInput(["alpha"]))
-        assert len(injected) == 2
+        assert not script
         assert isinstance(reading.motor_cortex, MotorCortex)
         assert reading.motor_cortex.motor_activity.shape[2] >= 2
         assert bool(reading.motor_cortex.motor_activity[:, 0, 0].any())

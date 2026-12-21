@@ -322,13 +322,21 @@ def test_shared_encoding_keeps_independent_sigma_coordinates_mass_and_credit():
     torch.testing.assert_close(rotated[:, 16:], result[:, 16:])
 
 
-def test_probe_reads_the_pi_that_supplied_the_opening_sigma():
+def test_probe_reads_the_pi_that_supplied_the_opening_sigma(tmp_path):
     from probe_symbol_colocation import opening, _State
-    from Layers import signed_lanes
-    model = student()
+    # The sums below are the Sigma's own output: the order's masked softmax
+    # (``NormalizeConcepts``, default true since 208fc64bae) would share unit
+    # mass across the active poles after it.
+    config = tmp_path / 'literal.xml'
+    xml = (Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml').read_text()
+    config.write_text(xml.replace('<architecture>', '<architecture><NormalizeConcepts>false</NormalizeConcepts>', 1))
+    model, _ = BaseModel.from_config(str(config), data=Data())
+    model._tensor_peer_while_eager = True
     try:
         store = model._concept_owner()._concept_allocator.layer(0)
         sigma = store.orders[0]
+        # Over normalized percepts the Sigma is the weighted sum itself.
+        assert sigma.normalized and not sigma.nonlinear
         state = _State(model)
         for cue in ('three', dict(text='three', scalar=75/255)):
             observed = opening(model, state, cue)
@@ -352,6 +360,6 @@ def test_probe_reads_the_pi_that_supplied_the_opening_sigma():
                          + torch.einsum('ij,jbk->ibk', w_neg[:, :len(pi)], pi[..., 0])
                          + w_neg[:, sigma._bias_column, None, None])
             actual = observed['sigma'].narrow(0, sigma.full_start, sigma.n_candidates)
-            torch.testing.assert_close(actual, torch.stack((s_for.tanh(), s_against.tanh()), -1))
+            torch.testing.assert_close(actual, torch.stack((s_for, s_against), -1))
     finally:
         model.End()
