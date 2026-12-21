@@ -6,7 +6,10 @@ from Legacy import SigmaPiLayer
 
 
 class SigmaPiStack(nn.Module):
-    """``pairs`` fused :class:`SigmaPiLayer` pairs, each a Pi and a Sigma.
+    """DEPRECATED(remove) 2026-12-21: the version before ``architecture.sigmaPiVersion`` 4.
+    Use :class:`SigmaPi4.SigmaPi4Stack`.
+
+    ``pairs`` fused :class:`SigmaPiLayer` pairs, each a Pi and a Sigma.
 
     The stack reads concepts as their two lanes, ``[..., lane, i]`` with
     lane 0 for and lane 1 against; a signed input ``x`` is given as

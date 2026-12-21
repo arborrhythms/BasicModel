@@ -1825,6 +1825,7 @@ class BaseModel(Mereology, nn.Module):
     def _layer_reservations(self, grammar):
         from PartsOfSpeech import order_reservations
         fixed = order_reservations(grammar)
+        # DEPRECATED(remove) 2026-12-21: ``sigmaPiVersion`` below 4 and the classes it selects.
         if int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) < 4:
             return fixed
         count = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
@@ -18206,10 +18207,12 @@ class BasicModel(BaseModel):
         self.inverse_sigma_pi = TheXMLConfig.training("inverseSigmaPi", True)
         self.local_boundary_cut = TheXMLConfig.training("localBoundaryCut", True)
         self.sentences_per_brick = int(TheXMLConfig.get("architecture.training.sentencesPerBrick", default=1))
+        # QUESTION 2026-12-21: ``projectOnDemand`` runs only under the deprecated pipelined schedule. Should the single pump skip unused projections too?
         self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
         from SensoryField import permeability
         # The explicit Stage 3 comparison owns its issue registers. All
         # ordinary configurations retain the synchronous single pump.
+        # DEPRECATED(remove) 2026-12-21: the pipelined schedule (``pipelinedRounds``, ``laggedRounds``, ``synchronousRounds``) and every branch it selects.
         self.single_pump = not TheXMLConfig.get("architecture.pipelinedRounds", default=False)
         self.sensory_cortex = int(TheXMLConfig.get("architecture.sensoryCortex", default=64))
         if self.sensory_cortex < 1:
@@ -18242,6 +18245,7 @@ class BasicModel(BaseModel):
         if self.inverse_chain_weight and not TheXMLConfig.training("sigmaPiCostCritic", False):
             raise ValueError("inverseChainWeight requires sigmaPiCostCritic")
         self.candidate_shrink = float(TheXMLConfig.get("architecture.candidateShrink", default=.01))
+        # DEPRECATED(remove) 2026-12-21: the pipelined schedule (``pipelinedRounds``, ``laggedRounds``, ``synchronousRounds``) and every branch it selects.
         self.synchronous_rounds = self.single_pump or TheXMLConfig.get("architecture.synchronousRounds", default=False)
         self.expectation_beta = float(TheXMLConfig.get("architecture.expectationBeta", default=.1))
         if not 0 <= self.expectation_beta <= 1:

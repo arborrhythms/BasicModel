@@ -57,17 +57,19 @@ def eager_reading(monkeypatch):
     use_eager_reading(monkeypatch)
 
 
+# DEPRECATED(remove) 2026-12-21: the pipelined schedule (``pipelinedRounds``, ``laggedRounds``, ``synchronousRounds``) with this fixture and the cases that use it.
 @pytest.fixture
 def serial_loop(monkeypatch):
-    """Build each model with the loop of separate rounds (``singlePump`` and
-    ``synchronousRounds`` off). For a case whose subject is only there: a look
+    """Build each model with the loop of separate rounds (``pipelinedRounds``
+    on and ``synchronousRounds`` off). For a case whose subject is only there: a look
     as an action of its own with its request from the look network, the
     fragments, the recorded ``decisions`` of the looks, or the brick that
     deposits a word. The pump, the default, has none of them."""
     from util import TheXMLConfig
     get = TheXMLConfig.get
     monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
-        False if key in ('architecture.singlePump', 'architecture.synchronousRounds', 'architecture.sparseGraph')
+        True if key == 'architecture.pipelinedRounds'
+        else False if key == 'architecture.synchronousRounds'
         else get(key, *args, **kwargs)))
 
 

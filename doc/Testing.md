@@ -12657,3 +12657,162 @@ environment and was interrupted. It is excluded from these receipts.
 Repeating the drain command above with `--engine scan-cpu` on CPU gave
 exact sequential tick parity on both bricks (45 and 15 Sigma samples,
 3670.52 MiB worker-tree peak). This does not reproduce the native flips.
+
+## Deferred test hygiene from 8921dd2b42 (`claude/deferred-test-hygiene`, 2026-12-21)
+
+CPU only, every command with `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test` and `.venv/bin/python -m pytest -q -p no:cacheprovider`. No seed was fixed, no test skipped and no tolerance changed. Two test files and one fixture changed and no library code. Four items end in a question for Alec, not a fix.
+
+| Item | Before | After | Outcome |
+| --- | --- | --- | --- |
+| `test_parallel_wff.py::test_live_lexical_close_runs_inside_one_pump`, alone, 40 fresh runs | 28 pass, 12 fail | 40 pass | fixed in the test |
+| `test_item14_tree_operators.py`, the 3 named cases | 0 of 3 (file: 25 pass, 13 fail) | unchanged | cause found, ruling asked |
+| `test_item55_mechanisms.py` | 4 pass, 3 fail | unchanged | cause found, ruling asked |
+| `test_inverse_sigma_pi.py` and `test_explicit_dimensions.py::TestXorExactCliReconstruction` | 15 pass, 2 fail | unchanged | causes found, ruling asked |
+| `test_reading_pretraining.py -k fixation_error_reaches` | 0 of 3 | 3 of 3 | fixed in the test |
+| `test_item10_stage3.py::test_committed_schedule_gradients_and_registered_restart` | fails | passes | fixed in the `serial_loop` fixture |
+
+### The intermittent lexical close
+
+`test_live_lexical_close_runs_inside_one_pump` read the word `alpha` under a grammar with no binary rule (`look enqueue understand done`) and expected one published reading. The word has six occurrences in the bank: five letters and the word's own extent. At fresh weights one concept is strongest on all six, and which occurrence it takes decides the test.
+
+- Where a seat of order two or higher wins, its strength is exactly equal on the six occurrences, the tie goes to the best supported one, the word's extent (support 0.857 against 0.5), one push covers the word and the pump publishes.
+- Where a seat of order one wins, its strength at the word's extent is lower than at the letters. A letter wins, five letters are pushed (in the order 0, 3, 2, 4, 1 in the captured run), and the tree ends with five unconnected roots. This grammar cannot join them, so nothing is published: `assert tensor(0) == 1`.
+
+The size of that gap is what changed. Measured on the first selection of one fresh run each, as the largest difference between a letter's and the word's evidence over all seats:
+
+| Commit | Largest gap | Seats with a gap above 1e-7 |
+| --- | --- | --- |
+| `e63d0bcda6` | 1.7e-4 | 0 to 8 |
+| `204433af55`, 5 runs | 1.9e-5 to 3.8e-4 | 0 to 8 |
+| `8444a7c934` (with `0a0ed5424f`) | 5.6e-2 | 0 to 8 and 17 to 24 |
+| `8921dd2b42` with the pump's `sensed` input withheld from `ConceptualSpace.delayed_percepts` | 1.9e-4 | 0 to 8 |
+
+So the persistence work did not leak state from an earlier reading (the gap is there with no earlier reading, 4 of 15 runs failing), and the step budget is not short. What `0a0ed5424f` added is `Pump.sensed`: what the pump before found of each row, the largest over its occurrences, given back to every occurrence alike as the row one pump back. That widens the gap by a factor of about 300 and adds the seats 17 to 24, so the letters win more often: 5 failures in 30 runs on `204433af55`, 12 in 40 after.
+
+A reading letter by letter is a legitimate reading that this grammar cannot close, so the test's premise was unguarded. It now reads the one-letter word `a`, whose letter and word are the same extent. The assertions are unchanged. 40 of 40 fresh runs pass.
+
+### The three tree-operator regressions: the same cause
+
+`test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing`, `test_dequeue_is_not_offered_on_an_empty_tree` and `test_visualize_lights_the_attended_buffer_and_leaves_the_tree` supply the commands of a five-unit sentence and expect five leaves. They find eight: the last word, four letters long, is pushed as four letters (occurrences 12, 15, 13, 14) and its word extent never is. Six dequeues do not empty eight leaves, which is why the supplied dequeue is not refused.
+
+With the one changed line `before = previous.index_select(0, rows)` in `ConceptualSpace.delayed_percepts` (the pump's `sensed` withheld, as in the table above) the three pass, 3 of 3 in 367 s. The change was a measurement and is not on the branch. A tolerance of one part in ten thousand on the tie in `ConceptualSpace.strongest_concept` does not help (13 failures, as before): the gap is 5.6e-2, not rounding.
+
+**For Alec's ruling.** Once a pump has run, an untrained field now prefers a word's letters to the word. Either that is intended, and these three tests and any other that counts one leaf per word need a taught word; or the row one pump back should be given to each occurrence as that occurrence found it, not as the largest over all of them.
+
+### `test_item55_mechanisms.py`: the fixture declares no words, and its route never joins
+
+All three cases fail in one place: no reading is kept. The same three fail on `e63d0bcda6`.
+
+- `_serial_read` reads `cat sat` without declaring a word. The bank then holds seven letters and the whole text as one extent. Seven letters are pushed, six roots stand at the close, `Extension.understand` returns nothing for the row and the entry is dropped.
+- With `cat`, `sat` and `ran` declared through `nomination_fixtures.nominated_sentences`, the bank gains the extents `[0, 3]` and `[4, 7]` and three units are pushed: the two words and the space. The close still holds two roots. `reading_fixtures.take_offered_rules` takes a rule only in a round where `enqueue` is not offered. Under the single pump `enqueue` stays offered while a unit is unread, so the fixture takes one rule, after the last push, and three leaves need two.
+
+A route written for this file alone, a binary rule wherever one is offered, took `bind` round after round until the store was full, so the fixture's columns are not what I assumed and I stopped there. The test file is unchanged.
+
+**For Alec's ruling.** Whether `take_offered_rules` should join after every push under the single pump (it serves seven test files), or this certificate should supply its own route as `_native_step_comparison` does.
+
+### XOR under normalized columns: two different causes
+
+**Stand-alone trainer** (`test_sigmapi4_stack_inverse_trains_xor_without_autograd`, loss 0.9997 after 300 steps against 1.0 at the start). With `SigmaPiOperator.normalized_enabled` forced off in a script the same stack reaches loss 0.06 and 4 of 4, so the normalized chart is the cause. The XOR signal, the interaction $(y_{01} + y_{10} - y_{00} - y_{11})/2$ of a hidden value over the four inputs, is there on each lane but is the same on both:
+
+| Hidden layer | Normalized: for, against, for − against | Not normalized: for, against, for − against |
+| --- | --- | --- |
+| first products | 0.0243, 0.0243, 0 | 0.2338, 0.2338, 0 |
+| first sums | 0.0225, 0.0225, 0 | 0.1245, 0.1245, 0.1081 |
+| second products | 0.0225, 0.0225, 0 | 0.1245, 0.1245, 0.1081 |
+
+A product over two inputs has the same interaction on its two lanes by construction. Without normalization the first Sigma's `tanh`, over offsets that differ by pole, makes the lanes differ. A normalized `Sigma4` has no `tanh` (`self.nonlinear = bool(nonlinear) and not self.normalized`) and its offset is added linearly, so the lanes stay mirror images, and the readout, which takes for minus against through a paired map, reads exactly zero of it. Dividing the Sigma's step by the energy of what it read, as `LocalLearning.stage_target` does, changes the loss from 0.9997 to 0.996: the step size is not the cause. That trial is not on the branch.
+
+**The CLI readout** (`TestXorExactCliReconstruction::test_output_mse_is_crisp`, MSE 0.2419 against the bar 0.05). This one is not the normalization. All four rows fall on the right side of 0.5 and barely leave it:
+
+| `data/XOR_exact.xml` | Predictions for labels 0, 1, 1, 0 |
+| --- | --- |
+| as it is, 1200 epochs | 0.4787, 0.5189, 0.5060, 0.4965 |
+| `NormalizePercepts` false | 0.4826, 0.5126, 0.5037, 0.5012 |
+| `NormalizePercepts` and `NormalizeConcepts` false | 0.4680, 0.5164, 0.5189, 0.4970 |
+| as it is, 6000 epochs | 0.4377, 0.5573, 0.5569, 0.4481 |
+| `inverseSigmaPi` and `localBoundaryCut` false | does not run: `sparseGraph needs singlePump and inverseSigmaPi` |
+
+The readout is learning in the right direction about twenty times too slowly: the training output loss goes from 0.350 to 0.167 in 1200 epochs and to 0.137 in 6000. The cause of the small step under local learning is not found.
+
+**For Alec's ruling.** What should make the two lanes differ in the normalized chart (the stand-alone stack cannot represent a signed XOR readout without it). The CLI readout stays open as a step-size defect.
+
+### Fixation credit and the stage-3 schedule: a fixture that names retired switches
+
+`architecture.singlePump` and `architecture.sparseGraph` no longer select anything: `XMLConfig` removes them from a recipe, and `BasicModel` reads `single_pump = not architecture.pipelinedRounds`.
+
+- The three fixation cases asked for the loop of separate rounds with `'singlePump': False, 'sparseGraph': False`, got the pump, and so measured an occurrence draw the pump does not make. With `'pipelinedRounds': True` in their place the three pass (3 of 3, 21 s). That is the change on the branch.
+- `test_committed_schedule_gradients_and_registered_restart` uses the `serial_loop` fixture of `test/conftest.py`, which answers `False` for those same retired keys and so also changes nothing. The test runs under the pump, records one decision and no push. With the fixture answering `True` for `architecture.pipelinedRounds` the test passes (1 passed, 18 s). The fixture has 77 uses in 45 files, so the change was measured on all of them before it was made.
+
+| The 45 files that use `serial_loop`, `-n 4` | Passed | Failed |
+| --- | --- | --- |
+| fixture as it was | 327 | 110 |
+| fixture answering `pipelinedRounds` true and `synchronousRounds` false | 375 | 62 |
+
+51 cases that failed now pass, among them the stage-3 schedule test. Three that passed now fail. `test_item55_mechanisms.py::test_absences` needs a git checkout and the corrected run was in an exported copy, so it is not a change. The other two are real and open: `test_item135_sentence_loop.py::test_native_sentence_carries_grammar_through_done[linear]` and `test_item17_echo.py::test_echo_a_word_read_whole_by_a_model_that_reads`. The fixture change is on the branch.
+
+**For Alec's ruling.** Whether the loop of separate rounds is kept. If it is retired, these 45 files' serial cases go with it and this fixture change is moot.
+
+### Audit of the two open Stage A questions
+
+The CPU age gate, `.venv/bin/python bin/Teacher.py --gate --model <model> --epochs <n> --min-age 1.00 --no-backprop --sigma-pi-cost-critic --output <dir>`, one fresh run each, run from exported copies of this branch while two test runs held the other cores, so the seconds are slower than on an idle machine. No code on the branch changed for this.
+
+**Should `Temporal.illuminate` stay as the reading-cursor rule?** The copy without it has the call removed from the ascent in `SentenceAttends.py` and nothing else.
+
+| Run | Epochs | Age | Echo | Felix | Echo practice rounds | Seconds |
+| --- | --- | --- | --- | --- | --- | --- |
+| with the rule | 2 | 1.00 | 19/19 | 10/11 | 0 | 89 |
+| with the rule | 4 | 1.00 | 19/19 | 10/11 | 0 | 71 |
+| without the rule | 2 | 0.75 | 17/19 | not reached | 2, exhausted | 147 |
+| without the rule | 4 | 0.75 | 17/19 | not reached | 4, exhausted | 284 |
+| without the rule | 8 | 1.00 | 19/19 | 10/11 | 5 | 411 |
+
+The reading order can be learned without the rule: given eight epochs the gate passes on the fifth round of echo practice. It costs five practice rounds and about five times the wall time where the rule needs none. So the rule is not required for correctness at this age, and it is a large saving. My recommendation is to keep it for now and treat learning the order from proprioception as the thing to speed up before removing it. One run each: the fifth-round pass is a single draw, not a rate.
+
+**Should `expectationBeta` stay at 0.1 ($b = 9$) or move to 0.5 ($b = 1$)?** `data/MM_early.xml` with `<expectationBeta>0.5</expectationBeta>` added, against the file as it is.
+
+| `expectationBeta` | Epochs | Age | One word | Recognise a form | Echo | Felix | Chart sentences per second | Seconds |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0.1 | 2 | 1.00 | 8/8 | 8/8 | 19/19 | 10/11 | 3.17 | 89 |
+| 0.5 | 2 | 1.00 | 8/8 | 8/8 | 19/19 | 10/11 | 3.84 | 71 |
+| 0.1 | 4 | 1.00 | 8/8 | 8/8 | 19/19 | 10/11 | 3.38 | 71 |
+| 0.5 | 4 | 1.00 | 8/8 | 8/8 | 19/19 | 10/11 | 4.06 | 69 |
+
+Every score is the same at both values. The gate's report holds no loss, so there is no loss difference to give; the speeds differ by less than the load on the machine would explain. These assessments cannot tell the two values apart, so they give no reason to move the default. A measure that depends on expectation, such as a cue with a misleading prior, would be needed to choose.
+
+### ExecuTorch 1.6.0 `mlx` delegate: interpretation, not `mx.compile`
+
+The installed `executorch` is 1.6.0 at `git_version 4776f71b6f0daa5dfc7d758d5836fc1cc0d40154`.
+
+- **The binary.** `lib/libexecutorch_backend_mlx.dylib` (6,149,936 bytes, SHA-256 beginning `29ba030c89015b7d`) is stripped: `nm -C` shows no `mlx::core` symbol for compile or eval. Its strings include `MLX_DISABLE_COMPILE` and `0.32.2`: MLX core is linked in statically, and that variable is MLX's own.
+- **The source at that commit**, `backends/mlx/runtime/`: `MLXBackend.cpp`, `MLXExecutor.h` and `MLXInterpreter.h` contain no call to `mlx::core::compile` or `detail::compile`. The word `compile` occurs five times in the three files, as `CompileSpec` in the `init` signature, the name `success_with_compiler`, and three comments about compile-time logging.
+- **What runs instead.** `MLXInterpreter::run_chain` executes the delegate's own instruction list one instruction at a time, building lazy `mlx::core` arrays. `MLXInterpreter::exec_scan` loops over the steps in C++, slices each step's input with `mlx::core::take`, runs the body chain with `accumulate_only=true` and stacks the outputs. `evaluate_state_tensors` calls `::mlx::core::eval(live)` when the pending bytes pass a threshold, and `MLXBackend::execute` ends with `::mlx::core::async_eval(prepared_outputs)`.
+
+So the `mlx` path of the harness gets MLX's lazy graph and one evaluation per call, and none of the fusion `mx.compile` gives `mlx-native`. Nothing was run on MLX for this; it is read from the installed package and its source.
+
+### Rulings of 2026-12-21: XOR from the Pi layer, older Sigma and Pi versions, the pipelined schedule
+
+**The fused layer is its Pi and then its Sigma.** `SigmaPi4Layer(5, 7, 3)` against a separate `Pi4(5, 7)` and `Sigma4(7, 3)` loaded with its weights, on 11 random rows: the forward and the way back differ by exactly 0, in evaluation and in training mode. `SigmaPi4Layer._direct` is `self.sigma(self.pi(lanes))` and the training bridge (`InverseLearning._LocalBridge.forward`) calls the same method.
+
+**XOR does come from the Pi layer, given a constant input.** Every map of the pair treats the two poles alike: `SigmaPiOperator.paired` gives `for = w⁺·for + w⁻·against` and `against = w⁺·against + w⁻·for`, and a `Pi4` product has the same exponents on both lanes. Exchanging the poles of every input therefore exchanges the poles of the output (measured difference exactly 0 for one stage). A signed output can then only be a function that changes sign when every input does. XOR of two inputs keeps its value there, so no weights give it. Measured on `SigmaPi4Layer(3, 4, 1, reduce_output=True)` with normalized columns and hand-set weights, four products (a and not b, not a and b, a and b, neither) summed with weights +1, +1, −1, −1:
+
+| Third input | Output for inputs (−,−), (−,+), (+,−), (+,+) |
+| --- | --- |
+| a constant "true" `(1, 0)`, read by each product | −0.669, 0.669, 0.669, −0.669 |
+| the same weights with the constant unread | 0, 0, 0, 0 |
+
+So one Pi and one Sigma hold XOR once a product can read something that is true on one pole only. The stand-alone test gives the stack the two inputs and nothing else. With the constant added the test's trainer still does not learn it in 300 steps (loss 1.0 to 0.967, 0.962, 0.963 over three constructions, against 0.9997 without), so that test has two things open: the missing constant, and a learner that finds the products too slowly. A random two-stage stack measured a pole-exchange difference of about 5% of its output (8.9e-6 of 1.7e-4, in double precision); where that comes from is not found.
+
+**Older versions marked deprecated** (docstrings only, no behaviour change): `Legacy.PiLayer2`, `SigmaLayer2`, `PiLayer3`, `SigmaLayer3`, `SigmaPiLayer`, and `SigmaPiStack.SigmaPiStack`, all reached only with `architecture.sigmaPiVersion` below 4 or from `ExtendPrototype.py` and the benchmark; and building `Layers.SparsePiLDU` or `Layers.SelectedSigma` directly, which stay as the bases of `SparsePi4` and `SparseSigma4`. Not marked, for Alec to say: `Layers.SigmaLayer` and `Layers.PiLayer` (the grammar layers, 52 and 45 uses in `bin/`), the four-route `bin/Sigma4.py` (used by `ExtendPrototype.py` and two test files), `SparseGraph.Sigma` and `Pi`, `OrderZero.SparsePositivePi`, `Symbols.FieldPi`, `Layers.OrderFieldPi` and `SigmaPiOperator.SignedSigmaMap`.
+
+**What the pipelined schedule holds, before its deprecation.** `architecture.pipelinedRounds` turns the single pump off (`Models.py`, `self.single_pump = not ...pipelinedRounds`); `twoWayPump` and `parallelWff` refuse to run with it.
+
+| Idea in the pipelined schedule | Where | Under the single pump |
+| --- | --- | --- |
+| Cognition, Sensation and Action in one tick after Attention | `SentenceAttends._body_step` with `synchronous_rounds` off | The pump is one ascent, Attention with its direct operation, and one descent: already one pass |
+| Attention issues the next tick's commands while the others run the last (`laggedRounds`, `Attention.RegisteredRound`: lane, episode and tick tags, write reservations) | `SentenceAttends.py` `if lagged:` branches | `twoWayPump` staggers the return by one clock (`GraphPump.ReturnPath`). The tags that reject a stale write have no counterpart there; worth keeping as an idea if the two-way pump is ever run across sentences |
+| Skip the projections a tick does not use (`projectOnDemand`, `_projection_demand`) | `SentenceAttends.py`, taken only when `synchronous_rounds` is off | No counterpart found: every pump runs its whole ascent. This is the one saving that could still apply, on pumps that take no look |
+| One Sigma read for all streams (`project_on_demand and synchronous_rounds`) | `Spaces.py`, the `batched` branch | Already taken by the pump where the Sigma is inverse-trained |
+
+None of this was timed. Skipping unused projections on pumps without a look is kept as an open question (`QUESTION 2026-12-21` in `bin/Models.py`).
+
+**Flags.** Deprecated code carries `DEPRECATED(remove) 2026-12-21`: the docstrings of the older classes, each read of `sigmaPiVersion`, the reads of the pipelined switches in `bin/Models.py` and `bin/AttentionNetwork.py`, and the `serial_loop` fixture. `grep -rn "DEPRECATED(remove)" bin test` lists them (20 places).

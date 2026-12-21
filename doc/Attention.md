@@ -189,9 +189,9 @@ The output and the reconstruction have separate targets and separate places. For
 
 | Parameter | Meaning |
 | --- | --- |
-| `architecture.pipelinedRounds` | Enable compatible same-tick choices. Default false. |
-| `architecture.laggedRounds` | Issue next-tick commands. Requires pipelined rounds. Default false. |
-| `architecture.projectOnDemand` | Skip unused projections outside whole-loop capture. Default false. |
+| `architecture.pipelinedRounds` | Enable compatible same-tick choices. Default false. Deprecated 2026-12-21, to be removed. |
+| `architecture.laggedRounds` | Issue next-tick commands. Requires pipelined rounds. Default false. Deprecated 2026-12-21, to be removed. |
+| `architecture.projectOnDemand` | Skip unused projections outside whole-loop capture. Default false. Runs only under the deprecated pipelined rounds; open question whether the single pump should do the same. |
 | `architecture.sensoryField` | Keep observed and imagined records and enable blink. Default false. |
 | `architecture.sensoryPermeability` | Read-time weight of the mean image, above zero and at most one. Default 0.1. |
 | `architecture.attentionWidth` | Width of Attention's hidden state. |

@@ -13057,6 +13057,7 @@ def _concept_alloc_of(host):
         alloc.reference_order = getattr(host, '_concept_source_order', None)
         alloc.order_from_row = getattr(host, '_seated_concept_order', None)
         alloc.order_blocks = getattr(host, '_order_caps', None)
+        # DEPRECATED(remove) 2026-12-21: ``sigmaPiVersion`` below 4 and the classes it selects.
         if alloc.order_blocks and int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4:
             alloc.field_width = int(host.outputShape[1])
         object.__setattr__(host, "_concept_allocator", alloc)
@@ -13432,6 +13433,7 @@ class ConceptualSpace(Space):
         self.intuition = IntuitionLayer(int(TheXMLConfig.get('architecture.intuitionCapacity', default=4096)))
         intuit_hidden = int(TheXMLConfig.space(section, 'intuitHidden'))
         intuit_pairs = int(TheXMLConfig.space(section, 'intuitLayers'))
+        # DEPRECATED(remove) 2026-12-21: ``sigmaPiVersion`` below 4 and the classes it selects.
         _sp_ver = int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4))
         _naive = bool(TheXMLConfig.get('architecture.naive', default=False))
         if _sp_ver >= 4:
@@ -15533,6 +15535,7 @@ class ConceptualSpace(Space):
         # After them, an input for each row of proprioception
         # (:meth:`proprioceptive_input`).
         rows = capacity * (2 if self.percept_delay else 1) + self.proprioceptive_rows
+        # DEPRECATED(remove) 2026-12-21: ``sigmaPiVersion`` below 4 and the classes it selects.
         if int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4:
             from SigmaPi4 import SparseSigma4
             n_cand = int(TheXMLConfig.get('architecture.candidateNodes', default=8))

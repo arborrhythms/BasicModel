@@ -189,6 +189,7 @@ class MotorNetwork(nn.Module):
         self.query_width = self.concept_dim or max(1, self.rows)
         self.stages = nn.ModuleList()
         inputs = self.fields_width + 8 + encoding.proprio_width + encoding.stm_width
+        # DEPRECATED(remove) 2026-12-21: ``sigmaPiVersion`` below 4 and the classes it selects.
         self.four_lane = int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4
         self.sparse = SparseMotor(self.fields_width, encoding.proprio_width, self.query_width + WHERE_WIRES)
 
