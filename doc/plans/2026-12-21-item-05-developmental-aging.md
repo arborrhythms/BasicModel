@@ -73,7 +73,11 @@ explain the stall:
    knowledge tasks, process the multimodal `context`, run a `Sleep` /
    consolidation pass, and then present the question. During teaching,
    `context` is parsed as a user/teacher assertion with trust set to `1.0`
-   (ordinary conversational/optimal runtime keeps its default trust semantics).
+   (ordinary conversational/optimal runtime keeps its default trust semantics),
+   so `model.sleep()` ([Sleep.py](../../bin/Sleep.py)) can replay and train
+   the explicit trusted relation (for example, `"this is Felix"` bound to its
+   intensity object) until recall/prediction fidelity approaches `1.0` before
+   the question turn is evaluated.
 3. **Questions must enter `InputSpace` (retire hidden `WhatQuestion.prompt`).**
    Today `bin/Assessment.py` feeds only `case.text` into `InputSpace` and
    stores `case.prompt` (`"What is this?"`, `"Who ran?"`, etc.) on
@@ -81,6 +85,12 @@ explain the stall:
    question as a real sensory input turn (with preceding statement/object in
    `context`), and calibrate `data/lessons/age-chart.json` ages against
    published developmental psychology norms (Bayley/CDC/Piaget/Chall).
+4. **Enable `DebugTrace` during testing and aging diagnostics.** Turn on
+   `<architecture><debugTrace>` ([DebugTrace.py](../../bin/DebugTrace.py),
+   compile-out guaranteed with 0 graph breaks and 0 captured ops) for test and
+   aging runs so model internals (`choose`, `choice`, `reading`, `quantize`,
+   `chunk`, plus any sleep/recall diagnostics) are directly observable in a
+   single JSONL trace file beside `report.json`.
 
 ## Prepare the next run
 
