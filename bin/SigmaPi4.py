@@ -372,7 +372,7 @@ def _published(layer, parameter, chart):
                 w = w + (noise.offset[0].T if chart == 'pi' else noise.offset)
             nonneg = getattr(layer, 'nonneg', False)
             op = Operator(w.abs() if nonneg else w, chart=chart, nonneg=True, frame=frame,
-                          projected=nonneg or (noise is not None and layer.training))
+                          literal=chart == 'pi', projected=nonneg or (noise is not None and layer.training))
             op.local_frame = True
             return op
         if torch.compiler.is_compiling():
@@ -499,7 +499,10 @@ class Pi4(Layer):
     def forward(self, m, *, return_gain=False):
         x = self.literals(m).movedim(-1, 0)
         op = self.operator()
-        logs = op.literal_logs(membership_log(x), x)
+        # The explicit interior mask in membership_log controls only
+        # the derivative at the floor. Local rounds need the values alone.
+        logs = membership_log(x) if torch.is_grad_enabled() else x.clamp(EPS_LOG, 1.).log()
+        logs = op.literal_logs(logs, x)
         if self.biasWeight is not None:
             logs = logs + self.offset(logs)
         out = logs.clamp_max(0).exp()
@@ -514,7 +517,7 @@ class Pi4(Layer):
         if gain is not None:
             from SigmaPiOperator import divider
             observed = divider.reverse(observed, gain)
-        logs = membership_log(observed)
+        logs = membership_log(observed) if torch.is_grad_enabled() else observed.clamp(EPS_LOG, 1.).log()
         if self.biasWeight is not None:
             logs = logs - self.offset(logs)
         op = self.operator()
