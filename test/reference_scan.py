@@ -1,5 +1,6 @@
 """Exercise native admission and functionalized round carry on CPU, before MLX lowering."""
 import os
+import time
 import torch
 import NativeScan
 
@@ -7,17 +8,22 @@ import NativeScan
 class CPUScan(NativeScan.NativeRuntime):
     def _compile(self, body, args):
         from torch.fx.experimental.proxy_tensor import make_fx
-        return make_fx(torch.func.functionalize(body),
+        body = make_fx(torch.func.functionalize(body),
                        tracing_mode='fake', _allow_non_fake_inputs=True)(*args)
+
+        NativeScan.audit_lowering(body)
+        return body
 
     def _run(self, key, build, args, live, width, count, start):
         if any(x.device.type != 'cpu' for x in args):
             raise ValueError('CPU reference requires CPU ports')
         method, rebuilt = self._method(key, build, args)
         self.last_call = dict(rebuilt=rebuilt, ticks=count)
+        begin = time.perf_counter()
         carry = args[:width]
         for _ in range(count):
             carry = method(*carry, *args[width:])
+        self.last_call['execute_s'] = time.perf_counter() - begin
         return [carry[j] for j in live]
 
 

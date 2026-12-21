@@ -737,3 +737,79 @@ def test_place_trace_names_first_diverging_input():
     delta = parameter_errors({name: source}, {name: observed}, [name])[name]
     assert delta['index'] == (1, 0, 2)
     assert delta['sequential'] == 0 and delta['replay'] == 1
+
+
+def test_allocator_limits_are_scoped_and_cache_retention_is_explicit(monkeypatch):
+    import sys
+    from NativeScan import _allocator, NativeRuntime
+
+    class Limits:
+        cache, wired = 27, 52
+
+        def set_cache_limit(self, value):
+            previous, self.cache = self.cache, value
+            return previous
+
+        def set_wired_limit(self, value):
+            previous, self.wired = self.wired, value
+            return previous
+
+    mx = Limits()
+    for suffix in ('CACHE_LIMIT_MIB', 'KEEP_CACHES', 'WIRED_LIMIT_MIB'):
+        monkeypatch.delenv('BASICMODEL_MLX_' + suffix, raising=False)
+    with _allocator(mx, page=True) as keep:
+        assert not keep and mx.cache == 128 << 20 and mx.wired == 52
+    monkeypatch.setenv('BASICMODEL_MLX_CACHE_LIMIT_MIB', '0')
+    monkeypatch.setenv('BASICMODEL_MLX_KEEP_CACHES', '1')
+    monkeypatch.setenv('BASICMODEL_MLX_WIRED_LIMIT_MIB', '768')
+    with _allocator(mx, page=False) as keep:
+        assert keep and mx.cache == sys.maxsize and mx.wired == 768 << 20
+    assert (mx.cache, mx.wired) == (27, 52)
+    monkeypatch.setenv('BASICMODEL_MLX_LAYOUT_CAPACITY', '0')
+    engine = NativeRuntime()
+    monkeypatch.setattr(engine, '_compile', lambda body, args: body)
+    for cold in (True, False):
+        for n in range(76):
+            assert engine._method((n, 8100 + n), object, ())[1] == cold
+
+
+def test_indexed_text_grid_to_places_lowering_preserves_both_endpoints():
+    import numpy as np
+    from NativeScan import _lower
+    from WhereRegistry import WhereRegistry, TEXT_ORIGIN
+    from BasicPercepts import muxed, where_of
+    registry = WhereRegistry([('text', 32, TEXT_ORIGIN)])
+    spans = torch.tensor([[[0, 4], [2, 3], [-1, -1]], [[1, 32], [0, 4], [1, 1]]])
+    observed = registry.encode_span('text', spans)
+    indices = torch.tensor([[[0, 3], [2, 2], [-1, -1]], [[1, 31], [0, 3], [-1, -1]]])
+    grid = registry.grid.detach().cpu().numpy()
+    points = _lower(np, 'index_select', (grid, 0, indices.clamp_min(0).flatten().numpy()), {}, None, None)
+    points = points.reshape(*indices.shape, -1)
+    points = np.where(indices.numpy()[..., None] >= 0, points, 0).reshape(*spans.shape[:2], -1)
+    assert torch.equal(observed.cpu(), torch.from_numpy(points))
+    content = torch.rand(2, 3, 128)
+    table = muxed(content, torch.stack((observed, 1 - observed), -1))
+    sliced = _lower(np, 'slice', (table.detach().numpy(), -1, 128, 2**63-1), {}, None, None)
+    lanes = _lower(np, 'view', (sliced, list(observed.shape) + [2]), {}, None, (*observed.shape, 2))
+    first = _lower(np, 'select', (lanes, -1, 0), {}, None, None)
+    padded = _lower(np, 'constant_pad_nd', (first, [0, 0, 0, 1]), {}, None, None)
+    expected = torch.nn.functional.pad(where_of(table, 128)[..., 0], (0, 0, 0, 1))
+    assert torch.equal(torch.from_numpy(padded), expected)
+
+
+def test_native_index_checks_group_by_shape_and_keep_64_bit_suffix():
+    import numpy as np
+    from NativeScan import _lower, lowering_counts
+    from torch.fx.experimental.proxy_tensor import make_fx
+    def update(x, ids, src):
+        return x.scatter(0, ids, src).scatter_add(0, ids, src)
+    body = make_fx(update)(torch.arange(4), torch.arange(2), torch.arange(2))
+    costs = lowering_counts(body)
+    assert (costs['narrow'], costs['checks'], costs['grouped_checks']) == (2, 6, 2)
+    base = np.array([2**42, 1, 2, -2**42], dtype=np.int64)
+    for lo, hi in ((0, 2), (1, 3), (2, 4), (0, 4)):
+        src = base[lo:hi] + 1
+        out = _lower(np, 'slice_scatter', (base, src, 0, lo, hi), {}, np.int64, base.shape)
+        expected = base.copy()
+        expected[lo:hi] = src
+        assert np.array_equal(out, expected)

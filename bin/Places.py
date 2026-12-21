@@ -25,7 +25,10 @@ def readings(bank, *, audit=None):
     what = torch.nn.functional.pad(what_of(bank.table, bank.width), (0, 0, 0, 1))
     what = what.gather(1, at[..., None].expand(-1, -1, what.shape[-1]))
     if audit is not None:
+        from architecture import WHERE_WIRES
         audit(span=span, bracket=bank.where, has=has, first_match=at,
+              muxed_slice=bank.table[..., bank.width:bank.width + 2 * WHERE_WIRES],
+              unflatten_select=where_of(bank.table, bank.width)[..., 0],
               where_columns=columns, gathered_wires=wires)
     return wires, has, what
 

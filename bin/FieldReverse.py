@@ -4,6 +4,7 @@ import math
 
 import torch
 from BasicPercepts import form_geometry
+from RoundTensors import row_table, index_range
 from torch import nn
 from torch.nn import functional as F
 
@@ -451,13 +452,34 @@ def content(amounts, byte_codes, spellings, form_codes):
     return out + cover.transpose(1, 2) @ form_codes
 
 
-def where_match(wires, grid, axes, sharpness, *, tiled=False, tile_elements=None):
+def where_match(wires, grid, axes, sharpness, *, tiled=False, tile_elements=None, distance_maps=None):
     """Each leaf's match ``[..., addresses]`` of its ``.where`` wires against
     the grid's rows, axis by axis (each a slice of the wires), by distance:
     a softmax of the summed distances over the three axes."""
     if wires.shape[-1] == 2 * grid.shape[-1]:
         wires = wires[..., :grid.shape[-1]]
+    # Only the fixed registry has these equivalence classes. Keep the
+    # original full grid for independent per-address gradients. Restore the
+    # distances before summation, softmax and tie breaking (including gaps).
+    compact = None
+    if distance_maps is not None and not torch.is_grad_enabled():
+        compact = []
+        for (lo, hi), mapping in zip(axes, distance_maps, strict=True):
+            points = grid[:, lo:hi]
+            inverse = None
+            if mapping is not None:
+                ids, inverse = mapping
+                points = points.index_select(0, ids.to(grid.device))
+                inverse = inverse.to(grid.device)
+            compact.append((lo, hi, points, inverse))
+
     def distances(rows, points):
+        if compact is not None:
+            total = 0
+            for lo, hi, axis, inverse in compact:
+                d = (rows[..., None, lo:hi] - axis).norm(dim=-1)
+                total = total + (d if inverse is None else d.index_select(-1, inverse))
+            return total
         return sum((rows[..., None, lo:hi] - points[:, lo:hi]).norm(dim=-1) for lo, hi in axes)
 
     if (tiled and not torch.compiler.is_compiling() and not torch.is_grad_enabled()
@@ -585,9 +607,9 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     if prepared_basic is None:
         rows = list(range(len(basic.index)))
         kept = basic.kept_percept(rows)[0]
-        whats = torch.tensor([row not in basic.place_rows for row in rows], dtype=torch.bool, device=field.evidence.device)
+        whats = row_table(basic, 'what_mask', [r not in basic.place_rows for r in rows], field.evidence.device, torch.bool)
         spelled, table, pull = _spelling_inventory(basic)
-        spelled = torch.tensor(spelled, device=kept.device, dtype=torch.long)
+        spelled = row_table(basic, 'spell_rows', spelled, kept.device)
     else:
         rows, kept, whats, spelled, table, pull = prepared_basic
     if prediction is not None:
@@ -645,6 +667,7 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     grid = registry.grid.detach().to(value.device).float()
     wires = field.wires.to(value.device).float()
     q = where_match(wires, grid, registry.axes, float(TheXMLConfig.get('architecture.reconstructionWhereSharpness')),
+                    distance_maps=getattr(registry, 'distance_maps', None),
                     tiled=bool(getattr(model, 'rounds_per_commit', 0) or getattr(model, 'no_backprop', False)))
     # A reading is put back as text only where its place is a place of text:
     # an intensity lies near the text axis, not on it.
@@ -815,11 +838,11 @@ def reverse(model, sub, field, *, _core_fn=None):
     if alloc is not None:
         alloc.layer(0)._symbol_members(dev)
     rows_list = list(range(len(basic.index)))
-    rows_t = torch.arange(len(rows_list), dtype=torch.long, device=dev)
+    rows_t = index_range(len(rows_list), dev)
     kept_what = basic.kept_percept(rows_list)[0]
-    whats = torch.tensor([row not in basic.place_rows for row in rows_list], dtype=torch.bool, device=dev)
+    whats = row_table(basic, 'what_mask', [r not in basic.place_rows for r in rows_list], dev, torch.bool)
     spelled_raw, table, pull = _spelling_inventory(basic)
-    spelled_t = torch.tensor(spelled_raw, dtype=torch.long, device=dev)
+    spelled_t = row_table(basic, 'spell_rows', spelled_raw, dev)
     table = table.to(dev)
     P = len(spelled_raw)
     t0, t1 = registry._ranges['text']

@@ -1,7 +1,10 @@
 """Optional native MLX scan. FX runs once while tracing, never per tick."""
 
 import operator
+import os
+import sys
 import time
+from contextlib import contextmanager
 
 import torch
 
@@ -70,7 +73,12 @@ def _lower(mx, op, args, kw, dtype, shape):
         if update:
             src = a.pop(0)
         dim = a.pop(0)
-        key = _axis(x, dim, slice(*slice(*a).indices(x.shape[dim])) if op.startswith("slice") else a[0])
+        if op.startswith("slice"):
+            # MLX and Python slices clamp a long ATen stop to the extent.
+            index = slice(*slice(*a).indices(x.shape[dim])) if a else slice(None)
+        else:
+            index = a[0]
+        key = _axis(x, dim, index)
         if not update:
             return x[key]
         # An int64 payload may carry ledger sentinels. A contiguous
@@ -86,8 +94,12 @@ def _lower(mx, op, args, kw, dtype, shape):
                 start, stop, stride = at.indices(x.shape[dim])
                 if stride != 1:
                     raise ValueError('noncontiguous int64 slice update')
-            return mx.concatenate((x[_axis(x, dim, slice(start))], src,
-                                   x[_axis(x, dim, slice(stop, None))]), axis=dim)
+            pieces = [src]
+            if start:
+                pieces.insert(0, x[_axis(x, dim, slice(start))])
+            if stop < x.shape[dim]:
+                pieces.append(x[_axis(x, dim, slice(stop, None))])
+            return src if len(pieces) == 1 else mx.concatenate(pieces, axis=dim)
         out = mx.array(x)
         out[key] = src
         return out
@@ -287,10 +299,58 @@ def compiled_round(step, examples, cache):
     key = (Runtime.signature(step, examples), tuple((x.device, x.stride()) for x in examples))
     if key not in cache:
         advance = compile_step(step, examples)
-        if len(cache) >= 8:
+        if len(cache) >= _layout_limit():
             del cache[next(iter(cache))]
         cache[key] = advance
     return cache[key]
+
+
+_INTEGER_WRITES = frozenset((
+    "scatter_reduce", "scatter", "scatter_add", "index_add", "index_fill", "index_copy", "index_put",
+))
+
+
+def lowering_counts(body):
+    """Static costs per invocation of a functionalized region, independent of tick count."""
+    counts = dict(narrow=0, checks=0, concat64=0, search=0, search_steps=0, topk_sort=0)
+    masks = set()
+    counts["three_piece"] = 0
+    for node in body.graph.nodes:
+        if node.op != 'call_function' or not hasattr(node.target, '_schema'):
+            continue
+        op = node.target._schema.name.split('::')[-1]
+        value = node.meta.get('val')
+        if torch.is_tensor(value) and value.dtype == torch.int64:
+            if op in _INTEGER_WRITES:
+                counts['narrow'] += 1
+                masks.update(tuple(a.meta['val'].shape) for a in node.all_input_nodes
+                             if getattr(a.meta.get('val'), 'dtype', None) == torch.int64)
+                counts['checks'] += sum(isinstance(a, torch.fx.Node)
+                                        and getattr(a.meta.get('val'), 'dtype', None) == torch.int64
+                                        for a in node.args)
+            elif op in ('slice_scatter', 'select_scatter'):
+                counts['concat64'] += 1
+                dim = node.args[2]
+                n = value.shape[dim]
+                if op == 'select_scatter':
+                    start = node.args[3] % n
+                    stop = start + 1
+                else:
+                    bounds = node.args[3:]
+                    start, stop, _ = slice(*bounds).indices(n) if bounds else (0, n, 1)
+                counts['three_piece'] += int(start > 0 and stop < n)
+        if op in ('searchsorted', 'bucketize'):
+            counts['search'] += 1
+            counts['search_steps'] += node.args[int(op == 'bucketize')].meta['val'].shape[-1].bit_length()
+        if op == 'topk':
+            counts['topk_sort'] += 1
+    counts['grouped_checks'] = len(masks)
+    return counts
+
+
+def audit_lowering(body):
+    if os.getenv('BASICMODEL_MLX_AUDIT') == '1':
+        print('MLX lowering', lowering_counts(body), flush=True)
 
 
 def compile_step(step, inputs, *, loop=None, round_methods=None):
@@ -303,6 +363,7 @@ def compile_step(step, inputs, *, loop=None, round_methods=None):
             *inputs
         )
 
+    audit_lowering(body)
     if loop is not None:
         marker, = [node for node in body.graph.nodes
                    if node.target == torch.ops.basicmodel.native_rounds.default]
@@ -331,22 +392,18 @@ def compile_step(step, inputs, *, loop=None, round_methods=None):
             if (
                 single
                 and dtype == mx.int64
-                and op
-                in (
-                    "scatter_reduce",
-                    "scatter",
-                    "scatter_add",
-                    "index_add",
-                    "index_fill",
-                    "index_copy",
-                    "index_put",
-                )
+                and op in _INTEGER_WRITES
             ):
 
                 def bounded(v):
                     if isinstance(v, mx.array) and v.dtype == mx.int64:
                         short = v.astype(mx.int32)
-                        self.valid = self.valid & mx.all(short.astype(mx.int64) == v)
+                        # AND commutes with all. Fuse equal-shaped predicates
+                        # before reduction, retaining checks on indices AND values.
+                        ok = short.astype(mx.int64) == v
+                        key = tuple(v.shape)
+                        prior = self.bounds.get(key)
+                        self.bounds[key] = ok if prior is None else prior & ok
                         return short
                     return v
 
@@ -364,7 +421,11 @@ def compile_step(step, inputs, *, loop=None, round_methods=None):
         def run(*args):
             trace = Trace(module)
             trace.valid = mx.array(True)
-            return (*trace.run(*args), trace.valid)
+            trace.bounds = {}
+            result = trace.run(*args)
+            for ok in trace.bounds.values():
+                trace.valid = trace.valid & mx.all(ok)
+            return (*result, trace.valid)
         return mx.compile(run)
 
     if loop is None:
@@ -665,17 +726,56 @@ def _history_ports(child, order, width, count, args, draws):
     return tuple(padded), sizes
 
 
+def _layout_limit():
+    # Unbounded reuse is explicit: each distinct program owns GPU resources.
+    number = int(os.getenv("BASICMODEL_MLX_LAYOUT_CAPACITY", "16"))
+    if number < 0:
+        raise ValueError('negative MLX layout capacity')
+    return number or sys.maxsize
+
+
+@contextmanager
+def _allocator(mx, *, page):
+    """Restore process-wide MLX limits even after a failed launch."""
+    def mib(key, default):
+        raw = os.getenv('BASICMODEL_MLX_' + key + '_LIMIT_MIB', default)
+        if raw is None:
+            return None
+        if int(raw) < 0:
+            raise ValueError('negative MLX memory limit')
+        return int(raw) << 20
+
+    cache = mib('CACHE', '128' if page else None)
+    wired = mib('WIRED', None)
+    keep = os.getenv('BASICMODEL_MLX_KEEP_CACHES') == '1'
+    old_cache = old_wired = None
+    try:
+        if cache is not None:
+            # MLX interprets zero as disabling reuse. The harness uses
+            # zero to request no cap on the free list.
+            old_cache = mx.set_cache_limit(cache or sys.maxsize)
+        if wired is not None:
+            old_wired = mx.set_wired_limit(wired)
+        yield keep
+    finally:
+        if old_wired is not None:
+            mx.set_wired_limit(old_wired)
+        if old_cache is not None:
+            mx.set_cache_limit(old_cache)
+
+
 class NativeRuntime:
     """Cache one compiled function per layout. The tick count is not a shape."""
 
     backend = "mlx-native"
 
-    def __init__(self, capacity=16):
+    def __init__(self, capacity=None):
+        if capacity is None:
+            capacity = _layout_limit()
         if capacity < 1:
             raise ValueError("positive native layout capacity required")
         self.capacity = capacity
         self.methods = {}
-        import os
         from pathlib import Path
         audit = os.getenv('BASICMODEL_MLX_LAYOUTS')
         if audit:
@@ -744,6 +844,10 @@ class NativeRuntime:
 
     def _run(self, key, build, args, live, width, count, start):
         import mlx.core as mx
+        with _allocator(mx, page=False) as keep:
+            return self._execute(mx, keep, key, build, args, live, width, count, start)
+
+    def _execute(self, mx, keep, key, build, args, live, width, count, start):
         from BreakPacket import current
         device = args[0].device
         fn, rebuild = self._method(key, build, args)
@@ -751,7 +855,8 @@ class NativeRuntime:
         # storage, not command order. Synchronize once at the handoff.
         if device.type == "mps":
             torch.mps.synchronize()
-            torch.mps.empty_cache()
+            if not keep:
+                torch.mps.empty_cache()
         bound = time.perf_counter()
         caller = time.thread_time()
         arrays = tuple(
@@ -786,7 +891,8 @@ class NativeRuntime:
         # The allocators share the same physical pool, but cannot reuse
         # one another's cached buffers during publication.
         del arrays, state, fixed, result
-        mx.clear_cache()
+        if not keep:
+            mx.clear_cache()
         return outputs
 
 
@@ -811,7 +917,6 @@ class _Marker(torch.nn.Module):
 
 def compile_page(graph, inputs, *, round_methods=None):
     """Compile three separate regions sharing MLX arrays by position."""
-    import os
     import mlx.core as mx
     loop = graph.rounds_0
     graph.rounds_0 = _Marker(loop.width)
@@ -831,19 +936,18 @@ def compile_page(graph, inputs, *, round_methods=None):
         graph.rounds_0 = loop
 
     def execute(*values, ticks=loop.count):
-        if any(x.device.type == 'mps' for x in values):
-            torch.mps.synchronize()
-            torch.mps.empty_cache()
-        # MPS and MLX pools share physical memory but cannot reuse each
-        # other's free lists. Bound the second pool during a transaction.
-        limit = mx.set_cache_limit(128 << 20)
-        try:
-            result = fn(tuple(mx.from_dlpack(x) for x in values), ticks,
-                        os.getenv("BASICMODEL_PROFILE_STAGES") == "1")
-            execute.timings = fn.timings
-            return tuple(torch.from_dlpack(x) for x in result)
-        finally:
-            mx.clear_cache()
-            mx.set_cache_limit(limit)
+        with _allocator(mx, page=True) as keep:
+            if any(x.device.type == 'mps' for x in values):
+                torch.mps.synchronize()
+                if not keep:
+                    torch.mps.empty_cache()
+            try:
+                result = fn(tuple(mx.from_dlpack(x) for x in values), ticks,
+                            os.getenv("BASICMODEL_PROFILE_STAGES") == "1")
+                execute.timings = fn.timings
+                return tuple(torch.from_dlpack(x) for x in result)
+            finally:
+                if not keep:
+                    mx.clear_cache()
 
     return execute

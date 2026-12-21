@@ -170,6 +170,17 @@ def _argument_layout(x):
     return (type(x), x, None, None)
 
 
+def _scan_draws(draws, count):
+    """Keep the generator order identical across ticks and draw families."""
+    samples = {n: [x] for n, x, _ in draws}
+    if not samples:
+        return {}
+    for _ in range(count - 1):
+        for n, _, draw in draws:
+            samples[n].append(draw())
+    return {key: torch.stack(rows) for key, rows in samples.items()}
+
+
 class Page(TorchDispatchMode):
     """Keep ordinary Python bookkeeping, replacing ATen evaluation by FX nodes.
 
@@ -242,7 +253,10 @@ class Page(TorchDispatchMode):
             return sample
         if op is torch.ops.aten.lift_fresh.default:
             return op(*args, **kwargs)
-        a, k = _map(self.node, (args, kwargs))
+        # Avoid walking the outer pair and the usually empty kwargs dict
+        # for every ATen instruction in the recording.
+        a = tuple(self.node(x) if isinstance(x, torch.Tensor) else _map(self.node, x) for x in args)
+        k = _map(self.node, kwargs) if kwargs else kwargs
         n = self.graph.call_function(op, a, k)
         if torch.Tag.inplace_view in op.tags:
             return op(*args, **kwargs)
@@ -350,11 +364,7 @@ class Page(TorchDispatchMode):
         # Preserve interleaved sampling order. Only the rows change with
         # the scan cursor, never the state or the exploration distribution.
         with outside():
-            samples = {n: [x] for n, x, _ in nested.draws}
-            for _ in range(count-1):
-                for n, _, draw in nested.draws:
-                    samples[n].append(draw())
-            arrays = {key: torch.stack(rows) for key, rows in samples.items()}
+            arrays = _scan_draws(nested.draws, count)
         # Placeholders must follow the explicit carry first, regardless of
         # the order in which the body encountered external tensors.
         if nested.resident:
@@ -375,7 +385,7 @@ class Page(TorchDispatchMode):
             for x in (*ports, *fixed):
                 old = inputs[id(x)]
                 remap[old] = g.placeholder(old.name)
-            if samples:
+            if arrays:
                 counter = g.placeholder('draw_cursor')
                 for x in fixed:
                     if inputs[id(x)] in arrays:
@@ -387,14 +397,14 @@ class Page(TorchDispatchMode):
                 if node.op != 'placeholder':
                     remap[node] = g.node_copy(node, remap.__getitem__)
             name = 'rounds_' + str(len(self.modules))
-            if samples:
+            if arrays:
                 cursor = torch.zeros(1, dtype=torch.long, device=current[0].device)
                 first_fixed = list(g.nodes)[len(ports)]
                 first_fixed.prepend(counter)
                 output = next(n for n in g.nodes if n.op == 'output')
                 output.args = ((*output.args[0], counter),)
                 fixed = tuple(arrays.get(inputs[id(x)], x) for x in fixed)
-            args = (*ports, cursor) if samples else ports
+            args = (*ports, cursor) if arrays else ports
             self.modules[name] = Rounds(torch.fx.GraphModule({}, g), count, len(args))
         if standalone:
             admission_cpu = time.thread_time() - started
