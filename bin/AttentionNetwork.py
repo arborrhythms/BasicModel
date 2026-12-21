@@ -450,14 +450,18 @@ class AttentionNetwork(nn.Module):
         owner = getattr(self.operation_layer, '_rule_owner', None)
         if getattr(owner, 'sensory_field_enabled', False):
             if self.use_sigma_pi:
-                menu = ((f'op_head.stages.{len(self.op_head.stages) - 1}.sigma.weight', 0), ('progress_menu', 1))
+                # A Sigma has two output literals (for, against) to each
+                # menu entry, side by side in its rows, and an offset to each.
+                last = f'op_head.stages.{len(self.op_head.stages) - 1}.sigma.'
+                menu = ((last + 'weight', 0, 2), (last + 'bias', 0, 2), ('progress_menu', 1, 1))
             else:
-                menu = (('op_head', 0), ('op_bias', 0), ('progress_menu', 1))
-            for name, axis in menu:
+                menu = (('op_head', 0, 1), ('op_bias', 0, 1), ('progress_menu', 1, 1))
+            for name, axis, rows in menu:
                 saved = state_dict.get(prefix + name)
-                target = current[name]
-                if saved is not None and saved.shape == target.narrow(axis, 0, target.size(axis) - 1).shape:
-                    extra = target.narrow(axis, target.size(axis) - 1, 1)
+                target = current.get(name)
+                if (saved is not None and target is not None
+                        and saved.shape == target.narrow(axis, 0, target.size(axis) - rows).shape):
+                    extra = target.narrow(axis, target.size(axis) - rows, rows)
                     state_dict[prefix + name] = torch.cat((saved, extra.detach().to(saved)), axis)
         if self.use_sigma_pi:
             # Dense heads of an earlier checkpoint are not read by the stacks.
