@@ -34,7 +34,8 @@ def _make_cs(*, nS=64, order=3, not_scale=0.0):
     return owner
 
 
-def _build_two_order_world(*, not_scale=0.0):
+def _build_two_order_world(*, not_scale=0.0, weight=1.0):
+    """Four upper concepts, each a noun and a verb read at ``weight``."""
     owner = _make_cs(nS=64, order=2, not_scale=not_scale)
     store = owner._concept_allocator.layer(0)
     basic = [_mint_row(owner, 0, 9001 + i) for i in range(4)]
@@ -47,8 +48,8 @@ def _build_two_order_world(*, not_scale=0.0):
         for verb in (2, 3):
             row = upper[idx]
             idx += 1
-            weigh(owner, owner.add_concept_edge(row, basic[noun]), 1.0)
-            weigh(owner, owner.link_delayed_concept(row, basic[verb]), 1.0)
+            weigh(owner, owner.add_concept_edge(row, basic[noun]), weight)
+            weigh(owner, owner.link_delayed_concept(row, basic[verb]), weight)
     only_stated(store, *upper)
     owner.prepare_delay(1, torch.device("cpu"))
     return owner, store, basic, upper
@@ -387,7 +388,11 @@ def test_implies_and_pending_reverse_on_graph():
 
 def test_reduced_np_preorder_replay_without_stm_address():
     """Reduced NP with no STM operand address (row=-1, named=False) transfers cleanly across nouns with fixed verb."""
-    owner, _, basic, upper = _build_two_order_world(not_scale=0.0)
+    # A presented root lights every noun by its likeness to the code, so a
+    # noun and the verb together pass one at unit weights, where the Sigma's
+    # sum is held (it is linear below one, d52838df88). At half weights the
+    # sum of a noun and a verb stays where the Sigma tells them apart.
+    owner, _, basic, upper = _build_two_order_world(not_scale=0.0, weight=0.5)
     n0_code = owner.similarity_codebook.lookup_rows([basic[0]])
     n1_code = owner.similarity_codebook.lookup_rows([basic[1]])
     v_field = torch.zeros(owner.nVectors, 1, 1, 2)

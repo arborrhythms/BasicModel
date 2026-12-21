@@ -25,7 +25,6 @@
    "part_argout1 -> part.forward(part_argin1, part_argin2)",
    "whole_argout1 -> whole.forward(whole_argin1, whole_argin2)",
    "implies_argout1 -> implies.forward(implies_argin1, implies_argin2)",
-   "ask_argout1 -> ask.forward(ask_argin1)",
    "not_argout1 -> not.forward(not_argin1)",
    "non_argout1 -> non.forward(non_argin1)",
    "conjunction_argout1 -> conjunction.forward(conjunction_argin1, conjunction_argin2)",
@@ -36,7 +35,7 @@
    "subtract_argout1 -> subtract.forward(subtract_argin1, subtract_argin2)",
    "multiply_argout1 -> multiply.forward(multiply_argin1, multiply_argin2)",
    "divide_argout1 -> divide.forward(divide_argin1, divide_argin2)",
-   "compound_argout1 -> compound.forward(compound_argin1, compound_argin2)",
+   "modifier_argout1 -> modifier.forward(modifier_argin1, modifier_argin2)",
    "surface_argout1 -> surface.forward(surface_argin1, surface_argin2)",
    "swap_argout1,swap_argout2 -> swap.forward(swap_argin1, swap_argin2)",
    "lower_argout1 -> lower.forward(lower_argin1)",
@@ -55,7 +54,6 @@
    "part_argin1,part_argin2 -> part.reverse(part_argout1)",
    "whole_argin1,whole_argin2 -> whole.reverse(whole_argout1)",
    "implies_argin1,implies_argin2 -> implies.reverse(implies_argout1)",
-   "ask_argin1 -> ask.reverse(ask_argout1)",
    "not_argin1 -> not.reverse(not_argout1)",
    "non_argin1 -> non.reverse(non_argout1)",
    "conjunction_argin1,conjunction_argin2 -> conjunction.reverse(conjunction_argout1)",
@@ -65,8 +63,8 @@
    "subtract_argin1,subtract_argin2 -> subtract.reverse(subtract_argout1)",
    "multiply_argin1,multiply_argin2 -> multiply.reverse(multiply_argout1)",
    "divide_argin1,divide_argin2 -> divide.reverse(divide_argout1)",
-   "compound_argin1,compound_argin2 -> compound.reverse(compound_argout1)",
    "marker_argin1 -> marker.reverse(marker_argout1)",
+   "modifier_argin1,modifier_argin2 -> modifier.reverse(modifier_argout1)",
    "surface_argin1,surface_argin2 -> surface.reverse(surface_argout1)",
    "swap_argin1,swap_argin2 -> swap.reverse(swap_argout1, swap_argout2)",
    "lower_argin1 -> lower.reverse(lower_argout1)"
@@ -247,30 +245,6 @@
      "S",
      "S",
      "REL"
-    ]
-   ],
-   [
-    "ask",
-    "ask",
-    1,
-    "ask_argout1",
-    [
-     "ask_argin1"
-    ],
-    0,
-    [],
-    null,
-    null,
-    [
-     "symbol"
-    ],
-    false,
-    null,
-    null,
-    "ask",
-    [
-     "S",
-     "I1"
     ]
    ],
    [
@@ -532,15 +506,15 @@
     ]
    ],
    [
-    "compound",
-    "compound",
+    "modifier",
+    "modifier",
     2,
-    "compound_argout1",
+    "modifier_argout1",
     [
-     "compound_argin1",
-     "compound_argin2"
+     "modifier_argin1",
+     "modifier_argin2"
     ],
-    2,
+    1,
     [],
     null,
     null,
@@ -551,11 +525,11 @@
     false,
     null,
     null,
-    "compound",
+    "modifier",
     [
      "S",
      "S",
-     "IDEA"
+     "I1"
     ]
    ],
    [
@@ -1007,27 +981,6 @@
     null
    ],
    [
-    "ask",
-    "ask",
-    1,
-    "ask_argin1",
-    [
-     "ask_argout1"
-    ],
-    0,
-    [],
-    null,
-    null,
-    [
-     "symbol"
-    ],
-    false,
-    null,
-    null,
-    "ask",
-    null
-   ],
-   [
     "not",
     "not",
     1,
@@ -1217,27 +1170,6 @@
     null
    ],
    [
-    "compound",
-    "compound",
-    1,
-    "compound_argin1,compound_argin2",
-    [
-     "compound_argout1"
-    ],
-    2,
-    [],
-    null,
-    null,
-    [
-     "symbol"
-    ],
-    false,
-    null,
-    null,
-    "compound",
-    null
-   ],
-   [
     "marker",
     "marker",
     1,
@@ -1256,6 +1188,27 @@
     null,
     null,
     "marker",
+    null
+   ],
+   [
+    "modifier",
+    "modifier",
+    1,
+    "modifier_argin1,modifier_argin2",
+    [
+     "modifier_argout1"
+    ],
+    1,
+    [],
+    null,
+    null,
+    [
+     "symbol"
+    ],
+    false,
+    null,
+    null,
+    "modifier",
     null
    ],
    [
@@ -1327,7 +1280,6 @@
    ]
   ],
   "thought_rules": [
-   "ask_argout1 -> ask.thought(ask_argin1)",
    "recall_argout1 -> recall.thought(recall_argin1)",
    "part_argout1 -> part.thought(part_argin1, part_argin2)",
    "whole_argout1 -> whole.thought(whole_argin1, whole_argin2)",
@@ -1349,27 +1301,6 @@
    "referentialIdentity_argout1 -> referentialIdentity.thought(referentialIdentity_argin1, referentialIdentity_argin2)"
   ],
   "thought_grammar_attributes": [
-   [
-    "ask",
-    "ask",
-    1,
-    "ask_argout1",
-    [
-     "ask_argin1"
-    ],
-    0,
-    [],
-    null,
-    null,
-    [
-     "symbol"
-    ],
-    false,
-    null,
-    null,
-    null,
-    null
-   ],
    [
     "recall",
     "recall",
@@ -1801,7 +1732,6 @@
    ]
   ],
   "thought_operations": [
-   "ask",
    "recall",
    "part",
    "not",
@@ -1878,7 +1808,6 @@
    "(('part_argin1', 'part_argin2'), 'partReverse', ('part_argout1',))",
    "(('whole_argin1', 'whole_argin2'), 'wholeReverse', ('whole_argout1',))",
    "(('implies_argin1', 'implies_argin2'), 'impliesReverse', ('implies_argout1',))",
-   "(('ask_argin1',), 'askReverse', ('ask_argout1',))",
    "(('not_argin1',), 'not', ('not_argout1',))",
    "(('non_argin1',), 'nonReverse', ('non_argout1',))",
    "(('conjunction_argin1', 'conjunction_argin2'), 'conjunctionReverse', ('conjunction_argout1',))",
@@ -1889,7 +1818,7 @@
    "(('subtract_argin1', 'subtract_argin2'), 'subtractReverse', ('subtract_argout1',))",
    "(('multiply_argin1', 'multiply_argin2'), 'multiplyReverse', ('multiply_argout1',))",
    "(('divide_argin1', 'divide_argin2'), 'divideReverse', ('divide_argout1',))",
-   "(('compound_argin1', 'compound_argin2'), 'compoundReverse', ('compound_argout1',))",
+   "(('modifier_argin1', 'modifier_argin2'), 'modifierReverse', ('modifier_argout1',))",
    "(('surface_argin1', 'surface_argin2'), 'surfaceReverse', ('surface_argout1',))",
    "(('swap_argin1', 'swap_argin2'), 'swapReverse', ('swap_argout1,swap_argout2',))",
    "(('lower_argin1',), 'lower_unaryReverse', ('lower_argout1',))",
@@ -1964,7 +1893,6 @@
    "part_argin1,part_argin2 -> part.reverse(part_argout1)"
   ],
   "thought_rules": [
-   "ask_argout1 -> ask.thought(ask_argin1)",
    "recall_argout1 -> recall.thought(recall_argin1)",
    "part_argout1 -> part.thought(part_argin1, part_argin2)",
    "whole_argout1 -> whole.thought(whole_argin1, whole_argin2)",
@@ -2652,26 +2580,6 @@
   ],
   "thought_grammar_attributes": [
    [
-    "ask",
-    "ask",
-    1,
-    "ask_argout1",
-    [
-     "ask_argin1"
-    ],
-    0,
-    [],
-    null,
-    null,
-    [
-     "symbol"
-    ],
-    false,
-    null,
-    null,
-    null
-   ],
-   [
     "recall",
     "recall",
     1,
@@ -3015,7 +2923,6 @@
    ]
   ],
   "thought_operations": [
-   "ask",
    "recall",
    "part",
    "equal",
@@ -3201,7 +3108,6 @@
    "null_argout1 -> null.forward(null_argin1)",
    "change_argout1 -> change.forward(change_argin1, change_argin2)",
    "verb_argout1 -> verb.forward(verb_argin1, verb_argin2)",
-   "compound_argout1 -> compound.forward(compound_argin1, compound_argin2)",
    "modifier_argout1 -> modifier.forward(modifier_argin1, modifier_argin2)",
    "lower_argout1 -> lower.forward(lower_argin1, lower_argin2)",
    "preposition_argout1 -> preposition.forward(preposition_argin1, preposition_argin2)",
@@ -3224,13 +3130,11 @@
    "null_argin1 -> null.reverse(null_argout1)",
    "change_argin1,change_argin2 -> change.reverse(change_argout1)",
    "verb_argin1,verb_argin2 -> verb.reverse(verb_argout1)",
-   "compound_argin1,compound_argin2 -> compound.reverse(compound_argout1)",
    "modifier_argin1,modifier_argin2 -> modifier.reverse(modifier_argout1)",
    "lower_argin1,lower_argin2 -> lower.reverse(lower_argout1)",
    "preposition_argin1,preposition_argin2 -> preposition.reverse(preposition_argout1)"
   ],
   "thought_rules": [
-   "ask_argout1 -> ask.thought(ask_argin1)",
    "recall_argout1 -> recall.thought(recall_argin1)",
    "part_argout1 -> part.thought(part_argin1, part_argin2)",
    "whole_argout1 -> whole.thought(whole_argin1, whole_argin2)",
@@ -3690,28 +3594,6 @@
     "verb"
    ],
    [
-    "compound",
-    "compound",
-    2,
-    "compound_argout1",
-    [
-     "compound_argin1",
-     "compound_argin2"
-    ],
-    2,
-    [],
-    null,
-    null,
-    [
-     "symbol",
-     "symbol"
-    ],
-    false,
-    null,
-    null,
-    "compound"
-   ],
-   [
     "modifier",
     "modifier",
     2,
@@ -4165,26 +4047,6 @@
     "verb"
    ],
    [
-    "compound",
-    "compound",
-    1,
-    "compound_argin1,compound_argin2",
-    [
-     "compound_argout1"
-    ],
-    2,
-    [],
-    null,
-    null,
-    [
-     "symbol"
-    ],
-    false,
-    null,
-    null,
-    "compound"
-   ],
-   [
     "modifier",
     "modifier",
     1,
@@ -4248,26 +4110,6 @@
    ]
   ],
   "thought_grammar_attributes": [
-   [
-    "ask",
-    "ask",
-    1,
-    "ask_argout1",
-    [
-     "ask_argin1"
-    ],
-    0,
-    [],
-    null,
-    null,
-    [
-     "symbol"
-    ],
-    false,
-    null,
-    null,
-    null
-   ],
    [
     "recall",
     "recall",
@@ -4612,7 +4454,6 @@
    ]
   ],
   "thought_operations": [
-   "ask",
    "recall",
    "part",
    "equal",
@@ -4647,7 +4488,6 @@
    "(('null_argin1',), 'nullReverse', ('null_argout1',))",
    "(('change_argin1', 'change_argin2'), 'changeReverse', ('change_argout1',))",
    "(('verb_argin1', 'verb_argin2'), 'verbReverse', ('verb_argout1',))",
-   "(('compound_argin1', 'compound_argin2'), 'compoundReverse', ('compound_argout1',))",
    "(('modifier_argin1', 'modifier_argin2'), 'modifierReverse', ('modifier_argout1',))",
    "(('lower_argin1', 'lower_argin2'), 'lowerReverse', ('lower_argout1',))",
    "(('preposition_argin1', 'preposition_argin2'), 'prepositionReverse', ('preposition_argout1',))",
@@ -4693,7 +4533,6 @@
    "part_argin1,part_argin2 -> part.reverse(part_argout1)"
   ],
   "thought_rules": [
-   "ask_argout1 -> ask.thought(ask_argin1)",
    "recall_argout1 -> recall.thought(recall_argin1)",
    "part_argout1 -> part.thought(part_argin1, part_argin2)",
    "whole_argout1 -> whole.thought(whole_argin1, whole_argin2)",
@@ -5258,26 +5097,6 @@
   ],
   "thought_grammar_attributes": [
    [
-    "ask",
-    "ask",
-    1,
-    "ask_argout1",
-    [
-     "ask_argin1"
-    ],
-    0,
-    [],
-    null,
-    null,
-    [
-     "symbol"
-    ],
-    false,
-    null,
-    null,
-    null
-   ],
-   [
     "recall",
     "recall",
     1,
@@ -5601,7 +5420,6 @@
    ]
   ],
   "thought_operations": [
-   "ask",
    "recall",
    "part",
    "equal",
@@ -5653,7 +5471,6 @@
    "product_argout1 -> product.forward(product_argin1, product_argin2)",
    "change_argout1 -> change.forward(change_argin1, change_argin2)",
    "verb_argout1 -> verb.forward(verb_argin1, verb_argin2)",
-   "compound_argout1 -> compound.forward(compound_argin1, compound_argin2)",
    "modifier_argout1 -> modifier.forward(modifier_argin1, modifier_argin2)",
    "lower_argout1 -> lower.forward(lower_argin1, lower_argin2)",
    "preposition_argout1 -> preposition.forward(preposition_argin1, preposition_argin2)",
@@ -5663,7 +5480,6 @@
    "sum_argin1,sum_argin2 -> sum.reverse(sum_argout1)"
   ],
   "thought_rules": [
-   "ask_argout1 -> ask.thought(ask_argin1)",
    "recall_argout1 -> recall.thought(recall_argin1)",
    "part_argout1 -> part.thought(part_argin1, part_argin2)",
    "whole_argout1 -> whole.thought(whole_argin1, whole_argin2)",
@@ -6080,28 +5896,6 @@
     "verb"
    ],
    [
-    "compound",
-    "compound",
-    2,
-    "compound_argout1",
-    [
-     "compound_argin1",
-     "compound_argin2"
-    ],
-    2,
-    [],
-    null,
-    null,
-    [
-     "symbol",
-     "symbol"
-    ],
-    false,
-    null,
-    null,
-    "compound"
-   ],
-   [
     "modifier",
     "modifier",
     2,
@@ -6253,26 +6047,6 @@
    ]
   ],
   "thought_grammar_attributes": [
-   [
-    "ask",
-    "ask",
-    1,
-    "ask_argout1",
-    [
-     "ask_argin1"
-    ],
-    0,
-    [],
-    null,
-    null,
-    [
-     "symbol"
-    ],
-    false,
-    null,
-    null,
-    null
-   ],
    [
     "recall",
     "recall",
@@ -6597,7 +6371,6 @@
    ]
   ],
   "thought_operations": [
-   "ask",
    "recall",
    "part",
    "equal",
@@ -6629,7 +6402,6 @@
    "(('product_argin1', 'product_argin2'), 'productReverse', ('product_argout1',))",
    "(('change_argin1', 'change_argin2'), 'changeReverse', ('change_argout1',))",
    "(('verb_argin1', 'verb_argin2'), 'verbReverse', ('verb_argout1',))",
-   "(('compound_argin1', 'compound_argin2'), 'compoundReverse', ('compound_argout1',))",
    "(('modifier_argin1', 'modifier_argin2'), 'modifierReverse', ('modifier_argout1',))",
    "(('lower_argin1', 'lower_argin2'), 'lowerReverse', ('lower_argout1',))",
    "(('preposition_argin1', 'preposition_argin2'), 'prepositionReverse', ('preposition_argout1',))",

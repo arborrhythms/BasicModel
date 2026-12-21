@@ -38,7 +38,7 @@ def test_equal_mass_implications_and_unexpected_evidence_can_change_choice(monke
     def forbidden(*args, **kwargs):
         raise AssertionError("menu scoring descended into sensory space")
 
-    for name in ("above", "reverse", "rows_asked", "rows_asked_lanes"):
+    for name in ("descend_orders", "reverse", "rows_asked", "rows_asked_lanes"):
         monkeypatch.setattr(Salience, name, forbidden)
     net = _networks()
     # A controlled readout, independent of any training outcome. Concepts

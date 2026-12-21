@@ -49,12 +49,23 @@ def test_unary_lesson_credits_the_unary_action_in_the_joint_menu():
         loss = compose_loss(language, [program], [dict(tree=['identity', 0])])
     finally:
         hook.remove()
-    probability = routes[-1]['probabilities']
-    probability.retain_grad()
+    from GrammarLessons import LEAVES_BRACKET, action_costs, bracket_witnesses
+    logits = routes[-1]['logits']
+    logits.retain_grad()
     loss.backward()
-    assert probability.shape[-1] == layer.r_apply + 1  # No binary position at depth one.
-    assert probability.grad[0, 0] < 0
-    assert probability.grad[0, -1] == 0
+    assert logits.shape[-1] == layer.r_apply + 1  # No binary position at depth one.
+    # The lesson is the Bellman residual of the layer's own costs (a cost is
+    # its logit, negated and scaled). The bracket admits the unary action,
+    # which should cost nothing; STOP, its one rival, leaves the bracket.
+    costs = action_costs(routes[-1])[0].detach()
+    actions, targets = bracket_witnesses(costs, [0])
+    assert actions.tolist() == [0, 1] and targets.tolist() == [0., LEAVES_BRACKET]
+    change = targets - costs
+    # Each witness is charged in proportion to what its cost is short of its
+    # target: descent lowers STOP's logit and leaves the unary action cheaper.
+    credit = logits.grad[0]
+    assert credit[1] > 0 and credit[1] > credit[0]
+    torch.testing.assert_close(credit / credit[1], change / change[1])
 
 
 def test_lesson_validates_an_unnamed_leaf_from_its_captured_bytes(monkeypatch):
