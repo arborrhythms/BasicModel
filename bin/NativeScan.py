@@ -734,10 +734,12 @@ def _layout_limit():
     return number or sys.maxsize
 
 
-def _keep_cache(allocator, legacy):
+def _keep_cache(allocator, legacy, *, native=False):
     """An explicit 0 or 1 for one pool overrides the old joint switch."""
     flag = os.getenv(f'BASICMODEL_{allocator}_KEEP_CACHE')
     if flag is None:
+        if native and allocator == 'MPS' and 'BASICMODEL_MLX_KEEP_CACHES' not in os.environ:
+            return True
         return legacy
     if flag not in ('0', '1'):
         raise ValueError(f'Invalid {allocator} cache retention flag')
@@ -865,7 +867,7 @@ class NativeRuntime:
         # storage, not command order. Synchronize once at the handoff.
         if device.type == "mps":
             torch.mps.synchronize()
-            if not _keep_cache('MPS', keep):
+            if not _keep_cache('MPS', keep, native=True):
                 torch.mps.empty_cache()
         bound = time.perf_counter()
         caller = time.thread_time()

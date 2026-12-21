@@ -509,10 +509,15 @@ class Page(TorchDispatchMode):
         if self.resident:
             outputs.sort(key=lambda pair: pair[1])
             self.graph.output(tuple(node for _, node in outputs))
-            # MLX arrays are functional. Import all dense ports by reference,
-            # then publish only the selected outputs after the packet check.
+            # DLPack shares storage. MLX can lower a snapshot (even a
+            # clone of a dtype view) to the original array. Publishing a
+            # write before that receipt would turn prior state into next
+            # state. Isolate writable storage only, including its views.
             with torch.utils._python_dispatch._pop_mode_temporarily(), torch.autocast(delivery.payload.device.type, enabled=False):
-                inputs = tuple(x.detach().contiguous() for x in self.inputs.values())
+                inputs = tuple(
+                    x.detach().clone(memory_format=torch.contiguous_format)
+                    if x.untyped_storage()._cdata in self.written else x.detach().contiguous()
+                    for x in self.inputs.values())
                 results = self.graph.run(self.execute, inputs)
         else:
             ordinal = {node: i for i, node in enumerate(self.graph.nodes)}

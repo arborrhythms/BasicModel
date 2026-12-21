@@ -67,3 +67,38 @@ def test_inventory_growth_across_wire_tile_preserves_one_graph():
             torch.testing.assert_close(compiled(lanes, entries), field_factor(lanes, entries),
                                        atol=0, rtol=0)
     assert len(graphs) == 1
+
+
+def test_dynamic_wff_order_reductions_share_first_specialization(monkeypatch):
+    """Exercise the MPS region selection with CPU tensors and a counting backend."""
+    import util
+    from Models import BasicModel
+    from LocalLearning import pi_updates, sigma_updates
+
+    builds = []
+    def capture(graph, inputs):
+        builds.append(graph)
+        return graph.forward
+
+    def compile_region(fn, *, dynamic, fullgraph, **kwargs):
+        if fn in (pi_updates, sigma_updates):
+            assert dynamic is True
+            return torch.compile(fn, backend=capture, fullgraph=fullgraph, dynamic=dynamic)
+        return fn
+
+    monkeypatch.setattr(util, 'compile', compile_region)
+    model = SimpleNamespace(no_backprop=True, single_pump=True, sparse_graph=True,
+                            parallel_wff=True, dynamic_batch_rounds=120)
+    BasicModel._enable_sentence_regions(model, 'inductor', 'mps')
+    kernels = model._compiled_sentence_regions
+    with torch.no_grad():
+        for n in (11, 17, 23):
+            x = torch.rand(7, 3, 2)
+            y = torch.rand(5, 3, 2)
+            seats = torch.arange(5)
+            args = x, torch.ones(7, dtype=torch.bool), y, seats >= 0, seats, n, True
+            torch.testing.assert_close(kernels['sigma_updates'](*args), sigma_updates(*args), atol=0, rtol=0)
+            field = torch.rand(6, 7)
+            args = field, field.log(), torch.rand(n, 7), y, seats
+            torch.testing.assert_close(kernels['pi_updates'](*args), pi_updates(*args), atol=0, rtol=0)
+    assert len(builds) == 2

@@ -476,12 +476,14 @@ def paired(w, x):
     flat = x.flatten(1, -2) if x.ndim > 2 else x[:, None]
     work_dtype = torch.float64 if (w.dtype == torch.float64 or x.dtype == torch.float64) else torch.float32
     with torch.autocast(x.device.type, enabled=False):
-        w_work = w.to(work_dtype)
-        flat = flat.to(work_dtype)
+        w_work = w if w.dtype == work_dtype else w.to(work_dtype)
+        if flat.dtype != work_dtype:
+            flat = flat.to(work_dtype)
         # Select a right derivative at zero so a silent head can learn.
         pos = torch.where(w_work >= 0, w_work, 0.)
         y = pos @ flat.flatten(1) + (-w_work).relu() @ flat.flip(-1).flatten(1)
-    return y.reshape(len(w), *x.shape[1:]).to(x)
+    y = y.reshape(len(w), *x.shape[1:])
+    return y if y.dtype == x.dtype else y.to(x)
 
 
 def filtered_pair(w, x):

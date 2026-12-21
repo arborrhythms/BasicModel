@@ -853,3 +853,84 @@ def test_packed_spelling_directory_preserves_offsets_and_collisions(monkeypatch)
     assert [(n, keys.tolist(), ids.tolist()) for n, keys, ids in groups] == [
         (1, [0], [0]), (1, [0], [1]), (2, [0], [2])]
     assert reverse.index_spellings([], 'cpu')[1].shape == (0, 1)
+
+
+def test_resident_place_receipts_survive_publication(monkeypatch):
+    """Model MLX identity lowering for detach/clone on a DLPack source."""
+    used = torch.zeros((), dtype=torch.long)
+    keys = torch.zeros(2, 2, dtype=torch.long)
+    bits = torch.zeros(2, 2, dtype=torch.int32)
+    stores = (used, keys, bits)
+    updates = (torch.tensor(51), torch.full_like(keys, 549056),
+               torch.full((2, 2), .54905629).view(torch.int32))
+
+    def replay(directory, engine, inputs):
+        ports = dict(zip(directory.sources, inputs, strict=True))
+        # The backend may return the original storage for a functional
+        # clone. Only the new table values have independent allocations.
+        values = {page.node(dst): src for dst, src in zip(stores, updates)}
+        for dst, old in zip(stores, prior):
+            values[page.node(old)] = ports[page.node(dst)].view(old.dtype)
+        values[page.node(packet._delivery.payload)] = torch.zeros_like(packet._delivery.payload)
+        return (*(values[i] for i in directory.results), torch.tensor(True))
+
+    monkeypatch.setattr('ResidentMLX.Directory.run', replay)
+    packet = BreakPacket()
+    with packet.training_brick(1, 'cpu', queued=True):
+        with Page(Engine('mlx-brick')) as page:
+            packet.mlx_page = page
+            try:
+                prior = (used.clone(), keys.clone(), bits.view(torch.float32).clone())
+                for dst, src in zip(stores, updates):
+                    dst.copy_(src)
+                packet.require(used >= 0, 'bad count')
+                packet.before_step()
+                page.flush(packet, {})
+            finally:
+                packet.mlx_page = None
+    assert all(torch.equal(a, b) for a, b in zip(stores, updates))
+    assert all(torch.count_nonzero(x) == 0 for x in prior)
+
+
+def test_native_scan_retains_only_mps_by_default(monkeypatch):
+    from NativeScan import _keep_cache
+    for key in ('MPS_KEEP_CACHE', 'MLX_KEEP_CACHE', 'MLX_KEEP_CACHES'):
+        monkeypatch.delenv('BASICMODEL_' + key, raising=False)
+    assert _keep_cache('MPS', False, native=True)
+    assert not _keep_cache('MLX', False, native=True)
+    assert not _keep_cache('MPS', False)
+    monkeypatch.setenv('BASICMODEL_MLX_KEEP_CACHES', '0')
+    assert not _keep_cache('MPS', False, native=True)
+    monkeypatch.setenv('BASICMODEL_MPS_KEEP_CACHE', '1')
+    assert _keep_cache('MPS', False, native=True)
+    monkeypatch.setenv('BASICMODEL_MPS_KEEP_CACHE', '0')
+    assert not _keep_cache('MPS', True, native=True)
+
+
+def test_delimiter_update_keeps_frozen_field_storage():
+    from Understanding import HeldField
+    evidence = torch.rand(8, 2, 3, 2)
+    original = HeldField(torch.arange(8), evidence, torch.zeros(2, 3, 2),
+                         None, None, primed=evidence, sums=evidence[..., 0])
+    said = torch.ones(2, 1, 2, dtype=torch.long)
+    updated = original.with_changes(said=said)
+    said.zero_()
+    evidence.zero_()
+    assert type(updated) is HeldField
+    assert original.said is None and updated.said.eq(1).all()
+    assert updated.evidence is original.evidence and updated.evidence.any()
+    assert updated.primed is original.primed and updated.sums is original.sums
+
+
+def test_fresh_percept_admission_avoids_host_read_and_preserves_direct_writes():
+    from bench_sentence_speed import _run_host_read_census
+    from OrderZero import SparsePositivePi
+    layer = SparsePositivePi(4, 16)
+    _, reads = _run_host_read_census(lambda: layer.append(['a', 'b', 'a'], weights=[.25, -.5]))
+    assert reads['total'] == 0
+    assert layer.row_members(0) == ['a', 'b']
+    assert layer.raw_values[0].tolist() == [.25, 0., 0., 0.]
+    layer.admit(1, layer.member('c'), .5)
+    layer.append(['d'])
+    assert layer.indices[1, :2].tolist() == [layer.member('c'), layer.member('d')]
+    assert layer.raw_values[1, :2].tolist() == [.5, 1.]

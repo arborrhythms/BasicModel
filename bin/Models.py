@@ -8621,8 +8621,9 @@ class BasicModel(BaseModel):
         native = (SentenceAttends.narrow, FieldReverse._reverse_core,
                   ChunkJournal.ChunkJournal._apply_core) if (
             exact_pump or (_is_inductor and device_type == "mps" and not local)) else ()
-        if (exact_pump and _is_inductor and device_type == 'mps'
-                and getattr(self, 'parallel_wff', False) and getattr(self, 'dynamic_batch_rounds', 0)):
+        packed_wff = (exact_pump and _is_inductor and device_type == 'mps'
+                      and getattr(self, 'parallel_wff', False) and getattr(self, 'dynamic_batch_rounds', 0))
+        if packed_wff:
             # Once per brick. Keep allocation and FIFO validation out of
             # the Metal compiler cache, especially as drain lengths vary.
             import ContinuousBrick
@@ -8691,9 +8692,11 @@ class BasicModel(BaseModel):
                     pump_end=_compile_region(ContinuousBrick.end, dynamic=True),
                     reset_stm=_compile_region(STMChunks.soft_reset_rows),
                     attach_tree=_compile_region(GraphTree._attach_tree),
-                    pi_updates=_compile_region(LocalLearning.pi_updates),
+                    # Across orders the same local reduction sees several
+                    # candidate counts. Avoid first specializing each shape.
+                    pi_updates=_compile_region(LocalLearning.pi_updates, dynamic=True if packed_wff else None),
                     pump_symbols=_compile_region(SentenceAttends.pump_symbols),
-                    sigma_updates=_compile_region(LocalLearning.sigma_updates),
+                    sigma_updates=_compile_region(LocalLearning.sigma_updates, dynamic=True if packed_wff else None),
                     round_masks=_compile_region(SentenceAttends.round_masks),
                     enqueue_read=_compile_region(GraphPump.responses))
                 network = getattr(self, 'attention_network', None)
@@ -13031,8 +13034,10 @@ class BasicModel(BaseModel):
             # A word with no object stands for itself.
             literal = (readable >= 0) & (object_ids < 0)
             word_rows = owner._concept_allocator.layer(0).concept_rows(readable)
-            word_orders = torch.where(word_rows >= 0, torch.bucketize(
-                word_rows, word_rows.new_tensor(owner._order_caps()).cumsum(0)[:-1], right=True), -1)
+            from RoundTensors import row_table
+            from itertools import accumulate
+            ends = row_table(owner, 'word_order_ends', tuple(accumulate(owner._order_caps()))[:-1], word_rows.device)
+            word_orders = torch.where(word_rows >= 0, torch.bucketize(word_rows, ends, right=True), -1)
             object_ids = torch.where(literal, readable, object_ids)
             object_rows = torch.where(literal, word_rows, object_rows)
             object_orders = torch.where(literal, word_orders, object_orders)
@@ -13042,7 +13047,6 @@ class BasicModel(BaseModel):
             object_ids = torch.where(known, object_ids, -1)
             object_rows = torch.where(known, object_rows, -1)
             object_orders = torch.where(known, object_orders, -1)
-            ends = rows.new_tensor(owner._order_caps()).cumsum(0)[:-1]
             orders = torch.where(known, torch.bucketize(rows, ends, right=True), -1)
             owner.propose_word_utility(ids, canonical, properties)
 

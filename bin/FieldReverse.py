@@ -663,11 +663,11 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     # each byte at each offset of the percept it recreates.
     table = table.to(value.device)
     P, L = table.shape
-    position = torch.arange(L, device=value.device)
+    position = index_range(L, value.device)
     if P:
         score = spelling_scores(held, kept, (spelled, pull))
         w = torch.softmax(float(TheXMLConfig.get('architecture.reconstructionWhatSharpness')) * score, -1).to(presence.dtype)
-        spelt = (table[..., None] == torch.arange(256, device=table.device)).to(w)   # [P, L, 256]
+        spelt = (table[..., None] == index_range(256, table.device)).to(w)   # [P, L, 256]
         offsets = ((w * presence[..., None]).reshape(B * E, P) @ spelt.reshape(P, L * 256)).reshape(B, E, L, 256)
         choice = drawn(score.detach(), noise=rand_what)
     else:
@@ -708,7 +708,7 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     else:
         if L:
             q_t = q.transpose(-2, -1)
-            paste_idx = position[:, None] + torch.arange(A, device=value.device)[None, :]
+            paste_idx = position[:, None] + index_range(A, value.device)[None, :]
             # Bound both the shifted byte products and their gathered
             # adjoints. A full B=16 address grid otherwise needs 512 MiB.
             tile = L if torch.compiler.is_compiling() else max(1, (1 << 24) // max(1, B * A * 256))
@@ -716,7 +716,12 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
                 rhs = offsets[:, :, start:start + tile].permute(0, 2, 1, 3)
                 pasted = torch.matmul(q_t[:, None], rhs).reshape(B, -1, 256).to(amounts)
                 indices = paste_idx[start:start + tile].reshape(1, -1, 1)
-                amounts = amounts.scatter_add(1, indices.expand_as(pasted), pasted)
+                # This is a private accumulator. Preserve the functional
+                # version for differentiation and compiled page capture.
+                if torch.is_grad_enabled() or torch.compiler.is_compiling():
+                    amounts = amounts.scatter_add(1, indices.expand_as(pasted), pasted)
+                else:
+                    amounts.scatter_add_(1, indices.expand_as(pasted), pasted)
             if when is not None:
                 when_rhs = offsets.sum(-1).transpose(1, 2).unsqueeze(-1) * when_code[:, None, :, :]
                 when_all = torch.matmul(q_t[:, None], when_rhs)

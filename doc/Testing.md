@@ -12488,3 +12488,57 @@ Sequential `ArborStudio.local` receipts (`/tmp/int-arbor-c67/`, `BASICMODEL_DEVI
 | `3_ind_dyn_wff_pack` (`MODEL_COMPILE=inductor`, `B=48 S=4`, `bricks=4`, `--dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm`) | `EXIT=1` | **Brick 0 (`27.37 w/s`, `graphs: 44`) AND Brick 1 (`56.40 w/s`, `graphs: 6`) both completed!** Brick 2 hit OOM at `Understanding.py:400` (`__post_init__` unconditional `value.clone()` inside `dataclasses.replace(field, said=said)` at `SentenceField.py:385`, trying to allocate `188.00 MiB` at `8.10 GiB allocated + 1.54 GiB other > 9.83 GiB`). |
 | `4_mlx_native_drain` (`check_ring_parity.py --engine mlx-native --dynamic --parallel-wff --compare-drain --audit-learning --trial 1958787893 --batch-size 2 --depth 2 --rounds 32`) | `EXIT=1` | `32` Brick-0 and `42` Brick-1 parameter diffs: Brick 0 is near-zero rounding (`1e-6` to `1e-12`), Brick 1 `precommit.sigma.0.x` hit `max_abs: 0.05555557` (`72` changed). |
 
+
+## Resident place snapshots and packed drain
+
+CPU worktree based on `a8ce955287`. The CPU regression reproduced the first-meet receipt error by allowing a functional MLX clone to return its DLPack input. Publishing the updated count, keys and bit-view wires first then changed the prior receipts in place. Resident pages now import private contiguous copies of writable input storage, including dtype views. Read-only inputs retain the shared path. The regression publishes 51 and keeps all three prior receipts zero. Measure the extra private input memory on Metal.
+
+The native scan now retains the MPS allocator cache and clears MLX by default. Explicit per-pool settings override the legacy joint switch. The three-stage page defaults stay unchanged. New short Pi rows write their known free prefix directly. Tied rows and previously written destinations retain the general writer. Admission batches indices and form lookups, lexical order boundaries share a device table, ascent reuses the temporal mask, and paired contractions avoid redundant dtype conversions. Member updates retain reading order. The no-grad inverse reuses index vectors and writes its private paste accumulator in place.
+
+Adding delimiters now shares the existing frozen evidence, sums and primed tensors. The test checks storage identity and independent snapshots of changed tensors. This removes the reported 188 MiB copy at that call site. The packed WFF compiler requests dynamic shapes from the first Pi and Sigma reduction. A CPU counting backend captured exactly two full graphs across candidate counts 11, 17 and 23, with exact eager outputs. Actual Metal graph count and peak memory remain open.
+
+### CPU commands and receipts
+
+Run from BasicModel with a Torch virtualenv on PATH and the parent WikiOracle documentation available.
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+python -m pytest -q test/test_resident_mlx.py test/test_where_two_place.py test/test_doc_links.py test/test_document_covers.py test/test_local_compile.py test/test_word_identity_links.py test/test_item10_host_reads.py test/test_order_zero_column_index.py test/test_sparse_graph.py
+r=$(mktemp -d)
+python test/bench_tree_pump.py --batch-size 2 --sentences-per-brick 2 --bricks 4 --seed 1958787893 --no-backprop --sigma-pi-cost-critic --parallel-wff --dynamic-batch-rounds 32 --pack-drain --host-profile "$r/profile"
+python test/check_ring_parity.py --engine stages-cpu --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --out "$r/places"
+python test/check_ring_parity.py --engine scan-cpu --dynamic --parallel-wff --compare-drain --audit-learning --sigma-order 0 --audit-sigma-steps 256 --trial 1958787893 --batch-size 2 --depth 2 --rounds 32 --out "$r/drain"
+```
+
+The nine suites gave 284 passes and the existing `Proprioception.where_code` import failure in `test_where_two_place.py:58`. The post-edit rerun of `python -m pytest -q test/test_doc_links.py test/test_document_covers.py` passed all 162 checks. Both two-brick CPU replays matched sequential ticks exactly. Order-zero learning had 45 and 15 live samples. The maximum differences between the fp64 sum of individual inputs and the actual accumulator were 8.94e-7 and 8.34e-7 on both paths. The reported Metal 0.05555557 discrepancy is much larger. It is consistent with one changed contribution to a mean over 18 values, but the aggregate alone cannot establish that cause. Compare the journal's peak sample pair, support flips and accumulation delta before attributing it to rounding.
+
+| Profiled CPU B=2 S=2 | Base | Branch |
+| --- | ---: | ---: |
+| Steady words/s, 23 words | 2.434 | 3.062 |
+| Steady seconds | 9.450 | 7.511 |
+| Brick 1 rung presence, ms | 157.46 | 137.48 |
+| Lexical stem, ms | 18.72 | 17.01 |
+| Ordered member updates, ms | 4.85 | 3.91 |
+| Reverse location matching, ms | 27.13 | 23.61 |
+| new_tensor / torch.tensor calls | 96 / 151 | 53 / 160 |
+| to / tolist calls | 15,485 / 37 | 13,060 / 28 |
+
+One profiled run per revision. The branch profile reported zero inclusive time for the outer reverse frame despite nonzero children, so only the location subroutine is compared. Both runs completed 33 words, eight sentences and four bricks with identical reconstruction 0.6412538290023804, 0.709846556186676, 0.8136979341506958 and 0.7883496880531311. These CPU timings cannot establish a Metal speedup.
+
+### ArborStudio handoff
+
+Run sequentially in the activated environment. Check the first three prior receipts, remaining parameter diffs, native steady throughput above 200 words/s with zero warm rebuilds, and packed WFF completion at the standard cap. Compare cold and warm graphs with 44 and 6.
+
+```sh
+export BASICMODEL_DEVICE=mps MODEL_COMPILE=none MODEL_AMP=bf16 BASIC_AUTOLOAD=0
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test PYTORCH_ENABLE_MPS_FALLBACK=1
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+unset BASICMODEL_MLX_KEEP_CACHES BASICMODEL_MLX_KEEP_CACHE BASICMODEL_MPS_KEEP_CACHE
+r=$(mktemp -d)
+python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --out "$r/places"
+MODEL_COMPILE=mlx-native python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 1 --no-backprop --sigma-pi-cost-critic --bricks 10 --prewarm-native --require-warm
+MODEL_COMPILE=mlx-native BASICMODEL_MLX_AUDIT=1 python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 1 --no-backprop --sigma-pi-cost-critic --bricks 10 --prewarm-native --require-warm --host-profile "$r/host"
+MODEL_COMPILE=inductor python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 1 --no-backprop --sigma-pi-cost-critic --bricks 4 --dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm
+python test/check_ring_parity.py --engine mlx-native --dynamic --parallel-wff --compare-drain --audit-learning --sigma-order 0 --audit-sigma-steps 256 --trial 1958787893 --batch-size 2 --depth 2 --rounds 32 --out "$r/drain"
+```
