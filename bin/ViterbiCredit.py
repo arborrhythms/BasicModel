@@ -380,7 +380,7 @@ class CostTape(NamedTuple):
         return self._replace(concurrent=self.action.new_full(shape, -1),
                              nodes=self.action.new_full((*shape[:2], roots + 4), -1))
 
-    def record(self, turn, features, action, cost, episode, active, motor, concurrent=None, nodes=None):
+    def record(self, turn, features, action, cost, episode, active, motor, concurrent=None, nodes=None, *, write_if=None):
         """Seat each lane in its own sentence page, including asynchronous closes."""
         cap, width = self.active.shape
         batch = action.size(0)
@@ -394,7 +394,16 @@ class CostTape(NamedTuple):
             flat = bank.flatten(0, 1)
             return flat.index_copy(0, slot, value.detach().to(bank)).view_as(bank)
 
-        return CostTape(put(self.state, features), put(self.action, torch.where(active, action, -1)),
+        if write_if is None:
+            state = put(self.state, features)
+        else:
+            # Only the ordinary no-grad loop owns a private journal. Preserve
+            # even the padding slots on a frozen tick, with a lane-sized read.
+            state = self.state
+            flat = state.flatten(0, 1)
+            rows = torch.where(write_if, features.detach().to(state), flat.index_select(0, slot))
+            flat.index_copy_(0, slot, rows)
+        return CostTape(state, put(self.action, torch.where(active, action, -1)),
                         put(self.cost, cost), put(self.episode, episode), put(self.active, active),
                         put(self.motor, torch.where(active, motor, -1)), self.chain,
                         None if concurrent is None else put(self.concurrent, concurrent),

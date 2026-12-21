@@ -269,7 +269,11 @@ class BreakPacket:
             codes.setdefault(code, []).append(condition.to(self.device).expand(self.streams))
         columns = list(failed.unbind(1))
         for code, conditions in codes.items():
-            bad = ~torch.stack(conditions).all(0)
+            # No journal-sized concatenation at the peak of publication.
+            # A check is already reduced to one Boolean per lane at require().
+            bad = ~conditions[0].bool()
+            for start in range(1, len(conditions), 64):
+                bad = bad | ~torch.stack(conditions[start:start + 64]).all(0)
             columns[code // _BITS] = columns[code // _BITS] | (bad.long() << (code % _BITS))
         self._failed, self._pending = torch.stack(columns, 1), []
         return self._failed

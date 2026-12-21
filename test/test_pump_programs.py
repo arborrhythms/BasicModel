@@ -289,3 +289,37 @@ def test_parallel_gate_uniform_draws_preserve_interleaved_scan_order():
     result = Page(ReferenceScan()).repeat(advance, state, 6, None, standalone=True)
     assert torch.equal(result[0], expected[0])
     assert torch.equal(torch.rand(4), expected_next)
+
+
+def test_packed_history_slices_rebind_both_ends_without_a_round_miss():
+    x = torch.arange(512)
+    first = None
+    for lo, hi in ((368, 459), (372, 464)):
+        r = programs.Recorder((x,))
+        with r:
+            y = x[lo:hi]
+        fn = r.compile((y,))
+        if first is None:
+            first = fn
+        assert fn is first
+        with torch.jit.optimized_execution(False):
+            actual, = fn(1, x, *r.inputs[1:])
+        assert torch.equal(actual, x[lo:hi])
+
+
+def test_private_wff_journal_retains_storage_and_freezes_inactive_pages():
+    from ViterbiCredit import CostTape
+    x = torch.arange(10.).view(2, 5)
+    tape = CostTape.empty(x, 4, 4, 5).parallel(2)
+    ptr = tape.state.data_ptr()
+    action = torch.tensor([1, 2])
+    args = (torch.tensor([0, 1]), x, action, x[:, 0], torch.tensor([1, 0]),
+            torch.tensor([True, False]), action, action[:, None].expand(-1, 4),
+            action[:, None].expand(-1, 6))
+    expected = tape.record(*args)
+    actual = tape.record(*args, write_if=torch.tensor(True))
+    assert actual.state.data_ptr() == ptr
+    for a, b in zip(actual, expected, strict=True):
+        assert a is b or torch.equal(a, b)
+    frozen = actual.record(args[0], x+1, *args[2:], write_if=torch.tensor(False))
+    assert torch.equal(frozen.state, expected.state)
