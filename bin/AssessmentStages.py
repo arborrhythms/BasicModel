@@ -1540,3 +1540,109 @@ def assess_mirror_interaction(
         control_trace=control_trace,
         cases=cases,
     )
+
+
+def mirror_stage1_training_examples(
+    split: str = 'train',
+    *,
+    seed: int = 0,
+    count: int = 8,
+    shape: tuple[int, int, int] = (8, 8, 1),
+) -> list[Example]:
+    """Stage-1-only embodied digit ``1`` training strictly in the world half ``x < W//2``.
+
+    Never emits any pixel with ``x >= W//2`` and never mentions ``"mirror"`` or
+    ``"mark"``, keeping Stage 2 in ``assess_mirror_interaction`` zero-shot.
+    """
+    if split not in ('train', 'validation', 'test') or count < 1:
+        raise ValueError('expected a valid split and positive count')
+    if len(shape) != 3 or shape[0] < 2 or shape[1] < 3 or shape[2] < 1:
+        raise ValueError(f'mirror stage 1 requires scene shape >= (2, 3, 1), got {shape}')
+    w, h, _ = tuple(shape)
+    half_w = max(1, w // 2)
+    rng = random.Random(f'mirror-stage1/{split}/{seed}')
+    cues = (
+        ('move left', 'left'),
+        ('move right', 'right'),
+        ('move up', 'up'),
+        ('move down', 'down'),
+    )
+    cases: list[Example] = []
+    for _ in range(count):
+        cue, direction = rng.choice(cues)
+        ox = rng.randrange(half_w)
+        oy = rng.randrange(max(1, h - 2))
+        scene = _unique_pixels(_digit_one_pixels(ox, oy, _DIM, half_w, h), shape=tuple(shape))
+        text = dict(text=f'you are the 1. {cue}.', scene=scene)
+        cases.append(Example('mirror stage1 identity', text, 'you', prompt='who is the 1 ?'))
+        cases.append(Example('mirror stage1 self digit', text, '1', prompt='what digit are you ?'))
+        cases.append(Example('mirror stage1 direction', text, direction, prompt='which way did you move ?'))
+    return cases
+
+
+def stage_training_examples(
+    stage: str,
+    *,
+    split: str = 'train',
+    seed: int = 0,
+    count: int = 8,
+    shape: tuple[int, int, int] = (8, 8, 1),
+    modality: str = 'both',
+    root: str | Path | None = None,
+) -> list[Example]:
+    """Return training examples for ``stage``, keeping mirror Stage 2 strictly held out."""
+    if stage not in SPEC_BY_NAME or split not in ('train', 'validation', 'test'):
+        raise ValueError(f'expected a valid stage and split, got {stage!r}, {split!r}')
+    if stage == 'mirror_self_recognition':
+        return mirror_stage1_training_examples(split=split, seed=seed, count=count, shape=shape)
+    return stage_examples(stage, split=split, seed=seed, count=count, shape=shape, modality=modality, root=root)
+
+
+def bounded_corpus_qa_examples(
+    split: str = 'train',
+    *,
+    seed: int = 0,
+    count: int = 8,
+) -> list[Example]:
+    """Short bounded-corpus reading QA with disjoint actors, objects, and rooms per split."""
+    if split not in ('train', 'validation', 'test') or count < 1:
+        raise ValueError('expected a valid split and positive count')
+    pools = {
+        'train': (
+            ('Lee', 'Jo', 'Bo', 'Kai'),
+            ('cup', 'book', 'key', 'lamp'),
+            ('hall', 'den', 'yard', 'shed'),
+        ),
+        'validation': (
+            ('Sam', 'May', 'Dan', 'Lin'),
+            ('hat', 'pen', 'map', 'box'),
+            ('room', 'loft', 'tent', 'deck'),
+        ),
+        'test': (
+            ('Alec', 'Bea', 'Max', 'Zoe'),
+            ('coin', 'bell', 'bowl', 'ring'),
+            ('barn', 'dock', 'park', 'mill'),
+        ),
+    }
+    actors, objects, rooms = pools[split]
+    colors = ('red', 'blue', 'green', 'gold')
+    rng = random.Random(f'bounded-corpus-qa/{split}/{seed}')
+    cases: list[Example] = []
+    for _ in range(count):
+        actor, other = rng.sample(actors, 2)
+        obj, other_obj = rng.sample(objects, 2)
+        room, other_room = rng.sample(rooms, 2)
+        color, other_color = rng.sample(colors, 2)
+        n = rng.randint(1, 5)
+        n_word = NUMBER_WORDS[n] if n < len(NUMBER_WORDS) else str(n)
+        context = (
+            f'{actor} carried {n_word} {color} {obj} to the {room}.',
+            f'The {color} {obj} stayed in the {room}.',
+            f'{other} left a {other_color} {other_obj} in the {other_room}.',
+        )
+        cases.append(Example('bounded qa actor', f'who carried the {obj} ?', actor, context))
+        cases.append(Example('bounded qa place', f'where is the {obj} ?', room, context))
+        cases.append(Example('bounded qa color', f'what color is the {obj} ?', color, context))
+        cases.append(Example('bounded qa contrast', f'who left the {other_obj} ?', other, context))
+    return cases
+

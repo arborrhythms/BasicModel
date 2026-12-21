@@ -309,3 +309,105 @@ def test_cli_list_stages_and_conflicts(capsys, monkeypatch):
     assert calls[0][1]['bands'] == ['piaget']
     assert calls[1][1]['count'] == 2
     assert calls[2][1]['rounds'] == 2
+
+
+def test_mirror_stage1_training_and_bounded_corpus_qa():
+    shape = (8, 8, 1)
+    s1 = stages_mod.mirror_stage1_training_examples('train', seed=3, count=4, shape=shape)
+    assert len(s1) == 12
+    for case in s1:
+        _validate_case(case, shape)
+        assert all(px[0] < 4 for px in case.text['scene'])
+        text = case.text['text'].lower()
+        assert 'mirror' not in text and 'mark' not in text
+        assert 'mirror' not in case.prompt.lower() and 'mark' not in case.prompt.lower()
+
+    assert stages_mod.stage_training_examples('mirror_self_recognition', split='train', seed=3, count=4, shape=shape) == s1
+    assert stages_mod.stage_training_examples('digit_recognition', split='train', seed=3, count=2, shape=shape)
+    assert stages_mod.stage_training_examples('letter_recognition', split='train', seed=3, count=2, shape=shape)
+    assert stages_mod.stage_training_examples('blocksworld', split='train', seed=3, count=2, shape=shape)
+
+    qa_splits = {}
+    for split in ('train', 'validation', 'test'):
+        cases = stages_mod.bounded_corpus_qa_examples(split, seed=11, count=4)
+        assert len(cases) == 16
+        for case in cases:
+            _validate_case(case, shape)
+        qa_splits[split] = {case.answer for case in cases if case.task in ('bounded qa actor', 'bounded qa place')}
+    assert qa_splits['train'].isdisjoint(qa_splits['validation'])
+    assert qa_splits['train'].isdisjoint(qa_splits['test'])
+    assert qa_splits['validation'].isdisjoint(qa_splits['test'])
+
+
+def test_teacher_teach_assessment_stages_strict_mastery_and_spiral_review(monkeypatch):
+    from Teacher import Teacher
+
+    taught_batches = []
+    val_calls = []
+    test_calls = []
+    mirror_calls = []
+    training_splits = []
+
+    orig_stage_train = stages_mod.stage_training_examples
+    def spy_stage_train(stage, *, split='train', **kw):
+        training_splits.append((stage, split))
+        return orig_stage_train(stage, split=split, **kw)
+
+    monkeypatch.setattr(stages_mod, 'stage_training_examples', spy_stage_train)
+    monkeypatch.setattr(Teacher, 'teach', staticmethod(lambda m, cases, opt, **kw: taught_batches.append(cases)))
+
+    scores = {'digit_recognition': 1.0, 'letter_recognition': 0.5, 'blocksworld': 1.0}
+    def fake_assess_stage(m, stage, *, split='test', **kw):
+        val_calls.append((stage, split))
+        acc = scores[stage]
+        return dict(stage=stage, status='passed' if acc >= 0.8 else 'failed',
+                    passed=int(acc * 2), total=2, unavailable=0, accuracy=acc)
+
+    def fake_assess_stages(m, *, stages=None, split='test', **kw):
+        test_calls.append((tuple(stages or ()), split))
+        return dict(status='passed', split=split, accuracy=0.5, passed=1, total=2, stages=[])
+
+    def fake_mirror(m, *, seed=0):
+        mirror_calls.append(seed)
+        return dict(stage='mirror_interaction', accuracy=0.0, passed=0, total=7)
+
+    monkeypatch.setattr(stages_mod, 'assess_stage', fake_assess_stage)
+    monkeypatch.setattr(stages_mod, 'assess_stages', fake_assess_stages)
+    monkeypatch.setattr(stages_mod, 'assess_mirror_interaction', fake_mirror)
+
+    model = SimpleNamespace(
+        inputSpace=SimpleNamespace(scene_shape=(8, 8, 1)),
+        getOptimizer=lambda: object(),
+    )
+    # Strict mastery stops on letter_recognition and NEVER advances to blocksworld.
+    report = Teacher.teach_assessment_stages(
+        model,
+        stages=('digit_recognition', 'letter_recognition', 'blocksworld'),
+        seed=5,
+        count=2,
+        rounds=2,
+        review_ratio=0.25,
+        mastery_accuracy=0.80,
+        strict_mastery=True,
+        include_bounded_qa=True,
+    )
+    assert report['status'] == 'learning'
+    assert report['mastered_stages'] == ('digit_recognition',)
+    assert report['first_unmet'] == 'letter_recognition'
+    assert all(split == 'train' for _, split in training_splits)
+    assert all(split == 'validation' for _, split in val_calls)
+    assert 'blocksworld' not in {s for s, _ in val_calls}
+    assert test_calls == [(('digit_recognition', 'letter_recognition', 'blocksworld'), 'test')]
+    assert mirror_calls == []
+    # Spiral review from mastered digit_recognition appears on letter_recognition rounds.
+    assert any(stage == 'digit_recognition' for stage, _ in training_splits[1:])
+    assert report['words_presented'] > 0 and report['words_per_second'] > 0
+
+    # When mirror_self_recognition is selected, held-out mirror assessment runs at end.
+    scores['mirror_self_recognition'] = 1.0
+    mirror_report = Teacher.teach_assessment_stages(
+        model, stages=('mirror_self_recognition',), seed=9, count=1, rounds=1,
+    )
+    assert mirror_report['status'] == 'passed'
+    assert mirror_calls == [9]
+    assert mirror_report['mirror']['stage'] == 'mirror_interaction'

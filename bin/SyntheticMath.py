@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from fractions import Fraction
 from hashlib import sha256
 from itertools import product
-from math import prod
+from math import gcd, prod
 import random
 
 from math_chain_corpus import NUMBER_WORDS, HELD_OUT_PAIRS, chain_document
@@ -12,7 +12,8 @@ from math_chain_corpus import NUMBER_WORDS, HELD_OUT_PAIRS, chain_document
 
 STAGES = ('number names', 'feelings', 'spoken instructions', 'collections', 'sentences', 'successor', 'addition',
           'bound names', 'chains', 'logic', 'subtraction', 'balances', 'products', 'fractions', 'linear equations',
-          'right triangles', 'quadratic equations')
+          'right triangles', 'quadratic equations',
+          'number properties', 'multi-step reasoning', 'simple proofs')
 
 
 @dataclass
@@ -78,6 +79,12 @@ def facts(stage):
     if stage == 'right triangles':
         # Euclid's formula gives integral sides and an exact answer.
         return [(m, n) for m in range(2, 10) for n in range(1, m)]
+    if stage == 'number properties':
+        return [(a, b) for a in range(2, 13) for b in range(2, 13) if a <= b]
+    if stage == 'multi-step reasoning':
+        return [(a, b, c) for a in range(1, 7) for b in range(1, 5) for c in range(1, 5)]
+    if stage == 'simple proofs':
+        return [(a, b, c) for a in range(1, 6) for b in range(1, 6) for c in range(1, 6)]
     raise ValueError(f'unknown stage {stage!r}')
 
 
@@ -209,6 +216,57 @@ def _render(stage, split, fact, shape, rng):
             doc = chain_document(task, a, steps, training=False, rng=rng, distractors=distractors)
             rows.append(Example(task, doc.sentences[doc.question], doc.answer, doc.sentences[:doc.question]))
         return rows
+    if stage == 'number properties':
+        a, b = fact
+        x, y = word(a), word(b)
+        rows = min(a, shape[0])
+        cols = min(b, shape[1])
+        grid = [[xi, yi, 0, 180] for xi in range(rows) for yi in range(cols)]
+        return [
+            Example('parity sum', f'is {x} plus {y} even or odd ?', 'even' if (a + b) % 2 == 0 else 'odd'),
+            Example('parity product', f'is {x} times {y} even or odd ?', 'even' if (a * b) % 2 == 0 else 'odd'),
+            Example('divisibility', f'does {x} divide {word(a * b)} ?', 'yes'),
+            Example('non-divisibility', f'does {x} divide {word(a * b + 1)} ?', 'no'),
+            Example('gcd', f'what is the greatest common divisor of {x} and {y} ?', word(gcd(a, b))),
+            Example('remainder', f'what is the remainder of {y} divided by {x} ?', word(b % a)),
+            Example('tile rectangle', dict(text='how many tiles in the rectangle ?', scene=grid), word(rows * cols)),
+        ]
+    if stage == 'multi-step reasoning':
+        a, b, c = fact
+        x, y, z = word(a), word(b), word(c)
+        return [
+            Example('multi-step arithmetic', 'what is the final number ?', word((a + b) * c),
+                    (f'start with {x}', f'add {y}', f'multiply by {z}')),
+            Example('multi-step reverse', 'what is the number ?', x,
+                    (f'a number times {y} plus {z} is {word(a * b + c)}',)),
+            Example('multi-step scene',
+                    dict(text=f'add {y} more. how many now ?', scene=collection_scene((a,), shape, rng)),
+                    word(a + b)),
+            Example('multi-step transfer', 'how many coins does Jo have now ?', word(c + b),
+                    (f'Lee has {word(a + b)} coins and Jo has {z} coins', f'Lee gives {y} coins to Jo')),
+        ]
+    if stage == 'simple proofs':
+        a, b, c = fact
+        x, y, z = word(a), word(b), word(c)
+        u, v = (2 * a, 2 * b) if c % 2 == 0 else (2 * a, 2 * b + 1)
+        rule = ('the sum of two even numbers is even'
+                if c % 2 == 0 else 'the sum of an even number and an odd number is odd')
+        p, q, r = a + 1, (a + 1) * (b + 1), (a + 1) * (b + 1) * (c + 1)
+        return [
+            Example('parity proof', 'is x plus y even ?', 'yes' if (u + v) % 2 == 0 else 'no',
+                    (rule, f'x is {word(u)}', f'y is {word(v)}')),
+            Example('divisibility transitivity', f'does {word(p)} divide {word(r)} ?', 'yes',
+                    ('if p divides q and q divides r then p divides r',
+                     f'{word(p)} divides {word(q)}', f'{word(q)} divides {word(r)}')),
+            Example('order transitivity', 'is alpha > gamma ?', 'yes',
+                    ('if u > v and v > w then u > w', 'alpha > beta', 'beta > gamma')),
+            Example('order transitivity', 'is gamma > alpha ?', 'no',
+                    ('if u > v and v > w then u > w', 'alpha > beta', 'beta > gamma')),
+            Example('distributive identity',
+                    f'{x} times ({y} plus {z}) equals {x} times {y} plus {x} times ?',
+                    z,
+                    ('for all numbers, a times (b plus c) equals a times b plus a times c',)),
+        ]
     a, b = fact
     if stage in ('addition', 'products') and rng.randrange(2):
         a, b = b, a

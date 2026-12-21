@@ -1906,6 +1906,219 @@ class Teacher:
         report['status'] = 'passed' if passed else 'transfer failed'
         return report
 
+    @classmethod
+    def teach_assessment_stages(
+        cls,
+        model,
+        *,
+        stages=None,
+        bands=None,
+        seed: int = 0,
+        count: int = 4,
+        rounds: int = 4,
+        modality: str = 'both',
+        review_ratio: float = 0.2,
+        mastery_accuracy: float = 0.80,
+        batch_size: int | None = None,
+        strict_mastery: bool = True,
+        root: str | Path | None = None,
+        checkpoint_dir: str | Path | None = None,
+        checkpoint_minutes: float = 30.0,
+        max_hours: float | None = None,
+        optimizer=None,
+        include_bounded_qa: bool = False,
+    ) -> dict:
+        """Train selected assessment stages with strict validation mastery gating and spiral review."""
+        from AssessmentStages import (
+            SPEC_BY_NAME,
+            STAGE_NAMES,
+            assess_mirror_interaction,
+            assess_stage,
+            assess_stages,
+            bounded_corpus_qa_examples,
+            resolve_bands,
+            stage_training_examples,
+        )
+        from dataclasses import replace
+
+        if count < 1 or rounds < 1 or not (0.0 <= review_ratio <= 1.0) or not (0.0 < mastery_accuracy <= 1.0):
+            raise ValueError('invalid count, rounds, review_ratio, or mastery_accuracy')
+        if stages:
+            unknown = [name for name in stages if name not in SPEC_BY_NAME]
+            if unknown:
+                raise ValueError(f'unknown assessment stage(s): {unknown}')
+            selected = tuple(sorted(dict.fromkeys(stages), key=lambda name: (SPEC_BY_NAME[name].age, STAGE_NAMES.index(name))))
+        else:
+            allowed_bands = set(resolve_bands(bands))
+            selected = tuple(sorted(
+                (spec.name for spec in SPEC_BY_NAME.values() if spec.band in allowed_bands),
+                key=lambda name: (SPEC_BY_NAME[name].age, STAGE_NAMES.index(name)),
+            ))
+
+        def _count_words(cases) -> int:
+            total = 0
+            for case in cases:
+                for ctx in getattr(case, 'context', ()) or ():
+                    text = ctx.get('text', '') if isinstance(ctx, dict) else str(ctx)
+                    total += len(text.split())
+                payload = getattr(case, 'text', '')
+                text = payload.get('text', '') if isinstance(payload, dict) else str(payload)
+                total += len(text.split())
+                prompt = getattr(case, 'prompt', None)
+                if prompt:
+                    total += len(str(prompt).split())
+                answer = getattr(case, 'answer', None)
+                if isinstance(answer, str):
+                    total += len(answer.split())
+            return total
+
+        def _prepare_supervised(cases):
+            return [
+                replace(c, answer=torch.tensor([[c.answer]])) if isinstance(c.answer, float) else c
+                for c in cases
+            ]
+
+        shape = tuple(getattr(getattr(model, 'inputSpace', None), 'scene_shape', None) or (8, 8, 1))
+        ckpt_path = Path(checkpoint_dir) if checkpoint_dir is not None else None
+        if ckpt_path is not None:
+            ckpt_path.mkdir(parents=True, exist_ok=True)
+
+        prev_batch = getattr(model, '_lesson_batch_size', None)
+        had_batch = hasattr(model, '_lesson_batch_size')
+        if batch_size is not None:
+            if batch_size < 1:
+                raise ValueError('batch_size must be positive')
+            model._lesson_batch_size = int(batch_size)
+
+        start_time = time.monotonic()
+        last_ckpt = start_time
+        words_presented = 0
+        mastered: list[str] = []
+        history: list[dict] = []
+        validation_final: dict[str, dict] = {}
+        first_unmet: str | None = None
+        budget_exhausted = False
+        rehearse_prior: str | None = None
+        max_seconds = (float(max_hours) * 3600.0) if max_hours is not None else None
+
+        try:
+            opt = optimizer if optimizer is not None else model.getOptimizer()
+            for stage_idx, stage in enumerate(selected):
+                val = dict(stage=stage, status='unavailable', passed=0, total=0, accuracy=None)
+                for attempt in range(rounds):
+                    if max_seconds is not None and (time.monotonic() - start_time) >= max_seconds:
+                        budget_exhausted = True
+                        first_unmet = stage
+                        break
+                    try:
+                        train_cases = stage_training_examples(
+                            stage, split='train', seed=seed + stage_idx * 97 + attempt,
+                            count=count, shape=shape, modality=modality, root=root,
+                        )
+                    except FileNotFoundError as exc:
+                        val = dict(stage=stage, status='unavailable', reason=str(exc),
+                                   passed=0, total=0, accuracy=None)
+                        history.append(dict(stage=stage, round=attempt, accuracy=None,
+                                            passed=0, total=0, status='unavailable'))
+                        break
+                    mixed = list(train_cases)
+                    if include_bounded_qa:
+                        mixed.extend(bounded_corpus_qa_examples('train', seed=seed + attempt, count=max(1, count // 2)))
+                    if rehearse_prior is not None:
+                        prior_cases = stage_training_examples(
+                            rehearse_prior, split='train', seed=seed + 1009 + attempt,
+                            count=max(1, count // 2), shape=shape, modality=modality, root=root,
+                        )
+                        mixed.extend(prior_cases)
+                        rehearse_prior = None
+                    elif mastered and review_ratio > 0:
+                        target_review = max(1, int(round(len(train_cases) * review_ratio)))
+                        prior_name = mastered[(stage_idx + attempt) % len(mastered)]
+                        prior_pool = stage_training_examples(
+                            prior_name, split='train', seed=seed + 2017 + attempt,
+                            count=max(1, count // 2), shape=shape, modality=modality, root=root,
+                        )
+                        mixed.extend(prior_pool[:target_review])
+
+                    cls.teach(model, _prepare_supervised(mixed), opt)
+                    words_presented += _count_words(mixed)
+
+                    val = assess_stage(
+                        model, stage, split='validation', seed=seed,
+                        count=count, modality=modality, root=root,
+                    )
+                    history.append(dict(
+                        stage=stage,
+                        round=attempt,
+                        accuracy=val.get('accuracy'),
+                        passed=val.get('passed', 0),
+                        total=val.get('total', 0),
+                        status=val.get('status'),
+                    ))
+                    if ckpt_path is not None and (time.monotonic() - last_ckpt) >= checkpoint_minutes * 60.0:
+                        cls.save_checkpoint(model, ckpt_path / f'{stage}-r{attempt}.ckpt')
+                        last_ckpt = time.monotonic()
+
+                    acc = val.get('accuracy')
+                    if acc is not None and acc >= mastery_accuracy:
+                        if mastered:
+                            prior_check_name = mastered[-1]
+                            prior_val = assess_stage(
+                                model, prior_check_name, split='validation', seed=seed,
+                                count=count, modality=modality, root=root,
+                            )
+                            prior_acc = prior_val.get('accuracy')
+                            if prior_acc is None or prior_acc < mastery_accuracy:
+                                rehearse_prior = prior_check_name
+                                continue
+                        mastered.append(stage)
+                        break
+
+                validation_final[stage] = val
+                if stage not in mastered:
+                    if first_unmet is None:
+                        first_unmet = stage
+                    if strict_mastery or budget_exhausted:
+                        break
+
+            test_report = assess_stages(
+                model, stages=selected, split='test', seed=seed,
+                count=count, modality=modality, root=root,
+            )
+            mirror_report = (
+                assess_mirror_interaction(model, seed=seed)
+                if 'mirror_self_recognition' in selected else None
+            )
+            if ckpt_path is not None:
+                cls.save_checkpoint(model, ckpt_path / 'final.ckpt')
+        finally:
+            if batch_size is not None:
+                if had_batch:
+                    model._lesson_batch_size = prev_batch
+                elif hasattr(model, '_lesson_batch_size'):
+                    delattr(model, '_lesson_batch_size')
+
+        wall_seconds = max(1e-6, time.monotonic() - start_time)
+        attained = max((SPEC_BY_NAME[name].age for name in mastered), default=0.0)
+        status = (
+            'passed' if len(mastered) == len(selected)
+            else 'budget_exhausted' if budget_exhausted
+            else 'learning'
+        )
+        return dict(
+            status=status,
+            mastered_stages=tuple(mastered),
+            first_unmet=first_unmet,
+            attained_stage_age=attained,
+            wall_seconds=wall_seconds,
+            words_presented=words_presented,
+            words_per_second=words_presented / wall_seconds,
+            history=history,
+            validation=validation_final,
+            test=test_report,
+            mirror=mirror_report,
+        )
+
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Teach the developmental course, an age target, or reading.')
@@ -1925,6 +2138,15 @@ def main(argv=None):
     parser.add_argument('--review', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--batch-size', type=int, default=16)
     parser.add_argument('--lesson', type=Path, default=LESSON)
+    parser.add_argument('--stage', action='append', help='Assessment stage to train under --teach-stages')
+    parser.add_argument('--band', action='append', help='Assessment band to train under --teach-stages')
+    parser.add_argument('--modality', choices=('both', 'text', 'multimodal'), default='both')
+    parser.add_argument('--count', type=int, default=4)
+    parser.add_argument('--rounds', type=int, default=4)
+    parser.add_argument('--mastery', type=float, default=0.80)
+    parser.add_argument('--max-hours', type=float, default=None)
+    parser.add_argument('--seed', type=int, default=0)
+    parser.add_argument('--bounded-qa', action='store_true', help='Mix bounded-corpus reading QA into --teach-stages')
     restart = parser.add_mutually_exclusive_group()
     restart.add_argument('--resume-course', type=Path, help='continue a saved course from its last completed cohort')
     restart.add_argument('--resume-early',type=Path,help='continue the early lessons from a working checkpoint')
@@ -1933,24 +2155,98 @@ def main(argv=None):
     mode.add_argument('--smoke',action='store_true',help='exercise one multimodal training step and one held-out read')
     mode.add_argument('--reading', action='store_true')
     mode.add_argument('--gate', action='store_true')
+    mode.add_argument('--teach-stages', action='store_true',
+                      help='teach and assess developmental/visual/exam stages with strict mastery gating')
     args = parser.parse_args(argv)
     if args.activation_placement and not args.no_backprop:
         parser.error('--activation-placement requires --no-backprop')
     if args.sigma_pi_cost_critic and not args.no_backprop:
         parser.error('--sigma-pi-cost-critic requires --no-backprop')
     age_run = args.gate or args.target is not None
-    if (args.single_pump or args.no_backprop) and not age_run:
-        parser.error('--single-pump and --no-backprop require an age target or gate')
+    if (args.single_pump or args.no_backprop) and not (age_run or args.teach_stages):
+        parser.error('--single-pump and --no-backprop require an age target, gate, or --teach-stages')
     if args.gate != (args.min_age is not None):
         parser.error('--gate requires --min-age and vice versa')
-    if age_run and (args.resume_course or args.reading or args.cut_only or args.smoke or
+    if age_run and (args.resume_course or args.reading or args.cut_only or args.smoke or args.teach_stages or
                     (args.gate and args.resume_early)):
         parser.error('incompatible course or resume options for age training')
     if args.model is None:
         args.model = ROOT/'data'/('XOR_grammar.xml' if args.reading else
-                                  'MM_early.xml' if age_run else 'MM_education.xml')
+                                  'MM_early.xml' if (age_run or args.teach_stages) else 'MM_education.xml')
     if args.epochs is None:
         args.epochs = 2 if age_run else 8
+    if args.teach_stages:
+        from Models import BaseModel
+        from data import Data
+        output = args.output
+        config_path = Path(args.model)
+        temp_cfg = None
+        try:
+            if args.no_backprop or args.activation_placement or args.batch_size > 1:
+                from xml.etree import ElementTree
+                xml = ElementTree.parse(config_path)
+                arch = xml.find('architecture')
+                if args.no_backprop:
+                    from LocalLearning import enable_local_learning
+                    enable_local_learning(arch, critic=args.sigma_pi_cost_critic)
+                if args.activation_placement:
+                    for key in ('activationPlacement', 'NormalizePercepts'):
+                        element = arch.find(key)
+                        if element is None:
+                            element = ElementTree.SubElement(arch, key)
+                        element.text = 'true'
+                if args.batch_size > 1:
+                    training = arch.find('training')
+                    if training is None:
+                        training = ElementTree.SubElement(arch, 'training')
+                    width = training.find('batchSize')
+                    if width is None:
+                        width = ElementTree.SubElement(training, 'batchSize')
+                    width.text = str(args.batch_size)
+                fd, temp_name = tempfile.mkstemp(prefix='teacher-stages-', suffix='.xml')
+                os.close(fd)
+                temp_cfg = Path(temp_name)
+                xml.write(temp_cfg, encoding='utf-8', xml_declaration=True)
+                config_path = temp_cfg
+            with torch.set_grad_enabled(torch.is_grad_enabled() and not args.no_backprop):
+                model, _ = BaseModel.from_config(str(config_path), data=Data())
+                try:
+                    report = Teacher.teach_assessment_stages(
+                        model,
+                        stages=args.stage,
+                        bands=args.band,
+                        seed=args.seed,
+                        count=args.count,
+                        rounds=args.rounds,
+                        modality=args.modality,
+                        mastery_accuracy=args.mastery,
+                        batch_size=args.batch_size,
+                        max_hours=args.max_hours,
+                        checkpoint_dir=output,
+                        include_bounded_qa=args.bounded_qa,
+                    )
+                finally:
+                    model.End()
+        finally:
+            if temp_cfg is not None and temp_cfg.exists():
+                temp_cfg.unlink()
+        if output is not None:
+            output = Path(output)
+            output.mkdir(parents=True, exist_ok=True)
+            (output / 'stages-report.json').write_text(json.dumps(report, indent=2) + '\n')
+        summary = dict(
+            status=report['status'],
+            mastered_stages=list(report['mastered_stages']),
+            first_unmet=report['first_unmet'],
+            attained_stage_age=report['attained_stage_age'],
+            wall_seconds=round(report['wall_seconds'], 3),
+            words_presented=report['words_presented'],
+            words_per_second=round(report['words_per_second'], 3),
+            test_accuracy=report['test'].get('accuracy'),
+            mirror_accuracy=(report['mirror'] or {}).get('accuracy'),
+        )
+        print(json.dumps(summary), flush=True)
+        return int(report['status'] != 'passed')
     if args.reading:
         if not args.output:
             parser.error('--reading requires --output')

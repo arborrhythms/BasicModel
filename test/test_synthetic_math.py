@@ -311,3 +311,51 @@ def test_generated_clauses_retain_ordered_operands_in_one_wff():
         helped = [store.slots[row, 2].item() >= 0.5 for row in rows]
         assert all(helped) == (case.answer == 'yes')
         assert (any(helped) and not all(helped)) == (case.answer == 'no')
+
+
+def test_number_properties_multistep_and_simple_proofs_stages():
+    from math import gcd
+    from SyntheticMath import facts, word
+
+    new_stages = ('number properties', 'multi-step reasoning', 'simple proofs')
+    assert STAGES[-3:] == new_stages
+    for stage in new_stages:
+        splits = {'train': set(), 'validation': set(), 'test': set()}
+        for fact in facts(stage):
+            splits[partition(stage, fact)].add(fact)
+        assert all(splits.values()), f'{stage} missing a split'
+        assert splits['train'].isdisjoint(splits['validation'])
+        assert splits['train'].isdisjoint(splits['test'])
+        assert splits['validation'].isdisjoint(splits['test'])
+        for shape in ((4, 4, 1), (8, 8, 1)):
+            for split in ('train', 'validation', 'test'):
+                rows = examples(stage, split, 5, 3, shape)
+                assert rows
+                for row in rows:
+                    if isinstance(row.text, dict) and row.text.get('scene') is not None:
+                        scene = row.text['scene']
+                        assert len({tuple(p[:3]) for p in scene}) == len(scene)
+                        assert all(0 <= p[0] < shape[0] and 0 <= p[1] < shape[1] and 0 <= p[2] < shape[2]
+                                   and 1 <= p[3] <= 255 for p in scene)
+
+    # Check exact ground-truth math on number properties tile rectangle and gcd.
+    np_rows = examples('number properties', 'test', 7, 2, (8, 8, 1))
+    assert any(r.task == 'gcd' for r in np_rows)
+    tile_row = next(r for r in np_rows if r.task == 'tile rectangle')
+    assert tile_row.answer == word(len(tile_row.text['scene']))
+    div_row = next(r for r in np_rows if r.task == 'divisibility')
+    non_div_row = next(r for r in np_rows if r.task == 'non-divisibility')
+    assert div_row.answer == 'yes' and non_div_row.answer == 'no'
+
+    # Check exact ground-truth math on multi-step reasoning and simple proofs.
+    ms_rows = examples('multi-step reasoning', 'test', 7, 2, (8, 8, 1))
+    assert {'multi-step arithmetic', 'multi-step reverse', 'multi-step scene', 'multi-step transfer'} <= {
+        r.task for r in ms_rows
+    }
+    pr_rows = examples('simple proofs', 'test', 7, 2, (8, 8, 1))
+    assert {'parity proof', 'divisibility transitivity', 'order transitivity', 'distributive identity'} <= {
+        r.task for r in pr_rows
+    }
+    order_yes = next(r for r in pr_rows if r.task == 'order transitivity' and r.text == 'is alpha > gamma ?')
+    order_no = next(r for r in pr_rows if r.task == 'order transitivity' and r.text == 'is gamma > alpha ?')
+    assert order_yes.answer == 'yes' and order_no.answer == 'no'
