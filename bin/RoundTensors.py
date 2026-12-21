@@ -30,6 +30,25 @@ def as_index(value, device):
     return torch.as_tensor(value, device=device, dtype=torch.long)
 
 
+@lru_cache(maxsize=64)
+def _indices(values, device, dtype):
+    # Immutable Python data. No recorded uninitialized tensor may escape
+    # into a later page, even on the first (cold) admission.
+    from contextlib import nullcontext
+    from torch.utils._python_dispatch import _get_current_dispatch_mode, _pop_mode_temporarily
+    mode = _get_current_dispatch_mode()
+    outside = _pop_mode_temporarily if getattr(mode, 'records_page', False) else nullcontext
+    with outside(), torch.inference_mode(False):
+        return torch.tensor(values, dtype=dtype, device='cpu').to(device, non_blocking=True)
+
+
+def static_indices(values, device, dtype=torch.long):
+    """Bounded read-only index tables for repeated host catalog layouts."""
+    if torch.compiler.is_compiling() or len(values) > 65536:
+        return torch.tensor(values, device='cpu', dtype=dtype).to(device, non_blocking=True)
+    return _indices(tuple(values), device, dtype)
+
+
 def row_table(owner, key, values, device, dtype=torch.long):
     """Keep just the last static layout per owner and use site."""
     if torch.compiler.is_compiling() or not hasattr(owner, '__dict__'):

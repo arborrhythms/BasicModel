@@ -134,12 +134,12 @@ def test_the_focus_idea_names_a_budget_of_rows_above_order_zero():
     named = (focus > 0).any(-1)
     assert named.sum(1).tolist() == [FOCUS_BUDGET, FOCUS_BUDGET]
     assert not named[:, :low].any()
-    assert focus.amax((1, 2)).tolist() == [1., 1.]
+    assert torch.equal(focus[named], emphasis[named])
     # The rows named are the strongest asked, in the proportions asked.
     score = emphasis[:, low:].sum(-1)
     floor = score.topk(FOCUS_BUDGET, 1).values[:, -1:]
     assert torch.equal(named[:, low:], score >= floor)
-    torch.testing.assert_close(focus, torch.where(named[..., None], emphasis, 0.) / emphasis[named].reshape(2, -1).amax(1)[:, None, None])
+    assert torch.equal(focus, torch.where(named[..., None], emphasis, 0.))
     # With no higher order every admitted row may be named; silence names none.
     flat = focus_idea(emphasis, _geometry(rows, (rows,)))
     assert (flat > 0).any(-1).sum(1).tolist() == [FOCUS_BUDGET, FOCUS_BUDGET]

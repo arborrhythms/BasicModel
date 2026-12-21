@@ -13672,3 +13672,13 @@ found instead:
    (`bin/Spaces.py:17857-17862`) and order-0 receipts (`bin/GraphPump.py:442-450`).
    Codex must also run a paired `--no-two-way-pump` vs `--two-way-pump` CPU Stage 5
    comparison before changing the pump default.
+
+## Paired Stage 5 and Metal gates
+
+Review branch from `70ab0a8281`. Initial handoff for Gemini. The frozen
+baseline used one fresh draw (1919953696) shared between both CPU jobs,
+one thread per worker and 7700 MiB process-tree cutoff. Both ran
+`test/stage5_learning.py` with inherited bias and concept normalization.
+Both local and cost arms scored 0/52 under both schedules. Binding results
+and verification of the working changes are pending. No Metal results are
+claimed. Keep two-way pumping opt-in.

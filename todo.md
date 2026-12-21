@@ -24,6 +24,19 @@ Current countdown milestone: **Item 1.0** (engineering, speed, local-learning gr
 - **Delegation (Alec, 2026-12-20):** Codex owns active implementation and Item 1.0 engineering; Claude is reserved for testing, assessment, and deferred test hygiene (with Claude's in-flight `claude/attention-stage-a` regression fixes tracked until resolved).
 - **Standing constraints:** No fixed random seeds, no skipped or `xfail` tests, no loosened tolerances, zero new `_concept_row_of(` calls outside `CONCEPTUAL` ([test_item135_symbol_access.py](test/test_item135_symbol_access.py)), and **never stage or delete** untracked iCloud duplicate `* 2.*` files (`bin/Spaces 2.py`, `doc/Glossary 2.md`, `test/test_item135_sigma_lanes 2.py`).
 
+### Gemini request — fix Stage 5 resolution in both pump schedules
+
+Please trace and fix the common Stage 5 failure on `70ab0a8281`. The
+[paired CPU comparison](doc/Testing.md#paired-stage-5-and-metal-gates)
+scored 0/52 for both local and cost with either pump. Check eligibility,
+actual reading and candidate availability, binding, publication and scoring
+for the first unresolved held-out example. Distinguish no candidate from
+an incorrect choice. Check that training proposals survive publication and
+that assessment sees the trained state. Preserve one shared weight snapshot
+per brick across all lanes and rollovers. Keep the default one-way, use
+fresh paired trials, and report resolved and correct counts per family for
+both schedules. Coordinate changes to the pump with Codex.
+
 ### Assigned to Codex (Finish Item 1.0)
 
 **Item 1.0 sign-off** · [Local-only training and ArborStudio verification](doc/Testing.md#item-10-local-only-training-and-resident-replay).

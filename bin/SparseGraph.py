@@ -435,7 +435,11 @@ def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix
             zero = torch.zeros_like(inv)
             scale = torch.stack((inv, zero, zero, inv), -1).reshape(-1, 2)
             count = current.size(1) * (current.size(2) - int(capture))
-            mean = (current.float().flatten(1) @ scale / count).to(current)
+            # Keep the symbolic divisor inside the fp32 tensor domain.
+            # Lowering a reciprocal of a symbolic integer can create a
+            # double scalar on Metal even when the numerator is float.
+            divisor_samples = current.new_full((), count, dtype=torch.float32)
+            mean = ((current.float().flatten(1) @ scale) / divisor_samples).to(current)
         total = projected + paired(suffix_weight, suffix.float())
     selected = total[slot_idx, torch.arange(total.size(1), device=total.device)[None]]
     selected = selected * valid_mask.view(*valid_mask.shape, *([1] * (selected.ndim - valid_mask.ndim)))

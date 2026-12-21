@@ -151,8 +151,9 @@ def _map(fn, obj):
     return obj
 
 
-def _shape(x, device):
-    return torch.empty_strided(x.shape, x.stride(), dtype=x.dtype, device=device)
+def _shape(x):
+    """Metadata for an ATen shape probe, never an accelerator allocation."""
+    return torch.empty_strided(x.shape, x.stride(), dtype=x.dtype, device='meta')
 
 
 @lru_cache(maxsize=4096)
@@ -218,6 +219,15 @@ class Page(TorchDispatchMode):
         self.draws = []
         self.done = False
         self.materialized = False
+        self._fake = None
+
+    def _placeholder(self, meta):
+        device = next(iter(self.inputs.values())).device if self.inputs else torch.device('cpu')
+        if self._fake is not None:
+            from torch._subclasses.fake_tensor import FakeTensor
+            return FakeTensor(self._fake, meta, device)
+        # Escaping outer outputs are destinations for checked publication.
+        return torch.empty_strided(meta.shape, meta.stride(), dtype=meta.dtype, device=device)
 
     def node(self, x):
         entry = self.values.get(id(x))
@@ -297,12 +307,12 @@ class Page(TorchDispatchMode):
               and all(torch.is_tensor(x) or type(x) in (bool, int, float) for x in args)):
             size, stride, dtype = _pointwise_spec(op, torch.get_default_dtype(),
                                                   *map(_argument_layout, args))
-            result = torch.empty_strided(size, stride, dtype=dtype, device=next(iter(self.inputs.values())).device)
+            result = self._placeholder(torch.empty_strided(size, stride, dtype=dtype, device='meta'))
         else:
-            ma, mk = _map(lambda x: _shape(x, 'meta'), (args, kwargs))
+            ma, mk = _map(_shape, (args, kwargs))
             if 'device' in mk:
                 mk['device'] = torch.device('meta')
-            result = _map(lambda x: _shape(x, next(iter(self.inputs.values())).device if self.inputs else 'cpu'), op(*ma, **mk))
+            result = _map(self._placeholder, op(*ma, **mk))
         self._record_result(result, n)
         return result
 
@@ -329,7 +339,16 @@ class Page(TorchDispatchMode):
             storage[:offset].copy_(session.strokes[:offset])
             session.strokes = storage
             session.stroke_count = torch.tensor([offset], device=storage.device)
-        current = tuple(x.clone(memory_format=torch.contiguous_format) for x in initial)
+        # Only the physical scan inputs and the published outputs need
+        # storage. The nested round is a description, never an execution.
+        virtual = self.resident and not standalone
+        if virtual:
+            from torch._subclasses.fake_tensor import FakeTensorMode
+            self._fake = FakeTensorMode()
+        try:
+            current = tuple(x.clone(memory_format=torch.contiguous_format) for x in initial)
+        finally:
+            metadata, self._fake = self._fake, None
         import BreakPacket
         packet = BreakPacket.current()
         failures = packet._fold() if packet is not None else None
@@ -345,6 +364,7 @@ class Page(TorchDispatchMode):
                     samples_before[op] = getattr(op, 'sample_count', 0)
         native_scan = standalone and getattr(self.execute, 'backend', None) == 'mlx-native'
         nested = Page(None, resident=self.resident or native_scan)
+        nested._fake = metadata
         with outside(), nested:
             for x in current:
                 nested.node(x)
@@ -435,7 +455,7 @@ class Page(TorchDispatchMode):
                 item = self.graph.call_function(operator.getitem, (loop, i))
                 if i < len(current):
                     with torch.utils._python_dispatch._pop_mode_temporarily():
-                        out = torch.empty_like(x)
+                        out = torch.empty_like(initial[i] if virtual else x, memory_format=torch.contiguous_format)
                     self.values[id(out)] = weakref.ref(out), item
                     result.append(out)
                 else:

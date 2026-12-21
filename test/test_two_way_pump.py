@@ -309,3 +309,56 @@ def test_pyramid_preserves_small_coarse_matches_in_single_precision():
     wanted[0, 1, 1] = wanted[0, 4, 2] = eps
     score, _ = match(put, wanted, [1])
     assert torch.equal(score, put.new_tensor([1 + eps]))
+
+
+def test_returned_request_measures_only_its_own_ascent_and_clears_on_rollover():
+    from GraphPump import Pump, ReturnPath
+    x = torch.zeros(2, 3, 2)
+    opening = Pump(x.transpose(0, 1), x.transpose(0, 1), torch.zeros(2, 4),
+                   region=torch.zeros(2, 2), request=x)
+    first = opening._replace(pending=ReturnPath.capture(opening))
+    second = first.stagger(opening._replace(request=x + .75))
+    third = second.stagger(opening._replace(request=x + .125))
+    live = torch.tensor([True, True, False])
+    for tick in (first, second):
+        assert not tick.mental_error(x, live).any()
+    seen = x + .5
+    seen[:, 2] = 0
+    assert torch.equal(third.mental_error(seen, live), torch.full((2,), .25))
+    reset = third.reset(torch.tensor([True, False]), opening)
+    assert torch.equal(reset.mental_error(seen, live), torch.tensor([0., .25]))
+    assert torch.equal(reset.stagger(opening).mental_error(x, live), torch.tensor([0., .125]))
+
+
+def test_beta_preserves_the_world_and_quiet_requests_stay_quiet():
+    from dataclasses import make_dataclass
+    from GraphPump import focus_idea, gate
+    from BasicPercepts import occurrence_gate
+    from SensoryField import world_weight
+    assert world_weight(0.) == float('inf') and world_weight(.1) == 9.
+    values = torch.ones(3, 2, 1, 2)
+    field = make_dataclass('Field', ['values'])(values)
+    quiet = values[:, :, 0] * 0.
+    for beta in (0., .1):
+        passed = values * (1-beta)
+        assert torch.equal(gate(field, quiet, beta, two_way=True).values, passed)
+        assert torch.equal(occurrence_gate(values, quiet, None, beta, two_way=True), passed)
+    geometry = NS(live=torch.ones(3, dtype=torch.bool), order_widths=(3,))
+    emphasis = quiet.transpose(0, 1) + 1.e-7
+    assert torch.equal(focus_idea(emphasis, geometry), emphasis)
+
+
+def test_world_receipts_mask_only_the_changed_physical_rows():
+    from GraphPump import WorldReceipts, altered_rows
+    field = torch.ones(2, 6, 2)
+    source = field.transpose(0, 1).unsqueeze(2).clone()
+    source[4, 0] = 0
+    tick = NS(inputs=NS(current=field), highlighted=(source, torch.tensor([True, False])))
+    space = NS(_concept_allocator=NS(layer=lambda _: NS(order_start=lambda _: 3)))
+    sink = []
+    error = torch.ones(2, 2, 1, 2)
+    WorldReceipts(sink, torch.tensor([True, True]), altered_rows(tick)).append(
+        (space, 1, (torch.tensor([1, 0]), error, None, None, None, error, None, ())))
+    expected = error.clone()
+    expected[0, 0] = 0
+    assert torch.equal(sink[0][2][1], expected)

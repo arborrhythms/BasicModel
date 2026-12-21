@@ -10,15 +10,23 @@ class ReturnPath(NamedTuple):
     focus: torch.Tensor
     region: torch.Tensor
     feedback: torch.Tensor
+    request: torch.Tensor
 
     @classmethod
     def capture(cls, pump):
-        return cls(pump.expected, pump.focus, pump.region, pump.feedback)
+        request = pump.request
+        if request is None:
+            request = pump.focus.new_zeros((len(pump.feedback), 0, 2))
+        return cls(pump.expected, pump.focus, pump.region, pump.feedback, request)
 
     def reset(self, mask, opening):
         fresh = ReturnPath.capture(opening)
-        return ReturnPath(*(torch.where(mask[None, :, None] if i < 2 else mask[:, None], a, b)
-                            for i, (a, b) in enumerate(zip(fresh, self))))
+        rows = mask[None, :, None]
+        return ReturnPath(torch.where(rows, fresh.expected, self.expected),
+                          torch.where(rows, fresh.focus, self.focus),
+                          torch.where(mask[:, None], fresh.region, self.region),
+                          torch.where(mask[:, None], fresh.feedback, self.feedback),
+                          torch.where(mask[:, None, None], 0., self.request))
 
 
 class Pump(NamedTuple):
@@ -34,6 +42,12 @@ class Pump(NamedTuple):
     # What the last pump found of each physical row, both lanes.
     sensed: torch.Tensor | None = None
     pending: ReturnPath | None = None
+    request: torch.Tensor | None = None
+
+    def mental_error(self, experience, live):
+        """Experience already includes the returned gate. Zero requests owe nothing."""
+        gap = (self.request - experience.detach()).relu()
+        return (gap * live[None, :, None]).amax((1, 2)).clamp_max(1.)
 
     def stagger(self, issued):
         """Retire D(t) and stage D(t+1). The final stroke is already in its canvas."""
@@ -49,7 +63,8 @@ class Pump(NamedTuple):
                     None if self.region is None else torch.where(mask[:, None], 0, self.region),
                     None if self.compilation is None else self.compilation.reset(mask),
                     None if self.sensed is None else torch.where(mask[None, :, None], 0., self.sensed),
-                    self.pending if self.pending is None or opening is None else self.pending.reset(mask, opening))
+                    self.pending if self.pending is None or opening is None else self.pending.reset(mask, opening),
+                    None if self.request is None else torch.where(mask[:, None, None], 0., self.request))
 
 
 def opening_signals(model, walk, inputs, live):
@@ -85,9 +100,9 @@ def opening(model, walk, inputs, live):
 
 def gate(percepts, expected, beta, *, two_way=False):
     """Keep the raw bank for targets. Apply modality once before Order 0."""
-    from SensoryField import encounter, combine_top_down
+    from SensoryField import encounter, combine_top_down, world_weight
     request = expected[:, :, None].to(percepts.values)
-    values = (combine_top_down(percepts.values, request) if two_way else
+    values = (combine_top_down(percepts.values, request, world_weight(beta)) if two_way else
               encounter(percepts.values, request, beta).experience)
     return replace(percepts, values=values)
 
@@ -110,7 +125,7 @@ def focus_idea(emphasis, geometry, budget=FOCUS_BUDGET):
     """Attention's focus idea ``[B, rows, 2]``: of what it asks of each
     admitted concept row on each lane (``emphasis``), the ``budget``
     strongest rows of the orders above zero (of every order, where the
-    geometry holds no higher one), the strongest at one. The rest are not
+    geometry holds no higher one), at the strength actually issued. The rest are not
     mentioned. Its cost does not grow with the inventory past the read."""
     score = emphasis.sum(-1)
     live = geometry.live.to(score.device)[None]
@@ -123,8 +138,7 @@ def focus_idea(emphasis, geometry, budget=FOCUS_BUDGET):
         named = torch.zeros_like(score, dtype=torch.bool).scatter(1, top, True) & (score > 0)
     else:
         named = score > 0
-    kept = torch.where(named[..., None], emphasis, 0.)
-    return kept / kept.amax((1, 2), keepdim=True).clamp_min(torch.finfo(kept.dtype).tiny)
+    return torch.where(named[..., None], emphasis, 0.)
 
 
 def idea_code(focus, basis):
@@ -378,16 +392,30 @@ def bottom_rows(bank, articulation, capacity):
     return addresses.masked_fill(~unique, 0), unique, projected
 
 
+def altered_rows(tick):
+    """Physical concept rows changed by attention, excluding substituted tree roots."""
+    if tick.highlighted is None:
+        return None
+    source, changed = tick.highlighted
+    return changed[None] & (source.squeeze(2) != tick.inputs.current.transpose(0, 1)).any(-1)
+
+
 class WorldReceipts:
     """Mask both Sigma and log-Pi residuals before local accumulation."""
-    def __init__(self, sink, valid):
+    def __init__(self, sink, valid, altered=None):
+        self.altered = altered
         self.sink = sink
         self.valid = valid
 
     def append(self, receipt):
         space, order, (rows, error, ids, inputs, cols, logs, saved, pools) = receipt
         keep = self.valid[None, :, None, None]
-        self.sink.append((space, order, (rows, torch.where(keep, error, 0.), ids, inputs,
+        sigma_keep = keep
+        if self.altered is not None:
+            start = space._concept_allocator.layer(0).order_start(order)
+            changed = self.altered.index_select(0, (start + rows).clamp_min(0))
+            sigma_keep = keep & ~changed[..., None, None]
+        self.sink.append((space, order, (rows, torch.where(sigma_keep, error, 0.), ids, inputs,
                                          cols, torch.where(keep, logs, 0.), saved, pools)))
 
 
@@ -439,16 +467,12 @@ def manifest(tick):
         raw = torch.where(active[None, :, None, None], raw, 0.)
         decoded = (expected[..., 0] - expected[..., 1]).detach().unsqueeze(2)
         receipt = down[:owner.order_zero.nOutput].detach()
+        active_receipt = active
         if highlight is not None:
-            # A changed request has no uncontaminated inverse on this lane.
-            # Withhold its entire witness, including the local coordinates.
-            active_receipt = active & ~highlight[1]
-            keep = active_receipt[None, :, None, None]
-            raw = torch.where(keep, raw, 0.)
-            decoded = torch.where(keep[..., 0], decoded, 0.)
-            receipt = torch.where(keep, receipt, 0.)
-        else:
-            active_receipt = active
+            # Preserve the actual located observations, even when another
+            # concept on this stream was edited by Attention.
+            altered = altered_rows(tick)[:len(receipt)]
+            receipt = torch.where(altered[..., None, None], 0., receipt)
         ids = s.bank.row_ids
         if hasattr(learning, 'coordinates'):
             learning.coordinates(owner.basic_percepts, s.bank, observed,

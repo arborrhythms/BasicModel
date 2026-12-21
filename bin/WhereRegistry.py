@@ -83,7 +83,8 @@ class WhereRegistry:
 
     def _box_table(self, device):
         """Each live range's first address, origin and shape, ``[R, 1 + 2 * axes]``."""
-        return self.encoding.box_table.to(device)
+        table = self.encoding.box_table
+        return table if table.device == device else table.to(device, non_blocking=True)
 
     def place(self, addresses):
         """The place ``[..., axes]`` of each address; an address below zero
@@ -160,7 +161,22 @@ class WhereRegistry:
         # Keep the registered leaf and its distance maps on their owner.
         grid = self.grid
         if grid.device != addresses.device:
-            grid = grid.to(addresses.device, non_blocking=True)
+            # The grid is fixed between version changes. A host-side
+            # reader must not drain the accelerator for every address.
+            if torch.is_grad_enabled() or torch.compiler.is_compiling():
+                grid = grid.to(addresses.device, non_blocking=True)
+            else:
+                from torch.utils._python_dispatch import _get_current_dispatch_mode
+                if _get_current_dispatch_mode() is not None or grid.is_inference():
+                    grid = grid.to(addresses.device, non_blocking=True)
+                else:
+                    key = (id(grid), grid._version, addresses.device, grid.dtype)
+                    entry = self.__dict__.get('_point_copy')
+                    if entry is None or entry[0] != key:
+                        # Device-to-host consumers require a completed copy.
+                        copy = grid.to(addresses.device, non_blocking=addresses.device.type != 'cpu')
+                        entry = self._point_copy = (key, copy)
+                    grid = entry[1]
         index = addresses.clamp_min(0).reshape(-1)
         if index.dtype != torch.long:
             index = index.long()
