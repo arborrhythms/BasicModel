@@ -597,12 +597,80 @@ class ResidentStages:
         return (*result[:-1], valid)
 
 
+def _history_ports(child, order, width, count, args, draws):
+    """Bucket write-only leading clocks, never an axis read by a reduction.
+
+    Require the complete use chain source -> index_copy -> [where] -> same
+    carried output, and no other reads. The caller crops the inactive suffix.
+    """
+    from ResidentMLX import Slot
+    candidates = {slot: i for i, slot in enumerate(order[:width])
+                  if args[i].ndim >= 2 and count <= args[i].size(0) <= count + 2
+                  and args[i].size(0) >= 32}
+    # Exploration draws are addressed only by the private scan cursor.
+    # Pad after drawing so the RNG consumes exactly the logical prefix.
+    padded, sizes = list(args), {}
+    def pad(i):
+        n = args[i].size(0)
+        capacity = (n + 31) // 32 * 32
+        if capacity > n:
+            sizes[i] = n
+            padded[i] = args[i].new_zeros((capacity, *args[i].shape[1:]))
+            padded[i][:n].copy_(args[i])
+    for slot in draws:
+        pad(order.index(slot))
+    if not candidates:
+        return tuple(padded), sizes
+    uses = {}
+    def visit(x, consumer):
+        if type(x) is Slot:
+            uses.setdefault(x, []).append(consumer)
+        elif isinstance(x, (list, tuple)):
+            for y in x:
+                visit(y, consumer)
+        elif isinstance(x, dict):
+            for y in x.values():
+                visit(y, consumer)
+    for j, item in enumerate(child.slots):
+        if item is not None:
+            visit(item[1], j)
+            if item[2]:
+                visit(item[2], j)
+    for i, slot in enumerate(child.results):
+        visit(slot, -1-i)
+    for slot, i in candidates.items():
+        users = uses.get(slot, ())
+        if not users or users[0] < 0:
+            continue
+        write = users[0]
+        op, a, kw = child.slots[write]
+        if op != torch.ops.aten.index_copy.default or kw or a[:2] != (slot, 0):
+            continue
+        result = child.results[i]
+        if result == write:
+            if users != [write] or uses[write] != [-1-i]:
+                continue
+        else:
+            if users != [write, result] or uses[write] != [result] or uses[result] != [-1-i]:
+                continue
+            op, a, kw = child.slots[result]
+            if op != torch.ops.aten.where.self or kw or a[1:] != (write, slot):
+                continue
+            # A per-row predicate might include the unpadded clock axis.
+            # Only the scalar all-lanes activity gate broadcasts unconditionally.
+            condition = child.slots[a[0]]
+            if condition is None or condition[0] != torch.ops.aten.any.default:
+                continue
+        pad(i)
+    return tuple(padded), sizes
+
+
 class NativeRuntime:
     """Cache one compiled function per layout. The tick count is not a shape."""
 
     backend = "mlx-native"
 
-    def __init__(self, capacity=8):
+    def __init__(self, capacity=16):
         if capacity < 1:
             raise ValueError("positive native layout capacity required")
         self.capacity = capacity
@@ -640,6 +708,7 @@ class NativeRuntime:
         start = time.perf_counter()
         plan, args = directory.scan_ports(args)
         child, order, draws, cursor, count, width = plan
+        args, sizes = _history_ports(child, order, width, count, args, draws)
         # contiguous() may preserve arbitrary singleton strides. Give
         # tracing and DLPack the same canonical layout used by the key.
         args = tuple(x.view(-1).view(x.shape) if x.is_contiguous() else x for x in args)
@@ -656,20 +725,28 @@ class NativeRuntime:
             self.audit_layouts.joinpath(f'{self._sequence:04}-{fingerprint}.json').write_text(
                 json.dumps(receipt, indent=2))
             self._sequence += 1
-        return self._run(key, lambda: child.module(order, draws, cursor),
-                         args, live, width, count, start)
+        results = self._run(key, lambda: child.module(order, draws, cursor),
+                            args, live, width, count, start)
+        return [x[:sizes[i]] if i in sizes else x for i, x in zip(live, results, strict=True)]
+
+    def _compile(self, body, args):
+        return compile_step(body, args)
+
+    def _method(self, key, build, args):
+        rebuild = key not in self.methods
+        if rebuild:
+            if len(self.methods) >= self.capacity:
+                del self.methods[next(iter(self.methods))]
+            self.methods[key] = self._compile(build(), args)
+        fn = self.methods.pop(key)
+        self.methods[key] = fn
+        return fn, rebuild
 
     def _run(self, key, build, args, live, width, count, start):
         import mlx.core as mx
         from BreakPacket import current
         device = args[0].device
-        rebuild = key not in self.methods
-        if rebuild:
-            if len(self.methods) >= self.capacity:
-                del self.methods[next(iter(self.methods))]
-            self.methods[key] = compile_step(build(), args)
-        fn = self.methods.pop(key)
-        self.methods[key] = fn
+        fn, rebuild = self._method(key, build, args)
         # MPS and MLX submit to distinct command queues. DLPack shares
         # storage, not command order. Synchronize once at the handoff.
         if device.type == "mps":

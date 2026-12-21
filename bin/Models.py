@@ -11715,7 +11715,7 @@ class BasicModel(BaseModel):
         ``what_projection`` learns the mapping.
         """
         memory = self._what_memory()
-        rows = []
+        positions, pressures, relations_batch, summaries, encoders = [], [], [], [], []
         detailed = []
         for b, question in enumerate(questions):
             if memory is not None and hasattr(memory, "what_context"):
@@ -11734,19 +11734,27 @@ class BasicModel(BaseModel):
             *relations, offset, _magnitude, where, target_where = question.context_values()
             # These six positions are integral. Keep their low bits through
             # both modular reductions, even beyond the float32 integer range.
-            positions = torch.tensor((int(offset), int(where), int(target_where),
-                                      sum(context["input_mask"]), sum(context["output_mask"]),
-                                      int(context["open_depth"])), dtype=torch.long, device=device)
-            pressure = torch.tensor([context["closure_pressure"]], dtype=torch.float32, device=device)
-            codes = torch.cat((encoder.encode_positions(positions),
-                               encoder.encode(pressure))).flatten().to(dtype=dtype)
+            positions.append((int(offset), int(where), int(target_where),
+                              sum(context["input_mask"]), sum(context["output_mask"]),
+                              int(context["open_depth"])))
+            pressures.append((context["closure_pressure"],))
+            relations_batch.append(relations)
+            encoders.append(encoder)
             input_summary = self._what_representation_summary(
                 context["input_representations"], device=device, dtype=dtype)
             output_summary = self._what_representation_summary(
                 context["output_representations"], device=device, dtype=dtype)
-            rows.append(torch.cat((torch.tensor(relations, device=device, dtype=dtype),
-                                   codes, input_summary, output_summary)))
-        tensor = torch.stack(rows, dim=0)
+            summaries.append(torch.cat((input_summary, output_summary)))
+        # Three uploads for the entire batch. Mixed splits retain their own periods.
+        addresses = torch.tensor(positions, dtype=torch.long, device=device)
+        pressure = torch.tensor(pressures, dtype=torch.float32, device=device)
+        if all(e is encoders[0] for e in encoders):
+            codes = torch.cat((encoder.encode_positions(addresses), encoder.encode(pressure)), 1).flatten(1)
+        else:
+            codes = torch.stack([torch.cat((e.encode_positions(a), e.encode(p))).flatten()
+                                 for e, a, p in zip(encoders, addresses, pressure, strict=True)])
+        tensor = torch.cat((torch.tensor(relations_batch, device=device, dtype=dtype),
+                            codes.to(dtype=dtype), torch.stack(summaries)), 1)
         return tensor, tuple(detailed)
 
     def choose_what_slot(self, question, *, conceptual_input,
@@ -21992,7 +22000,7 @@ class BasicModel(BaseModel):
             constituent_families = torch.cat((types.families[None].expand(B, -1), constituent_families), 1)
         return SentenceUnderstanding(root, lang[10][:, sid].reshape(B, 3, D), lang[11][:, sid],
             lang[10], lang[11], words, word_rows, valid,
-            self._sentence_primed_bank, torch.tensor(sid, device=root.device),
+            self._sentence_primed_bank, root.new_full((), sid, dtype=torch.long),
             constituents, constituent_valid, constituent_families,
             (None if getattr(self, '_percept_expected', None) is None else
              self._percept_expected.detach().clone()),

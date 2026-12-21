@@ -155,7 +155,7 @@ def run(args, parser, native, warming):
         with member_streams(streams, True):
             main(native, warming=True)
         gc.collect()
-        if torch.backends.mps.is_available():
+        if os.getenv("BASICMODEL_DEVICE") != "cpu" and torch.backends.mps.is_available():
             torch.mps.empty_cache()
         print('MEASURE admitted layouts', len(native.methods), flush=True)
         with member_streams(streams, False):

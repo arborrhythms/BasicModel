@@ -11406,7 +11406,19 @@ class PartSpace(Space):
         present = set()
         for surface in surfaces:
             present.update(surface.encode('utf-8', 'surrogateescape') if isinstance(surface, str) else bytes(surface))
-        located, read = torch.stack((self.byte_store_rows, self.form_part_rows[:256])).tolist()
+        # Host admission already knows the updated rows. Re-read only after
+        # external changes (including replacement and checkpoint restoration).
+        rows, parts = self.byte_store_rows, self.form_part_rows
+        cache = getattr(self, '_byte_admission', None)
+        tracked = not (rows.is_inference() or parts.is_inference())
+        if (tracked and cache is not None and cache[0] is rows and cache[1] is parts
+                and cache[2:4] == (rows._version, parts._version)):
+            located, read = map(list, cache[4:])
+        else:
+            located, read = torch.stack((rows, parts[:256])).tolist()
+            if tracked:
+                self._byte_admission = (rows, parts, rows._version, parts._version,
+                                        tuple(located), tuple(read))
         missing = [b for b in sorted(present) if b and (located[b] < 0 or read[b] < 0)]
         if not missing:
             return located
@@ -11419,8 +11431,12 @@ class PartSpace(Space):
         # Native leaves can be sensed before a repeated whole earns a form.
         for atom in atoms:
             identity.basic.reserve((atom,), ())
-        for b in missing:
+        for b, atom in zip(missing, atoms, strict=True):
             located[b] = store.hash_map[bytes([b])]
+            read[b] = atom
+        if tracked:
+            self._byte_admission = (rows, parts, rows._version, parts._version,
+                                    tuple(located), tuple(read))
         return located
 
     def fuse_parts(self, part_ids):

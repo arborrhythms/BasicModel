@@ -12031,3 +12031,46 @@ Merged four Codex branches cleanly onto `b3339d58c0` with zero conflicts, plus a
 - `torch.tensor` / `new_tensor` host allocations (`0.64–0.66 s`/brick): `Models.py:21965(_trial_understanding)` `0.132 s`, `SentenceAttends.py:4598(returned)` `0.103 s`, `Models.py:11707(_what_grammar_context)` `0.060 s` (`288` calls)
 - `MemberCut.py:80(observe_ordered)`: `0.139 s` (B2/B3), `0.309 s` (B0)
 - `NativeScan._run` GPU scan itself: `2.50–2.62 s` (`~310 words/s` GPU-only).
+
+## Native scan admission, WFF publication and place tracing from 529c1698cd
+
+CPU only. The scan reference switches the backend label to exercise native admission with PyTorch CPU graphs and the production LRU. No MLX or Metal timing is inferred from this run.
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+python -m pytest -q test/test_parallel_wff.py test/test_doc_links.py test/test_document_covers.py --tb=short
+python -m pytest -q test/test_resident_mlx.py test/test_mlx_training.py test/test_doc_links.py test/test_document_covers.py --tb=short -rs
+RUN_SLOW=1 RUN_SLOW_FRACTION=1 python -m pytest -q test/test_what_spacetime.py test/test_input_byte_addresses.py test/test_form_links_live_codes.py test/test_resident_mlx.py test/test_parallel_wff.py test/test_doc_links.py test/test_document_covers.py --tb=short -rs
+BASICMODEL_MLX_LAYOUTS=/tmp/layout65f python test/check_ring_parity.py --engine scan-cpu --rounds 32 --trial 1958787893 --audit-places --out /tmp/last65
+python test/check_ring_parity.py --engine resident-cpu --rounds 32 --trial 1958787893 --audit-places --unexplained-mass --out /tmp/places65
+python test/bench_tree_pump.py --batch-size 2 --sentences-per-brick 2 --bricks 2 --seed 1958787893 --no-backprop --sigma-pi-cost-critic --parallel-wff --dynamic-batch-rounds 32 --pack-drain
+MODEL_COMPILE=mlx-native python test/reference_scan.py --batch-size 2 --sentences-per-brick 2 --bricks 10 --seed 1958787893 --no-backprop --sigma-pi-cost-critic --prewarm-native --require-warm
+```
+
+**Results.** The three overlapping pytest invocations passed 184, 225 and 246 tests respectively. The final combined run used an existing FineWeb shard from the sibling BasicModel checkout via a local untracked symlink. It had no skips. The ten-brick CPU reference admitted ten layouts and had zero rebuilds on all ten measured bricks. Every paired reconstruction, word count and lane count matched rehearsal. Median measured admission CPU time was 0.149 s. The measured prefix covered 142 words in 34 sentences at 3.808 words/s including the first measured brick and 3.756 words/s on the final nine.
+
+**Caller cost.** The CPU scan parity command, repeated on the parent and patch with a thread clock from entry to `Page.repeat` until `_execute_scan` (now reported as `admit_cpu_s`), measured 1.245 → 0.955 s on the first brick and 0.448 → 0.173 s on the second. Both matched sequential execution exactly. These single paired timings include Python initialization on first use and exclude the executable itself. Pointwise metadata reuse avoids repeated meta computation for matching operator, shape, stride, dtype and literals. The round still visits ATen calls to identify current ports, effects, and random draws. Question coordinates now upload in three batches per context. Byte admission reuses its host receipt until either device table changes. The lexical target stem and field inverse still run.
+
+**Scope of reuse.** Ten history lengths (73 through 82) shared one CPU graph. Only write-only clock axes and indexed exploration draws are padded. The reference uses identical RNG consumption and trims the suffix. Between the two real 32-round admissions, the count of differing tensor port layouts fell from 94 to 76. The full model still specializes on changing occurrence, codebook and ephemeral shapes. The 16-entry LRU retains these specializations across a ten-brick rehearsal. A stream with more than 16 distinct geometries can still evict one. Single-executable generalization across all live geometry remains open.
+
+**Private WFF pin.** Four no-grad updates of a float32 [32,16,200,1024] journal under torch.profiler with profile_memory=True had a largest individual CPU allocation of 25 MiB for a 400 MiB journal. This measures allocation size, not peak RSS. The private path preserves frozen ticks and updates one address per lane. Exported and autograd paths retain functional storage. The packed dynamic CPU smoke completed four sentences, 16 words, 100% word units.
+
+**Place audit.** Both scan-cpu and resident-cpu matched sequential execution exactly on two bricks, including the trace. The audit keeps clones alive through publication and reads them after the brick. In the Metal receipt inspect the first differing place operation in the replay log and the ordered `place_trace.*` entries in `parameter-errors-*.json`. Each mismatched tensor includes a coordinate and both values. Check spans, brackets, first matching occurrence, gathered wires, quantization, prior registry, seat selection, scatter and key write in order.
+
+### ArborStudio handoff for native scan admission
+
+Run serially. Use the first run for throughput and the second only for attribution. Compare measured rebuilds, admission CPU time, outside-execution time, words/s and peak memory. Check the WFF run at the standard watermark and preserve the strict Metal parity verdict.
+
+```sh
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 PYTHONPATH=bin:test
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTORCH_ENABLE_MPS_FALLBACK=1
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+receipts=$(mktemp -d)
+bench() {
+  python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 1 --no-backprop --sigma-pi-cost-critic "$@"
+}
+MODEL_COMPILE=mlx-native bench --bricks 10 --prewarm-native --require-warm
+MODEL_COMPILE=mlx-native BASICMODEL_MLX_LAYOUTS="$receipts/layouts" bench --bricks 10 --prewarm-native --require-warm --host-profile "$receipts/host"
+MODEL_COMPILE=inductor bench --bricks 4 --dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm
+MODEL_COMPILE=none python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --out "$receipts/places"
+```

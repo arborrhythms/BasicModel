@@ -201,7 +201,7 @@ def raise_field(field, emphasis, geometry, issuing, owner):
     return source, delta.ne(0).any((0, 2))
 
 
-def apply(tick: Descent, request, compilation, pool=None, scorer=None):
+def apply(tick: Descent, request, compilation, pool=None, scorer=None, *, write_if=None):
     """Compile between ascent and descent. No grammar handle crosses this boundary."""
     import WffCompiler
     from IntensionProcess import apply as activate
@@ -209,7 +209,7 @@ def apply(tick: Descent, request, compilation, pool=None, scorer=None):
     model = reader.model
     codes = reader._walk_state.codebook_w
     composer = getattr(getattr(model, 'shared_encoding', None), 'wff_composer', None)
-    effects = WffCompiler.evaluate(request, compilation, codes, model.wff_assignments, pool, scorer, composer)
+    effects = WffCompiler.evaluate(request, compilation, codes, model.wff_assignments, pool, scorer, composer, write_if)
     if effects.witness is not None:
         from LocalLearning import local
         step = local(composer)

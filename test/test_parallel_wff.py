@@ -593,3 +593,19 @@ def test_native_tail_mixed_binary_unary_and_bfloat16_rounding():
             torch.testing.assert_close(result.idea, expected.idea)
             torch.testing.assert_close(result.values, expected.values)
             assert result.complete.all() and result.idea.dtype == dtype
+
+
+@torch.no_grad()
+def test_private_pin_reuses_storage_and_matches_functional_history():
+    from WffCompiler import _pin
+    for dtype in (torch.float32, torch.long, torch.bool):
+        bank = torch.zeros(3, 12, 16, 5, dtype=dtype)
+        reference = bank.clone()
+        for tick in range(14):
+            row = torch.tensor([tick, 11-tick, 0])
+            publish = torch.tensor([True, True, tick % 2 == 0])
+            active = torch.tensor(tick != 4)
+            value = torch.full_like(bank[:, 0], tick + 1)
+            reference = _pin(reference, value, row, publish & active)
+            assert _pin(bank, value, row, publish, active) is bank
+            assert torch.equal(bank, reference)

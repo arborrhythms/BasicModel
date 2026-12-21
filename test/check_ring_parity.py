@@ -27,6 +27,13 @@ def parameter_errors(reference, actual, names):
         difference = (left.double() - right.double()).abs()
         errors[name] = dict(max_abs=difference.max().item() if difference.numel() else 0.,
                             changed=int((left != right).sum()), dtypes=[str(left.dtype), str(right.dtype)])
+    # Trace names sort by visit and execution order. Report a scalar witness
+    # for every differing operation, including upstream address selection.
+    for name, error in errors.items():
+        if name.startswith('place_trace.') and error.get('changed'):
+            a, b = reference[name], actual[name].detach().cpu()
+            index = tuple((a != b).nonzero()[0].tolist())
+            error.update(index=index, sequential=a[index].item(), replay=b[index].item())
     key = 'precommit.sigma.0.' if 'precommit.sigma.0.steps' in reference else 'precommit.sigma.1.'
     if key + 'steps' in reference and key + 'steps' in actual:
         left = reference[key + 'steps'].double()
@@ -57,6 +64,18 @@ def execute(args, sequential):
     from Models import BasicModel
     from SentenceAttends import Attends
     from unittest.mock import patch
+
+    trace = {}
+    if args.audit_places:
+        import Places
+        from functools import partial
+        def snapshot(**ports):
+            # Keep the actual graph outputs live through Page.flush. No
+            # CPU read until the same boundary as the parameter digest.
+            for label, value in ports.items():
+                trace[f'place_trace.{len(trace):05}.{label}'] = value.detach().clone()
+        Places.readings = partial(Places.readings, audit=snapshot)
+        Places._meet_tensor = partial(Places._meet_tensor, audit=snapshot)
 
     def digest(x):
         data = x.detach().cpu().contiguous().reshape(-1).view(torch.uint8)
@@ -230,6 +249,8 @@ def execute(args, sequential):
                 if isinstance(module, MemberCut):
                     for field in ('codes', 'mean', 'centroid', 'samples', 'uses'):
                         ports[f'members.{name}.{field}'] = getattr(module, field)
+            ports.update(trace)
+            trace.clear()
             values.update(ports)
             record['parameters'].update((k, digest(x)) for k, x in ports.items())
         if args.audit_learning:
@@ -251,6 +272,9 @@ def execute(args, sequential):
             if names:
                 errors = parameter_errors(torch.load(snapshot, mmap=True, weights_only=True),
                                           values, names)
+                first = next((k for k in errors if k.startswith("place_trace.")), None)
+                if first:
+                    print("First differing place operation", first, errors[first], flush=True)
                 path = args.out / f'parameter-errors-{len(records)}.json'
                 path.write_text(json.dumps(errors, indent=2))
                 print('Parameter errors', len(records), errors, flush=True)
@@ -317,7 +341,7 @@ def main():
     p.add_argument('--audit-learning', action='store_true',
                    help='also compare pre-adoption sample sums, counts, unused mass and Q proposals')
     p.add_argument('--audit-places', action='store_true',
-                   help='compare the first-Pi place registry and member learner state after publication')
+                   help='trace prepublication place selection, keys, wires and member state')
     p.add_argument('--sigma-order', type=int, choices=(0, 1), default=1)
     p.add_argument('--cpu-bf16', action='store_true', help='explicitly autocast CPU batches for numerical replay')
     p.add_argument('--audit-sigma-steps', type=int, default=0, metavar='CAPACITY',
