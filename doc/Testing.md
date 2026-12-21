@@ -12357,3 +12357,31 @@ done
 Record words/s, rebuilds, scan and outside time, CPU caller time and both
 allocators' peaks. Monitor shared memory before increasing the cap. The MPS
 watermark does not limit the separate MLX allocator.
+
+## Codex mlx-compile-and-ports integration & ArborStudio gate (`e8e0ea6ec4`)
+
+Merged `origin/codex/mlx-compile-and-ports` (`3c4ca0cbb6` → `e8e0ea6ec4`, single append-only conflict in `doc/Testing.md`).
+Focused local CPU check passed **`252 passed, 1 failed`** (`test_resident_mlx.py`, `test_mlx_training.py`, `test_reference_ledger_tables.py`, `test_where_two_place.py`, `test_pump_programs.py::test_drain_tiling_keeps_every_address_and_endpoint_exact`, `test_doc_links.py`, `test_document_covers.py`); the lone failure is the already-known pre-existing `test/test_where_two_place.py::test_proprioception_where_code_uses_single_where_wires` importing removed `Proprioception.where_code` (deferred to Claude in [FutureWork](FutureWork.md)).
+
+Sequential `ArborStudio.local` receipts (`/tmp/int-arbor-c66/`, `BASICMODEL_DEVICE=mps`, `MODEL_AMP=bf16`, `PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35`, `PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30`, `mlx 0.33.0`):
+
+| Gate | Status | Key numbers & findings |
+| --- | --- | --- |
+| `1_mlx_brick_places` (`check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places`) | `EXIT=1` | **Entry root cause isolated to `place_trace.00001.text_grid` (`registry.grid[start:stop]`).** `place_trace.00000.text_offsets` matches exactly (`0` diff); `place_trace.00001.text_grid` differs across all `49,152` float32 elements (`max_abs: 1.021677`, `index [0, 0]`: `sequential=0.54905629` vs. `replay=0.00981431`), propagating into `00003.index_select`, `00004.span_band`, `00005.stack_lanes`, `00006.cat_wires`, `00011.muxed_slice`, `00046.gathered_wires`, `places.keys`, `places.wires`, and Brick 1 parameters (`46` Brick-0 diffs, `56` Brick-1 diffs). |
+| `2_ind_dyn_wff_pack` (`MODEL_COMPILE=inductor`, `B=48 S=4`, `bricks=4`, `--dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm`) | `EXIT=1` | **`ReferenceLedger.py:1336` `48 MiB` OOM cleared** (`MPS allocated: 8.21 → 7.71 GiB`, `-500 MiB`). Brick 0 compiled `graphs: 44` Inductor graphs (`550` words, `28.23 w/s`); Brick 1 OOMed at `WffCompiler.py:194` (`projection`, `256 bytes`) and `BreakPacket.py:263` (`_fold`, `512 bytes`) at `7.71 GiB allocated + 3.07 GiB other > 9.83 GiB`. |
+| `2b_ind_dyn_wff_pack_32` (`--dynamic-batch-rounds 32 --parallel-wff --pack-drain`) | `EXIT=1` | Same signature as `120`: cleared `ReferenceLedger.py:1336`, OOMed at `BreakPacket.py:263` (`7.71 GiB allocated + 3.08 GiB other > 9.83 GiB`). |
+| `3a_base` (`MODEL_COMPILE=mlx-native`, default env, `B=48 S=4`, 10 bricks, `--prewarm-native --require-warm`) | **`EXIT=0`** | **New steady high `175.15 words/s`** (`7,241` words in `41.34 s`, **`+4.92 w/s`** vs. `56e070eeeb` `170.23`, **`+1.90 w/s`** vs. `8921dd2b42` `fuse=8` `173.25`; agg `163.64 w/s`; prewarm `67.87 s`). **B0–B9:** `194.37 / 174.44 / 182.65 / 166.52 / 175.63 / 183.00 / 181.23 / 177.48 / 168.07 / 169.41 w/s`; `exec_s: 2.190–2.807 s`; `out_s: 1.844–2.283 s`; `admit_cpu_s: 0.101–0.111 s`; `rebuilt=False × 10`; `graphs=0`, `mlx_rebuilds=0`; `mlx_peak_mib: 1,376.3 MiB` (`-19.2 MiB` vs. `1,395.5`); `driver: 6,166–9,508 MiB`; `100.0%` word units. |
+| `3b_fuse8` (`MLX_MAX_FUSE_DISTANCE=8`) | **`EXIT=0`** | `STEADY: 174.28 words/s` (peak B0 **`195.75 w/s`**; B0–B9 `195.75 / 176.58 / 183.59 / 165.66 / 171.40 / 179.67 / 177.19 / 175.07 / 168.86 / 172.14 w/s`; `exec_s: 2.161–2.736 s`; `out_s: 1.862–2.325 s`; `rebuilt=False × 10`; `mlx_peak_mib: 1,401.6 MiB`). |
+| `3c_fuse8_keep` (`MLX_MAX_FUSE_DISTANCE=8 BASICMODEL_MLX_KEEP_CACHES=1`) | `EXIT=1` | Dual-allocator OOM at `BreakPacket.py:274` (`MPS allocated: 6.77 GiB, other allocations: 3.21 GiB, max allowed: 9.83 GiB`, `256 bytes`). Skipping both `torch.mps.empty_cache()` and `mx.clear_cache()` exceeds the `0.35` watermark. |
+| `3d_fuse8_keep_wired1024` (`+ BASICMODEL_MLX_WIRED_LIMIT_MIB=1024`) | `EXIT=1` | Identical dual-allocator OOM at `BreakPacket.py:274` (`6.77 + 3.21 > 9.83 GiB`). |
+| `3f_audit_host` (`MODEL_COMPILE=mlx-native BASICMODEL_MLX_AUDIT=1 --host-profile`) | **`EXIT=0`** | Attribution run (`167.94 w/s` steady with profiler overhead). Lowering confirmed: `narrow: 30, checks: 90 -> grouped_checks: 21, concat64: 13 -> three_piece: 8, search: 2 (17–19 steps), topk_sort: 2`. |
+
+`3f_audit_host` `outside_execute_s` (`2.13–2.21 s`) breakdown (`host_inclusive` + `pstats` in `brick-1.prof` / `brick-9.prof`):
+
+- `SentenceAttends._pending_mask` (`condition`, `12,528–13,722` `torch.where` calls): **`660 ms` (B1) → `853 ms` (B9)**
+- `Spaces._concept_rung_presence` (12 calls): **`313 ms` (B1) → `472 ms` (B9)** (`14.7% → 21.4%` of `out_s`, growing across bricks)
+- `FieldReverse._reverse_core` (2 calls): **`385 ms` (B1) → `408 ms` (B9)** (`18.1–19.1%`)
+- `Models._lex_embed_stem` (1 call): **`325 ms` (B1) → `328 ms` (B9)** (`14.9–15.3%`)
+- Host alloc/sync churn: `Tensor.new_tensor` (`207–367 ms`), `torch.tensor` (`90–134 ms`), `MLXTraining.__torch_dispatch__` (`178 ms`, `8,380` calls), `MemberCut.observe_ordered` (`138–139 ms`), `TemporaryPools.closure` (`131 ms` B9), `_mps_deviceSynchronize` (`133 ms`), `_mps_emptyCache` (`33 ms`).
+- Negligible items (`< 2%` combined): `symbols` (`0.17 ms`), `pos` (`3.1 ms`), `present` (`1.7 ms`), `draws` (`0.4–2.5 ms`), `strokes` (`0.001 ms`), `checks` (`27–31 ms`).
+
