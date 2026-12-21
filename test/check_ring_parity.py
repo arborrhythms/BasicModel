@@ -74,6 +74,33 @@ def execute(args, sequential):
             # CPU read until the same boundary as the parameter digest.
             for label, value in ports.items():
                 trace[f'place_trace.{len(trace):05}.{label}'] = value.detach().clone()
+        from WhereRegistry import WhereRegistry
+        from BasicPercepts import WHERE_WIRES
+        import BasicPercepts
+        encode = WhereRegistry.encode_span
+        def locate(registry, name, spans):
+            if name != 'text' or trace:
+                return encode(registry, name, spans)
+            start, stop = registry.slices[name]
+            snapshot(text_offsets=spans, text_grid=registry.grid[start:stop])
+            with patch.object(registry, 'point_band', partial(registry.point_band, audit=snapshot)):
+                result = encode(registry, name, spans)
+            snapshot(span_band=result)
+            return result
+        WhereRegistry.encode_span = locate
+
+        def trace_mux(fn):
+            def traced(what, wires, *rest):
+                # Only the first text bank feeds the observed opening. A
+                # recurrent body is traced once versus N eager invocations.
+                if not trace or not next(reversed(trace)).endswith('.span_band'):
+                    return fn(what, wires, *rest)
+                snapshot(stack_lanes=wires[..., :WHERE_WIRES, :])
+                out = fn(what, wires, *rest)
+                snapshot(cat_wires=out[..., what.shape[-1]:what.shape[-1]+2*WHERE_WIRES])
+                return out
+            return traced
+        BasicPercepts.muxed = trace_mux(BasicPercepts.muxed)
         Places.readings = partial(Places.readings, audit=snapshot)
         Places._meet_tensor = partial(Places._meet_tensor, audit=snapshot)
 

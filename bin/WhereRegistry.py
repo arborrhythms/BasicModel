@@ -137,14 +137,29 @@ class WhereRegistry:
             places = self.place(addresses)
             grid = self.encoding.encode_place(places.clamp_min(0)).float()
             grid.masked_fill_((places[:, :1] < 0), 0.)
-            return torch.nn.Parameter(grid.to(TheDevice.get()), requires_grad=True)
+            # Equal coordinates have identical fixed wires on that axis.
+            # Include the unassigned-address sentinel (-1) as its own class.
+            result = torch.nn.Parameter(grid.to(TheDevice.get()), requires_grad=True)
+            maps = []
+            for axis in range(len(self.axes)):
+                unique, inverse = torch.unique(places[:, axis], return_inverse=True)
+                if unique.numel() * 2 >= len(grid):
+                    maps.append(None)
+                    continue
+                representative = torch.full_like(unique, len(grid))
+                representative.scatter_reduce_(0, inverse, addresses, 'amin')
+                maps.append((representative.to(result.device), inverse.to(result.device)))
+            self.distance_maps = tuple(maps)
+            return result
 
-    def point_band(self, addresses):
+    def point_band(self, addresses, *, audit=None):
         """The single-corner ``POINT_WIRES`` rows at registry ``addresses``;
         an address below zero makes no location claim and reads nothing."""
         if self.grid.device != addresses.device:
             self.grid.data = self.grid.data.to(addresses.device)
         rows = self.grid.index_select(0, addresses.clamp_min(0).reshape(-1).to(torch.long))
+        if audit is not None:
+            audit(endpoint_addresses=addresses, index_select=rows)
         rows = rows.reshape(*addresses.shape, self.grid.shape[-1])
         return torch.where((addresses >= 0)[..., None], rows, rows.new_zeros(()))
 
@@ -156,7 +171,9 @@ class WhereRegistry:
         valid = (start >= 0) & (stop > start)
         lo = torch.where(valid, start, -1)
         hi = torch.where(valid, torch.maximum(start, stop - 1), -1)
-        return torch.cat((self.point_band(lo), self.point_band(hi)), -1)
+        # A single grid gather keeps the start/end pair contiguous through
+        # the resident opening, including repeated and invalid addresses.
+        return self.point_band(torch.stack((lo, hi), -1)).flatten(-2)
 
     def box_band(self, min_place, max_place):
         """The 2-place ``WHERE_WIRES`` code for axis-aligned 2D/3D corners
@@ -214,6 +231,7 @@ class WhereRegistry:
             # A built grid stays built in the copy: a captured reader of the
             # copied model meets a plain attribute too.
             copied.grid = deepcopy(self.grid, memo)
+            copied.distance_maps = deepcopy(getattr(self, 'distance_maps', None), memo)
         return copied
 
     def intervals(self, name, indices):

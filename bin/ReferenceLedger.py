@@ -1323,25 +1323,39 @@ class ReferenceLedger(nn.Module):
         return self.resolve_seats(code, identities, candidate, occurrence)
 
     def resolve_seats(self, code, identities, candidate, occurrence):
+        # At B=48 the event cross product alone can occupy hundreds of MiB.
+        # Tile queries, never the time axis (first name and oldest event win).
+        inputs = torch.broadcast_tensors(code, identities, candidate, occurrence)
+        shape = inputs[0].shape
+        tile = max(1, (1 << 21) // len(self.event_rows))
+        if inputs[0].numel() <= tile:
+            return self._resolve_tile(*inputs)
+        tiles = zip(*(x.reshape(-1).split(tile) for x in inputs), strict=True)
+        return torch.cat([self._resolve_tile(*part) for part in tiles]).reshape(shape)
+
+    def _resolve_tile(self, code, identities, candidate, occurrence):
         rows = self.entry_rows
         def match(column, value):
             return self.entry_live & (rows[:, column] == value[..., None])
         direct = match(E_KEY, code)
         names = self.name_live & (self.name_rows[:, N_MENTION] == code[..., None])
-        token = self.name_rows[:, N_TOKEN].index_select(0, names.long().argmax(-1).reshape(-1)).view_as(code)
+        token = self.name_rows[:, N_TOKEN].index_select(0, names.byte().argmax(-1).reshape(-1)).view_as(code)
         named = match(E_KEY, token) & names.any(-1, keepdim=True)
         events = self.event_rows
-        hit = self.event_live & (events[:, V_CODE] == code[..., None]) & (events[:, V_ROLE] == 0)
+        hit = (self.event_live & (events[:, V_ROLE] == 0)) & (events[:, V_CODE] == code[..., None])
         seats = events[:, V_SEAT].clamp(0, len(rows) - 1).expand_as(hit)
-        actors = self.entry_live & (torch.zeros_like(direct, dtype=torch.long).scatter_add(-1, seats, hit.long()) > 0)
+        # Membership is OR, including repeated seats with more than 255 hits.
+        actors = torch.zeros_like(direct, dtype=torch.uint8)
+        actors.scatter_reduce_(-1, seats, hit.byte(), 'amax')
+        actors = self.entry_live & actors.bool()
         oldest = torch.where(actors, rows[:, E_BIRTH], _BIG).argmin(-1)
         found = torch.where(actors.any(-1), oldest, -1)
-        found = torch.where(named.any(-1), named.long().argmax(-1), found)
+        found = torch.where(named.any(-1), named.byte().argmax(-1), found)
         found = torch.where(candidate, -1, found)
-        found = torch.where(direct.any(-1), direct.long().argmax(-1), found)
+        found = torch.where(direct.any(-1), direct.byte().argmax(-1), found)
         identity = (match(E_NATIVE, identities) | match(E_SYMBOL, identities) | match(E_TRANSIENT, identities))
-        unique = (identities >= 0) & (identity.sum(-1) == 1)
-        return torch.where(candidate | occurrence, found, torch.where(unique, identity.long().argmax(-1), -1))
+        unique = (identities >= 0) & (identity.sum(-1, dtype=torch.int32) == 1)
+        return torch.where(candidate | occurrence, found, torch.where(unique, identity.byte().argmax(-1), -1))
 
     def journal_codes(self, identities):
         """Resolve journal mentions without first decoding their integer ids.

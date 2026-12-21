@@ -11747,15 +11747,17 @@ class BasicModel(BaseModel):
             output_summary = self._what_representation_summary(
                 context["output_representations"], device=device, dtype=dtype)
             summaries.append(torch.cat((input_summary, output_summary)))
-        # Three uploads for the entire batch. Mixed splits retain their own periods.
+        # Keep positions integral. Upload the two real-valued features together.
         addresses = torch.tensor(positions, dtype=torch.long, device=device)
-        pressure = torch.tensor(pressures, dtype=torch.float32, device=device)
+        features = torch.tensor([(*r, *p) for r, p in zip(relations_batch, pressures, strict=True)],
+                                dtype=torch.float64 if dtype == torch.float64 else torch.float32, device=device)
+        pressure = features[:, -1:].float()
         if all(e is encoders[0] for e in encoders):
             codes = torch.cat((encoder.encode_positions(addresses), encoder.encode(pressure)), 1).flatten(1)
         else:
             codes = torch.stack([torch.cat((e.encode_positions(a), e.encode(p))).flatten()
                                  for e, a, p in zip(encoders, addresses, pressure, strict=True)])
-        tensor = torch.cat((torch.tensor(relations_batch, device=device, dtype=dtype),
+        tensor = torch.cat((features[:, :-1].to(dtype),
                             codes.to(dtype=dtype), torch.stack(summaries)), 1)
         return tensor, tuple(detailed)
 
@@ -15048,6 +15050,14 @@ class BasicModel(BaseModel):
             object.__setattr__(self.perceptualSpace, '_omission_prepare',
                 (lambda surface, spans, cover: prepare_omission(self, surface, spans, cover)) if self.word_brackets and not target_only else None)
             try:
+                if (target_only and self.word_brackets and getattr(ps, '_occurrence_width', 0)
+                        and torch.is_tensor(ps._staged_unit_bytes) and ps.form_links is not None
+                        and getattr(ps.percept_store, 'identity', None) is not None):
+                    # Scoring consumes only the native byte ids and offsets. No
+                    # cover search, word synthesis or form admission is needed.
+                    compact = ps._stem_bytes(ps._staged_unit_bytes.shape[0])
+                    ps._forward_input = ps._native_target(compact, compact)
+                    return in_sub
                 self.perceptualSpace.embed_stem(in_sub)
             finally:
                 ps._staged_unit_spans = None

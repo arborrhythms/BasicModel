@@ -169,7 +169,7 @@ class Directory:
 
     def run(self, engine, inputs):
         import time
-        from NativeScan import compile_page
+        from NativeScan import compile_page, _layout_limit
         page, ports = self.prune()
         if ports is not None:
             by_slot = dict(zip(self.sources, inputs, strict=True))
@@ -180,7 +180,7 @@ class Directory:
         rebuilt = key not in engine.methods
         start = time.perf_counter()
         if rebuilt:
-            if len(engine.methods) >= 8:
+            if len(engine.methods) >= _layout_limit():
                 del engine.methods[next(iter(engine.methods))]
             engine.methods[key] = compile_page(page.module(), inputs, round_methods=engine.round_methods)
         execute = engine.methods[key]

@@ -115,3 +115,20 @@ def test_local_field_factor_is_exact_and_autograd_ties_reach_both_ports():
     b = entries.clone().requires_grad_()
     gradients = torch.autograd.grad(lesser(a, b).sum(), (a, b))
     assert all(torch.equal(g, torch.ones_like(a)) for g in gradients)
+
+
+def test_axis_sharing_restores_exact_distances_including_gaps_before_softmax():
+    from FieldReverse import where_match
+    registry = WhereRegistry([('text', 256, (1, 0, 0)),
+                              ('image', (5, 7), (1, 1, 1)),
+                              ('symbols', (1, 1, 600), (0, 0, 1), 400)])
+    grid = registry.grid.detach()
+    wires = torch.rand(2, 7, WHERE_WIRES, device=grid.device)
+    assert sum(m is not None for m in registry.distance_maps) == 2
+    with torch.no_grad():
+        reference = where_match(wires, grid, registry.axes, 3.)
+        for tiled in (False, True):
+            actual = where_match(wires, grid, registry.axes, 3.,
+                                 distance_maps=registry.distance_maps,
+                                 tiled=tiled, tile_elements=24000)
+            assert torch.equal(actual, reference)

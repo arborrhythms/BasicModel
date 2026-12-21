@@ -12215,3 +12215,145 @@ Hardware-only Item 1.0 sweep on `ArborStudio.local` (`PYTORCH_MPS_HIGH_WATERMARK
 | `B3a_norm_concepts_age100` (`NormalizeConcepts=true` explicit, fresh MPS `bf16`) | **`EXIT=0`** | **PASSED in `53.63 s`** — `one word: 8/8`, `recognise a form: 8/8`, **`echo: 19/19`**, `Felix: 10/11`, `speed: 1.66`, `chart_speed: 5.47`. |
 | `B3b_parthood_mps` (`test_graph_idea_homomorphism.py` on MPS `bf16` vs. CPU `fp32`) | `EXIT=1` | **`5 passed, 2 failed` identically on both MPS `bf16` (`14.48 s`) and CPU `fp32` (`24.08 s`)** — zero MPS/`bf16` regression (`test_graph_intersection_union_and_overlap_with_visualize` and `test_taxonomic_codes_replicate_graph_mereology_after_placement_trials`: `0.09901817 < 0.08385254`). Pre-existing failure queued for Claude. |
 
+## Native MLX admission, place inputs and ledger scratch on CPU (8921dd2b42)
+
+The ArborStudio baseline remains 170.23 words/s steady. The following CPU
+measurements cover the code shared with that run. They cannot establish the
+200 words/s target, native MLX parity or the Metal allocation high-water mark.
+
+### Reproduction
+
+Use the BasicModel Python environment with the parent WikiOracle documentation
+available at `../doc`. Run serially. The seed and trial below replay existing
+benchmark cases. Tests do not set a seed.
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+r=$(mktemp -d)
+BASICMODEL_MLX_AUDIT=1 MODEL_COMPILE=mlx-native python test/reference_scan.py --batch-size 2 --sentences-per-brick 2 --bricks 2 --seed 1 --no-backprop --sigma-pi-cost-critic --host-profile "$r/cpu"
+python test/check_ring_parity.py --engine stages-cpu --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --out "$r/places"
+python test/bench_tree_pump.py --batch-size 2 --sentences-per-brick 2 --bricks 2 --seed 1958787893 --no-backprop --sigma-pi-cost-critic --parallel-wff --dynamic-batch-rounds 32 --pack-drain
+RUN_SLOW=1 RUN_SLOW_FRACTION=1 python -m pytest -q test/test_resident_mlx.py test/test_mlx_training.py test/test_reference_ledger_tables.py test/test_reference_close.py test/test_where_two_place.py test/test_parallel_wff.py test/test_single_pump.py test/test_math_chain.py::test_text_target_preserves_the_live_batch_attention_and_source test/test_retire_mode.py::test_surface_silence_uses_the_real_empty_embedding test/test_what_training.py::test_past_and_future_text_answers_are_scored_in_input_space test/test_doc_links.py test/test_document_covers.py --tb=short -rs
+```
+
+The combined run had **327 passed, 2 failed, 4 skipped**. Both MLX suites
+passed, including real two-brick eager/scan/indexed parameter and loss checks.
+The base still tests the removed `Proprioception.where_code` in
+`test_proprioception_where_code_uses_single_where_wires`. The live lexical
+WFF close test reported zero publications on this run after passing in the
+first run. Its intermittency is recorded in [Future Work](FutureWork.md).
+The existing phase harness could not run four MTM reidentification cases
+because the registry has no producing lesson. No test criteria were changed.
+
+`reference_scan.py` substitutes a CPU functional FX interpreter for the native
+runtime. The backend selector exercises native admission without importing MLX.
+The two profiled trials used the same initial benchmark seed, different process
+starts and independent member streams. Both measured layouts required FX builds.
+The measured Brick 1 had 17 words and 79 recurrent ticks. Reconstruction was
+identical on both bricks (0.6563686728477478 and 0.678040623664856).
+These single observations include profiling overhead and machine load.
+
+| CPU Brick 1 | Before | After |
+| --- | ---: | ---: |
+| Caller CPU seconds | 11.171 | 10.541 |
+| Wall seconds | 11.500 | 10.545 |
+| Words/s | 1.478 | 1.612 |
+| Admission caller ms | 536.56 | 383.21 |
+| Lexical stem ms | 33.16 | 12.42 |
+| Concept rung presence ms | 150.38 | 68.88 |
+| Reverse core ms | 69.09 | 52.34 |
+| Grid distance match ms | 37.53 | 15.14 |
+
+With `--host-profile`, each TREE record now includes `host_inclusive`. The
+denominator on CPU Brick 1 was 6.747 s outside the 3.798 s FX loop, including
+compilation. Word symbol lookup took 0.193 ms (0.003%), POS preparation
+3.106 ms (0.046%), present 0.038 ms (0.001%), draw staging 0.331 ms (0.005%),
+stroke flush 0.002 ms (<0.001%) and packet folding, packing and decoding
+3.289 ms (0.049%). Inclusive entries can overlap. In particular charge_reading
+calls the reverse core. This sample did not call the answer-only stem. Its new
+path gathers the live byte rows and offsets directly and avoids computing
+unused word covers and event synthesis. The fixed grid shares axis distances
+only in no-grad mode, restoring **every address** before summation and softmax.
+
+Two consecutive staged CPU bricks matched sequential execution exactly on
+trial 1958787893, including the upstream place trace, parameters, reconstruction,
+strokes, ring and MTM. The packed WFF smoke completed four sentences and
+16 words in 6.023 s. Brick 1 had six words in 1.952 s (3.074 words/s) and
+zero graph or program rebuilds. This was an eager CPU run at B=2, S=2.
+
+The final focused check passed **217/217** in 55.38 s, including all
+document links and covers.
+
+```sh
+python -m pytest -q test/test_resident_mlx.py test/test_doc_links.py test/test_document_covers.py test/test_reference_ledger_tables.py test/test_where_two_place.py::test_axis_sharing_restores_exact_distances_including_gaps_before_softmax test/test_pump_programs.py::test_drain_tiling_keeps_every_address_and_endpoint_exact --tb=short
+```
+
+### Lowering and memory
+
+On both traced layouts the recurrent body contained 30 int64 writes and 90
+operand checks. Grouping equal-shaped masks takes the number of all-reductions
+from 90 to 20 per tick. Every index and payload still participates. Of 13 int64
+slice updates, 8 still need three pieces. The other 5 omit empty slices.
+Two searches take 17 binary-search steps in total. Both top-k operations retain
+full sorting because partition alone changes ordering and equal-score choices.
+Counts are static per traced body, before backend fusion.
+
+Native prewarm reserves at least one specialization per requested brick.
+`BASICMODEL_MLX_LAYOUT_CAPACITY` overrides the limit on both engines. Zero
+retains all admitted programs for the process lifetime. A 76-layout CPU cache
+test checks a second traversal without evictions. This preserves exact shape
+guards for occurrence reductions and ephemeral slices. It does not merge 76
+port shapes into a single executable. Unbounded retention can increase memory.
+
+The ledger test exercises 12,288 queries against 512 entries and 2,048 events.
+The old int64 actor destination alone was 48 MiB. Query tiles now bound each
+new tensor in this case to at most 4 MiB. Byte maximum implements membership
+even for 256 repeated hits, where a byte sum could wrap. This bounds individual
+allocations, not total driver memory.
+
+The place probe follows text offsets, grid inputs, endpoint addresses, the
+single paired index_select, invalid-span masking, lane stacking, concatenation,
+table slicing, unflatten/select, padding and gather before key publication.
+On CPU the span-band and unflatten/select digests matched on both admissions.
+If Metal diverges, compare the first differing label and coordinates in
+`replay.log` and `parameter-errors-*.json`. A difference greater than one
+cannot come from rounding two valid wires in [0, 1].
+
+### ArborStudio handoff
+
+Run each process separately. Check exact Metal ring parity before interpreting
+split-page throughput. Use the profile run only for attribution. The cache
+limit defaults to 128 MiB for the split page and the existing MLX policy for
+native scan. Zero requests unlimited cache. Wired memory is unchanged unless
+explicitly set. Keeping caches never removes the MPS-to-MLX synchronization.
+
+```sh
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 PYTHONPATH=bin:test
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTORCH_ENABLE_MPS_FALLBACK=1
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+r=$(mktemp -d)
+bench() {
+  python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 1 --no-backprop --sigma-pi-cost-critic "$@"
+}
+MODEL_COMPILE=none python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --out "$r/places"
+MODEL_COMPILE=inductor bench --bricks 4 --dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm
+MODEL_COMPILE=mlx-native BASICMODEL_MLX_AUDIT=1 bench --bricks 10 --prewarm-native --require-warm --host-profile "$r/host"
+for engine in mlx-native mlx-brick; do
+  for distance in 0 8; do
+    for recompute in 0 1; do
+      MODEL_COMPILE="$engine" MLX_MAX_FUSE_DISTANCE="$distance" MLX_COMPILE_RECOMPUTE="$recompute" bench --bricks 10 --prewarm-native --require-warm >"$r/$engine-$distance-$recompute.log" 2>&1 || break
+    done
+  done
+  for keep in 0 1; do
+    for cap in 128 1024 0; do
+      MODEL_COMPILE="$engine" BASICMODEL_MLX_KEEP_CACHES="$keep" BASICMODEL_MLX_CACHE_LIMIT_MIB="$cap" bench --bricks 10 --prewarm-native --require-warm >"$r/$engine-cache-$cap-$keep.log" 2>&1 || break
+    done
+  done
+  MODEL_COMPILE="$engine" BASICMODEL_MLX_WIRED_LIMIT_MIB=1024 bench --bricks 10 --prewarm-native --require-warm
+done
+```
+
+Record words/s, rebuilds, scan and outside time, CPU caller time and both
+allocators' peaks. Monitor shared memory before increasing the cap. The MPS
+watermark does not limit the separate MLX allocator.

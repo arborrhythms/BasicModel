@@ -302,7 +302,10 @@ def reconcile(state, pool, store):
     identity = torch.where(promoted, rows[..., E_SYMBOL], rows[..., E_TRANSIENT])
     selected = torch.where(live[..., None], torch.stack((tag, identity), -1).to(refs), 0)
     write_ref = eligible & ((first[..., 0] == chunks.SYMBOL) | (first[..., 0] == chunks.IDENTITY_REF))
-    result = [value.clone() for value in state]
+    # Preserve private ownership of untouched columns. Both edited columns
+    # below already get fresh storage from stack/where.
+    result = [v if i in (chunks.REFS, chunks.IDENTITY) else v.clone()
+              for i, v in enumerate(state)]
     result[chunks.REFS] = torch.stack((torch.where(write_ref[..., None], selected, first), second), -2)
     result[chunks.IDENTITY] = torch.where(eligible, torch.where(live, selected[..., 1], -1),
                                           state[chunks.IDENTITY])
@@ -322,7 +325,7 @@ def _reconcile_tensor(state, entries):
     vals = entries._reconcile_vals
     tags = torch.where(candidate, chunks.IDENTITY_REF, chunks.OCCURRENCE)
     matches = (keys[:, 0] == tags[..., None]) & (keys[:, 1] == addresses[..., None]) & (keys[:, 0] != 0)
-    values = vals[matches.long().argmax(-1)]
+    values = vals[matches.byte().argmax(-1)]
     selected = torch.where(matches.any(-1, keepdim=True), values, 0)
     live = selected[..., 0] != 0
     write_ref = eligible & ((first[..., 0] == chunks.SYMBOL) | (first[..., 0] == chunks.IDENTITY_REF))

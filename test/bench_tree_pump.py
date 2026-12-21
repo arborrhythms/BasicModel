@@ -18,6 +18,32 @@ from SentenceAttends import Attends
 from test_item10_sentence_bricks import _install_space_cut
 
 
+def host_shares(trace, outside):
+    """Inclusive caller wall times. Nested rows overlap and must not be summed."""
+    import pstats
+    sections = {
+        'symbols': ('Models.py', ('_word_symbol_rows', '_word_symbol_concept_ids')),
+        'pos': ('PartsOfSpeech.py', ('prepare_values',)),
+        'present': ('Models.py', ('present',)),
+        'draws': ('MLXTraining.py', ('_scan_draws',)),
+        'strokes': ('LocalLearning.py', ('flush_strokes',)),
+        'checks': ('BreakPacket.py', ('_fold', '_pack', '_decode')),
+        'stem': ('Models.py', ('_lex_embed_stem',)),
+        'reverse': ('FieldReverse.py', ('_reverse_core',)),
+        'reading': ('Models.py', ('charge_reading',)),
+        'rung': ('Spaces.py', ('_concept_rung_presence',)),
+    }
+    stats = pstats.Stats(trace).stats
+    result = {}
+    for key, (file, names) in sections.items():
+        entries = [v for (path, _, name), v in stats.items()
+                   if Path(path).name == file and name in names]
+        seconds = sum(v[3] for v in entries)
+        result[key] = dict(calls=sum(v[1] for v in entries), ms=round(seconds*1000, 3),
+                           pct=round(100*seconds/outside, 3) if outside > 0 else None)
+    return result
+
+
 def member_streams(states, warming):
     """Match admission entropy across rehearsal and measurement, fresh per trial."""
     from MemberCut import MemberCut
@@ -145,7 +171,11 @@ def run(args, parser, native, warming):
         import gc
         if compiler == 'mlx-native':
             from NativeScan import NativeRuntime
+            # Rehearse every brick once. A shorter LRU would evict the
+            # first layout immediately before replay of a long admission.
             native = NativeRuntime()
+            if 'BASICMODEL_MLX_LAYOUT_CAPACITY' not in os.environ:
+                native.capacity = max(native.capacity, args.bricks)
         elif compiler in ('inductor-round', 'inductor-brick', 'mlx-brick'):
             from CompiledBrick import Engine
             native = Engine(compiler)
@@ -296,12 +326,13 @@ def run(args, parser, native, warming):
             if args.drain_elements is not None and args.drain_elements < 0:
                 parser.error('negative tile size')
 
-            def controlled_match(*inputs, tiled=False):
+            def controlled_match(*inputs, tiled=False, distance_maps=None):
                 size = args.drain_elements
                 result = original_match(*inputs, tiled=tiled if size is None else bool(size),
-                                        tile_elements=size)
+                                        tile_elements=size, distance_maps=distance_maps)
                 if args.check_drain:
                     with torch.no_grad():
+                        # Independent full-address oracle, including repeated coordinates.
                         other = original_match(*inputs, tiled=True,
                                                tile_elements=max(1, (size or (1 << 23)) // 4))
                         drain_errors.append((result.detach() - other).abs().amax())
@@ -696,6 +727,8 @@ def run(args, parser, native, warming):
                     report[kind] = runtime.last_call
                     if 'execute_s' in runtime.last_call:
                         report['outside_execute_s'] = wall - runtime.last_call['execute_s']
+                if args.host_profile:
+                    report['host_inclusive'] = host_shares(trace, report.get('outside_execute_s', wall))
                 if args.profile_submit:
                     report['exclusive_thread_ms'] = report.pop('exclusive_ms')
                 if stream and (owner._active_stream_plan.refill_until or args.continuous_refill):
