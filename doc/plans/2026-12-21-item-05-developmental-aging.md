@@ -71,7 +71,9 @@ explain the stall:
 2. **`context → Sleep → question` protocol.** `bin/Teacher.py` currently has
    zero calls to `Sleep` or memory consolidation. For durable naming and
    knowledge tasks, process the multimodal `context`, run a `Sleep` /
-   consolidation pass, and then present the question.
+   consolidation pass, and then present the question. During teaching,
+   `context` is parsed as a user/teacher assertion with trust set to `1.0`
+   (ordinary conversational/optimal runtime keeps its default trust semantics).
 3. **Questions must enter `InputSpace` (retire hidden `WhatQuestion.prompt`).**
    Today `bin/Assessment.py` feeds only `case.text` into `InputSpace` and
    stores `case.prompt` (`"What is this?"`, `"Who ran?"`, etc.) on
