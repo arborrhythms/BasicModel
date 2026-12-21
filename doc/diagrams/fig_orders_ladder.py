@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Draw the ramified orders ladder (Appendix A of FormalSpec)."""
 from gen_diagrams import (
-    BLUE, BLUE_DK, BLUE_L, GRY, GRY_L, MARKERS, ORG, ORG_L, PURP, RED,
-    card, figure, ortho, rect, txt, write,
+    BLUE, BLUE_DK, BLUE_L, GRY, GRY_L, ORG, ORG_L, PURP, RED,
+    card, spec_figure, ortho, rect, txt, write,
 )
 
 FILENAME = "orders_ladder.svg"
@@ -47,43 +47,35 @@ def make():
     # Lower arrows (right)
     b.append(ortho([(978, 196), (978, 288)], RED, "arrr", sw=2.8))
     b.append(ortho([(978, 336), (978, 428)], RED, "arrr", sw=2.8))
-    b.append(txt(1140, 102, "NP + VP LOWERS", fs=21, fill=RED, bold=True))
+    b.append(txt(1140, 102, "CLAUSES LOWER", fs=21, fill=RED, bold=True))
     b.append(txt(998, 218, "“Dodos died out.”", anchor="start", fs=19, fill=BLUE_DK, italic=True))
     b.append(txt(998, 246, "change across members", anchor="start", fs=17.5, fill=GRY))
     b.append(txt(998, 358, "“Felix runs.”", anchor="start", fs=19, fill=BLUE_DK, italic=True))
     b.append(txt(998, 386, "occurrence at order 0", anchor="start", fs=17.5, fill=GRY))
 
     # Bottom summary cards
-    b.append(card(30, 558, 404, 224, "The Raise", [
-        "Shared side gathers distinct",
-        "members above evidence",
-        "threshold, forming a class",
-        "one order higher; the word",
-        "denotes that new kind.",
+    b.append(card(30, 558, 404, 224, "Raising an order", [
+        "Distinct sightings can identify",
+        "Felix. Evidence from Felix and",
+        "Ciao can support the kind “cat”.",
+        "The word names the kind.",
     ], "#f5eef8", PURP, title_fs=22, fs=18.5, step=30))
-    b.append(card(458, 558, 404, 224, "Selection vs Lowering", [
-        "Determiner picks an element",
-        "(“the cat” = individual).",
-        "Modal withholds lowering,",
-        "keeping the clause above",
-        "order 0 as an alternative.",
+    b.append(card(458, 558, 404, 224, "Selecting a member", [
+        "A determiner can select a cat",
+        "from the kind (“the cat”).",
+        "A modal can keep a clause",
+        "above order zero as",
+        "a possible event.",
     ], GRY_L, BLUE_DK, title_fs=22, fs=18.5, step=30))
-    b.append(card(886, 558, 404, 224, "Raises Nothing", [
-        "Identity statements:",
-        "  “Paris is the capital.”",
-        "Sign and no-op tokens stay",
-        "at order 0 forever.",
-        "Null concept has no order.",
+    b.append(card(886, 558, 404, 224, "Comparing parts", [
+        "Compare codes in one basis.",
+        "For different orders, express",
+        "the higher concept in the",
+        "lower basis before part().",
     ], GRY_L, BLUE_DK, title_fs=22, fs=18.5, step=30))
 
-    head_svg = figure(W, H, "Ramified Orders Ladder: Definitions Raise, Clauses Lower",
-                      "Orders live in concepts, not in the grammar; parts of speech stay order-free",
-                      b, MARKERS)
-    # Bump title bar & subtitle fonts in header
-    head_svg = head_svg.replace("height='44'", "height='54'", 1)
-    head_svg = head_svg.replace("y='29' text-anchor='middle' font-size='18'", "y='37' text-anchor='middle' font-size='26'", 1)
-    head_svg = head_svg.replace("y='66' text-anchor='middle' font-size='13'", "y='80' text-anchor='middle' font-size='19'", 1)
-    return head_svg.replace("<svg ", f'<svg viewBox="0 0 {W} {H}" ', 1)
+    return spec_figure(W, H, "Ramified orders of concepts",
+                       "An example of how definitions can raise an order and clauses can lower one", b)
 
 
 if __name__ == "__main__":

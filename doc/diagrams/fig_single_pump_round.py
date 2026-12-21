@@ -1,113 +1,88 @@
 #!/usr/bin/env python3
-"""Draw the single-pump cognitive round sequence diagram (Appendix C of FormalSpec)."""
+"""Draw the single-pump cognitive round (Appendix C of FormalSpec)."""
 from html import escape
 
 from gen_diagrams import (
-    BLUE, BLUE_DK, BLUE_L, GRN_DK, GRN_L, GRY, GRY_L, GRY_MID, MARKERS,
-    ORG, ORG_L, PURP, PURP_L, RED_DK, RED_L, TEAL, TEAL_L,
-    figure, line, ortho, rect, txt, write,
+    BLUE, BLUE_DK, BLUE_L, GRN_DK, GRN_L, GRY, GRY_L, GRY_MID,
+    ORG, ORG_L, PURP, PURP_L, RED_DK, TEAL, TEAL_L,
+    line, ortho, rect, spec_figure, txt, write,
 )
 
 FILENAME = "single_pump_round.svg"
 
 
-def _label(x, y, text, color=BLUE_DK, anchor="middle", fs=19, bold=False):
-    return txt(x, y, escape(text), anchor=anchor, fs=fs, fill=color, bold=bold)
-
-
-def _msg(x1, x2, y, label, color=BLUE_DK, mid="arrd", dash="", sub=None):
-    parts = [ortho([(x1, y), (x2, y)], color=color, mid=mid, sw=2.2, dash=dash)]
-    cx = (x1 + x2) / 2
-    parts.append(_label(cx, y - 9, label, color=color, fs=18.5, bold=True))
-    if sub:
-        parts.append(_label(cx, y + 21, sub, color=GRY, fs=16))
-    return "\n".join(parts)
-
-
 def make():
-    W, H = 1440, 1010
-    lane_w = 196
-    lanes = [
-        ("Input", 122, GRY_L, GRY),
-        ("Percepts (PS)", 344, BLUE_L, BLUE),
-        ("Graph (CS)", 566, TEAL_L, TEAL),
-        ("Attention / Q", 788, PURP_L, PURP),
-        ("STM / Grammar", 1010, ORG_L, ORG),
-        ("Motor / Memory", 1232, RED_L, RED_DK),
-    ]
-    xs = [c[1] for c in lanes]
+    width, height = 1440, 1010
+    lanes = ("Perception", "Concepts", "Attention", "STM", "Motor")
+    centers = [332 + 140 * i for i in range(len(lanes))]
     body = []
 
-    # Swimlane headers + lifelines
-    for title, cx, fill, stroke in lanes:
-        body.append(rect(cx - lane_w / 2, 104, lane_w, 48, fill, stroke=stroke, sw=2.0, rx=8))
-        body.append(txt(cx, 136, escape(title), fs=21, fill=stroke, bold=True))
-        body.append(line(cx, 152, cx, 948, stroke=GRY_MID, sw=1.4, dash="6 6"))
+    def label(x, y, text, color=BLUE_DK, *, size=19, bold=False, anchor="start"):
+        body.append(txt(x, y, escape(text), anchor=anchor, fs=size, fill=color, bold=bold))
 
-    # Opening Look
-    body.append(rect(24, 170, 1392, 74, "#f7f9fb", stroke=GRY_MID, sw=1.6, rx=8))
-    body.append(_label(40, 196, "OPENING LOOK (once per sentence)", color=GRY, anchor="start", fs=18, bold=True))
-    body.append(_msg(xs[0], xs[1], 218, "unmasked input", color=BLUE, mid="arrb"))
-    body.append(rect(xs[1] + 24, 188, 560, 42, BLUE_L, stroke=BLUE, sw=1.5, rx=7))
-    body.append(_label(xs[1] + 304, 216, "Index occurrences & opening field (no forgetting)", color=BLUE_DK, fs=18))
+    def message(start, end, y, text, color, marker):
+        left, right = centers[start], centers[end]
+        body.append(ortho([(left, y), (right, y)], color, marker, sw=2.4))
+        label((left + right) / 2, y - 11, text, color, size=17, bold=True, anchor="middle")
 
-    # Main Round Box
-    body.append(rect(236, 264, 1180, 564, "#ffffff", stroke=TEAL, sw=2.2, rx=12, dash="10 6"))
-    body.append(rect(256, 248, 430, 30, TEAL, rx=6))
-    body.append(_label(471, 270, "ONE COGNITIVE ROUND (tick t)", color="white", fs=19, bold=True))
+    def stage(top, h, name, fill, color, lines):
+        body.append(rect(24, top, 1392, h, fill, stroke=color, sw=1.5, rx=9))
+        label(44, top + h / 2 + 7, name, color, size=21, bold=True)
+        for x in centers:
+            body.append(line(x, top, x, top + h, stroke=GRY_MID, sw=1.3, dash="5 5"))
+        for i, text in enumerate(lines):
+            label(988, top + h / 2 + 6 + 26 * (i - (len(lines) - 1) / 2), text, size=18)
 
-    # Stage 1: Ascent
-    body.append(rect(252, 290, 1148, 102, "#f0fbf8", stroke=TEAL, sw=1.4, rx=8))
-    body.append(_label(268, 316, "1. ASCENT", color=TEAL, anchor="start", fs=19, bold=True))
-    body.append(_msg(xs[1], xs[2], 350, "≤ 64 gated", color=TEAL, mid="arrt", sub="by expected"))
-    body.append(rect(xs[2] + 22, 316, 610, 52, TEAL_L, stroke=TEAL, sw=1.8, rx=7))
-    body.append(_label(xs[2] + 327, 349, "concept[k] → Π[k] → symbol[k] → Σ[k] → concept[k+1]",
-                       color=BLUE_DK, fs=19, bold=True))
+    body.append(rect(24, 110, 1392, 64, BLUE_L, stroke=BLUE, rx=9))
+    label(44, 150, "Opening look", BLUE_DK, size=21, bold=True)
+    label(310, 150, "Index located occurrences. A fresh lane begins with an open sensory gate.")
+    label(44, 218, "Each active tick", GRY, bold=True)
+    for x, name in zip(centers, lanes):
+        label(x, 218, name, GRY, size=18, bold=True, anchor="middle")
+    label(988, 218, "Effect on the lane", GRY, bold=True)
 
-    # Stage 2: Attention & Q-Learning
-    body.append(rect(252, 404, 1148, 86, "#faf5fc", stroke=PURP, sw=1.4, rx=8))
-    body.append(_label(268, 430, "2. ATTENTION & PROPOSAL", color=PURP, anchor="start", fs=19, bold=True))
-    body.append(_msg(xs[2], xs[3], 456, "peak concept", color=PURP, mid="arrp"))
-    body.append(rect(xs[3] + 22, 424, 520, 48, PURP_L, stroke=PURP, sw=1.8, rx=7))
-    body.append(_label(xs[3] + 282, 455, "propose leaf · Q-critic · sample operator", color=BLUE_DK, fs=19))
+    stage(238, 90, "1   Ascent", TEAL_L, TEAL, (
+        "Π forms symbols within the source order.",
+        "Σ gathers them into the next order."))
+    message(0, 1, 294, "evidence", TEAL, "arrt")
+    message(1, 2, 294, "field", TEAL, "arrt")
 
-    # Stage 3: Action & Edits
-    body.append(rect(252, 502, 1148, 104, "#fff8f1", stroke=ORG, sw=1.4, rx=8))
-    body.append(_label(268, 528, "3. ACTION & EDITS", color=ORG, anchor="start", fs=19, bold=True))
-    body.append(_msg(xs[3], xs[4], 556, "rule / swap / leaf", color=ORG, mid="arro", sub="update STM roots"))
-    body.append(_msg(xs[3], xs[5], 586, "act stroke", color=RED_DK, mid="arrr"))
+    stage(340, 90, "2   Proposal", PURP_L, PURP, (
+        "Read the field, roots and proprioception.",
+        "Propose a leaf and choose legal actions."))
+    message(1, 2, 397, "peak", PURP, "arrp")
+    message(3, 2, 397, "roots", PURP, "arrp")
 
-    # Stage 4: Opt-in emphasis
-    body.append(rect(252, 618, 1148, 66, "#f5eef8", stroke=PURP, sw=1.6, rx=8, dash="7 5"))
-    body.append(_label(268, 646, "4. TOP-DOWN EMPHASIS (opt-in)", color=PURP, anchor="start", fs=18, bold=True))
-    body.append(_msg(xs[3], xs[2], 662, "add emphasis before descent", color=PURP, mid="arrp", dash="7 5"))
+    stage(442, 114, "3   Action and edits", ORG_L, ORG, (
+        "act() reads the pre-edit state.",
+        "enqueue() accepts a proposed leaf.",
+        "Unused proposals expire."))
+    message(2, 4, 486, "optional stroke", RED_DK, "arrr")
+    message(2, 3, 538, "edits", ORG, "arro")
 
-    # Stage 5: Single Descent
-    body.append(rect(252, 696, 1148, 116, "#f0fbf8", stroke=TEAL, sw=1.4, rx=8))
-    body.append(_label(268, 722, "5. SINGLE DESCENT  (SS → CS → PS)", color=TEAL, anchor="start", fs=19, bold=True))
-    body.append(_msg(xs[4], xs[2], 752, "intent / root", color=TEAL, mid="arrt"))
-    body.append(_msg(xs[2], xs[1], 784, "expected & focus → t+1", color=BLUE, mid="arrb"))
-    body.append(_msg(xs[2], xs[5], 768, "order-0 receipt", color=GRN_DK, mid="arrg", dash="7 5"))
+    stage(568, 88, "4   Emphasis", PURP_L, PURP, (
+        "Highlight live concepts for descent.",
+        "Keep the observed field unchanged."))
+    message(2, 1, 624, "focus", PURP, "arrp")
 
-    # Brick end
-    body.append(rect(24, 846, 1392, 84, GRN_L, stroke=GRN_DK, sw=2.0, rx=8))
-    body.append(_label(40, 874, "6. ROLLOVER & BRICK-END COMMIT", color=GRN_DK, anchor="start", fs=19, bold=True))
-    body.append(_msg(xs[5], xs[0], 904, "local frame update · atomic commit check (forgetting runs only in Sleep)",
-                     color=GRN_DK, mid="arrg"))
+    stage(668, 90, "5   Descent", TEAL_L, TEAL, (
+        "Restore the matching normalization scale.",
+        "Return a sensory expectation."))
+    message(2, 1, 725, "intent", TEAL, "arrt")
+    message(1, 0, 725, "prediction", TEAL, "arrt")
 
-    body.append(txt(W / 2, H - 16, "One matched ascent and descent per cognitive tick; no separate thinking loop.",
-                    fs=18.5, fill=GRY, italic=True))
+    stage(770, 88, "6   Rollover", GRY_L, BLUE, (
+        "Seal output when the sentence closes.",
+        "Reset only lanes that turn over."))
+    message(4, 0, 826, "feedback for the next encounter", BLUE, "arrb")
 
-    drawing = figure(
-        W, H,
-        "Single-Pump Cognitive Round",
-        "Matched bottom-up perception and top-down expectation on one sparse graph",
-        body, MARKERS,
-    )
-    drawing = drawing.replace("height='44'", "height='54'", 1)
-    drawing = drawing.replace("y='29' text-anchor='middle' font-size='18'", "y='37' text-anchor='middle' font-size='26'", 1)
-    drawing = drawing.replace("y='66' text-anchor='middle' font-size='13'", "y='80' text-anchor='middle' font-size='19'", 1)
-    return drawing.replace("<svg ", f'<svg viewBox="0 0 {W} {H}" ', 1)
+    body.append(rect(24, 882, 1392, 64, GRN_L, stroke=GRN_DK, rx=9))
+    label(44, 922, "Brick boundary", GRN_DK, size=21, bold=True)
+    label(310, 922, "Check the transaction before publishing learning and durable memory changes.")
+    label(width / 2, 986, "Standard return at t + 1   ·   Optional two-way return at t + 2 within the same sentence",
+          GRY, anchor="middle")
+    return spec_figure(width, height, "Single-pump cognitive round",
+                       "One ascent and one descent share the same sparse graph and weight version", body)
 
 
 if __name__ == "__main__":

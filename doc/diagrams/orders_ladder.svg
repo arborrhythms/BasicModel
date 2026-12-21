@@ -1,9 +1,9 @@
-<svg viewBox="0 0 1320 820" width='1320' height='820' xmlns='http://www.w3.org/2000/svg' font-family='Georgia, serif' >
+<svg width='1320' height='820' xmlns='http://www.w3.org/2000/svg' font-family='Georgia, serif' viewBox='0 0 1320 820'>
   <rect width='1320' height='820' fill='#fafafa'/>
 <defs><marker id='arrd' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#2c3e50'/></marker><marker id='arrb' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#2980b9'/></marker><marker id='arrg' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#27ae60'/></marker><marker id='arro' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#ca6f1e'/></marker><marker id='arrp' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#8e44ad'/></marker><marker id='arrr' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#c0392b'/></marker><marker id='arrt' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#16a085'/></marker></defs>
 <rect x='0' y='0' width='1320' height='54' fill='#2c3e50' fill-opacity='1.0' rx='0'/>
-<text x='660' y='37' text-anchor='middle' font-size='26' fill='white' font-weight='bold'>Ramified Orders Ladder: Definitions Raise, Clauses Lower</text>
-<text x='660' y='80' text-anchor='middle' font-size='19' fill='#626567' font-style='italic'>Orders live in concepts, not in the grammar; parts of speech stay order-free</text>
+<text x='660.0' y='37' text-anchor='middle' font-size='26' fill='white' font-weight='bold'>Ramified orders of concepts</text>
+<text x='660.0' y='80' text-anchor='middle' font-size='19' fill='#626567' font-style='italic'>An example of how definitions can raise an order and clauses can lower one</text>
 <rect x='365' y='118' width='590' height='118' fill='#fdebd0' fill-opacity='1.0' rx='14' stroke='#ca6f1e' stroke-width='2.2'/>
 <text x='385' y='154' text-anchor='start' font-size='23' fill='#ca6f1e' font-weight='bold'>Order 2 · Kinds</text>
 <rect x='385' y='176' width='84' height='38' fill='#fff' fill-opacity='1.0' rx='18' stroke='#ca6f1e' stroke-width='1.6'/><text x='427.0' y='202' text-anchor='middle' font-size='19' fill='#2c3e50' font-weight='bold'>cat</text>
@@ -30,30 +30,28 @@
 <text x='322' y='404' text-anchor='end' font-size='17.5' fill='#626567'>class of occurrences</text>
 <path d='M 978 196 L 978 288' fill='none' stroke='#c0392b' stroke-width='2.8' marker-end='url(#arrr)'/>
 <path d='M 978 336 L 978 428' fill='none' stroke='#c0392b' stroke-width='2.8' marker-end='url(#arrr)'/>
-<text x='1140' y='102' text-anchor='middle' font-size='21' fill='#c0392b' font-weight='bold'>NP + VP LOWERS</text>
+<text x='1140' y='102' text-anchor='middle' font-size='21' fill='#c0392b' font-weight='bold'>CLAUSES LOWER</text>
 <text x='998' y='218' text-anchor='start' font-size='19' fill='#2c3e50' font-style='italic'>“Dodos died out.”</text>
 <text x='998' y='246' text-anchor='start' font-size='17.5' fill='#626567'>change across members</text>
 <text x='998' y='358' text-anchor='start' font-size='19' fill='#2c3e50' font-style='italic'>“Felix runs.”</text>
 <text x='998' y='386' text-anchor='start' font-size='17.5' fill='#626567'>occurrence at order 0</text>
 <rect x='30' y='558' width='404' height='224' fill='#f5eef8' fill-opacity='1.0' rx='10' stroke='#8e44ad' stroke-width='1.8'/>
-<text x='44' y='582' text-anchor='start' font-size='22' fill='#8e44ad' font-weight='bold'>The Raise</text>
-<text x='44' y='606' text-anchor='start' font-size='18.5' fill='#2c3e50'>Shared side gathers distinct</text>
-<text x='44' y='636' text-anchor='start' font-size='18.5' fill='#2c3e50'>members above evidence</text>
-<text x='44' y='666' text-anchor='start' font-size='18.5' fill='#2c3e50'>threshold, forming a class</text>
-<text x='44' y='696' text-anchor='start' font-size='18.5' fill='#2c3e50'>one order higher; the word</text>
-<text x='44' y='726' text-anchor='start' font-size='18.5' fill='#2c3e50'>denotes that new kind.</text>
+<text x='44' y='582' text-anchor='start' font-size='22' fill='#8e44ad' font-weight='bold'>Raising an order</text>
+<text x='44' y='606' text-anchor='start' font-size='18.5' fill='#2c3e50'>Distinct sightings can identify</text>
+<text x='44' y='636' text-anchor='start' font-size='18.5' fill='#2c3e50'>Felix. Evidence from Felix and</text>
+<text x='44' y='666' text-anchor='start' font-size='18.5' fill='#2c3e50'>Ciao can support the kind “cat”.</text>
+<text x='44' y='696' text-anchor='start' font-size='18.5' fill='#2c3e50'>The word names the kind.</text>
 <rect x='458' y='558' width='404' height='224' fill='#f2f3f4' fill-opacity='1.0' rx='10' stroke='#2c3e50' stroke-width='1.8'/>
-<text x='472' y='582' text-anchor='start' font-size='22' fill='#2c3e50' font-weight='bold'>Selection vs Lowering</text>
-<text x='472' y='606' text-anchor='start' font-size='18.5' fill='#2c3e50'>Determiner picks an element</text>
-<text x='472' y='636' text-anchor='start' font-size='18.5' fill='#2c3e50'>(“the cat” = individual).</text>
-<text x='472' y='666' text-anchor='start' font-size='18.5' fill='#2c3e50'>Modal withholds lowering,</text>
-<text x='472' y='696' text-anchor='start' font-size='18.5' fill='#2c3e50'>keeping the clause above</text>
-<text x='472' y='726' text-anchor='start' font-size='18.5' fill='#2c3e50'>order 0 as an alternative.</text>
+<text x='472' y='582' text-anchor='start' font-size='22' fill='#2c3e50' font-weight='bold'>Selecting a member</text>
+<text x='472' y='606' text-anchor='start' font-size='18.5' fill='#2c3e50'>A determiner can select a cat</text>
+<text x='472' y='636' text-anchor='start' font-size='18.5' fill='#2c3e50'>from the kind (“the cat”).</text>
+<text x='472' y='666' text-anchor='start' font-size='18.5' fill='#2c3e50'>A modal can keep a clause</text>
+<text x='472' y='696' text-anchor='start' font-size='18.5' fill='#2c3e50'>above order zero as</text>
+<text x='472' y='726' text-anchor='start' font-size='18.5' fill='#2c3e50'>a possible event.</text>
 <rect x='886' y='558' width='404' height='224' fill='#f2f3f4' fill-opacity='1.0' rx='10' stroke='#2c3e50' stroke-width='1.8'/>
-<text x='900' y='582' text-anchor='start' font-size='22' fill='#2c3e50' font-weight='bold'>Raises Nothing</text>
-<text x='900' y='606' text-anchor='start' font-size='18.5' fill='#2c3e50'>Identity statements:</text>
-<text x='900' y='636' text-anchor='start' font-size='18.5' fill='#2c3e50'>  “Paris is the capital.”</text>
-<text x='900' y='666' text-anchor='start' font-size='18.5' fill='#2c3e50'>Sign and no-op tokens stay</text>
-<text x='900' y='696' text-anchor='start' font-size='18.5' fill='#2c3e50'>at order 0 forever.</text>
-<text x='900' y='726' text-anchor='start' font-size='18.5' fill='#2c3e50'>Null concept has no order.</text>
+<text x='900' y='582' text-anchor='start' font-size='22' fill='#2c3e50' font-weight='bold'>Comparing parts</text>
+<text x='900' y='606' text-anchor='start' font-size='18.5' fill='#2c3e50'>Compare codes in one basis.</text>
+<text x='900' y='636' text-anchor='start' font-size='18.5' fill='#2c3e50'>For different orders, express</text>
+<text x='900' y='666' text-anchor='start' font-size='18.5' fill='#2c3e50'>the higher concept in the</text>
+<text x='900' y='696' text-anchor='start' font-size='18.5' fill='#2c3e50'>lower basis before part().</text>
 </svg>
