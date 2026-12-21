@@ -5,17 +5,19 @@ import NativeScan
 
 
 class CPUScan(NativeScan.NativeRuntime):
+    def _compile(self, body, args):
+        from torch.fx.experimental.proxy_tensor import make_fx
+        return make_fx(torch.func.functionalize(body),
+                       tracing_mode='fake', _allow_non_fake_inputs=True)(*args)
+
     def _run(self, key, build, args, live, width, count, start):
         if any(x.device.type != 'cpu' for x in args):
             raise ValueError('CPU reference requires CPU ports')
-        self.last_call = dict(rebuilt=key not in self.methods, ticks=count)
-        if key not in self.methods:
-            from torch.fx.experimental.proxy_tensor import make_fx
-            self.methods[key] = make_fx(torch.func.functionalize(build()),
-                                        tracing_mode='fake', _allow_non_fake_inputs=True)(*args)
+        method, rebuilt = self._method(key, build, args)
+        self.last_call = dict(rebuilt=rebuilt, ticks=count)
         carry = args[:width]
         for _ in range(count):
-            carry = self.methods[key](*carry, *args[width:])
+            carry = method(*carry, *args[width:])
         return [carry[j] for j in live]
 
 

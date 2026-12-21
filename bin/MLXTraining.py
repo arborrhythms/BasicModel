@@ -5,6 +5,7 @@ whole-brick backends record both around a single recurrent submodule.
 The host still owns address admission, validation and durable writes.
 """
 from contextlib import nullcontext
+from functools import lru_cache
 import hashlib
 import operator
 import os
@@ -154,6 +155,21 @@ def _shape(x, device):
     return torch.empty_strided(x.shape, x.stride(), dtype=x.dtype, device=device)
 
 
+@lru_cache(maxsize=4096)
+def _pointwise_spec(op, default_dtype, *layout):
+    # Only pure, flat ATen pointwise calls. Never retain a port or storage.
+    args = [torch.empty_strided(size, stride, dtype=dtype, device='meta')
+            if tag == 'tensor' else size for tag, size, stride, dtype in layout]
+    y = op(*args)
+    return y.shape, y.stride(), y.dtype
+
+
+def _argument_layout(x):
+    if torch.is_tensor(x):
+        return ('tensor', x.shape, x.stride(), x.dtype)
+    return (type(x), x, None, None)
+
+
 class Page(TorchDispatchMode):
     """Keep ordinary Python bookkeeping, replacing ATen evaluation by FX nodes.
 
@@ -248,6 +264,12 @@ class Page(TorchDispatchMode):
         if any(ret.alias_info for ret in schema.returns):
             # View construction changes only size, offset and stride.
             result = op(*args, **kwargs)
+        elif (self.resident and not kwargs and torch.Tag.pointwise in op.tags
+              and len(schema.returns) == 1 and schema.returns[0].type.kind() == 'TensorType'
+              and all(torch.is_tensor(x) or type(x) in (bool, int, float) for x in args)):
+            size, stride, dtype = _pointwise_spec(op, torch.get_default_dtype(),
+                                                  *map(_argument_layout, args))
+            result = torch.empty_strided(size, stride, dtype=dtype, device=next(iter(self.inputs.values())).device)
         else:
             ma, mk = _map(lambda x: _shape(x, 'meta'), (args, kwargs))
             if 'device' in mk:
@@ -264,6 +286,7 @@ class Page(TorchDispatchMode):
 
     def repeat(self, step, initial, count, session, *, standalone=False):
         """Record one stabilized round. State and learning buffers travel together."""
+        started = time.thread_time() if standalone else None
         outside = nullcontext if standalone else torch.utils._python_dispatch._pop_mode_temporarily
         with outside():
             from MLXScan import Rounds
@@ -374,7 +397,10 @@ class Page(TorchDispatchMode):
             args = (*ports, cursor) if samples else ports
             self.modules[name] = Rounds(torch.fx.GraphModule({}, g), count, len(args))
         if standalone:
+            admission_cpu = time.thread_time() - started
             result = self._execute_scan(name, (*args, *fixed), ports, len(current))
+            if native_scan and hasattr(self.execute, 'last_call'):
+                self.execute.last_call['admit_cpu_s'] = admission_cpu
         else:
             loop = self.graph.call_module(name, tuple(self.node(x) for x in (*args, *fixed)))
             result = []

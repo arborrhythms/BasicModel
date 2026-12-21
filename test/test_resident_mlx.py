@@ -684,3 +684,45 @@ def test_stable_span_lowering_resists_reversed_ties(monkeypatch):
             expected = x.sort(**options)
             for a, b in zip(actual, expected, strict=True):
                 assert torch.equal(torch.from_numpy(a), b)
+
+
+def test_native_ten_history_lengths_share_one_body_and_trim_padding():
+    from reference_scan import CPUScan
+    engine = CPUScan()
+    for n in range(73, 83):
+        clock = torch.zeros(1, dtype=torch.long)
+        rows = torch.rand(n, 4)
+        value = torch.rand(1, 4)
+        def advance(pair):
+            stamp, cursor = pair
+            update = stamp.index_copy(0, cursor, value)
+            return torch.where((cursor >= 0).any(), update, stamp), cursor + 1
+        result, cursor = Page(engine).repeat(advance, (rows, clock), n, None, standalone=True)
+        assert cursor.item() == n
+        assert torch.equal(result, value.expand(n, 4))
+    assert len(engine.methods) == 1
+
+
+def test_native_clock_shaped_reductions_keep_logical_width():
+    from reference_scan import CPUScan
+    engine = CPUScan()
+    for n in (73, 81):
+        rows = torch.ones(n, 4)
+        def advance(pair):
+            return (pair[0].mean(0).expand_as(pair[0]).clone(),)
+        result, = Page(engine).repeat(advance, (rows,), n, None, standalone=True)
+        assert torch.equal(result, rows)
+    assert len(engine.methods) == 2
+
+
+def test_native_ten_distinct_geometry_specializations_stay_warm(monkeypatch):
+    from NativeScan import NativeRuntime
+    engine = NativeRuntime()
+    monkeypatch.setattr('NativeScan.compile_step', lambda body, args: body)
+    for warm in (False, True):
+        for n in range(41, 51):
+            geometry = (n, 8100 + n, (4, n, 128))
+            method, rebuilt = engine._method(geometry, lambda: object(), ())
+            assert rebuilt is (not warm)
+            assert method is engine.methods[geometry]
+    assert len(engine.methods) == 10
