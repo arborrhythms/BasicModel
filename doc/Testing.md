@@ -12816,3 +12816,23 @@ So one Pi and one Sigma hold XOR once a product can read something that is true 
 None of this was timed. Skipping unused projections on pumps without a look is kept as an open question (`QUESTION 2026-12-21` in `bin/Models.py`).
 
 **Flags.** Deprecated code carries `DEPRECATED(remove) 2026-12-21`: the docstrings of the older classes, each read of `sigmaPiVersion`, the reads of the pipelined switches in `bin/Models.py` and `bin/AttentionNetwork.py`, and the `serial_loop` fixture. `grep -rn "DEPRECATED(remove)" bin test` lists them (20 places).
+
+## Codex `c3c1846472` + Claude `522d798fea` integration & ArborStudio gate (`411e5a6562`)
+
+Merged `origin/codex/mlx-support-and-dynamic-fp32` (`c3c1846472`) and `origin/claude/deferred-test-hygiene` (`522d798fea`) onto `main` at **`411e5a6562`** (zero code conflicts; resolved only `doc/Testing.md` and `todo.md`, recording Alec's compile-out rule on the debug-hook item).
+
+- **Local CPU Suite 1** (`test_resident_mlx.py`, `test_local_compile.py`, `test_where_two_place.py`, `test_parallel_wff.py::test_live_lexical_close_runs_inside_one_pump`, `test_item10_stage3.py::test_committed_schedule_gradients_and_registered_restart`, `test_doc_links.py`, `test_document_covers.py`): **`223 passed, 1 failed` in `54.34 s`** (lone failure is the pre-existing `test_where_two_place.py::test_proprioception_where_code_uses_single_where_wires`).
+- **Local CPU Suite 2** (`test_reading_pretraining.py -k fixation_error_reaches`): **`3 passed` in `30.78 s`**.
+- **Stray `print(` audit** (for Claude's debug-hook cleanup): `bin/Spaces.py:3981` (`=XQZ=`), `4017` (`=XQZ-fb=`), `12036` (`=XCHUNK2=`), plus `bin/Models.py:12522, 26768`.
+
+Sequential `ArborStudio.local` receipts (`/tmp/int-arbor-c69/`, `BASICMODEL_DEVICE=mps`, `MODEL_AMP=bf16`, `PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35`, `PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30`, `mlx 0.33.0`, default MPS-keep / MLX-clear):
+
+| Gate | Status | Key numbers & findings |
+| --- | --- | --- |
+| `1_mlx_brick_places` (`check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places`) | `EXIT=1` | **`place_diffs=0` on both Brick 0 and Brick 1!** `B0`: `19` diffs, **`16/19` `small_fp32_same_support`** (overall `max_abs: 4.8046e-7`, just `0.036e-7` over `4×eps = 4.7684e-7`; only `orders.0.candidate_against`, `orders.0.candidate_weight`, `orders.1.candidate_against` exceed `4×eps` or flip support). `B1`: `22` diffs (`8/22` `small_fp32_same_support`). |
+| `2a_native_base` (`MODEL_COMPILE=mlx-native`, default env, `B=48 S=4`, 10 bricks, `--prewarm-native --require-warm`) | **`EXIT=0`** | `STEADY: 175.86 words/s` (peak B0 **`208.29 w/s`**, agg `165.10 w/s`, prewarm `65.83 s`, `rebuilt=False × 10`, `graphs=0`, `mlx_rebuilds=0`, `mlx_peak_mib: 1,395.6 MiB`, `driver: 6,182–8,256 MiB`, `100.0%` word units). |
+| `2b_native_fuse8` (`MLX_MAX_FUSE_DISTANCE=8`) | **`EXIT=0`** | **`STEADY: 181.16 words/s`** (**new B0 peak `208.39 w/s`**, B2 `196.44`, B6 `188.79`, B9 `180.35`; agg `169.25 w/s`; `exec_s: 2.152–2.743 s`; `out_s: 1.591–2.364 s`; `admit_cpu_s: 0.095–0.102 s`; `rebuilt=False × 10`; `mlx_peak_mib: 1,409.4 MiB`; `driver: 6,182–9,280 MiB`). |
+| `2c_native_audit_host` (`MODEL_COMPILE=mlx-native BASICMODEL_MLX_AUDIT=1 --host-profile`) | **`EXIT=0`** | **`Spaces._concept_rung_presence` (16 calls) dropped `311 → 264 ms` (B1, `-47 ms`) and `477 → 379 ms` (B9, `-98 ms`)!** Remaining `brick-1.prof` / `brick-9.prof` targets: `FieldReverse._reverse_core` (`354 → 381 ms`), `Models._lex_embed_stem` (`284` B1 / `598 ms` B9 spike), `Tensor.new_tensor` (`29–32` calls, `339–398 ms`), `Tensor.to` (`3,016–3,692` calls, `144–246 ms`), `MemberCut.observe_ordered` (`108` B1 / `421 ms` B9 spike). |
+| `3_ind_dyn_wff_pack` (`MODEL_COMPILE=inductor`, `B=48 S=4`, `bricks=4`, `--dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm`) | `EXIT=1` | **`float64` MPS Inductor error CLEARED!** Brick 0 (`24.83 w/s`, `graphs: 43`, `wff: 80/80`, `alloc: 3,029 MiB`) and Brick 1 (`53.90 w/s`, `graphs: 6`, `wff: 47/47`, **`alloc: 4,174 MiB`, `+1.15 GiB` growth!**) both completed. Brick 2 OOMed at `FieldReverse.py:522` (`_where_tiles`, `264.00 MiB` at `8.10 + 1.54 > 9.83 GiB`). |
+| `4_mlx_native_drain` (`check_ring_parity.py --engine mlx-native --dynamic --parallel-wff --compare-drain --audit-learning --sigma-order 0 --audit-sigma-steps 256`) | `EXIT=1` | **Smoking gun isolated on `percept 22` (`row 2070`):** `flip_samples: [7, 8, 9, 10, 11, 12]`, `prior_current_pairs: [[0.0, 0.000215331616345793]] × 6`! Current `percept 22` stayed at `0.0002153316` instead of dropping to `0.0` at sample 5 on `mlx-native` (inspect `Temporal.illuminate` / `BasicPercepts.consume`). |
+
