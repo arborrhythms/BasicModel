@@ -41,7 +41,7 @@ def shared_change(change, value):
 def stage_target(stage, x, error, submit):
     """One local stage. Recompute from the frozen version, without a tape."""
     from Layers import membership_log
-    from InverseLearning import _paired_change
+    from InverseLearning import dense_change
     from SigmaPi4 import magnitude_step
     with torch.autocast(x.device.type, enabled=False):
         pi, sigma = stage.pi, stage.sigma
@@ -56,33 +56,31 @@ def stage_target(stage, x, error, submit):
             stated = shared_change(stated, y.float())
         live = x.ne(0).any((-1, -2), keepdim=True)
         error = torch.where(live, stated, 0.)
-        gain = h.float().square().sum((-1, -2), keepdim=True).clamp_min(1.e-6)
-        w = sigma.operator().weight
-        change = _paired_change(w, h.float(), error / gain)
-        if sigma.nonneg:
-            change *= torch.where(sigma.weight >= 0, 1., -1.)
+        gain = h.float().square().sum(-1, keepdim=True).clamp_min(1.e-4)
+        change = dense_change(h.float(), error.transpose(-1, -2).flatten(-2) / gain)
+        change *= torch.where(sigma.weight >= 0, 1., -1.)
         submit(sigma.weight, change)
         if sigma.bias is not None:
             change = stated.transpose(-1, -2).reshape(-1, sigma.bias.numel()).mean(0)
             submit(sigma.bias, magnitude_step(sigma.bias, change) if sigma.normalized else change)
         moved = sigma.reverse(y + error) - sigma.reverse(y)
         if pi.normalized:
-            moved = shared_change(moved, h)
+            moved = shared_change(moved.unsqueeze(-2), h.unsqueeze(-2)).squeeze(-2)
         # In logs, a product's change counts by its own size. The log of a
         # target would not: one that takes a small product below zero has the
         # floor for its log, and outweighs every product asked to rise.
-        logs = membership_log(x.float())
+        logs = pi.literals(membership_log(x.float()))
         diff = h * moved / gain
-        # The log offset is one more input, of value one on both lanes.
-        held = 0. if pi.biasWeight is None else 2.
-        denom = (logs.square().sum((-1, -2), keepdim=True) + held).clamp_min(1.e-6)
-        proposal = _paired_change(pi.operator().weight, logs, diff / denom)
+        # One constant coordinate for the unsigned product offset.
+        held = 0. if pi.biasWeight is None else 1.
+        denom = (logs.square().sum(-1, keepdim=True) + held).clamp_min(1.e-6)
+        proposal = dense_change(logs, diff / denom)
         if pi.biasWeight is not None:
-            raised = (diff / denom).sum(-2).reshape(-1, pi.nOutput).mean(0)
+            raised = (diff / denom).reshape(-1, pi.nOutput).mean(0)
             submit(pi.biasWeight, magnitude_step(pi.biasWeight, -raised))
         submit(pi.raw, proposal.T[None])
         # The same change in the logs of what the Pi read.
-        back = pi.operator().reverse(diff.movedim(-1, 0)).movedim(0, -1)
+        back = pi.restore(pi.operator().inverse(diff.movedim(-1, 0)).movedim(0, -1))
         return x * back.clamp(-1., 1.)
 
 

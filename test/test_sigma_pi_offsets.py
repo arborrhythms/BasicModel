@@ -30,7 +30,7 @@ def test_a_free_pi_starts_with_no_offset_and_never_leaves_the_unit_interval():
     with torch.no_grad():
         capped = pi(x)
     assert (capped >= 0).all() and (capped.sum((-1, -2)) <= 1. + 1e-5).all()
-    torch.testing.assert_close(narrowed, start * torch.exp(-pi.biasWeight.detach().abs()))
+    torch.testing.assert_close(narrowed, start * torch.exp(-pi.biasWeight.detach().view(-1, 2).T.abs()))
 
 
 @pytest.mark.parametrize('scale', (0., .01, 1., 100.))
