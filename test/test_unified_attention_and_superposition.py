@@ -148,7 +148,6 @@ def test_the_shared_encoding_is_computed_once_a_round(tmp_path, monkeypatch):
     Attention; ``look`` reads that encoding and forms no second one."""
     model = _small_model(tmp_path, monkeypatch, batch_size=1)
     try:
-        op_layer = model.languageSpace.language_layer.operation_layer
         counts = {}
 
         def spy(holder, name):
@@ -164,15 +163,15 @@ def test_the_shared_encoding_is_computed_once_a_round(tmp_path, monkeypatch):
         spy(model.shared_encoding, "forward")
         spy(model.shared_encoding, "stm")
         spy(model.attention_network, "units")
-        spy(op_layer, "choose_look")
         for training in (False, True):
             model.train(training)
             for name in counts:
                 counts[name] = 0
             model.understand(model.inputSpace.prepInput(["alpha beta"]))
-            assert counts["choose_look"] >= 1
-            assert counts["forward"] == counts["stm"] == counts["choose_look"]
-            assert counts["units"] == counts["choose_look"]
+            assert counts["units"] >= 1
+            assert counts["forward"] == counts["units"]
+            # The pump reads STM as the tree's own nodes, with no encoding of it.
+            assert counts["stm"] == 0
     finally:
         model.eval()
         model.End()

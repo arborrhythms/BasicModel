@@ -56,7 +56,8 @@ def resolve_reading_references(language, entry, *, frames=(), prediction=None,
 
 
 def application(cue, operand):
-    return ('modifier', ('pending', cue), operand)
+    """A sentence: its subject, the head, narrowed by its predicate."""
+    return ('modifier', operand, ('pending', cue))
 
 
 def record_reading(language, entry):
@@ -407,6 +408,9 @@ def commit_reading(language, registry, entry, store, *, discourse=None, sid=0,
     view['meanings'] = [None if value is None else value.meaning for value in view['clauses']]
     if discourse is not None:
         discourse._prepare_expectation_documents([document], active, 1)
+    # The leaves are supplied, so this stand-in runs no frontier of its own.
+    if not hasattr(owner, 'parallel_wff'):
+        owner.parallel_wff = False
     BasicModel._commit_sentence(owner, state, sid, active, view)
     return owner, view, None
 

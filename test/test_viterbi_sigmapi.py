@@ -322,10 +322,9 @@ def test_predictors_sigma_pi_stack_shapes_and_reload():
         _menu_seats=torch.zeros(5, 0),
         _rule_owner=_Holder(sensory_field_enabled=False),
     )
-    att = AttentionNetwork(enc, dummy_op, width=16, own=4, sigma_pi=True)
+    att = AttentionNetwork(enc, dummy_op, width=16, sigma_pi=True)
     assert isinstance(att.encoder, SigmaPi4Stack)
     assert isinstance(att.op_head, SigmaPi4Stack)
-    assert isinstance(att.write, SigmaPi4Stack)
     enc_att = Encoded(
         fields=torch.randn(2, enc.fields_width),
         tail=torch.randn(2, 8),
@@ -334,8 +333,7 @@ def test_predictors_sigma_pi_stack_shapes_and_reload():
         stm=torch.randn(2, enc.stm_width) if enc.stm_width else torch.zeros(2, 0),
     )
     h = att.units(enc_att)
-    p = att.percepts(h)
-    assert h.shape == (2, 16) and p.shape == (2, 4) and torch.isfinite(p).all()
+    assert h.shape == (2, 16) and torch.isfinite(h).all()
     att_sd = att.state_dict()
     att_sd['first.weight'] = torch.zeros(16, enc.fields_width)
     att.load_state_dict(att_sd, strict=True)

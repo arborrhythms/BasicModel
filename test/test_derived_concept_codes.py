@@ -85,7 +85,8 @@ def test_actual_serial_leaf_pairs_forms_and_meanings_and_perception_owns_forms(e
     full = set()
     for layer in (owner.order_zero, *owner._concept_allocator.layer(0).orders):
         if hasattr(layer, 'full_start'):
-            full.update(range(layer.candidate_start, layer.candidate_start + layer.n_candidates))
+            full.update(range(layer.candidate_start,
+                                  layer.candidate_start + layer.n_candidates + getattr(layer, 'rf_capacity', 0)))
     places = set(owner._concept_allocator.layer(0).concept_rows(torch.tensor(
         [cid for cid, kinds in owner._concept_allocator.symbol_types.items() if 'place' in kinds],
         dtype=torch.long)).tolist())

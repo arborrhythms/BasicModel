@@ -54,7 +54,8 @@ def index_input(bank, capacity):
         # only in the cortex, after the gather.
         factors = (bank.cortex[2],)
     tick = bank.when_band[:, :1].clone()
-    object.__setattr__(result, 'indexed', Index(codes, address, tick, capacity, factors))
+    # Its own copy: a compiled loop refuses two inputs of one storage.
+    object.__setattr__(result, 'indexed', Index(codes, address, tick.clone(), capacity, factors))
     object.__setattr__(result, 'when_band', tick.expand_as(bank.when_band))
     # Opening geometry and field factors were evaluated once. Keep only
     # the matched factors used in the pump, never a second opening basis.
@@ -134,27 +135,3 @@ def source_position(field, occurrence):
 def local_position(field, position):
     match = (field.index == position[:, None]) & (position >= 0)[:, None]
     return torch.where(match.any(1), match.long().argmax(1), -1)
-
-
-def fixation_gain(native, support, parent, live, span, drive, brackets, cursor):
-    """Orient to adjacent complete extents. Preserve native part competition.
-
-    A cut with conceptual evidence can be read without a native motor row.
-    The motor still receives only the exact-extent witnesses in events.
-    """
-    start, end = brackets.unbind(-1)
-    forward = drive >= 0
-    near = torch.where(forward, start, -end)
-    last = torch.where(forward, cursor[:, 1:], -cursor[:, :1])
-    ahead = live & (near >= last)
-    seek = torch.where(ahead.any(1, keepdim=True), ahead, live)
-    edge = near.masked_fill(~seek, torch.iinfo(near.dtype).max).amin(1, keepdim=True)
-    address = parent.clamp_min(0)
-    whole = (span == brackets.gather(1, address[..., None].expand(-1, -1, 2))).all(-1)
-    available = (parent >= 0) & live.gather(1, address) & (support > 0)
-    complete = whole & available & (drive != 0)
-    next_extent = (near == edge).gather(1, address)
-    # One likelihood ratio for continuity, another for an intact bracket.
-    odds = drive.abs().clamp_max(8.).exp()
-    gain = torch.where(next_extent, odds, 1.) * torch.where(complete, odds, 1.)
-    return native | complete, gain

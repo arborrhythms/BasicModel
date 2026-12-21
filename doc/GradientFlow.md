@@ -259,6 +259,26 @@ Exact ties do not create a gradient. No walk, verb or modal teacher remains.
 A stored MTM value receives only the current action's local straight-through
 pullback from its recorded forward input; earlier sentence graphs stay cut.
 
+## Inverse credit across a Sigma/Pi stack
+
+With `training.inverseSigmaPi` a Sigma/Pi stack has no autograd tape inside.
+Its backward (`_LocalBridge`) takes the gradient on the output as a change
+asked of it, and each stage passes the change on to what it read
+(`SigmaPi4Layer.reverse_change`, `LocalLearning.stage_target`). With
+`training.localBoundaryCut` the change also crosses the entry of the stack, so
+a projection or a table below it learns. What the cut still detaches is what a
+network only observes: a reader of the shared encoding does not train the
+encoder through it (`Language._cut_observation`).
+
+In a stage whose products share one unit of evidence
+(`architecture.columnNormalizedSigmaPi`), `LocalLearning` follows that unit:
+
+- Where the unit is full, what one output gains the others give up, each by
+  its share (`shared_change`). A change asked of all alike moves nothing.
+- A product's change counts by its own size in the logs of what it read. The
+  log of a target value would not do: a target below zero has the floor for
+  its log and outweighs every product asked to rise.
+
 ## Perception's codes and the chooser's credit
 
 - **Perception's codes have one writer, perception's reconstruction.** In the
@@ -754,7 +774,7 @@ one path and "batch" the batch-end registration. The full route is
 | `leaf_distill` | Historical root decoder's predicted exact leaves vs retained leaves; origin | `leafDistillWeight` | Batch; decoder and live input root where enabled |
 | `expectation.symbols` | Pre-compose bank activation vs the resulting symbolic field's two lanes; bounded MSE | `symbolFieldLossWeight` | Trial; shared predictor at the S read, sources and targets detached |
 | `expectation.components` | Retained innovations plus the current sentence's; one-sparse sparse-coding energy over the change columns only (below) | `independenceWeight` | Trial; E owns columns and relevance; the existing closing comparison credits the global grammar choice |
-| `grammar.compose.choice` | Joint compose probability vs annotated operator; `log(choice count)` | `grammarLessonWeight` | Trial; compose chooser; unlabelled waiting sites excluded |
+| `grammar.compose.choice` | Bellman residual of the compose layer's costs: the cheapest action the bracket admits costs 0, the cheapest it does not costs 1; `1/4` | `grammarLessonWeight` | Trial; compose chooser; unlabelled waiting sites excluded |
 | `grammar.generate.choice` | Generate action logits vs annotated action; `log(choice count)` | `grammarLessonWeight` | generate_lesson/A; generate policy only |
 | `grammar.generate.operands` | Generated children vs annotated detached codes; origin | `grammarLessonWeight` | Reporting only (`trained=False`); no operator gradient |
 | `embedding.positive/negative` | Sampled lexical logits vs positive/negative membership; `log 2` separately | `embeddingScale` | Batch; joint perceptual embedding |

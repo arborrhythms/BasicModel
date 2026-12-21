@@ -52,7 +52,7 @@ def test_order_zero_keeps_both_piles_and_the_next_order_can_read_the_contrary(mo
     write_place(sigma, row, q, .75, negated=True)
     observed = torch.tensor([[[[.5, 0.]]], [[[1., 0.]]]])
     result = cs.order_zero_field(observed, [p, q], torch.tensor([row]))
-    expected = torch.tensor([.5, .75]).tanh()
+    expected = torch.tensor([.5, .75])
     torch.testing.assert_close(result.flatten(), expected)
     from types import SimpleNamespace
     extent = torch.tensor([[[0, 2]]])
@@ -109,8 +109,9 @@ def test_seated_definition_and_reverse_request_follow_independent_lane_weights()
     with torch.no_grad():
         sigma.contrary[place, 0] = 3.
     seats = [cats, green]
-    field = torch.tensor([[[[.2, .7]]], [[[0., 0.]]]])
-    expected = torch.tensor([1.6, 0.]).tanh()
+    field = torch.tensor([[[[.1, .2]]], [[[0., 0.]]]])
+    # For is .1 + 2 * .2: the against lane is read at three, less its one.
+    expected = torch.tensor([.5, 0.])
     for setting in (0, 1):
         store.negation.scale = sigma.negation.scale = setting
         torch.testing.assert_close(close(owner, seats, field)[1, 0, 0], expected)

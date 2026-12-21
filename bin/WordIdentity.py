@@ -980,16 +980,12 @@ class WordIdentity(nn.Module):
 
 class WordLexicon:
     """Host-side lexicon state owned by ``ConceptualSpace`` (moved off MTM):
-    ``word_ties``, and ``placement_contexts``.
+    ``word_ties``.
     """
 
     def __init__(self):
         self.restored_names = None
         self.word_ties = None
-        self.placement_contexts = {}
-
-    def record_placement_context(self, batch, context, key):
-        self.placement_contexts[int(batch)] = (context, key)
 
     def state(self):
         return dict(version=3, word_ties=None if self.word_ties is None else self.word_ties.state())

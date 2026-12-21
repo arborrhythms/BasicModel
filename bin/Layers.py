@@ -5669,7 +5669,16 @@ class NotLayer(Layer):
         if self.scale:
             value = sums[..., 0] - sums[..., 1]
             return signed_lanes(torch.tanh(value) if nonlinear else clamp_activation(value, -1., 1.))
-        return sums if getattr(self, "column_normalized", False) else torch.tanh(sums)
+        # A normalized Sigma is linear. Its columns hold at most one each, so
+        # a reading that spreads one unit over its columns stays within one;
+        # one that does not is cut there, as evidence goes no further.
+        return (clamp_activation(sums, 0., 1.) if getattr(self, "column_normalized", False)
+                else torch.tanh(sums))
+
+    def chart(self, value):
+        """The two lanes of a signed sum, through this Not's own chart."""
+        linear = getattr(self, "column_normalized", False)
+        return signed_lanes(clamp_activation(value, -1., 1.) if linear else torch.tanh(value))
 
     def unchart(self, lanes, *, nonlinear=True):
         """Recover the signed sum for the inverse LDU from charted evidence."""
@@ -5776,13 +5785,15 @@ class _EntryIndex:
         return entries, slot
 
 
-def sigma_fold(weights, concepts, inputs, values, size):
+def sigma_fold(weights, concepts, inputs, values, size, *, normalized=False):
     """The read of a sparse Sigma of the concepts above order zero: ``size``
     concepts' signed values, ``[size, ...]``, from the entries' signed
     weights ``weights`` ``[E]`` of concepts ``concepts`` ``[E]`` on the
     values (for less against) ``values`` ``[P, ...]`` at ``inputs`` ``[E]``:
-    ``tanh`` of each concept's sum (:func:`sigma_sums`)."""
-    return torch.tanh(sigma_sums(weights, concepts, inputs, values, size))
+    each concept's sum (:func:`sigma_sums`), held within one when the
+    Sigma is ``normalized``, through ``tanh`` otherwise."""
+    sums = sigma_sums(weights, concepts, inputs, values, size)
+    return clamp_activation(sums, -1., 1.) if normalized else torch.tanh(sums)
 
 
 def sigma_sums(weights, concepts, inputs, values, size):
@@ -9369,6 +9380,7 @@ class SparseLayer(Layer):
             object.__setattr__(view, 'values', self.values.index_select(0, selected))
         view._inventory_edges = selected
         view._missing_sources = missing
+        view.column_normalized = getattr(self, 'column_normalized', False)
         return view
 
 
@@ -9816,6 +9828,10 @@ class ConceptStore(Layer):
         # each order's Sigma reads it and its not-value.
         self.negation = NotLayer(self.nInput)
         _sp_ver = int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4))
+        if _sp_ver >= 4:
+            # The bound views and the code projection read as the orders do.
+            from SigmaPiOperator import normalized_enabled
+            self.negation.column_normalized = self.column_normalized = normalized_enabled()
         _naive = bool(TheXMLConfig.get('architecture.naive', default=False))
         _n_cand = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
         for order, width in enumerate(blocks):
@@ -11201,6 +11217,7 @@ class ConceptStore(Layer):
         view._thing_entries = torch.tensor(entries, dtype=torch.long, device=device).view(T, members)
         view._symbol_table = self.symbol_table
         view._has_member_seats = any(seat >= 0 for seat in seats)
+        view.column_normalized = getattr(self, 'column_normalized', False)
         return view
 
     def seated_symbols(self, inventory_rows):
@@ -11501,7 +11518,8 @@ def sigma_read(matrix, values, start=0, end=None):
     if missing is not None and len(missing):
         keep = keep & ~missing.to(values.device)
     weight = matrix.values.to(values) * keep.to(values)
-    return sigma_fold(weight, (rows - int(start)).clamp(0, size - 1), cols, values, size)
+    return sigma_fold(weight, (rows - int(start)).clamp(0, size - 1), cols, values, size,
+                      normalized=getattr(matrix, 'column_normalized', False))
 
 
 def _reader_weights(matrix):

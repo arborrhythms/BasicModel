@@ -346,7 +346,7 @@ def test_c5_charged(model, monkeypatch):
     # only from the receipts the field's own way back records, which this
     # term does not enter: the case reads its charge with that learning off.
     assert not hasattr(model, '_inverse_session')
-    model.inverse_sigma_pi = False
+    model.inverse_sigma_pi = model.sparse_graph = False
     rows, _, _ = category(2)[0]
     row = dict(text='', scene=rows[0]['scene'])
     owner = model._concept_owner()

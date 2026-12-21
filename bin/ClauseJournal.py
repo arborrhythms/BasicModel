@@ -282,8 +282,8 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
                 mode = operation_modes(rule).get('argin'+str(role+1))
                 binding_order, binding_mode = binding_spec(
                     rule, 'argin'+str(role+1), operand['order'], implicit=True)
-                if (role == 1 and rule.method_name == 'modifier'
-                        and getattr(operands[0]['rule'], 'method_name', None) == 'pending'):
+                if (role == 0 and rule.method_name == 'modifier'
+                        and getattr(operands[1]['rule'], 'method_name', None) == 'pending'):
                     binding_order = operand['order']
                 binding = (binding_order is not None and binding_order >= 0
                            and binding_mode not in ('kind', 'generic'))
@@ -529,7 +529,6 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
             attached(node)
         source_action = semantic.get('identity_action', action)
         applied = application_cue(semantic) is not None
-        subject_slot, cue_slot = (1, 0) if applied else (0, 1)
         result = None
         if action is not None:
             if getattr(node['rule'], 'relation_kind', None) == 'equal':
@@ -554,8 +553,8 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
                 node['children'][1] if getattr(node['rule'], 'relation_kind', None) == 'equal' else node),
             result=result,
             applied=applied,
-            before=None if source_action is None else frames[source_action, subject_slot].clone(), basis=basis,
-            verb_meaning=None if source_action is None else frames[source_action, cue_slot].clone(),
+            before=None if source_action is None else frames[source_action, 0].clone(), basis=basis,
+            verb_meaning=None if source_action is None else frames[source_action, 1].clone(),
             operation=None if semantic['rule'] is None else semantic['rule'].method_name,
             alternative=node.get('timeline', False), modifiers=tuple(modifiers),
             timeline_order=number('timeline_actions') is not None,
@@ -625,9 +624,9 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
 
     def application_cue(node):
         if getattr(node['rule'], 'method_name', None) == 'modifier':
-            left = node['children'][0]
-            if getattr(left['rule'], 'method_name', None) == 'pending':
-                return left['children'][0]
+            right = node['children'][1]
+            if getattr(right['rule'], 'method_name', None) == 'pending':
+                return right['children'][0]
         return None
 
     def head(node, *, clause=False):
@@ -865,7 +864,7 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
 
         relation = operator if operator in relative else None
         cue = application_cue(node)
-        operands = node['children'] if cue is None else (node['children'][1], cue)
+        operands = node['children'] if cue is None else (node['children'][0], cue)
         if (len(operands) == 2 and getattr(node['rule'], 'clause_form', None) == 'S'
                 and generic(operands[0])):
             relation = 'part'
@@ -971,7 +970,7 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
         # An application's pending seat (the marker and its cue) is this
         # clause's predicate, not a completed clause of its own. The walk
         # passes through it to completed clauses beneath that no role owns.
-        seat = set() if cue is None else {id(node['children'][0]), id(cue)}
+        seat = set() if cue is None else {id(node['children'][1]), id(cue)}
 
         def retain_completed(part):
             pending = [part]

@@ -39,7 +39,7 @@ def test_exchange_order_one_after_b_swaps_the_exit_from_a(tmp_path, monkeypatch)
 
     def autograd(*args, **kwargs):
         kwargs['training_overrides'] = dict(kwargs.get('training_overrides') or {}, inverseSigmaPi=False)
-        kwargs['architecture_overrides'] = dict(kwargs.get('architecture_overrides') or {}, sigmaPiPredictors=False)
+        kwargs['architecture_overrides'] = dict(kwargs.get('architecture_overrides') or {}, sigmaPiPredictors=False, sparseGraph=False)
         return tiny(*args, **kwargs)
     monkeypatch.setattr(built, '_tiny_canonical_model', autograd)
     model = naming_model(tmp_path, monkeypatch, concept_rows=96, concept_meaning_width=8)

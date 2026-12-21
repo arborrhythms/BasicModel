@@ -431,7 +431,6 @@ def calibrate_model_batch_size(
             copy.deepcopy(cs.mtm.names),
             copy.deepcopy(cs.mtm.pending),
             cs.mtm.pending_step,
-            copy.deepcopy(cs.placement_contexts()),
             cs.mtm.candidate_counter,
             cs.mtm.transient_used.clone(),
             dict(cs.mtm.closes),
@@ -535,13 +534,12 @@ def calibrate_model_batch_size(
         for buf, snap in saved_pe_buffers:
             buf.copy_(snap)
         for (cs, entries, names, pending, pending_step,
-             place_ctx, cand_cnt, trans_used, closes, accesses,
+             cand_cnt, trans_used, closes, accesses,
              stm_ms, when_time_snap, when_code_snap) in saved_cs:
             cs.mtm.entries = entries
             cs.mtm.names = names
             cs.mtm.pending = pending
             cs.mtm.pending_step = pending_step
-            cs.set_placement_contexts(place_ctx)
             cs.mtm.candidate_counter = cand_cnt
             cs.mtm.transient_used.copy_(trans_used)
             cs.mtm.closes = closes

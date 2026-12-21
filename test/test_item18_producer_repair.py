@@ -79,7 +79,7 @@ def test_02_admitted_word_and_basic_percept_are_positive_before_teaching(eager_r
         # is high and below one; and since item 1.4 nothing is read against.
         value,against=concept['features'][0]['pair']
         assert .5<value<=1. and against==0.
-        expected=float(torch.tanh(torch.tensor(entries[bp]*value)))
+        expected=entries[bp]*value
         # A concept of order zero is held at 0 to 1, nothing against.
         assert word['native_field']['concepts'][0]['evidence']==pytest.approx(
             [max(expected,0.),0.],abs=1e-6)
@@ -115,7 +115,7 @@ def read(layer,rows,**kw):
     return sigma_read(layer,NotLayer.difference(by_column(layer,rows)),**kw)
 
 
-@pytest.mark.parametrize('value,expected',[(1.,[math.tanh(1.),0.]),(-.5,[0.,math.tanh(.5)]),(0.,[0.,0.])])
+@pytest.mark.parametrize('value,expected',[(1.,[1.,0.]),(-.5,[0.,.5]),(0.,[0.,0.])])
 def test_06_higher_order_pair_values(value,expected):
     # One entry, its signed weight; the concept is one signed value on two
     # lanes.
@@ -129,20 +129,19 @@ def test_06_higher_order_pair_values(value,expected):
 @pytest.mark.usefixtures('reduced_evidence')
 def test_06_higher_order_pair_gradients(value):
     # The weight's gradient is the symbol's value (for less against)
-    # through the squash, at every weight, zero included.
+    # at every weight, zero included: the read is linear within one.
     from symbol_fixtures import store_columns
     layer=signed_layer(value,anchor=True)
-    y=read(layer,{0:(.25,.8),1:(0.,1.)},start=2,end=3)
+    y=read(layer,{0:(.25,.8),1:(0.,.1)},start=2,end=3)
     sigma,place=layer.entry_place(layer._index[(2,store_columns(layer,0)[0])])
     gradient,=torch.autograd.grad(y.sum(),(sigma.value,))
     s=.25-.8
-    squash=1-float(y)**2
-    torch.testing.assert_close(gradient[place],torch.tensor(s*squash))
+    torch.testing.assert_close(gradient[place],torch.tensor(s))
     assert gradient[place]!=0
 
 
 @pytest.mark.parametrize('value,expected',[
-    (1.,[math.tanh(1.),0.]), (-.5,[0.,math.tanh(.5)]), (0.,[0.,0.])])
+    (1.,[1.,0.]), (-.5,[0.,.5]), (0.,[0.,0.])])
 def test_06_definition_closure_reads_the_same_signed_pair(value,expected):
     from types import SimpleNamespace
     from FieldProjection import close
@@ -211,7 +210,7 @@ def test_pairing_survives_binding_and_range_cache_growth():
     view=layer.bind([2,0])
     # The view's input: the one thing read (row 0's symbol) and the bias.
     u=torch.tensor([[[1.,0.]],[[1.,0.]]])
-    assert sigma_read(view,NotLayer.difference(u),start=0,end=1).item()==pytest.approx(math.tanh(.9))
+    assert sigma_read(view,NotLayer.difference(u),start=0,end=1).item()==pytest.approx(.9)
     write_entry(layer,2,store_columns(layer,1)[0],.2)
     # Two things whose concepts are not seated are both missing.
     view=layer.bind([2])

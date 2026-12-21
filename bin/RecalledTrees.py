@@ -74,7 +74,7 @@ def _read(owner, row, record, children, parts):
             raise ValueError('invalid tree operand type or result order')
         open_roles = contract.open_roles
         for i, part in enumerate(parts):
-            if i == 0 and rule_name(rule) == 'modifier' and rule_name(part.rule) == 'pending':
+            if i == 1 and rule_name(rule) == 'modifier' and rule_name(part.rule) == 'pending':
                 continue
             open_roles += part.open_roles
         result = Reading(row, seat, order, category,

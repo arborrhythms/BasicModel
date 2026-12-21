@@ -164,6 +164,9 @@ def test_motor_query_fullgraph_keeps_parameter_gradients():
 def test_wide_zero_exponents_have_consistent_descent_at_motor_rate():
     layer = SigmaPi4Layer(128, 32, 16, ergodic=True, nonneg_sigma=True, zero=True)
     pi = layer.pi
+    # Each product's own slope: 32 products near one always share one unit of
+    # mass, and the mean of those shares cannot change.
+    pi.normalized = False
     with torch.no_grad():
         pi.raw.zero_()
     optimizer = torch.optim.Adam(layer.parameters(), lr=5e-4)

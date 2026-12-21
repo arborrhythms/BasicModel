@@ -62,10 +62,10 @@ def test_suspended_verb_resumes_on_a_new_operand_in_both_orders(monkeypatch):
     assert view.values.data_ptr() == state[C.BUFFER].data_ptr()
     argument = view.symbols(view.roots[:, 1])
     assert view.order(suspended).eq(1).all()
-    state = view.resume(suspended, gate)
-    assert torch.equal(view.symbols(C.at(state)), suspended)
-    _, view = cog.with_tree(state)
     state = view.resume(argument, gate)
+    assert torch.equal(view.symbols(C.at(state)), argument)
+    _, view = cog.with_tree(state)
+    state = view.resume(suspended, gate)
     # Only the two symbol addresses survive suspension. Use the actual
     # verbal transform on the new object, not the old activation again.
     _, view = cog.with_tree(state)
@@ -81,7 +81,7 @@ def test_suspended_verb_resumes_on_a_new_operand_in_both_orders(monkeypatch):
     clause = C.clause(state)
     rows = torch.arange(3)
     root = clause['root']
-    assert torch.equal(view.symbols(clause['children'][rows, root]), torch.stack((suspended, argument), 1))
+    assert torch.equal(view.symbols(clause['children'][rows, root]), torch.stack((argument, suspended), 1))
     actual = clause['nodes'][rows, root]
     direct = verb.apply_verb(verb.apply_verb(verb.apply_verb(objects, carries.expand_as(objects)),
                                             box.expand_as(objects)), verb.apply_verb(subjects, action))

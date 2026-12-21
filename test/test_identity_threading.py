@@ -312,7 +312,7 @@ def test_kept_journal_commits_two_verbs_one_identity_and_immutable_occurrences(m
     lifts = [record for record in inputs if record[0] == 'modifier']
     # The alias is a description mention and joins before the next VP reads it.
     alias = entry.leaves[entry.word_ids.tolist().index(f.words['alias'][0])]
-    torch.testing.assert_close(lifts[1][1][:, 1], torch.maximum(lifts[0][2], alias))
+    torch.testing.assert_close(lifts[1][1][:, 0], torch.maximum(lifts[0][2], alias))
     clause = finish_clause(f.language, entry, registry=f.registry)
     resolver = f.cs.components.reference_close
     plan = resolver.preview(clause, chunk_context(resolver, ()))

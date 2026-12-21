@@ -129,7 +129,8 @@ def prediction_operands(language, tree):
     opening = marked(end, 'pending')
     taking = marked(before, 'pending') & ~opening
     anchor = torch.where(opening, end, torch.where(taking, before, -1))
-    operand = torch.where(taking, end, -1)
+    # The application takes its operand from either side on the vine.
+    operand = torch.where(taking, end, torch.where(opening, before, -1))
     # An operator can stay open while two or more following entries
     # are being reduced to its single argument.
     symbol = symbols[speech.operations.index('pending')]
@@ -142,11 +143,12 @@ def prediction_operands(language, tree):
     anchor = torch.where(building, slot, anchor)
     if 'modifier' in speech.operations:
         # Once the two vine entries have been joined, the same references
-        # live under the phrase. A modifier without a pending child is inert.
+        # live under the phrase, the operand first. A modifier without a
+        # pending child is inert.
         left, right = children[rows, end.clamp_min(0)].unbind(-1)
-        kept = marked(end, 'modifier') & marked(left, 'pending') & (right >= 0)
-        anchor = torch.where(kept, left, anchor)
-        operand = torch.where(kept, right, operand)
+        kept = marked(end, 'modifier') & marked(right, 'pending') & (left >= 0)
+        anchor = torch.where(kept, right, anchor)
+        operand = torch.where(kept, left, operand)
     cue = torch.where(anchor >= 0, children[rows, anchor.clamp_min(0), 0], -1)
     addressed = anchor >= 0
     return cue.clamp_min(0), (cue >= 0) & (operand >= 0), operand.clamp_min(0), anchor, addressed

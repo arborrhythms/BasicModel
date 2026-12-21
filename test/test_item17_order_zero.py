@@ -303,6 +303,10 @@ def test_the_order_zero_sigma_is_wired_and_not_penalized(lesson):
         expected_keys.update(('order_zero.candidate_weight', 'order_zero.candidate_gain'))
         if two_channel:
             expected_keys.add('order_zero.candidate_against')
+    # The promoted receptive fields of the sparse graph, the default.
+    if hasattr(sigma, 'rf_weights'):
+        expected_keys.update('order_zero.rf_' + name for name in
+                             ('weights', 'indices', 'live', 'stability', 'previous'))
     assert keys == expected_keys
     assert not hasattr(sigma, 'pivotless') and not hasattr(sigma, 'common') and bool((sigma.held < 0).all())
     for row in range(sigma.nOutput):

@@ -654,10 +654,10 @@ def test_no_op_keeps_the_form_then_binds_and_acquires_a_kind(monkeypatch, tmp_pa
     reading = _optional_reading(f, application(application(('interpret', ('symbolize', 'went')), 'woof'),
                                    ('surface', ('interpret', ('symbolize', 'The')), ('interpret', ('symbolize', 'dog')))))
     decisions = leaf_readings(f.language, reading.actions, len(reading.leaves), forced=False)
-    assert decisions == ('symbol', 'no_op', 'symbol', 'symbol')
+    assert decisions == ('symbol', 'symbol', 'no_op', 'symbol')
     word = owner.interpret.word_for_form('woof')
     form = owner.similarity_codebook.lookup_rows(owner._concept_row_of(word)).detach().clone()
-    assert form.any() and torch.equal(reading.leaves[1], form)
+    assert form.any() and torch.equal(reading.leaves[2], form)
     assert owner.mtm.token_of(('name', word)) is None
     clause = finish_clause(f.language, reading, registry=f.registry)
     resolver = owner.components.reference_close
@@ -686,8 +686,8 @@ def test_no_op_keeps_the_form_then_binds_and_acquires_a_kind(monkeypatch, tmp_pa
     assert torch.equal(owner.mtm.value_of(token), form)
     assert owner.mtm.entries[token].symbol is None
     # The no-op has no inverse operation. Read-back is its retained form.
-    assert decisions[1] == 'no_op'
-    assert torch.equal(site['node'].composition.point, reading.leaves[1])
+    assert decisions[2] == 'no_op'
+    assert torch.equal(site['node'].composition.point, reading.leaves[2])
     bark_word = recurrent_word(owner.interpret, [92], (), form='bark')
     bark = owner.new_concept()
     force_order(owner, bark, 2)

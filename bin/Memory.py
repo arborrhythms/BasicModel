@@ -556,8 +556,8 @@ class STMChunks:
         operand (``PartsOfSpeech`` ``pending``), a concept, ``None`` where
         the grammar has none. Such a node holds its cue as its child, so it
         has a child and still waits: it is closed only once a ``modifier``
-        (that operator's concept) holds it on the left and its operand on
-        the right."""
+        (that operator's concept) holds it on the right and its operand,
+        the head, on the left."""
         root = STMChunks.root(state)
         slots = torch.arange(state[STMChunks.ROWS].shape[1], device=root.device)[None]
         if under is None:
@@ -570,9 +570,9 @@ class STMChunks:
                 # A pending root is still open even if another root
                 # has consumed it. Check each use within this clause.
                 left, right = children.unbind(-1)
-                takes = (operator == modifier) & (modifier >= 0) & (right >= 0)
-                bad_left = (left >= 0) & cue.gather(1, left.clamp_min(0)) & ~takes
-                bad_right = (right >= 0) & cue.gather(1, right.clamp_min(0))
+                takes = (operator == modifier) & (modifier >= 0) & (left >= 0)
+                bad_left = (left >= 0) & cue.gather(1, left.clamp_min(0))
+                bad_right = (right >= 0) & cue.gather(1, right.clamp_min(0)) & ~takes
                 cue = (cue & (slots == root[:, None])) | bad_left | bad_right
             waiting = waiting | cue
         return (root >= 0) & ~(under & waiting).any(-1)

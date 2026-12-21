@@ -15,6 +15,8 @@ class Pump(NamedTuple):
     seed: torch.Tensor | None = None
     region: torch.Tensor | None = None
     compilation: object = None
+    # What the last pump found of each physical row, both lanes.
+    sensed: torch.Tensor | None = None
 
     def reset(self, mask, opening):
         return Pump(self.expected if opening is None else torch.where(mask[None, :, None], opening.expected, self.expected),
@@ -24,7 +26,8 @@ class Pump(NamedTuple):
                     None if self.node is None else torch.where(mask, -1, self.node),
                     None if self.seed is None else torch.where(mask[:, None, None], 0., self.seed),
                     None if self.region is None else torch.where(mask[:, None], 0, self.region),
-                    None if self.compilation is None else self.compilation.reset(mask))
+                    None if self.compilation is None else self.compilation.reset(mask),
+                    None if self.sensed is None else torch.where(mask[None, :, None], 0., self.sensed))
 
 
 def opening_signals(model, walk, inputs, live):
@@ -52,7 +55,8 @@ def opening(model, walk, inputs, live):
     return Pump(expected, focus,
                 current.new_zeros(len(current), WHERE_WIRES + 2),
                 node=current.new_full((len(current),), -1, dtype=torch.long), seed=torch.zeros_like(current),
-                region=current.new_zeros((len(current), 2), dtype=torch.long))
+                region=current.new_zeros((len(current), 2), dtype=torch.long),
+                sensed=torch.zeros_like(expected))
 
 
 def gate(percepts, expected, beta):
@@ -117,6 +121,7 @@ class Ascent(NamedTuple):
     wires: torch.Tensor | None = None
     held: tuple = ()
     region: torch.Tensor | None = None
+    sensed: torch.Tensor | None = None
 
 
 def cognize(model, tick):
@@ -151,6 +156,7 @@ class Descent(NamedTuple):
     learning: object = None
     held: tuple = ()
     highlighted: object = None
+    sensed: torch.Tensor | None = None
 
 
 def highlight(tick, emphasis, geometry, issuing):
@@ -299,13 +305,13 @@ def manifest(tick):
     import Salience
     from SentenceAttends import strongest
     (reader, inputs, before, _, buffer, active, tree, enabled, observed,
-     source, seed, down, learning, _, highlight) = tick
+     source, seed, down, learning, _, highlight, sensed) = tick
     s = reader._walk_state
     owner = s.owner
     names = reader.model.languageSpace.TREE_OPERATORS
     rows = s.bank.row_ids
     readings = getattr(reader, 'readings', None)
-    known = Salience.past(owner, down[..., 0])
+    known = Salience.past(owner, down[..., 0], held=None if sensed is None else (rows, sensed))
     bottom = Salience.rows_asked_lanes(owner.order_zero, rows, down, charted=True,
                                        known=known).squeeze(2)
     if readings is not None:
@@ -383,47 +389,54 @@ def manifest(tick):
             changed = torch.where((tree == names.index(name))[:, None, None],
                                   value.transpose(0, 1), inputs.current)
             inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(changed))
-    # Move the unit delay exactly once. The ascent is the observation.
-    # The descending prediction contributes to priming only.
-    from ConceptSpread import union
+    # Move the unit delay exactly once, after every operator of the round.
+    # The field as it stands becomes the field one pump back, and what is
+    # carried into the next pump is its faded copy. Nothing else forgets.
     st = inputs.state
     up = before.state.symbols.detach()
     decay = float(getattr(owner, '_priming_decay', .9))
-    trace = union(before.current.detach().clamp(0, 1), field.detach().transpose(0, 1).clamp(0, 1),
-                  decay * before.memory.detach().clamp(0, 1))
     live = active[:, None, None]
-    trace = torch.where(live, trace.to(before.memory), before.memory)
-    primed = torch.cat((trace, st.primed[:, st.effective_base:]), 1)
+    held = inputs.current.detach()
+    def base_rows(values, rest):
+        return torch.cat((values, rest[:, st.effective_base:]), 1)
     if st.observed is not None:
         st = st._replace(observed=torch.where(live, up, st.observed),
                          previous=torch.where(live, st.observed, st.previous))
+    st = st._replace(symbols=base_rows(torch.where(live, decay * held, inputs.current), st.symbols))
+    primed = base_rows(torch.where(live, held.to(before.memory), before.memory), st.primed)
     inputs = inputs._replace(state=st._replace(primed=primed))
     if s.attention_network.viterbi_credit:
         expected = expected.detach()
     return inputs, buffer, expected, field.detach().contiguous()
 
 
+def pump_time(model, step):
+    """The code of the present ``[B, WHEN_WIRES]``: the clock counts pumps,
+    so a stream ``step`` ``[B]`` pumps into this pass stands that far past
+    its start. The source keeps the time at which it was sensed."""
+    from RowTime import encoder
+    clock = model.conceptualSpace.stm.model_state
+    return encoder().encode(clock.when_time.to(step.device) + step).to(clock.when_code)
+
+
 def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent_turn):
     """Publish prior command, motor feedback and cognitive time together."""
-    from Proprioception import SEATS, last_round, seated, where_code
+    from Proprioception import last_round, seated
     if not getattr(state.chooser, 'use_proprioception', False):
         return rounds
     model = reader.model
     step = rounds.turn.expand_as(active) if sent_turn is None else sent_turn
-    clock = model.conceptualSpace.stm.model_state
-    now = clock.when_code
+    now = pump_time(model, step)
     canvas = buffer.painted
     critic = getattr(reader._walk_state.attention_network, 'sigma_pi_critic', False)
     record = last_round(rounds, words_left=(live & ~state.accepted).any(-1),
         unit_pending=(buffer.unit >= 0) if critic else torch.zeros_like(active),
         motor_room=torch.ones_like(active) if canvas is None else canvas[3] < canvas[0].size(1),
-        now=now, where=where_code(model.where_registry, inputs.where),
-        stroke=outgoing.feedback[:, :-2], looked=None,
+        now=now, stroke=outgoing.feedback[:, :-2],
         motor_fill=None if canvas is None else canvas[3][:, None] / canvas[0].size(1))
     blink = reader._blink_column
     if blink is not None:
         record = torch.cat((record[:, :blink], record[:, blink+1:], record[:, blink:blink+1]), 1)
-    own = reader._walk_state.attention_network.own
     # Reserve the first two spare rows after the established public record.
     record = torch.cat((record, outgoing.feedback[:, -2:]), 1)
     if critic:
@@ -431,7 +444,7 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
         phase = control_phase(live, state.accepted, (live & ~state.accepted).any(-1),
                               buffer.unit >= 0, canvas)
         record = torch.cat((record, phase[:, :1].to(record)), 1)
-    new = seated(record, rounds.seats[:, SEATS - own:])[..., 0]
+    new = seated(record)[..., 0]
     return rounds._replace(seats=torch.where((active & (step > 0))[:, None], new.to(rounds.seats), 0.))
 
 
@@ -501,13 +514,24 @@ def deposit(tree, peak, rows, codes, where, when, when_start, percepts, activity
         replace_lowest_recency=len(tree) <= STMChunks.TYPES)
 
 
+def last_place(tree):
+    """The span ``[B, 2]`` of the newest root of the tree, ``-1`` in a row
+    whose tree is empty: the place last attended, as the graph holds it. A
+    reduction's root spans its operands, so its end is the last one read."""
+    from Memory import STMChunks
+    newest = STMChunks.at(tree)
+    span = STMChunks.gather(tree[STMChunks.REGION], newest.clamp_min(0))
+    held = (newest >= 0) & (span[:, 1] > span[:, 0])
+    return torch.where(held[:, None], span, -1)
+
+
 def responses(rows, sensory, layout):
     """Read the bank using the dynamic response axis of this opening."""
     from SentenceAttends import strongest
     return strongest(rows, sensory, layout.size(-1))
 
 
-def propose(reader, ascent, peak, tree, coordinates):
+def propose(reader, ascent, peak, tree, coordinates, now=None):
     """Read the winning occurrence once, before Attention chooses a command."""
     from SentenceAttends import reading_scope
     s = reader._walk_state
@@ -529,7 +553,7 @@ def propose(reader, ascent, peak, tree, coordinates):
             stamp = torch.nn.functional.pad(torch.where(scoped[..., None], stamps, 0.), (0, 0, 1, 0)).amax(1)
         else:
             stamp = stamps[s.stream, place].clamp_min(0)
-    codes, where, when = coordinates(peak, tree)
+    codes, where, when = coordinates(peak, tree) if now is None else coordinates(peak, tree, now)
     return Leaf(peak, codes, where, when, ids, activity, stamp)
 
 

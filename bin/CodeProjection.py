@@ -139,7 +139,7 @@ def upper(owner, rows, evidence, percepts=None, *, geometric=False, present_only
                 signal = signed_lanes(signal)
             total = signal.new_zeros(len(rows), *signal.shape[1:]).index_add(
                 0, torch.tensor(dest, device=field.device), signal)
-            read = signed_lanes(total.tanh()) if reduced else store.negation.from_sums(total)
+            read = store.negation.chart(total) if reduced else store.negation.from_sums(total)
             field = torch.maximum(field, read)
 
     codes = blocks(store, rows, field.device)
@@ -168,7 +168,7 @@ def upper(owner, rows, evidence, percepts=None, *, geometric=False, present_only
             return terms.new_zeros(len(block.targets), *terms.shape[1:]).index_add(0, block.groups, terms)
         if reduced:
             total = add(w * NotLayer.difference(pairs)) + add(shift * pairs[..., 1])
-            read = signed_lanes(total.tanh())
+            read = store.negation.chart(total)
         else:
             read = store.negation.from_sums(add(counted_lanes(pairs, lane_coefficients(w, shift))))
         # Unwritten coordinates must pass the original gradient intact,

@@ -61,8 +61,8 @@ def taught_probabilities(model):
             examples = constituent_examples(model.languageSpace, view,
                 table[kwargs['source_rows'][index]]['tree'])
             calls.append([dict(spans=state['spans'], target=state['target'],
-                probability=float(state['observed_probabilities'][student_target_actions(
-                    model.languageSpace._tree_layer(2), state)].sum())) for state in examples])
+                cost=float(state['observed_costs'][student_target_actions(
+                    model.languageSpace._tree_layer(2), state)].min())) for state in examples])
         return result
     model._grammar_lesson_objectives = observe
     try:

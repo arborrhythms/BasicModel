@@ -20,10 +20,21 @@ def read_poles(model, consumer, *, reading=None):
     return None if pair is None else pair.detach()
 
 
+def form_presence(lanes):
+    """How present each word's form is, ``[B, W, 1]``: the stronger of its two
+    lanes ``[B, W, 2]``, since a word denied is as plainly there as one
+    affirmed. The lanes themselves are not changed. A presence already of one
+    value is returned as it is."""
+    return lanes if lanes.shape[-1] == 1 else lanes.amax(-1, keepdim=True)
+
+
 def reference_evidence(model, presences, consumer):
-    """Reference provenance is the walk's pair, never a scalar reconstruction."""
+    """Reference provenance is the walk's pair, or the two lanes ``presences``
+    ``[B, W, 2]`` the words were entered with, never a scalar reconstruction."""
     pair = read_poles(model, consumer)
     if pair is None:
+        if presences.shape[-1] == 2:
+            return presences.detach().clamp(0., 1.)
         from Interpret import positive_evidence
         return positive_evidence(presences.squeeze(-1)).detach()
     return pair

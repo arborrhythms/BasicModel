@@ -2903,11 +2903,14 @@ Moved out of [todo](../todo.md) so Item 1.0 can close on engineering/performance
 - **XOR readout under local learning.** `test_explicit_dimensions.py::TestXorExactCliReconstruction::test_output_mse_is_crisp` collapses to `0.5` since `e0e498163e` (`0.38/0.62` with all new defaults off).
 - **Exact Σ way back.** `SparseSigma4._complete_inverse` (`nonneg_both_lanes`) uses damping `1e-7`, scoring `1.4e-14` instead of `0` on `test_output_synthesis.py::test_numeric_field_inverse_scores_identity_and_a_changed_target`. Four exact patches broke 4–12 XOR certificates (`exact_sigma_refine.patch`, `exact_sigma_equilibrated.patch`, uncommitted).
 - **Unified Σ/Π default XML loss gap.** Investigate the `0.8271` vs `0.7472` gap ([Testing](Testing.md#sparse-training)) and the `0.33544 → 0.74418` MPS `bf16` `input_reconstruction` shift under local learning ([Testing](Testing.md#identity-credit-and-located-reading)).
-- **`localBoundaryCut` upstream starvation & Σ/Π biases.** Propagate local inverse credit across `_LocalBridge` without re-enabling autograd backprop, and ensure `Pi4.biasWeight` and `Sigma4.bias` are active for both hyperplanes and hypercones (`test_output_walk.py`, `test_constituent_lesson.py`, `test_one_attention.py`).
-- **Slow Σ/Π predictor convergence.** Within existing step budgets, Σ/Π misses `test_item13_sequence_learning.py` (11), `test_item13_modal_vp.py::test_activation_predictor_reads_stm_and_field_context`, `test_stage2a_expectation.py`, `test_item18_expect.py`, `test_item13_opening_transitions.py[sigma_pi]`, `test_learned_legality.py`, and `test_grammar_word_learning.py::test_same_candidate_values_do_not_erase_operand_order`.
 - **Σ/Π parameter coverage.** `test_sigmapi_tail.py` on `BasicModel_dev4096.xml` measures `90.78%` vs the `93%` bar ([Testing](Testing.md#lesson-rounds-echo-and-the-flag-sweep-claudedefect-closure-round-2026-12-19)); re-audit after sidecar/motor cleanup.
 - **Constituent lessons under the single pump.** Migrate `GraphTree.observe` legacy softmax/`only_rule` lesson tests to Bellman Q-cost; note `parallelWff` does not yet record lesson rounds.
 - **Native scan reconstruction divergence (`23087a81f7`).** Audit the `0.6275/0.7218 → 0.7572/0.9263` reconstruction jump (92.5–99.5% from `_opening_prediction` / removing `_refresh_window`, not order-0 normalization) on matched inputs ([Testing](Testing.md#native-mlx-and-single-pump-reconstruction)).
+
+- **Σ/Π predictors that still miss their bar** ([receipt and the list of 46 older failures](Testing.md#graph-state-sigmapi-offsets-and-inverse-credit-claudegraph-state-and-biases-2026-12-20)): one recalled sequence in eight at any width (`test_item13_sequence_learning.py`, four cases at the library seed), `test_learned_legality.py` (0.191 against 0.125, at a plateau), `test_grammar_word_learning.py::test_same_candidate_values_do_not_erase_operand_order`, `test_item18_expect.py` test_81 (a tie at 0.25), `test_item13_opening_transitions.py` (2).
+- **Fixed seed in library code.** `SigmaPi4Stack(seed=0)` (`bfdcc708fa`) gives every stack of one shape the same start. Removing it changes the start of every model.
+- **Stale subjects to retire or rewrite:** `CaseSelection` (`test_item18_tree_first.py`), `_reasoning_spaces` (`test_taxonomy_boundary.py`), the pinned catalogs of `test_grammar_schema.py` (5), the reader inventory of `test_operators_round4a0.py`.
+- **Reading one word names four concepts with no row or parts** (`test_item17_places.py`). Their creator is not found.
 
 ### 3. Named Regressions, Untriaged & Intermittent Test Failures
 
@@ -2923,16 +2926,10 @@ Moved out of [todo](../todo.md) so Item 1.0 can close on engineering/performance
   - `test_joint_objectives.py::test_real_sentence_roots_and_final_ends_have_same_canonical_roles`
 - **Single-test defects & contract updates:**
   - `test_item17_code.py::test_48_the_lessons_concepts_told_apart`
-  - `test_reciprocal_field.py::test_sleep_respects_budget_and_restores_saved_candidates` (2)
   - `test_reading_curriculum.py::test_supplied_text_reader_preserves_shared_work_spent_during_sentence_scoring`
   - `test_corpus_checkpoint.py::test_checkpoint_uses_consumed_positions_and_resumes_without_epoch_clear` (`'FakeTensor' object has no attribute 'get_dtype'`)
-  - `test_salience_work.py::test_batched_forecast_queries_isolate_placement_and_coincidence[2]` (`9.11e-9` vs `9.23e-9`)
-  - `test_item17_looks.py::test_32a` (positive selection writes `"is"` without hard `row_filter` masking out `"this"`)
-  - `test_tetralemma_leaf.py` (`direct_leaf` lane-axis reduction in `lang[0]`)
-  - `test_priming_diffusion.py` (retire dead `MereologicalCodes.close_context` / `record_placement_context`)
   - `test_assessment.py::test_probe_restores_memory_clocks_parameters_and_random_streams` (`reading_forest` `IndexError: pop from empty list` during contextual `read_sentence` at `bin/Assessment.py:417`)
   - `test_doc_links.py` (4) in clones outside `~/github/claude` where `../../doc/Ethics.md` and `Freedom.md` are absent
-- **Default-shift sweep backlog.** From the [sweep at `28f513a4ae`](Testing.md#downward-pi-bound-sleep-replay-and-the-age-150-audit-claudepost-downward-sweep-2026-12-19): `59` failures tied to `sparseGraph=true`, `48` tied to `columnNormalizedSigmaPi=true` (`NormalizePercepts`), and `17` needing only `parallel_wff` on a test stand-in.
 - **Weak-signal unseeded convergence.** `test_item13_sequence_exchange.py` (order-1 → order-0 mixed prior differs by `0.009–0.022`) and `test_item13_opening_transitions.py[linear]` (forecasts coincide to `1e-7` after `8192` steps).
 - **Intermittent & sweep-order failures:**
   - Non-finite gradient on `look_network.ask_against_bias` in `test_item14_single_output.py::test_c_the_answer_cost_gives_the_request_a_gradient[sigma_pi]` (`1/4`) and `place_entries.where_entries` first step `~1e18`.

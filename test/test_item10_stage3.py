@@ -51,7 +51,6 @@ def test_register_checkpoint_stale_lane_and_issue_tick():
 
 @pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
 @pytest.mark.parametrize('lagged,sync', [(False, False), (True, False), (False, True)])
-@pytest.mark.usefixtures('serial_loop')
 def test_registered_network_read_orders(monkeypatch, tmp_path, lagged, sync, sigma_pi):
     """Run all orders on identical snapshots with the normal grammar, look and motor."""
     import Attention
@@ -62,7 +61,7 @@ def test_registered_network_read_orders(monkeypatch, tmp_path, lagged, sync, sig
 
     model = lesson(tmp_path, monkeypatch, 'look enqueue imagine blink act done',
                    dict(sensoryField=True, pipelinedRounds=True, laggedRounds=lagged, synchronousRounds=sync,
-                        sigmaPiPredictors=sigma_pi))
+                        singlePump=False, sparseGraph=False, sigmaPiPredictors=sigma_pi))
     try:
         begin_echo_lesson(model, include_act=True)
         model.eval()
