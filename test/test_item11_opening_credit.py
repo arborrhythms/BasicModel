@@ -140,28 +140,6 @@ def test_untouched_motor_noise_is_bounded_above_silence(tmp_path, monkeypatch):
         model.End()
 
 
-def test_silent_emission_loss_applies_only_to_silent_episodes_and_never_forces_done():
-    logits = torch.zeros(2, 4, 4, requires_grad=True)
-    # Text needs a confirmed push. A wordless cue is ready immediately.
-    actions = torch.tensor([[0, 2, 3, 1], [3, 0, 2, 1]])
-    columns = dict(logits=logits, action=actions, eligible=actions.ge(0), failed=torch.zeros_like(actions).bool())
-    model = NS(languageSpace=NS(TREE_OPERATORS=('act',)), round_reverse_rules=False,
-               _sentence_answer_questions=('hello', 'hello'),
-               inputSpace=NS(data=NS(what=lambda q: NS(available=True, what=q))))
-    path = NS(_motor_output=True, _round_count=4, model=model, round_column=columns.get,
-              decision_column=lambda key: actions[:, :-1].eq(2),
-              _painted=(None, None, None, torch.tensor([1, 1])),
-              _walk_state=NS(live=torch.tensor([[True], [False]])),
-              walk=NS(chooser=NS(fragment_kinds=(), _push_menu_column=torch.tensor([2]))),
-              present=torch.ones(2, dtype=torch.bool))
-    Attends.silent_emission_loss(path).sum().backward()
-    assert not logits.grad[0, :2].any()
-    assert logits.grad[0, 2, 3] < 0 and (logits.grad[0, 2, :3] > 0).all()
-    assert not logits.grad[0, 3].any()
-    assert logits.grad[1, 0, 3] < 0 and (logits.grad[1, 0, :3] > 0).all()
-    assert not logits.grad[1, 1:].any()
-
-
 def test_naming_requires_repeated_mutually_unique_partners(monkeypatch):
     import GroundedSequence as sequence
     from Memory import SYMBOL
@@ -232,23 +210,6 @@ def test_clause_credit_normalize_answer_preserves_illegal_and_round_costs():
     norm, _ = path.clause_credit(round_c, normalize_answer=True)
     torch.testing.assert_close(raw, torch.tensor([[3 * round_c, 0.25 + 2 * round_c, 64.0 + round_c]]))
     torch.testing.assert_close(norm, torch.tensor([[3 * round_c, 0.25 + 2 * round_c, 1.0 + round_c]]))
-
-
-def test_silent_emission_loss_explore_avoids_suppressed_alternatives():
-    logits = torch.tensor([[[0.] * 5, [0.] * 5, [0., -10., 0., 0., 0.], [0.] * 5]], requires_grad=True)
-    actions = torch.tensor([[0, 2, 3, 1]])
-    columns = dict(logits=logits, action=actions, eligible=actions.ge(0), failed=torch.zeros_like(actions).bool())
-    model = NS(languageSpace=NS(TREE_OPERATORS=('act',), not_trying_cost=8.), round_reverse_rules=False,
-               _sentence_answer_questions=('a',), inputSpace=NS(data=NS(what=lambda q: NS(available=True, what=q))))
-    chooser = NS(fragment_kinds=(), _push_menu_column=torch.tensor([2]), _tree_menu_columns=torch.tensor([3]))
-    path = NS(model=model, walk=NS(chooser=chooser), round_column=columns.get,
-              decision_column=lambda key: actions[:, :-1].eq(2),
-              _walk_state=NS(live=torch.ones(1, 1, dtype=torch.bool)),
-              _motor_output=True, _painted=(), _round_count=4, present=torch.tensor([True]),
-              _answer_charge=torch.tensor([8.]))
-    Attends.silent_emission_loss(path).sum().backward()
-    assert logits.grad[0, 2, 3] > 0
-    assert abs(float(logits.grad[0, 2, 1])) < 1e-3 * abs(float(logits.grad[0, 2, 0]))
 
 
 def test_segment_score_function_caps_off_policy_importance_ratio():

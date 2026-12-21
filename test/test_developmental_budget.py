@@ -16,9 +16,9 @@ def test_attention_cap_resizes_across_batches_and_preserves_replay(monkeypatch):
         'word_texts': [['a'] * 10] * 2,
         'word_intervals': [[(i, i + 1) for i in range(10)]] * 2,
     }
-    # Same padded shape every time. The longest row counts live units,
-    # even when the last live position stays at ten.
-    for units, turns in [(2, 16), (10, 32), (1, 12), (0, 8), (4, 24)]:
+    # Same padded shape every time. A batch with a live unit is allowed
+    # the reserved bound; one with none keeps only its closing turns.
+    for units, turns in [(2, 32), (10, 32), (1, 32), (0, 8), (4, 32)]:
         active = torch.zeros(2, 10, dtype=torch.bool)
         active[0, :units // 2] = True
         active[1, 10 - units:] = True
@@ -43,7 +43,6 @@ def test_the_pump_is_allowed_the_readings_inside_one_tile(monkeypatch):
     """A tiler that has learned no boundary gives a sentence as one tile. The
     pump admits the readings inside it, so its allowance is the reserved bound."""
     model = prepared_model(monkeypatch, sentence=True)
-    model.single_pump = True
     model.inputSpace._ar_embedded_N = torch.ones(2, 10, 2)
     model.perceptualSpace._forward_input = {
         'word_texts': [['a'] * 10] * 2,

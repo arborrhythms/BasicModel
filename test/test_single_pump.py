@@ -53,7 +53,6 @@ def test_live_walk_commits_motor_output_before_one_sensory_descent(tmp_path, mon
 
     model = lesson(tmp_path, monkeypatch, 'look enqueue imagine act done')
     try:
-        assert model.single_pump
         begin_echo_lesson(model, include_act=True)
         model.eval()
         nominate(model, ('alpha',))
@@ -61,7 +60,7 @@ def test_live_walk_commits_motor_output_before_one_sensory_descent(tmp_path, mon
         monkeypatch.setattr(model.shared_encoding, 'percept_seats', 0)
         events = []
         choose = Attention.stage_choices
-        def forced(scores, legal, idle, pending, available, opened, push_open,
+        def forced(scores, legal, idle, available, opened, push_open,
                    looks, pushes, trees, reverses, act, temperature, *options, **named):
             tick = events.count('choose')
             events.append('choose')
@@ -74,7 +73,7 @@ def test_live_walk_commits_motor_output_before_one_sensory_descent(tmp_path, mon
                 f[:, act] = 8.
             else:
                 f[:, 1] = 8.
-            return choose(f, legal, torch.zeros_like(idle), pending, available, opened, push_open,
+            return choose(f, legal, torch.zeros_like(idle), available, opened, push_open,
                           looks, pushes, trees, reverses, act, 0., *options, **named)
         monkeypatch.setattr(Attention, 'stage_choices', forced)
         def wrap(module, name, event):
@@ -142,8 +141,7 @@ def test_live_walk_commits_motor_output_before_one_sensory_descent(tmp_path, mon
         wrap(Salience, 'imagine', 'down')
         wrap(GraphPump, 'output', 'output')
         from RoundProfile import measure
-        _, profile = measure(lambda: model.understand(model.inputSpace.prepInput(['alpha'])),
-                             single_pump=True)
+        _, profile = measure(lambda: model.understand(model.inputSpace.prepInput(['alpha'])))
         assert events == ['up','choose','output','down'] * 3
         assert path == ['M', 'PS', 'CS', 'SS', '-M', '-SS', '-CS', '-PS'] * 3
         assert torch.stack(committed).sum() == 1
@@ -210,7 +208,6 @@ def test_local_learning_commits_once_after_the_step(tmp_path, monkeypatch, spars
         model.runEpoch(optimizer=opt, batchSize=1, split='train', max_batches=1)
         # Neither spelling of the retired switch can change execution.
         assert model.sparse_graph is True
-        assert model.single_pump is True
         assert not any(hasattr(m, "_graph_matrix") for m in model.modules())
         assert called == [True] and not session.receipts
         assert credits and all(t.isfinite().all() for group in credits for t in group)
@@ -241,8 +238,8 @@ def test_look_score_cannot_override_direct_enqueue():
     scores = torch.tensor([[100., 0., 1., 3., 0.]], requires_grad=True)
     live = torch.ones(1, dtype=torch.bool)
     choice = stage_choices(scores, torch.ones_like(scores, dtype=torch.bool),
-                           torch.zeros(1, 3), ~live, live, live, live,
-                           2, 3, 4, 5, 4, 0., synchronous=True, single_pump=True)
+                           torch.zeros(1, 3), live, live, live,
+                           2, 3, 4, 5, 4, 0.)
     assert choice['push'].all() and not choice['look'].any()
     choice['probability'].sum().backward()
     assert scores.grad[0, 0] == 0 and scores.grad[0, 3] > 0
@@ -276,8 +273,8 @@ def test_stop_suppresses_parallel_emission_and_read():
     scores = torch.tensor([[1., 0., 0., 3., 4.], [1., 5., 0., 3., 4.]])
     valid = torch.ones_like(scores, dtype=torch.bool)
     live = torch.ones(2, dtype=torch.bool)
-    choice = stage_choices(scores, valid, torch.zeros(2, 3), ~live, live, live,
-                           ~live, 2, 2, 3, 5, 3, 0., synchronous=True, single_pump=True)
+    choice = stage_choices(scores, valid, torch.zeros(2, 3), live, live,
+                           ~live, 2, 2, 3, 5, 3, 0.)
     assert choice['look'].tolist() == [False, False]
     assert choice['stroke'].tolist() == [True, False]
     assert choice['tree'].tolist() == [1, -1]
@@ -338,7 +335,7 @@ def test_set_operations_use_resident_stm_operand_without_another_walk(monkeypatc
         def with_cognitive(self, symbols):
             return symbols
 
-    reader = SimpleNamespace(model=SimpleNamespace(single_pump=True),
+    reader = SimpleNamespace(model=SimpleNamespace(),
                              _walk_state=SimpleNamespace(owner=None))
     operand = torch.tensor([[[[.75, .5]], [[1., 0.]]]])
     monkeypatch.setattr(STMChunks, 'root', lambda stm: torch.tensor([0, -1]))
@@ -365,9 +362,8 @@ def test_open_pump_requires_command_even_when_idle_scores_win():
     opened = torch.tensor([True, True, True, True, True, False])
     available = torch.tensor([False, True, False, False, True, False])
     with accelerator_rules(), HostReads() as census:
-        picked = stage_choices(scores, legal, torch.full((6, 3), 10.), ~opened,
-                               available, opened, ~opened, 2, 3, 4, 5, 4, 0.,
-                               synchronous=True, single_pump=True)
+        picked = stage_choices(scores, legal, torch.full((6, 3), 10.),
+                               available, opened, ~opened, 2, 3, 4, 5, 4, 0.)
     census.assert_boundary()
     assert picked['action'].tolist() == [2, 2, 5, 1, 2, 5]
     assert picked['look'].tolist() == [False, False, False, False, False, False]
@@ -395,15 +391,15 @@ def test_pump_report_separates_failed_commands_stop_and_padding():
 def test_sampled_open_pumps_always_issue_a_command():
     from Attention import stage_choices
 
-    # Vary availability, pending units and legal menus, including blocked
+    # Vary availability, open pushes and legal menus, including blocked
     # rows with no alternative. No particular sample is required.
     scores = torch.randn(128, 5, requires_grad=True)
     legal = torch.rand_like(scores) > .5
     pending, available, room = torch.rand(3, len(scores)) > .5
     idle = torch.full((len(scores), 3), 30.)
-    choice = stage_choices(scores, legal, idle, pending, available,
+    choice = stage_choices(scores, legal, idle, available,
                            torch.ones_like(pending), room & pending, 2, 3, 4, 5,
-                           4, 1., synchronous=True, single_pump=True)
+                           4, 1.)
     issued = (choice['look'] | choice['stroke'] | (choice['rule'] >= 0)
               | choice['push'] | choice['action'].eq(1))
     assert issued.all()
@@ -587,7 +583,7 @@ def test_grammar_attachment_uses_next_ascent_without_legacy_compose(tmp_path, mo
         choose = Attention.stage_choices
         events = []
 
-        def forced(scores, legal, idle, pending, available, opened, push_open,
+        def forced(scores, legal, idle, available, opened, push_open,
                    looks, pushes, trees, reverses, act, temperature, *options, **named):
             # Closed lanes continue through the masked schedule.
             i = events.count('choose')
@@ -596,7 +592,7 @@ def test_grammar_attachment_uses_next_ascent_without_legacy_compose(tmp_path, mo
                 events.append('choose')
             forced_scores = torch.full_like(scores, -8.)
             forced_scores[:, action] = 8.
-            return choose(forced_scores, legal, torch.zeros_like(idle), pending, available, opened,
+            return choose(forced_scores, legal, torch.zeros_like(idle), available, opened,
                           push_open, looks, pushes, trees, reverses, act, 0., *options, **named)
 
         def forbidden(*args, **kw):
@@ -666,14 +662,14 @@ def test_remember_is_offered_only_for_a_tree_it_accepts(tmp_path, monkeypatch, t
         choose, finish = Attention.stage_choices, GraphTree.finish
         offered, seated = [], []
 
-        def forced(scores, legal, idle, pending, available, opened, push_open,
+        def forced(scores, legal, idle, available, opened, push_open,
                    looks, pushes, trees, reverses, act, temperature, *options, **named):
             if len(offered) < 3:
                 offered.append(bool(legal[0, trees + remember]))
             action = (pushes, looks + rule, 1)[len(offered) - 1]
             forced_scores = torch.full_like(scores, -8.)
             forced_scores[:, action] = 8.
-            return choose(forced_scores, legal, torch.zeros_like(idle), pending, available, opened,
+            return choose(forced_scores, legal, torch.zeros_like(idle), available, opened,
                           push_open, looks, pushes, trees, reverses, act, 0., *options, **named)
 
         def answered(model, grammar, node, place, ascent, seed):
@@ -833,7 +829,6 @@ def test_tensor_only_training_charges_silence_for_unjoined_trees():
     state = ((torch.zeros(B, 1, D),), tuple(lang), None)
     active = torch.tensor([True, True])
     model = NS(
-        single_pump=True,
         _sentence_training=True,
         answer_synthesis=True,
         equality_loss_weight=0.,

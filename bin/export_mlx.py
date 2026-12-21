@@ -310,7 +310,7 @@ def main(argv=None):
     critic = getattr(getattr(m, 'attention_network', None), 'critic', None)
     if args.rounds is not None and critic is None:
         raise ValueError('--rounds requires training.sigmaPiCostCritic')
-    if getattr(m, 'no_backprop', False) and getattr(m, 'single_pump', False) and critic is not None:
+    if getattr(m, 'no_backprop', False) and critic is not None:
         from BrickEngine import Engine, example, lower
         from Language import round_cost, illegal_operator_cost
         cfg = m.cfg['architecture']['training']

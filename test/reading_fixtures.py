@@ -570,7 +570,7 @@ def take_named_rules(model, monkeypatch, names):
             looks = 2 + len(chooser.fragment_kinds)
             push = pushing(chooser, options, can_look)
             action = torch.where(can_look, 0, 1)
-            if rules is not None and getattr(model, 'single_pump', False):
+            if rules is not None:
                 # The pump offers a rule without asking whether it applies:
                 # take each name once above the unit that has just arrived.
                 due = held.get('due')

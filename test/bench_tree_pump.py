@@ -384,7 +384,7 @@ def run(args, parser, native, warming):
                 model._mlx_runtime = admission
             assert model.no_backprop == args.no_backprop
             assert model.continuous_refill == args.continuous_refill
-            assert model.sparse_graph == (args.sparse_graph and model.single_pump)
+            assert model.sparse_graph == args.sparse_graph
             assert model.inverse_sigma_pi == args.inverse
             assert model.local_boundary_cut == args.local
             from AttentionNetwork import AttentionNetwork
@@ -691,8 +691,7 @@ def run(args, parser, native, warming):
                 for name, counts_on_device in occupancy.items():
                     calls[name] = int(torch.stack(counts_on_device).sum())
                 report = dict(brick=len(results), words_s=words/wall, words=words,
-                    single_pump=owner.single_pump,
-                    sparse_graph=owner.sparse_graph, synchronous=owner.synchronous_rounds,
+                    sparse_graph=owner.sparse_graph,
                     submit_every=int(os.getenv('BASICMODEL_MPS_SUBMIT_EVERY', '0')),
                     device=str(device), B=args.batch_size, S=args.sentences_per_brick,
                     graphs=graph_counts['stats']['unique_graphs'] - before_graphs,

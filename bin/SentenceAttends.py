@@ -256,17 +256,14 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
             attended = _lit_state(state, activity) if open_state else own.new_zeros((len(own), 2))
             return reading[0], activity, lit_rows(reading[1]), reading, attended
         return reading[0], activity, lit_rows(reading[1]), reading
-    sync = getattr(model, 'synchronous_rounds', False)
     sal = salience(owner, bank, request, field=field, previous=previous,
-                   intension=intension, activity=own, modality=sync, projected=None if projected is None else projected[:2])
-    activity = own if sync else attended_activity(sal.events, own)
+                   intension=intension, activity=own, modality=True, projected=None if projected is None else projected[:2])
+    activity = own
     if (basic is not None and getattr(basic, 'state_entries', None) is not None
             and getattr(sal, 'state', None) is not None and getattr(bank, 'table', None) is not None):
         from BasicPercepts import stamp_bank_state
         bank = stamp_bank_state(bank, sal.state, basic=basic, for_read=True)
-    row_filter = sal.row_lanes if open_state and not sync else None
-    pump = getattr(model, 'single_pump', False)
-    if pump and projected is not None:
+    if projected is not None:
         from GraphPump import Ascent
         reading = model.forward(Ascent(owner, bank, activity, previous, field_caps, proprio,
                                        sal.row_lanes, model.expectation_beta,
@@ -276,10 +273,9 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
                                        sensed=projected[5] if len(projected) > 5 else None))
     else:
         reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps,
-                            row_filter=row_filter, proprio=proprio, expectation=sal.row_lanes if pump else None,
-                            beta=model.expectation_beta if pump else None)
+                            proprio=proprio, expectation=sal.row_lanes, beta=model.expectation_beta)
     if return_state and return_band:
-        stamp = (sal.state, sal.row_lanes) if sync else _attended_state(sal, activity)
+        stamp = (sal.state, sal.row_lanes)
         return reading[0], activity, lit_rows(reading[1]), reading, stamp, sal.where_when
     if return_state:
         return reading[0], activity, lit_rows(reading[1]), reading, _attended_state(sal, activity)
@@ -387,7 +383,7 @@ def narrow(model, bank, request, own, concepts, known, eligible, field=None, pre
     """Read the requested field at the current field ``field`` and score the
     still eligible occurrences on it; with them, the look's activity over
     the occurrences and each row's value under its map."""
-    pump = getattr(model, 'single_pump', False) and projected is not None
+    pump = projected is not None
     rows = len(request) if pump else model.inputSpace.look_network.rows
     has_tail = len(request) > rows
     options = {} if previous is None else dict(previous=previous)
@@ -786,20 +782,6 @@ def choose_thought(chooser, stm, row, active, actions, tree, remaining, previous
     return choose_resident(chooser, reads, stamps, state, proposals, rows, stops, columns,
                            enabled, rows.new_tensor([remaining]), at, whens, occupied, offered, repeats, cutoff_only)
 
-def _projection_demand(scheduled, names):
-    """One host packet at the synchronous dispatch boundary, outside capture.
-
-    Only omit whole operators. Mixed batches keep the original lane masks.
-    A staged motor choice is independent of the primary tree operation.
-    """
-    look, tree, stroke = scheduled[3], scheduled[6], scheduled[10]
-    if stroke is None:
-        stroke = tree == names.index('act') if 'act' in names else torch.zeros_like(look)
-    flags = torch.stack((look.any(), stroke.any())).to(tree.dtype)
-    read, paint, *operators = torch.cat((flags, tree)).tolist()
-    return bool(read), bool(paint), set(operators)
-
-
 class LoopOperators(NamedTuple):
     """A path's compose loop as its cost reads it (:meth:`Attends.operators`)."""
     rounds: torch.Tensor
@@ -914,7 +896,7 @@ class Attends:
 
     def reading(self):
         reading = self.walk.reading()
-        if getattr(self.model, 'single_pump', False) and self._decision_count:
+        if self._decision_count:
             # There is no separate sampled look in a pump. Publish actual
             # enqueues for the lesson assessor, with no extra policy credit.
             actions = torch.where(self.decision_column('pushed'), self.decision_column('word'), -1)
@@ -1048,43 +1030,18 @@ class Attends:
         return Attends._should_record_look_requests(self.model)
 
     def _reserve_look_history(self, inputs):
-        """Size STM's turn columns from the native concept field and the occurrence bank."""
-        s, walk = self._walk_state, self.walk
+        """Size the turn columns of the push record: whether each row pushed and the unit it pushed."""
+        walk = self.walk
         budget = walk.history.actions.shape[1]
-        batch, words = walk.known.shape
-        if getattr(self.model, 'single_pump', False):
-            return inputs.history._replace(observations={}, decisions={
-                'pushed': self.present.new_zeros(budget, batch),
-                'word': walk.spans.new_full((budget, batch), -1)})
-        width = sum(self._native_field_caps)
-        ids, score, flag = walk.spans, walk.keys, self.present
-        observations = dict(ids=ids.new_full((budget, width, batch), -1),
-            evidence=score.new_zeros(budget, width, batch, s.bank.where.shape[1], 2),
-            extent=flag.new_zeros(budget, batch, words), active=flag.new_zeros(budget, batch),
-            seats=ids.new_zeros(budget), shared=flag.new_zeros(budget))
-        if self.model.training and s.forecasts is not None:
-            observations.update({name: score.new_zeros(budget) for name in ('concepts', 'symbols', 'percepts')})
-            if self.model._sentence_training:
-                observations['kind_forecast'] = score.new_zeros(budget, batch, len(s.forecasts.higher_rows))
-        if self.look_credit is not None and s.bank.surface_width and self.look_credit.observed.shape[-1]:
-            observations.update(error=score.new_zeros(budget, batch), mass=score.new_zeros(budget, batch),
-                                scored=flag.new_zeros(budget, batch))
-        if s.forecasts is not None:
-            observations['surprise'] = score.new_zeros(budget, batch, 2)
-        # At each round: whether the row pushed and the unit it pushed.
-        decisions = dict(pushed=flag.new_zeros(budget, batch), word=ids.new_full((budget, batch), -1))
-        if Attends._should_record_look_requests(self.model):
-            request_width = s.read.rows
-            decisions['request'] = score.new_zeros(budget, request_width, batch, 2)
-        if s.fragments:
-            decisions.update(fragment_kind=ids.new_full((budget, batch), -1), fragment=flag.new_zeros(budget, batch, words))
-        return inputs.history._replace(observations=observations, decisions=decisions)
+        batch = walk.known.shape[0]
+        return inputs.history._replace(observations={}, decisions={
+            'pushed': self.present.new_zeros(budget, batch),
+            'word': walk.spans.new_full((budget, batch), -1)})
 
     def sensory_readout(self):
         """Current path's source records, surprise and filtered experience."""
         return None if self.surface is None else self.surface.field.read(
-            self.model.sensory_permeability, beta=self.model.expectation_beta
-            if getattr(self.model, 'synchronous_rounds', False) else None)
+            self.model.sensory_permeability, beta=self.model.expectation_beta)
 
     def _open_buffer(self):
         """The buffer as the open look leaves it: its percepts, and no unit."""
@@ -1181,22 +1138,6 @@ class Attends:
         buffer = buffer._replace(unit=torch.where(pushing, -1, unit), fragment=fragment)
         return own, buffer, record
 
-    def _no_push(self, state, buffer):
-        """What :meth:`_enqueue` returns of a round where no row pushes: the
-        rows that pushed (none), the unit each pushed (none) and the
-        fragment columns of the round's record."""
-        s = self._walk_state
-        unit, fragment = buffer[0], buffer[3]
-        pushing = torch.zeros_like(unit, dtype=torch.bool)
-        word = torch.full_like(unit, -1)
-        record = {}
-        if fragment is not None:
-            record = dict(fragment_kind=torch.full_like(fragment['kind'], -1),
-                          fragment=fragment['run'] & pushing[:, None])
-        elif s.fragments:
-            record = dict(fragment_kind=torch.full_like(word, -1), fragment=torch.zeros_like(state.known))
-        return pushing, word, record
-
     def _articulation(self, inputs, cur_live):
         from CognitiveState import CognitiveState
         s = self._walk_state
@@ -1249,7 +1190,7 @@ class Attends:
         if propose:
             field, place, pressure = s.motor_network.propose(
                 owner, cog, encoded=encoded,
-                count=painted[3] if getattr(self.model, 'single_pump', False) else None,
+                count=painted[3],
                 capacity=painted[0].size(1),
                 text_grid=s.motor_text_grid, active=acting > 0)
             return field, (place, pressure), articulation
@@ -1328,8 +1269,7 @@ class Attends:
                 stm_seed = IntensionProcess.present_stm_root(owner, stm, current, quantize_unidentified=quantize)
                 # The pump combines the resident operand at the apex. An
                 # independent extension here would recurse up and down.
-                rhs_stm = (stm_seed if getattr(self.model, 'single_pump', False)
-                           else IntensionProcess.extend(owner, stm_seed))
+                rhs_stm = stm_seed
                 rooted = STMChunks.root(stm) >= 0
                 rhs = torch.where(rooted[None, :, None, None], rhs_stm, rhs_prev)
             else:
@@ -1530,20 +1470,6 @@ class Attends:
         with ctx:
             return self._run_compose_loop_body()
 
-    def _cognize(self, inputs, prior, active):
-        """Publish one synchronous pump, using the previous field for delay."""
-        from IntensionProcess import process
-        owner = self._walk_state.owner
-        current = inputs.current.transpose(0, 1).unsqueeze(2)
-        integrated = process(owner, current, previous=prior.current.transpose(0, 1), transpose=True)
-        symbols = torch.where(active[:, None, None], integrated.squeeze(2).transpose(0, 1), inputs.current)
-        return inputs.with_cognitive(inputs.cognitive_state().with_symbols(symbols))
-
-    @staticmethod
-    def _stage_reads(attention, action, cognition, sensation):
-        """Independent reads. Commit after all results are available."""
-        return attention(), action(), cognition(), sensation()
-
     def _run_compose_loop_body(self):
         """Inner compose loop executed with LTM held read-only during the sentence."""
         # The loop body closes over these on every path. A traced loop reads
@@ -1588,16 +1514,13 @@ class Attends:
         B_init = len(self.present)
         opening_tree = tree = grammar[2][0]
         if tree is not None or s.has_act:
-            if self.model.single_pump:
-                from MotorCortex import stroke_width
-                width = s.bank.response_width or max(1, len(s.bank.rows))
-                if tree is not None:
-                    tree = STMChunks.response_layout(tree, width)
-                    grammar = (*grammar[:2], (tree, *grammar[2][1:]), *grammar[3:])
-                if self.articulation is not None:
-                    width = stroke_width(width, self.articulation)
-            else:
-                width = attended_capacity()
+            from MotorCortex import stroke_width
+            width = s.bank.response_width or max(1, len(s.bank.rows))
+            if tree is not None:
+                tree = STMChunks.response_layout(tree, width)
+                grammar = (*grammar[:2], (tree, *grammar[2][1:]), *grammar[3:])
+            if self.articulation is not None:
+                width = stroke_width(width, self.articulation)
             # No node has painted yet. Avoid gathering the entire tree to
             # manufacture a blank canvas, especially when its width differs.
             columns = (min(tree[STMChunks.BUFFER].size(1), STMChunks.nodes(STMChunks.entries(tree)))
@@ -1608,7 +1531,7 @@ class Attends:
                 index_dtype=tree[STMChunks.PERCEPTS].dtype if tree is not None else torch.long))
         bind_links = getattr(getattr(s.owner, 'mtm', None), 'bind_links', None)
         resolver = getattr(getattr(s.owner, 'components', None), 'reference_close', None)
-        bind_scorer = getattr(resolver, 'bind_target', None) if self.model.single_pump else None
+        bind_scorer = getattr(resolver, 'bind_target', None)
         stm0 = grammar[2][0]
         if bind_links is not None and s.bind_slots > 0:
             d_pool = (int(stm0[STMChunks.BUFFER].shape[-1])
@@ -1691,44 +1614,38 @@ class Attends:
         else:
             stream_carry = None
             init_cur_live = None
-        sync = getattr(s.attention_network, 'synchronous_rounds', False)
-        pump = getattr(self.model, 'single_pump', False)
-        stagger = pump and getattr(self.model, 'two_way_pump', False)
-        parallel = pump and getattr(self.model, 'parallel_wff', False)
+        stagger = getattr(self.model, 'two_way_pump', False)
+        parallel = getattr(self.model, 'parallel_wff', False)
         WffRound = WffCompiler = None
         if parallel:
             import WffRound, WffCompiler
             grammar = WffRound.start(grammar)
             s.wff_basis = WffCompiler.projection_basis(
                 self.model, inputs.current, s.codebook_w, grammar[2][0][STMChunks.BUFFER].size(-1))
-        if pump:
-            if programs:
-                expected, focus, feedback, node, seed, region, sensed = empty_pump
-                opening = GraphPump.Pump(expected, focus, feedback, node=node, seed=seed, region=region,
-                                         sensed=sensed)
-            else:
-                opening = GraphPump.opening(self.model, s, inputs, init_cur_live)
-            if parallel:
-                segments = stream_plan.max_packed if stream_plan is not None else 1
-                compilation = WffCompiler.start(grammar[2][0], segments,
-                                                pool_carry if bind_scorer is not None else None)
-                opening = opening._replace(compilation=compilation)
-            if stream_carry is not None and buffer.painted is not None and s.has_act:
-                opening = opening._replace(completed=GraphPump.blank_segments(buffer.painted, stream_plan.max_packed))
-            if stagger:
-                opening = opening._replace(pending=GraphPump.ReturnPath.capture(opening))
-            rounds = (self._compose_rounds, opening)
+        if programs:
+            expected, focus, feedback, node, seed, region, sensed = empty_pump
+            opening = GraphPump.Pump(expected, focus, feedback, node=node, seed=seed, region=region,
+                                     sensed=sensed)
         else:
-            rounds = self._choose_round(walk, self._compose_rounds, inputs, grammar[2][0], slots, grammar, buffer,
-                                        pool_carry=pool_carry, rem_carry=rem_carry, cur_live=init_cur_live)
+            opening = GraphPump.opening(self.model, s, inputs, init_cur_live)
+        if parallel:
+            segments = stream_plan.max_packed if stream_plan is not None else 1
+            compilation = WffCompiler.start(grammar[2][0], segments,
+                                            pool_carry if bind_scorer is not None else None)
+            opening = opening._replace(compilation=compilation)
+        if stream_carry is not None and buffer.painted is not None and s.has_act:
+            opening = opening._replace(completed=GraphPump.blank_segments(buffer.painted, stream_plan.max_packed))
+        if stagger:
+            opening = opening._replace(pending=GraphPump.ReturnPath.capture(opening))
+        rounds = (self._compose_rounds, opening)
         viterbi_enabled = bool(getattr(s.attention_network, 'viterbi_credit', False))
-        critic = pump and getattr(s.attention_network, 'sigma_pi_critic', False)
+        critic = getattr(s.attention_network, 'sigma_pi_critic', False)
         viterbi_carry = (
             (inputs.current.new_zeros((budget + 1, B_init)),
              inputs.current.new_zeros((budget + 1, B_init)))
             if viterbi_enabled and not critic else None
         )
-        local_costs = pump and (critic or hasattr(s.attention_network, 'local_cost')) and self.model.training
+        local_costs = (critic or hasattr(s.attention_network, 'local_cost')) and self.model.training
         if local_costs and getattr(getattr(self.model, '_inverse_session', None), 'only', None) is not None:
             # The lesson supplies a direct response label, no policy credit.
             local_costs = False
@@ -1798,20 +1715,14 @@ class Attends:
             def _pending_mask(unpacked):
                 rounds = unpacked[0]
                 sc = unpacked[-1]
-                if pump:
-                    closed = rounds[0].closed
-                    return self.present & ~(closed if sc is None else closed & sc[2])
-                stream_pending = (self.present & ~sc[2]) if sc is not None else torch.zeros_like(self.present)
-                # A round is run while a row remains open (including no-op turns
-                # under learned legality) or takes a look, rule, push, or tree op.
-                return ((self.present & ~rounds[0].closed) | stream_pending
-                        | rounds[3] | (rounds[4] >= 0) | rounds[5] | (rounds[6] >= 0) | (rounds[8] >= 0))
+                closed = rounds[0].closed
+                return self.present & ~(closed if sc is None else closed & sc[2])
 
             def condition(*tensors):
                 return _pending_mask(unpack(tensors)).any()
 
             sample_ops = ()
-            if pump and not capturing and (programs or parallel or getattr(self.model, 'dynamic_batch_rounds', 0)):
+            if not capturing and (programs or parallel or getattr(self.model, 'dynamic_batch_rounds', 0)):
                 store = s.owner._concept_allocator.layer(0)
                 sample_ops = tuple(layer._graph_matrix.op for layer in
                                    (s.owner.order_zero, *store.orders, *store.field_pi)
@@ -1823,9 +1734,6 @@ class Attends:
                     live_tick = _pending_mask(step).any() if pending is None else pending
                     for op in sample_ops:
                         op.sample_live = live_tick
-                if not sync and free(self.present) and getattr(self.model, 'project_on_demand', False):
-                    look, stroke, fields = _projection_demand(step[0], self.model.languageSpace.TREE_OPERATORS)
-                    return pack(_body_step(step, has_look=look, has_stroke=stroke, fields=fields))
                 return pack(_body_step(step, write_if=write_if))
 
         def _write_receipt(turn, column, value):
@@ -1882,8 +1790,7 @@ class Attends:
                                 lane_active_hist, lane_seg_hist, next_sent_rounds)
             return rounds, inputs, grammar, slots, buffer, stream_carry, next_cur_live
 
-        def _body_step(loop_state, *, write_if=None, has_look=True, has_push=True, has_rule=True,
-                       has_tree=True, has_reverse=True, has_stroke=True, fields=None):
+        def _body_step(loop_state, *, write_if=None, has_stroke=True):
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry, viterbi_carry, stream_carry = loop_state
             cur_live = (
                 current_live(stream_carry[0])
@@ -1894,48 +1801,45 @@ class Attends:
             state.accepted, state.descended, state.values = reading
             state.history = inputs.history.occurrences
             state.taken = state.history.turn
-            ascent = None
-            if pump:
-                incoming, carry = scheduled
-                active = self.present & ~incoming.closed
-                if programs:
-                    # A fresh lane performs exactly the same ascent, choice,
-                    # descent and credit write as every other lane this tick.
-                    opened = (active & (stream_carry[-1] == 0))[None, :, None]
-                    expected, focus = GraphPump.opening_signals(self.model, s, inputs, cur_live)
-                    carry = carry._replace(expected=torch.where(opened, expected, carry.expected),
-                                           focus=torch.where(opened, focus, carry.focus))
-                    if stagger:
-                        carry = carry._replace(pending=carry.pending.reset(opened.flatten(), carry))
-                import GraphTree
-                place = torch.where(active & (carry.node >= 0), slots[0], -1)
-                if s.bank.native_width is not None:
-                    # Attach the response where its operand was acquired.
-                    match = (s.bank.span == inputs.where[:, None]).all(-1)
-                    match = match & (s.bank.token == place[:, None]) & (place >= 0)[:, None]
-                    place = torch.where(match.any(1), match.long().argmax(1), -1)
-                inputs, ascent = self._pump_up(state, incoming, inputs, carry, grammar[2][0], cur_live,
-                    None if stream_carry is None else stream_carry[0], active,
-                    (carry.seed, place))
-                if not parallel:
-                    if s.bank.indexed is not None:
-                        from SensoryCortex import local_position
-                        place = local_position(ascent[5], place)
-                    grammar = GraphTree.finish(self.model, grammar, carry.node, place, ascent, carry.seed)
-                field = ascent[0]
-                eligible = cur_live & ~state.accepted & active[:, None]
-                if self.supplied is not None:
-                    eligible = eligible & (s.word_slots == self._supplied(state)[:, None])
-                peak = s.owner.select_concept(field, ascent[6], ascent[5], eligible,
-                                              located=s.bank.native_width is not None)
-                snapshot_tree = WffCompiler.view(grammar[2][0], carry.compilation.cache) if parallel else grammar[2][0]
-                step = incoming.turn.expand_as(active) if stream_carry is None else stream_carry[-1]
-                leaf = GraphPump.propose(self, ascent, peak, snapshot_tree, arrive[0],
-                                         GraphPump.pump_time(self.model, step))
-                scheduled = self._choose_round(state, incoming, inputs, snapshot_tree, slots, grammar,
-                    buffer, pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live,
-                    concept_ready=peak.row >= 0, leaf=leaf)
-                has_look = False
+            incoming, carry = scheduled
+            active = self.present & ~incoming.closed
+            if programs:
+                # A fresh lane performs exactly the same ascent, choice,
+                # descent and credit write as every other lane this tick.
+                opened = (active & (stream_carry[-1] == 0))[None, :, None]
+                expected, focus = GraphPump.opening_signals(self.model, s, inputs, cur_live)
+                carry = carry._replace(expected=torch.where(opened, expected, carry.expected),
+                                       focus=torch.where(opened, focus, carry.focus))
+                if stagger:
+                    carry = carry._replace(pending=carry.pending.reset(opened.flatten(), carry))
+            import GraphTree
+            place = torch.where(active & (carry.node >= 0), slots[0], -1)
+            if s.bank.native_width is not None:
+                # Attach the response where its operand was acquired.
+                match = (s.bank.span == inputs.where[:, None]).all(-1)
+                match = match & (s.bank.token == place[:, None]) & (place >= 0)[:, None]
+                place = torch.where(match.any(1), match.long().argmax(1), -1)
+            inputs, ascent = self._pump_up(state, incoming, inputs, carry, grammar[2][0], cur_live,
+                None if stream_carry is None else stream_carry[0], active,
+                (carry.seed, place))
+            if not parallel:
+                if s.bank.indexed is not None:
+                    from SensoryCortex import local_position
+                    place = local_position(ascent[5], place)
+                grammar = GraphTree.finish(self.model, grammar, carry.node, place, ascent, carry.seed)
+            field = ascent[0]
+            eligible = cur_live & ~state.accepted & active[:, None]
+            if self.supplied is not None:
+                eligible = eligible & (s.word_slots == self._supplied(state)[:, None])
+            peak = s.owner.select_concept(field, ascent[6], ascent[5], eligible,
+                                          located=s.bank.native_width is not None)
+            snapshot_tree = WffCompiler.view(grammar[2][0], carry.compilation.cache) if parallel else grammar[2][0]
+            step = incoming.turn.expand_as(active) if stream_carry is None else stream_carry[-1]
+            leaf = GraphPump.propose(self, ascent, peak, snapshot_tree, arrive[0],
+                                     GraphPump.pump_time(self.model, step))
+            scheduled = self._choose_round(state, incoming, inputs, snapshot_tree, slots, grammar,
+                buffer, pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live,
+                concept_ready=peak.row >= 0, leaf=leaf)
             rounds, left, kind, rows, rule, pushing, tree, step_failed, reverse, encoded, acting_now = scheduled[:11]
             turn = state.taken.reshape(1)
             if local_costs:
@@ -1968,536 +1872,291 @@ class Attends:
             # only its canvas. Reserve the departing words before replacing
             # the percept latch, including any fragment companions.
             previous_stm = grammar[2][0]
-            if sync:
-                committed_inputs, committed_buffer = inputs, buffer
-            active_trees = None if fixed_schedule or not has_tree else set(tree[tree >= 0].tolist())
-            field_ops = active_trees if fields is None else fields
-            addressed = acting_now is not None and buffer.surface is not None
-            def apply_rule(grammar, word_at):
-                took = rule >= 0
-                closing = took & ~(cur_live & ~state.accepted).any(-1)
-                chooser = state.chooser
-                binary = rule < chooser.r_reduce
-                only_rule = (torch.where(took, torch.where(binary, 1, 2), 0),
-                             torch.where(took, torch.where(binary, rule, rule - chooser.r_reduce), 0))
-                # ``rounds`` stands after this round's choice.
-                column = (rounds.turn - 1).expand(len(took))
-                prev_order = (grammar[2][1][27]
-                              if grammar[2][1] is not None and len(grammar[2][1]) > 27 else None)
-                advanced = take_round(only_rule, took, closing, word_at, column,
-                                      (state.limit - column).expand(len(took)), *grammar)
-                if fixed_schedule:
-                    active = took.any()
-                    grammar = _advance_where(active, grammar, advanced)
-                else:
-                    grammar = advanced
-                if prev_order is not None:
-                    next_order = grammar[2][1][27]
-                    rule_applied = took & (next_order.gather(1, column[:, None])[:, 0]
-                                           != prev_order.gather(1, column[:, None])[:, 0])
-                    missed = (took & ~rule_applied).long()
-                else:
-                    missed = torch.zeros_like(word_at)
-                return grammar, closing, missed
-
-
-            # The pump has already descended: the operators that read this
-            # field (parts, imagine) do not run again after it.
-            down_field = None
-            if pump:
-                # Act on the same tree Attention read, before simultaneous
-                # enqueue and grammar writes can replace its operands.
-                issuing = active & ~rounds.closed
-                motor_args = (self, committed_inputs, snapshot_tree, buffer, encoded, acting_now, cur_live, issuing)
-                if not stagger:
-                    buffer, motor_feedback = GraphPump.act(*motor_args)
-                # The push and rule masks select the writes on each stream.
-                pushed = {}
-                column = (rounds.turn - 1).expand_as(rule)
-                if parallel:
-                    edits = scheduled[12]
-                    swap = state.chooser._pair_rewrite_rules[rule.clamp_min(0)]
-                    rule, pushing, refused = WffRound.reserve(previous_stm, rule, pushing, swap)
-                    step_failed = step_failed + refused.long()
-                    if state.chooser.r_apply:
-                        grammar = WffRound.wrap(self.model, grammar, edits)
-                    grammar, inputs, node, seed, missed = GraphTree.attach(
-                        self.model, state.chooser, rule, column, grammar, inputs)
-                    pushing = pushing & ~STMChunks.held(grammar[2][0]).all(-1) & (missed == 0)
-                    grammar = WffRound.spill(grammar, pushing)
-                grammar, pushing = GraphPump.enqueue(self, leaf, peak, pushing, grammar, arrive[1])
-                word = torch.where(pushing, peak.place, -1)
-                if peak.occurrence is None:
-                    from Proprioception import where_after
-                    state.record(word.clamp_min(0), pushing)
-                    inputs = inputs.with_own(lower(inputs.own, s.bank, word, pushing))
-                    inputs = inputs._replace(where=where_after(s.bank.where, word, inputs.where))
-                else:
-                    from BasicPercepts import consume
-                    occurrence = peak.occurrence
+            committed_inputs, committed_buffer = inputs, buffer
+            active_trees = None if fixed_schedule else set(tree[tree >= 0].tolist())
+            # Act on the same tree Attention read, before simultaneous
+            # enqueue and grammar writes can replace its operands.
+            issuing = active & ~rounds.closed
+            motor_args = (self, committed_inputs, snapshot_tree, buffer, encoded, acting_now, cur_live, issuing)
+            if not stagger:
+                buffer, motor_feedback = GraphPump.act(*motor_args)
+            # The push and rule masks select the writes on each stream.
+            pushed = {}
+            column = (rounds.turn - 1).expand_as(rule)
+            if parallel:
+                edits = scheduled[12]
+                swap = state.chooser._pair_rewrite_rules[rule.clamp_min(0)]
+                rule, pushing, refused = WffRound.reserve(previous_stm, rule, pushing, swap)
+                step_failed = step_failed + refused.long()
+                if state.chooser.r_apply:
+                    grammar = WffRound.wrap(self.model, grammar, edits)
+                grammar, inputs, node, seed, missed = GraphTree.attach(
+                    self.model, state.chooser, rule, column, grammar, inputs)
+                pushing = pushing & ~STMChunks.held(grammar[2][0]).all(-1) & (missed == 0)
+                grammar = WffRound.spill(grammar, pushing)
+            grammar, pushing = GraphPump.enqueue(self, leaf, peak, pushing, grammar, arrive[1])
+            word = torch.where(pushing, peak.place, -1)
+            if peak.occurrence is None:
+                from Proprioception import where_after
+                state.record(word.clamp_min(0), pushing)
+                inputs = inputs.with_own(lower(inputs.own, s.bank, word, pushing))
+                inputs = inputs._replace(where=where_after(s.bank.where, word, inputs.where))
+            else:
+                from BasicPercepts import consume
+                occurrence = peak.occurrence
+                if s.bank.indexed is not None:
+                    from SensoryCortex import source_position
+                    occurrence = source_position(ascent[5], occurrence)
+                own, covered = consume(s.bank, inputs.own, occurrence, pushing)
+                state.record(word.clamp_min(0), covered)
+                inputs = inputs.with_own(own)._replace(
+                    where=torch.where(pushing[:, None], peak.span, inputs.where))
+            if buffer.surface is not None:
+                observed = ascent[5].values.detach()
+                if peak.occurrence is not None:
+                    # The optional sensory archive alone is indexed by page.
+                    from BasicPercepts import scoped_max
+                    scope = reading_scope(s.bank, eligible.size(1))
                     if s.bank.indexed is not None:
-                        from SensoryCortex import source_position
-                        occurrence = source_position(ascent[5], occurrence)
-                    own, covered = consume(s.bank, inputs.own, occurrence, pushing)
-                    state.record(word.clamp_min(0), covered)
-                    inputs = inputs.with_own(own)._replace(
-                        where=torch.where(pushing[:, None], peak.span, inputs.where))
-                if buffer.surface is not None:
-                    observed = ascent[5].values.detach()
-                    if peak.occurrence is not None:
-                        # The optional sensory archive alone is indexed by page.
-                        from BasicPercepts import scoped_max
-                        scope = reading_scope(s.bank, eligible.size(1))
-                        if s.bank.indexed is not None:
-                            address = ascent[5].index
-                            scope = scope.gather(2, address.clamp_min(0)[:, None].expand(-1, scope.size(1), -1))
-                            scope = scope & (address >= 0)[:, None]
-                        observed = scoped_max(observed, scope)
-                    surface = buffer.surface.observe(s.bank.row_ids, observed,
-                                                     eligible, word, expected=carry.expected.detach())
-                    buffer = buffer._replace(surface=surface)
-                closing = (rule >= 0) & ~(cur_live & ~state.accepted).any(-1)
-                if not parallel:
-                    lesson = GraphTree.observe(self.model, state.chooser, rule, column, grammar,
-                                               rounds_left=state.limit - column, closing=closing)
-                    grammar, inputs, node, seed, missed = GraphTree.attach(
-                        self.model, state.chooser, rule, column, grammar, inputs)
-                    GraphTree.observed(self.model, state.chooser, rule, lesson, missed)
-                if not parallel and bind_scorer is not None and pool_carry is not None and state.chooser.r_reduce:
-                    from IdentityCredit import bind_round
-                    if not torch.compiler.is_compiling():
-                        bind_round = getattr(self.model, '_compiled_sentence_regions', {}).get('bind_round', bind_round)
-                    at = node.clamp_min(0)
-                    tree_state = grammar[2][0]
-                    child = STMChunks.gather(tree_state[STMChunks.CHILDREN], at)[:, 0].clamp_min(0)
-                    def operand(index):
-                        return STMChunks.gather(tree_state[index], child)
-                    binding = ((node >= 0) & (rule >= 0) & (rule < state.chooser.r_reduce)
-                               & state.chooser._bind_rules[rule.clamp(0, state.chooser.r_reduce-1)].bool())
-                    order = (operand(STMChunks.ROWS)[:, None] >= tree_state[STMChunks.BLOCK_ENDS]).sum(1)
-                    pool_carry = bind_round(pool_carry, bind_scorer, binding, operand(STMChunks.BUFFER),
-                                            operand(STMChunks.WHERE), operand(STMChunks.TRUTH), order)
-            elif acting_now is not None:
-                # Each reader has a private cursor. Reserve the departing
-                # address without waiting for the grammar's arrival result.
-                def cursor():
-                    copy = object.__new__(SentenceReading)
-                    copy.__dict__.update(state.__dict__)
-                    return copy
-
-                sensation = cursor()
-                if has_push:
-                    pushing = pushing & (buffer.unit >= 0)
-                    word = torch.where(pushing, buffer.unit, -1)
-                    sensation.record(word.clamp_min(0), pushing)
-                    own, released, pushed = self._release_unit(sensation, inputs, buffer, pushing, word)
-                    before_look = inputs.with_own(own)
-                else:
-                    pushing, word, pushed = self._no_push(sensation, buffer)
-                    released, before_look = buffer, inputs
-
-                projected = brush = None
-                if sync:
-                    # Freeze requests before any writer runs. The three
-                    # field operations all ask about the same current field.
-                    from Salience import imagine, visualize, _at_concepts
-                    requests, delays, present_only = [], [], []
-                    names = self.model.languageSpace.TREE_OPERATORS
-                    need_field = has_tree and any(
-                        name in enabled_tree and (field_ops is None or names.index(name) in field_ops)
-                        for name in ('imagine', 'visualize', 'parts'))
-                    if need_field:
-                        source = inputs.current.transpose(0, 1).unsqueeze(2)
-                        if (previous_stm is not None and 'visualize' in enabled_tree
-                                and (field_ops is None or names.index('visualize') in field_ops)):
-                            # Project the committed STM root in the same query
-                            # slot as parts/imagine (one operator per lane).
-                            from IntensionProcess import present_stm_root
-                            root = present_stm_root(s.owner, previous_stm, inputs.current,
-                                quantize_unidentified=getattr(s, 'quantize_unidentified', True))
-                            rooted = (tree == names.index('visualize')) & (STMChunks.root(previous_stm) >= 0)
-                            source = torch.where(rooted[None, :, None, None], root, source)
-                        requests.append(source)
-                        delays.append(None)
-                        present_only.append(False)
-                    if has_look and self.supplied is None:
-                        requests.append(_at_concepts(s.owner, scheduled[11]))
-                        delays.append(None if inputs.observed is None else inputs.observed.transpose(0, 1))
-                        present_only.append(False)
-                    if has_stroke and buffer.painted is not None and s.has_act:
-                        field, brush, articulation = self._act(
-                            inputs, acting_now, buffer.painted, pool_tail=_pool_tail_of(pool_carry),
-                            encoded=encoded, cur_live=cur_live, propose=True)
-                        requests.append(field)
-                        delays.append(None)
-                        present_only.append(True)
-                    # A lone look can use the admitted-seat bucket.
-                    # Motor and graph operators can address the entire inventory.
-                    compact = len(requests) == 1 and has_look and self.supplied is None
-                    geometry = getattr(s.owner, '_look_geometry', None) if compact else None
-                    down = imagine(s.owner, requests, previous=delays, present_only=present_only,
-                                   geometry=geometry, replay=stream_carry is not None)
-                    if need_field:
-                        down_field = down[0]
-                    if has_look and self.supplied is None:
-                        lit = down[int(need_field)]
-                        expected = visualize(s.owner, lit, s.bank.row_ids)
-                        projected = (expected[:, :, 0].clamp(0, 1), lit[:, :, 0])
-
-                def attention_stage():
-                    if sync:
-                        proposal = s.attention_network.decide(encoded, previous_stm)
-                        focus, _ = s.read.look_intension(encoded)
-                        return proposal, focus
-
-                def cognition_stage():
-                    image = arrival = None
-                    if addressed and has_tree and 'imagine' in enabled_tree:
-                        column = self.model.languageSpace.TREE_OPERATORS.index('imagine')
-                        if field_ops is None or column in field_ops:
-                            _, projection = self._field_step('imagine', tree == column, previous_stm, inputs, buffer,
-                                                             descended=down_field)
-                            image = projection.surface
-                    if has_push:
-                        arrival = self._enqueue(cursor(), inputs, buffer, pushing, grammar, arrive,
-                                                (own, released, pushed))
-                    if sync and has_rule:
-                        # Enqueue and rule masks are disjoint across lanes.
-                        source = arrival[2] if has_push else grammar
-                        return arrival, image, apply_rule(source, slots[0])
-                    return arrival, image
-
-                def action_stage():
-                    if sync:
-                        if brush is None:
-                            return buffer.painted
-                        from MotorCortex import sum_stroke
-                        stroke = s.motor_network.express(s.owner, down[-1], brush, articulation=articulation)
-                        return sum_stroke(buffer.painted, stroke, acting_now)
-                    if has_stroke and buffer.painted is not None and 'act' in enabled_tree:
-                        return self._act(inputs, acting_now, buffer.painted,
-                            pool_tail=_pool_tail_of(pool_carry), encoded=encoded, cur_live=cur_live)
-                    return buffer.painted
-
-                def sensation_stage():
-                    if has_look:
-                        return self._step_round(sensation, rounds, before_look, previous_stm,
-                            (left, kind, rows), dict(pushed, pushed=pushing, word=word),
-                            attended=buffer.percepts, encoded=encoded, in_place=False, cur_live=cur_live,
-                            focus=scheduled[11] if sync else None, projected=projected,
-                            sent_idx=(None if stream_carry is None else stream_carry[0]))
-
-                issued, painted, operation, sensed = self._stage_reads(
-                    attention_stage, action_stage, cognition_stage, sensation_stage)
-                arrival, image = operation[:2]
-                state = sensation
-                buffer = released._replace(painted=painted)
-                inputs = before_look
-                if image is not None:
-                    buffer = buffer._replace(surface=buffer.surface.commit_image(image))
-                if has_push:
-                    grammar, receipt = arrival[2:4]
-                if sync and has_rule:
-                    grammar, closing, missed = operation[2]
-                if has_look:
-                    _, inputs, result = sensed
-            else:
-                if has_push:
-                    own, buffer, grammar, receipt, pushing, word, pushed = self._enqueue(
-                        state, inputs, buffer, pushing, grammar, arrive)
-                    inputs = inputs.with_own(own)
-                elif has_look:
-                    pushing, word, pushed = self._no_push(state, buffer)
-                if has_look:
-                    before_look = inputs
-                    _, inputs, result = self._step_round(state, rounds, inputs, grammar[2][0],
-                        (left, kind, rows), dict(pushed, pushed=pushing, word=word),
-                        attended=buffer.percepts, encoded=encoded, in_place=not fixed_schedule, cur_live=cur_live,
-                        sent_idx=(None if stream_carry is None else stream_carry[0]))
-            if has_push and not pump:
-                receipts = tree_map(lambda col, val: _write_receipt(turn, col, val), receipts, receipt)
-            if has_look:
-                _, unit, fragment, percepts, activity, rows, index, look_state, prediction = result[:9]
-                surface = buffer.surface
-                if surface is not None:
-                    values, examined, *projected = result[9]
-                    surface = surface.observe(s.bank.row_ids, values, examined, index,
-                                              expected=projected[0] if projected else None)
-                inputs = inputs.stands(before_look, rows & (index >= 0))
-                if prediction is not None:
-                    prediction = torch.where(rows[:, None, None], prediction, previous_prediction)
-                # A look replaces the row's buffer: the unit it took (none where
-                # it found none) and what it returned.
-                held = buffer.fragment
-                if held is not None and fragment is not None:
-                    held = {name: torch.where(rows.reshape(-1, *([1] * (value.ndim - 1))), fragment[name].to(value), value)
-                            for name, value in held.items()}
-                next_buf_state = (buffer.state if look_state is None else (
-                    look_state.to(buffer.state) if buffer.state is None
-                    else torch.where(rows[:, None], look_state.to(buffer.state), buffer.state)))
-                buffer = AttendBuffer(torch.where(rows, torch.where(unit, index, -1), buffer.unit),
-                                    torch.where(rows[:, None], percepts, buffer.percepts),
-                                    torch.where(rows[:, None], activity.to(buffer.activity), buffer.activity), held,
-                                    buffer.painted, next_buf_state, surface)
-                if grammar[2][0] is not None:
-                    stm_l = STMChunks.tick_decay(grammar[2][0], rows, decay=0.125)
-                    grammar = (*grammar[:2], (stm_l, *grammar[2][1:]), *grammar[3:])
-            else:
-                B_rows = len(rows)
-                if not pump and fixed_schedule and self.supplied is None and state.known.shape[1]:
-                    # The masked reference still draws one dummy occurrence.
-                    # Preserve the RNG position for the next voluntary choice.
-                    torch.multinomial(torch.ones_like(state.known, dtype=torch.float32), 1)
-                history = inputs.history
-                if pump:
-                    # Keep the common history clock. No occurrence action
-                    # was sampled and there is no look policy to credit.
-                    occurrences = history.occurrences._replace(turn=rounds.turn)
-                else:
-                    neg_one = history.occurrences.actions.new_full((B_rows,), -1)
-                    no_alt = torch.zeros_like(rows)
-                    zero_prob = history.occurrences.probabilities.new_zeros(B_rows)
-                    occurrences = history.occurrences.append(neg_one, no_alt, zero_prob)
-                decisions = history.decisions
-                if has_push:
-                    push_record = dict(pushed, pushed=pushing, word=word)
-                    written = STMAttendHistory._write(
-                        decisions, push_record, turn, state.history.actions.shape[1],
-                        in_place=not fixed_schedule)
-                    decisions = {**decisions, **written}
-                inputs = inputs._replace(history=history._replace(occurrences=occurrences, decisions=decisions))
-                state.history = occurrences
-                state.taken = state.taken + 1
-                prediction = previous_prediction
+                        address = ascent[5].index
+                        scope = scope.gather(2, address.clamp_min(0)[:, None].expand(-1, scope.size(1), -1))
+                        scope = scope & (address >= 0)[:, None]
+                    observed = scoped_max(observed, scope)
+                surface = buffer.surface.observe(s.bank.row_ids, observed,
+                                                 eligible, word, expected=carry.expected.detach())
+                buffer = buffer._replace(surface=surface)
+            closing = (rule >= 0) & ~(cur_live & ~state.accepted).any(-1)
+            if not parallel:
+                lesson = GraphTree.observe(self.model, state.chooser, rule, column, grammar,
+                                           rounds_left=state.limit - column, closing=closing)
+                grammar, inputs, node, seed, missed = GraphTree.attach(
+                    self.model, state.chooser, rule, column, grammar, inputs)
+                GraphTree.observed(self.model, state.chooser, rule, lesson, missed)
+            if not parallel and bind_scorer is not None and pool_carry is not None and state.chooser.r_reduce:
+                from IdentityCredit import bind_round
+                if not torch.compiler.is_compiling():
+                    bind_round = getattr(self.model, '_compiled_sentence_regions', {}).get('bind_round', bind_round)
+                at = node.clamp_min(0)
+                tree_state = grammar[2][0]
+                child = STMChunks.gather(tree_state[STMChunks.CHILDREN], at)[:, 0].clamp_min(0)
+                def operand(index):
+                    return STMChunks.gather(tree_state[index], child)
+                binding = ((node >= 0) & (rule >= 0) & (rule < state.chooser.r_reduce)
+                           & state.chooser._bind_rules[rule.clamp(0, state.chooser.r_reduce-1)].bool())
+                order = (operand(STMChunks.ROWS)[:, None] >= tree_state[STMChunks.BLOCK_ENDS]).sum(1)
+                pool_carry = bind_round(pool_carry, bind_scorer, binding, operand(STMChunks.BUFFER),
+                                        operand(STMChunks.WHERE), operand(STMChunks.TRUTH), order)
+            history = inputs.history
+            # Keep the common history clock. No occurrence action
+            # was sampled and there is no look policy to credit.
+            occurrences = history.occurrences._replace(turn=rounds.turn)
+            decisions = history.decisions
+            push_record = dict(pushed, pushed=pushing, word=word)
+            written = STMAttendHistory._write(
+                decisions, push_record, turn, state.history.actions.shape[1],
+                in_place=not fixed_schedule)
+            decisions = {**decisions, **written}
+            inputs = inputs._replace(history=history._replace(occurrences=occurrences, decisions=decisions))
+            state.history = occurrences
+            state.taken = state.taken + 1
+            prediction = previous_prediction
             # A word that arrived is the row's current word.
             word_at, closed, failed_ops = slots
             failed_ops = failed_ops + step_failed.long()
-            if has_push:
-                word_at = torch.where(pushing, word, word_at)
-            if has_tree:
-                names = self.model.languageSpace.TREE_OPERATORS
-                if acting_now is None and has_stroke and buffer.painted is not None and ('act' in enabled_tree):
-                    acting = tree == names.index('act')
-                    buffer = buffer._replace(
-                        painted=self._act(inputs, acting, buffer.painted,
-                                          pool_tail=_pool_tail_of(pool_carry), encoded=encoded, cur_live=cur_live)
+            word_at = torch.where(pushing, word, word_at)
+            names = self.model.languageSpace.TREE_OPERATORS
+            if acting_now is None and has_stroke and buffer.painted is not None and ('act' in enabled_tree):
+                acting = tree == names.index('act')
+                buffer = buffer._replace(
+                    painted=self._act(inputs, acting, buffer.painted,
+                                      pool_tail=_pool_tail_of(pool_carry), encoded=encoded, cur_live=cur_live)
+                )
+            stm, lang, feedback = grammar[2]
+            if stm is not None:
+                rooted = STMChunks.root(stm) >= 0
+                # ``apply`` uses and pops the STM root; ``dequeue`` transfers the head concept back to cognition.
+                need_apply_deq = ({'apply', 'dequeue'} & enabled_tree) and (
+                    active_trees is None or names.index('apply') in active_trees or names.index('dequeue') in active_trees)
+                leaving = rooted & ((tree == names.index('apply')) | (tree == names.index('dequeue'))) if need_apply_deq else None
+                for name in self.model.languageSpace.FIELD_OPERATORS:
+                    if name not in enabled_tree:
+                        continue
+                    op_idx = names.index(name)
+                    if active_trees is not None and op_idx not in active_trees:
+                        continue
+                    selected = tree == op_idx
+                    if name in ('wholes', 'parts', 'extend', 'intend', 'visualize', 'imagine'):
+                        continue
+                    if name == 'cognize':
+                        continue
+                    operand, changed = self._field_step(name, selected, previous_stm,
+                                                        committed_inputs, committed_buffer)
+                    merged = torch.where(selected[:, None, None], operand.current, inputs.current)
+                    inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(merged))
+                    if name == 'blink':
+                        buffer = buffer.blink(selected)
+                if need_apply_deq:
+                    applying = (tree == names.index('apply')) & rooted
+                    dequeuing = (tree == names.index('dequeue')) & rooted
+                    activating = applying | dequeuing
+                    root_slot = STMChunks.root(stm).clamp_min(0)
+                    root_row = STMChunks.parse_read(stm[STMChunks.ROWS], root_slot)
+                    root_vec = STMChunks.parse_read(stm[STMChunks.BUFFER], root_slot)
+                    root_order = STMChunks.parse_read(STMChunks.orders(stm), root_slot)
+                    root_truth = STMChunks.parse_read(stm[STMChunks.TRUTH], root_slot)
+                    root_act = STMChunks.parse_read(stm[STMChunks.ACTIVATIONS], root_slot)
+                    root_named = STMChunks.parse_read(stm[STMChunks.NAMED], root_slot)
+                    root_left = STMChunks.parse_read(stm[STMChunks.CHILDREN], root_slot)[..., 0]
+                    presence = torch.stack((root_act, torch.zeros_like(root_act)), dim=-1)
+                    fallback_ev = root_truth.new_tensor((1.0, 0.0)).expand_as(root_truth)
+                    deq_ev = torch.where(
+                        root_truth.abs().sum(-1, keepdim=True) > 0,
+                        root_truth,
+                        torch.where(root_act.unsqueeze(-1) > 0, presence, fallback_ev),
+                    ).to(inputs.current)
+                    V_cur = inputs.current.shape[1]
+                    known_base = (root_row >= 0) & (root_row < V_cur) & ((root_named > 0) | (root_left < 0))
+                    direct_gate = dequeuing & known_base
+                    v_idx = torch.arange(V_cur, device=inputs.current.device)[None, :, None]
+                    sym_mask = direct_gate[:, None, None] & (
+                        v_idx == root_row.clamp(0, max(0, V_cur - 1))[:, None, None]
                     )
-                stm, lang, feedback = grammar[2]
-                if stm is not None:
-                    rooted = STMChunks.root(stm) >= 0
-                    # ``apply`` uses and pops the STM root; ``dequeue`` transfers the head concept back to cognition.
-                    need_apply_deq = ({'apply', 'dequeue'} & enabled_tree) and (
-                        active_trees is None or names.index('apply') in active_trees or names.index('dequeue') in active_trees)
-                    leaving = rooted & ((tree == names.index('apply')) | (tree == names.index('dequeue'))) if need_apply_deq else None
-                    for name in self.model.languageSpace.FIELD_OPERATORS:
-                        if name not in enabled_tree:
-                            continue
-                        op_idx = names.index(name)
-                        if field_ops is not None and op_idx not in field_ops:
-                            continue
-                        selected = tree == op_idx
-                        if pump and name in ('wholes', 'parts', 'extend', 'intend', 'visualize', 'imagine'):
-                            continue
-                        if sync and name == 'cognize':
-                            continue
-                        if name == 'imagine' and addressed:
-                            continue
-                        if sync:
-                            operand, changed = self._field_step(name, selected, previous_stm,
-                                                                committed_inputs, committed_buffer, descended=down_field)
-                            merged = torch.where(selected[:, None, None], operand.current, inputs.current)
-                            inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(merged))
-                            if name == 'blink':
-                                buffer = buffer.blink(selected)
-                            elif name == 'visualize':
-                                # A pending receipt has priority over visualization.
-                                take = selected & (buffer.unit < 0)
-                                buffer = buffer._replace(
-                                    percepts=torch.where(take[:, None], changed.percepts, buffer.percepts),
-                                    activity=torch.where(take[:, None], changed.activity, buffer.activity))
-                        else:
-                            inputs, buffer = self._field_step(name, selected, stm, inputs, buffer)
-                        if name == 'cognize':
-                            stm = STMChunks.tick_decay(stm, selected, decay=0.125)
-                    if need_apply_deq:
-                        applying = (tree == names.index('apply')) & rooted
-                        dequeuing = (tree == names.index('dequeue')) & rooted
-                        activating = applying | dequeuing
-                        root_slot = STMChunks.root(stm).clamp_min(0)
-                        root_row = STMChunks.parse_read(stm[STMChunks.ROWS], root_slot)
-                        root_vec = STMChunks.parse_read(stm[STMChunks.BUFFER], root_slot)
-                        root_order = STMChunks.parse_read(STMChunks.orders(stm), root_slot)
-                        root_truth = STMChunks.parse_read(stm[STMChunks.TRUTH], root_slot)
-                        root_act = STMChunks.parse_read(stm[STMChunks.ACTIVATIONS], root_slot)
-                        root_named = STMChunks.parse_read(stm[STMChunks.NAMED], root_slot)
-                        root_left = STMChunks.parse_read(stm[STMChunks.CHILDREN], root_slot)[..., 0]
-                        presence = torch.stack((root_act, torch.zeros_like(root_act)), dim=-1)
-                        fallback_ev = root_truth.new_tensor((1.0, 0.0)).expand_as(root_truth)
-                        deq_ev = torch.where(
-                            root_truth.abs().sum(-1, keepdim=True) > 0,
-                            root_truth,
-                            torch.where(root_act.unsqueeze(-1) > 0, presence, fallback_ev),
-                        ).to(inputs.current)
-                        V_cur = inputs.current.shape[1]
-                        known_base = (root_row >= 0) & (root_row < V_cur) & ((root_named > 0) | (root_left < 0))
-                        direct_gate = dequeuing & known_base
-                        v_idx = torch.arange(V_cur, device=inputs.current.device)[None, :, None]
-                        sym_mask = direct_gate[:, None, None] & (
-                            v_idx == root_row.clamp(0, max(0, V_cur - 1))[:, None, None]
+                    next_symbols = torch.where(
+                        sym_mask, torch.maximum(inputs.current, deq_ev[:, None, :]), inputs.current
+                    )
+                    inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(next_symbols))
+                    novel_gate = activating & ~known_base
+                    if isinstance(pool_carry, tuple):
+                        from TemporaryPools import BindSymbolLinks
+                        refused = novel_gate & pool_carry[4].all(-1)
+                        leaving = leaving & ~refused
+                        failed_ops = failed_ops + refused.long()
+                        allocated = BindSymbolLinks.allocate_in_carry(
+                            pool_carry[:5], novel_gate,
+                            intension=root_vec, order=root_order, evidence=deq_ev,
                         )
-                        next_symbols = torch.where(
-                            sym_mask, torch.maximum(inputs.current, deq_ev[:, None, :]), inputs.current
-                        )
-                        inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(next_symbols))
-                        novel_gate = activating & ~known_base
-                        if isinstance(pool_carry, tuple):
-                            from TemporaryPools import BindSymbolLinks
-                            refused = novel_gate & pool_carry[4].all(-1)
-                            leaving = leaving & ~refused
-                            failed_ops = failed_ops + refused.long()
-                            allocated = BindSymbolLinks.allocate_in_carry(
-                                pool_carry[:5], novel_gate,
-                                intension=root_vec, order=root_order, evidence=deq_ev,
-                            )
-                            pool_carry = (*allocated, *pool_carry[5:])
-                        else:
-                            composed_deq = dequeuing & ~known_base
-                            inputs, buffer = self._field_step('apply', composed_deq, stm, inputs, buffer)
-                        stm = STMChunks.dequeue(stm, leaving)
-                    need_remember = (rem_carry is not None and ('remember' in enabled_tree)
-                                     and (active_trees is None or names.index('remember') in active_trees))
-                    if need_remember:
-                        rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_birth, rem_cover = rem_carry
-                        # remember requires a closed root that it has not
-                        # recorded as it stands, and room in the records.
-                        # Otherwise it does nothing, and is charged as any
-                        # operator whose precondition fails.
-                        rem_cap = rem_valid.shape[1]
-                        chose_remember = tree == names.index('remember')
-                        remembering = (chose_remember & STMChunks.closed(stm, **open_cues(getattr(self.model, 'languageSpace', None))) & ~STMChunks.remembered(stm)
-                                       & (rem_count < rem_cap))
-                        clause = STMChunks.clause(stm)
-                        if getattr(self.model.languageSpace, '_typed_orders', False):
-                            remembering &= admissible_clause(clause, stm[STMChunks.BLOCK_ENDS])
-                        remember_failed = chose_remember & ~remembering
-                        root_vec = STMChunks.parse_read(stm[STMChunks.BUFFER], clause['root'].clamp_min(0))
-                        joined = remember_clause(
-                            rem_cover, root_vec, s.held[:, :int(s.owner.nVectors), :],
-                            symbol_decoder=s.codebook_w, gate=remembering,
-                        )
-                        rem_cover = joined['cover']
-                        slot_mask = remembering[:, None] & (
-                            torch.arange(rem_cap, device=remembering.device)[None] == rem_count[:, None]
-                        )
-                        def _keep(old, new):
-                            mask = slot_mask.reshape(*slot_mask.shape, *([1] * (old.ndim - 2)))
-                            return torch.where(mask, new[:, None].to(old.dtype), old)
-                        rem_tree = [_keep(old, clause[name]) for old, name in zip(
-                            rem_tree, REM_TREE[:-2])]
-                        rem_held = _keep(rem_held, clause['held'])
-                        rem_root = _keep(rem_root, clause['root'])
-                        rem_valid = rem_valid | slot_mask
-                        # ``rounds`` stands after this round's choice.
-                        rem_round = torch.where(slot_mask, (rounds.turn - 1).reshape(-1)[:1], rem_round)
-                        after = F.pad(slot_mask, (1, 0))
-                        rem_loss = torch.where(after, joined['loss'].detach()[:, None].to(rem_loss), rem_loss)
-                        if local_costs and critic:
-                            rem_birth = _keep(rem_birth, scheduled[11][3].detach())
-                        rem_count = rem_count + remembering.long()
-                        # STM keeps the clause: only the root's flag is set,
-                        # so later clauses of the WFF can share its parts.
-                        stm = STMChunks.mark_remembered(stm, remembering)
-                        rem_carry = (rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_birth, rem_cover)
-                        failed_ops = failed_ops + remember_failed.long()
-                    grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
-            if has_reverse and getattr(self.model, 'round_reverse_rules', False):
+                        pool_carry = (*allocated, *pool_carry[5:])
+                    else:
+                        composed_deq = dequeuing & ~known_base
+                        inputs, buffer = self._field_step('apply', composed_deq, stm, inputs, buffer)
+                    stm = STMChunks.dequeue(stm, leaving)
+                need_remember = (rem_carry is not None and ('remember' in enabled_tree)
+                                 and (active_trees is None or names.index('remember') in active_trees))
+                if need_remember:
+                    rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_birth, rem_cover = rem_carry
+                    # remember requires a closed root that it has not
+                    # recorded as it stands, and room in the records.
+                    # Otherwise it does nothing, and is charged as any
+                    # operator whose precondition fails.
+                    rem_cap = rem_valid.shape[1]
+                    chose_remember = tree == names.index('remember')
+                    remembering = (chose_remember & STMChunks.closed(stm, **open_cues(getattr(self.model, 'languageSpace', None))) & ~STMChunks.remembered(stm)
+                                   & (rem_count < rem_cap))
+                    clause = STMChunks.clause(stm)
+                    if getattr(self.model.languageSpace, '_typed_orders', False):
+                        remembering &= admissible_clause(clause, stm[STMChunks.BLOCK_ENDS])
+                    remember_failed = chose_remember & ~remembering
+                    root_vec = STMChunks.parse_read(stm[STMChunks.BUFFER], clause['root'].clamp_min(0))
+                    joined = remember_clause(
+                        rem_cover, root_vec, s.held[:, :int(s.owner.nVectors), :],
+                        symbol_decoder=s.codebook_w, gate=remembering,
+                    )
+                    rem_cover = joined['cover']
+                    slot_mask = remembering[:, None] & (
+                        torch.arange(rem_cap, device=remembering.device)[None] == rem_count[:, None]
+                    )
+                    def _keep(old, new):
+                        mask = slot_mask.reshape(*slot_mask.shape, *([1] * (old.ndim - 2)))
+                        return torch.where(mask, new[:, None].to(old.dtype), old)
+                    rem_tree = [_keep(old, clause[name]) for old, name in zip(
+                        rem_tree, REM_TREE[:-2])]
+                    rem_held = _keep(rem_held, clause['held'])
+                    rem_root = _keep(rem_root, clause['root'])
+                    rem_valid = rem_valid | slot_mask
+                    # ``rounds`` stands after this round's choice.
+                    rem_round = torch.where(slot_mask, (rounds.turn - 1).reshape(-1)[:1], rem_round)
+                    after = F.pad(slot_mask, (1, 0))
+                    rem_loss = torch.where(after, joined['loss'].detach()[:, None].to(rem_loss), rem_loss)
+                    if local_costs and critic:
+                        rem_birth = _keep(rem_birth, scheduled[11][3].detach())
+                    rem_count = rem_count + remembering.long()
+                    # STM keeps the clause: only the root's flag is set,
+                    # so later clauses of the WFF can share its parts.
+                    stm = STMChunks.mark_remembered(stm, remembering)
+                    rem_carry = (rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_birth, rem_cover)
+                    failed_ops = failed_ops + remember_failed.long()
+                grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
+            if getattr(self.model, 'round_reverse_rules', False):
                 stm, lang, feedback = grammar[2]
                 splitting = (reverse >= 0) & (STMChunks.root(stm) >= 0)
                 stm = split_entry(self.model.languageSpace, stm, splitting, reverse)
                 grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
-            if has_rule:
-                if not sync:
-                    grammar, closing, missed = apply_rule(grammar, word_at)
-                failed_ops = failed_ops + missed
-                slots = (word_at, closed + closing.long(), failed_ops)
-            else:
-                slots = (word_at, closed, failed_ops)
-            if pump:
-                command = GraphPump.Descent(self, inputs, committed_inputs, previous_stm, buffer,
-                                            issuing, tree, enabled_tree, ascent[5], held=ascent[8] if len(ascent) > 8 else (),
-                                            sensed=carry.sensed)
-                if parallel:
-                    swapped = (rule >= 0) & state.chooser._pair_rewrite_rules[rule.clamp_min(0)]
-                    grammar = WffRound.refresh(grammar)
-                    generation = carry.compilation.cache.generation
-                    syntax = WffRound.snapshot(grammar[2][0], grammar[2][1][17], generation,
-                                               s.owner.interpret.mandatory, open_cues(self.model.languageSpace))
-                    # Turnover also closes an exhausted lane, even when
-                    # its final legal edit wasn't a separate done command.
-                    terminal = rounds.closed
-                    if stream_carry is not None:
-                        limit = limits[lanes, stream_carry[0]]
-                        terminal = terminal | (stream_carry[-1] + 1 >= limit)
-                    accounted = ~(cur_live & ~state.accepted).any(-1)
-                    request = WffCompiler.Request(syntax, WffCompiler.Address(edits.understand, generation),
-                                                  active & terminal & accounted,
-                                                  torch.where(swapped, node, -1))
-                    command, effects = GraphPump.apply(command, request, carry.compilation,
-                        pool_carry if bind_scorer is not None else None, bind_scorer, write_if=write_if)
-                    if effects.pool is not None:
-                        pool_carry = effects.pool
-                    if local_costs and critic:
-                        viterbi_carry = WffRound.credit(self.model.languageSpace, state.chooser,
-                            viterbi_carry, cursor, features, chosen, cost, episode, active,
-                            scheduled[11][4], immediate, pushing, edits, grammar, node, rule, write_if=write_if)
-                if getattr(s.attention_network, 'downward', None) is not None:
-                    net = s.attention_network
-                    command = GraphPump.highlight(command, scheduled[-1],
-                                                  net.encoding._geometry, issuing)
-                if stagger:
-                    # Loop skew: issue the independent D(t+1) branch here,
-                    # including the final drain. It owns A(t)'s held gains
-                    # and pre-edit motor operands. Only D(t) feeds A(t+1).
-                    painted, motor_feedback = GraphPump.act(*motor_args)
-                    command = command._replace(buffer=buffer._replace(painted=painted.painted))
-                inputs, buffer, expected, focus, latch = self.model.reverse(command, field=None)
-                if not self.model.training and len(scheduled) > 11 and scheduled[11] is not None and 'visualize' in enabled_tree:
-                    # Explicit replay inspects the committed entry with its
-                    # original sensory support, including out-of-window rows.
-                    inspect = (scheduled[11] >= 0) & (tree == names.index('visualize'))
-                    if free(inspect) and inspect.any():
-                        ids, powers = self._visualize_entry(STMChunks.act(previous_stm, inspect))
-                        ids, powers = select_readings(inspect, (ids, powers),
-                                                      (buffer.percepts, buffer.activity))
-                        buffer = buffer._replace(percepts=ids, activity=powers)
-                region = torch.zeros_like(carry.region)
-                if previous_stm is not None and ('visualize' in enabled_tree or 'imagine' in enabled_tree):
-                    root = STMChunks.root(previous_stm)
-                    intent = (tree == names.index('visualize')) | (tree == names.index('imagine'))
-                    span = STMChunks.gather(previous_stm[STMChunks.REGION], root.clamp_min(0))
-                    region = torch.where((intent & (root >= 0))[:, None], span, region)
-                outgoing = GraphPump.Pump(expected, focus, motor_feedback, node=node, seed=seed.detach(), region=region,
-                                         compilation=effects.state if parallel else None,
-                                         sensed=torch.where(active[None, :, None],
-                                                            ascent[5].values.detach().amax(2).to(carry.sensed),
-                                                            carry.sensed))
-                if stagger:
-                    outgoing = carry.stagger(outgoing)
-            elif sync:
-                # read_look already composed the full hierarchy and spread
-                # its selected reading. Field operations own their pump too.
-                # Only an explicit cognize asks to circulate it again.
-                if has_tree and 'cognize' in enabled_tree:
-                    write = (tree == names.index('cognize')) & self.present & ~rounds.closed
-                    if fixed_schedule or write.any():
-                        inputs = self._cognize(inputs, committed_inputs, write)
+            failed_ops = failed_ops + missed
+            slots = (word_at, closed + closing.long(), failed_ops)
+            command = GraphPump.Descent(self, inputs, committed_inputs, previous_stm, buffer,
+                                        issuing, tree, enabled_tree, ascent[5], held=ascent[8] if len(ascent) > 8 else (),
+                                        sensed=carry.sensed)
+            if parallel:
+                swapped = (rule >= 0) & state.chooser._pair_rewrite_rules[rule.clamp_min(0)]
+                grammar = WffRound.refresh(grammar)
+                generation = carry.compilation.cache.generation
+                syntax = WffRound.snapshot(grammar[2][0], grammar[2][1][17], generation,
+                                           s.owner.interpret.mandatory, open_cues(self.model.languageSpace))
+                # Turnover also closes an exhausted lane, even when
+                # its final legal edit wasn't a separate done command.
+                terminal = rounds.closed
+                if stream_carry is not None:
+                    limit = limits[lanes, stream_carry[0]]
+                    terminal = terminal | (stream_carry[-1] + 1 >= limit)
+                accounted = ~(cur_live & ~state.accepted).any(-1)
+                request = WffCompiler.Request(syntax, WffCompiler.Address(edits.understand, generation),
+                                              active & terminal & accounted,
+                                              torch.where(swapped, node, -1))
+                command, effects = GraphPump.apply(command, request, carry.compilation,
+                    pool_carry if bind_scorer is not None else None, bind_scorer, write_if=write_if)
+                if effects.pool is not None:
+                    pool_carry = effects.pool
+                if local_costs and critic:
+                    viterbi_carry = WffRound.credit(self.model.languageSpace, state.chooser,
+                        viterbi_carry, cursor, features, chosen, cost, episode, active,
+                        scheduled[11][4], immediate, pushing, edits, grammar, node, rule, write_if=write_if)
+            if getattr(s.attention_network, 'downward', None) is not None:
+                net = s.attention_network
+                command = GraphPump.highlight(command, scheduled[-1],
+                                              net.encoding._geometry, issuing)
+            if stagger:
+                # Loop skew: issue the independent D(t+1) branch here,
+                # including the final drain. It owns A(t)'s held gains
+                # and pre-edit motor operands. Only D(t) feeds A(t+1).
+                painted, motor_feedback = GraphPump.act(*motor_args)
+                command = command._replace(buffer=buffer._replace(painted=painted.painted))
+            inputs, buffer, expected, focus, latch = self.model.reverse(command, field=None)
+            if not self.model.training and len(scheduled) > 11 and scheduled[11] is not None and 'visualize' in enabled_tree:
+                # Explicit replay inspects the committed entry with its
+                # original sensory support, including out-of-window rows.
+                inspect = (scheduled[11] >= 0) & (tree == names.index('visualize'))
+                if free(inspect) and inspect.any():
+                    ids, powers = self._visualize_entry(STMChunks.act(previous_stm, inspect))
+                    ids, powers = select_readings(inspect, (ids, powers),
+                                                  (buffer.percepts, buffer.activity))
+                    buffer = buffer._replace(percepts=ids, activity=powers)
+            region = torch.zeros_like(carry.region)
+            if previous_stm is not None and ('visualize' in enabled_tree or 'imagine' in enabled_tree):
+                root = STMChunks.root(previous_stm)
+                intent = (tree == names.index('visualize')) | (tree == names.index('imagine'))
+                span = STMChunks.gather(previous_stm[STMChunks.REGION], root.clamp_min(0))
+                region = torch.where((intent & (root >= 0))[:, None], span, region)
+            outgoing = GraphPump.Pump(expected, focus, motor_feedback, node=node, seed=seed.detach(), region=region,
+                                     compilation=effects.state if parallel else None,
+                                     sensed=torch.where(active[None, :, None],
+                                                        ascent[5].values.detach().amax(2).to(carry.sensed),
+                                                        carry.sensed))
+            if stagger:
+                outgoing = carry.stagger(outgoing)
             # The chooser, look and act have consumed this round's live
             # encoding. Keep the objective/history and brush-stroke graphs,
             # but do not chain a new round through the entire concept bank.
-            live_symbols = inputs.state.symbols
             inputs = inputs.next_round()
-            if s.has_act and not sync and not viterbi_enabled:
-                inputs = inputs._replace(state=inputs.state._replace(symbols=live_symbols))
             rounds = rounds._replace(seats=rounds.seats.detach())
             if viterbi_enabled:
                 from ViterbiCredit import detach_carry
@@ -2511,53 +2170,35 @@ class Attends:
                     state=detach_carry(buffer.state),
                     surface=detach_carry(buffer.surface),
                 )
-            if pump:
-                if local_costs and critic and viterbi_carry.chain is not None:
-                    chain = viterbi_carry.chain.observe(
-                        cursor, episode, active, rounds.closed, committed_inputs.current, grammar[2][0],
-                        torch.where(inverse_flags[0, rule].bool(), node, -1), inverse_flags[1, rule])
-                    viterbi_carry = viterbi_carry._replace(chain=chain)
-                canvas = buffer.painted
-                rounds, inputs, grammar, slots, buffer, stream_carry, next_live = rollover(
-                    rounds, inputs, grammar, slots, buffer, stream_carry)
-                if stream_carry is not None:
-                    reset = stream_carry[0] != loop_state[-1][0]
-                    if stream_plan.document_end is not None and pool_carry is not None:
-                        hard = document_reset(stream_plan.document_end, stream_carry[0], reset)
-                        pool_carry = reset_document_links(pool_carry, hard)
-                    if carry.completed is not None:
-                        finished = stream_carry[1] > loop_state[-1][1]
-                        completed = GraphPump.seal(carry.completed, canvas, loop_state[-1][0], finished)
-                        outgoing = outgoing._replace(completed=completed)
-                    outgoing = outgoing.reset(reset, None if programs else GraphPump.opening(self.model, s, inputs, next_live))
-                rounds = GraphPump.register(self, rounds, state, inputs, buffer, outgoing, active,
-                                  cur_live if next_live is None else next_live,
-                                  None if stream_carry is None else stream_carry[-1],
-                                  idea=command.idea, latch=latch)
-                scheduled = (rounds, outgoing)
-            else:
-                rounds, inputs, grammar, slots, buffer, stream_carry, next_cur_live = rollover(
-                    rounds, inputs, grammar, slots, buffer, stream_carry)
-                next_attention = issued if sync else None
-                if sync and stream_carry is not None:
-                    reset = stream_carry[0] != loop_state[-1][0]
-                    if stream_plan.document_end is not None and pool_carry is not None:
-                        hard = document_reset(stream_plan.document_end, stream_carry[0], reset)
-                        pool_carry = reset_document_links(pool_carry, hard)
-                    proposal, focus = issued
-                    def clear(x):
-                        return torch.where(reset[:, None], 0., x)
-                    next_attention = (proposal._replace(scores=clear(proposal.scores), idle=clear(proposal.idle)),
-                                      torch.where(reset[None, :, None], 1., focus))
-                scheduled = self._choose_round(state, rounds, inputs, grammar[2][0], slots, grammar, buffer,
-                                               pool_carry=pool_carry, rem_carry=rem_carry, cur_live=next_cur_live,
-                                               **({"committed": next_attention} if sync else {}))
+            if local_costs and critic and viterbi_carry.chain is not None:
+                chain = viterbi_carry.chain.observe(
+                    cursor, episode, active, rounds.closed, committed_inputs.current, grammar[2][0],
+                    torch.where(inverse_flags[0, rule].bool(), node, -1), inverse_flags[1, rule])
+                viterbi_carry = viterbi_carry._replace(chain=chain)
+            canvas = buffer.painted
+            rounds, inputs, grammar, slots, buffer, stream_carry, next_live = rollover(
+                rounds, inputs, grammar, slots, buffer, stream_carry)
+            if stream_carry is not None:
+                reset = stream_carry[0] != loop_state[-1][0]
+                if stream_plan.document_end is not None and pool_carry is not None:
+                    hard = document_reset(stream_plan.document_end, stream_carry[0], reset)
+                    pool_carry = reset_document_links(pool_carry, hard)
+                if carry.completed is not None:
+                    finished = stream_carry[1] > loop_state[-1][1]
+                    completed = GraphPump.seal(carry.completed, canvas, loop_state[-1][0], finished)
+                    outgoing = outgoing._replace(completed=completed)
+                outgoing = outgoing.reset(reset, None if programs else GraphPump.opening(self.model, s, inputs, next_live))
+            rounds = GraphPump.register(self, rounds, state, inputs, buffer, outgoing, active,
+                              cur_live if next_live is None else next_live,
+                              None if stream_carry is None else stream_carry[-1],
+                              idea=command.idea, latch=latch)
+            scheduled = (rounds, outgoing)
             return (scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts,
                     prediction, slots, buffer, pool_carry, rem_carry, viterbi_carry, stream_carry)
 
         if fixed_schedule:
             result = _carries_with_grad(pack(initial)) if capturing else pack(initial)
-            page = getattr(self.model.environment.packet, 'mlx_scan', None) if pump and not capturing else None
+            page = getattr(self.model.environment.packet, 'mlx_scan', None) if not capturing else None
             # The ring owns turnover and drain. Only one engine repeats the tick.
             def advance(carry):
                 active = condition(*carry)
@@ -2580,7 +2221,7 @@ class Attends:
                 # rounds while the host encodes the remaining commands.
                 # Never query or wait on it, or emit it into exported graphs.
                 interval = 0
-                if (pump and not capturing and self.present.device.type == 'mps'
+                if (not capturing and self.present.device.type == 'mps'
                         and self.model.no_backprop):
                     interval = int(os.getenv('BASICMODEL_MPS_SUBMIT_EVERY', '0'))
                 for tick in range(budget):
@@ -2601,35 +2242,12 @@ class Attends:
             # not compact device tensors or specialize captured graphs.
             for _ in range(budget):
                 scheduled, _, reading, *_ = loop_out
-                if pump:
-                    if not (self.present & ~scheduled[0].closed).any():
-                        break
-                    loop_out = _body_step(loop_out, has_stroke=s.has_act)
-                    continue
-                rows, rules, push, tree, reverse = (scheduled[i] for i in (3, 4, 5, 6, 8))
-                sc = loop_out[-1]
-                stream_pending = (
-                    (self.present & ~sc[2])
-                    if sc is not None else torch.zeros_like(self.present)
-                )
-                pending = ((self.present & ~scheduled[0].closed) | stream_pending | rows | push |
-                           (rules >= 0) | (tree >= 0) | (reverse >= 0))
-                stroke_mask = ((scheduled[10] if scheduled[10] is not None
-                                else tree == self.model.languageSpace.TREE_OPERATORS.index('act'))
-                               if s.has_act else rows.new_zeros(rows.shape))
-                has_pending, has_look, has_push, has_rule, has_tree, has_reverse, has_stroke = torch.stack((
-                    pending.any(), rows.any(), push.any(), (rules >= 0).any(),
-                    (tree >= 0).any(), (reverse >= 0).any(), stroke_mask.any(),
-                )).tolist()
-                if not has_pending:
+                if not (self.present & ~scheduled[0].closed).any():
                     break
-                loop_out = _body_step(
-                    loop_out, has_look=has_look, has_push=has_push, has_rule=has_rule,
-                    has_tree=has_tree, has_reverse=has_reverse, has_stroke=bool(s.has_act and has_stroke))
+                loop_out = _body_step(loop_out, has_stroke=s.has_act)
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_viterbi_carry, final_stream_carry = loop_out
-        if pump:
-            # Each pump took one tick of the clock.
-            self.model.set_present(self.model.when_time + scheduled[0].turn.to(self.model.when_time), host=False)
+        # Each pump took one tick of the clock.
+        self.model.set_present(self.model.when_time + scheduled[0].turn.to(self.model.when_time), host=False)
         if local_costs:
             self._local_decisions = final_viterbi_carry
             final_viterbi_carry = None
@@ -2668,8 +2286,7 @@ class Attends:
                         used = packed.end(stopped, final_completed, final_active_hist, final_seg_hist,
                                           cutoff, packet, publish, kernel=regions.get("pump_end"))
                     else:
-                        if pump:
-                            packet.require(stopped, 'single pump exhausted its schedule before all lanes drained')
+                        packet.require(stopped, 'single pump exhausted its schedule before all lanes drained')
                         if report:
                             used = final_active_hist[:-1].sum(0)
                         if packed is None:
@@ -2700,7 +2317,7 @@ class Attends:
         self._compose_rounds = scheduled[0]
         self._failed_ops = final_slots[2]
         self._painted = (GraphPump.collect(scheduled[1].completed)
-                         if pump and scheduled[1].completed is not None else buffer.painted)
+                         if scheduled[1].completed is not None else buffer.painted)
         capture = getattr(self.model, '_pump_capture', None)
         if capture is not None:
             capture.strokes = self._painted
@@ -2718,20 +2335,12 @@ class Attends:
             self._decision_count = self._field_count = walk.taken
             if not walk.taken:
                 return
-            pushed = pushed_all[:walk.taken]
-            turns = range(budget)
         else:
-            meta = torch.cat((
-                walk.history.turn.reshape(1).long(),
-                pushed_all.any(-1).long(),
-            )).tolist()
-            walk.taken = int(meta[0])
+            walk.taken = int(walk.history.turn)
             self._round_count = walk.taken + 1
             self._decision_count = self._field_count = walk.taken
             if not walk.taken:
                 return
-            pushed = pushed_all[:walk.taken]
-            turns = [i for i, v in enumerate(meta[1:1 + walk.taken]) if v]
         # The rounds have ended: the tree is computed (``interpret``, left
         # uncompiled in the loop, and each node over it).
         stm, lang, feedback = grammar[2]
@@ -2742,50 +2351,18 @@ class Attends:
                 ticks=self.model.root_ticks, concurrent=self.model.concurrent_roots)
             self._look_inputs = self._look_inputs.with_cognitive(reply.field)
             grammar = (*grammar[:2], (reply.tree, lang, feedback), *grammar[3:])
-        elif stm is not None and not capturing and not pump:
-            from RootExecution import RootExecutor
-            language = self.model.languageSpace
-            field, tree = RootExecutor.from_language(language).automatic(
-                language, self._look_inputs.state, stm, self.present)
-            self._look_inputs = self._look_inputs.with_cognitive(field)
-            grammar = (*grammar[:2], (tree, lang, feedback), *grammar[3:])
         if parallel:
             from Meaning import require_sentence_tensor
             require_sentence_tensor(~scheduled[1].compilation.packet_overflow, 'WFF joint binding exceeds wffAssignments',
                                     OverflowError, streams=True)
             self.wff = scheduled[1].compilation
             grammar = WffRound.finish(grammar)
-        if pump and opening_tree is not None:
+        if opening_tree is not None:
             final_tree = STMChunks.restore_responses(opening_tree, grammar[2][0], self.present)
             grammar = (*grammar[:2], (final_tree, *grammar[2][1:]), *grammar[3:])
         self._placement = None
         close_state(grammar)
-        if pump:
-            self._field_count = 0
-            return
-        if prediction is not None:
-            from ConceptSpread import write_look
-            rows = s.forecasts.inventory_rows()
-            looked = self._look_inputs.history.observations['active'].any(0)
-            write_look(s.owner, rows, prediction, active=looked)
-        columns = self._look_inputs.history.observations
-        if self.model.training and s.forecasts is not None:
-            stages = getattr(s.owner, '_expectation_stages', None) or {}
-            active_turns = columns['active'].any(-1)
-            has_active = active_turns.any()
-            idx = torch.arange(active_turns.shape[0], device=active_turns.device)
-            last = torch.where(active_turns, idx, -1).amax().clamp_min(0).reshape(1)
-            # The stages are measures, recorded detached at each look; the
-            # loop's carry (``_carries_with_grad``) gives the column a graph,
-            # which the measure kept past the sentence must not hold.
-            s.owner._expectation_stages = dict(stages, **{name: torch.where(has_active,
-                columns[name].index_select(0, last)[0], stages.get(name, columns[name].new_zeros(()))).detach()
-                for name in ('concepts', 'symbols', 'percepts')})
-        if self.look_credit is not None and 'scored' in columns:
-            self.look_credit.terms.extend(zip(*(columns[name][:walk.taken].unbind()
-                                               for name in ('error', 'mass', 'scored')), strict=True))
-        for turn in turns:
-            record(turn + 1, pushed[turn], tree_map(lambda col: col[turn], receipts))
+        self._field_count = 0
 
     def _unread_text(self, action):
         """At the start of each round, has any live text reached STM yet?
@@ -2825,20 +2402,13 @@ class Attends:
         from Proprioception import operator_slots
         first_tree, _ = operator_slots(self.model, self.walk.chooser)
         act = first_tree + self.model.languageSpace.TREE_OPERATORS.index('act')
-        stages = getattr(getattr(self, '_compose_rounds', None), 'stages', None)
-        logits = self.round_column('logits').float()
+        stages = self._compose_rounds.stages
         action = self.round_column('action')
-        failed = self.round_column('failed')
         done = action.eq(1)
         live = done.long().cumsum(1) == done.long()
-        if stages is not None:
-            painted = (stages.actions[:self._round_count, :, 2].eq(act)
-                       & ~stages.failed[:self._round_count, :, 2]).transpose(0, 1)
-        else:
-            painted = action.eq(act) & ~failed
+        painted = (stages.actions[:self._round_count, :, 2].eq(act)
+                   & ~stages.failed[:self._round_count, :, 2]).transpose(0, 1)
         before = painted.long().cumsum(1) - painted.long()
-        emit = logits[..., act]
-        eligible = live & torch.isfinite(emit) & (action >= 0) & self.round_column('eligible')
         answers = [self.model.inputSpace.data.what(q) for q in self.model._sentence_answer_questions]
         values = [a.what if a.available else None for a in answers]
         non_silent = action.new_tensor(
@@ -2852,81 +2422,28 @@ class Attends:
         push = getattr(self.walk.chooser, '_push_index', None)
         if push is None:
             push = (first_tree - 1) if can_push else 0
-        if getattr(self.model, 'single_pump', False):
-            heads = stages.logits[:self._round_count].transpose(0, 1)
-            pending = None
-            need_push = unseen & torch.isfinite(logits[..., push]) & can_push
-            premature = torch.zeros_like(unseen)
-        else:
-            looked = action.eq(0) & ~failed
-            if stages is not None:
-                heads = stages.logits[:self._round_count].transpose(0, 1)
-                choices = stages.actions[:self._round_count].transpose(0, 1)
-                looked = choices[..., 0].eq(0)
-            T = action.shape[1]
-            idx = torch.arange(1, T + 1, device=action.device)[None, :]
-            last_look = F.pad(torch.where(looked, idx, 0).cummax(1).values[:, :-1], (1, 0))
-            pushed_col = self.decision_column('pushed')
-            if pushed_col is not None:
-                pushed_t = pushed_col[:, :T].bool()
-                if pushed_t.shape[1] < T:
-                    pushed_t = F.pad(pushed_t, (0, T - pushed_t.shape[1]), value=False)
-                last_push = F.pad(torch.where(pushed_t, idx, 0).cummax(1).values[:, :-1], (1, 0))
-                pending = (last_look >= last_push) & (last_look > 0)
-            else:
-                pending = last_look > 0
-            need_push = unseen & pending & torch.isfinite(logits[..., push]) & can_push
-            premature = unseen & (done | painted) & (need_push | torch.isfinite(logits[..., 0]))
-            # A second look can overwrite the current unit without ever
-            # attempting speech. Credit the missed opportunity just after
-            # acquisition, including when the path runs out of rounds.
-            after_look = F.pad(looked[:, :-1], (1, 0))
-            premature = premature | (need_push & after_look & action.ne(push))
-        pressure = 0.
-        if stages is not None:
-            from SentenceCredit import reading_pressure
-            pressure = reading_pressure(heads, unseen, pending, live & (non_silent & self.present)[:, None],
-                                        push, act)
-            logits = heads[..., 2, :]
-            premature = torch.zeros_like(unseen)
-            eligible = live & logits[..., act].isfinite() & action.ge(0)
-        ready = ~unseen | premature
-        eligible = eligible & (non_silent & self.present)[:, None] & first_stroke & ready
-        if stages is None and not bool(eligible.any()):
-            return None
+        heads = stages.logits[:self._round_count].transpose(0, 1)
+        from SentenceCredit import reading_pressure
+        pressure = reading_pressure(heads, unseen, None, live & (non_silent & self.present)[:, None],
+                                    push, act)
+        logits = heads[..., 2, :]
+        eligible = live & logits[..., act].isfinite() & action.ge(0)
+        eligible = eligible & (non_silent & self.present)[:, None] & first_stroke & ~unseen
         # NaN-safe log_softmax over finite legal actions only.
         legal = torch.isfinite(logits)
         has_legal = legal.any(-1, keepdim=True)
         max_l = torch.where(has_legal, logits.masked_fill(~legal, -1e30).amax(-1, keepdim=True), 0.)
         shifted = torch.where(legal, logits - max_l, 0.)
         log_z = torch.where(legal, shifted.exp(), 0.).sum(-1, keepdim=True).clamp_min(1e-30).log()
-        missing = torch.where(need_push, shifted[..., push], shifted[..., 0])
-        logp_target = torch.where(premature, missing, shifted[..., act]) - log_z[..., 0]
+        logp_target = shifted[..., act] - log_z[..., 0]
         # A sampled stroke no better than silence supplies no positive
-        # evidence for repeating that action. Keep exploring legal choices.
+        # evidence for repeating that action.
         charge = getattr(self, '_answer_charge', None)
         if charge is not None:
             missed = painted.any(1) & (charge.detach() >= self.model.languageSpace.not_trying_cost)
-            explore = missed[:, None] & ~premature
-            if stages is not None:
-                eligible = eligible & ~explore
-            else:
-                alternatives = legal.clone()
-                alternatives[..., act] = False
-                alternatives[..., 1] = False
-                if can_push:
-                    alternatives[..., push] = alternatives[..., push] & pending
-                has_alt = alternatives.any(-1, keepdim=True)
-                eligible = eligible & ~(explore & ~has_alt[..., 0])
-                explore = explore & has_alt[..., 0]
-                alt_max = torch.where(has_alt, shifted.masked_fill(~alternatives, -1e30).amax(-1, keepdim=True), 0.)
-                alt_diff = torch.where(alternatives, shifted - alt_max, 0.)
-                alt_log_z = (torch.where(alternatives, alt_diff.exp(), 0.)
-                             .sum(-1, keepdim=True).clamp_min(1e-30).log() + alt_max)
-                not_act_prob = torch.where(has_alt[..., 0], (alt_log_z[..., 0] - log_z[..., 0]).exp(), 0.)
-                logp_target = torch.where(explore, not_act_prob, logp_target)
+            eligible = eligible & ~missed[:, None]
         loss = -torch.where(eligible, logp_target, 0.).sum(1) / eligible.sum(1).clamp_min(1)
-        return loss if stages is None else loss + pressure
+        return loss + pressure
 
     @torch.no_grad()
     def _answer_returns(self, construction, charge):
@@ -3221,7 +2738,7 @@ class Attends:
         if opened is not None:
             self.open_forecast = LookForecast(owner, opened, state.spans)
         forecasts = self.open_forecast
-        if (bank is not None and getattr(model, 'single_pump', False)
+        if (bank is not None
                 and bank.values is None and bank.image_offset is None):
             owner.basic_percepts.prepare_locations(bank)
             bank = owner.basic_percepts.sensory_cache(bank)
@@ -3297,9 +2814,6 @@ class Attends:
             # The opening is look zero: the first look reads its trace.
             memory = primed[1]
         self.look_credit = None
-        if not getattr(model, 'single_pump', False) and self.supplied is None and model.training and model._sentence_training:
-            from LookForecast import OccurrenceCredit
-            self.look_credit = OccurrenceCredit(owner, bank, choose_extent=False)
         reg = getattr(bank, 'registry', None)
         ranges = getattr(reg, '_ranges', None)
         if reg is not None and ranges is not None and 'text' in ranges:
@@ -3330,7 +2844,7 @@ class Attends:
                              and model.outputSpace.motor_network is not None else None)
         word_slots = torch.arange(W, device=own.device)[None]
         raw_stream_plan = getattr(model, '_active_stream_plan', None)
-        if (getattr(model, 'single_pump', False) and has_act and model.answers_text
+        if (has_act and model.answers_text
                 and model.outputSpace.motor_network is not None and raw_stream_plan is None
                 and bank.image_offset is None):
             from Articulation import temporal
@@ -3358,9 +2872,9 @@ class Attends:
             stream_plan=stream_plan,
             occ_word_scope=occ_word_scope,
             stream_window=stream_window,
-            forecasts=None if getattr(model, 'single_pump', False) else forecasts, observation=observation,
+            forecasts=None, observation=observation,
             found_where=found_where, found_code=found_code,
-            read=None if getattr(model, 'single_pump', False) else model.inputSpace.look_network,
+            read=None,
             attention_network=getattr(model, 'attention_network', None),
             motor_network=model.outputSpace.motor_network,
             motor_text_grid=motor_text_grid,
@@ -3374,9 +2888,7 @@ class Attends:
             compiling=compiling, regions=regions, has_field_ops=has_field_ops,
             narrow_fn=regions['narrow'] if compiled_narrow else narrow,
             look_fn=regions.get('look_and_spread') if regions else None,
-            # Whether a fragment runs, read once for the path: where none
-            # does, a look makes no read for one.
-            fragments=not getattr(model, 'single_pump', False) and state.chooser.fragments_running())
+            fragments=False)
         # Look zero is the open look: ``everything()`` on the percepts, and
         # the concepts its reading returns (:meth:`_seen`). It takes no
         # unit and no request, consults no chooser and takes no round; what
@@ -3388,7 +2900,7 @@ class Attends:
             owner._bucketed_look_field_caps(bank.rows)
             if compiled_narrow
             else owner._look_field_caps(bank.rows))
-        reuse_open = (getattr(model, 'single_pump', False) and opened is not None
+        reuse_open = (opened is not None
                       and getattr(owner, '_percept_field', None) is not None)
         if reuse_open:
             # FamiliarTier has already ascended and published these rows.
@@ -3559,25 +3071,10 @@ class Attends:
             # Proprioception's record of the last round, as this round finds
             # it: rows of the field Attention reads, with the place of the
             # last stroke.
-            from Proprioception import last_round, last_stroke, seated
-            if getattr(self.model, 'single_pump', False):
-                # register() has already written the last accepted motor
-                # junctions. A quiet pump leaves no stale stroke to replay.
-                record = rounds.seats
-            else:
-                motor_fill = (buffer.painted[3][:, None] / buffer.painted[0].shape[1]
-                              if buffer.painted is not None and s.has_act else None)
-                record = last_round(
-                    rounds, words_left=words_left, unit_pending=buffer.unit >= 0,
-                    motor_room=(buffer.painted[3] < buffer.painted[0].shape[1]) if buffer.painted is not None
-                    else torch.ones_like(words_left),
-                    now=self.model.conceptualSpace.stm.model_state.when_code,
-                    stroke=None if buffer.painted is None else last_stroke(buffer.painted),
-                    motor_fill=motor_fill)
-                # Keep all old proprioceptive positions, including reverse rules.
-                blink = getattr(self, '_blink_column', None)
-                if blink is not None:
-                    record = torch.cat((record[:, :blink], record[:, blink+1:], record[:, blink:blink+1]), 1)
+            from Proprioception import seated
+            # register() has already written the last accepted motor
+            # junctions. A quiet pump leaves no stale stroke to replay.
+            record = rounds.seats
             cog = cog.with_proprioception(seated(record))
             if not torch.compiler.is_compiling():
                 self.proprioception = record
@@ -3743,40 +3240,33 @@ class Attends:
                     ~unseen & ~painted,
                     painted)
             act_idx = language.TREE_OPERATORS.index('act') if 'act' in language.TREE_OPERATORS else -1
-            options['pipeline'] = (idle, pending_unit, act_idx)
-            if getattr(buffer, 'surface', None) is not None or reserved is not None:
-                image = language.TREE_OPERATORS.index('imagine') if buffer.surface is not None else None
-                options['pipeline'] += (image, reserved)
-            if getattr(s.attention_network, 'synchronous_rounds', False):
-                options['pipeline'] = (*options['pipeline'][:3], None, None, True)
-                if getattr(self.model, 'single_pump', False):
-                    options['pipeline'] += (True, critic)
-                    if getattr(self.model, 'parallel_wff', False):
-                        # A structurally open root can still take unary
-                        # edits. Do not offer done before it is publishable.
-                        import WffRound
-                        ready_close = WffRound.snapshot(
-                            held_stack, grammar[2][1][17], rounds.turn,
-                            s.owner.interpret.mandatory, open_cues(language)).well_formed
-                        options['pipeline'] += (True, ready_close)
-                        push_open = push_open & words_left
-                        availability = rules
-                        rules = rules & rule_exec & (torch.arange(rules.size(1), device=rules.device) < chooser.r_reduce)
-                        if language._typed_orders:
-                            from OrderContract import menu
-                            slots_at = STMChunks.stack_indices(held_stack)[:, :2].flip(1).clamp_min(0)
-                            orders, categories = STMChunks.types(held_stack)
-                            allowed, _ = menu(language._binary_contracts, language._unary_contracts,
-                                orders.gather(1, slots_at), categories.gather(1, slots_at),
-                                held_stack[STMChunks.BLOCK_ENDS])
-                            rules = torch.cat((rules[:, :chooser.r_reduce] & allowed[:, 0],
-                                               rules[:, chooser.r_reduce:]), -1)
-                        # Dequeue and legacy apply
-                        # must never discard unfinished operands.
-                        tree_open = tree_open.clone()
-                        for name in ('dequeue', 'apply'):
-                            tree_open[:, language.TREE_OPERATORS.index(name)] = False
-                        learned = False
+            options['pipeline'] = (idle, act_idx, critic)
+            if getattr(self.model, 'parallel_wff', False):
+                # A structurally open root can still take unary
+                # edits. Do not offer done before it is publishable.
+                import WffRound
+                ready_close = WffRound.snapshot(
+                    held_stack, grammar[2][1][17], rounds.turn,
+                    s.owner.interpret.mandatory, open_cues(language)).well_formed
+                options['pipeline'] += (True, ready_close)
+                push_open = push_open & words_left
+                availability = rules
+                rules = rules & rule_exec & (torch.arange(rules.size(1), device=rules.device) < chooser.r_reduce)
+                if language._typed_orders:
+                    from OrderContract import menu
+                    slots_at = STMChunks.stack_indices(held_stack)[:, :2].flip(1).clamp_min(0)
+                    orders, categories = STMChunks.types(held_stack)
+                    allowed, _ = menu(language._binary_contracts, language._unary_contracts,
+                        orders.gather(1, slots_at), categories.gather(1, slots_at),
+                        held_stack[STMChunks.BLOCK_ENDS])
+                    rules = torch.cat((rules[:, :chooser.r_reduce] & allowed[:, 0],
+                                       rules[:, chooser.r_reduce:]), -1)
+                # Dequeue and legacy apply
+                # must never discard unfinished operands.
+                tree_open = tree_open.clone()
+                for name in ('dequeue', 'apply'):
+                    tree_open[:, language.TREE_OPERATORS.index(name)] = False
+                learned = False
         rounds = rounds.choose(
             chooser, scores, left, rules=rules,
             done_open=done_open, open_rows=open_rows, push_open=push_open, tree_open=tree_open,
@@ -3824,11 +3314,9 @@ class Attends:
                                             empty, unseen & pending & ~painted, ~unseen & ~painted, painted), 1)
                 return (*scheduled, (q, torch.isfinite(q), chosen, torch.cat((attention.value, progress), 1)), *extra)
             return (*scheduled, operator.get('replay'), *extra)
-        if getattr(s.attention_network, 'synchronous_rounds', False):
-            focus = (inputs.current.new_ones(s.read.rows, len(rows), 2)
-                     if committed is None else committed[1])
-            return (*scheduled, focus)
-        return scheduled
+        focus = (inputs.current.new_ones(s.read.rows, len(rows), 2)
+                 if committed is None else committed[1])
+        return (*scheduled, focus)
 
     @staticmethod
     def _checkpointed_narrow(narrow_field, model, bank, request, own, concepts, known, unread, current,
@@ -3928,7 +3416,7 @@ class Attends:
                 bank_arg, own_arg, w_idx, w_valid, o_idx, o_valid = slice_stream_bank(
                     stream_win, bank, sent_idx, own, expected=projected[0], location=direction,
                     attachment=projected[3] if len(projected) > 3 else None)
-            elif use_ckpt and not regions and model.single_pump:
+            elif use_ckpt and not regions:
                 # Hold the shared bank and this turn's addresses. A captured
                 # copy of every gathered table would live until backward.
                 window = stream_win, bank, sent_idx

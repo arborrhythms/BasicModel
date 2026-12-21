@@ -97,53 +97,6 @@ def test_blind_stroke_gets_no_reward_for_replacing_noise(monkeypatch):
     torch.testing.assert_close(delta, torch.tensor([[0., 0., 0.], [0., 0., 0.], [0., 0., -12.]]))
 
 
-def test_failed_or_missing_read_does_not_earn_a_blind_stroke():
-    from SentenceAttends import Attends
-
-    # Failed look, skipped push, failed push, poor act after a push and
-    # useful act after a push. Only the last stroke earns repetition.
-    actions = torch.tensor([[0, 3, 1, 1], [0, 3, 1, 1], *([[0, 2, 3, 1]] * 3)])
-    logits = torch.zeros(5, 4, 4, requires_grad=True)
-    failed = torch.zeros_like(actions, dtype=torch.bool)
-    failed[0, 0] = failed[2, 1] = True
-    columns = dict(logits=logits, action=actions, eligible=actions.ge(0), failed=failed)
-    language = NS(TREE_OPERATORS=('act',), not_trying_cost=8.)
-    data = NS(what=lambda q: NS(available=True, what=q))
-    model = NS(languageSpace=language, round_reverse_rules=False,
-               _sentence_answer_questions=tuple('abcde'), inputSpace=NS(data=data))
-    chooser = NS(fragment_kinds=(), _push_menu_column=torch.tensor([2]), _tree_menu_columns=torch.tensor([3]))
-    path = NS(model=model, walk=NS(chooser=chooser), round_column=columns.get,
-              decision_column=lambda key: (actions.eq(2) & ~failed)[:, :-1],
-              _walk_state=NS(live=torch.ones(5, 1, dtype=torch.bool)),
-              _motor_output=True, _painted=(), _round_count=4, present=actions[:, 0].eq(0),
-              _answer_charge=torch.tensor([8., 8., 8., 9., 4.]))
-    Attends.silent_emission_loss(path).sum().backward()
-    assert not logits.grad[actions.ne(3)].any()
-    assert logits.grad[0, 1, 0] < 0 < logits.grad[0, 1, 3]
-    assert logits.grad[1, 1, 2] < 0 < logits.grad[1, 1, 3]
-    assert logits.grad[2, 2, 2] < 0 < logits.grad[2, 2, 3]
-    assert logits.grad[3, 2, 3] > 0 > logits.grad[4, 2, 3]
-
-
-def test_a_look_that_would_overwrite_the_pending_word_teaches_enqueue():
-    from SentenceAttends import Attends
-    # No stroke, no voluntary stop and no push. The look at the first
-    # round has no pending word. Each later look would displace one.
-    actions = torch.zeros(1, 3, dtype=torch.long)
-    logits = torch.zeros(1, 3, 4, requires_grad=True)
-    columns = dict(logits=logits, action=actions, eligible=actions.ge(0), failed=actions.bool())
-    chooser = NS(fragment_kinds=(), _push_menu_column=torch.tensor([2]), _tree_menu_columns=torch.tensor([3]))
-    model = NS(languageSpace=NS(TREE_OPERATORS=('act',)), round_reverse_rules=False,
-               _sentence_answer_questions=('a',), inputSpace=NS(data=NS(what=lambda q: NS(available=True, what=q))))
-    path = NS(model=model, walk=NS(chooser=chooser), round_column=columns.get,
-              decision_column=lambda key: actions[:, :-1].bool(), _walk_state=NS(live=actions.ge(0)),
-              _motor_output=True, _painted=(), _round_count=3, present=torch.tensor([True]))
-    Attends.silent_emission_loss(path).sum().backward()
-    assert not logits.grad[0, 0].any()
-    assert (logits.grad[0, 1:, 2] < 0).all()
-    assert (logits.grad[0, 1:, [0, 1, 3]] > 0).all()
-
-
 def test_pending_gain_learns_only_on_buffered_units():
     from AttentionNetwork import AttentionNetwork
     attention = NS(pending_gain=torch.nn.Parameter(torch.zeros(())))

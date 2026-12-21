@@ -119,36 +119,6 @@ def test_motor_pressure_distinguishes_exact_repeat_from_near_match():
     assert not gc_near[0].any() and gc_near[1:].abs().sum() > 0
 
 
-def test_multiword_unread_text_and_ready_emission_credit():
-    from SentenceAttends import Attends
-
-    # 3-word cue: unread stays True until at least one live word is pushed (blocking [look, act, done]).
-    live3 = torch.ones(1, 3, dtype=torch.bool)
-    pushed = torch.tensor([[False, True, True, True, False]])
-    path = NS(_walk_state=NS(live=live3), decision_column=lambda name: pushed)
-    actions = torch.zeros(1, 6, dtype=torch.long)
-    unread = Attends._unread_text(path, actions).tolist()[0]
-    # pushed cumsum padded at left: [0, 0, 1, 2, 3, 3] == 0 -> [T, T, F, F, F, F]
-    assert unread == [True, True, False, False, False, False]
-
-    # Premature blind act during unseen rounds must not strip act credit from ready rounds.
-    logits = torch.zeros(1, 4, 4, requires_grad=True)
-    act_seq = torch.tensor([[3, 2, 3, 1]])  # round 0: premature blind act; round 1: push; round 2: ready act
-    columns = dict(logits=logits, action=act_seq, eligible=torch.ones_like(act_seq, dtype=torch.bool),
-                   failed=torch.zeros_like(act_seq, dtype=torch.bool))
-    model = NS(languageSpace=NS(TREE_OPERATORS=('act',), not_trying_cost=8.), round_reverse_rules=False,
-               _sentence_answer_questions=('a',), inputSpace=NS(data=NS(what=lambda q: NS(available=True, what=q))))
-    chooser = NS(fragment_kinds=(), _push_menu_column=torch.tensor([2]), _tree_menu_columns=torch.tensor([3]))
-    path_emit = NS(model=model, walk=NS(chooser=chooser), round_column=columns.get,
-                   decision_column=lambda key: torch.tensor([[False, True, False]]),
-                   _walk_state=NS(live=torch.ones(1, 1, dtype=torch.bool)),
-                   _motor_output=True, _painted=(), _round_count=4, present=torch.tensor([True]),
-                   _answer_charge=torch.tensor([4.]))
-    Attends.silent_emission_loss(path_emit).sum().backward()
-    # Round 2 is the ready (~unseen) first-stroke round; act still receives positive credit (negative CE grad).
-    assert logits.grad[0, 2, 3] < 0
-
-
 def test_sparse_sigma4_filtered_presence_matches_unfiltered_open_state():
     from Layers import NotLayer
     from SigmaPi4 import SparseSigma4
@@ -645,58 +615,6 @@ def test_motor_pressure_silenced_band_is_exact_zero_forward_with_recovery_gradie
         model.End()
 
 
-def test_silent_emission_loss_clears_pending_after_double_look_push_and_excludes_empty_push_from_explore():
-    from SentenceAttends import Attends
-
-    # Episode [look, look, enqueue, act]: round 3 has an empty buffer despite 2 looks before 1 enqueue,
-    # and explore on a missed stroke must not reward empty-buffer enqueue (action 2).
-    logits = torch.zeros(1, 4, 4, requires_grad=True)
-    actions = torch.tensor([[0, 0, 2, 3]])
-    columns = dict(
-        logits=logits,
-        action=actions,
-        eligible=torch.ones_like(actions, dtype=torch.bool),
-        failed=torch.zeros_like(actions, dtype=torch.bool),
-    )
-    model = NS(
-        languageSpace=NS(TREE_OPERATORS=('act',), not_trying_cost=8.0),
-        round_reverse_rules=False,
-        _sentence_answer_questions=('a',),
-        inputSpace=NS(data=NS(what=lambda q: NS(available=True, what=q))),
-    )
-    chooser = NS(fragment_kinds=(), _push_menu_column=torch.tensor([2]), _tree_menu_columns=torch.tensor([3]))
-    path = NS(
-        model=model,
-        walk=NS(chooser=chooser),
-        round_column=columns.get,
-        decision_column=lambda key: torch.tensor([[False, False, True]]),
-        _walk_state=NS(live=torch.ones(1, 1, dtype=torch.bool)),
-        _motor_output=True,
-        _painted=(),
-        _round_count=4,
-        present=torch.tensor([True]),
-        _answer_charge=torch.tensor([8.0]),
-    )
-    Attends.silent_emission_loss(path).sum().backward()
-    # On round 3 (~pending, explore=True): both done (col 1) and empty-buffer push (col 2)
-    # are excluded from alternatives so only look (col 0) receives negative CE gradient.
-    assert float(logits.grad[0, 3, 1]) > 0.0 and float(logits.grad[0, 3, 2]) > 0.0
-    assert float(logits.grad[0, 3, 0]) < 0.0
-
-    # When look is illegal (-inf) and push is not pending, alternatives is all-False on
-    # a missed stroke; backward must remain completely finite (no 0 * exp(+1e30) = NaN).
-    logits_empty = torch.tensor(
-        [[[0.0, 0.0, 0.0, 0.0],
-          [0.0, 0.0, 0.0, 0.0],
-          [0.0, 0.0, 0.0, 0.0],
-          [float('-inf'), 0.0, 0.0, 0.0]]],
-        requires_grad=True,
-    )
-    columns['logits'] = logits_empty
-    Attends.silent_emission_loss(path).sum().backward()
-    assert torch.isfinite(logits_empty.grad).all()
-
-
 @pytest.mark.usefixtures('eager_reading')
 def test_begin_opened_matches_percept_union_opening_on_multiword_sentence(tmp_path_factory, monkeypatch):
     import SentenceAttends
@@ -855,52 +773,4 @@ def test_progress_scores_preserve_ordering_without_saturation_tie():
     out[0, 40].backward()
     assert owner.progress_menu.grad is not None
     assert float(owner.progress_menu.grad[0, 40]) > 1.0
-
-
-def test_silent_emission_loss_explore_gradient_is_bounded_when_policy_is_confident():
-    from SentenceAttends import Attends
-
-    logits = torch.tensor(
-        [[[0.0, -9.0, -12.0, -12.0],
-          [-5.0, -9.0, 0.0, -12.0],
-          [-5.0, -9.0, -12.0, 14.0],
-          [-5.0, 10.0, -12.0, -12.0]]],
-        requires_grad=True,
-    )
-    actions = torch.tensor([[0, 2, 3, 1]])
-    columns = dict(
-        logits=logits,
-        action=actions,
-        eligible=torch.ones_like(actions, dtype=torch.bool),
-        failed=torch.zeros_like(actions, dtype=torch.bool),
-    )
-    model = NS(
-        languageSpace=NS(TREE_OPERATORS=('act',), not_trying_cost=8.0),
-        round_reverse_rules=False,
-        _sentence_answer_questions=('a',),
-        inputSpace=NS(data=NS(what=lambda q: NS(available=True, what=q))),
-    )
-    chooser = NS(fragment_kinds=(), _push_menu_column=torch.tensor([2]), _tree_menu_columns=torch.tensor([3]))
-    path = NS(
-        model=model,
-        walk=NS(chooser=chooser),
-        round_column=columns.get,
-        decision_column=lambda key: actions[:, :-1].eq(2),
-        _walk_state=NS(live=torch.ones(1, 1, dtype=torch.bool)),
-        _motor_output=True,
-        _painted=(),
-        _round_count=4,
-        present=torch.tensor([True]),
-        _answer_charge=torch.tensor([128.0]),
-    )
-    loss = Attends.silent_emission_loss(path)
-    assert loss.isfinite().all()
-    assert float(loss.abs().max()) <= 1.0
-    loss.sum().backward()
-    assert 0.0 <= float(logits.grad[0, 2, 3]) < 1e-4
-    assert -1e-4 < float(logits.grad[0, 2, 0]) <= 0.0
-
-
-
-
 

@@ -923,8 +923,8 @@ def adopt(banks, shrink, *, updates=None):
 
 @contextmanager
 def prepared(model):
-    if model.sparse_graph and (not model.single_pump or not model.inverse_sigma_pi):
-        raise ValueError('sparseGraph needs singlePump and inverseSigmaPi')
+    if model.sparse_graph and not model.inverse_sigma_pi:
+        raise ValueError('sparseGraph needs inverseSigmaPi')
     if not model.inverse_sigma_pi:
         yield
         return

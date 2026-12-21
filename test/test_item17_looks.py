@@ -592,31 +592,6 @@ def test_41_a_sentence_whose_trees_do_not_reduce_is_written_as_silence(monkeypat
     assert not SilenceLayer().reverse(like).any() and not SilenceLayer()(like).any()
 
 
-def test_focused_look_weights_each_occurrence_by_its_salience(monkeypatch):
-    from types import SimpleNamespace
-    import SentenceAttends
-    from Understanding import ConceptualField
-
-    own = torch.tensor([[.8, .5, 0.]])
-    share = torch.tensor([[.25, .9, .4]], requires_grad=True)
-    bank = SimpleNamespace(token=torch.tensor([[0, 1, 2]]))
-    model = SimpleNamespace(_concept_owner=lambda: None)
-    monkeypatch.setattr(Salience, 'salience', lambda *args, **kw: SimpleNamespace(events=share))
-
-    def read(owner, activity, bank, **kw):
-        evidence = torch.stack((activity, activity * .5), -1)[None]
-        extent = torch.tensor([[[0, 1], [1, 2], [2, 3]]])
-        field = ConceptualField(torch.tensor([0]), evidence, extent, extent, None)
-        return field, SimpleNamespace(events=evidence), None, None, None, None
-
-    monkeypatch.setattr(SentenceAttends, 'read_look', read)
-    field, activity, _, _ = SentenceAttends.mapped_look(model, bank, None, own)
-    torch.testing.assert_close(activity, torch.tensor([[.2, .45, 0.]]))
-    torch.testing.assert_close(field.evidence[0, 0], torch.tensor([[.2, .1], [.45, .225], [0., 0.]]))
-    field.evidence.sum().backward()
-    torch.testing.assert_close(share.grad, torch.tensor([[1.2, .75, 0.]]))
-
-
 def test_43_a_word_read_at_for_one_and_against_a_trace_is_interpreted():
     """Certificate 43 (1.8 §64.7): a word concept read at for 1 and against
     0.0002 is one signed number just under one, the most active, and taken."""

@@ -284,8 +284,6 @@ class AttentionNetwork(nn.Module):
             self.tail_proj = silent(8)
             self.proprio_proj = silent(encoding.proprio_width)
             self.stm_proj = silent(encoding.stm_width) if encoding.stm_width else None
-        # DEPRECATED(remove) 2026-12-21: constant since the pipelined schedule was removed; the branches that test it false are dead.
-        self.synchronous_rounds = True
         if self.sigma_pi_critic:
             if not TheXMLConfig.training('noBackprop', False):
                 raise ValueError('sigmaPiCostCritic requires noBackprop')
@@ -403,7 +401,6 @@ class AttentionNetwork(nn.Module):
         memo[id(self)] = result
         nn.Module.__init__(result)
         result.width = self.width
-        result.synchronous_rounds = self.synchronous_rounds
         result.viterbi_credit = self.viterbi_credit
         result.use_sigma_pi = self.use_sigma_pi
         for name in ('has_stm', 'sigma_pi_critic', 'field_width', 'field_rank'):

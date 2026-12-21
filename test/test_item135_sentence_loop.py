@@ -230,8 +230,6 @@ def test_look_publication_preserves_a_closed_streams_entire_forecast():
 def test_native_history_reserves_only_reachable_seats_at_production_capacity():
     from types import SimpleNamespace as NS
     from Spaces import ConceptualSpace
-    from SentenceAttends import Attends
-    from Memory import STMAttendHistory
 
     first, second = 65536, 98304
     # Percept 11 lights row 3, 12 lights row 4. The second order also has a
@@ -244,13 +242,3 @@ def test_native_history_reserves_only_reachable_seats_at_production_capacity():
                order_zero=NS(entry_pairs=lambda: [(3, 11), (4, 12)]))
     caps = ConceptualSpace._look_field_caps(owner, [11])
     assert caps == (8, 1, 3)
-    with torch.device('meta'):
-        ids = torch.empty(28, 64, dtype=torch.long)
-        walk = NS(known=ids, spans=ids, keys=ids.float(), history=NS(actions=ids[:, :32]))
-        state = NS(bank=NS(where=ids, surface_width=64), read=NS(rows=65536), forecasts=None, fragments=False)
-        path = NS(_native_field_caps=caps, _walk_state=state, walk=walk, present=ids[:, 0].bool(),
-                  model=NS(training=False), look_credit=None, supplied=True)
-        history = STMAttendHistory.empty(walk.keys, path.present)
-        columns = Attends._reserve_look_history(path, NS(history=history)).observations
-        assert columns['evidence'].shape == (32, 12, 28, 64, 2)
-        assert columns['evidence'].nbytes == 5505024

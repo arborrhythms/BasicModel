@@ -7402,7 +7402,7 @@ class BasicModel(BaseModel):
         """Read the completed sentence's two sources without writing back the blend."""
         looks = getattr(self, '_sentence_look_fields', {}).get(sid)
         surface = getattr(looks, 'surface', None)
-        return None if surface is None else surface.field.read(self.sensory_permeability, beta=self.expectation_beta if self.synchronous_rounds else None)
+        return None if surface is None else surface.field.read(self.sensory_permeability, beta=self.expectation_beta)
 
     def intuit_sensory(self, percepts, activity):
         """Run order-0 Basic Level cognition against a sensory cortex buffer."""
@@ -8621,7 +8621,7 @@ class BasicModel(BaseModel):
         # unused writers stay inactive and the narrow tape can be released.
         # Sparse single-pump traversal owns an exact seat list per brick.
         # Keep the orchestration native and compile its tensor kernels.
-        exact_pump = local and getattr(self, 'single_pump', False) and getattr(self, 'sparse_graph', False)
+        exact_pump = local and getattr(self, 'sparse_graph', False)
         native = (SentenceAttends.narrow, FieldReverse._reverse_core,
                   ChunkJournal.ChunkJournal._apply_core) if (
             exact_pump or (_is_inductor and device_type == "mps" and not local)) else ()
@@ -9291,7 +9291,7 @@ class BasicModel(BaseModel):
         seat = getattr(getattr(self, 'perceptualSpace', None), 'seat_bytes', None)
         if delivery is not None and seat is not None:
             byte_rows = seat(delivery[1])
-            if getattr(self, 'single_pump', False) and getattr(self, 'no_backprop', False):
+            if getattr(self, 'no_backprop', False):
                 from BasicPercepts import delivery_capacity
                 capacity = delivery_capacity(delivery[1], byte_rows)
                 slots = getattr(self.inputSpace, '_sentence_slots', None)
@@ -17629,7 +17629,7 @@ class BasicModel(BaseModel):
             programmed or brick_sentences > 1 or getattr(self, "_pump_capture", None) is not None
             or os.getenv("MODEL_COMPILE", "").lower() in ("mlx","mlx-native","inductor-round","inductor-brick","mlx-brick"))
         ring_training = (multi and getattr(self, 'no_backprop', False)
-                         and self.single_pump and self.sparse_graph and self.inputSpace.reads_text
+                         and self.sparse_graph and self.inputSpace.reads_text
                          and not self.environment.packet.eager)
         if (training and split == 'train' and getattr(self, 'continuous_refill', False)
                 and (not ring_training or (brick_sentences < 2 and not programmed))):
@@ -18217,9 +18217,6 @@ class BasicModel(BaseModel):
         # QUESTION 2026-12-21: ``projectOnDemand`` ran only under the removed pipelined schedule and now selects nothing. Should the single pump skip unused projections too?
         self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
         from SensoryField import permeability
-        # The synchronous single pump is the only loop.
-        # DEPRECATED(remove) 2026-12-21: constant since the pipelined schedule was removed; the branches that test it false are dead.
-        self.single_pump = True
         self.sensory_cortex = int(TheXMLConfig.get("architecture.sensoryCortex", default=64))
         if self.sensory_cortex < 1:
             raise ValueError("architecture.sensoryCortex must be positive")
@@ -18235,10 +18232,10 @@ class BasicModel(BaseModel):
         self.wff_assignments = int(TheXMLConfig.get("architecture.wffAssignments", default=8))
         if not 1 <= self.wff_assignments <= 16:
             raise ValueError("wffAssignments must be in [1, 16]")
-        self.sparse_graph = self.single_pump
+        self.sparse_graph = True
         self.activation_placement = TheXMLConfig.get("architecture.activationPlacement", default=False)
         validate_activation_placement(
-            self.activation_placement, singlePump=self.single_pump, sparseGraph=self.sparse_graph,
+            self.activation_placement, singlePump=True, sparseGraph=self.sparse_graph,
             inverseSigmaPi=self.inverse_sigma_pi, noBackprop=self.no_backprop,
             columnNormalizedSigmaPi=TheXMLConfig.get("architecture.NormalizePercepts", default=True))
         self.inverse_chain_weight = float(TheXMLConfig.get("architecture.inverseChainWeight", default=0.))
@@ -18247,8 +18244,6 @@ class BasicModel(BaseModel):
         if self.inverse_chain_weight and not TheXMLConfig.training("sigmaPiCostCritic", False):
             raise ValueError("inverseChainWeight requires sigmaPiCostCritic")
         self.candidate_shrink = float(TheXMLConfig.get("architecture.candidateShrink", default=.01))
-        # DEPRECATED(remove) 2026-12-21: constant since the pipelined schedule was removed; the branches that test it false are dead.
-        self.synchronous_rounds = True
         self.expectation_beta = float(TheXMLConfig.get("architecture.expectationBeta", default=.1))
         if not 0 <= self.expectation_beta <= 1:
             raise ValueError("expectationBeta must be in [0, 1]")
@@ -23261,13 +23256,6 @@ class BasicModel(BaseModel):
                     self._expectation_documents_for_slot(sid, B), present, B)
             reference_bank = self._sentence_reference_bank(present, before[0][0])
             reducer = self._stm_reducer()
-            if reducer is not None and not self.single_pump:
-                from Expectation import OrderPrime
-                discourse = getattr(self.symbolSpace, 'expectation', None)
-                pending = [None] * B
-                reducer._expectation_prime = OrderPrime.from_predictions(
-                    (None if item is None else item.prediction for item in pending),
-                    before[0][0], reducer.d_model)
             source_leaf_mask = self.inputSpace._ar_grammar_leaf_mask
             if source_leaf_mask is None and greedy_walk is not None:
                 # No row-wide read has admitted the other sentences. Keep
@@ -23294,12 +23282,7 @@ class BasicModel(BaseModel):
                         from SentenceAttention import SentenceField
                         field = SentenceField(self, active, sentence_ids, sid)
                     self._sentence_field = field
-                    from SymbolField import SymbolField
-                    symbol_field = None if self.single_pump else SymbolField(getattr(self.symbolSpace, 'expectation', None),
-                        sparse=self.project_on_demand and self.synchronous_rounds,
-                        strength=self.word_expectation_gain, epsilon=self.expectation_epsilon,
-                        saturation=self.expectation_saturation,
-                        _regions=getattr(self, '_compiled_sentence_regions', None))
+                    symbol_field = None
                     self._sentence_symbol_field = symbol_field
                     return restored, (empty_feedback, empty_feedback)
 
@@ -23332,14 +23315,7 @@ class BasicModel(BaseModel):
                                 1, w.reshape(-1,1,1).expand(B,1,2)).squeeze(1)
                         payload = self._attention_sentence_payload(payload, index, reading=reading)
                     payload = (*payload[:9], *latches[0], payload[11], *payload[12:])
-                    if getattr(self, 'single_pump', False):
-                        symbol_read = None
-                    else:
-                        symbol_field.anticipate(current_stm, language=self.languageSpace,
-                                                command_rows=payload[7].reshape(B))
-                        symbol_read = symbol_field.read(
-                            incoming_ids=torch.where(payload[4] >= 0, payload[4], payload[2]).reshape(B),
-                            incoming_lanes=raw_lanes, incoming_rows=payload[8].reshape(B))
+                    symbol_read = None
                     rounds = {}
                     if taken is not None:
                         only_rule, column, turns_left = taken
@@ -23364,9 +23340,6 @@ class BasicModel(BaseModel):
                         plan, valid = current_feedback
                         current_feedback = (torch.where(valid, plan, latches[1][0]), valid | latches[1][1])
                         return (current_stm, current_lang, current_feedback), (latches[0], current_feedback)
-                    if not getattr(self, 'single_pump', False):
-                        current_stm = symbol_field.arrive(current_stm, payload[7].reshape(B),
-                            lanes=None if field is None else STMChunks.by_node(current_stm, field.slot_lanes().clamp(0, 1)))
                     return (current_stm, current_lang, current_feedback), (latches[1], current_feedback)
                 def round_scratch(symbol_state):
                     # The symbol field one call of the loop's body reads and
@@ -23448,66 +23421,19 @@ class BasicModel(BaseModel):
                     return (sub, sym, (tree, lang, path[2]), latches, percept,
                             field_state, lanes), written
 
-                def packed_arrival(word, rows, reading, fragment, attended_concept, sub, sym, path, latches, percept, field_state, symbol_state):
-                    ar = torch.arange(B, device=words.device)
-                    safe = word.clamp(0, W - 1)
-                    index = safe
-                    forecast = forecast_percept(self, rows, history=percept[0])
-                    payload, sub = perceive(words[ar, safe][:, None], rows[:, None], index, None, sub)
-                    payload, sym = symbolize(payload, empty_feedback, index, None, sym)
-                    payload, percept, receipt = packed_percept(
-                        self.percept_expectation, percept, forecast, payload, sub[1], safe, rows)
-                    native = sub[3:9] if native_support else ()
-                    payload = masked_payload(payload, rows)
-                    payload, entry = node_input(self, payload, index, rows, fragment)
-                    round_field = None if field is None else field.at_round(field_state)
-                    if round_field is not None:
-                        round_field.arrive(index, payload, native, rows, reading=reading)
-                    use_scratch, round_symbols = round_scratch(symbol_state)
-                    path, latches = word_step(path, latches, index, payload, reading=reading, field=round_field,
-                                                  symbol_field=round_symbols,
-                                                  occupation=None if entry is None else entry[1],
-                                                  round_log=(round_log_ref if use_scratch else None),
-                                                  attended_concept=attended_concept)
-                    advanced = (sub, sym, path, latches, percept,
-                            () if round_field is None else round_field.packed_state(native),
-                            round_symbols.source_lanes)
-                    losses_out = list(round_symbols.losses) if use_scratch else round_symbols.losses
-                    reports_out = list(round_symbols.reports) if use_scratch else round_symbols.reports
-                    return advanced, (receipt[-1], losses_out, reports_out)
-
                 def open_arrivals():
-                    owner = self.percept_expectation
                     field_state = () if field is None else field.packed_state(sub[3:9] if native_support else ())
-                    if self.single_pump:
-                        return sub, sym, path, latches, (), field_state, ()
-                    percept = (owner.history(B), self._percept_expected, self._percept_arrival_loss)
-                    lanes = symbol_field.source_lanes
-                    if lanes is None:
-                        occupied = path[0][0].ne(0).any(-1)
-                        lanes = torch.stack((occupied, torch.zeros_like(occupied)), -1).to(path[0][0])
-                    return sub, sym, path, latches, percept, field_state, lanes
+                    return sub, sym, path, latches, (), field_state, ()
 
                 def open_compose_loop():
                     state = open_arrivals()
-                    if self.single_pump:
-                        return state, ()
-                    local = self._percept_arrival_loss[:, 0]
-                    costs, reports = symbol_field.receipt_columns(local)
-                    return state, (local, costs, reports)
+                    return state, ()
 
                 def close_arrivals(advanced):
                     nonlocal sub, sym, path, latches
                     sub, sym, path, latches, percept, field_state, symbol_state = advanced
                     if field is not None:
                         field.use_packed_state(field_state)
-                    if self.single_pump:
-                        return
-                    symbol_field.source_lanes = symbol_state
-                    updated, self._percept_expected, self._percept_arrival_loss = percept
-                    with torch.no_grad():
-                        for dest, value in zip(self.percept_expectation.history(B), updated, strict=True):
-                            dest.copy_(value)
 
                 def record_arrival(turn, rows, result):
                     receipt, costs, reports = result
@@ -23537,7 +23463,7 @@ class BasicModel(BaseModel):
                     # took runs one round, and the close below runs none.
                     # ``syntacticOrder`` caps the closing rounds a row takes
                     # (0: the budget alone bounds them).
-                    arrival = (direct_leaf[0], enqueue_concept) if self.single_pump else packed_arrival
+                    arrival = (direct_leaf[0], enqueue_concept)
                     looks.compose_state = (open_compose_loop, arrival, close_arrivals,
                                            record_arrival, packed_round, int(self.syntacticOrder),
                                            packed_legal)
@@ -23565,27 +23491,9 @@ class BasicModel(BaseModel):
                 self._sentence_operators = None if looks is None else looks.operators()
                 if self.parallel_wff:
                     self._pending_wff = getattr(looks, 'wff', None)
-                closing_round_log = (None if (round_log_ref is None or (reading_walk is not None and round_log_ref[0] is None))
-                                     else round_log_ref)
-                if separate_closing and self.single_pump:
+                if separate_closing:
                     import GraphTree
                     path = GraphTree.close(path, present & active.any(1))
-                elif separate_closing:
-                    # Closing has no word brick, even if the last source word
-                    # was never interpreted. It deposits no candidate.
-                    last = torch.where(active,
-                        torch.arange(W,device=words.device),-1).amax(-1)
-                    D = path[0][0].shape[-1]
-                    rows = present & (last >= 0)
-                    index = last.clamp(0, W - 1)
-                    payload = (words.new_zeros(B,1,D),torch.zeros(B,1,device=words.device,dtype=torch.long),
-                        torch.full((B,),-1,device=words.device,dtype=torch.long),words.new_zeros(B),
-                        torch.full((B,),-1,device=words.device,dtype=torch.long),
-                        torch.zeros(B,device=words.device,dtype=torch.long),words.new_zeros(B,D),
-                        rows[:,None],torch.zeros_like(rows[:,None]),*empty_feedback,words.new_zeros(B,2))
-                    path, latches = word_step(path, latches, index, payload, closing=True,
-                                              field=field, symbol_field=symbol_field,
-                                              round_log=closing_round_log)
                 if round_log_ref is not None and round_log_ref[0] is not None:
                     _trace = self._reconstruction_stack()
                     _lang = self.languageSpace
@@ -23636,18 +23544,10 @@ class BasicModel(BaseModel):
                             self._attention_meters = meters
                 return result, work
 
-            from LookForecast import ForecastTrial
-            forecast = None
             def trial_scope():
-                nonlocal forecast
-                if self.single_pump:
-                    # No OccurrenceCredit trial or alternative look to roll back.
-                    self.conceptualSpace.stm.model_state.look_costs = None
-                    return nullcontext()
-                if not self._sentence_training or not self.training:
-                    return nullcontext()
-                forecast = ForecastTrial(self._concept_owner())
-                return forecast.active(self, B)
+                # No OccurrenceCredit trial or alternative look to roll back.
+                self.conceptualSpace.stm.model_state.look_costs = None
+                return nullcontext()
 
             try:
                 with trial_scope():
@@ -23660,8 +23560,6 @@ class BasicModel(BaseModel):
                 # The unit delay keeps the path's looks (plan §9.5).
                 if looks is not None:
                     looks.keep()
-                if forecast is not None:
-                    forecast.keep(self, B)
                 if (self._sentence_training and self.training and looks is not None
                         and getattr(self, 'no_backprop', False)):
                     if (path.construction is not None and getattr(self, '_sentence_answer_questions', None)
@@ -24269,10 +24167,9 @@ class BasicModel(BaseModel):
             torch.zeros_like(choices[0]),  # STM depth after each applied choice
             torch.zeros(B, dtype=torch.long, device=words.device),  # per-stream MTM transient id cursor
         )
-        if self.single_pump:
-            # A direct graph attachment has no identity or timeline event.
-            # Keep the -1 sentinels for absent references and idea writes.
-            cs_lang_state[20][..., 2:12].zero_()
+        # A direct graph attachment has no identity or timeline event.
+        # Keep the -1 sentinels for absent references and idea writes.
+        cs_lang_state[20][..., 2:12].zero_()
         empty_cs_sub = (
             zero_concept.clone(),
             torch.full(
@@ -24692,7 +24589,7 @@ class BasicModel(BaseModel):
             from Memory import STMChunks
             # A direct pump has already committed its leaf. A grammar
             # round has no lexical arrival, even in a mixed batch.
-            direct_round = self.single_pump and not deposit
+            direct_round = not deposit
             if direct_round:
                 final_stm = current_stm
                 clause_state = current_cs_lang[17]

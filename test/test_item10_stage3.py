@@ -6,7 +6,6 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from Attention import stage_choices
 from SensoryField import Surface, SensoryField
 from SentenceAttends import Attends
 
@@ -22,13 +21,9 @@ def test_credit_starts_at_the_physical_lane_boundary():
 
 
 def test_look_imagine_and_stroke_share_the_old_address():
-    scores = torch.tensor([[4., -1., -1., -1., 2., 3.], [4., 8., -1., -1., 2., 3.]])
     live = torch.ones(2, dtype=torch.bool)
-    result = stage_choices(scores, torch.ones_like(scores, dtype=torch.bool), torch.zeros(2, 3),
-                           ~live, live, live, ~live, 2, 3, 4, 6, 4, 0., 1)
-    assert result['stages'].actions.tolist() == [[0, 5, 4], [6, 6, 1]]
     prior = Surface(SensoryField.empty((2, 3, 1)), torch.tensor([[1, 2], [1, 2]]), live.long())
-    projection = prior.imagine(torch.ones(1, 2, 2), result['tree'] == 1)
+    projection = prior.imagine(torch.ones(1, 2, 2), torch.tensor([True, False]))
     looked = prior.observe(torch.tensor([0]), torch.ones(1, 2, 2, 2),
                            torch.tensor([[False, True], [False, False]]), live.long())
     merged = looked.commit_image(projection)

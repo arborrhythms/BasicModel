@@ -108,7 +108,7 @@ def test_shared_sigma_gathers_each_stream_and_preserves_gradient():
 
     sigma = SelectedSigma(4, 3, 4)
     sigma.select([0, 1, 2], torch.tensor([[0, 4, 1, 6], [1, 4, 3, 2], [2, 5, 3, 7]]))
-    flags = SimpleNamespace(project_on_demand=True, synchronous_rounds=False)
+    flags = SimpleNamespace(project_on_demand=False)
     owner = SimpleNamespace(_model=flags, percept_delay=False, install_order_zero=lambda: sigma)
     calls = []
 
@@ -127,7 +127,7 @@ def test_shared_sigma_gathers_each_stream_and_preserves_gradient():
         return out, *torch.autograd.grad(out, (values, sigma.value), grad)
 
     reference = run()
-    flags.synchronous_rounds = True
+    flags.project_on_demand = True
     with accelerator_rules(), HostReads() as census:
         actual = run()
     census.assert_boundary()

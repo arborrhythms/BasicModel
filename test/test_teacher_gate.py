@@ -110,7 +110,7 @@ def test_gate_requires_clean_reload_and_keeps_training_disjoint(tmp_path, monkey
     monkeypatch.setattr(Teacher, 'reinforce', staticmethod(lambda *a: events.append('reinforce') or {'ok': True}))
     output = tmp_path/'run'
     assert main(['--gate', '--local-root', str(tmp_path), '--min-age', '.7',
-                 '--single-pump', '--output', str(output)]) == expected_exit
+                 '--output', str(output)]) == expected_exit
     assert events == ['assess', 'prepare', 'practice', 'teach', 'reinforce', 'assess', 'load', 'assess']
     assert json.loads((output/'report.json').read_text())['reinforcement'][0]['validation'] == {'ok': True}
     report = json.loads((output/'gate.json').read_text())
@@ -124,7 +124,7 @@ def test_unfinished_pump_does_not_publish_a_clause_or_discard_another_lane(monke
     import Extension
     from ClauseJournal import IncompleteClause
 
-    model = SimpleNamespace(single_pump=True, _sentence_leaf_positions=lambda *_: ())
+    model = SimpleNamespace(_sentence_leaf_positions=lambda *_: ())
     field = SimpleNamespace(concept_ids=torch.tensor([1]), evidence=torch.ones(1, 2, 1, 2),
                             where=torch.ones(2, 1, 2), when=torch.ones(2, 1, 2))
     record = SimpleNamespace(open_field=field)
@@ -143,9 +143,6 @@ def test_unfinished_pump_does_not_publish_a_clause_or_discard_another_lane(monke
     roots, _, meanings = Extension.understand(model, record, programs)
     assert roots[0] == () and len(roots[1]) == 1
     assert meanings == (None, completed)
-    model.single_pump = False
-    with pytest.raises(IncompleteClause):
-        Extension.understand(model, record, programs)
 
 
 def test_assessor_batches_like_contexts_and_scores_each_delayed_lane(monkeypatch):
@@ -185,7 +182,7 @@ def test_local_echo_rehearsal_rotates_review_once_per_independent_batch(monkeypa
     echo = 'test_echo_a_word_with_its_own_look'
     lessons = early_lessons('train')
     lessons[echo] = echo_lesson()
-    model = SimpleNamespace(single_pump=True, no_backprop=True, _lesson_batch_size=16)
+    model = SimpleNamespace(no_backprop=True, _lesson_batch_size=16)
     seen = []
     def teach(model, cases, optimizer, *, previous_input=False):
         seen.append((tuple(cases), previous_input))

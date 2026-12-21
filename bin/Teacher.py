@@ -1178,7 +1178,7 @@ class Teacher:
         # Rotate the review by its own width, even with a larger training
         # batch, so repeated reviews don't revisit just the first names.
         width = 4
-        if getattr(model, 'no_backprop', False) and model.single_pump:
+        if getattr(model, 'no_backprop', False):
             width = max(width, getattr(model, '_lesson_batch_size', 1))
         for group, start in enumerate(range(0, len(lessons[name]), width)):
             cls.teach(model, lessons[name][start:start+width], optimizer)
@@ -1388,7 +1388,7 @@ class Teacher:
     @classmethod
     def educate_to_age(cls, config, output, target, epochs=2, *, prepare=True, resume=None, baseline=None,
                        vocabulary=False, reinforce=None, guide_recall=True, prior_attempts=None,
-                       review=True, batch_size=16, gate=False, reinforcement=None, single_pump=False,
+                       review=True, batch_size=16, gate=False, reinforcement=None,
                        no_backprop=False, sigma_pi_cost_critic=False, activation_placement=False, attention_downward=False):
         """Train the first unmet lesson, then certify advances on fresh students."""
         if activation_placement and not no_backprop:
@@ -2131,7 +2131,6 @@ def main(argv=None):
     parser.add_argument('--sigma-pi-cost-critic', action='store_true',
                         help='Use the local per-operator Attention cost critic (requires --no-backprop)')
     parser.add_argument('--no-backprop', action='store_true', help='Local learning during age training and reload')
-    parser.add_argument('--single-pump', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--epochs', type=int)
     parser.add_argument('--target', type=float)
     parser.add_argument('--min-age', type=float)
@@ -2163,8 +2162,8 @@ def main(argv=None):
     if args.sigma_pi_cost_critic and not args.no_backprop:
         parser.error('--sigma-pi-cost-critic requires --no-backprop')
     age_run = args.gate or args.target is not None
-    if (args.single_pump or args.no_backprop) and not (age_run or args.teach_stages):
-        parser.error('--single-pump and --no-backprop require an age target, gate, or --teach-stages')
+    if args.no_backprop and not (age_run or args.teach_stages):
+        parser.error('--no-backprop requires an age target, gate, or --teach-stages')
     if args.gate != (args.min_age is not None):
         parser.error('--gate requires --min-age and vice versa')
     if age_run and (args.resume_course or args.reading or args.cut_only or args.smoke or args.teach_stages or
@@ -2273,7 +2272,7 @@ def main(argv=None):
                 args.model, output, target, args.epochs, review=args.review,
                 no_backprop=args.no_backprop, sigma_pi_cost_critic=args.sigma_pi_cost_critic,
                 batch_size=args.batch_size, gate=args.gate, resume=args.resume_early,
-                single_pump=args.single_pump, reinforcement=reinforcement,
+                reinforcement=reinforcement,
                 activation_placement=args.activation_placement, attention_downward=args.attention_downward)
         if not args.gate:
             print(report['status'], report.get('first_unmet', ''))

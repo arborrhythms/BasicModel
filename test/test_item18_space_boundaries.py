@@ -1,49 +1,7 @@
 """Round C's invariance certificate at the protected mixed-order prime."""
-import ast
-from pathlib import Path
 from types import SimpleNamespace as NS
 
 import torch
-from torch.nn import functional as F
-
-
-def word_loop_prime(model, reducer):
-    """Execute the actual protected producer block, without a grammar teacher."""
-    import Models
-    tree = ast.parse(Path(Models.__file__).read_text())
-    method = next(node for node in ast.walk(tree)
-        if isinstance(node, ast.FunctionDef) and node.name == '_run_sentence_word_bricks')
-    block = next(node for node in ast.walk(method) if isinstance(node, ast.If)
-        and any(isinstance(statement, ast.Assign)
-            and any(isinstance(target, ast.Attribute) and target.attr == '_expectation_prime'
-                for target in statement.targets) for statement in node.body))
-    wrapper = ast.parse('def read(self, before, B, reducer):\n    pass\n')
-    wrapper.body[0].body = [block, ast.parse('return reducer._expectation_prime').body[0]]
-    namespace = dict(torch=torch, F=F)
-    exec(compile(ast.fix_missing_locations(wrapper), Models.__file__, 'exec'), namespace)
-    return namespace['read'](model, ((torch.zeros(1, 1, 3),),), 1, reducer)
-
-
-def test_word_loop_priming_score_is_invariant_to_other_order_rotation():
-    from Language import OperationSelectionLayer
-    reducer = OperationSelectionLayer(d_model=3)
-    keys = torch.eye(3)[:2].clone()
-    prediction = NS(symbol_keys=keys, symbol_orders=torch.tensor([0, 1]),
-        expected_activation=torch.tensor([[1., 0.], [1., 0.]]))
-    model = NS(expectation_prime_enabled=True, single_pump=False,
-        symbolSpace=NS(expectation=NS(_inter_last_meaning=[NS(prediction=prediction)])))
-    # The scored candidate is an order-zero point and is held fixed. Only
-    # the order-one bank row rotates, preserving that order's geometry.
-    candidate = torch.tensor([[[0., 1., 0.]]])
-    orders = torch.zeros(1, 1, dtype=torch.long)
-    first = reducer.prime_bias(candidate, word_loop_prime(model, reducer), orders)
-    rotation, _ = torch.linalg.qr(torch.randn(3, 3))
-    torch.testing.assert_close(rotation.T @ rotation, torch.eye(3), atol=1e-6, rtol=0)
-    prediction.symbol_keys = keys.clone()
-    prediction.symbol_keys[1] = keys[1] @ rotation
-    second = reducer.prime_bias(candidate, word_loop_prime(model, reducer), orders)
-    print('protected prime score before/after other-order rotation:', first.tolist(), second.tolist())
-    torch.testing.assert_close(second, first, atol=1e-6, rtol=0)
 
 
 def test_prime_uses_its_own_order_for_value_and_normalization():
