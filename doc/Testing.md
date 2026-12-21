@@ -13763,3 +13763,30 @@ attention, query, vocabulary, location and MLX group passed 75/76 in
 interface. Calling the stateless reduction directly on ConceptualSpace
 removed the extra interface requirement. The location, algebra, docs
 and symbol rerun passed 174/174 in 51.83 s (1341.59 MiB).
+
+## ArborStudio re-verification (`1ab7a00d71` and `3ce2ea52e1`)
+
+Integrated `codex/fix-two-way-and-metal-gates` (`6cc7cfe1f3` → `2dcf17ef49`),
+fixed Stage 5 `native_observer` multi-sentence overwrite and `compose.silence`
+zero-word loophole (`1ab7a00d71`, local CPU `289 passed, 1 deselected`), then
+merged `d7f62ae68e` (`3ce2ea52e1`, local CPU `188 passed in 71.73 s`).
+
+### 9-gate Metal + Stage 5 battery on `1ab7a00d71` (`/tmp/int-arbor-fix2way/`)
+
+| Gate | Exit | Secs | Key result |
+|---|---:|---:|---|
+| `1_speed_base` (`mlx-native`) | 0 | 141 | **`192.77 w/s` steady** (`B0=219.84`, `B2=208.9`, `B6=202.3`, `reh=62.10 s`, `warm_reb=0`, `graphs=0`, `exec=2.355 s`, **`caller=1.369 s`**, `out=1.819 s`, `mlx_pk=3,669.5 MiB`, `drv=8,138.4 MiB`) — **`+8.72 w/s` vs `e24a2d4204` (`184.05`).** |
+| `2_speed_fuse8` (`fuse=8`) | 0 | 187 | **`195.87 w/s` steady** (`B0=221.19`, `B1=200.1`, `B2=208.9`, `B9=197.0`, `reh=103.88 s`, `warm_reb=0`, `graphs=0`, `exec=2.343 s`, **`caller=1.356 s`**, **`out=1.765 s`**, `mlx_pk=3,651.1 MiB`, `drv=9,166.3 MiB`) — **`+9.28 w/s` vs `e24a2d4204` (`186.59`), only `4.13 w/s` shy of `200 w/s`.** |
+| `3_mlx_brick_128` (`mlx-brick`, `128 MiB`) | 1 | 47 | Hit `FakeTensorMode` `aten.copy_.default` non-fake input error (patched in `d7f62ae68e`; re-run below). |
+| `4_parity_native` (`mlx-native`) | 1 | 43 | **`s=5, lane=1` tie-flip CLEARED:** both `sequential` and `replay` tied at `0.981481552` and picked local `0` (`[0,1,1,3,2]`). **`0` `consume` diffs, `0` `support_flips`**. `Brick 1 precommit.sigma.0.x` fell **`0.0556 → 1.49e-8`** (`small_fp32_same_support=True`). Only small fp32 parameter deltas remain (`Brick 0 precommit.sigma.0.x` `3.81e-6`). |
+| `5_parity_brick` (`mlx-brick`) | 1 | 52 | Same `FakeTensorMode` `aten.copy_.default` error in `replay` child (patched in `d7f62ae68e`). |
+| `6_packed_wff` (`inductor`, `B=48 S=4`) | 1 | 20 | **Still fails:** `InductorError: RuntimeError: float64 is not supported by MPS` via `bin/Spaces.py:17742` → `:17992` → `:17656` → `:17412` (`_field_pi_columns`) → `bin/SparseGraph.py:579` (`matrix.window`). |
+| `7_metal_unit_tests` | 1 | 20 | `49 passed, 4 failed`: 3 × `TypeError: can't convert mps:0 device type tensor to numpy` in `test_attention_stage_a.py` (`pytest.approx` without `.cpu()`) + pre-existing `test_native_observer_uses_owned_individual_not_enclosing_sentence` (`leaf_orders=(0,2)`). `test_metal_gates.py`, `test_two_way_pump.py`, `test_stage5_boundary.py`, and our new multi-sentence `native_observer` test all passed on MPS. |
+| `8_stage5_oneway` / `9_stage5_twoway` (`trial 3829158218`) | 1 | 135 each | Runner config mistake: `--batch-size 16` exceeded `BasicModel_dev4096.xml`'s constructed `nStreams` (`ValueError: STM batch exceeds its constructed nStreams` at `Memory.py:4285`). Re-run with default `--batch-size 4`. |
+
+### Follow-up Metal check on `3ce2ea52e1` (after merging `d7f62ae68e`, `/tmp/int-arbor-d7f6/`)
+
+| Gate | Exit | Secs | Key result |
+|---|---:|---:|---|
+| `3_mlx_brick_128` | 1 | 152 | **`FakeTensorMode` `copy_` bug FIXED — reached Brick 3 before MPS OOM** at `bin/MLXTraining.py:473` (`empty_like(initial[i])` `124.00 MiB` at `8.34 + 1.44 > 9.83 GiB`). B0 `24.86 w/s` (`nodes=61,622`, `open=1,243 ms`, `scan=4,613 ms`, `commit=1,475 ms`, `peak=6,133.2 MiB`), B1 `16.45 w/s` (`nodes=95,716`, `commit=7,365 ms`, `peak=8,560.1 MiB`), B2 `14.99 w/s` (`nodes=101,260`, `commit=9,008 ms`, `peak=8,568.3 MiB`). **`saved_scatters` identified the `687.60 MiB` survivor:** `slice_scatter_206/422/447` shape **`[160, 48, 23470]` float32** (`is_scan_input=True`, producers `['new_zeros_371', 'copy_519']`, consumers `['slice_2039', 'native_rounds', 'copy_538']`). |
+| `7_metal_unit_tests` | 1 | 17 | `35 passed, 3 failed` (only the same 3 `test_attention_stage_a.py` `pytest.approx` MPS `.cpu()` errors). |
