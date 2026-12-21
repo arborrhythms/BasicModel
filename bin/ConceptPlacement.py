@@ -347,6 +347,12 @@ def opening_moves(owner, activity, present, *, rows=None):
     store = owner._concept_allocator.layer(0)
     occupied = sorted(store._tensor_row_keys)
     frozen = owner._frozen_rows()
+    # Reuse one inventory across orders and presentations. Frozen rows can
+    # change without a layout change, so key their mask independently.
+    from RoundTensors import row_table
+    addresses = row_table(owner, 'opening_addresses', occupied, table.device)
+    writable_rows = row_table(owner, 'opening_writable', [r not in frozen for r in occupied],
+                              table.device, torch.bool)
     # The geometric update must stay float32 under AMP autocast.
     with torch.autocast(device_type=table.device.type, enabled=False):
         strength = activity.detach().to(table.dtype).relu() * present[None, :, None, None].to(table)
@@ -355,7 +361,6 @@ def opening_moves(owner, activity, present, *, rows=None):
                 rows = rows[:, None].expand(-1, strength.shape[1])
             # Only occupied seats need temporary space, even for a large
             # reserved inventory. A spare slot absorbs packing padding.
-            addresses = rows.new_tensor(occupied)
             lookup = rows.new_full((owner.nVectors + 1,), len(occupied))
             lookup[addresses] = torch.arange(len(occupied), device=rows.device)
             packed = strength.new_zeros(len(occupied) + 1, *strength.shape[1:])
@@ -365,17 +370,17 @@ def opening_moves(owner, activity, present, *, rows=None):
         for order, width in enumerate(owner._order_caps()):
             block = [row for row in occupied if start <= row < start + width]
             start += width
-            selected = strength[offset:offset + len(block)] if rows is not None else strength[block]
+            at = addresses[offset:offset + len(block)]
+            writable = writable_rows[offset:offset + len(block)]
+            selected = strength[offset:offset + len(block)] if rows is not None else strength.index_select(0, at)
             offset += len(block)
             if len(block) < 2:
                 continue
-            at = torch.tensor(block, device=table.device)
             weights = selected[..., 0].reshape(len(block), -1).T.to(table)
             original = table.index_select(0, at).clamp(0., 1.)
             profiles = _profiles(store, order, at, start - width, width, table)
             delta = _motion(original, weights, *profiles)
             parts, wholes = _same_order_mereology(owner, store, order, at, start - width, width)
-            writable = torch.tensor([row not in frozen for row in block], device=table.device)
             observed = selected.any((1, 2, 3)) & writable
             move = observed & weights.gt(0).any(0) & delta.ne(0).any(1)
             moved = em_placement_step(original, delta=delta, parts=parts, wholes=wholes, rate=rate)

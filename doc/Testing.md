@@ -13005,3 +13005,98 @@ with `96df00d439`:
   `test_pump_programs.py`, `test_local_compile.py`,
   `test_activation_placement.py`, `test_item10_admission.py`,
   `test_doc_links.py`, `test_document_covers.py`).
+
+## Paired GEMM and native host work
+
+Base `31570c98e9`. The signed paired map now concatenates the direct and
+crossed blocks along the reduction axis. The FX check counts one mm.
+The work dtype, right derivative at zero and empty-input return are unchanged.
+The reduction order can change floating point rounding. No cross-order delay
+was introduced. The ordered member recurrence still reads each predecessor.
+Singleton axes are established before iteration and drawn codes use a row
+gather. The spelling decoder reuses its private gather only in eager drains
+without gradients. Compact text tiles reserve space for the largest axis
+difference, its norm and four address vectors. The full address distribution
+still determines ties and the softmax.
+
+The placement cache keys both seat layout and writability. Emitting words
+upload only live pairs. Relation handles remain live device data. Recursive
+denotation resolution still reads a fixed sentence-sized list of requests
+on the host, instead of downloading inventory flags and extracting a second
+variable-length list of names.
+
+### ArborStudio flag matrix
+
+Run after the graduation job in a clean shell. The [sweep](../test/sweep_mlx_flags.py)
+executes 288 independent processes in sequence. Each measures ten bricks
+at B=48 S=4 after native rehearsal, with the existing benchmark trial 1.
+Only the nine steady bricks qualify. Use `--start 0 --count 18` for the
+first slice and a fresh output path for every slice. `--dry-run` emits
+the plan on CPU without starting benchmarks. Cache 0 means uncapped reuse.
+Wired limits are unset, 512 or 1024 MiB. Each child starts without inherited
+MLX or MPS cache overrides. Preserve the system watermarks.
+
+```sh
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+export PYTHONPATH=bin:test OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+.venv/bin/python test/sweep_mlx_flags.py --out "$(mktemp -d)/sweep"
+```
+
+Review `summary.json` and the individual logs. Reject any warm rebuild,
+failure or partial result. Compare matched prefixes, driver memory and
+steady speed against 184.44 default and 185.27 fuse=8. Confirm the winner
+above 200 words/s in an independent run before adopting defaults. Check
+native carry parity and host attribution with the graduation profile.
+
+### Paired CPU receipts
+
+One CPU thread per worker, 8 GiB cap, autoload and AMP off. For the small
+ATen replay, use `MODEL_COMPILE=mlx-native python test/reference_scan.py --batch-size 2 --sentences-per-brick 2 --rounds-per-commit 32 --bricks 2 --seed 1958787893 --no-backprop --sigma-pi-cost-critic --unexplained-mass --host-profile DIR`.
+Both versions reconstructed at 0.6412538290023804 and 0.7097306251525879.
+Both had one B1 rebuild. A concurrent test worker was active. This is a
+single profiled brick of 13 words and does not establish native speed.
+
+| CPU measurement | 31570c98e9 | Branch |
+|---|---:|---:|
+| B1 words/s | 1.100 | 1.062 |
+| B1 seconds | 11.819 | 12.240 |
+| Process peak RSS MiB | 3560.98 | 2410.77 |
+| paired cumulative ms (97 calls) | 42.75 | 51.74 |
+| observe_ordered ms | 4.40 | 3.91 |
+| _form_cover cumulative ms | 13.79 | 9.34 |
+| Tensor.to calls | 2514 | 2511 |
+| torch.tensor calls | 171 | 160 |
+| new_tensor calls | 13 | 12 |
+| tolist calls | 27 | 27 |
+
+Separate interleaved CPU medians over ten calls after warmup, identical
+unseeded data per pair, no gradients. Ordered updates (512 units, 256
+members, 64 rows, width 16) went from 35.10 to 31.34 ms. Form cover
+(48 × 80 forms, length 8, 128 positions) went from 6.42 to 3.76 ms.
+Compact matching (4 × 64 wires) went from 3.75 to 3.79 ms. All three
+matched exactly. The 512 × 512 paired contraction with 48 × 4 paired
+inputs took 0.788 vs 0.850 ms, with maximum fp32 absolute difference
+0.000106812 on the long reduction. Fewer GEMM launches cost extra CPU
+packing time. There is no CPU throughput win in this sample.
+
+A second isolated CPU sample confirmed the direction of these timings.
+Ordered members took 33.33 → 30.01 ms, form cover 6.89 → 3.94 ms,
+paired 0.775 → 0.846 ms (max absolute difference 0.0000991821), and
+compact matching 3.52 → 3.55 ms.
+
+Test receipts with RUN_SLOW and RUN_SLOW_FRACTION both 1, overlapping suites:
+
+- Resident MLX, MLX training, paired host, sweep, doc links and document
+  covers on the final implementation passed 263/263 in 186.37 s at
+  4263.84 MiB peak. ExecuTorch issued one experimental API warning.
+- Paired host and sweep plus both cert 18 word/object checks and shared
+  axis matching passed 22/22 in 6.18 s (556.36 MiB peak).
+- Broader integration including unified operator, Item 12 optimization,
+  ignoto character division, pyramid and leaf reconstruction, activation
+  placement, word identity, symbol access and document covers gave 189
+  passes and one failure in 887.96 s (4270.52 MiB peak).
+  `test_step5_compact_back_rows_and_salience_above_parity` at
+  test_item12_optimization.py line 1783 failed independently on both this
+  branch and untouched 31570c98e9 with identical 2/64 differences and
+  maximum absolute difference 86.69371032714844. No tolerance change.

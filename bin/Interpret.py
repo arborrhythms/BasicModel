@@ -500,10 +500,11 @@ class InterpretLayer(UnaryOperation):
                 cap = max(32, len(signature) + 2, int(cs.nVectors) + 2)
                 pad_n = cap - 1 - len(signature)
                 sentinel = 1 << 60
-                rows_list = [(-1, -1), *signature, *([(sentinel, -1)] * pad_n)]
-                table = seats.new_tensor(rows_list)
-                objects = table[:, 0].contiguous()
-                words = table[:, 1].contiguous()
+                # Upload only live pairs. Build the fixed search tail on device.
+                table = torch.tensor([(-1, -1), *signature], device='cpu', dtype=seats.dtype)
+                table = table.T.contiguous().to(seats.device, non_blocking=True)
+                objects = torch.nn.functional.pad(table[0], (0, pad_n), value=sentinel)
+                words = torch.nn.functional.pad(table[1], (0, pad_n), value=-1)
                 cached = signature, objects, words
                 self.__dict__['_spelling_seats'] = cached
             _, objects, words = cached
@@ -976,32 +977,33 @@ class InterpretLayer(UnaryOperation):
         if (getattr(source_order, '__self__', None) is cs and
                 getattr(source_order, '__func__', None) is not None and
                 source_order.__func__ is getattr(type(cs), '_seated_concept_order', None)):
-            ends = seats.new_tensor(cs._order_caps()).cumsum(0)[:-1]
-            orders = torch.where(seats >= 0, torch.bucketize(seats, ends, right=True), -1)
-            # One read of the relation table's handle marks for the names
-            # this sentence addresses.
-            names = [key[1] for key in matrix._tensor_rows
-                     if isinstance(key, tuple) and key[0] == 'concept']
-            handles = alloc.parts.handle_mask()
-            if names:
-                at = torch.tensor(names, dtype=torch.long, device=handles.device)
-                inside = (at > 0) & (at < handles.numel())
-                denotes = (inside & handles[at.clamp(0, handles.numel() - 1)]).tolist()
-            else:
-                denotes = []
-            unusual = sorted(name for name, handle in zip(names, denotes)
-                             if handle or name not in alloc.concepts)
-            if not unusual:
+            from RoundTensors import row_table
+            caps = row_table(self, 'order_caps', cs._order_caps(), seats.device, seats.dtype)
+            orders = torch.where(seats >= 0, torch.bucketize(seats, caps.cumsum(0)[:-1], right=True), -1)
+            # Intersect the live handle mask with this sentence before crossing
+            # to the recursive Python denotation resolver. No device unique or
+            # variable-length boolean gather, and no download of the inventory.
+            keys = sorted(key[1] for key in matrix._tensor_rows
+                          if isinstance(key, tuple) and key[0] == 'concept')
+            if not keys:
                 return objects, seats, orders
-            # Query only exceptional names this sentence actually addresses.
-            exceptional = objects.new_tensor(unusual)
-            which = basic_word_rows(objects, exceptional, exceptional)
-            names = which[which >= 0].unique()
+            names = row_table(self, 'relation_keys', keys, objects.device)
+            missing = row_table(self, 'unseated_names', [n not in alloc.concepts for n in keys],
+                                objects.device, torch.bool)
+            handles = alloc.parts.handle_mask()
+            if handles.numel():
+                inside = (names > 0) & (names < handles.numel())
+                missing = missing | (inside & handles[names.clamp(0, handles.numel() - 1)])
+            requested = basic_word_rows(objects, names, torch.where(missing, names, -1))
         else:
-            names = objects[seats >= 0].unique()
+            requested = torch.where(seats >= 0, objects, -1)
             orders = torch.full_like(objects, -1)
-        host = names.tolist()
-        overrides = names.new_tensor([cs._concept_source_order(name) for name in host])
+        host = sorted(set(requested.flatten().tolist()) - {-1})
+        if not host:
+            return objects, seats, orders
+        resolved = torch.tensor([host, [cs._concept_source_order(name) for name in host]],
+                                dtype=torch.long, device='cpu')
+        names, overrides = resolved.to(objects.device, non_blocking=True).unbind()
         at = torch.searchsorted(names, objects.contiguous())
         known = (at < len(names)) & (torch.nn.functional.pad(names, (0, 1), value=-1)[at] == objects)
         orders = torch.where(known, torch.nn.functional.pad(overrides, (0, 1), value=-1)[at], orders)
