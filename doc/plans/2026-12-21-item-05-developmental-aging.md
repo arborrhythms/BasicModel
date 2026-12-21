@@ -51,6 +51,35 @@ of something the chart never asked.
 | 1.70–2.00 | Twenty words, two-word echo, who did what | Object permanence and embodied action. Teach only the first mirror stage and reserve the second for examination |
 | 2.25–5.00 | Properties, relations, negation, pronouns, counting, longer sentences and reading | Transfer across unfamiliar objects, scenes and word combinations |
 
+## Grounded presentation, sensory prompts and Sleep consolidation (Alec, 2026-12-21)
+
+Diagnostic run on `bd09012195` (`ArborStudio.local`, MPS `bf16`,
+`data/MM_early.xml`, `--target 2.50 --epochs 6 --batch-size 16 --no-backprop
+--sigma-pi-cost-critic`): certified **`age 1.00`** (`one word 8/8`,
+`recognise a form 8/8`, `echo 19/19`) and stalled on all 6 attempts at
+**`age 1.50` (`Felix 10/11`)**, returning `""` for
+`input="This is Felix.", prompt="What is this?"`. Three concrete defects
+explain the stall:
+
+1. **No disembodied deictics (`"this"` requires an intensity object).** Saying
+   `"This is Felix."` with no intensity object for `"this"` to refer to is
+   meaningless. Age `1.50` ostensive naming must present a real sensory
+   intensity object alongside `"This is Felix."` (multimodal `image` +
+   `text`), then present that intensity object alongside `"What is this?"`
+   (alongside a distinct named object such as Ciao and an unnamed novel-object
+   control).
+2. **`context → Sleep → question` protocol.** `bin/Teacher.py` currently has
+   zero calls to `Sleep` or memory consolidation. For durable naming and
+   knowledge tasks, process the multimodal `context`, run a `Sleep` /
+   consolidation pass, and then present the question.
+3. **Questions must enter `InputSpace` (retire hidden `WhatQuestion.prompt`).**
+   Today `bin/Assessment.py` feeds only `case.text` into `InputSpace` and
+   stores `case.prompt` (`"What is this?"`, `"Who ran?"`, etc.) on
+   `WhatQuestion.prompt`, which `InputSpace` never reads. Present every
+   question as a real sensory input turn (with preceding statement/object in
+   `context`), and calibrate `data/lessons/age-chart.json` ages against
+   published developmental psychology norms (Bayley/CDC/Piaget/Chall).
+
 ## Prepare the next run
 
 - Establish correctness first on small CPU lessons. Then use packed B=48,
