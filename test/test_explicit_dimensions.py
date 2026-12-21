@@ -181,6 +181,11 @@ class TestXorExactCliReconstruction(unittest.TestCase):
         # Accuracy alone misses predictions clustered near .5; keep MSE < .05.
         rc, stdout, stderr = _run_cli("data/XOR_exact.xml", timeout=480)
         self.assertEqual(rc, 0, f"CLI failed: stderr={stderr[-1000:]}")
+        errors = re.findall(r"mse\[(\d+)\] output=(\S+) reconstruction=(\S+)", stdout)
+        self.assertEqual([i for i, _, _ in errors], ['0', '1', '2', '3'])
+        for i, output, reconstruction in errors:
+            self.assertLess(float(output), 1e-6, f'row {i} output MSE')
+            self.assertLessEqual(float(reconstruction), 1e-12, f'row {i} reconstruction MSE')
         mse, n = _parse_output_mse(stdout)
         self.assertIsNotNone(
             mse, "no 'label=.. predicted=..' report lines found")

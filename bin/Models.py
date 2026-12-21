@@ -5862,6 +5862,12 @@ class BaseModel(Mereology, nn.Module):
             for row, (original, rebuilt, label, prediction) in enumerate(zip(
                     values.reshape(len(values),-1),restored.reshape(len(values),-1),
                     data.test_output,understood.execution[2])):
+                # Measure the actual tensors before rounding the display below.
+                target = torch.as_tensor(label, device=prediction.device).reshape_as(prediction)
+                output_mse = (prediction - target).float().square().mean()
+                reconstruction_mse = (rebuilt - original.to(rebuilt)).float().square().mean()
+                TheMessage(f"  mse[{row}] output={output_mse.item():.10g} "
+                           f"reconstruction={reconstruction_mse.item():.10g}")
                 matched = torch.allclose(original.to(rebuilt),rebuilt)
                 TheMessage(f"  row[{row}] input={original.tolist()!r} -> reconstructed={rebuilt.tolist()!r} "
                     f"label={float(torch.as_tensor(label).reshape(-1)[0]):.4f} "

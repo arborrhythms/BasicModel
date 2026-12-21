@@ -2,6 +2,9 @@
 <model xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="model.xsd">
   <architecture>
     <basicFullMatrices>true</basicFullMatrices>
+    <!-- Keep the two-place field compact and expose a full bank of
+         cross-place witnesses to the local numeric reader. -->
+    <candidateNodes>32</candidateNodes>
     <!-- Cross-place Sigma reads and their readout are fitted in the precision
          used by the numeric field certificate. -->
     <amp>off</amp>
@@ -18,8 +21,12 @@
     <intensityPartSigma>1</intensityPartSigma>
     <training>
       <autoload>false</autoload>
-      <numEpochs>1200</numEpochs>
-      <learningRate>0.015625</learningRate>
+      <!-- The local numeric reader normalizes each witnessed feature by
+           its batch maximum and each correction by the row energy.
+           A unit step applies that correction once. -->
+      <noBackprop>true</noBackprop>
+      <numEpochs>256</numEpochs>
+      <learningRate>1</learningRate>
       <maskRate>0</maskRate>
       <reconstructionScale>0.1</reconstructionScale>
       <embeddingScale>0.05</embeddingScale>
@@ -34,8 +41,8 @@
   <PartSpace>
     <nInputDim>29</nInputDim>
     <nInput>16</nInput>
-    <nVectors>256</nVectors>
-    <basicPerceptCapacity>256</basicPerceptCapacity>
+    <nVectors>16</nVectors>
+    <basicPerceptCapacity>16</basicPerceptCapacity>
     <nDim>36</nDim>
     <nOutput>16</nOutput>
     <invertible>true</invertible>

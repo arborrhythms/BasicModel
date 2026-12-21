@@ -13273,8 +13273,8 @@ forms 8/8, echo 19/19 and Felix 10/11. No age 1.50 claim.
   autoload off) reconstructed all four inputs and classified 4/4 in each
   run. Predictions in the same order were 0.4733, 0.5106, 0.5208, 0.4955
   and 0.4833, 0.5139, 0.5087, 0.4942. MSE from the printed predictions
-  was 0.234670 and 0.238870. **The CLI misses 0.05.** Its numeric output
-  uses the separate sequential normalized update in LocalLearning.numeric_target
+  was 0.234670 and 0.238870. These runs missed 0.05. The CLI
+  inherited the default autograd optimizer for the numeric reader
   on conceptual field features. It does not train the standalone XOR stack.
   No CLI substitution or sparse change was made.
 - Extended checks including Viterbi and conceptual orders gave 261 passes,
@@ -13292,3 +13292,41 @@ hardware-specific test_sigma4_pi4_mps_inductor_fullgraph was deselected
 for Antigravity. Documentation links and covers passed 164/164 in 18.68 s.
 Verify the batched log/support product, diagonal scatter, joint normalization,
 checkpoint reload and fresh age gate on Metal before any sparse rollout.
+
+### XOR exact CLI numeric error
+
+The two earlier CLI runs inherited `noBackprop=false`. Instrumenting
+`LocalLearningSession.numeric_target` confirmed it was never called.
+The supervised readout could learn the common offset near 0.5 while
+hardly separating the four rows. The XML now explicitly selects the
+existing local numeric learner. It scales feature columns by their
+observed maxima and divides the residual update by row energy. A unit
+step therefore applies the full normalized correction. The readout
+still learns from the conceptual field, with no new inputs or decoder.
+
+`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 python bin/Models.py data/XOR_exact.xml`
+ran 256 epochs with peak RSS 847.16 MiB. The CLI measures squared error
+before display rounding and averages reconstruction over both coordinates.
+
+| Input | Target | Output MSE | Reconstruction MSE |
+|---|---:|---:|---:|
+| 00 | 0 | 0 | 0 |
+| 01 | 1 | 3.552713679e-15 | 0 |
+| 10 | 1 | 3.552713679e-15 | 0 |
+| 11 | 0 | 0 | 0 |
+| Mean | | 1.776356840e-15 | 0 |
+
+Controls on the original field geometry gave mean output MSE 0.000199626
+with local learning at 1/64 for 1200 epochs. At unit rate for 256 epochs
+the largest per-row squared error across four trials was 1.421085472e-14.
+All reconstructed exactly, but all three separate cross-place certificates
+failed their joint-weight check. With eight candidates and 768 columns
+the initial scale was only 0.5/768. The final two-place recipe uses 16
+percept seats (288 columns including delay and proprioception) and 32
+candidates. This changes checkpoint dimensions for this fixture.
+The existing joint-weight threshold remains intact.
+
+A second fresh run of the final XML yielded exact zero for both errors
+on every row. The two CLI tests and three cross-place certificates passed
+in 34.33 s. Documentation links, covers and symbol access passed 166 tests
+in 18.28 s. The CLI regression now checks each row before display rounding.
