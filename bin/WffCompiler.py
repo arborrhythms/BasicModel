@@ -70,7 +70,24 @@ def view(tree, cache):
     return (*tree[:C.IDEA], cache.idea, cache.ready)
 
 
-def evaluate(request: Request, state: State, codes, capacity, pool=None, scorer=None, composer=None) -> Effects:
+def _pin(bank, value, generation, publish, write_if=None):
+    """Private journals update one address per stream, including on frozen ticks."""
+    if write_if is None:
+        seat = C.seat(bank.size(1), generation, publish)
+        return torch.where(seat.view(*seat.shape, *([1] * (bank.ndim - 2))), value[:, None], bank)
+    if torch.is_grad_enabled() or not bank.is_contiguous():
+        raise RuntimeError("private WFF publication requires contiguous no-grad storage")
+    n = bank.size(1)
+    live = publish & write_if & (generation >= 0) & (generation < n)
+    address = torch.arange(bank.size(0), device=bank.device) * n + generation.clamp(0, n - 1)
+    flat = bank.flatten(0, 1)
+    old = flat.index_select(0, address)
+    update = torch.where(live.view(-1, *([1] * (value.ndim - 1))), value, old)
+    flat.index_copy_(0, address, update)
+    return bank
+
+
+def evaluate(request: Request, state: State, codes, capacity, pool=None, scorer=None, composer=None, write_if=None) -> Effects:
     """Only an explicit read or a well-formed close can produce effects."""
     from OrderContract import rule_id
     syntax = request.syntax
@@ -133,9 +150,8 @@ def evaluate(request: Request, state: State, codes, capacity, pool=None, scorer=
     publish = closing & result.complete & ~overflow
     # Keep the successful WFF with its episode, including the lexical nodes.
     # One physical sentence address for every column of this immutable snapshot.
-    seat = C.seat(state.published.size(1), generation, publish)
     def pin(bank, value):
-        return torch.where(seat.view(*seat.shape, *([1] * (bank.ndim - 2))), value[:, None], bank)
+        return _pin(bank, value, generation, publish, write_if)
     pinned = tuple(pin(bank, x) for bank, x in zip(state.pinned, tree))
     published = pin(state.published, result.idea)
     stats = torch.stack((closing, publish, target >= 0,

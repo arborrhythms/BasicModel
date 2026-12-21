@@ -2508,7 +2508,7 @@ class Attends:
                                                   active & terminal & accounted,
                                                   torch.where(swapped, node, -1))
                     command, effects = GraphPump.apply(command, request, carry.compilation,
-                        pool_carry if bind_scorer is not None else None, bind_scorer)
+                        pool_carry if bind_scorer is not None else None, bind_scorer, write_if=write_if)
                     if effects.pool is not None:
                         pool_carry = effects.pool
                     if local_costs and critic:
