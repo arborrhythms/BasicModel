@@ -22000,7 +22000,7 @@ class BasicModel(BaseModel):
             constituent_families = torch.cat((types.families[None].expand(B, -1), constituent_families), 1)
         return SentenceUnderstanding(root, lang[10][:, sid].reshape(B, 3, D), lang[11][:, sid],
             lang[10], lang[11], words, word_rows, valid,
-            self._sentence_primed_bank, torch.tensor(sid, device=root.device),
+            self._sentence_primed_bank, root.new_full((), sid, dtype=torch.long),
             constituents, constituent_valid, constituent_families,
             (None if getattr(self, '_percept_expected', None) is None else
              self._percept_expected.detach().clone()),

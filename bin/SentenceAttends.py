@@ -4603,7 +4603,9 @@ def returned(bank, values):
     ``[B, A]``, which keeps its gradient to the request that made the map.
     What rows and where rows come back in one list."""
     from RoundTensors import row_table
-    rows = bank.rows
+    rows = getattr(bank, 'row_ids', None)
+    if rows is None:
+        rows = bank.rows
     if not torch.is_tensor(rows) and values.numel():
         rows = row_table(bank, 'percepts', rows, values.device)
     # The opening spans all extents. Only the selected leaf is restricted
