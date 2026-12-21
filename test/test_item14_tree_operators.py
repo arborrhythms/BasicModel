@@ -1,8 +1,8 @@
 """Compose-loop tree controls and motor output: ``enqueue`` puts the attended
 unit in STM, ``apply``/``dequeue``/``remember`` act on the STM root, and ``act``
-is a client of live symbols (:class:`CognitiveState`) whose learned
-:class:`MotorCortex.MotorNetwork` paints brush strokes into the accumulating
-:class:`Understanding.MotorCortex` buffer until sentence close."""
+says the leaf the tree holds (``GraphPump.act``, at the tree's native
+addresses: ``MotorCortex.MotorNetwork.junctions``), each stroke accumulated
+in the :class:`Understanding.MotorCortex` buffer until sentence close."""
 import pytest
 import torch
 
@@ -15,13 +15,17 @@ painted = []
 buffers = []
 #: Each path's answer as its cost reads it: the columns painted, of how many.
 answers = []
+#: The tree as each round's choice read it, kept where a reading is refused.
+held = []
 
 
 def supplied(model, monkeypatch, after):
     """Supply each round's operator: ``look`` while a word is left, the
     ``enqueue`` of each unit at the round after it, then the tree operators
-    named in ``after`` one a round, then ``done``. Returns the tree as each
-    round's choice read it."""
+    named in ``after`` one a round (a name ending in ``*``: round after round
+    while it is offered; a function of the round's tree: the operator it
+    names, round after round until it names none), then ``done``. Returns
+    the tree as each round's choice read it."""
     from SentenceAttends import Attends
     from reading_fixtures import push_action, pushing
     chooser = model._stm_reducer()
@@ -30,14 +34,28 @@ def supplied(model, monkeypatch, after):
     painted.clear()
     buffers.clear()
     answers.clear()
+    held.clear()
     names = model.languageSpace.TREE_OPERATORS
 
     def round_choice(key, can_look, **options):
         push = pushing(chooser, options, can_look)
         action = torch.where(push, push_action(chooser, options), torch.where(can_look, 0, 1))
         open_rows = options['open_rows']
-        if bool(open_rows.any()) and not bool(push.any() | can_look.any()) and left:
-            name = left.pop(0)
+        def offered(name):
+            return bool(options['tree_open'][:, names.index(name)][open_rows].all())
+        resting = bool(open_rows.any()) and not bool(push.any() | can_look.any())
+        name = None
+        while resting and left and name is None:
+            step = left[0]
+            if callable(step):
+                name = step(held[-1])
+            elif step.endswith('*'):
+                name = step[:-1] if offered(step[:-1]) else None
+            else:
+                name = step
+            if name is None or name == step:
+                left.pop(0)
+        if name is not None:
             legal = options['tree_open'][:, names.index(name)]
             assert bool(legal[open_rows].all()), name
             action = torch.where(open_rows, push_action(chooser, options) + 1 + names.index(name), action)
@@ -46,6 +64,7 @@ def supplied(model, monkeypatch, after):
 
     def recorded(self, state, rounds, inputs, held_stack, *args, **kwargs):
         trees.append(held_stack)
+        held.append(held_stack)
         buffers.append(args[-1])
         return choose_round(self, state, rounds, inputs, held_stack, *args, **kwargs)
     end = Attends.end
@@ -67,12 +86,14 @@ def supplied(model, monkeypatch, after):
     return trees
 
 
-# The serial loop: one operator a round, with ``act`` a choice of the menu and
-# each stroke the dense ``MotorNetwork``'s. The single pump has neither: there
-# ``act`` is a continuous drive and the strokes are ``SparseMotor``'s.
+def speaking(model):
+    """State a present drive: an untrained temporal selection drives neither
+    source, and the motor then says nothing of the leaf the tree holds."""
+    with torch.no_grad():
+        model.outputSpace.motor_network.temporal_selection[:, 0].fill_(4.)
 
 
-def read(tmp_path, monkeypatch, after, architecture=None):
+def read(tmp_path, monkeypatch, after, architecture=None, *, speak=False, own_rows=False):
     from taught_cut import install, taught_cut
     from test_item18_expect import lesson, read
     # The taught cut: each word of the sentence is a unit of its own.
@@ -84,7 +105,15 @@ def read(tmp_path, monkeypatch, after, architecture=None):
         # word's percepts.
         from test_item17_places import nominate
         nominate(model, ('alpha', 'gamma', 'beta', 'alpha gamma beta'))
-        trees = supplied(model, monkeypatch, after)
+        if own_rows:
+            # The way back of each entry reaches the percept that brought it:
+            # the model begins that weight at random, and at or under zero
+            # the entry's own row stays dark.
+            from symbol_fixtures import brought_at_one
+            brought_at_one(model._concept_owner())
+        trees = supplied(model, monkeypatch, after(model) if callable(after) else after)
+        if speak:
+            speaking(model)
         with torch.no_grad():
             read(model, 'alpha gamma beta')
         return trees
@@ -92,9 +121,20 @@ def read(tmp_path, monkeypatch, after, architecture=None):
         model.End()
 
 
-# The units 'alpha gamma beta' leaves in STM: its three words and the two
-# spaces between them, each a unit of its own.
+# The units of 'alpha gamma beta': its three words and the two spaces between
+# them. The pump takes an extent a round; which extents is the graph's draw,
+# a word whole or letter by letter (an untaught model is shown no reading),
+# so no fewer than one a unit.
 UNITS = 5
+
+
+def kept(trees, rounds):
+    """How many leaves STM holds once the reading is taken, ``rounds`` the
+    supplied rounds that follow it: one for each round before them, a full
+    STM keeping its newest."""
+    took = len(trees) - rounds
+    assert took >= UNITS
+    return min(took, trees[0][C.ROOTS].shape[1])
 
 
 def leaves(tree):
@@ -142,7 +182,8 @@ def test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing(tmp_path, monkey
     trees = read(tmp_path, monkeypatch, ['dequeue'])
     before, after = trees[-2], trees[-1]
     order = leaves(before)
-    assert len(order) == UNITS
+    # The rounds supplied after the reading are the dequeue and the done.
+    assert len(order) == kept(trees, 2)
     assert leaves(after) == order[1:]
     assert int(C.root(after)[0]) == order[1]
     # Drop does not use the entry (Alec, 2026-12-08: "Drop will not use
@@ -152,34 +193,26 @@ def test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing(tmp_path, monkey
     assert int(length[0]) == 0
 
 
-def test_act_reads_live_symbols_without_popping_stm(tmp_path, monkeypatch):
-    from SentenceAttends import Attends
-    from CognitiveState import CognitiveState
+def said(readings):
+    """Row 0's strokes: the percept rows each painted column holds."""
+    return [tuple(row for row in column if row >= 0) for column in filled(readings)]
 
-    seen_cog = []
-    orig_act = Attends._act
 
-    def wrapped_act(self, inputs, acting, painted_buf, *, pool_tail=None, encoded=None, cur_live=None):
-        s = self._walk_state
-        tail_active = pool_tail is not None and s.bind_slots > 0
-        cog = inputs if isinstance(inputs, CognitiveState) else inputs.cognitive_state(
-            s.held,
-            tail_seats=pool_tail if tail_active else None,
-            bind_slots=s.bind_slots if tail_active else 0,
-        )
-        seen_cog.append(cog.symbols.detach().clone())
-        return orig_act(self, inputs, acting, painted_buf, pool_tail=pool_tail, encoded=encoded, cur_live=cur_live)
-
-    monkeypatch.setattr(Attends, '_act', wrapped_act)
-    trees = read(tmp_path, monkeypatch, ['act'])
-    before, after = trees[-2], trees[-1]
-    assert seen_cog and bool((seen_cog[0] > 0).any())
-    assert filled(painted[-1])
-    # Live-symbol act() paints MotorCortex and leaves STM intact.
-    assert leaves(after) == leaves(before)
-    assert int(C.root(after)[0]) == int(C.root(before)[0])
+def test_act_says_each_leaf_the_tree_takes_and_leaves_stm(tmp_path, monkeypatch):
+    trees = read(tmp_path, monkeypatch, [], speak=True)
+    # Every round but the last takes one leaf, and no stroke pops one: the
+    # tree grows by a leaf a round until it is full.
+    entries = trees[0][C.ROOTS].shape[1]
+    assert [len(leaves(tree)) for tree in trees] == [min(turn, entries) for turn in range(len(trees))]
+    taken = [tuple(row for row in of(tree, leaves(tree)[-1]) if row >= 0) for tree in trees[1:]]
+    assert len(taken) >= UNITS and all(taken)
+    # The round that reads a leaf on the tree says it, as the next is taken:
+    # one stroke a round, each the leaf's own percepts, kept in their order.
+    # The last leaf is read by the round that chooses done, which says nothing.
+    assert [int(buffer.painted[3][0]) for buffer in buffers] == [max(0, turn - 1) for turn in range(len(trees))]
+    assert said(painted[-1]) == taken[:-1]
     length, capacity = answers[-1]
-    assert int(length[0]) == 1 and capacity == painted[-1][0].shape[1]
+    assert int(length[0]) == len(taken) - 1 and capacity == painted[-1][0].shape[1]
 
 
 def _way_back_halves(monkeypatch, calls, *, when):
@@ -213,68 +246,37 @@ def _way_back_halves(monkeypatch, calls, *, when):
     monkeypatch.setattr(Salience, 'visualize', visualized)
 
 
-def test_motor_network_maps_live_symbols_via_way_back_to_basic_percepts(tmp_path, monkeypatch):
-    import Salience
-    from MotorCortex import MotorNetwork
-    from SentenceAttends import strongest
-
-    orig_proj, calls = MotorNetwork.project_concepts, []
-    last_concepts = []
-
-    def projected(self, cognitive_state, **kwargs):
-        # The stroke's concepts come first; what follows them is passed on.
-        motor_concepts, *rest = orig_proj(self, cognitive_state, **kwargs)
-        last_concepts.append(motor_concepts.detach().clone())
-        return (motor_concepts, *rest)
-
-    monkeypatch.setattr(MotorNetwork, 'project_concepts', projected)
-    # The stroke goes down the way back in two halves, the descent
-    # (Salience.imagine) and the finish at the rows (Salience.visualize),
-    # since 5b1d7dce73.
-    _way_back_halves(monkeypatch, calls, when=lambda: bool(last_concepts))
-    read(tmp_path, monkeypatch, ['act'])
-    assert last_concepts and calls
-    _owner, concepts, count, values, kwargs, way_back = calls[-1]
-    assert kwargs == {'present_only': True}
-    assert values.shape[0] == count and bool((concepts > 0).any())
-    # Together they are the model's way back from the stroke's concepts.
-    torch.testing.assert_close(values, way_back)
-    ids, _ = strongest(range(count), values[:, 0].amax(-1)[:, None])
-    assert filled(painted[-1]) == [tuple(ids[0].tolist())]
-
-
-def test_two_acts_accumulate_two_brush_strokes_leaving_stm(tmp_path, monkeypatch):
-    trees = read(tmp_path, monkeypatch, ['act', 'act'])
-    before, after = trees[-3], trees[-1]
-    assert leaves(after) == leaves(before)
-    assert len(filled(painted[-1])) == 2
-    length, capacity = answers[-1]
-    assert int(length[0]) == 2 and capacity == painted[-1][0].shape[1]
-
-
-def test_multiple_acts_accumulate_across_rounds_even_after_stm_emptied(tmp_path, monkeypatch):
-    trees = read(tmp_path, monkeypatch, ['dequeue'] * UNITS + ['act', 'act'])
-    assert leaves(trees[-1]) == []
-    assert len(filled(painted[-1])) == 2
-    length, _ = answers[-1]
-    assert int(length[0]) == 2
-
-
 def test_act_is_offered_on_empty_stm_while_motor_cortex_has_room(tmp_path, monkeypatch):
-    trees = read(tmp_path, monkeypatch, ['dequeue'] * UNITS + ['act'])
-    assert leaves(trees[-1]) == []
-    assert len(filled(painted[-1])) == 1
+    # ``act`` is offered by the canvas's room alone (``supplied`` checks the
+    # offer). The pump's motor says the leaf the tree holds, and an emptied
+    # tree holds none: the act is taken and nothing is painted.
+    trees = read(tmp_path, monkeypatch, ['dequeue*', 'act'])
+    assert leaves(trees[-2]) == leaves(trees[-1]) == []
+    assert max(len(leaves(tree)) for tree in trees) >= UNITS
+    assert int(buffers[-2].painted[3][0]) < buffers[-2].painted[0].shape[1]
+    assert filled(painted[-1]) == []
+    length, _ = answers[-1]
+    assert int(length[0]) == 0
 
 
 def test_act_is_not_offered_when_motor_cortex_canvas_is_full(tmp_path, monkeypatch):
-    # Canvas width matches STMChunks.nodes(entries) = 16; the 17th act has no room.
+    # Each round's stroke takes a column of its own; with every column
+    # painted the next act has no room.
     with pytest.raises(AssertionError, match='act'):
-        read(tmp_path, monkeypatch, ['act'] * 17)
+        read(tmp_path, monkeypatch, ['act'] * 17, speak=True)
+    count, columns = buffers[-1].painted[3], buffers[-1].painted[0].shape[1]
+    assert int(count[0]) == columns == 16
+    assert [int(buffer.painted[3][0]) for buffer in buffers] == [max(0, turn - 1) for turn in range(columns + 2)]
 
 
 def test_dequeue_is_not_offered_on_an_empty_tree(tmp_path, monkeypatch):
+    # Dequeue while it is offered, then once more.
     with pytest.raises(AssertionError, match='dequeue'):
-        read(tmp_path, monkeypatch, ['dequeue'] * (UNITS + 1))
+        read(tmp_path, monkeypatch, ['dequeue*', 'dequeue'])
+    # It was offered down to the last leaf and refused on the empty tree.
+    counts = [len(leaves(tree)) for tree in held]
+    emptied = counts[len(counts) - 1 - counts[::-1].index(max(counts)):]
+    assert emptied == list(range(max(counts), -1, -1)) and max(counts) >= UNITS
 
 
 def test_apply_presents_the_oldest_entry_and_removes_it(tmp_path, monkeypatch):
@@ -305,9 +307,18 @@ def attended(buffer):
 
 
 def test_visualize_lights_the_attended_buffer_and_leaves_the_tree(tmp_path, monkeypatch):
-    trees = read(tmp_path, monkeypatch, ['visualize'])
+    words = set()
+
+    def a_known_word_at_the_root(model):
+        # The entry visualized is a known word's: the way back starts from an
+        # entry's concepts, and a letter the draw took alone brought none.
+        from Spaces import _concept_alloc_of
+        words.update(int(percept) for percept in _concept_alloc_of(model._concept_owner()).brought)
+        return [lambda tree: None if leaves(tree) and of(tree, leaves(tree)[0])[0] in words else 'dequeue', 'visualize']
+    trees = read(tmp_path, monkeypatch, a_known_word_at_the_root, own_rows=True)
     # The entry stays where it was: visualizing does not consume the thought.
-    assert leaves(trees[-1]) == leaves(trees[-2]) and len(leaves(trees[-1])) == UNITS
+    assert leaves(trees[-1]) == leaves(trees[-2]) and leaves(trees[-1])
+    assert of(trees[-1], leaves(trees[-1])[0])[0] in words
     for field in (C.PERCEPTS, C.ROOTS, C.DEPTH):
         assert torch.equal(trees[-1][field], trees[-2][field])
     rows, activity = attended(buffers[-1])
@@ -398,6 +409,7 @@ def test_full_grammar_returns_the_motor_emission_after_another_read(tmp_path, mo
         assert not model.languageSpace.answers_once()
         nominate(model, ('alpha',))
         supplied(model, monkeypatch, ['act'])
+        speaking(model)
         with torch.no_grad():
             heard = model.understand(model.inputSpace.prepInput(['alpha']))
             question = What.inference(0)
@@ -416,7 +428,10 @@ def test_full_grammar_returns_the_motor_emission_after_another_read(tmp_path, mo
                 expected = single_output(model, answer, heard.motor_cortex)
             assert expected.texts[0]
             model.End()
-            # The supplied actions are exhausted. This row never acts.
+            # The supplied actions are exhausted and the drive is at rest.
+            # This row never acts.
+            with torch.no_grad():
+                model.outputSpace.motor_network.temporal_selection.zero_()
             quiet = model.understand(model.inputSpace.prepInput(['alpha']))
             silent = model.reverseOutput(quiet, model.resolveAnswer(quiet, question))
             assert silent.texts == ('',)
@@ -619,140 +634,6 @@ def test_apply_presents_a_named_root_with_its_two_evidence_lanes():
     expected = field.clone()
     expected[0, row] = torch.tensor([.6, .4])
     torch.testing.assert_close(result.current, expected)
-
-
-# ``act`` on an entry that holds a value and no percepts: a part a reverse
-# rule left (``STMChunks.split``). Alec, 2026-12-08: "Raw values are allowed
-# at intermediate notes, but not at leaf nodes, because we share the langauge
-# corpus." Such a leaf is spoken as the known word nearest its value.
-
-def acting(tmp_path, monkeypatch):
-    """A model that has read 'alpha gamma beta' with each word known, the
-    path's looks and the tree as its last round read it. The caller ends
-    the model."""
-    from SentenceAttends import Attends
-    from taught_cut import install, taught_cut
-    from test_item17_places import nominate
-    from test_item18_expect import lesson, read
-    model = install(lesson(tmp_path, monkeypatch, 'look done enqueue act dequeue apply visualize'),
-                    taught_cut())
-    nominate(model, ('alpha', 'gamma', 'beta', 'alpha gamma beta'))
-    trees, seen = supplied(model, monkeypatch, []), []
-    end = Attends.end
-
-    def ended(self):
-        seen.append(self)
-        return end(self)
-    monkeypatch.setattr(Attends, 'end', ended)
-    with torch.no_grad():
-        read(model, 'alpha gamma beta')
-    return model, seen[-1], trees[-1]
-
-
-def vocabulary(looks):
-    """The rows of the known words and their one-hot symbol activations."""
-    owner = looks._walk_state.owner
-    rows = sorted({row for cid in owner.interpret.lexical_identities()
-                   if (row := owner._concept_row_of(cid)) is not None and owner.word_surface_for_row(row)})
-    return rows
-
-
-def cognitive_with_row(looks, row, *, strength=1.0, requires_grad=False):
-    from CognitiveState import CognitiveState
-
-    owner = looks._walk_state.owner
-    V = int(owner.nVectors)
-    opened = torch.zeros(1, V, 2)
-    if requires_grad:
-        opened = opened.detach().clone()
-        mask = torch.zeros(1, V, 2)
-        mask[0, row, 0] = strength
-        base = torch.zeros(1, V, 2, requires_grad=True)
-        symbols = base + mask
-        return CognitiveState(symbols=symbols, primed=symbols, observed=symbols, previous=None, opened=opened), base
-    opened[0, row, 0] = strength
-    return CognitiveState.from_open(opened), None
-
-
-def unpainted(tree):
-    return (*C.held_percepts(tree, torch.zeros_like(C.held(tree))), torch.zeros_like(tree[C.DEPTH]))
-
-
-def test_direct_act_maps_live_cognitive_symbols_via_motor_network(tmp_path, monkeypatch):
-    model, looks, tree = acting(tmp_path, monkeypatch)
-    try:
-        gate = torch.tensor([True])
-        rows = vocabulary(looks)
-        assert len(rows) == 3          # the three nominated words
-        assert looks._walk_state.motor_network is model.outputSpace.motor_network
-        cog, _ = cognitive_with_row(looks, rows[1])
-        # A live word competes with the network's own proposals. Check
-        # the winning concept and the entire rendered stroke, including
-        # the lower-ranked percepts contributed by those proposals.
-        import Salience
-        from SentenceAttends import strongest
-        owner = looks._walk_state.owner
-        calls = []
-        with model.outputSpace.motor_network.register_forward_hook(lambda net, args, out: calls.append(out)):
-            painted_out = looks._act(cog, gate, unpainted(tree), encoded=model.shared_encoding(cog))
-        (out,) = calls
-        concepts, where = out[:2]
-        pressure = out[2] if len(out) > 2 else 1.0
-        assert concepts[0, :, 0, 0].argmax().item() == rows[1]
-        basic = range(len(owner.basic_percepts.index))
-        lit = Salience.reverse(owner, concepts.transpose(0, 1), basic, charted=True, present_only=True)
-        ids, strength = strongest(basic, lit.amax(2))
-        assert filled(painted_out) == [tuple(ids[0].tolist())]
-        assert torch.equal(painted_out[1][:, 0], strength * (pressure.to(strength) if torch.is_tensor(pressure) else pressure))
-        assert torch.equal(painted_out[2][:, 0], where)
-        assert int(painted_out[3][0]) == 1
-    finally:
-        model.End()
-
-
-def test_direct_act_accumulates_sequential_strokes_and_keeps_gradients(tmp_path, monkeypatch):
-    model, looks, tree = acting(tmp_path, monkeypatch)
-    try:
-        gate = torch.tensor([True])
-        rows = vocabulary(looks)
-        assert model.outputSpace.motor_network is not None
-        cog, sym_leaf = cognitive_with_row(looks, rows[0], requires_grad=True)
-        canvas = unpainted(tree)
-        capacity = canvas[0].shape[1]
-        encoded = model.shared_encoding(cog)
-        canvas = looks._act(cog, gate, canvas, encoded=encoded)
-        canvas = looks._act(cog, gate, canvas, encoded=encoded)
-        assert int(canvas[3][0]) == 2 and canvas[0].shape[1] == capacity
-        assert len(filled(canvas)) == 2
-        canvas[1].sum().backward()
-        assert sym_leaf.grad is not None and bool(sym_leaf.grad.ne(0).any())
-        # The motor network's first stage learns: through the optimizer
-        # (its ``pi.raw`` gradient) or, once ``getOptimizer`` has started
-        # the inverse session (``read`` reads through one), locally, by
-        # the output error its inverse receipt takes. A local learner takes
-        # its error only in training; the words were read in eval.
-        from chooser_fixtures import learned_credit
-        from test_motor_cortex import _stage_learns
-        motor = model.outputSpace.motor_network
-        model.train()
-        cost = looks._act(cog, gate, unpainted(tree), encoded=model.shared_encoding(cog))[1].sum()
-        credit = learned_credit(motor, cost)
-        cost.backward()
-        assert _stage_learns(credit, 'stages.0', motor.stages[0])
-    finally:
-        model.End()
-
-
-def test_direct_act_respects_inactive_stream_mask(tmp_path, monkeypatch):
-    model, looks, tree = acting(tmp_path, monkeypatch)
-    try:
-        rows = vocabulary(looks)
-        cog, _ = cognitive_with_row(looks, rows[0])
-        canvas = looks._act(cog, torch.tensor([False]), unpainted(tree), encoded=model.shared_encoding(cog))
-        assert filled(canvas) == []
-        assert int(canvas[3][0]) == 0
-    finally:
-        model.End()
 
 
 def test_wholes_and_parts_cross_every_order_and_one_level_stops_at_the_next(monkeypatch):
