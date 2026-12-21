@@ -349,9 +349,9 @@ class AttentionNetwork(nn.Module):
             names = operation_layer._rule_owner.rule_names
             if len(names) != menu_size:
                 raise ValueError('Attention menu and cost critic disagree')
-            from architecture import WHERE_WIRES
-            self.region_width = WHERE_WIRES
-            self.critic = OperatorCritic(names, self.width + self.region_width + self.field_width + 3,
+            # The critic reads the encoding (the focus idea of the last
+            # pump among proprioception's rows), the field and the phase.
+            self.critic = OperatorCritic(names, self.width + self.field_width + 3,
                 int(TheXMLConfig.training('sigmaPiCostHidden', 8)))
         # The neutral logit of the downward head (:meth:`emphasis`).
         self.register_buffer('write_start', torch.tensor(
@@ -408,7 +408,7 @@ class AttentionNetwork(nn.Module):
         result.synchronous_rounds = self.synchronous_rounds
         result.viterbi_credit = self.viterbi_credit
         result.use_sigma_pi = self.use_sigma_pi
-        for name in ('has_stm', 'sigma_pi_critic', 'field_width', 'field_rank', 'region_width'):
+        for name in ('has_stm', 'sigma_pi_critic', 'field_width', 'field_rank'):
             if name in self.__dict__:
                 result.__dict__[name] = self.__dict__[name]
         result.__dict__['_prefix_cache'] = None
@@ -436,7 +436,6 @@ class AttentionNetwork(nn.Module):
         unexpected_keys,
         error_msgs,
     ):
-        state_dict.pop(prefix + 'scan_counts', None)
         self._drop_percepts(state_dict, prefix)
         if self.sigma_pi_critic:
             # The child aligns its own named rows before copying parameters.
@@ -683,19 +682,17 @@ class AttentionNetwork(nn.Module):
             return (sigma_pi_read(self.value_head, h).to(h.dtype) * self.SIGMA_PI_VALUE_SCALE).squeeze(-1)
         return F.linear(h, self.value_head.weight.to(h), self.value_head.bias.to(h)).squeeze(-1)
 
-    def decide(self, encoded, stm, phase=None, region=None, hidden=None, contact=None):
+    def decide(self, encoded, stm, phase=None, hidden=None, contact=None):
         """Score a shared committed encoding without running the encoder twice."""
         units = None if torch.compiler.is_compiling() else getattr(self, '_compiled_units', None)
         h = hidden if hidden is not None else (self.units(encoded) if units is None else units(self, encoded))
         if self.sigma_pi_critic:
             if phase is None:
                 phase = h.new_zeros(len(h), 3)
-            if region is None:
-                region = h.new_zeros(len(h), self.region_width)
             if self.downward is not None and contact is None:
                 contact = self.field_read(encoded.fields)
             contact = () if contact is None else (contact,)
-            state = torch.cat((h, region.to(h), *contact, phase.to(h)), 1).detach().float()
+            state = torch.cat((h, *contact, phase.to(h)), 1).detach().float()
             cost = None if torch.compiler.is_compiling() else getattr(self.critic, '_compiled_cost', None)
             q = self.critic(state) if cost is None else cost(self.critic, state)
             logits = -self.SIGMA_PI_LOGIT_SCALE * q

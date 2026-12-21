@@ -15,11 +15,21 @@ second copy of any of them. Its rows, in order (:func:`rows`):
   (:func:`last_stroke`), a row to each wire;
 - the fraction of the motor canvas that contains strokes.
 
-Each round replaces the last, and no row carries a gradient. What Attention
-lit, and where, is no part of the record: it stands on the graph, as the
-activation and the place of its nodes (:func:`GraphPump.last_place`). The
-rows on either side of the stroke (:data:`SPARE`) are silent, so that the
-rows after them keep their places in a saved model's readers.
+Each round replaces the last, and no row carries a gradient. The rows on
+either side of the stroke (:data:`SPARE`) are silent, so that the rows
+after them keep their places in a saved model's readers.
+
+The last seats are kept for two things no sensor writes:
+
+- the focus idea of the last pump (:func:`focus_seats`,
+  ``GraphPump.idea_code``): one opaque vector, where and when Attention
+  looked inside its content, so the next pump knows what it just attended
+  with no record of places beside the graph;
+- the model's own rows (:func:`latch_seats`), :data:`LATCH_ROWS` of them
+  with a for and an against lane each. The descent writes what it asks of
+  them and the next ascent reads them at order zero with the rest, so a
+  concept can keep a state alive past the one-step delay
+  (:func:`carried`).
 
 The record is part of the field Attention reads: it takes reserved rows of
 the cognitive state after the concepts' (:meth:`CognitiveState.with_proprioception`),
@@ -51,6 +61,50 @@ LOOP_ROWS = ('did_not_run', 'words_left', 'unit_pending', 'motor_room')
 #: How many silent rows stand after the stroke, before the motor fill. A
 #: where code's width of them stands before the stroke.
 SPARE = 2
+
+
+#: How many rows the model keeps for itself, a for and an against lane each.
+LATCH_ROWS = 16
+
+#: How many seats hold the focus idea of the last pump.
+FOCUS_SEATS = 64
+
+
+def latch_seats():
+    """The seats of the model's own rows: the for lanes, then the against
+    lanes, the last ``2 * LATCH_ROWS`` seats."""
+    return slice(SEATS - 2 * LATCH_ROWS, SEATS)
+
+
+def focus_seats():
+    """The seats of the focus idea, before the model's own rows."""
+    return slice(latch_seats().start - FOCUS_SEATS, latch_seats().start)
+
+
+def latch_inputs(owner, device=None):
+    """The order-zero Sigma's inputs ``[LATCH_ROWS]`` for the for lanes of
+    the model's own rows: where the descent asks of them."""
+    first = owner.proprioceptive_input(latch_seats().start)
+    return torch.arange(first, first + LATCH_ROWS, device=device)
+
+
+def carried(kept, asked, decay):
+    """The model's own rows after a pump, on their seats ``[B, 2 *
+    LATCH_ROWS]``: ``kept`` as the pump found them, and ``asked`` ``[B,
+    LATCH_ROWS, 2]``, what the descent asked of each row on each lane
+    (nothing, where ``None``). A lane takes the greater of what it held
+    and what is asked of it, held in 0 to 1; a row asked against and not
+    for loses what it held for, and the other way about
+    (:func:`SensoryField.combine_top_down`); then every lane fades by
+    ``decay``. So a row that is lit at each pump stands at ``decay``, one
+    left alone fades by ``decay`` a pump, and one lit against is cleared."""
+    from SensoryField import combine_top_down
+    held = kept.reshape(len(kept), 2, LATCH_ROWS).transpose(1, 2)
+    if asked is None:
+        return decay * kept
+    asked = asked.to(held).clamp(0., 1.)
+    written = combine_top_down(torch.maximum(held, asked), asked, 1.)
+    return decay * written.transpose(1, 2).flatten(1)
 
 
 def seated(record):

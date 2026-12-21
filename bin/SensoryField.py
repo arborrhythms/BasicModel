@@ -13,10 +13,51 @@ def permeability(value):
     return value
 
 
-def encounter(observed, expected, beta):
-    """Preserve the modality and raw comparison. Only activation is mixed."""
+def _multiplicative(bottom_up, top_down, alpha):
+    """Each lane's evidence times its gate ``alpha + (1 - alpha) a - alpha
+    a' (1 - a)``, ``a`` its own lane of attention and ``a'`` the other,
+    held in 0 to 1. Evidence that is absent stays absent."""
+    wanted, denied = top_down.unbind(-1)
+    gates = torch.stack((alpha + (1. - alpha) * wanted - alpha * denied * (1. - wanted),
+                         alpha + (1. - alpha) * denied - alpha * wanted * (1. - denied)), -1)
+    return bottom_up * gates.clamp(0., 1.)
+
+
+#: The ways top-down attention may meet bottom-up evidence, by name. A new
+#: way (additive, learned) is registered here and nowhere else.
+TOP_DOWN_MODES = {'multiplicative': _multiplicative}
+
+
+def combine_top_down(bottom_up, top_down, alpha, mode='multiplicative'):
+    """What stands where top-down attention ``top_down`` ``[..., 2]`` (for,
+    against, each 0 to 1) meets bottom-up evidence ``bottom_up`` (``[...,
+    2]``, or ``[..., 1]`` for a presence with nothing against): the one
+    place the two are combined, in sensory cortex and at every conceptual
+    order. ``alpha``, in ``(0, 1]``, is how much evidence passes where
+    attention says nothing.
+
+    Under ``'multiplicative'`` attention only gates: silence ``(0, 0)``
+    passes ``alpha`` of the evidence, a selection ``(1, 0)`` passes it
+    whole, a negation ``(0, 1)`` takes it away, and a dispute ``(1, 1)``
+    passes both lanes. Nothing is lit that the evidence did not bring."""
+    try:
+        blend = TOP_DOWN_MODES[mode]
+    except KeyError:
+        raise ValueError(f'unknown top-down combine mode: {mode!r}') from None
+    return blend(bottom_up, top_down, alpha)
+
+
+def encounter(observed, expected, beta, mode='multiplicative'):
+    """Preserve the modality and raw comparison. Only activation is mixed
+    (:func:`combine_top_down`, the expectation as the attention and
+    ``1 - beta`` as what passes unexpected)."""
+    if expected.shape[-1] != 2:
+        # One expectation for the whole occurrence: nothing stands against.
+        expected = torch.stack(torch.broadcast_tensors(expected, torch.zeros_like(expected)), -1)
+        return Readout(observed, expected[..., 0], observed - expected[..., 0],
+                       combine_top_down(observed[..., None], expected, 1 - beta, mode)[..., 0])
     return Readout(observed, expected, observed - expected,
-                   observed * ((1 - beta) + beta * expected))
+                   combine_top_down(observed, expected, 1 - beta, mode))
 
 
 class Readout(NamedTuple):

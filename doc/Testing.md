@@ -11109,6 +11109,41 @@ The held-out branch occupies columns the seen branch never lights, so the raw cr
 
 Row-peak scaling repairs equal weights only (`[0.862, 0.345]` still loses its second part). These are hand-weighted fixtures.
 
+## Attention Stage A (`claude/attention-stage-a`, 2026-12-20)
+
+Branched from `e63d0bcda6`. That commit did not hold the persistence, pump-clock and modifier-order work, so `0a0ed5424f` was merged first (`8444a7c934`); Stage A is the commit after it. No full sweep was run. Every run used
+
+```sh
+BASICMODEL_DEVICE=cpu MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 .venv/bin/python -m pytest -q -p no:cacheprovider --tb=short -n <workers> --dist load -rfEs --max-worker-restart=4 <files>
+```
+
+The comparison group is 23 files with `-n 6`: `test_attention_stage_a.py` (new, Stage A only) and `test_priming_energy.py`, `test_pump_state.py`, `test_one_attention.py`, `test_direct_pump.py`, `test_item14_unit_delay.py`, `test_item14_tree_operators.py`, `test_sensory_cortex.py`, `test_parallel_wff.py`, `test_attention_downward.py`, `test_item55_mechanisms.py`, `test_attention_lesson.py`, `test_reading_pretraining.py`, `test_assessment.py`, `test_reversible_bias_normalization.py`, `test_doc_links.py`, `test_document_covers.py`, `test_brick_host_boundary.py`, `test_sparse_graph.py`, `test_resident_mlx.py`, `test_mental_age.py`, `test_sensory_field.py`, `test_item10_sensory_surface.py`. The two clones ran outside `~/github/claude`, where four document links do not resolve.
+
+| Code | Passed | Failed | Not qualified at that age |
+| --- | ---: | ---: | ---: |
+| `e63d0bcda6` (clone; without the two sensory files) | 422 | 25 | 1 |
+| `8444a7c934`, the merge alone (clone) | 433 | 39 | 1 |
+| Stage A | 454 | 28 | 2 |
+
+No test fails on Stage A that passes on the merge. The 28: `test_item14_tree_operators.py` 13 (10 on `e63d0bcda6`, 3 from the merge), `test_item14_unit_delay.py` 4, `test_item55_mechanisms.py` 3, `test_reading_pretraining.py` 3 (fixation credit with `singlePump=false`), `test_item10_sensory_surface.py` 3, `test_sensory_field.py` 2 (`[inductor]`, a stale precompiled header on this machine). All are listed in [Future work](FutureWork.md#deferred-bugs-and-test-hygiene-from-items-10-and-05-assigned-to-claude-2026-12-20).
+
+| Other runs on Stage A | Passed | Failed |
+| --- | ---: | --- |
+| `test_attention_stage_a.py` | 13 | 0 |
+| `test_attention_stage_a.py`, `test_single_pump.py`, `test_attention_downward.py`, `test_direct_pump.py`, `test_item10_sensory_surface.py`, `test_brick_host_boundary.py`, `test_one_attention.py` | 122 | 4: the three sensory-surface cases and one gradient check of the new test, corrected after |
+| `test_single_pump.py`, `test_reading_pretraining.py`, `test_doc_links.py`, `test_document_covers.py`, `test_assessment.py` | 213, and 1 not qualified at that age | 3 fixation cases |
+| `test_attention_look_act.py`, `test_cognitive_state_and_attention_network.py`, `test_single_pump.py` on `e63d0bcda6` | 50 | 11 |
+| the same three files on `8444a7c934` | 46 | 10 |
+
+What changed in the results:
+
+- **`reading_forest`.** `test_assessment.py::test_probe_restores_memory_clocks_parameters_and_random_streams` failed with `IndexError: pop from empty list`. A sentence read after another may take rules over roots the earlier sentence left in the tree; its journal holds those rules and not the pushes (here two pushes and seven `part` rules), and the display kept a stack of this sentence's words alone. `Assessment.reading_forest` now shows such an operand as `['context']`. `test_a_reading_that_folds_earlier_roots_shows_them_as_context` covers it.
+- **Host read in a brick.** After the merge, the five single-pump and packed-training cases of `test_brick_host_boundary.py` failed with `1 brick Models.py:15281:set_present __int__`: the pump-counted clock read its tick on the host on CPU. `set_present(tick, host=False)` keeps it on the device; the file passes 38 of 38.
+- **Reading certificate.** `test_checkpoint_certifies_sampled_and_evaluation_reading` fails on `e63d0bcda6` and on the merge. The reader it trains is younger than five, so the check now reports "not qualified at that age"; its 122 cases are still measured and written to `results.json`.
+- **Sensory gate.** Evidence on one lane is now dropped where the last descent expected the other lane alone (`test_encounter_keeps_raw_sources_and_delayed_modality` was 0.5 of the evidence there).
+
+Not measured: MLX and Inductor speed, MPS, host-boundary counts on an accelerator, and any trained reading score with the focus idea.
+
 ## Graph state, Sigma/Pi offsets and inverse credit (`claude/graph-state-and-biases`, 2026-12-20)
 
 Branched from `76e48e9480`. No full sweep was run: the checks are the files each change touches, then one rerun of the older failures. Every run used

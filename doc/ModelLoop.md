@@ -26,7 +26,7 @@ Normative contract for one BasicModel cognitive step, its attention/control poli
 | `MTM` | `Memory.MTM` / `BindSymbolLinks` | Temporary concept links for `bind`, novel `dequeue`/`apply`, and recalled references; reclaimed on zero refs. |
 | `LTM` | `LongTermMemory` (`Ideas`, `Relations`) | Durable episodic/relational store. Forgetting runs **only** in Sleep. |
 | `Motor` | `MotorCortex` | Accumulated output strokes (`canvas`); emits feedback `(where, strength)` on next ascent. |
-| `Proprio` | `Proprioception` | Previous-round record (last op, ran flag, words left, pending unit, motor room, clock, last stroke's `.where`, canvas fill). The place last attended is the newest root's span on the graph (`GraphPump.last_place`). |
+| `Proprio` | `Proprioception` | Previous-round record (last op, ran flag, words left, pending unit, motor room, clock, last stroke's `.where`, canvas fill), the focus idea of the last pump, and sixteen two-lane rows of the model's own that the descent writes and `primingDecay` fades. |
 
 **Core terms:** *Percept* = primitive sensory observation (`PS`); *Concept* = higher-order `Sigma`/`Pi` node (`CS`); *Symbol* = word/token tying percepts to concepts (`SS`); *Order* = height in the conceptual ladder; *Tick* = one pump round; *Brick* = packed batch interval ending at one atomic commit barrier.
 

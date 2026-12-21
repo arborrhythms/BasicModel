@@ -2506,7 +2506,7 @@ class Attends:
                     net = s.attention_network
                     command = GraphPump.highlight(command, scheduled[-1],
                                                   net.encoding._geometry, issuing)
-                inputs, buffer, expected, focus = self.model.reverse(command, field=None)
+                inputs, buffer, expected, focus, latch = self.model.reverse(command, field=None)
                 if not self.model.training and len(scheduled) > 11 and scheduled[11] is not None and 'visualize' in enabled_tree:
                     # Explicit replay inspects the committed entry with its
                     # original sensory support, including out-of-window rows.
@@ -2576,7 +2576,8 @@ class Attends:
                     outgoing = outgoing.reset(reset, None if programs else GraphPump.opening(self.model, s, inputs, next_live))
                 rounds = GraphPump.register(self, rounds, state, inputs, buffer, outgoing, active,
                                   cur_live if next_live is None else next_live,
-                                  None if stream_carry is None else stream_carry[-1])
+                                  None if stream_carry is None else stream_carry[-1],
+                                  idea=command.idea, latch=latch)
                 scheduled = (rounds, outgoing)
             elif lagged:
                 scheduled = (*issued, tag)
@@ -2678,7 +2679,7 @@ class Attends:
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_viterbi_carry, final_stream_carry = loop_out
         if pump:
             # Each pump took one tick of the clock.
-            self.model.set_present(self.model.when_time + scheduled[0].turn.to(self.model.when_time))
+            self.model.set_present(self.model.when_time + scheduled[0].turn.to(self.model.when_time), host=False)
         if local_costs:
             self._local_decisions = final_viterbi_carry
             final_viterbi_carry = None
@@ -3741,14 +3742,12 @@ class Attends:
                     read = None if torch.compiler.is_compiling() else getattr(net, '_compiled_downward', None)
                     contact, emphasis = (read or type(net).downward_read)(
                         net, hidden, encoded.fields, self._downward_basis)
-                    prepared = (hidden, contact) if critic else (None, None, hidden, contact)
+                    prepared = (hidden, contact) if critic else (None, hidden, contact)
                     highlight = (emphasis,)
                 if critic:
                     from Proprioception import control_phase
                     phase = control_phase(live, state.accepted, words_left, buffer.unit >= 0, buffer.painted)
-                    import GraphPump
-                    region = self.model.where_registry.span_band(GraphPump.last_place(held_stack)).detach()
-                    attention = s.attention_network.decide(encoded, None, phase, region, *prepared)
+                    attention = s.attention_network.decide(encoded, None, phase, *prepared)
                 else:
                     attention = s.attention_network.decide(encoded, None, *prepared)
             elif committed is None:
@@ -4070,12 +4069,7 @@ class Attends:
         local = (s.attention_network.viterbi_credit and s.attention_network.use_sigma_pi
                  and session is not None and session.cut_upstream)
         with torch.set_grad_enabled(torch.is_grad_enabled() and not local):
-            from Articulation import Temporal
-            own = inputs.own
-            if isinstance(self.articulation, Temporal) and s.bank.native_width is not None:
-                import GraphPump
-                own = self.articulation.illuminate(s.bank.span, own, GraphPump.last_place(tree))
-            ascent = self._ascend(state, modality, own, s.concepts,
+            ascent = self._ascend(state, modality, inputs.own, s.concepts,
                                   live & ~state.accepted & active[:, None],
                                   inputs.current.transpose(0, 1).unsqueeze(2),
                                   None if inputs.observed is None else inputs.observed.transpose(0, 1),

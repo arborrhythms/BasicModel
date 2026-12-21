@@ -1825,6 +1825,11 @@ class Teacher:
                 raise ValueError('saved reader lost its assessed age')
             results = measure(restored, spec['test'], size)
             report['test'] = results
+            # Reading several words in order is asked from the age of five.
+            # A younger reader is measured the same way, and what it scores
+            # is recorded beside the fact that it is not yet asked.
+            from Assessment import serial_reading
+            report['qualification'] = serial_reading(restored.age)
             report['passed'] = (qualifies(report['epochs'][-1], (), spec['minimum_accuracy'])
                                 and qualifies(results, spec['required'], spec['minimum_accuracy']))
             with pending.open('rb') as stream:
@@ -1833,7 +1838,7 @@ class Teacher:
                 pending.rename(output / 'reader.ckpt')
             (output / 'results.json').write_text(json.dumps(report, indent=2) + '\n')
             print('held out', {name: (r['correct'], r['total']) for name, r in results.items()},
-                  'age', report['age'], 'passed', report['passed'], flush=True)
+                  'age', report['age'], report['qualification']['status'], 'passed', report['passed'], flush=True)
             return report
         finally:
             restored.End()

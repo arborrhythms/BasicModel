@@ -395,16 +395,25 @@ def preserved(model, state=None):
 
 
 def reading_forest(language, program, positions):
-    """Read actual journal structure, preserving source places and bind choices."""
+    """Read actual journal structure, preserving source places and bind choices.
+
+    A sentence read after others may fold roots they left in the tree: an
+    operand this sentence did not read is shown as ``['context']``."""
     if program is None:
         return []
     stack = []
+
+    def held(count):
+        while len(stack) < count:
+            stack.insert(0, ['context'])
+
     for action, (kind, local, word) in enumerate(recorded_steps(program)):
         if kind < 0:
             break
         if kind == 0:
             stack.append(int(positions[word]))
         elif kind == 3:
+            held(2)
             stack[-2:] = reversed(stack[-2:])
         elif kind in (1, 2):
             rules = language._compose_binary_rules if kind == 1 else language._compose_unary_rules
@@ -412,11 +421,14 @@ def reading_forest(language, program, positions):
             name = getattr(rule, 'surface_name', None) or rule.method_name
             if kind == 1 and rule.method_name == 'bind':
                 opened = program.operation_refs is not None and int(program.operation_refs[action, 1]) == 0
+                held(1)
                 stack[-1] = ['bind.open' if opened else 'bind', stack[-1]]
             elif kind == 1:
+                held(2)
                 right, left = stack.pop(), stack.pop()
                 stack.append([name, left, right])
             else:
+                held(1 + max(0, word))
                 position = len(stack)-1-max(0, word)
                 stack[position] = [name, stack[position]]
         else:
@@ -974,6 +986,18 @@ def qualification(age, years):
         raise ValueError('assessed age must be finite and nonnegative')
     status = 'not qualified at that age' if bool(age < years) else 'qualified'
     return dict(status=status, required=years, age=float(age))
+
+
+#: The age from which reading several words in order is asked of a model
+#: (doc/plans/2026-12-20-attention-on-cognitive-state.md): a younger one is
+#: "not qualified at that age" for a check of serial reading.
+SERIAL_READING_AGE = 5.0
+
+
+def serial_reading(age):
+    """Whether a model of the assessed ``age`` is asked to read several
+    words in order (:func:`qualification` at :data:`SERIAL_READING_AGE`)."""
+    return qualification(age, SERIAL_READING_AGE)
 
 
 def checkpoint_qualification(path, task):

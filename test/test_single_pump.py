@@ -37,7 +37,9 @@ def test_encounter_keeps_raw_sources_and_delayed_modality():
     evidence = torch.tensor([[[[0.,1.]]], [[[1.,0.]]]])
     raw = Field(evidence)
     mixed = gate(raw, torch.tensor([[[1.,0.]], [[0.,0.]]]), .5)
-    assert mixed is not raw and torch.equal(mixed.values, evidence * .5)
+    # Evidence against what is expected is dropped; unexpected evidence
+    # passes at the baseline.
+    assert mixed is not raw and torch.equal(mixed.values, torch.tensor([[[[0., 0.]]], [[[.5, 0.]]]]))
     assert torch.equal(gate(raw, torch.ones(2,1,2), 1.).values, evidence)
     assert raw.values.sum() == 2
 
@@ -104,11 +106,11 @@ def test_live_walk_commits_motor_output_before_one_sensory_descent(tmp_path, mon
             model.outputSpace.motor_network.temporal_selection[:, 0].fill_(.01)
         committed, feedback, received = [], [], []
         register = GraphPump.register
-        def registered(reader, rounds, state, inputs, buffer, outgoing, *args):
+        def registered(reader, rounds, state, inputs, buffer, outgoing, *args, **kwargs):
             from Proprioception import width
             start = width(rounds.history.logits.size(-1))
             feedback.append((start, outgoing.feedback.detach().clone()))
-            return register(reader, rounds, state, inputs, buffer, outgoing, *args)
+            return register(reader, rounds, state, inputs, buffer, outgoing, *args, **kwargs)
         monkeypatch.setattr(GraphPump, 'register', registered)
         publish = GraphPump.enqueue
         def check(reader, ascent, peak, pushing, grammar, callback):
@@ -218,19 +220,22 @@ def test_local_learning_commits_once_after_the_step(tmp_path, monkeypatch, spars
         model.End()
 
 
-def test_explicit_highlight_preserves_unrelated_implicit_activity():
+def test_a_focus_preserves_unrelated_streams_and_lights_nothing_absent():
     from GraphPump import attend
     source = torch.zeros(3, 2, 1, 2)
     source[0, :, 0, 1] = .625
-    highlight = torch.zeros_like(source, requires_grad=True)
+    source[2, :, 0, 0] = .5
+    focus = torch.zeros_like(source, requires_grad=True)
     with torch.no_grad():
-        highlight[1, :, 0, 0] = .5
-    combined = attend(source, highlight, torch.tensor([True, False]))
-    assert torch.equal(combined[0], source[0])
-    assert combined[1, 0, 0, 0] == .5
+        focus[1, :, 0, 0] = .5          # a concept the field does not hold
+        focus[2, :, 0, 0] = .5
+    combined = attend(source, focus, torch.tensor([True, False]), .75)
     assert torch.equal(combined[:, 1], source[:, 1])
+    assert not combined[1].any()
+    assert combined[2, 0, 0, 0] == .5 * .875
+    torch.testing.assert_close(combined[0, 0, 0, 1], torch.tensor(.625 * .75))
     combined.sum().backward()
-    assert not highlight.grad[:, 1].any() and highlight.grad[1, 0, 0, 0] > 0
+    assert not focus.grad[:, 1].any() and focus.grad[2, 0, 0, 0] > 0
 
 
 def test_look_score_cannot_override_direct_enqueue():

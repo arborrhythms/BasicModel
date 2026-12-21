@@ -16954,8 +16954,11 @@ class ConceptualSpace(Space):
             values, _ = divider(values, bias=getattr(self, 'normalization_bias', False))
         own = proprio is not None and bool(self.proprioceptive_rows)
         if row_filter is not None and self.open_state_attention:
-            from BasicPercepts import written_presence
-            filtered = written_presence(row_filter[:, :, None, :].to(values), values[..., 0:1])
+            # What the input presents stays for the whole sentence: with
+            # everything passing unmentioned, only an explicit negation
+            # takes a presented percept's lane away.
+            from SensoryField import combine_top_down
+            filtered = combine_top_down(values[..., 0:1], row_filter[:, :, None, :].to(values), 1.)
             if self.percept_delay:
                 values, inputs = self.delayed_percepts(
                     values, inputs, publish=publish, keep=keep, present_only=present_only,

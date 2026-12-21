@@ -65,12 +65,12 @@ def test_look_imagine_blink_and_real_enqueue(tmp_path, monkeypatch, pi):
             receipts.append((buffer, state.accepted.clone(), tree[STMChunks.DEPTH].clone()))
             return original_choice(reader, state, rounds, inputs, tree, slots, grammar, buffer, **kw)
 
-        def process(reader, name, selected, stm, inputs, buffer):
+        def process(reader, name, selected, stm, inputs, buffer, **kw):
             if name not in ('blink', 'imagine') or not selected.any():
-                return original_field(reader, name, selected, stm, inputs, buffer)
+                return original_field(reader, name, selected, stm, inputs, buffer, **kw)
             store = model.symbolSpace.ltm_store
             before = {k: v.clone() for k, v in store.named_buffers()}
-            after, painted = original_field(reader, name, selected, stm, inputs, buffer)
+            after, painted = original_field(reader, name, selected, stm, inputs, buffer, **kw)
             assert after is inputs
             assert all(old is new for old, new in zip(buffer[:-1], painted[:-1]))
             assert all(torch.equal(before[k], v) for k, v in store.named_buffers())

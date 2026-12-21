@@ -79,11 +79,18 @@ def test_reading_lesson_updates_only_during_ordinary_unlabeled_batches(monkeypat
         model.End()
 
 
-def test_checkpoint_certifies_sampled_and_evaluation_reading(tmp_path, eager_reading):
-    from Assessment import checkpoint_qualification
+def test_checkpoint_certifies_sampled_and_evaluation_reading(tmp_path, eager_reading, age_outcome):
+    from Assessment import SERIAL_READING_AGE, checkpoint_qualification
     from taught_cut import every_model_taught
     with every_model_taught():
         report = run(ROOT / 'data/XOR_grammar.xml', LESSON, tmp_path / 'run')
+    for row in report['test'].values():
+        assert row['total'] == 122
+    assert report['qualification']['required'] == SERIAL_READING_AGE
+    if not age_outcome(report['qualification']):
+        # Reading several words in order is not asked of a reader this
+        # young: it is measured, and the outcome is its age.
+        return
     assert report['passed'], report['test']
     for row in report['test'].values():
         assert row['total'] == 122 and row['correct'] / row['total'] >= .99

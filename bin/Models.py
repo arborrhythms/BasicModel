@@ -8696,7 +8696,7 @@ class BasicModel(BaseModel):
                     network._compiled_units = _compile_region(type(network).units, static=True)
                     if network.downward is not None:
                         network._compiled_downward = _compile_region(type(network).downward_read, static=True)
-                        network._compiled_highlight = _compile_region(GraphPump.raise_field, static=False)
+                        network._compiled_highlight = _compile_region(GraphPump.focus_field, static=False)
                     encoding = network.encoding
                     encoding._compiled_stm = _compile_region(type(encoding).stm, static=True)
                     encoding._compiled_roots = _compile_region(type(encoding).root_view, static=True)
@@ -15273,11 +15273,14 @@ class BasicModel(BaseModel):
             return self.set_present(self.when_time + 1)
         return self.set_present(self.present() + 1)
 
-    def set_present(self, tick):
-        """Set the one clock and make the code of the present beside it."""
+    def set_present(self, tick, *, host=True):
+        """Set the one clock and make the code of the present beside it.
+        ``host=False``: a tensor tick is not read on the host (a pump
+        inside a brick moves the clock without leaving the device)."""
         if torch.is_tensor(tick):
             self.when_time.copy_(tick.to(self.when_time))
-            if tick.device.type == 'cpu' and not torch.compiler.is_compiling() and not self.when_time.is_inference():
+            if (host and tick.device.type == 'cpu' and not torch.compiler.is_compiling()
+                    and not self.when_time.is_inference()):
                 tick_int = int(tick)
                 code_tuple = self._encode_present(tick_int)
                 _wk_set(_WHEN_HOST_CACHE, self, (_tensor_tag(self.when_time), tick_int, code_tuple))

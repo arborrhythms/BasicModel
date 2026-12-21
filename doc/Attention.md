@@ -73,8 +73,23 @@ The subjective state is one modality: a record of the previous mental state, wri
 | `did_not_run`, `words_left`, `unit_pending`, `motor_room` | 4 | The chosen operator did not run; words are left unread; a unit was looked at and is not yet enqueued; there is room for a stroke. |
 | `now` | `WHEN_WIRES` | The present of the clock, in the encoder's code. |
 | `stroke` | `WHERE_WIRES` | The place of the last stroke, as motor cortex holds it with the stroke (`Proprioception.last_stroke`), clamped to 0 to 1. |
+| focus idea | `FOCUS_SEATS` (64) | The focus idea of the last pump as one opaque vector (`GraphPump.idea_code`), silent where Attention named nothing. |
+| own rows | `2 * LATCH_ROWS` (32) | The model's own rows, the for lanes and then the against lanes: what the descent wrote, faded by `primingDecay` (`Proprioception.carried`). |
 
-Every row lies in 0 to 1 and none carries a gradient. The record takes the first rows of `SEATS` (256); `Proprioception.seated` raises when a record does not fit them. What Attention lit, and where, is no part of the record: its activation and its `.where` stand on the graph's nodes, and the place last attended is the span of the newest root (`GraphPump.last_place`), which the articulation and the cost critic read there. The rows on either side of the stroke are silent, so that a saved model's later columns keep their places. With `architecture.useProprioception` false the rows are silent.
+Every row lies in 0 to 1 and none carries a gradient. The record takes the first rows of `SEATS` (256) and the focus idea and the model's own rows the last 96; `GraphPump.register` raises when a record would reach them. The rows on either side of the stroke are silent, so that a saved model's later columns keep their places. With `architecture.useProprioception` false the rows are silent.
+
+Nothing beside the graph records where Attention looked. Each pump it writes its focus idea among these rows, where and when it looked inside the idea's trained content, and the next pump reads it there with the clock and the last stroke. The cost critic reads the same encoding and takes no place code of its own.
+
+**The model's own rows.** Sixteen rows no sensor writes carry a state past the one-step delay. The way up reads them at order zero with the rest of the record, so a concept (a verb, say) can hold an entry on one. The one way down writes back what it asks of each, on two lanes (`GraphPump.manifest`), from the concepts as they stood before the way up divided them (`GraphPump.undivided`), held in 0 to 1; then every lane fades by `primingDecay`:
+
+| What the descent asks of a row | What the row holds after |
+| --- | --- |
+| for, at each pump | `primingDecay`: it stands as long as it is lit |
+| nothing | what it held, times `primingDecay` a pump |
+| against and not for | nothing for; the against lane is set |
+| both | both lanes |
+
+The Sigma's way back is an inverse, so a concept that only reads a row asks back what it read, and the row fades. A state holds only while something beside the row keeps its concept lit (a cue, a pending mark, an operator). [test_attention_stage_a](../test/test_attention_stage_a.py) runs a verb's concept through thirty pumps of this loop.
 
 [CarriedState](../bin/Proprioception.py) (`stm.proprioception`) owns the state carried from step to step that the record exposes: the active sentence's look history, the cognitive state as the last sentence's looks left it, and the sentence roots each tick names. The clock stays on `Memory.ModelState` (`stm.model_state`), with the looks' costs.
 
@@ -95,6 +110,38 @@ percepts = sigmoid(write · h + write_bias)
 - The scores cover every operator of the one menu. `read_scores` ([TreeRead](../bin/TreeRead.py)) adds each operator's read of the pending structure of STM, the tree's rows in prefix order. [ComposeRounds.choose](../bin/Attention.py) takes the scores and applies legality; under learned legality invalid operations can incur a cost, subject to the schedule’s write reservations, and Attention learns from proprioceptive feedback.
 - `tail_proj`, `proprio_proj`, `stm_proj` and `op_head` start at zero, so every score starts at zero.
 - Attention keeps no memory beside the graph. Each round it reads the state and the tree, and what it did last is on their nodes and, for its own movements, on the proprioceptive record.
+
+### Where attention meets evidence
+
+Top-down attention and bottom-up evidence are combined in one function, `SensoryField.combine_top_down(bottom_up, top_down, alpha, mode='multiplicative')`, in sensory cortex and at the conceptual orders alike. Each lane's evidence is multiplied by a gate $g_p = \operatorname{clamp}_{[0,1]}(\alpha + (1-\alpha)\,a^p - \alpha\,a^{\bar p}(1 - a^p))$, with $a^p$ attention on that lane and $a^{\bar p}$ on the other:
+
+| Attention (for, against) | Gate on the for lane | |
+| --- | --- | --- |
+| silent `(0, 0)` | $\alpha$ | evidence passes at the baseline |
+| selected `(1, 0)` | 1 | evidence passes whole; the against lane is taken away |
+| negated `(0, 1)` | 0 | the for lane is taken away |
+| disputed `(1, 1)` | 1 on both | both lanes pass |
+
+Attention only gates: where the evidence is absent the result is absent, so a focus or an expectation lights nothing that was not found. At the sensory gate this also means that evidence on one lane is dropped where the last descent expected the other lane alone. Its callers:
+
+| Where | Evidence | Attention | $\alpha$ |
+| --- | --- | --- | --- |
+| The sensory gate before order zero (`SensoryField.encounter`, from `GraphPump.gate` and `BasicPercepts.occurrence_gate`) | the percepts' values | the last descent's expectation | `1 - expectationBeta` |
+| The percept lanes under state attention (`ConceptualSpace._read_percept_lanes`) | each percept's presence | the row filter | 1: what the input presents stays, and only a negation removes it |
+| The conceptual field before the descent (`GraphPump.attend`) | the field as the ascent and the operators left it | the focus idea | `1 - expectationBeta` |
+| Proprioception's own rows (`Proprioception.carried`) | what each row holds | what the descent asks of it | 1 |
+
+`mode` names the way the two are combined (`SensoryField.TOP_DOWN_MODES`). Only `'multiplicative'` is registered. An additive or learned blend is added there and no caller changes.
+
+### The focus idea
+
+With `architecture.attentionDownward`, Attention's downward head gives what it asks of each admitted concept row on each lane (`AttentionNetwork.emphasis`). Before the one descent of the pump, `GraphPump.focus_idea` keeps the `FOCUS_BUDGET` (16) strongest rows of the orders above zero (of every order, where the geometry holds none above), the strongest at one, and names no other. `GraphPump.highlight` lets that idea meet the field (the table above): the named rows pass whole and the rest at $\alpha$, in a stream whose idea names anything. The descent then carries the field down, and `GraphPump.idea_code` writes the idea to proprioception.
+
+The read is not yet budgeted: the encoder still reads every admitted row.
+
+### The age for reading in order
+
+No rule fixes the order in which the words of a sentence are looked at: the order is what the focus idea and the model's own rows learn. Reading several words in order is therefore asked only from the age of five (`Assessment.SERIAL_READING_AGE`, `Assessment.serial_reading`). The reading certificate (`Teacher.pretrain_reading`) measures a younger reader the same way and records `qualification` beside its score; a check of serial reading on such a reader reports "not qualified at that age" (the `age_outcome` fixture) in place of a pass or a failure.
 
 ### Residual into Attention
 
