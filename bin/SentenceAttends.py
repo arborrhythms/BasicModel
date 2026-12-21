@@ -270,6 +270,7 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
         reading = model.forward(Ascent(owner, bank, activity, previous, field_caps, proprio,
                                        sal.row_lanes, model.expectation_beta,
                                        None if getattr(model, 'parallel_wff', False) else projected[2:4] or None,
+                                       prediction=projected[1] if getattr(model, 'two_way_pump', False) else None,
                                        location=sal.where_when, region=projected[4] if len(projected) > 4 else None))
     else:
         reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps,
@@ -1464,6 +1465,9 @@ class Attends:
                 stm, percept = WffRound.reset(stm, percept, mask)
             else:
                 kernels = getattr(self.model, '_compiled_sentence_regions', None) or {}
+                if 'reset_stm' in kernels and not torch.compiler.is_compiling():
+                    for slot in (STMChunks.PERCEPTS, STMChunks.PERCEPT_ACTIVITY):
+                        torch._dynamo.maybe_mark_dynamic(stm[slot], 2)
                 stm = kernels.get('reset_stm', STMChunks.soft_reset_rows)(stm, mask)
         if lang is not None and len(lang) >= 31:
             scope = self.model.languageSpace.clause_scope
@@ -1730,6 +1734,7 @@ class Attends:
         if checkpoint is not None:
             checkpoint.start()
         pump = getattr(self.model, 'single_pump', False)
+        stagger = pump and getattr(self.model, 'two_way_pump', False)
         parallel = pump and getattr(self.model, 'parallel_wff', False)
         WffRound = WffCompiler = None
         if parallel:
@@ -1750,6 +1755,8 @@ class Attends:
                 opening = opening._replace(compilation=compilation)
             if stream_carry is not None and buffer.painted is not None and s.has_act:
                 opening = opening._replace(completed=GraphPump.blank_segments(buffer.painted, stream_plan.max_packed))
+            if stagger:
+                opening = opening._replace(pending=GraphPump.ReturnPath.capture(opening))
             rounds = (self._compose_rounds, opening)
         else:
             rounds = self._choose_round(walk, self._compose_rounds, inputs, grammar[2][0], slots, grammar, buffer,
@@ -1940,6 +1947,8 @@ class Attends:
                     expected, focus = GraphPump.opening_signals(self.model, s, inputs, cur_live)
                     carry = carry._replace(expected=torch.where(opened, expected, carry.expected),
                                            focus=torch.where(opened, focus, carry.focus))
+                    if stagger:
+                        carry = carry._replace(pending=carry.pending.reset(opened.flatten(), carry))
                 import GraphTree
                 place = torch.where(active & (carry.node >= 0), slots[0], -1)
                 if s.bank.native_width is not None:
@@ -1980,6 +1989,12 @@ class Attends:
                 q, legal, chosen, features = scheduled[11][:4]
                 episode = stream_carry[0] if stream_carry is not None else chosen.new_zeros(len(chosen))
                 cost = immediate + step_failed.float() * self.model.languageSpace.illegal_operator_cost
+                if stagger and s.attention_network.downward is not None:
+                    # Only the control objective sees the unmet request.
+                    geo = s.attention_network.encoding._geometry
+                    observed = geo.take(inputs.current.transpose(0, 1)).transpose(0, 1)
+                    gap = (scheduled[-1].detach() - observed.detach()).relu()
+                    cost = cost + immediate * (gap * geo.live[None, :, None]).amax((1, 2)).clamp_max(1.)
                 if critic:
                     cursor = stream_carry[-1] if stream_carry is not None else turn
                     if not parallel:
@@ -2051,8 +2066,9 @@ class Attends:
                 # Act on the same tree Attention read, before simultaneous
                 # enqueue and grammar writes can replace its operands.
                 issuing = active & ~rounds.closed
-                buffer, motor_feedback = GraphPump.act(self, committed_inputs, snapshot_tree, buffer,
-                                                       encoded, acting_now, cur_live, issuing)
+                motor_args = (self, committed_inputs, snapshot_tree, buffer, encoded, acting_now, cur_live, issuing)
+                if not stagger:
+                    buffer, motor_feedback = GraphPump.act(*motor_args)
                 # The push and rule masks select the writes on each stream.
                 pushed = {}
                 column = (rounds.turn - 1).expand_as(rule)
@@ -2500,6 +2516,12 @@ class Attends:
                     net = s.attention_network
                     command = GraphPump.highlight(command, scheduled[-1],
                                                   net.encoding._geometry, issuing)
+                if stagger:
+                    # Loop skew: issue the independent D(t+1) branch here,
+                    # including the final drain. It owns A(t)'s held gains
+                    # and pre-edit motor operands. Only D(t) feeds A(t+1).
+                    painted, motor_feedback = GraphPump.act(*motor_args)
+                    command = command._replace(buffer=buffer._replace(painted=painted.painted))
                 inputs, buffer, expected, focus = self.model.reverse(command, field=None)
                 if not self.model.training and len(scheduled) > 11 and scheduled[11] is not None and 'visualize' in enabled_tree:
                     # Explicit replay inspects the committed entry with its
@@ -2518,6 +2540,8 @@ class Attends:
                     region = torch.where((intent & (root >= 0))[:, None], span, region)
                 outgoing = GraphPump.Pump(expected, focus, motor_feedback, node=node, seed=seed.detach(), region=region,
                                          compilation=effects.state if parallel else None)
+                if stagger:
+                    outgoing = carry.stagger(outgoing)
             elif sync:
                 # read_look already composed the full hierarchy and spread
                 # its selected reading. Field operations own their pump too.

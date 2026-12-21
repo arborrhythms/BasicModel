@@ -134,6 +134,7 @@
           <xs:maxInclusive value="1"/>
         </xs:restriction></xs:simpleType>
       </xs:element>
+      <xs:element name="twoWayPump" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="pipelinedRounds" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="laggedRounds" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="viterbiCredit" type="xs:boolean" minOccurs="0" default="true"/>

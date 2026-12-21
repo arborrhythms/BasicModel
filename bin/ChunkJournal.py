@@ -238,6 +238,10 @@ def push(state, scope, gate, *, word, index, resolved, free_ids, records, trial_
     fn = (_regions['chunk_journal_push']
           if _regions is not None and not torch.compiler.is_compiling()
           else _push_core)
+    if fn is not _push_core:
+        # Witness capacity belongs to the admitted bank, not the identity write.
+        for slot in (chunks.PERCEPTS, chunks.PERCEPT_ACTIVITY):
+            torch._dynamo.maybe_mark_dynamic(state[slot], 2)
     out = fn(state, scope, gate, word, index.reshape(-1) if torch.is_tensor(index) else torch.full_like(word, int(index)),
              resolved, free_ids, records, pending_t, has_pending, trial_base, trial_limit, lexical_t, has_lexical,
              cursor_t, count_v, has_cursor)

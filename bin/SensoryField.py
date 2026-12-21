@@ -13,6 +13,13 @@ def permeability(value):
     return value
 
 
+def combine_top_down(bottom_up, top_down, alpha):
+    """Four-valued attention. Opposing evidence attenuates only an unbacked pole."""
+    a = top_down.to(bottom_up).clamp(0, 1)
+    gain = alpha + (1 - alpha) * a - alpha * a.flip(-1) * (1 - a)
+    return bottom_up * gain.clamp(0, 1)
+
+
 def encounter(observed, expected, beta):
     """Preserve the modality and raw comparison. Only activation is mixed."""
     return Readout(observed, expected, observed - expected,

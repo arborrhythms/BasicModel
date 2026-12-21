@@ -538,3 +538,111 @@ def test_inherited_window_compiled_replay_has_live_gain_and_bias():
         actual = compiled(x.clone(), *args, **options)
         assert all(torch.equal(a, b) for a, b in
                    zip(actual, (*values, receipt.gain, receipt.bias), strict=True))
+
+
+def test_logit_lowering_preserves_domain_and_epsilon():
+    import numpy as np
+    from NativeScan import _lower
+    x = torch.tensor([-.01, 0., .01, .48, .5, .99, 1., 1.01])
+    for eps in (None, 1.e-6, .1):
+        with np.errstate(invalid='ignore', divide='ignore'):
+            out = _lower(np, 'logit', (x.numpy(), eps), {}, np.float32, x.shape)
+        torch.testing.assert_close(torch.from_numpy(out), torch.logit(x, eps), equal_nan=True)
+
+
+def test_metal_predicates_keep_mask_dtype_after_fusion():
+    from CompiledBrick import metal_predicates
+    from torch.fx.experimental.proxy_tensor import make_fx
+    def predicate(x):
+        return (x.any(-1) & x.all(1), x.any(), x.all((1, 2), keepdim=True))
+    for dtype in (torch.bool, torch.uint8, torch.int64):
+        x = torch.randint(-1, 2, (4, 3, 3)).to(dtype)
+        graph = make_fx(predicate)(x)
+        metal_predicates(graph)
+        assert 'aten.any' not in graph.code and 'aten.all' not in graph.code
+        for a,b in zip(graph(x), predicate(x), strict=True):
+            assert a.dtype == b.dtype and torch.equal(a,b)
+
+
+def test_publication_only_expansion_stays_out_of_saved_ports():
+    from torch.fx.experimental.proxy_tensor import make_fx
+    from NativeScan import ResidentStages, _rounds
+    def page(x):
+        table = x.unsqueeze(1).expand(-1, 1024)
+        return (_rounds([x + 1], 1)[0][:, None] + table,)
+    x = torch.rand(9)
+    graph = make_fx(page, tracing_mode='fake')(x)
+    marker, = (n for n in graph.graph.nodes if n.target == torch.ops.basicmodel.native_rounds.default)
+    stages = ResidentStages(graph, marker, lambda m: lambda *a: (*m(*a), True), None, 1)
+    carry, valid = stages.open(x)
+    assert valid and stages.deferred_views == 2
+    y, valid = stages.commit((carry,), x)
+    assert valid and torch.equal(y, (x+1)[:,None] + x[:,None].expand(-1, 1024))
+
+
+def test_member_rank_has_no_sort_ties(monkeypatch):
+    from MemberCut import admission_order
+    met = torch.rand(13, 256) > .5
+    met[0].fill_(False)
+    met[1].fill_(True)
+    expected = torch.argsort((~met).int(), stable=True)
+    sort = torch.argsort
+    def unique(keys, **kw):
+        ordered = keys.sort().values
+        assert (ordered[:, 1:] > ordered[:, :-1]).all()
+        return sort(keys, **kw)
+    monkeypatch.setattr(torch, 'argsort', unique)
+    assert torch.equal(admission_order(met), expected)
+
+
+def test_publish_only_clone_and_scatter_do_not_extend_scratch_lifetime():
+    from torch.fx.experimental.proxy_tensor import make_fx
+    from NativeScan import ResidentStages, _rounds
+    def page(x):
+        copy = x.clone()
+        journal = torch.slice_scatter(torch.zeros(128), x, 0, 0, len(x))
+        return _rounds([x + 1], 1)[0], copy, journal
+    x = torch.rand(9)
+    graph = make_fx(page, tracing_mode='fake')(x)
+    marker, = (n for n in graph.graph.nodes if n.target == torch.ops.basicmodel.native_rounds.default)
+    stages = ResidentStages(graph, marker, lambda m: lambda *a: (*m(*a), True), None, 1)
+    carry, valid = stages.open(x)
+    assert valid and stages.deferred_scratch == 2 and not stages.saved_names
+    value, copy, journal, valid = stages.commit((carry,), x)
+    assert valid and torch.equal(value, x + 1) and torch.equal(copy, x)
+    assert torch.equal(journal, torch.cat((x, torch.zeros(119))))
+
+
+def test_native_frontier_passes_plain_and_bound_layouts_to_one_kernel():
+    import numpy as np
+    from NativeScan import _lower
+    from WffKernel import _mlx_kernel
+
+    class Backend:
+        float32, bfloat16, int32, bool_ = np.float32, np.uint16, np.int32, np.bool_
+
+        class fast:
+            @staticmethod
+            def metal_kernel(**spec):
+                assert 'order[256]' in spec['source']
+                assert 'narrow_bf' in spec['header']
+                assert 'threadgroup_barrier(mem_flags::mem_device)' in spec['source']
+
+                def launch(**kw):
+                    ports = dict(zip(spec['input_names'], kw['inputs'], strict=True))
+                    assert kw['grid'] == (256, 1, 1)
+                    assert dict(kw['template'])['assignments'] == (0 if ports['initial'].ndim == 4 else 3)
+                    assert ports['links'].dtype == np.int32
+                    return [np.zeros(s, t) for s, t in zip(kw['output_shapes'], kw['output_dtypes'])]
+                return launch
+
+    flag = np.zeros((2, 5), bool)
+    for op, extra in [('wff_tail', ()), ('bound_tail', (3,))]:
+        values = np.zeros((2, 5, *extra, 4, 2), np.float32)
+        args = [values, flag, np.zeros((2, 5, 2), int), flag, flag, flag, flag,
+                np.zeros((2, 5, 4)), np.zeros((2, 4, 4)), np.zeros(2, int)]
+        if extra:
+            args.append([np.zeros(s) for s in [(2, 5, 3), (2, 5, 3), (2, 5, 3, 3), (2, 5)]])
+        out, ready, steps = _lower(Backend, op, args, {}, None, None)
+        assert (out.shape, ready.shape, steps.shape) == (values.shape, flag.shape, (2,))
+    _mlx_kernel.cache_clear()
