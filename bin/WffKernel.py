@@ -88,3 +88,52 @@ def _bound_meta(values, ready, links, valid, wanted, negate, identity, code, wei
 def _(values, ready, links, valid, wanted, negate, identity, code, weights, target):
     return (values.new_empty(values.shape), ready.new_empty(ready.shape),
             ready.new_empty(ready.size(0), dtype=torch.int32))
+
+
+@cache
+def _mlx_kernel(mx):
+    # Reuse the CPU/Metal dependency schedule, including assignment routing.
+    # MLX outputs are fresh, whereas the Torch shader updates cloned inputs.
+    source = Path(__file__).with_name('wff_frontier.metal').read_text()
+    header = source.split('kernel void wff_tail(', 1)[0] + '\n#endif\n'
+    body = source.split('// MLX_FRONTIER_BEGIN')[1].split('// MLX_FRONTIER_END')[0]
+    return mx.fast.metal_kernel(
+        name='wff_frontier',
+        input_names=['initial', 'known', 'links', 'valid', 'wanted', 'negate',
+                     'identity', 'code', 'weights', 'target', 'left_route',
+                     'right_route', 'mass', 'quant'],
+        output_names=['values', 'ready', 'steps'],
+        header=header,
+        source="""
+        const int lane = threadgroup_position_in_grid.x;
+        const int tid = thread_index_in_threadgroup;
+        const int stride = 128;
+        const int span = nodes * (assignments ? assignments : 1) * width * 2;
+        for (int i = tid; i < span; i += stride)
+            values[lane * span + i] = initial[lane * span + i];
+        for (int i = tid; i < nodes; i += stride)
+            ready[lane * nodes + i] = known[lane * nodes + i];
+        threadgroup_barrier(mem_flags::mem_device);
+        """ + body)
+
+
+def mlx_tail(mx, values, ready, links, valid, wanted, negate, identity, code,
+             weights, target, routes=None):
+    b, n = ready.shape
+    d = values.shape[-2]
+    a = 0 if routes is None else values.shape[2]
+    if not (0 < n <= 256 and 0 <= a <= 16 and d > 0 and
+            values.dtype in (mx.float32, mx.bfloat16)):
+        raise ValueError('unsupported MLX frontier layout')
+    left, right, mass, quant = (target, target, weights, target) if routes is None else routes
+    out, done, steps = _mlx_kernel(mx)(
+        inputs=[values, ready, links.astype(mx.int32), valid, wanted, negate,
+                identity, code.astype(mx.float32), weights.astype(mx.float32),
+                target.astype(mx.int32), left.astype(mx.int32), right.astype(mx.int32),
+                mass.astype(mx.float32), quant.astype(mx.int32)],
+        template=[('nodes', n), ('width', d), ('bf16', int(values.dtype == mx.bfloat16)),
+                  ('assignments', a)],
+        grid=(128*b, 1, 1), threadgroup=(128, 1, 1),
+        output_shapes=[values.shape, ready.shape, (b,)],
+        output_dtypes=[mx.float32, mx.bool_, mx.int32])
+    return out.astype(values.dtype), done, steps

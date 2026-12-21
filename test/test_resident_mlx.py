@@ -611,3 +611,38 @@ def test_publish_only_clone_and_scatter_do_not_extend_scratch_lifetime():
     value, copy, journal, valid = stages.commit((carry,), x)
     assert valid and torch.equal(value, x + 1) and torch.equal(copy, x)
     assert torch.equal(journal, torch.cat((x, torch.zeros(119))))
+
+
+def test_native_frontier_passes_plain_and_bound_layouts_to_one_kernel():
+    import numpy as np
+    from NativeScan import _lower
+    from WffKernel import _mlx_kernel
+
+    class Backend:
+        float32, bfloat16, int32, bool_ = np.float32, np.uint16, np.int32, np.bool_
+
+        class fast:
+            @staticmethod
+            def metal_kernel(**spec):
+                assert 'order[256]' in spec['source']
+                assert 'narrow_bf' in spec['header']
+                assert 'threadgroup_barrier(mem_flags::mem_device)' in spec['source']
+
+                def launch(**kw):
+                    ports = dict(zip(spec['input_names'], kw['inputs'], strict=True))
+                    assert kw['grid'] == (256, 1, 1)
+                    assert dict(kw['template'])['assignments'] == (0 if ports['initial'].ndim == 4 else 3)
+                    assert ports['links'].dtype == np.int32
+                    return [np.zeros(s, t) for s, t in zip(kw['output_shapes'], kw['output_dtypes'])]
+                return launch
+
+    flag = np.zeros((2, 5), bool)
+    for op, extra in [('wff_tail', ()), ('bound_tail', (3,))]:
+        values = np.zeros((2, 5, *extra, 4, 2), np.float32)
+        args = [values, flag, np.zeros((2, 5, 2), int), flag, flag, flag, flag,
+                np.zeros((2, 5, 4)), np.zeros((2, 4, 4)), np.zeros(2, int)]
+        if extra:
+            args.append([np.zeros(s) for s in [(2, 5, 3), (2, 5, 3), (2, 5, 3, 3), (2, 5)]])
+        out, ready, steps = _lower(Backend, op, args, {}, None, None)
+        assert (out.shape, ready.shape, steps.shape) == (values.shape, flag.shape, (2,))
+    _mlx_kernel.cache_clear()

@@ -13,6 +13,9 @@ def _axis(x, dim, index):
 def _lower(mx, op, args, kw, dtype, shape):
     """Functional ATen subset emitted by the recurrent body. Fail closed."""
     x, *a = args
+    if op in ("wff_tail", "bound_tail"):
+        from WffKernel import mlx_tail
+        return mlx_tail(mx, *args)
     if op == "bias_pair":
         # Preserve the fp32 gain and reciprocal as distinct outputs. A
         # variable reference cannot be recovered from its normalized gain.
