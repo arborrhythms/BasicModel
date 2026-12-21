@@ -80,3 +80,19 @@ def test_form_and_atom_reads_follow_table_movement_without_rewriting_the_store(m
         assert ((expected > 0) & (expected < 1)).all()
     finally:
         model.End()
+
+
+def test_byte_admission_invalidates_on_edit_and_replacement():
+    from types import SimpleNamespace
+    from Spaces import PartSpace
+    owner = SimpleNamespace(percept_store=SimpleNamespace(identity=object()), form_links=object(),
+                            byte_store_rows=torch.arange(256), form_part_rows=torch.arange(256))
+    def seat():
+        return PartSpace.seat_bytes(owner, [b'a'])[97]
+    assert seat() == 97
+    cached = owner._byte_admission
+    assert seat() == 97 and owner._byte_admission is cached
+    owner.byte_store_rows[97] = 23
+    assert seat() == 23
+    owner.byte_store_rows = torch.arange(256)
+    assert seat() == 97
