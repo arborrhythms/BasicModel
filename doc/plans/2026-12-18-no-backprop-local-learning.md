@@ -105,7 +105,15 @@ Compare `noBackprop=true` vs `noBackprop=false` control (`9f87fae7e1`) on `Arbor
 2. **Host-boundary & solve audit (`test/probe_brick_host_boundary.py --aten-census --solve-audit`):** Both `B=8 S=1` and `B=16 S=4` (`--tree-pump --sparse-graph --no-branch-on-choice`) must report **`0 / 0 / 0` solves**, **`0 / 1 / 0` reads**, **`0` steady graphs**, and peak driver memory `< 10.66 GiB`.
 3. **Throughput & learning comparison (eager AND `MODEL_COMPILE=inductor` max-autotune):** Report brick 0, brick 1, `sent/s`, `words/s`, `Attends.run`, local update/commit time, `alloc/driver MiB`, and held-out reconstruction / answer accuracy vs `9f87fae7e1` (`1.355`–`1.580 sent/s` at `B=8 S=1`, `2.102`–`2.671 sent/s` at `B=16 S=4`).
 4. **[Assessment.py](../../bin/Assessment.py) (`--model data/BasicModel_dev4096.xml --age`):** Must not regress against `9f87fae7e1` (`1.21 sent/s`, `age 0.0`, `chart_speed 0.59`).
-5. **Default flip rule:** Flip `training.noBackprop` default to `true` ONLY if all 4 gates above pass cleanly; otherwise keep `default=false`, record exact measurements and blockers in [Testing.md](../Testing.md) and [todo.md](../../todo.md), and push `codex/no-backprop-local-learning` for review.
+5. Record both policies and any remaining blockers in [Testing.md](../Testing.md) and [todo.md](../../todo.md). Keep the current default until all four gates and the Item 1.0 held-out learning checks pass.
+
+### Item 1.0 exit requirement — local learning only
+
+Both changes below are required before Item 1.0 closes. Keep the last comparison commit and its measurements as the historical autograd control.
+
+1. **Make local learning the default.** After Stage 4 approval, set `training.noBackprop=true` in [model.xml](../../data/model.xml), the [schema](../../data/model.xsd) and every missing-setting fallback, including Model and Attention. Run Teacher, Assessment, the numeric CLI and the brick benchmark without XML or command-line overrides. Verify that omission and explicit true select the same local learner on fresh construction and reload. Repeat the age and held-out gates. For [XOR](../../data/XOR_exact.xml), check each input before display rounding, with output MSE below 1e-6 and reconstruction MSE at most 1e-12.
+2. **Remove the obsolete training path.** Once the default passes, delete the production autograd trainer, its optimizer and scaler plumbing, and the runtime branches that select it. Migrate recipes, scripts and tests off the selector. Accept legacy true settings as redundant during migration and reject explicit false with a clear migration message. Load compatible checkpoint weights, report discarded legacy optimizer state and verify resumed local updates. Keep mathematical gradient checks independent of production training.
+3. **Prove removal.** Run the same gates again with the old trainer absent. Fail the training regression if a brick calls backward, requests autograd gradients or constructs a legacy optimizer. Verify a sound brick updates the intended parameters and a rejected brick changes none. Record the default-switch and removal commits separately in [Testing.md](../Testing.md).
 
 ---
 

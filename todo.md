@@ -32,6 +32,7 @@ Current countdown milestone: **Item 1.0** (engineering, speed, local-learning gr
 - [ ] Packed WFF completes four bricks at 0.35, fewer than 44 cold graphs and zero warm graphs. Bound retained storage and close the publication and throughput gaps on matched prefixes.
 - [ ] Dynamic refill preserves coverage, credit and WFF publication. Eliminate idle tail and mid-brick work without changing the draw sequence.
 - [ ] Pass both learning policies, held-out and fresh reload gates, hub saturation, placement and matched factorial review before changing defaults.
+- [ ] **[Make local learning the default and retire autograd training](doc/plans/2026-12-18-no-backprop-local-learning.md#item-10-exit-requirement--local-learning-only).** Verify omitted flags on fresh training and reload, then remove the obsolete trainer and optimizer selection. Repeat the gates with the old code absent before closing Item 1.0.
 
 [CPU dispatch, paired drains and factorial results](doc/Testing.md#item-1-cpu-dispatch-packing-and-learning-checks) on the 835befc535 base. The admission experiment is opt-in. Use sequential ticks as the independent parity reference.
 
