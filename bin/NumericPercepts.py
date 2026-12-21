@@ -137,12 +137,16 @@ class NumericPercepts:
                     a = torch.where(torch.tanh(sums) == y, sums, a)
             else:
                 from Layers import bounded_atanh, EPS_LOG
-                lanes = bounded_atanh(evidence[mine], EPS_LOG)
+                # The chart undone is the one the Sigma read through
+                # (``Negation.from_sums``): a normalized Sigma is linear,
+                # held within 0 to 1, and its lanes are its sums already.
+                linear = getattr(sigma.negation, 'column_normalized', False)
+                lanes = evidence[mine] if linear else bounded_atanh(evidence[mine], EPS_LOG)
                 if field.sums is not None:
                     # Closure can alter just one lane. Keep the original
                     # unsaturated sum on every lane that was unchanged.
                     sums = field.sums.to(evidence)[mine]
-                    lanes = torch.where(sums.tanh() == evidence[mine], sums, lanes)
+                    lanes = torch.where(sigma.negation.from_sums(sums) == evidence[mine], sums, lanes)
                 a = evidence.new_zeros(sigma.nOutput, *evidence.shape[1:]).index_copy(0, rows[mine], lanes)
             # The rows the field's own read went down from; a percept admitted
             # since was not part of it.

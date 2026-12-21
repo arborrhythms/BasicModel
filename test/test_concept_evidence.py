@@ -110,10 +110,15 @@ def test_discovered_symbol_remains_available_after_nonuse():
     a0 = field(cs)
     a0[a, 0, 0, 0] = 1.
     result = cs.cs_forward_content(a0)
-    # The Sigma reads the present member by its entry's weight.
+    # The Sigma still reads the present member through its entries, and
+    # reads nothing with the member absent. (The normalized Sigma divides a
+    # row's read by its entries' total weight, so a lone small entry reads
+    # near one: the value is not the entry's weight.)
     store = Spaces._concept_alloc_of(cs).layer()
     weight = sum(float(store.values[p].detach().abs()) for p in cs.concept_entries(row, a))
-    assert float(result[row, 0, 0, 0].detach()) == pytest.approx(min(1., weight))
+    assert weight > 0
+    assert float(result[row, 0, 0, 0].detach()) > 0
+    assert float(cs.cs_forward_content(field(cs))[row, 0, 0, 0].detach()) == 0
 
 
 

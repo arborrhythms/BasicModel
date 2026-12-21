@@ -225,14 +225,9 @@ def test_percept_pi_multiplies_native_vectors_and_activation():
     assert act[0, 0, 0, 0] > 0 and act[1, 0, 0, 0] > 0 and act[2, 0, 0, 0] == 0
 
 
-@pytest.mark.parametrize('activations', (False, True))
-def test_opening_mux_and_temporal_product_have_no_cross_time_gradient(monkeypatch, activations):
+def test_opening_mux_and_temporal_product_have_no_cross_time_gradient():
     from ConceptEvidence import coincidence, colocate, mux, placement
     from Understanding import ConceptualField
-    from util import TheXMLConfig
-    get = TheXMLConfig.get
-    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
-        activations if key == 'architecture.sparseGraph' else get(key, *args, **kwargs)))
     model = student()
     try:
         owner = model._concept_owner()
@@ -258,14 +253,13 @@ def test_opening_mux_and_temporal_product_have_no_cross_time_gradient(monkeypatc
         with torch.no_grad():
             pi.candidate_weight[0].zero_()
             pi.candidate_weight[0, 0] = 1.
-        assert pi.activations is activations
-        if activations:
-            # With the sparse graph a Pi reads the concepts' activations, not the muxed wires.
-            y = torch.nn.functional.pad(x[0][..., None], (0, pi.nInput - 1))
+        assert pi.activations
+        # A Pi reads the concepts' activations, not the muxed wires.
+        y = torch.nn.functional.pad(x[0][..., None], (0, pi.nInput - 1))
         stated = x.new_zeros(pi.nOutput, 1, 3, 2)
         # The products, before a normalized order divides them by its total.
         _, products = pi(y, stated, separate=True)
-        expected = [.25, .25, .5] if activations else [.04, .04, .2]
+        expected = [.25, .25, .5]
         torch.testing.assert_close(colocate(products[:1], coincidence(when))[0, 0, :, 0], torch.tensor(expected))
         symbols, _ = pi(y, stated)
         response = colocate(symbols[pi.full_start:pi.full_start + 1], coincidence(when))
@@ -328,13 +322,21 @@ def test_shared_encoding_keeps_independent_sigma_coordinates_mass_and_credit():
     torch.testing.assert_close(rotated[:, 16:], result[:, 16:])
 
 
-def test_probe_reads_the_pi_that_supplied_the_opening_sigma():
+def test_probe_reads_the_pi_that_supplied_the_opening_sigma(tmp_path):
     from probe_symbol_colocation import opening, _State
-    from Layers import signed_lanes
-    model = student()
+    # The sums below are the Sigma's own output: the order's masked softmax
+    # (``NormalizeConcepts``, default true since 208fc64bae) would share unit
+    # mass across the active poles after it.
+    config = tmp_path / 'literal.xml'
+    xml = (Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml').read_text()
+    config.write_text(xml.replace('<architecture>', '<architecture><NormalizeConcepts>false</NormalizeConcepts>', 1))
+    model, _ = BaseModel.from_config(str(config), data=Data())
+    model._tensor_peer_while_eager = True
     try:
         store = model._concept_owner()._concept_allocator.layer(0)
         sigma = store.orders[0]
+        # Over normalized percepts the Sigma is the weighted sum itself.
+        assert sigma.normalized and not sigma.nonlinear
         state = _State(model)
         for cue in ('three', dict(text='three', scalar=75/255)):
             observed = opening(model, state, cue)
@@ -358,6 +360,6 @@ def test_probe_reads_the_pi_that_supplied_the_opening_sigma():
                          + torch.einsum('ij,jbk->ibk', w_neg[:, :len(pi)], pi[..., 0])
                          + w_neg[:, sigma._bias_column, None, None])
             actual = observed['sigma'].narrow(0, sigma.full_start, sigma.n_candidates)
-            torch.testing.assert_close(actual, torch.stack((s_for.tanh(), s_against.tanh()), -1))
+            torch.testing.assert_close(actual, torch.stack((s_for, s_against), -1))
     finally:
         model.End()

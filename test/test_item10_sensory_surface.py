@@ -58,14 +58,16 @@ def test_flag_off_matches_implicit_default_exactly(tmp_path, monkeypatch):
 
 
 def _menu_rows(network):
-    """Attention's learned menu rows and the axis that runs over the menu:
-    the dense head and bias, or a Sigma/Pi head's last stage's output rows;
-    and the progress preferences."""
+    """Attention's learned menu rows, the axis that runs over the menu and
+    the rows there to each entry: the dense head and bias, or a Sigma/Pi
+    head's last stage's output rows and offsets, two literals (for, against)
+    to an entry; and the progress preferences."""
     if network.use_sigma_pi:
-        rows = (('op_head', network.op_head.stages[-1].sigma.weight, 0),)
+        sigma = network.op_head.stages[-1].sigma
+        rows = (('op_head', sigma.weight, 0, 2), ('op_bias', sigma.bias, 0, 2))
     else:
-        rows = (('op_head', network.op_head, 0), ('op_bias', network.op_bias, 0))
-    return (*rows, ('progress_menu', network.progress_menu, 1))
+        rows = (('op_head', network.op_head, 0, 1), ('op_bias', network.op_bias, 0, 1))
+    return (*rows, ('progress_menu', network.progress_menu, 1, 1))
 
 
 @pytest.mark.parametrize('sigma_pi', [False, True], ids=['linear', 'sigma_pi'])
@@ -75,19 +77,21 @@ def test_enabling_blink_preserves_checkpoint_menu_and_feedback(tmp_path, monkeyp
     old = lesson(tmp_path, monkeypatch, 'look enqueue imagine done', mode)
     try:
         with torch.no_grad():
-            for _, rows, _ in _menu_rows(old.attention_network):
+            for _, rows, _, _ in _menu_rows(old.attention_network):
                 rows.normal_()
         new = lesson(tmp_path, monkeypatch, 'look enqueue imagine blink done', dict(sensoryField=True, **mode))
         try:
             assert new.languageSpace.rule_names == (*old.languageSpace.rule_names, 'blink')
             assert new.languageSpace.writes('blink') == new.languageSpace.writes('imagine') == {'activation'}
-            fresh = dict((name, rows.detach().clone()) for name, rows, _ in _menu_rows(new.attention_network))
+            fresh = dict((name, rows.detach().clone()) for name, rows, _, _ in _menu_rows(new.attention_network))
             new.load_state_dict(old.state_dict(), strict=True)
-            for (name, original, axis), (_, loaded, _) in zip(_menu_rows(old.attention_network),
-                                                              _menu_rows(new.attention_network)):
+            for (name, original, axis, each), (_, loaded, _, _) in zip(_menu_rows(old.attention_network),
+                                                                       _menu_rows(new.attention_network)):
+                assert loaded.size(axis) == original.size(axis) + each
                 assert torch.equal(original, loaded.narrow(axis, 0, original.size(axis)))
-                # blink's row starts as built.
-                assert torch.equal(loaded.select(axis, -1), fresh[name].select(axis, -1))
+                # blink's rows start as built.
+                assert torch.equal(loaded.narrow(axis, original.size(axis), each),
+                                   fresh[name].narrow(axis, original.size(axis), each))
         finally:
             new.End()
     finally:

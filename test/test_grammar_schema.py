@@ -181,6 +181,9 @@ def test_each_data_grammar_compiles_to_its_pinned_rule_tables(name):
     grammar compiles to, pinned from the tables it compiled to before rules
     were written without faces (2026-12-08). The percept cover lost only
     stop and uniform; parts moved from the compose to the thought list.
+    The grammars have since dropped ``ask`` (87574bc9d5) and ``compound``
+    (094e60edb8; complete.grammar writes ``modifier`` in its place), and the
+    pins dropped those rows with them.
 
     A model XML (``*.xml``) is a grammar written inside the model, read by
     ``Grammar.configure``; its pin adds each rule's space_role, which its

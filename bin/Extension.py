@@ -629,7 +629,7 @@ def reading(model, program, field, row, positions, *, install=True, evaluation=N
     if evaluation is not None:
         # A partial forest can be wider than the three-slot clause buffer.
         # Check before Evaluation.finish writes any of its slots.
-        if getattr(model, 'single_pump', False) and len(roots) not in (1, 3):
+        if len(roots) not in (1, 3):
             from ClauseJournal import IncompleteClause
             raise IncompleteClause('a completed field must have one or three slots')
         evaluation.finish(roots=roots)
@@ -664,8 +664,6 @@ def understand(model, record, programs, *, trust=1.):
         except IncompleteClause:
             # A novice pump can stop with independent pushes. Preserve
             # the partial program for credit, without publishing a relation.
-            if not getattr(model, 'single_pump', False):
-                raise
             roots = ()
         forest.append(roots)
         meanings.append(evaluation.result)

@@ -100,12 +100,9 @@ class StageHistory(NamedTuple):
                               for col, v in zip(self, values)))
 
 
-def stage_choices(scores, legal, idle, pending, available, opened, push_open,
-                  looks, pushes, trees, reverses, act, temperature, imagine=None, reserved=None, synchronous=False, single_pump=False, cost_critic=False, parallel=False, parallel_close=None, *, replay_action=None):
-    """Arbitrate the latches before running any stage. Done cancels work.
-    Reserve the departing unit even if the new look produces no replacement.
-    An addressed image owns only its source record and can coexist with a look.
-    """
+def stage_choices(scores, legal, idle, available, opened, push_open,
+                  looks, pushes, trees, reverses, act, temperature, cost_critic=False, parallel=False, parallel_close=None, *, replay_action=None):
+    """Draw the round's grammar action. Done cancels work."""
     width = scores.size(-1)
     col = torch.arange(width, device=scores.device)
     percept = (col == 0) | ((col >= 2) & (col < looks))
@@ -114,11 +111,9 @@ def stage_choices(scores, legal, idle, pending, available, opened, push_open,
     # beside the grammar and no column of its draw.
     spoken = None
 
-    def draw(mask, i, enabled):
+    def draw(mask, enabled):
         valid = legal & mask & enabled[:, None]
-        idle_score = idle[:, i:i+1].to(scores)
-        if i == 2:
-            idle_score = idle_score.masked_fill(~opened[:, None], -torch.inf)
+        idle_score = idle[:, 1:2].to(scores)
         logits = torch.cat((scores.masked_fill(~valid, -torch.inf), idle_score), -1).float()
         sampling = logits
         if temperature > 0:
@@ -127,7 +122,7 @@ def stage_choices(scores, legal, idle, pending, available, opened, push_open,
             action = (sampling - noise).argmax(-1)
         else:
             action = logits.argmax(-1)
-        if i == 1 and replay_action is not None:
+        if replay_action is not None:
             supplied = enabled & (replay_action >= 0) & (replay_action < width)
             action = torch.where(supplied, replay_action, action)
             if spoken is not None:
@@ -138,115 +133,77 @@ def stage_choices(scores, legal, idle, pending, available, opened, push_open,
         prob = selected(logits)
         proposal = (selected(sampling.detach()).clamp_min(torch.finfo(logits.dtype).tiny).reciprocal()
                     if temperature > 0 else torch.zeros_like(prob))
-        if i == 1 and replay_action is not None:
+        if replay_action is not None:
             # A supplied choice was not drawn and has no chance to correct for.
             proposal = torch.where(supplied, 0., proposal)
         return action, logits, prob, proposal
 
-    if synchronous:
-        # Only grammar (including done and idle) is sampled. Reuse the
-        # existing look and motor columns as continuous field drives.
-        can_emit = act < width
-        drive = scores[:, act] if can_emit else torch.zeros_like(scores[:, 0])
-        rest = idle[:, 2]
-        gain = (drive - rest).clamp(0, 1)
-        admissible = opened if single_pump else opened & ~available & ~pending
-        strokes = admissible & legal[:, min(act, width-1)] & can_emit
-        gain = torch.where(strokes, gain, 0.)
-        if replay_action is not None and can_emit:
-            # A supplied stroke is made whole. The draw below has no column
-            # for it: without this it would end as a grammar action that
-            # nothing executes.
-            spoken = strokes & replay_action.eq(act)
-            gain = torch.where(spoken, 1., gain)
-        grammar = ~percept & (col != act)
-        if single_pump:
-            # Sensory activation is automatic. The legacy look and fragment
-            # columns carry no command, score, or veto in this schedule.
-            legal = legal & ~percept
-            if parallel:
-                grammar = grammar & (col != pushes)
-                # A forest must still be reduced after intake drains.
-                if torch.is_tensor(parallel_close):
-                    legal = legal & ((col != 1) | parallel_close[:, None])
-                legal = legal & ((col != 1) | ~available[:, None])
-            required = opened & ~(gain > 0)
-            if parallel:
-                # Independent intake can be the only work this round.
-                required = required & ~available & (legal & grammar).any(-1)
-            hold = idle[:, 1] if cost_critic else torch.maximum(idle[:, 1], drive)
-            hold = hold.masked_fill(required, -torch.inf)
-            exhausted = required & ~(legal & grammar).any(-1)
-            legal = legal | (exhausted[:, None] & (col == 1))
-        else:
-            hold = torch.maximum(idle[:, 1], torch.where(available & ~pending, scores[:, 0], rest))
-            hold = torch.where(admissible & can_emit, torch.maximum(hold, drive), hold)
-        idle = torch.stack((idle[:, 0], hold, rest), -1)
-        c = draw(grammar, 1, opened)
-        action, logits, prob, proposal = c
-        done = action.eq(1) | ~opened
-        push = action.eq(pushes) & (trees > pushes)
-        if parallel and trees > pushes:
-            # Use the same exploration temperature as the grammatical draw.
-            # A deterministic sign gate during training can permanently starve
-            # a lane after intake receives its first positive cost.
-            margin = scores[:, pushes] - idle[:, 0]
-            if temperature > 0:
-                noise = torch.empty_like(margin).uniform_()
-                margin = margin + temperature * torch.logit(noise, eps=torch.finfo(noise.dtype).eps)
-            push = opened & ~done & push_open & legal[:, pushes] & (margin >= 0)
-        read = torch.zeros_like(done) if single_pump else ~done & available & (~pending | (push & push_open))
-        gain = torch.where(done, 0., gain)
-        silent = torch.full_like(action, width)
-        actions = torch.stack((torch.where(push, pushes, silent) if parallel else torch.where(read, 0, silent), action,
-                               torch.where(done, 1, torch.where(gain > 0, act, silent))), 1)
-        def report(mask, quiet):
-            return torch.cat((scores.masked_fill(~mask, -torch.inf), quiet[:, None]), -1).float()
-        intake = ((col == pushes) & legal) if parallel else (col == 0) & (not single_pump)
-        heads = torch.stack((report(intake, idle[:, 0]), logits, report(motor, rest)), 1)
-        one, zero = torch.ones_like(prob), torch.zeros_like(prob)
-        stages = StageHistory(actions, heads, torch.stack((one, prob, one), 1),
-                              torch.stack((zero, proposal, zero), 1), torch.zeros_like(actions, dtype=torch.bool))
-        if DebugTrace.on():
-            DebugTrace.write('choice', action=action, look=read, push=push, legal=legal)
-        return dict(stages=stages, action=action, look=read, looks=read, replay=replay_action,
-                    fragment=torch.full_like(action, -1), push=push, stroke=gain > 0,
-                    motor_gain=gain, tree=torch.where((action >= trees) & (action < reverses), action-trees, -1),
-                    reverse=torch.where((action >= reverses) & (action < width), action-reverses, -1),
-                    rule=torch.where((action >= looks) & (action < pushes), action-looks, -1),
-                    eligible=torch.isfinite(logits).sum(-1) > 1, probability=prob, proposal=proposal,
-                    logits=scores.masked_fill(~legal, -torch.inf), scores=scores)
-
-    if reserved is not None:
-        # Only enqueue can depend on the in-flight receipt. Check it on arrival.
-        # A blocked head can still idle. Done always drains.
-        legal = legal & ~reserved.conflicts(motor, col, pushes)
-    m = draw(motor, 2, torch.ones_like(opened))
-    live = opened & m[0].ne(1)
-    c = draw(~(motor | percept), 1, live)
-    push = c[0].eq(pushes) & (trees > pushes)
-    release = push & push_open
-    field_busy = (c[0] >= trees) & (c[0] < reverses)
-    if imagine is not None:
-        field_busy = field_busy & c[0].ne(trees + imagine)
-    p = draw(percept, 0, live & available & ~field_busy & (~pending | release))
-    actions, logits, prob, proposal = (torch.stack(cols, 1) for cols in zip(p, c, m))
-    stages = StageHistory(actions, logits, prob, proposal, torch.zeros_like(actions, dtype=torch.bool))
-    # A single diagnostic action for serial consumers. Execution and credit
-    # use the independent choices, including a simultaneous stroke.
-    primary = torch.where(m[0] != width, 2, torch.where(c[0] != width, 1, 0))
-    def pick(column):
-        return column.gather(1, primary[:, None])[:, 0]
+    # Only grammar (including done and idle) is sampled. Reuse the
+    # existing look and motor columns as continuous field drives.
+    can_emit = act < width
+    drive = scores[:, act] if can_emit else torch.zeros_like(scores[:, 0])
+    rest = idle[:, 2]
+    gain = (drive - rest).clamp(0, 1)
+    strokes = opened & legal[:, min(act, width-1)] & can_emit
+    gain = torch.where(strokes, gain, 0.)
+    if replay_action is not None and can_emit:
+        # A supplied stroke is made whole. The draw below has no column
+        # for it: without this it would end as a grammar action that
+        # nothing executes.
+        spoken = strokes & replay_action.eq(act)
+        gain = torch.where(spoken, 1., gain)
+    grammar = ~percept & (col != act)
+    # Sensory activation is automatic. The look and fragment columns
+    # carry no command, score, or veto.
+    legal = legal & ~percept
+    if parallel:
+        grammar = grammar & (col != pushes)
+        # A forest must still be reduced after intake drains.
+        if torch.is_tensor(parallel_close):
+            legal = legal & ((col != 1) | parallel_close[:, None])
+        legal = legal & ((col != 1) | ~available[:, None])
+    required = opened & ~(gain > 0)
+    if parallel:
+        # Independent intake can be the only work this round.
+        required = required & ~available & (legal & grammar).any(-1)
+    hold = idle[:, 1] if cost_critic else torch.maximum(idle[:, 1], drive)
+    hold = hold.masked_fill(required, -torch.inf)
+    exhausted = required & ~(legal & grammar).any(-1)
+    legal = legal | (exhausted[:, None] & (col == 1))
+    idle = torch.stack((idle[:, 0], hold, rest), -1)
+    c = draw(grammar, opened)
+    action, logits, prob, proposal = c
+    done = action.eq(1) | ~opened
+    push = action.eq(pushes) & (trees > pushes)
+    if parallel and trees > pushes:
+        # Use the same exploration temperature as the grammatical draw.
+        # A deterministic sign gate during training can permanently starve
+        # a lane after intake receives its first positive cost.
+        margin = scores[:, pushes] - idle[:, 0]
+        if temperature > 0:
+            noise = torch.empty_like(margin).uniform_()
+            margin = margin + temperature * torch.logit(noise, eps=torch.finfo(noise.dtype).eps)
+        push = opened & ~done & push_open & legal[:, pushes] & (margin >= 0)
+    read = torch.zeros_like(done)
+    gain = torch.where(done, 0., gain)
+    silent = torch.full_like(action, width)
+    actions = torch.stack((torch.where(push, pushes, silent) if parallel else torch.where(read, 0, silent), action,
+                           torch.where(done, 1, torch.where(gain > 0, act, silent))), 1)
+    def report(mask, quiet):
+        return torch.cat((scores.masked_fill(~mask, -torch.inf), quiet[:, None]), -1).float()
+    intake = ((col == pushes) & legal) if parallel else torch.zeros_like(col, dtype=torch.bool)
+    heads = torch.stack((report(intake, idle[:, 0]), logits, report(motor, rest)), 1)
+    one, zero = torch.ones_like(prob), torch.zeros_like(prob)
+    stages = StageHistory(actions, heads, torch.stack((one, prob, one), 1),
+                          torch.stack((zero, proposal, zero), 1), torch.zeros_like(actions, dtype=torch.bool))
     if DebugTrace.on():
-        DebugTrace.write('choice', action=pick(actions), look=p[0].eq(0), push=push)
-    return dict(stages=stages, action=pick(actions), look=p[0].eq(0), looks=p[0].ne(width),
-                fragment=torch.where((p[0] >= 2) & (p[0] < looks), p[0]-2, -1),
-                push=push, stroke=m[0].eq(act),
-                tree=torch.where((c[0] >= trees) & (c[0] < reverses), c[0]-trees, -1),
-                reverse=torch.where((c[0] >= reverses) & (c[0] < width), c[0]-reverses, -1),
-                rule=torch.where((c[0] >= looks) & (c[0] < pushes), c[0]-looks, -1),
-                eligible=(torch.isfinite(logits).sum(-1) > 1).any(-1),
-                probability=pick(prob), proposal=pick(proposal),
+        DebugTrace.write('choice', action=action, look=read, push=push, legal=legal)
+    return dict(stages=stages, action=action, look=read, looks=read, replay=replay_action,
+                fragment=torch.full_like(action, -1), push=push, stroke=gain > 0,
+                motor_gain=gain, tree=torch.where((action >= trees) & (action < reverses), action-trees, -1),
+                reverse=torch.where((action >= reverses) & (action < width), action-reverses, -1),
+                rule=torch.where((action >= looks) & (action < pushes), action-looks, -1),
+                eligible=torch.isfinite(logits).sum(-1) > 1, probability=prob, proposal=proposal,
                 logits=scores.masked_fill(~legal, -torch.inf), scores=scores)
 
 
@@ -315,8 +272,8 @@ class ComposeRounds(NamedTuple):
             row_open = torch.ones_like(rows) if open_rows is None else open_rows
             ends = ~row_open | choice['action'].eq(1)
             stroke = choice['stroke']
-            if tree_open is not None and options['pipeline'][2] >= 0:
-                stroke = stroke & tree_open[:, options['pipeline'][2]]
+            if tree_open is not None and options['pipeline'][1] >= 0:
+                stroke = stroke & tree_open[:, options['pipeline'][1]]
             choice['acting'] = choice.get('motor_gain', stroke)
             failed = (rule_failed | (choice['push'] & ~push) | ((choice['tree'] >= 0) & (tree < 0))
                       | ((raw_rev >= 0) & (reverse < 0)))

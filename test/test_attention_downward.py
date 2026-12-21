@@ -34,7 +34,9 @@ def test_a_focus_steers_the_next_encounter_among_what_the_field_holds():
     head = sigma_pi_stack(4, 4, 4)
     with torch.no_grad():
         head.stages[0].pi.raw.fill_(.25)
-        head.stages[-1].sigma.weight[1].fill_(1.)
+        # A Sigma holds one row per output literal, for then against
+        # (independent literal lanes): row 2 is output 1 read for.
+        head.stages[-1].sigma.weight[2].fill_(1.)
     net = NS(encoding=NS(concept_dim=2, order_caps=(2,)), downward=head,
              write_start=torch.tensor(-6.), SIGMA_PI_LOGIT_SCALE=AttentionNetwork.SIGMA_PI_LOGIT_SCALE,
              _directions=lambda like: (torch.eye(2),))

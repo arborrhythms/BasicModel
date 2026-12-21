@@ -47,8 +47,10 @@ def test_natural_relation_words_have_no_bootstrap_operator_assignment(filename):
 
 def test_same_candidate_values_do_not_erase_operand_order():
     torch.manual_seed(391)
+    # The grammar MLP's own probe (the module docstring), as in the tests
+    # below: the default chooser is the Sigma/Pi one since e0e498163e.
     layer = OperationSelectionLayer(
-        d_model=4, ops=[_SymmetricCandidate(), _SymmetricCandidate()])
+        d_model=4, ops=[_SymmetricCandidate(), _SymmetricCandidate()], sigma_pi=False)
     chooser = layer.chooser
     pair = torch.tensor([[[0.9, -0.4, 0.2, 0.7], [-0.1, 0.8, -0.5, 0.3]]])
     x = torch.cat((pair, pair.flip(1)))

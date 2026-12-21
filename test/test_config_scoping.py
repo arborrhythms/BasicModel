@@ -159,6 +159,10 @@ class TestCreateFromConfig(unittest.TestCase):
             self.assertEqual(sum(fixed), len(formal_arguments(TheGrammar.rules_upward))
                              + len(operation_names(TheGrammar.rules_upward)))
             full = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
+            # The sparse graph also seats the rows a full receptive field
+            # is promoted to, one page of them by default.
+            pages = int(TheXMLConfig.get('architecture.promotionPages', default=1))
+            full += min(ConceptualSpace.PROMOTED_ROWS, full) * pages
             self.assertEqual(seats, tuple(f + full for f in fixed))
             # Order zero's room is its nOutput beside its own seats.
             self.assertEqual(owner._order_caps()[0], 3 + seats[0])

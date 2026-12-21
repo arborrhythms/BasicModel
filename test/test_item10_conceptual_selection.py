@@ -38,7 +38,7 @@ def test_equal_mass_implications_and_unexpected_evidence_can_change_choice(monke
     def forbidden(*args, **kwargs):
         raise AssertionError("menu scoring descended into sensory space")
 
-    for name in ("above", "reverse", "rows_asked", "rows_asked_lanes"):
+    for name in ("descend_orders", "reverse", "rows_asked", "rows_asked_lanes"):
         monkeypatch.setattr(Salience, name, forbidden)
     net = _networks()
     # A controlled readout, independent of any training outcome. Concepts
@@ -90,19 +90,3 @@ def test_withheld_detail_cannot_enter_visible_context_or_its_gradient():
     assert gradient[visible].any()
 
 
-def test_mixed_projection_demand_uses_one_dispatch_packet():
-    from SentenceAttends import _projection_demand
-    from bench_sentence_speed import _run_host_read_census
-    names = ('dequeue', 'imagine', 'visualize', 'act')
-
-    def dispatch(trees, look, stroke=None):
-        scheduled = (None, None, None, torch.tensor(look), None, None, torch.tensor(trees),
-                     None, None, None, stroke)
-        return _projection_demand(scheduled, names)
-
-    assert dispatch([0, -1], [False, False]) == (False, False, {0, -1})
-    assert dispatch([1, 3], [False, True]) == (True, True, {1, 3})
-    result, reads = _run_host_read_census(
-        lambda: dispatch([1, 2], [False, False], torch.tensor([True, False])))
-    assert result == (False, True, {1, 2})
-    assert reads['by_method'] == {'tolist': 1}

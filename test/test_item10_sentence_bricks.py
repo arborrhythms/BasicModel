@@ -2,9 +2,7 @@
 import pytest
 import torch
 
-from Attention import stage_choices
 from data import SentenceStreamDataset
-from SentenceCredit import chooser_entropy, segment_score_function
 
 
 @pytest.mark.parametrize('count', [1, 2, 4, 8])
@@ -31,49 +29,6 @@ def test_cursor_refuses_clipping():
     ds = SentenceStreamDataset(['a', 'b c'], 1)
     with pytest.raises(ValueError):
         ds.sentence_brick(2, max_words=1, word_counter=lambda s: len(s.split()))
-
-
-def choose(scores, idle, pending):
-    live = torch.ones_like(pending)
-    # look, done, rule, push, act, dequeue
-    return stage_choices(scores, torch.ones_like(scores, dtype=torch.bool), idle,
-                         pending, live, live, pending, 2, 3, 4, 6, 4, 0.)
-
-
-def test_release_precedes_refill_and_done_cancels_both():
-    scores = torch.tensor([[4., -1., -1., 2., 1., -1.],
-                           [4., -1., -1., -1., 1., -1.],
-                           [4., 8., -1., 2., 1., -1.],
-                           [4., -1., -1., -1., 1., 2.]])
-    result = choose(scores, torch.zeros(4, 3), torch.ones(4, dtype=torch.bool))
-    assert result['looks'].tolist() == [True, False, False, False]
-    assert result['push'].tolist() == [True, False, False, False]
-    assert result['stroke'].tolist() == [True, True, False, True]
-    assert result['tree'].tolist() == [-1, -1, -1, 1]
-    assert result['stages'].actions.tolist() == [[0, 3, 4], [6, 6, 4], [6, 6, 1], [6, 5, 4]]
-
-
-@pytest.mark.parametrize('backend', ['aot_eager', 'inductor'])
-def test_stage_graph_and_independent_gradients(backend):
-    def step(scores, idle):
-        s = choose(scores, idle, scores[:, 0] > 0)['stages']
-        valid = s.logits.isfinite().sum(-1) > 1
-        policy, _ = segment_score_function(s.probability, torch.ones_like(scores[:, :3]),
-                                            valid, torch.ones_like(idle))
-        return s.actions, policy - chooser_entropy(s.logits, valid)
-
-    scores = torch.tensor([[4., -1., -1., 2., 1., -1.],
-                           [4., 8., -1., 2., 1., -1.]], requires_grad=True)
-    idle = torch.zeros(2, 3, requires_grad=True)
-    ref = step(scores, idle)
-    got = torch.compile(step, backend=backend, fullgraph=True)(scores, idle)
-    torch.testing.assert_close(got, ref)
-    def grads(result):
-        return torch.autograd.grad(result[1].sum(), (scores, idle))
-    actual = grads(got)
-    torch.testing.assert_close(actual, grads(ref))
-    assert actual[1][0].ne(0).all()
-    assert actual[1][1, :2].eq(0).all()
 
 
 def test_stage_boundary_pads_then_resumes():
@@ -234,6 +189,7 @@ def test_pipelined_clause_credit_gives_done_zero_remaining_cost():
 
 
 def test_pipelined_stage_selection_and_progress_idle_aot_fullgraph():
+    from Attention import stage_choices
     from AttentionNetwork import AttentionNetwork
     from SentenceCredit import reading_pressure
     net = AttentionNetwork(
@@ -253,7 +209,10 @@ def test_pipelined_stage_selection_and_progress_idle_aot_fullgraph():
         unseen_pending = s[:, 0] <= 0
         zeros = torch.zeros(2, dtype=torch.bool)
         idle = net.progress_idle_scores(idle, s.shape[1], unseen_empty, unseen_pending, zeros, zeros)
-        st = choose(s, idle, s[:, 0] > 0)['stages']
+        live = torch.ones(2, dtype=torch.bool)
+        # look, done, rule, push, act, dequeue
+        st = stage_choices(s, torch.ones_like(s, dtype=torch.bool), idle,
+                           live, live, s[:, 0] > 0, 2, 3, 4, 6, 4, 0.)['stages']
         loss = reading_pressure(st.logits[:, None], torch.ones(2, 1, dtype=torch.bool),
                                 torch.zeros(2, 1, dtype=torch.bool), torch.ones(2, 1, dtype=torch.bool), 3, 4)
         return st.actions, loss.sum()

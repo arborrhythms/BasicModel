@@ -290,10 +290,16 @@ class IdeaCache:
     def _carry_events(self, source, target):
         """Source events are kept by row. Name them by the row of ``target``."""
         rows = source.__dict__.get('_source_event_of_row')
-        if rows is None and target is not self.store:
+        if rows is None:
+            if target is self.store:
+                # The trial holds no events of rows the durable store has
+                # none for. Nothing stands in their place: an empty map
+                # would be committed back as state of the durable store.
+                target.__dict__.pop('_source_event_of_row', None)
+                target.__dict__.pop('_source_event_map', None)
             return
         moved = {}
-        for row, event in (rows or {}).items():
+        for row, event in rows.items():
             seat = target.index_of_row(source.row_name(row))
             if seat is not None:
                 moved[seat] = event

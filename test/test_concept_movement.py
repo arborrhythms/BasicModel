@@ -33,6 +33,9 @@ def test_positive_pi_and_sigma_preserve_coordinate_order_without_negation():
     x = torch.rand(32, 4, 2)
     y = x + torch.rand_like(x) * (1 - x)
     for layer in (Pi4(4, 4, lane_dim=-1), Sigma4(4, 4, nonneg=True)):
+        # The claim is of the maps themselves. Column normalization divides
+        # by what else is lit, so more evidence elsewhere can lower a read.
+        layer.normalized = False
         assert torch.all(layer(x) <= layer(y))
     # Negation swaps support and counterevidence, reversing truth order.
     truth = torch.tensor([[.25, .75], [.75, .25]])

@@ -6,7 +6,7 @@ from time import perf_counter
 from types import CodeType
 
 
-def measure(invoke, *, synchronize=None, single_pump=False):
+def measure(invoke, *, synchronize=None):
     """Time disjoint forward stages, including the initial choice.
 
     Charge unclassified body work (grammar, STM and loop bookkeeping) to
@@ -22,20 +22,18 @@ def measure(invoke, *, synchronize=None, single_pump=False):
                 if isinstance(c, CodeType) and c.co_name == "_body_step")
     stages = {body: "Cognition", Attends._choose_round.__code__: "Attention",
               Attends._step_round.__code__: "Sensation", Attends._act.__code__: "Action"}
-    if single_pump:
-        import GraphPump
-        from Spaces import ConceptualSpace
-        # Keep the old aggregate for other schedules. These stages are
-        # exclusive, so Action time is removed from Descent.
-        import GraphTree
-        stages[GraphPump.act.__code__] = "Action"
-        rule = GraphTree.attach.__code__
-        stages.update({Attends._pump_up.__code__: "Ascent",
-                       ConceptualSpace.descend.__code__: "Descent",
-                       GraphPump.enqueue.__code__: "Enqueue",
-                       rule: "Rule",
-                       Attends._field_step.__code__: "Field",
-                       GraphPump.register.__code__: "Feedback"})
+    import GraphPump
+    from Spaces import ConceptualSpace
+    # These stages are exclusive, so Action time is removed from Descent.
+    import GraphTree
+    stages[GraphPump.act.__code__] = "Action"
+    rule = GraphTree.attach.__code__
+    stages.update({Attends._pump_up.__code__: "Ascent",
+                   ConceptualSpace.descend.__code__: "Descent",
+                   GraphPump.enqueue.__code__: "Enqueue",
+                   rule: "Rule",
+                   Attends._field_step.__code__: "Field",
+                   GraphPump.register.__code__: "Feedback"})
     forecast = OccurrenceCredit.forecast.__code__
     descents = (Salience.descend_orders.__code__, Salience.reverse.__code__, Salience.rows_asked_lanes.__code__)
     seconds, calls, traversals = Counter(), Counter(), Counter()
@@ -68,8 +66,7 @@ def measure(invoke, *, synchronize=None, single_pump=False):
         if synchronize is not None and code in stages:
             synchronize()
         if code is Attends._choose_round.__code__ and result is not None:
-            if getattr(sys._getframe(1).f_locals['self'].model, 'single_pump', False):
-                masks.append((result[3], result[10], result[7]))
+            masks.append((result[3], result[10], result[7]))
         if code is completed:
             owner = sys._getframe(1).f_locals['self']
             count = owner._decision_count
@@ -148,7 +145,7 @@ def measure_work(invoke, synchronize):
 
     def leave(code, offset, result):
         if code is choice:
-            if result is not None and getattr(sys._getframe(1).f_locals['self'].model, 'single_pump', False):
+            if result is not None:
                 frame = sys._getframe(1).f_locals
                 record(result, (frame['open_rows'], result[0].closed))
             return

@@ -41,11 +41,17 @@ def _cs(nS=64, order=3, dim=_D, *, batch_size=1, order_limit=None, order_reserva
     )
     from util import TheXMLConfig
     TheXMLConfig.data['architecture']['training']['batchSize'] = batch_size
+    # These fixtures assert the literal arithmetic of a concept row: each
+    # entry's weight as written, with no column normalization (the default
+    # since ca71a1bfbf). Normalized reads have their own tests.
+    TheXMLConfig.data['architecture']['NormalizeConcepts'] = False
     cs = Spaces.ConceptualSpace([nP, dim], [nS, dim], [nS, dim],
         order_limit=max(1, order) if order_limit is None else order_limit,
         order_reservations=order_reservations)
     object.__setattr__(cs, "_symbolic_order", order)
     object.__setattr__(cs, "_serial", False)
+    # The percept field's values as read, not divided by their column sum.
+    cs.normalize_percepts = False
     return with_definitions(cs)
 
 

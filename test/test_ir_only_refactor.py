@@ -236,15 +236,18 @@ class TestReconstructConceptsLoss(unittest.TestCase):
             hasattr(m, "_run_pipeline_rev"),
             "the head-seeded _run_pipeline_rev primitive was removed; "
             "reconstruction is unconditionally concepts-seeded")
+        # The conceptual field enters the way down at ``_reverse_field``:
+        # ``reverse`` takes it there, and so does the reconstruction that
+        # follows a pump's own opening prediction (23087a81f7), which paints
+        # that field without a second walk through ``reverse``.
         seeds = []
-        original = m.reverse
+        original = m._reverse_field
 
-        def spy(x, *, field):
-            if field is not None:  # a pump's own command opens no field
-                seeds.append(field)
-            return original(x, field=field)
+        def spy(sub, field):
+            seeds.append(field)
+            return original(sub, field)
 
-        m.reverse = spy
+        m._reverse_field = spy
         m.eval()
         loader = m.inputSpace.data.data_loader(
             split="train", num_streams=2)

@@ -126,10 +126,6 @@ def test_basic_model_viterbi_and_sigmapi_xml_roundtrip(tmp_path):
     cfg_path = tmp_path / 'mm_viterbi_sigmapi.xml'
     cfg_path.write_text(
         base_xml
-        # Here the critic is deliberately optimizer-owned. Inverse
-        # ownership and parameter updates are checked separately below.
-        .replace('<architecture>', '<architecture><sparseGraph>false</sparseGraph>')
-        .replace('<training>', '<training><inverseSigmaPi>false</inverseSigmaPi>')
         .replace('<batchSize>1</batchSize>', '<batchSize>2</batchSize>')
         .replace('<attentionBudget>6</attentionBudget>', '<attentionBudget>8</attentionBudget>')
         .replace(
@@ -153,11 +149,14 @@ def test_basic_model_viterbi_and_sigmapi_xml_roundtrip(tmp_path):
         opt = model.getOptimizer()
         owners = model.objective_parameter_groups(opt)
         vh_params = tuple(model.attention_network.value_head.parameters())
-        assert 'chooser' in owners and all(
-            any(p is vp for p in owners['chooser']) for vp in vh_params
-        )
+        # The sparse graph trains by the inverse (``inverseSigmaPi``): no
+        # optimizer group holds the critic, and the epoch still teaches it.
+        assert 'chooser' in owners and not any(
+            p is vp for group in owners.values() for p in group for vp in vh_params)
+        before = [p.detach().clone() for p in vh_params]
         model.runEpoch(optimizer=opt, batchSize=2, split='train', max_batches=1)
         assert all(torch.isfinite(p).all() for p in vh_params)
+        assert any(not torch.equal(p.detach(), q) for p, q in zip(vh_params, before))
     finally:
         from util import TheXMLConfig
         TheXMLConfig.set('architecture.viterbiCredit', True)

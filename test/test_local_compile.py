@@ -87,7 +87,7 @@ def test_dynamic_wff_order_reductions_share_first_specialization(monkeypatch):
         return fn
 
     monkeypatch.setattr(util, 'compile', compile_region)
-    model = SimpleNamespace(no_backprop=True, single_pump=True, sparse_graph=True,
+    model = SimpleNamespace(no_backprop=True, sparse_graph=True,
                             parallel_wff=True, dynamic_batch_rounds=120)
     BasicModel._enable_sentence_regions(model, 'inductor', 'mps')
     kernels = model._compiled_sentence_regions

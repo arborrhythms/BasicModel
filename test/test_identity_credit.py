@@ -118,7 +118,8 @@ def test_region_end_survives_state_stamp_and_tree_join():
     with torch.no_grad():
         registry.grid.copy_(torch.arange(16, device=registry.grid.device)[:, None])
     span = torch.tensor([[[6, 9], [2, 5]]])
-    code = registry.span_band(span)
+    # The where code of a span is the registry's band of its two occupied endpoints.
+    code = registry.span_band(span).detach()
     assert code[0, :, POINT_WIRES].tolist() == [8., 4.]
     clock = torch.ones(1, 2, 4)
     all_wires = torch.cat((code, clock), -1)

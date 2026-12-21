@@ -273,9 +273,9 @@ class AttentionNetwork(nn.Module):
             layer = nn.Linear(inputs, self.width, bias=False)
             nn.init.zeros_(layer.weight)
             return layer
+        self.has_stm = bool(encoding.stm_width)
         if self.use_sigma_pi:
             # One encoder over the whole encoding Attention reads.
-            self.has_stm = bool(encoding.stm_width)
             total_in = encoding.fields_width + 8 + encoding.proprio_width + (encoding.stm_width or 0)
             self.encoder = sigma_pi_stack(total_in, self.width, self.width, live=True)
             self.stm_proj = None
@@ -284,8 +284,6 @@ class AttentionNetwork(nn.Module):
             self.tail_proj = silent(8)
             self.proprio_proj = silent(encoding.proprio_width)
             self.stm_proj = silent(encoding.stm_width) if encoding.stm_width else None
-        # DEPRECATED(remove) 2026-12-21: constant since the pipelined schedule was removed; the branches that test it false are dead.
-        self.synchronous_rounds = True
         if self.sigma_pi_critic:
             self.viterbi_credit = True
             self.encoder.requires_grad_(False)
@@ -400,7 +398,6 @@ class AttentionNetwork(nn.Module):
         memo[id(self)] = result
         nn.Module.__init__(result)
         result.width = self.width
-        result.synchronous_rounds = self.synchronous_rounds
         result.viterbi_credit = self.viterbi_credit
         result.use_sigma_pi = self.use_sigma_pi
         for name in ('has_stm', 'sigma_pi_critic', 'field_width', 'field_rank'):
@@ -447,14 +444,18 @@ class AttentionNetwork(nn.Module):
         owner = getattr(self.operation_layer, '_rule_owner', None)
         if getattr(owner, 'sensory_field_enabled', False):
             if self.use_sigma_pi:
-                menu = ((f'op_head.stages.{len(self.op_head.stages) - 1}.sigma.weight', 0), ('progress_menu', 1))
+                # A Sigma has two output literals (for, against) to each
+                # menu entry, side by side in its rows, and an offset to each.
+                last = f'op_head.stages.{len(self.op_head.stages) - 1}.sigma.'
+                menu = ((last + 'weight', 0, 2), (last + 'bias', 0, 2), ('progress_menu', 1, 1))
             else:
-                menu = (('op_head', 0), ('op_bias', 0), ('progress_menu', 1))
-            for name, axis in menu:
+                menu = (('op_head', 0, 1), ('op_bias', 0, 1), ('progress_menu', 1, 1))
+            for name, axis, rows in menu:
                 saved = state_dict.get(prefix + name)
-                target = current[name]
-                if saved is not None and saved.shape == target.narrow(axis, 0, target.size(axis) - 1).shape:
-                    extra = target.narrow(axis, target.size(axis) - 1, 1)
+                target = current.get(name)
+                if (saved is not None and target is not None
+                        and saved.shape == target.narrow(axis, 0, target.size(axis) - rows).shape):
+                    extra = target.narrow(axis, target.size(axis) - rows, rows)
                     state_dict[prefix + name] = torch.cat((saved, extra.detach().to(saved)), axis)
         if self.use_sigma_pi:
             # Dense heads of an earlier checkpoint are not read by the stacks.

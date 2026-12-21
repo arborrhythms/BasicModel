@@ -1767,9 +1767,14 @@ def test_step5_compact_back_rows_and_salience_above_parity():
             moved, absolute, present = (pi.back_logs(x, symbols) for x in (
                 ratio, request, (~have & asked).to(values)))
             own = values[:room]
-            # Uncharted, a share of a request is at most one.
-            relative = (torch.log(own.clamp_min(tiny)) + moved).clamp_max(12. if charted else 0.)
-            relative = torch.where(moved == 0, own, torch.exp(relative))
+            # Uncharted, a share of a request is at most one. Charted, a
+            # factor rises no further than the greatest product asked for in
+            # its reading, or one if that is greater (d4ed4ad7dc).
+            relative = torch.exp((torch.log(own.clamp_min(tiny)) + moved).clamp_max(12. if charted else 0.))
+            if charted:
+                ceiling = given.detach().amax(0, keepdim=True).clamp_min(1.)
+                relative = torch.minimum(relative, torch.maximum(ceiling, own))
+            relative = torch.where(moved == 0, own, relative)
             direct = torch.where(present != 0, torch.exp(absolute.clamp_max(0.)), 0.)
             updated = torch.where(direct > relative, direct, relative)
             values = torch.cat((updated, values[room:]))

@@ -24,7 +24,7 @@ def test_sparse_pump_uses_exact_seats_and_compiled_inner_kernels(monkeypatch):
     def capture(fn, **kw):
         return lambda *args: fn(*args)
     monkeypatch.setattr(util, 'compile', capture)
-    model = SimpleNamespace(no_backprop=True, single_pump=True, sparse_graph=True)
+    model = SimpleNamespace(no_backprop=True, sparse_graph=True)
     BasicModel._enable_sentence_regions(model, 'inductor', 'mps')
     regions = model._compiled_sentence_regions
     assert not model._compiled_narrow

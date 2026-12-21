@@ -16658,9 +16658,6 @@ class ConceptualSpace(Space):
             interval_capacity=getattr(isp, '_interval_capacity', None),
             delivery_capacity=(getattr(isp, '_delivery_capacity', None)
                                if getattr(model, '_staged_concepts_in', None) is percepts[3] else None),
-            # A packed pump reads one sentence window at a time. The legacy
-            # LookNetwork seat limit applies to its encoder, not the backing bank.
-            shared_encoding=not getattr(model, 'single_pump', False),
             dtype=self.similarity_codebook.W.dtype, when=when,
             delivered=(getattr(isp, '_delivered_length', None)
                        if getattr(model, '_staged_concepts_in', None) is percepts[3] else None),
@@ -16982,15 +16979,13 @@ class ConceptualSpace(Space):
                             proprio=None, return_pooled=False, partitioned=False, sensed=None):
         """One Sigma step over the given percept rows and their evidence
         lanes, and over proprioception's rows where ``proprio`` gives them."""
-        # The opt-in synchronous path gathers each stream's own row
-        # addresses from one Sigma layout. The legacy path preserves the
-        # original accumulation order for shared LDU parameter gradients.
-        model = getattr(self, '_model', None)
-        batched = (getattr(model, 'project_on_demand', False)
-                   and getattr(model, 'synchronous_rounds', False))
+        # The opt-in path gathers each stream's own row addresses from one
+        # Sigma layout. The other preserves the original accumulation
+        # order for shared LDU parameter gradients.
+        batched = getattr(getattr(self, '_model', None), 'project_on_demand', False)
         # Frozen inverse-trained Sigma weights do not accumulate an LDU
         # parameter gradient. All streams can read this layout together.
-        if getattr(model, 'single_pump', False) and getattr(getattr(self, 'order_zero', None), '_inverse_local', False):
+        if getattr(getattr(self, 'order_zero', None), '_inverse_local', False):
             batched = True
         if not partitioned and getattr(self, 'normalize_percepts', False):
             from SigmaPiOperator import divider
