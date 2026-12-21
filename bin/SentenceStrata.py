@@ -411,7 +411,15 @@ class SentenceStrata(nn.Module):
     def capture(self, program, language, stream, *, after=0, kept_tree=None):
         self._names = max(self._names, int(after))
         indices = range(self.trials*stream, self.trials*(stream+1))
-        index = next((i for i in indices if self._leases[i] is None or self._leases[i]() is None), None)
+        def free():
+            return next((i for i in indices if self._leases[i] is None or self._leases[i]() is None), None)
+        index = free()
+        if index is None:
+            # A tree, its trace and its program refer to one another, so a
+            # dropped trial holds its lease until the cycle is collected.
+            import gc
+            gc.collect()
+            index = free()
         if index is None:
             raise OverflowError('all constructed sentence trials are still retained')
         if len(program.leaves) > self.words or len(program.actions) - len(program.leaves) > self.operators:

@@ -156,13 +156,26 @@ def test_at_its_start_the_read_changes_no_score(built):
     assert torch.equal(chooser.seat_match, torch.eye(len(chooser.seat_match)))
     assert chooser.prefix_projection.shape == (chooser.hidden, len(chooser.seat_match) + FLAGS)
     assert not chooser.prefix_projection.any() and not chooser.flag_weight.any()
-    tree = grown(language)
+    tree, other = grown(language), grown(language, rules=False)
     attention = built.attention_network
     h = torch.randn(2, attention.width)
     with torch.no_grad():
         without = attention.scores(h)
         with_read = attention.scores(h, tree)
-    assert torch.equal(without, with_read)
+        if not chooser.use_sigma_pi:
+            assert torch.equal(without, with_read)
+            return
+        # What the read gives the head is nothing, whatever stands in the tree.
+        rows = node_rows(language, tree)
+        assert not chooser.read_prefix(rows, layer._menu_seats).any()
+        # A live Sigma/Pi head reads nothing as its two independent literal
+        # lanes' difference (e81babb6e4), which is one value and not exactly
+        # zero: every rule's score takes that one value, the same for every
+        # tree, and no rule's score moves against another's.
+        added = chooser.score_prefix(rows, layer._menu_seats)
+        assert torch.equal(added, added[:1, :1].expand_as(added))
+        assert torch.equal(with_read, without + added.to(without))
+        assert torch.equal(with_read, attention.scores(h, other))
 
 
 def test_once_taught_a_rules_score_reads_what_stands_in_the_tree(built):
