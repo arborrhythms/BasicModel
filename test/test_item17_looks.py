@@ -381,10 +381,14 @@ def test_15_what_the_request_learns_of_the_what_and_a_word_present_by_degree(tmp
         model.End()
 
 
-def test_38a_the_pump_takes_every_unit_once(tmp_path, monkeypatch):
-    """With each push supplied the pump takes each unit of a sentence once:
-    none twice, none left, one round a unit and one more to stop. The order
-    is the draw's."""
+def test_38a_the_pump_reads_every_unit_whole_or_letter_by_letter(tmp_path, monkeypatch):
+    """With each push supplied the pump leaves no unit of a sentence unread
+    and reads none twice over: a unit is taken in one push, as a whole, or in
+    one push a letter (``BasicPercepts.consume`` withdraws every cover of
+    what a push took, so no letter comes again). One round a push and one
+    more to stop. Which of the two a unit gets, and the order, are the
+    draw's."""
+    from collections import Counter
     from test_item18_expect import read
     from taught_cut import taught_cut
     import DebugTrace
@@ -408,12 +412,14 @@ def test_38a_the_pump_takes_every_unit_once(tmp_path, monkeypatch):
             rounds = [event for event in events if event['event'] == 'choice']
             # A delimiter is a unit as a word is: it is taken, and not interpreted.
             units = model.perceptualSpace._forward_input['unit_spans'][0]
-            count = int((units[:, 1] > units[:, 0]).sum())
-            taken = [a for a in reading['actions'][0] if a >= 0]
-            assert sorted(taken) == list(range(count)), (text, taken)
-            assert all(reading['accepted'][0][:count])
+            letters = [int(end - start) for start, end in units.tolist() if end > start]
+            taken = Counter(a for a in reading['actions'][0] if a >= 0)
+            assert sorted(taken) == list(range(len(letters))), (text, taken)
+            assert all(taken[unit] in (1, size) for unit, size in enumerate(letters)), (text, taken, letters)
+            assert all(reading['accepted'][0][:len(letters)])
             pushes = [int(event['push'][0]) for event in rounds]
-            assert pushes == [1] * count + [0], (text, pushes)
+            assert pushes == [1] * sum(taken.values()) + [0], (text, pushes)
+            print(text, dict(taken))
     finally:
         model.End()
         DebugTrace.close()
