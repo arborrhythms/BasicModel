@@ -89,31 +89,31 @@ def observe_ordered(tensors, rate, keep):
         denominators = total.clamp_min(1.)
         # Resolve the six input views once per tile. Only the recurrence
         # itself depends on the previous unit.
-        units = zip(counts.unbind(), present.unsqueeze(-1).unbind(), held.unbind(),
-                    denominators.unbind(), others.unbind(), steps.unbind(), strict=True)
+        units = zip(counts.unbind(), present.unsqueeze(-1).unbind(), held.unsqueeze(-1).unbind(),
+                    denominators.unbind(), others.unbind(), steps.unsqueeze(-1).unbind(), strict=True)
+        n = n.unsqueeze(-1)
         for weight, here, mask, denominator, other, step in units:
             centre = (weight @ codes) / denominator
             drawn = codes + rate * (centre - codes)
-            away = drawn - drawn[other]
+            away = drawn - drawn.index_select(0, other)
             drawn = drawn + rate / 4 * away / (away.norm(dim=-1, keepdim=True) + _TINY)
             drawn = drawn / drawn.norm(dim=-1, keepdim=True).clamp_min(1.)
             codes = torch.where(here, drawn, codes)
             x = (weight @ codes) / denominator
             grown = n * keep + 1
             a = grown.reciprocal()
-            on = mask[:, None]
-            mean = torch.where(on, mean + a[:, None] * (x - mean), mean)
+            mean = torch.where(mask, mean + a * (x - mean), mean)
             offset = x - mean
-            negative = (offset * centroid).sum(-1) < 0
+            negative = (offset * centroid).sum(-1, keepdim=True) < 0
             # The winner, the stored centroid or its reflection: the stored
             # one is the running mean of the points it won and of the
             # negated points its reflection won.
-            reflected = torch.where(negative[:, None], -offset, offset)
-            drawn = centroid + step[:, None] * (reflected - centroid)
-            centroid = torch.where(on, drawn, centroid)
+            reflected = torch.where(negative, -offset, offset)
+            drawn = centroid + step * (reflected - centroid)
+            centroid = torch.where(mask, drawn, centroid)
             n = torch.where(mask, grown, n)
             sides.append(negative)
-    return [codes, mean, centroid, n, visits[-1].clone(), torch.stack(sides)]
+    return [codes, mean, centroid, n.squeeze(-1), visits[-1].clone(), torch.stack(sides).squeeze(-1)]
 
 
 @torch.library.custom_op('basicmodel::member_scan', mutates_args=())

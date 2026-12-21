@@ -239,7 +239,8 @@ def _spelling_inventory(basic):
         for part in sorted(witnessed):
             wholes.append(n)
             parts.append(part)
-    pull = tuple(torch.tensor(indices, device=device, dtype=torch.long) for indices in (wholes, parts))
+    pull = torch.tensor([wholes, parts], dtype=torch.long, device="cpu").to(
+        device, non_blocking=True).unbind(0)
     result = (rows, table, pull)
     basic.__dict__['_reconstruction_codebook'] = (key, result)
     return result
@@ -412,10 +413,21 @@ def _form_cover(padded, spellings, positions):
     # For a single very long run use the same product one offset at a time.
     if batch * count * size * width <= 1 << 22:
         taken = padded.index_select(1, spellings.clamp_min(0).T.reshape(-1))
-        taken = torch.where(present, taken.reshape(batch, size, count, width), 1.)
+        taken = taken.reshape(batch, size, count, width)
+        # The gather owns this workspace. In an eager drain the first plane
+        # doubles as the running product, without another full mask result.
+        reuse = not torch.is_grad_enabled() and not torch.compiler.is_compiling()
+        if reuse:
+            taken.masked_fill_(~present, 1.)
+        else:
+            taken = torch.where(present, taken, 1.)
         presence = taken[:, 0, :, :positions]
         for offset in range(1, size):
-            presence = presence * taken[:, offset, :, offset:offset + positions]
+            term = taken[:, offset, :, offset:offset + positions]
+            if reuse:
+                presence.mul_(term)
+            else:
+                presence = presence * term
     else:
         presence = padded.new_ones(batch, count, positions)
         for offset in range(size):
@@ -423,7 +435,7 @@ def _form_cover(padded, spellings, positions):
             presence = presence * torch.where(present[offset], values, 1.)
     cover = presence.clone()
     for offset in range(1, min(size, positions)):
-        cover[..., offset:] += presence[..., :positions - offset] * (spellings[:, offset, None] >= 0)
+        cover[..., offset:] += presence[..., :positions - offset] * present[offset]
     return cover
 
 
@@ -497,8 +509,16 @@ def where_match(wires, grid, axes, sharpness, *, tiled=False, tile_elements=None
     if text_range is not None:
         # Softmax and ties still include all address spaces. Only text survives
         # the drain, so never allocate the full batch by inventory result.
+        # Only one axis difference is live at once. Budget for the largest
+        # compressed difference and its norm plus four full address vectors
+        # (accumulator, restored term, sum and softmax). Explicit diagnostic
+        # tile sizes still use the original full-grid convention.
+        scratch = None
+        if compact and tile_elements is None:
+            scratch = 4 * len(grid) + max((hi - lo + 1) * len(axis)
+                                          for lo, hi, axis, _ in compact)
         return _where_tiles(wires, grid, distances, sharpness, tile_elements or 1 << 21,
-                            text_range=text_range)
+                            text_range=text_range, scratch=scratch)
     if (tiled and not torch.compiler.is_compiling() and not torch.is_grad_enabled()
             and (tile_elements is not None or wires.numel() * len(grid) > 1 << 24)):
         # Keep the full address axis and the exact same softmax in each
@@ -520,10 +540,10 @@ def where_match(wires, grid, axes, sharpness, *, tiled=False, tile_elements=None
     return torch.softmax(-sharpness * distance, -1)
 
 
-def _where_tiles(wires, grid, distances, sharpness, elements=1 << 21, *, text_range=None):
+def _where_tiles(wires, grid, distances, sharpness, elements=1 << 21, *, text_range=None, scratch=None):
     rows = wires.reshape(-1, wires.shape[-1])
     lo, hi = text_range if text_range is not None else (0, len(grid))
-    step = max(1, elements // (rows.size(1) * len(grid)))
+    step = max(1, elements // (scratch or rows.size(1) * len(grid)))
     result = grid.new_empty(len(rows), hi - lo, dtype=torch.promote_types(wires.dtype, grid.dtype))
     for offset in range(0, len(rows), step):
         tile = rows[offset:offset+step]
@@ -651,7 +671,8 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
         held = reverse(cs, concepts, rows, charted=True, present_only=not is_held,
                        learning=learning)
         value = concepts
-    kept = kept.to(device=held.device)
+    if kept.device != held.device:
+        kept = kept.to(device=held.device, non_blocking=True)
     has_rows = bool(len(rows))
     # Each row's presence, signed: a row below zero is not the greatest
     # where any row is above zero, and in the what's mixture it weighs
@@ -672,7 +693,8 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     value = value[..., 0]
     # The .what against the percept codebook: each leaf's graded amount of
     # each byte at each offset of the percept it recreates.
-    table = table.to(value.device)
+    if table.device != value.device:
+        table = table.to(value.device, non_blocking=True)
     P, L = table.shape
     position = index_range(L, value.device)
     if P:
@@ -687,7 +709,7 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     # The .where wires against the grid; a reading with no wires has no place.
     t0, t1 = registry._ranges['text']
     grid = registry.grid.detach().to(value.device).float()
-    wires = field.wires.to(value.device).float()
+    wires = field.wires.to(device=value.device, dtype=torch.float32, non_blocking=True)
     tiled = bool(getattr(model, 'rounds_per_commit', 0) or getattr(model, 'no_backprop', False))
     restrict = tiled and not torch.compiler.is_compiling() and not torch.is_grad_enabled()
     q = where_match(wires, grid, registry.axes, float(TheXMLConfig.get('architecture.reconstructionWhereSharpness')),
@@ -750,11 +772,12 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     if said is not None:
         rows, starts = said[..., 0], said[..., 1]
         C = decoder.spellings.shape[1]
-        reach = torch.arange(C, device=value.device)
+        reach = index_range(C, value.device)
         spelt_rows = rows.clamp_min(0)
+        destinations = starts[..., None] + reach
         said_in = ((rows >= 0)[..., None] & (reach < decoder.lengths[spelt_rows][..., None])
-                   & (starts[..., None] + reach < width)).flatten(1)
-        said_at = torch.where(said_in, (starts[..., None] + reach).flatten(1), width - 1)
+                   & (destinations < width)).flatten(1)
+        said_at = torch.where(said_in, destinations.flatten(1), width - 1)
         said_bytes = decoder.spellings[spelt_rows].long().flatten(1)
         with torch.no_grad():
             said_mask = torch.zeros(B, width * 256 + 1, dtype=torch.bool, device=amounts.device)
@@ -781,7 +804,7 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
             strength = strength.scatter_reduce(1, said_at, said_in.to(strength), 'amax', include_self=True)
             selected = selected.scatter(1, torch.where(said_in, said_at, width - 1),
                                         torch.where(said_in, rows_of[said_bytes].clamp_min(0), selected.gather(1, torch.full_like(said_at, width - 1))))
-        positions = torch.arange(1, width + 1, device=value.device)
+        positions = index_range(width + 1, value.device, start=1)
         emitted_end = torch.where((strength > 0).any(0), positions, 0).amax().clamp_min(1)
         # The buffer holds the sentence's extent, so that a percept not put
         # back is missing at its places, and whatever is pasted beyond it.

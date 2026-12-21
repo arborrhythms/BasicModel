@@ -481,7 +481,10 @@ def paired(w, x):
             flat = flat.to(work_dtype)
         # Select a right derivative at zero so a silent head can learn.
         pos = torch.where(w_work >= 0, w_work, 0.)
-        y = pos @ flat.flatten(1) + (-w_work).relu() @ flat.flip(-1).flatten(1)
+        # Contract the direct and crossed source blocks in one launch.
+        edges = torch.cat((pos, (-w_work).relu()), dim=1)
+        poles = torch.cat((flat, flat.flip(-1)), dim=0)
+        y = edges @ poles.flatten(1)
     y = y.reshape(len(w), *x.shape[1:])
     return y if y.dtype == x.dtype else y.to(x)
 
