@@ -68,8 +68,8 @@ def occurrence_gate(events, expected, location, beta, *, two_way=False):
     if location is not None:
         prediction = prediction * location[None].to(events)
     if two_way:
-        from SensoryField import combine_top_down
-        return combine_top_down(events, prediction)
+        from SensoryField import combine_top_down, world_weight
+        return combine_top_down(events, prediction, world_weight(beta))
     return encounter(events, prediction, beta).experience
 
 
@@ -2030,7 +2030,8 @@ class BasicPercepts(nn.Module):
         # reference reads the table of values. Native codes stay live.
         if min(references) < -self.identity_width:
             return self._boundary_codes(references, whole=whole)
-        ids = torch.tensor(references, dtype=torch.long, device='cpu').to(self.value_codes.device, non_blocking=True)
+        from RoundTensors import static_indices
+        ids = static_indices(references, self.value_codes.device)
         return self._native_boundary_codes(ids, whole=whole)
 
     def subspace_bounds(self, row):
@@ -2078,12 +2079,14 @@ class BasicPercepts(nn.Module):
         lengths = list(map(len, groups))
         # The stored links already supply all four index columns. Stage them
         # together, with one device transfer per bank and no persistent copy.
-        columns = torch.tensor(references + addresses + rows + lengths, dtype=torch.long,
-                               device='cpu').to(device, non_blocking=True)
+        from RoundTensors import static_indices
+        columns = static_indices(references + addresses + rows + lengths, device)
         refs, addresses, rows, lengths = columns.split((len(references), len(addresses), len(rows), len(lengths)))
         native = bank.lookup_rows(refs)
         table = native[:, self.identity_width:self.width] if whole else native[:, :width]
-        return fold_boundaries(table.to(self.value_codes), addresses, rows, lengths, whole=whole)
+        if table.device != device or table.dtype != self.value_codes.dtype:
+            table = table.to(self.value_codes, non_blocking=True)
+        return fold_boundaries(table, addresses, rows, lengths, whole=whole)
 
     def _codes_for(self, rows):
         """Read ordinary stored rows together; keep the place-specific value charts."""
@@ -2781,9 +2784,9 @@ class BasicPercepts(nn.Module):
         surface = text.to(torch.uint8).long()
         _, spellings, groups = index_spellings(list(enumerate(forms)), text.device)
         known_forms = set(learned).union(words)
-        metadata = torch.tensor([[ranks.get(form, -1) for form in forms],
-                                 [form in known_forms for form in forms]], device='cpu', dtype=torch.long)
-        rank, membership = metadata.to(text.device, non_blocking=True).unbind()
+        from RoundTensors import static_indices
+        metadata = [ranks.get(form, -1) for form in forms] + [int(form in known_forms) for form in forms]
+        rank, membership = static_indices(metadata, text.device).view(2, len(forms)).unbind()
         known = membership.bool()
         spelled, learned, keys = spelling_occurrences(surface, spellings, groups, rank, known, len(nominated))
         return spelled, learned, keys, text.shape[1], candidates

@@ -92,8 +92,13 @@ class AttentionWork:
         self.present = present
         self.looks = torch.where(present, looks.detach().long(), 0)
         self.reads = torch.zeros_like(self.looks)
-        self.available = torch.tensor([meter.remaining for meter in meters], dtype=torch.long,
-                                      device='cpu').to(self.looks.device, non_blocking=True) - self.looks
+        remaining = [meter.remaining for meter in meters]
+        if remaining and min(remaining) == max(remaining):
+            limits = torch.full_like(self.looks, remaining[0])
+        else:
+            limits = torch.tensor(remaining, dtype=torch.long, device='cpu').to(
+                self.looks.device, non_blocking=True)
+        self.available = limits - self.looks
         require_sentence_tensor((self.looks >= 0) & (self.available >= 0),
                                 'invalid attention work allowance', QueryWorkExhausted, streams=True)
 

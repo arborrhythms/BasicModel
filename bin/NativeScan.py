@@ -632,10 +632,19 @@ class ResidentStages:
         # computed operands can cost more than retaining the result.
         scatter = {torch.ops.aten.slice_scatter.default, torch.ops.aten.select_scatter.default}
         clone = torch.ops.aten.clone.default
+        # Functionalizing repeated journal writes produces a chain of
+        # slice_scatter nodes. Follow the whole private scratch lineage,
+        # never across a scan dependency or an arbitrary computation.
+        scratch = set()
+        for n in before:
+            if n.op == 'placeholder' or n.target in fills:
+                scratch.add(n)
+            elif (n.target in scatter or n.target == clone or n.target in views
+                  or n.target == torch.ops.aten.slice.Tensor) and n.args[0] in scratch:
+                scratch.add(n)
         move = []
         for n in reversed(before):
-            rebuild = n.target in scatter and (
-                n.args[0].op == 'placeholder' or n.args[0].target in fills)
+            rebuild = n in scratch and (n.target in scatter or n.target == torch.ops.aten.slice.Tensor)
             if (rebuild or n.target == clone or n.target in views or
                     (n.target in fills and not n.all_input_nodes)) and (
                     n.users and later.issuperset(n.users)):

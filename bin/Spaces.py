@@ -17787,6 +17787,26 @@ class ConceptualSpace(Space):
         object.__setattr__(self, '_cs_wave_qe', None)
 
     @staticmethod
+    def occurrence_support(values):
+        """Reduce physical rows in one fixed tree, independent of the backend.
+
+        A general sum over disjoint axes can group terms differently in
+        Metal and MLX. One ULP then changes the consumed address. Pair
+        corresponding halves and hold odd tails aside, without padding
+        or rounding away a genuine lead.
+        """
+        if not len(values):
+            return values.sum((0, 3))
+        work = values[..., 0] + values[..., 1]
+        tail = None
+        while len(work) > 1:
+            half = len(work) // 2
+            if len(work) % 2:
+                tail = work[-1] if tail is None else tail + work[-1]
+            work = work[:half] + work[half:2 * half]
+        return work[0] if tail is None else work[0] + tail
+
+    @staticmethod
     def strongest_concept(evidence, rows, ids, live, capacity, *, support=None):
         """One actual concept/reading pair per stream, across all orders.
 
@@ -17833,7 +17853,7 @@ class ConceptualSpace(Space):
         parent = sensory.reading
         observed = (sensory.events > 0).any(3).any(0)     # none, where the bank has no percept row
         mask = observed & (parent >= 0) & live.gather(1, parent.clamp_min(0))
-        support = sensory.values.sum((0, 3))
+        support = self.occurrence_support(sensory.values)
         # Spatial attention already illuminated the occurrence during ascent.
         # Support can break exact ties but cannot overturn a stronger concept.
         peak = self.strongest_concept(field.evidence, inventory, field.concept_ids, mask, self.nVectors,
@@ -17855,11 +17875,9 @@ class ConceptualSpace(Space):
         learning = session.receipts if local else None
         higher = learning
         if learning is not None and getattr(reader.model, 'two_way_pump', False):
-            from GraphPump import WorldReceipts
+            from GraphPump import WorldReceipts, altered_rows
             valid = tick.active & before.current.ne(0).any((1, 2))
-            if tick.highlighted is not None:
-                valid = valid & ~tick.highlighted[1]
-            higher = WorldReceipts(learning, valid)
+            higher = WorldReceipts(learning, valid, altered_rows(tick))
         down, = Salience.imagine(self, (source,),
                                  previous=(None if prior is None else prior.transpose(0, 1),),
                                  replay=True, learning=higher, held=tick.held, original=before.current)
@@ -17867,7 +17885,7 @@ class ConceptualSpace(Space):
 
 
     def bound_content(self, percepts, previous=None, field_caps=None, *, opening=False, row_filter=None,
-                      proprio=None, attachment=None, held=None, sensed=None, prediction=None, alpha=0.):
+                      proprio=None, attachment=None, held=None, sensed=None, prediction=None, alpha=0., beta=.1):
         """Read the conceptual field from the percepts at this look's inventory rows.
         ``proprio`` ``[B, SEATS]``: proprioception's rows, which the order-zero
         Sigma reads beside the percepts' (``ConceptualSpace.proprioceptive_input``)."""
@@ -17884,11 +17902,11 @@ class ConceptualSpace(Space):
         if opening and self.percept_delay:
             previous = zero.new_zeros(self.nVectors, zero.shape[1], 2)
         knowing, acts, selected = self._compose_at_rows(zero, caps, inventory, packed=True, previous=previous, reading=percepts, held=held,
-                                                       prediction=prediction, alpha=alpha, **({} if attachment is None else dict(attachment=attachment)))
+                                                       prediction=prediction, alpha=alpha, beta=beta, **({} if attachment is None else dict(attachment=attachment)))
         return knowing, binding, zero.detach(), acts, selected
 
 
-    def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None, reading=None, attachment=None, held=None, scales=None, prediction=None, alpha=0.):
+    def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None, reading=None, attachment=None, held=None, scales=None, prediction=None, alpha=0., beta=.1):
         """Read each higher order at the seats selected for this look."""
         from ConceptEvidence import symbols, placement, coincidence
         store = _concept_alloc_of(self).layer(0)
@@ -17916,12 +17934,13 @@ class ConceptualSpace(Space):
                 b0 = unexplained_bias(reading.values, oz_u, prev_gain=reading.gain)
             a_0 = concept_softmax(a_0, gains=scales, bias=norm_bias, incoming_bias=b0)
         if prediction is not None:
-            from SensoryField import combine_top_down
+            from SensoryField import combine_top_down, world_weight
+            world = world_weight(beta)
             at = inventory.clamp_min(0)
             prior = (prediction.index_select(0, at) if at.ndim == 1 else
                      prediction[at, torch.arange(B, device=at.device)])
             prior = prior.unsqueeze(2)
-            a_0 = combine_top_down(a_0, prior[:len(a_0)], alpha=alpha)
+            a_0 = combine_top_down(a_0, prior[:len(a_0)], world, alpha=alpha)
         n0 = int(a_0.shape[0])
         field = torch.cat((a_0, a_0.new_zeros(S - n0, B, L, 2)))
         if attachment is not None:
@@ -17997,7 +18016,7 @@ class ConceptualSpace(Space):
                     b_sigma = unexplained_bias(sigma_acts, sigma_u, prev_gain=sigma_gain)
                 candidate = concept_softmax(candidate, gains=scales, bias=norm_bias, incoming_bias=b_sigma)
             if prediction is not None:
-                candidate = combine_top_down(candidate, prior[start:end], alpha=alpha)
+                candidate = combine_top_down(candidate, prior[start:end], world, alpha=alpha)
             rank = symbols(candidate).amax(-1)
             score = None
             if p_rel is not None:
@@ -21009,7 +21028,7 @@ class ConceptualSpace(Space):
                 enabled=getattr(self, 'normalize_percepts', False), bias=getattr(self, 'normalization_bias', False)))
             result = self.bound_content(subspace.percepts, subspace.previous, subspace.caps,
                                         proprio=subspace.proprio, attachment=subspace.attachment, held=held,
-                                        sensed=subspace.sensed, prediction=subspace.prediction)
+                                        sensed=subspace.sensed, prediction=subspace.prediction, beta=subspace.beta)
             # A partial window cannot be indexed as a complete order bank.
             cache = tuple(held) if held and len(held) == len(result[1][0]) - 1 else ()
             return subspace._replace(composition=result, held=cache)

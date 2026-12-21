@@ -1716,6 +1716,9 @@ class Attends:
             if stream_carry is not None and buffer.painted is not None and s.has_act:
                 opening = opening._replace(completed=GraphPump.blank_segments(buffer.painted, stream_plan.max_packed))
             if stagger:
+                width = (len(s.attention_network.encoding._geometry.rows)
+                         if s.attention_network.downward is not None else 0)
+                opening = opening._replace(request=inputs.current.new_zeros((B_init, width, 2)))
                 opening = opening._replace(pending=GraphPump.ReturnPath.capture(opening))
             rounds = (self._compose_rounds, opening)
         else:
@@ -1906,6 +1909,7 @@ class Attends:
                     carry = carry._replace(expected=torch.where(opened, expected, carry.expected),
                                            focus=torch.where(opened, focus, carry.focus))
                     if stagger:
+                        carry = carry._replace(request=torch.where(opened.transpose(0, 1), 0., carry.request))
                         carry = carry._replace(pending=carry.pending.reset(opened.flatten(), carry))
                 import GraphTree
                 place = torch.where(active & (carry.node >= 0), slots[0], -1)
@@ -1946,11 +1950,7 @@ class Attends:
                     # Only the control objective sees the unmet request.
                     geo = s.attention_network.encoding._geometry
                     observed = geo.take(inputs.current.transpose(0, 1)).transpose(0, 1)
-                    from SensoryField import combine_top_down
-                    request = scheduled[-1].detach()
-                    experience = combine_top_down(observed.detach(), request)
-                    gap = (request - experience).relu()
-                    cost = cost + immediate * (gap * geo.live[None, :, None]).amax((1, 2)).clamp_max(1.)
+                    cost = cost + immediate * carry.mental_error(observed, geo.live)
                 if critic:
                     cursor = stream_carry[-1] if stream_carry is not None else turn
                     if not parallel:
@@ -2482,7 +2482,10 @@ class Attends:
                                                             ascent[5].values.detach().amax(2).to(carry.sensed),
                                                             carry.sensed))
                 if stagger:
-                    outgoing = carry.stagger(outgoing)
+                    request = carry.request
+                    if s.attention_network.downward is not None:
+                        request = torch.where(issuing[:, None, None], scheduled[-1].detach(), 0.)
+                    outgoing = carry.stagger(outgoing._replace(request=request))
             elif sync:
                 # read_look already composed the full hierarchy and spread
                 # its selected reading. Field operations own their pump too.
