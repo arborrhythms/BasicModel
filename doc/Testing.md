@@ -13435,3 +13435,153 @@ echo "$r"
   under MPS DeviceContext. Review hub stress, placement, the eight matched
   local factorial cells and the held-out and fresh age results under both
   pump schedules. The old autograd comparison is historical.
+
+### Item 1.0 CPU acceptance follow-up
+
+One CPU thread, AMP and compilation off, local process-tree limit 7,700 MiB.
+The following are focused groups, with overlapping checks across runs.
+
+| Group | Passed | Seconds | Peak MiB |
+|---|---:|---:|---:|
+| Identity credit, direct recall, parthood, placement, parallel WFF, admission and two-way pump | 86 | 157.98 | 3377.17 |
+| Local-only training, resident MLX, MLX training, compiled brick and local compilation | 136 | 460.70 | 4776.30 |
+| Query boundaries and budget, surface capacity, two-place, Stage 5 boundary, flag sweep and paired host | 51 | 21.67 | 618.44 |
+| Exact XOR CLI and bytewise novel spelling | 4 | 51.11 | 1294.22 |
+| SyntheticMath after integrating the panel fix | 16 | 181.30 | 2993.17 |
+| Documentation links, covers and symbol access | 166 | 36.54 | 1003.70 |
+
+SyntheticMath initially passed 15/16. Its update test selected only parameters
+requiring gradients, an empty set after trainer removal. It now verifies that
+the student starts with gradients disabled and changes an existing weight
+without counting a shape change as learning.
+
+With no training-mode override, the fresh MM_early Teacher gate (cost critic,
+batch 16, two epochs maximum) reached 1.00 in 70.436 s at 3143.28 MiB.
+Recall was 8/8, forms 8/8, echo 19/19 and Felix 10/11. Assessment loaded
+the saved age-1.00 checkpoint in a fresh process and scored 1.00 over
+46 sentences in 50.09 s at 1943.98 MiB. These checks preceded the panel
+change. The frozen Stage 5 checkout was at 488a533277. An earlier run was
+discarded because the source changed during measurement.
+
+## MLX recurrent panel regression and fast verification
+
+Performance-only branch `a345ba09fb` from `f473b7c458`. The hardware reference
+is the [partial graduation run](#arborstudio-partial-graduation-96df00d439-and-fast-metal-check-bd09012195).
+The same code is included on the Item 1.0 integration branch.
+
+### Recurrent FX comparison
+
+CPU, one thread, AMP off. Capture the **first admitted recurrent round** on
+the published B=48 S=4 workload, with the benchmark's trial 1, cost critic
+and local learning. Use `reference_scan.CPUScan` in place of the Metal
+runtime. Its `make_fx(torch.func.functionalize(body), tracing_mode="fake",
+_allow_non_fake_inputs=True)` sees the actual carry and invariant inputs.
+Count before executing the first tick. For historical revisions the probe
+summed FX call nodes by ATen target and `numel * element_size` on each
+output's metadata. `NativeScan.lowering_counts` now reports these panel
+sizes directly with `BASICMODEL_MLX_AUDIT=1`. Each row counts a single
+tick before superstep unrolling. No accelerator or synthetic matrix sizes
+were used to measure the graph.
+
+| Revision | Nodes | mm | bmm | cat | stack | cat bytes | stack bytes |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 96df00d439 | 8903 | 79 | 35 | 107 | 60 | 94,287,093 | 26,868,288 |
+| a841235ad0 | 8858 | 54 | 35 | 157 | 60 | 422,508,917 | 26,868,288 |
+| 7247eadc0c side branch | 8907 | 79 | 35 | 107 | 60 | 94,287,093 | 26,868,288 |
+| 6a962af219 DebugTrace merge | 8858 | 54 | 35 | 157 | 60 | 422,508,917 | 26,868,288 |
+| f473b7c458 | 8782 | 48 | 37 | 141 | 64 | 297,148,533 | 114,520,512 |
+| Paired and DNF fix | 8793 | 69 | 35 | 107 | 60 | 94,287,093 | 26,868,288 |
+
+All traces had `narrow=30 checks=90 grouped_checks=21 concat64=13
+three_piece=8 search=2 search_steps=17 topk_sort=2`. Those counters alone
+miss the regression. Combined cat and stack output fell from 392.60 to
+115.54 MiB per tick. Logical tensor bytes measure graph volume. Fusion,
+buffer reuse and memory bandwidth determine actual costs on Metal.
+
+- The one-GEMM rewrite traded 25 matrix multiplies for 50 concatenations
+  on its own branch. The later independent-lane graph still concatenated
+  a float32 activation of shape `[8704,2016,2]` and four of shape
+  `[16282,48,2]` per tick. The fix restores two contractions, including
+  the positive right derivative at zero.
+- The two extra bmm calls stacked `[3,64,65126] × [3,65126,48]` and
+  `[3,32,128] × [3,128,48]`. With mandatory literals, all must be live,
+  which also proves presence. With none, one connected literal must be
+  live. The operator publishes the binary support matrix and count per
+  frame. Each dense Pi runs two ordinary products. Independent lanes,
+  divisive normalization, inverse weights and the gradient at the log
+  floor are preserved. The traced round contains zero diagonal scatters.
+  Non-free standalone Pi still permits learned off-diagonal entries.
+  The recurrent stack uses free Pi. Replacing it with a diagonal map
+  would change the model.
+- `7247eadc0c` is a merge parent. Its four extra nodes relative to
+  `96df00d439` follow the earlier advanced indexing and masked fill in
+  `BasicPercepts.consume`. The merged code already uses gather. DebugTrace
+  is disabled during capture and contributes no logging nodes. The complete
+  operator, shape and byte histograms on the merge matched a841235ad0.
+
+### Regression branch CPU results
+
+The nine requested files with RUN_SLOW=1, RUN_SLOW_FRACTION=1 and
+RUN_LARGE=1 returned 276 passes, one failure and one setup error in
+163.90 s (2537.41 MiB peak). Zero skips. Only the requested Metal
+fullgraph case was deselected. The initial run before the two final tests
+passed 275 with the large grammar fixture disabled by the runner.
+Both problems reproduced in isolation on untouched f473b7c458 in 11.27 s.
+
+- MeaningAction Householder PCG vs solve_ex exceeded the unchanged 1e-4
+  tolerance (max absolute difference 0.000586599 on branch, 0.669791 on
+  base in independent draws). The solver is unchanged.
+- TestXorGrammarReconstruction failed before scoring. TeachingMaterials
+  rejected the tokenizer result for `red red` on both revisions.
+
+The separate numeric CLI `python bin/Models.py data/XOR_exact.xml` returned
+output MSE [0, 0, 0, 0] and reconstruction MSE [0, 0, 0, 0]. All independent
+lane, inverse, paired host and resident MLX tests passed. The final B=48
+trace peaked at 4316.52 MiB on CPU.
+
+### Fast ArborStudio check
+
+From a clean checkout in a fresh shell, use the following environment.
+The checks do not run the full graduation matrix.
+
+```sh
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 PYTHONPATH=bin:test
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTORCH_ENABLE_MPS_FALLBACK=1
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+export BASICMODEL_MLX_SUPERSTEP=4 BASICMODEL_MLX_EVAL_EVERY=16 BASICMODEL_MLX_LAYOUT_CAPACITY=64
+unset MLX_MAX_FUSE_DISTANCE BASICMODEL_MLX_AUDIT BASICMODEL_MLX_CACHE_LIMIT_MIB BASICMODEL_MLX_WIRED_LIMIT_MIB
+unset BASICMODEL_MLX_KEEP_CACHES BASICMODEL_MPS_KEEP_CACHE BASICMODEL_MLX_KEEP_CACHE
+speed() {
+  MODEL_COMPILE=mlx-native .venv/bin/python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 1 --no-backprop --sigma-pi-cost-critic --bricks 10 --prewarm-native --require-warm
+}
+speed
+MLX_MAX_FUSE_DISTANCE=8 speed
+MODEL_COMPILE=none .venv/bin/python -m pytest -q test/test_independent_lanes.py test/test_sigma4_pi4.py::test_sigma4_pi4_mps_inductor_fullgraph test/test_sigma4_pi4.py::test_sigma4_and_pi4_preserve_four_corners_and_disputed_both && MODEL_COMPILE=none .venv/bin/python bin/Models.py data/XOR_exact.xml
+```
+
+Record rehearsal seconds, B0, B1–9 steady words/s, execution, caller,
+outside and peak memory separately. Compare with 184.44 words/s and
+75.6 s rehearsal, then the 200 words/s goal. Require no warm rebuilds,
+8/8 independent and Metal checks and zero per-row output and reconstruction
+MSE on Metal. Only the hardware runs can verify recovery of wall time.
+
+### Stage 5 decision and combined branch
+
+At 488a533277 the Stage 5 mechanism suite passed 40/40 in 98.07 s.
+The full unseeded paired run used 494 training and 52 held-out cases per
+arm, inherited bias, normalization and two-way pumping (3946.70 MiB peak).
+Local, cost and bind **each resolved zero cases**. Correct scores for
+each arm were 0/32 pronouns, 0/8 determiners, 0/4 conflicting determiners
+and 0/8 same-kind cases. The gate failed. This does not isolate the pump
+as the cause. The release branch therefore restores the one-way default,
+retaining both explicit command-line selections for comparison.
+
+At 7e92316730 the combined paired-host, independent-lane, resident MLX
+and local-only regressions passed 127/127 in 146.96 s (3652.06 MiB peak).
+Exact XOR output and reconstruction MSE were both zero on all four rows.
+These measurements used the candidate two-way default.
+
+After restoring the one-way default, two-way pump, local-only training,
+Stage 5 boundary, documentation links, covers and symbol access passed
+222/222 in 168.91 s (4256.69 MiB peak). The default exact XOR CLI again
+returned zero output and reconstruction MSE on all four inputs.

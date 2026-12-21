@@ -459,7 +459,7 @@ def main():
     drain.add_argument('--pack-drain', action='store_true')
     drain.add_argument('--compare-drain', action='store_true',
                        help='compare ordinary sequential admission to the packed replay with identical RNG streams')
-    p.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=False)
     p.add_argument('--parallel-wff', action='store_true')
     p.add_argument('--unexplained-mass', action='store_true')
     p.add_argument('--dynamic', action='store_true', help='use dynamic admission for both runs')

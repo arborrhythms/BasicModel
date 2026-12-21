@@ -35,7 +35,7 @@ def main():
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--batch-size', type=int, default=4)
     parser.add_argument('--epochs', type=int, default=1)
-    parser.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument('--normalize-concepts', action='store_true')
     parser.add_argument('--bias', choices=('unit','inherited','both'), default='unit')
     parser.add_argument('--age-gate', action='store_true', help='fresh MM_early reload per bias')

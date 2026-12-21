@@ -429,7 +429,7 @@ if __name__=='__main__':
     parser.add_argument('--out',type=Path,required=True)
     parser.add_argument('--unexplained-mass',action='store_true')
     parser.add_argument('--stage5', choices=('local','cost','bind'))
-    parser.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument('--normalize-concepts', action='store_true')
     parser.add_argument('--seed',type=int)
     parser.add_argument('--batch-size',type=int,default=4)

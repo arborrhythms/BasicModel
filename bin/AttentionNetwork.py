@@ -329,7 +329,7 @@ class AttentionNetwork(nn.Module):
     def _init_outputs(self, encoding, operation_layer, menu_size):
         from LookNetwork import sigma_pi_stack
         from util import TheXMLConfig
-        self.field_delay = 2 if TheXMLConfig.get('architecture.twoWayPump', default=True) else 1
+        self.field_delay = 2 if TheXMLConfig.get('architecture.twoWayPump', default=False) else 1
         self.downward = None
         self.field_width = 0
         if encoding.concept_dim:

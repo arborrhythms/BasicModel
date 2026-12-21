@@ -27,7 +27,7 @@
     <sensoryField>false</sensoryField>
     <sensoryPermeability>0.1</sensoryPermeability>
     <expectationBeta>0.1</expectationBeta>
-    <twoWayPump>true</twoWayPump>
+    <twoWayPump>false</twoWayPump>
     <viterbiCredit>true</viterbiCredit>
     <sigmaPiPredictors>true</sigmaPiPredictors>
     <!-- Mental age in years before the first assessment. -->

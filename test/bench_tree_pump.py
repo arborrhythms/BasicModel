@@ -126,7 +126,7 @@ def main(native=None, warming=False):
     parser.add_argument('--pack-drain', action='store_true',
                         help='pick an admission horizon from complete sentence endpoints')
     parser.add_argument('--drain-first', action='store_true')
-    parser.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument('--parallel-wff', action='store_true')
     parser.add_argument('--sparse-graph', action='store_true', default=True, help=argparse.SUPPRESS)
     parser.add_argument('--sigma-pi-cost-critic', action='store_true')

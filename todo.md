@@ -27,7 +27,9 @@ Current countdown milestone: **Item 1.0** (engineering, speed, local-learning gr
 ### Assigned to Codex (Finish Item 1.0)
 
 **Item 1.0 sign-off** · [Local-only training and ArborStudio verification](doc/Testing.md#item-10-local-only-training-and-resident-replay).
-The CPU branch changes the defaults for local learning and the two-way pump.
+Local learning is the default. Keep twoWayPump opt-in. The CPU Stage 5 binding
+arm resolved 0/52 held-out cases with inherited bias and normalization.
+Require a passing paired comparison before changing the pump default.
 Keep parallel WFF and dynamic refill opt-in until the following checks pass.
 
 - [ ] Run the graduation command and the [MLX flag matrix](test/sweep_mlx_flags.py) on ArborStudio. Require >200 steady words/s at B=48 S=4 and no replay rebuilds, including the first measured brick. Compare resident execution and publication at 128, 1024 and 0 MiB. Require exact place parity and review all numerical deltas.
