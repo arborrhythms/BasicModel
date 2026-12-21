@@ -28,9 +28,11 @@ def test_teacher_updates_a_fresh_student_before_reporting_its_first_unmet_task(t
     from test_item17_places import model_for
     model = model_for(tmp_path, monkeypatch, architecture_overrides={'sceneShape': '4 4 1'})
     try:
-        params = [(p, p.detach().clone()) for p in model.parameters() if p.requires_grad]
+        # The local learner writes parameters with autograd disabled.
+        params = [(p, p.detach().clone()) for p in model.parameters()]
+        assert params and not any(p.requires_grad for p, _ in params)
         report = model.environment.teacher.teach_math(model, facts_per_round=1, rounds=1, through='number names')
-        assert any(not torch.equal(p, old) for p, old in params)
+        assert any(p.shape == old.shape and not torch.equal(p, old) for p, old in params)
         assert report['history'][0]['stage'] == 'single-word echo'
         assert report['history'][0]['total'] == 19
         assert report['status'] in ('learning', 'passed', 'transfer failed')

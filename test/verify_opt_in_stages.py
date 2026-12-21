@@ -17,7 +17,7 @@ def commands(trial, batches, bricks, mps):
                         'test/test_item18_round_c_continuation.py::test_percept_start_and_candidate_centroid_ignore_higher_orders']
     for b in batches:
         args = ['--batch-size', str(b), '--sentences-per-brick', '2', '--bricks', str(bricks),
-                '--no-backprop', '--sigma-pi-cost-critic', '--seed', str(trial), '--require-warm']
+                '--sigma-pi-cost-critic', '--seed', str(trial), '--require-warm']
         for name, flags in [('base', []), ('project', ['--project-on-demand']),
                             ('sensory', ['--sensory-field']),
                             ('combined', ['--sensory-field','--project-on-demand']),

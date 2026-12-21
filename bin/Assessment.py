@@ -1028,8 +1028,8 @@ def main(argv=None):
     parser.add_argument('--speed-only', action='store_true', default=False,
                         help='Run speed probe only, skipping age-chart assessment.')
     parser.add_argument('--sigma-pi-cost-critic', action='store_true',
-                        help='Use the local per-operator Attention cost critic (requires --no-backprop)')
-    parser.add_argument('--no-backprop', action='store_true', help='Assess the local-learning configuration.')
+                        help='Use the local per-operator Attention cost critic')
+    parser.add_argument('--no-backprop', action='store_true', default=True, help='Assess the local-learning configuration.')
     parser.add_argument('--wff', action='store_true',
                         help='Assess held-out reading and WFF formation separately from speech and age.')
     parser.add_argument('--wff-text', action='append',
@@ -1076,8 +1076,6 @@ def main(argv=None):
         parser.error('--wff-text requires --wff')
     if args.wff and args.speed_only:
         parser.error('--wff conflicts with --speed-only')
-    if args.sigma_pi_cost_critic and not args.no_backprop:
-        parser.error('--sigma-pi-cost-critic requires --no-backprop')
     if args.examples < 1:
         parser.error('--examples must be positive')
     if args.duration <= 0:
@@ -1094,14 +1092,14 @@ def main(argv=None):
     if args.speed_only and (args.abilities or args.math or args.teacher_exam or args.synthetic_seed is not None
                             or args.stages or args.band or args.stage or args.mnist or args.mirror):
         parser.error('--speed-only conflicts with synthetic, math, stage, mnist, or mirror assessment')
-    if args.no_backprop or args.wff:
+    if args.sigma_pi_cost_critic or args.wff:
         from tempfile import TemporaryDirectory
         from xml.etree import ElementTree as ET
         from LocalLearning import enable_local_learning
         with TemporaryDirectory() as directory, torch.no_grad():
             recipe = ET.parse(args.model)
             arch = recipe.find('architecture')
-            if args.no_backprop:
+            if args.sigma_pi_cost_critic:
                 enable_local_learning(arch, critic=args.sigma_pi_cost_critic)
             if args.wff:
                 node = arch.find('parallelWff')
@@ -1114,6 +1112,7 @@ def main(argv=None):
     return _assess(args, str(args.model.resolve()), root)
 
 
+@torch.no_grad()
 def _assess(args, cfg_path, root):
     import util
     from Models import BaseModel

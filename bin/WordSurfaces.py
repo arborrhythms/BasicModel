@@ -121,7 +121,9 @@ def spelling_sources(surface, bounds, present, *, across_pages=False):
     remaining = (sizes[..., None] - offsets).clamp(0, 4)
     at = (lo[..., None] + offsets).clamp(0, width)
     chunks = F.pad(words, (0, 1)).gather(1, at.flatten(1)).reshape_as(at)
-    masks = words.new_tensor([0, 255, 65535, 16777215, -1])
+    # Build the five masks on device. Avoid a 32-bit shift by 32.
+    bits = torch.arange(5, device=surface.device, dtype=torch.int32) * 8
+    masks = torch.where(bits == 32, -1, (1 << bits.clamp_max(24)) - 1)
     spellings = chunks & masks[remaining]
     if across_pages:
         spellings = spellings.flatten(0, 1)[None]

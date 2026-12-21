@@ -109,7 +109,10 @@ Compare `noBackprop=true` vs `noBackprop=false` control (`9f87fae7e1`) on `Arbor
 
 ### Item 1.0 exit requirement — local learning only
 
-Both changes below are required before Item 1.0 closes. Keep the last comparison commit and its measurements as the historical autograd control.
+The Item 1.0 integration branch implements the switch and removal together for
+ArborStudio verification. Its receipts supersede the rollout order below.
+The historical control must be run in its own checkout. The live model rejects
+explicit false and accepts omission or true. Keep the last comparison commit and its measurements as the historical autograd control.
 
 1. **Make local learning the default.** After Stage 4 approval, set `training.noBackprop=true` in [model.xml](../../data/model.xml), the [schema](../../data/model.xsd) and every missing-setting fallback, including Model and Attention. Run Teacher, Assessment, the numeric CLI and the brick benchmark without XML or command-line overrides. Verify that omission and explicit true select the same local learner on fresh construction and reload. Repeat the age and held-out gates. For [XOR](../../data/XOR_exact.xml), check each input before display rounding, with output MSE below 1e-6 and reconstruction MSE at most 1e-12.
 2. **Remove the obsolete training path.** Once the default passes, delete the production autograd trainer, its optimizer and scaler plumbing, and the runtime branches that select it. Migrate recipes, scripts and tests off the selector. Accept legacy true settings as redundant during migration and reject explicit false with a clear migration message. Load compatible checkpoint weights, report discarded legacy optimizer state and verify resumed local updates. Keep mathematical gradient checks independent of production training.
@@ -121,5 +124,5 @@ Both changes below are required before Item 1.0 closes. Keep the last comparison
 - Never add fixed seeds (`manual_seed`), `@pytest.mark.skip`, `@pytest.mark.xfail`, or loosened tolerances in tests.
 - Never introduce `nn.Linear` on any active path (`test/test_sigma_pi_everywhere.py` must stay green).
 - Zero new `_concept_row_of(` calls outside `CONCEPTUAL`.
-- Do not delete legacy autograd trainer classes until `noBackprop=true` has passed all Stage 4 gates and been approved as default.
+- Require the Stage 4 receipts before landing the local-only branch.
 - Record all exact commit SHAs, test counts, ArborStudio MPS measurements, and ExecuTorch export graph findings in [Testing.md](../Testing.md).

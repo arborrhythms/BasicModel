@@ -930,7 +930,7 @@
       <!-- DataLoader prefetch workers. 0 means synchronous in-process
            batch assembly. -->
       <xs:element name="numWorkers" type="xs:nonNegativeInteger" minOccurs="0"/>
-      <xs:element name="noBackprop" type="xs:boolean" minOccurs="0" default="false"/>
+      <xs:element name="noBackprop" type="xs:boolean" minOccurs="0" default="true"/>
       <xs:element name="sigmaPiCostCritic" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="sigmaPiCostHidden" minOccurs="0" default="8">
         <xs:simpleType><xs:restriction base="xs:integer">

@@ -740,8 +740,13 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
         # the decoded bytes take the greater.
         at = (place[..., None] + position).reshape(B, -1)                       # [B, E * L]
         pasted = q.gather(-1, place[..., None])[..., None] * offsets             # [B, E, L, 256]
-        amounts = amounts.scatter_reduce(1, at[..., None].expand(-1, -1, 256),
-                                         pasted.reshape(B, -1, 256).to(amounts.dtype), 'amax', include_self=True)
+        # Local reconstruction owns this zero page. Avoid a second full
+        # address-by-byte allocation while reducing overlapping witnesses.
+        reduce = (amounts.scatter_reduce if torch.is_grad_enabled() or torch.compiler.is_compiling()
+                  else amounts.scatter_reduce_)
+        amounts = reduce(1, at[..., None].expand(-1, -1, 256),
+                         pasted.reshape(B, -1, 256).to(amounts.dtype), 'amax', include_self=True)
+        del reduce
         if when is not None:
             strength = pasted.sum(-1)[..., None] * when_code[:, :, None]         # [B, E, L, D]
             when = when.scatter_reduce(1, at[..., None].expand(-1, -1, when.shape[-1]),
@@ -779,12 +784,19 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
                    & (destinations < width)).flatten(1)
         said_at = torch.where(said_in, destinations.flatten(1), width - 1)
         said_bytes = decoder.spellings[spelt_rows].long().flatten(1)
-        with torch.no_grad():
+        if torch.is_grad_enabled() or torch.compiler.is_compiling():
             said_mask = torch.zeros(B, width * 256 + 1, dtype=torch.bool, device=amounts.device)
             said_idx = torch.where(said_in, said_at * 256 + said_bytes, width * 256)
             said_mask.scatter_(1, said_idx, said_in)
             said_mask = said_mask[:, :width * 256].reshape(B, width, 256)
-        amounts = torch.where(said_mask, amounts.clamp_min(1.0), amounts)
+            amounts = torch.where(said_mask, amounts.clamp_min(1.0), amounts)
+        else:
+            # Write witnesses directly instead of allocating a second byte
+            # page and a full boolean mask. Padding cannot win a maximum.
+            idx = torch.where(said_in, said_at * 256 + said_bytes, 0)
+            votes = torch.where(said_in, 1., -torch.inf).to(amounts)
+            amounts = amounts.flatten(1).scatter_reduce_(
+                1, idx, votes, 'amax', include_self=True).view(B, width, 256)
     # The decoded bytes: each leaf's greatest percept at its greatest place.
     rows_of = byte_rows(radix).to(value.device)
     with torch.no_grad():

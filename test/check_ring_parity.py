@@ -230,7 +230,8 @@ def execute(args, sequential):
             def note(label, columns, offset):
                 if journal + 'cursor' not in learning or journal + 'count' in learning:
                     return
-                row = torch.stack(columns, 1).long()
+                row = torch.stack(columns, 1)
+                row = row.float() if label == 'competition' else row.long()
                 key = journal + label
                 if key not in learning:
                     learning[key] = row.new_full((args.audit_sigma_steps, *row.shape), -1)
@@ -252,6 +253,24 @@ def execute(args, sequential):
                 note('consume', (index, pushed, covered, (own > 0).sum(1), (out > 0).sum(1)), -1)
                 return out, covered
 
+            # Observe the two contenders from the published drain failure.
+            # Keep raw scores out of the decision path and the digest.
+            from Spaces import ConceptualSpace
+            strongest = ConceptualSpace.strongest_concept
+
+            def competition(evidence, rows, ids, live, capacity, *, support=None):
+                peak = strongest(evidence, rows, ids, live, capacity, support=support)
+                if support is not None and evidence.size(0) and evidence.size(2) >= 2:
+                    valid = (rows >= 0) & (rows < capacity)
+                    if valid.ndim == 1:
+                        valid = valid[:, None]
+                    score = evidence[..., :2, :].detach().clamp_min(0).sum(-1)
+                    power = score.masked_fill(~valid[..., None], 0.).amax(0)
+                    note('competition', (*live[:, :2].float().unbind(1), *power.unbind(1),
+                                         *support[:, :2].unbind(1), peak.place.float()), -1)
+                return peak
+
+            ConceptualSpace.strongest_concept = staticmethod(competition)
             Temporal.illuminate = lit
             BasicPercepts.consume = consumed
 
@@ -330,6 +349,9 @@ def execute(args, sequential):
                          for name in ('consume', 'illuminate') if journal + name in learning}
                 if not gates:
                     raise RuntimeError('no coverage gates observed')
+                competition = learning.pop(journal + 'competition', None)
+                if competition is not None:
+                    gates['competition'] = competition[:count].cpu().tolist()
                 phase = 'sequential' if sequential else 'replay'
                 (args.out / f'{phase}-coverage-{len(records)}.json').write_text(json.dumps(gates))
             total = learning[journal + 'x'].cpu()
@@ -395,7 +417,8 @@ def execute(args, sequential):
     argv = ['bench_tree_pump','--batch-size',str(args.batch_size),'--sentences-per-brick',
             str(args.depth),'--dynamic-batch-rounds' if dynamic else '--rounds-per-commit',
             str(args.rounds),'--bricks',str(args.bricks),
-            '--seed',str(args.trial),'--no-backprop','--sigma-pi-cost-critic']
+            '--seed',str(args.trial),'--sigma-pi-cost-critic',
+            '--two-way-pump' if args.two_way_pump else '--no-two-way-pump']
     if args.dynamic_cutoff and dynamic:
         argv.append('--dynamic-cutoff')
     if args.pack_drain or (args.compare_drain and not sequential):
@@ -436,6 +459,7 @@ def main():
     drain.add_argument('--pack-drain', action='store_true')
     drain.add_argument('--compare-drain', action='store_true',
                        help='compare ordinary sequential admission to the packed replay with identical RNG streams')
+    p.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=False)
     p.add_argument('--parallel-wff', action='store_true')
     p.add_argument('--unexplained-mass', action='store_true')
     p.add_argument('--dynamic', action='store_true', help='use dynamic admission for both runs')

@@ -433,33 +433,13 @@ def practice_recall(model, optimizer, cases, *, rounds, teacher=None):
 
 @contextmanager
 def lexical_practice(model, optimizer):
-    """For a reader who can already speak, fit only lexical selection.
-
-    Keep the regular teacher, objectives and optimizer. Suppressing gradients
-    at step time also prevents momentum drift on the established reader.
-    """
-    if getattr(model, 'no_backprop', False):
-        previous = optimizer.only
-        optimizer.only = model.outputSpace.motor_network.selection
-        try:
-            yield
-        finally:
-            optimizer.only = previous
-        return
-
-    def select(opt, args, kwargs):
-        for group in opt.param_groups:
-            for parameter in group['params']:
-                if parameter is not model.outputSpace.motor_network.selection:
-                    parameter.grad = None
-    hooks = []
+    """Restrict local proposals to lexical selection during vocabulary review."""
+    previous = optimizer.only
+    optimizer.only = model.outputSpace.motor_network.selection
     try:
-        for opt in model._optimizer_leaves(optimizer):
-            hooks.append(opt.register_step_pre_hook(select))
         yield
     finally:
-        for hook in hooks:
-            hook.remove()
+        optimizer.only = previous
 
 
 def teach_examples(model, cases, optimizer, *, teacher=None):

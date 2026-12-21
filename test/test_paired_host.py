@@ -121,7 +121,65 @@ def test_sentence_orders_follow_live_handles_without_rebuilding_inventory():
     assert seen == [4]
 
 
-def test_paired_single_contraction():
+def test_paired_avoids_doubled_panels():
     from torch.fx.experimental.proxy_tensor import make_fx
     graph = make_fx(paired)(torch.rand(5, 4), torch.rand(4, 3, 2))
-    assert sum(node.target == torch.ops.aten.mm.default for node in graph.graph.nodes) == 1
+    targets = [node.target for node in graph.graph.nodes]
+    assert targets.count(torch.ops.aten.mm.default) == 2
+    assert torch.ops.aten.cat.default not in targets
+
+
+@pytest.mark.parametrize('dtype', [torch.float32, torch.float64])
+def test_literal_support_matches_three_map_reference(dtype):
+    from torch.fx.experimental.proxy_tensor import make_fx
+    from SigmaPiOperator import Operator
+
+    # Disconnected, optional, mandatory with optional, and two mandatory.
+    w = torch.tensor([[0., 0., 0.], [.5, 0., .25], [1., .5, 0.], [1., 2., .5]],
+                     dtype=dtype, requires_grad=True)
+    x = torch.tensor([[0., 1.] for _ in range(3)], dtype=dtype)
+    x = torch.cartesian_prod(*x.unbind()).T.reshape(3, 2, 4)
+    logs = x.clamp_min(1.e-6).log().requires_grad_()
+    def run(weight, log, value):
+        return Operator(weight, chart='pi', lazy=True, nonneg=True).literal_logs(log, value)
+    live = (x > 0).to(dtype)
+    maps = torch.stack((w, (w > 0).to(dtype), (w >= 1).to(dtype)))
+    data = torch.stack((logs, live, 1 - live)).flatten(2)
+    product, present, missing = torch.bmm(maps, data)
+    expected = torch.where((present > 0) & (missing == 0), product, -torch.inf).reshape(4, 2, 4)
+    result = run(w, logs, x)
+    torch.testing.assert_close(result, expected)
+    for got, ref in zip(torch.autograd.grad(result.exp().sum(), (logs, w)),
+                        torch.autograd.grad(expected.exp().sum(), (logs, w)), strict=True):
+        torch.testing.assert_close(got, ref)
+    graph = make_fx(run)(w, logs, x)
+    targets = [node.target for node in graph.graph.nodes]
+    assert targets.count(torch.ops.aten.mm.default) == 2
+    assert not {torch.ops.aten.stack.default, torch.ops.aten.bmm.default}.intersection(targets)
+
+
+@torch.no_grad()
+def test_published_pi_support_tracks_the_frame_version():
+    from SigmaPi4 import Pi4
+    from SigmaPiOperator import initialize_frame
+    layer = Pi4(1, 1, free=True, out_lanes=1, lane_dim=-2, hasBias=False)
+    layer._factor_learning = True
+    initialize_frame(layer, torch.tensor([[.5, 0.]]))
+    x = torch.eye(2).unsqueeze(-1)
+    first = layer.operator()
+    assert first._literal_gate is not None and first._pool_mandatory is None
+    assert (layer(x) > 0).flatten().tolist() == [True, False]
+    assert first is layer.operator()
+    layer._local_v.copy_(layer._local_v.flip(0))
+    assert layer.operator() is not first
+    assert (layer(x) > 0).flatten().tolist() == [False, True]
+
+
+def test_lowering_counts_include_logical_panel_bytes():
+    from NativeScan import lowering_counts
+    from torch.fx.experimental.proxy_tensor import make_fx
+    x = torch.rand(4, 3)
+    counts = lowering_counts(make_fx(lambda t: (torch.cat((t, t)), torch.stack((t, t, t))))(x))
+    assert counts['cat'] == counts['stack'] == 1
+    assert counts['cat_bytes'] == 2 * x.numel() * x.element_size()
+    assert counts['stack_bytes'] == 3 * x.numel() * x.element_size()

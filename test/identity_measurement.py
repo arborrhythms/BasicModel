@@ -316,11 +316,11 @@ def run(args):
             import xml.etree.ElementTree as ET
             xml = ET.parse(ROOT/'data'/'BasicModel_dev4096.xml')
             architecture = xml.find('architecture')
-            flags = {'training/noBackprop': stage != 'control',
+            flags = {
                      'training/sigmaPiCostCritic': stage in ('cost','bind'),
                      'bindTargetCritic': stage == 'bind',
                      'NormalizeConcepts': args.normalize_concepts,
-                     'twoWayPump': getattr(args, 'two_way_pump', False),
+                     'twoWayPump': args.two_way_pump,
                      'normalizationUnexplainedMass': args.unexplained_mass}
             for key, enabled in flags.items():
                 node = architecture.find(key)
@@ -333,7 +333,7 @@ def run(args):
             model, optimizer, device = _build_model_and_data(config, 'math_chain', args.seed)
             _install_space_cut(patch, model)
             from LocalLearning import LocalLearningSession
-            if model.no_backprop and not isinstance(optimizer, LocalLearningSession):
+            if not isinstance(optimizer, LocalLearningSession):
                 raise RuntimeError('unexpected optimizer on the local path')
         else:
             with warnings.catch_warnings():
@@ -368,7 +368,7 @@ def run(args):
                     captured={}; error=None
                     try:
                         max_sents=max(len(doc['sentences']) for doc in batch)
-                        with native_observer(model) as captured,torch.set_grad_enabled(training and not getattr(model,'no_backprop',False)),warnings.catch_warnings():
+                        with native_observer(model) as captured,torch.no_grad(),warnings.catch_warnings():
                             warnings.simplefilter('ignore')
                             for s_idx in range(max_sents):
                                 step_texts=[doc['sentences'][s_idx] if s_idx<len(doc['sentences']) else '' for doc in batch]
@@ -428,8 +428,8 @@ if __name__=='__main__':
     parser.add_argument('--split',choices=('eval','reversed_eval'),default='eval')
     parser.add_argument('--out',type=Path,required=True)
     parser.add_argument('--unexplained-mass',action='store_true')
-    parser.add_argument('--stage5', choices=('control','local','cost','bind'))
-    parser.add_argument('--two-way-pump', action='store_true')
+    parser.add_argument('--stage5', choices=('local','cost','bind'))
+    parser.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument('--normalize-concepts', action='store_true')
     parser.add_argument('--seed',type=int)
     parser.add_argument('--batch-size',type=int,default=4)

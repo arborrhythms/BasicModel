@@ -158,8 +158,13 @@ class WhereRegistry:
         # A Page records transfers lazily. Rebinding Parameter.data here
         # installs unmaterialized storage as a new, unrelated input port.
         # Keep the registered leaf and its distance maps on their owner.
-        grid = self.grid.to(device=addresses.device)
-        rows = grid.index_select(0, addresses.clamp_min(0).reshape(-1).to(torch.long))
+        grid = self.grid
+        if grid.device != addresses.device:
+            grid = grid.to(addresses.device, non_blocking=True)
+        index = addresses.clamp_min(0).reshape(-1)
+        if index.dtype != torch.long:
+            index = index.long()
+        rows = grid.index_select(0, index)
         if audit is not None:
             audit(endpoint_addresses=addresses, index_select=rows)
         rows = rows.reshape(*addresses.shape, self.grid.shape[-1])

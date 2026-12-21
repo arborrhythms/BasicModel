@@ -9,9 +9,8 @@ def enable_local_learning(architecture, *, critic=False):
     if training is None:
         training = ET.SubElement(architecture, 'training')
     flag = training.find('noBackprop')
-    if flag is None:
-        flag = ET.SubElement(training, 'noBackprop')
-    flag.text = 'true'
+    if flag is not None and (flag.text or '').strip().lower() in ('false', '0'):
+        raise ValueError('noBackprop=false is retired. Remove the setting to use local learning.')
     if critic:
         cost = training.find('sigmaPiCostCritic')
         if cost is None:
@@ -87,6 +86,9 @@ def stage_target(stage, x, error, submit):
 @torch.no_grad()
 def teach(stack, x, error, submit):
     """Transport explicit corrections across local boundaries, including the entry."""
+    # Empty routed groups supply no witnesses, including for the bias mean.
+    if x.numel() == 0:
+        return torch.zeros_like(x)
     stages = getattr(stack, 'stages', (stack,))
     for i in reversed(range(len(stages))):
         source = x

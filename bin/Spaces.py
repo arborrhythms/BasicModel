@@ -17809,7 +17809,13 @@ class ConceptualSpace(Space):
             # Saturated concepts often tie. Resolve the tie by the joint
             # sensory support at the same location, never by a word label.
             best = live & (eligible == power[:, None])
-            place = support.detach().masked_fill(~best, -torch.inf).argmax(1)
+            # Equal support must consume the first occurrence on every
+            # backend. Reduce *addresses*, independent of argmax tie order.
+            votes = support.detach().masked_fill(~best, -torch.inf)
+            winners = best & (votes == votes.amax(1, keepdim=True))
+            address = torch.arange(width, device=place.device)
+            first = torch.where(winners, address, width).amin(1)
+            place = torch.where(first < width, first, place)
         stream = torch.arange(batch, device=place.device)
         at = seat[stream, place]
         ok = power > 0
