@@ -37,7 +37,7 @@ def combine_top_down(bottom_up, top_down, b=1.0, alpha=0.0, mode="rational"):
 
 
 def blend_errors(bottom_up, top_down, **options):
-    """Experience, signed mind error, signed world error (in that order)."""
+    """Experience, signed mental error, signed world error (in that order)."""
     z = combine_top_down(bottom_up, top_down, **options)
     return z, z - top_down, z - bottom_up
 
