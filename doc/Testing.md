@@ -12965,3 +12965,43 @@ import at test_where_two_place.py line 58 (2356.31 MiB peak). The expanded
 local compile and Stage 5 boundary run passed 7/7 in 7.02 s including four
 overlapping checks. The launcher dry run produced 17 commands.
 The documentation link suite passed 150/150 in 22.51 s (534.42 MiB peak).
+
+## MLX superstep A/B sweep and Codex a66223ccdd integration (96df00d439)
+
+Sequential `ArborStudio.local` A/B sweep (`/tmp/int-arbor-opt/`, `B=48 S=4`,
+MPS `bf16`, `PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35`, `mlx-native`, 10 prewarm +
+10 warm bricks, `411e5a6562` + `NativeScan.py` superstep / `k=1` `topk` /
+no-op cast guard / live-only `mx.eval`, `Interpret.py` cached `[0, -1]`
+referent, `ModelAttention.py` `non_blocking=True`):
+
+| Run | STEADY B1–B9 (words/s) | B0 peak (words/s) | Prewarm 10 bricks | Warm `exec_s` | Warm `caller_exec_s` | Warm `out_s` | MLX peak (MiB) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Baseline `ed485ef0a2` (base / `fuse=8`) | 175.86 / 181.16 | 208.29 / 208.39 | ~60 s | 2.61 s | 1.50 s | ~1.98 s | 1,396 |
+| `1_super1_ev4` (`SUPERSTEP=1, EVAL_EVERY=4`) | 177.30 | 207.93 | 61.2 s | 2.595 s | 1.495 s | 1.942 s | 1,396 |
+| `2_super4_ev16` (`SUPERSTEP=4, EVAL_EVERY=16`) | **184.44** | **212.11** | 75.6 s | 2.432 s | 1.382 s | 1.930 s | 3,615 |
+| `3_super4_ev16_fuse8` (`+ MLX_MAX_FUSE_DISTANCE=8`) | **185.27** | **212.90** (`B2=200.5`) | 130.8 s | 2.428 s | 1.364 s | 1.915 s | 3,610 |
+| `4_super4_ev0_fuse8` (`EVAL_EVERY=0`, no mid-brick flush) | 151.16 | 193.79 | 128.4 s | 3.266 s | 1.537 s | 2.057 s | 28,788 |
+| `5_super8_ev16_fuse8` (`SUPERSTEP=8, EVAL_EVERY=16`) | 182.86 | 212.66 | 343.0 s | 2.448 s | 1.401 s | 1.952 s | 3,631 |
+
+`0_parity_super4` (`check_ring_parity.py --engine mlx-native --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass`):
+Brick 0 `max_abs=8.7652e-7` (12 parameter keys), Brick 1 `max_abs=1.4143e-4`
+(16 keys), matching baseline eager MPS fp32 rounding. `EVAL_EVERY=0` regressed
+badly (`28.8 GiB` peak); `SUPERSTEP=8` added `212 s` of Metal JIT prewarm for
+no steady gain.
+
+Integrated `origin/codex/item10-graduation` (`a66223ccdd`, merge `c43deeee13`)
+with `96df00d439`:
+- Set `BASICMODEL_MLX_SUPERSTEP` default to `4` and `BASICMODEL_MLX_EVAL_EVERY`
+  default to `16` (both configurable via env vars), extracted shared
+  `_run_steps` for `mlx-native` and `mlx-brick`, added carry-invariant check
+  before constructing `step_k`, and kept `split_members` `compile_tile` at
+  2 positional args with `allow_superstep=False`.
+- Kept `Interpret.py` `_empty_referent` cache and `ModelAttention.py`
+  `non_blocking=True` transfer.
+- Logged cross-order 1-tick Sigma/Pi pipelining in
+  [FutureWork](FutureWork.md#after-the-item-10-device-gates).
+- Local CPU verification on `96df00d439`: **`286 passed, 0 failed`** in
+  `314.28 s` (`test_resident_mlx.py`, `test_mlx_training.py`,
+  `test_pump_programs.py`, `test_local_compile.py`,
+  `test_activation_placement.py`, `test_item10_admission.py`,
+  `test_doc_links.py`, `test_document_covers.py`).
