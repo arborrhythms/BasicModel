@@ -319,11 +319,19 @@ def lowering_counts(body):
     counts = dict(narrow=0, checks=0, concat64=0, search=0, search_steps=0, topk_sort=0)
     masks = set()
     counts["three_piece"] = 0
+    # Logical outputs per tick. Views, fusion and allocator reuse make
+    # this a comparison of graph shapes, not a peak memory measurement.
+    counts.update(nodes=len(body.graph.nodes), mm=0, bmm=0, cat=0, stack=0,
+                  cat_bytes=0, stack_bytes=0)
     for node in body.graph.nodes:
         if node.op != 'call_function' or not hasattr(node.target, '_schema'):
             continue
         op = node.target._schema.name.split('::')[-1]
         value = node.meta.get('val')
+        if op in ('mm', 'bmm', 'cat', 'stack'):
+            counts[op] += 1
+            if op in ('cat', 'stack') and torch.is_tensor(value):
+                counts[op + '_bytes'] += value.numel() * value.element_size()
         if torch.is_tensor(value) and value.dtype == torch.int64:
             if op in _INTEGER_WRITES:
                 counts['narrow'] += 1

@@ -482,10 +482,9 @@ def paired(w, x):
             flat = flat.to(work_dtype)
         # Select a right derivative at zero so a silent head can learn.
         pos = torch.where(w_work >= 0, w_work, 0.)
-        # Contract the direct and crossed source blocks in one launch.
-        edges = torch.cat((pos, (-w_work).relu()), dim=1)
-        poles = torch.cat((flat, flat.flip(-1)), dim=0)
-        y = edges @ poles.flatten(1)
+        # Keep each source block in place. Concatenation copies both
+        # full panels at every tick of the unrolled native scan.
+        y = pos @ flat.flatten(1) + (-w_work).relu() @ flat.flip(-1).flatten(1)
     y = y.reshape(len(w), *x.shape[1:])
     return y if y.dtype == x.dtype else y.to(x)
 
@@ -532,7 +531,7 @@ class Operator:
     """One signed map, two execution layouts and one joint pseudoinverse."""
 
     def __init__(self, weights, rows=None, *, held=None, narrow=0, record=False,
-                 chart='sigma', rank=None, lazy=False, frame=None, projected=False, nonneg=False):
+                 chart='sigma', rank=None, lazy=False, frame=None, projected=False, nonneg=False, literal=False):
         self.rows, self.held, self.narrow = rows, held, narrow
         self.chart = chart
         self.nonneg = bool(nonneg)
@@ -542,13 +541,19 @@ class Operator:
         self.samples = [] if record else None
         self.weight = _work(weights)
         self._triple = self._inverse = self._absolute_inverse = self.free_inverse = None
+        self._literal_gate = None
         self._pool_sign = self._pool_mandatory = None
         self.projected = projected
         if frame is not None or projected:
             self._triple = frame
             if frame is not None:
                 self.rank = len(frame[1])
-            self._layout()
+            if literal:
+                # A dense published Pi uses independent literals. Build its
+                # support once per frame, without sparse signed pool tables.
+                self._literal_gate = self._literal_support()
+            else:
+                self._layout()
         elif not lazy or held is not None or narrow or rank is not None:
             self.refresh(weights)
 
@@ -636,6 +641,7 @@ class Operator:
         self._layout()
 
     def _layout(self):
+        self._literal_gate = None
         if self.narrow and self.weight.size(1):
             self.indices = self.weight[:self.narrow].abs().topk(min(K, self.weight.size(1)), 1).indices
             self.weights = self.weight[:self.narrow].gather(1, self.indices)
@@ -713,6 +719,7 @@ class Operator:
             if self.rows is not None:
                 self.rows = torch.cat((self.rows, rows))
             self.weight = torch.cat((self.weight, added))
+            self._literal_gate = None
             self._triple = triple
             self._inverse = inverse_matrix(triple)
             self._absolute_inverse = None
@@ -810,19 +817,28 @@ class Operator:
             out = torch.stack((total + net, total - net), -1) * .5
         return out.reshape(self.weight.size(1), *logs.shape[1:]).to(logs)
 
-    def literal_logs(self, logs, x):
-        """One batched GEMM for the log map and two exact support checks.
+    def _literal_support(self):
+        """One binary map and a required count per product for the published weights."""
+        w = self.weight
+        mandatory = w >= 1
+        count = mandatory.to(w.dtype).sum(1, keepdim=True)
+        required = torch.where(count > 0, mandatory, w > 0)
+        return required.to(w.dtype), count.clamp_min(1)
 
-        A fractional factor uses the finite log floor. A mandatory missing
-        literal or an entirely disconnected product must instead emit zero.
+    def literal_logs(self, logs, x):
+        """Contract log magnitudes and a single literal support map.
+
+        With mandatory factors, all of them must be live. That also proves
+        presence. Otherwise any positive edge suffices. Disconnected rows
+        cannot reach the minimum count of one.
         """
         with torch.autocast(x.device.type, enabled=False):
             w = self.weight
-            live = (x > 0).to(w.dtype)
-            maps = torch.stack((w, (w > 0).to(w.dtype), (w >= 1).to(w.dtype)))
-            values = torch.stack((logs.to(w.dtype), live, 1 - live))
-            product, present, absent = torch.bmm(maps, values.reshape(3, len(x), -1))
-            result = torch.where((present > 0) & (absent == 0), product, -torch.inf)
+            required, count = self._literal_gate if self._literal_gate is not None else self._literal_support()
+            live = (x > 0).to(w.dtype).reshape(len(x), -1)
+            supported = required @ live >= count
+            product = w @ logs.to(w.dtype).reshape(len(x), -1)
+            result = torch.where(supported, product, -torch.inf)
             return result.reshape(len(w), *logs.shape[1:]).to(logs)
 
     def product(self, logs, x):
@@ -893,6 +909,7 @@ class Operator:
             self.refresh(w)
         else:
             self.weight = w.clamp_min(0) if self.nonneg else w
+            self._literal_gate = None
             self._triple = (u, sigma, v)
             self._inverse = inverse_matrix(self.triple)
             self._absolute_inverse = None
