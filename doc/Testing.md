@@ -13626,3 +13626,49 @@ After restoring the one-way default, two-way pump, local-only training,
 Stage 5 boundary, documentation links, covers and symbol access passed
 222/222 in 168.91 s (4256.69 MiB peak). The default exact XOR CLI again
 returned zero output and reconstruction MSE on all four inputs.
+
+## ArborStudio 9-gate Metal check (`e24a2d4204`, `/tmp/int-arbor-close10/`)
+
+Sequential `ArborStudio.local` run (`MPS bf16`, `0.35` watermark,
+`SUPERSTEP=4, EVAL_EVERY=16, LAYOUT_CAPACITY=64`, omitting `--no-backprop` to
+exercise the new `noBackprop=true` default, `twoWayPump=false` opt-in):
+
+| Gate | Exit | Secs | Result |
+|---|---:|---:|---|
+| `1_speed_base` (`mlx-native`) | 0 | 160 | **`184.05 w/s` steady** (`B0=203.15`, `reh=72.17 s` / 9 rebuilds, warm `rebuilds=0`, `graphs=0`, `exec=2.455 s`, `caller=1.716 s`, `out=1.917 s`, `mlx_pk=3,565.8 MiB`, `alloc=3,027.3 MiB`, `drv=8,126.7 MiB`) — **full recovery** from `152.09 w/s` (`-15.95` shy of `200 w/s`). |
+| `2_speed_fuse8` (`MLX_MAX_FUSE_DISTANCE=8`) | 0 | 223 | **`186.59 w/s` steady** (`B0=202.89`, `B1=207.4`, `B4=206.1`, `reh=130.36 s` / 9 rebuilds, warm `rebuilds=0`, `graphs=0`, `exec=2.413 s`, `caller=1.633 s`, `out=1.899 s`, `mlx_pk=3,573.6 MiB`, `alloc=3,025.4 MiB`, `drv=8,126.4 MiB`) — **full recovery** from `151.77 w/s` (`-13.41` shy of `200 w/s`). |
+| `3_mlx_brick_128` (`mlx-brick`, `128 MiB`, `PROFILE_STAGES=1`) | 1 | 121 | **MPS OOM on B2** at `bin/MLXTraining.py:332` → `:305` → `:155` (`_shape` `torch.empty_strided` allocating `124.00 MiB` at `8.34 + 1.44 > 9.83 GiB`). B0 rebuilt (`19.33 w/s`, `page_id=33ed8d90187d94b5`, `nodes=61,590`, `open=2,620 ms`, `scan=6,013 ms`, `commit=3,216 ms`, `saved_mib=1,554.2`, `peak_mib=5,378.0`, `slice_scatter_206=687.6 MiB`); B1 rebuilt again (`13.02 w/s`, `page_id=6d4f412a10bd9fdb`, `nodes=95,676`, `open=3,907 ms`, `scan=7,265 ms`, `commit=10,406 ms`, `saved_mib=1,603.8`, `peak_mib=8,558.7`, `slice_scatter_422=687.6 MiB`). |
+| `4_parity_native` (`mlx-native`, `--dynamic --parallel-wff --compare-drain --audit-learning --sigma-order 0 --audit-sigma-steps 256 --audit-coverage`) | 1 | 50 | **`consume` 1-ULP tie break at `s=5, lane=1`:** `sequential` had tied support sums `0.981481552` / `0.981481552` (chose local `0`, `[0,1,1,3,2]`), while `replay` had `0.981481493` / `0.981481552` (`5.96e-8`, 1 fp32 ULP lower on col 0 → chose local `1`, `[1,1,1,3,2]`). Downstream: `s=6..11` diverged (`[1,4]` vs `[4,0]`), causing `Brick 1 precommit.sigma.0.x` `max_abs=0.0556`, `support_flips=6` (`row=2070, pole=0, percept=22, delayed_percept`). Brick 0 had `support_flips=0` (`precommit.pi.1.x` `max_abs=2.14e-4`). |
+| `5_parity_brick` (`mlx-brick`, `--unexplained-mass --audit-places`) | 1 | 82 | **Diverged on both bricks:** `[(0, 'reconstruction'), (0, 'strokes'), (0, 'parameters'), (1, 'reconstruction'), (1, 'strokes'), (1, 'parameters')]`. Brick 0 small fp32 (`orders.0.candidate_against` `max_abs=4.80e-7`); Brick 1 amplified to `perceptualSpace._owned_bases.what.W` `max_abs=0.2586` (`101` changed), `orders.0.candidate_against` `max_abs=0.0495` (`67,867`), `candidate_weight` `max_abs=0.0494` (`68,041`). |
+| `6_packed_wff` (`inductor`, `B=48 S=4`, `--dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm`) | 1 | 29 | **`InductorError: RuntimeError: float64 is not supported by MPS`** at `torch/_inductor/codegen/mps.py:1110` from `bin/Spaces.py:17742` → `:17973` → `:17656` → `:17412` (`_field_pi_columns`) → `bin/SparseGraph.py:575` (`matrix.window`). |
+| `7_mps_tests` (`pytest -q`, 7 suites incl. `test_two_way_pump.py`) | 0 | 209 | **`115 passed, 1 deselected, 0 failed`** (`207.24 s`). |
+| `8_xor_default_mps` (`bin/Models.py data/XOR_exact.xml`) | 0 | 25 | **PASS:** exact `0` output MSE and exact `0` reconstruction MSE on all 4 rows (`00→0`, `01→1`, `10→1`, `11→0`). |
+| `9_age100_default_mps` (`bin/Teacher.py --gate --model data/MM_early.xml --min-age 1.00 --target 1.00 --epochs 2 --batch-size 16`) | 0 | 67 | **PASS:** `achieved_age=1.00`, `wall_seconds=65.09 s`, `one word=8/8`, `recognise a form=8/8`, `echo=19/19`, `Felix=10/11`. |
+
+### `twoWayPump` diagnosis (`e24a2d4204`, code inspection)
+
+`CognitiveState` is **not** clobbered between ascent and descent (`committed_inputs`
+snapshots post-ascent state in `bin/SentenceAttends.py:1972`; `manifest` only edits
+`inputs.current` on explicit `parts`/`extend`/`intend`; `ReturnPath.stagger`
+buffers `D(t+1)` separately and feeds `D(t)` to `A(t+1)`). Three concrete bugs were
+found instead:
+
+1. **Hardcoded `b=1.0` ignores `expectationBeta`:** `bin/GraphPump.py:90`,
+   `bin/BasicPercepts.py:72`, and `bin/Spaces.py:17924, 18000` call
+   `combine_top_down(I, O)` with default `b=1.0`, halving unpredicted evidence at
+   sensory cortex and every conceptual order (`0.5^(k+2)`) instead of using
+   `world_weight(beta)` (`9.0` at `beta=0.1`).
+2. **Mental Error uses `t` instead of `t-2` (`stagger`-only):**
+   `bin/SentenceAttends.py:1945-1953` compares `A(t)`'s `inputs.current` against
+   the brand-new request `scheduled[-1]` emitted for `D(t+1)` instead of the
+   request carried through `ReturnPath` (`D(t-2) → A(t)`, matching
+   `field_delay=2` in `bin/LocalLearning.py:369-377`). Mental Error should be a
+   delayed reconstruction error, skipped on the first two open-awareness ticks.
+3. **Downward emphasis silences all world-error learning:**
+   `bin/AttentionNetwork.py:570-582` emits nonzero `strength` for any positive
+   logit, `focus_idea` (`bin/GraphPump.py:109-127`) rescales the max to `1.0` on
+   the top 16 rows and zeros the rest, setting `highlighted[1]=True`
+   (`bin/GraphPump.py:258`), which masks out all higher-order `WorldReceipts`
+   (`bin/Spaces.py:17857-17862`) and order-0 receipts (`bin/GraphPump.py:442-450`).
+   Codex must also run a paired `--no-two-way-pump` vs `--two-way-pump` CPU Stage 5
+   comparison before changing the pump default.
