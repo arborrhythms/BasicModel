@@ -414,6 +414,10 @@ def _checkpoint_host_copy(value):
         return {_checkpoint_host_copy(v) for v in value}
     if isinstance(value, frozenset):
         return frozenset(_checkpoint_host_copy(v) for v in value)
+    from SigmaPiOperator import DivisiveState
+    if isinstance(value, DivisiveState):
+        # A normalization receipt's tensors come from the forward's graph.
+        return DivisiveState(_checkpoint_host_copy(value.gain), _checkpoint_host_copy(value.bias))
     return copy.deepcopy(value)
 
 
@@ -4630,7 +4634,8 @@ class BaseModel(Mereology, nn.Module):
             if entry.get('perception') is not None:
                 from PerceptField import PerceptField
                 device = cs.similarity_codebook.getW().device
-                values = {name: value.to(device) if torch.is_tensor(value) else value
+                from SigmaPiOperator import DivisiveState
+                values = {name: value.to(device) if isinstance(value, (torch.Tensor, DivisiveState)) else value
                           for name, value in entry['perception'].items()}
                 object.__setattr__(cs, '_percept_field', PerceptField(**values))
             conceptual_blob = entry.get("conceptual_structure")

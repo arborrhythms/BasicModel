@@ -19,17 +19,23 @@ def test_paired_log_inverse_caches_both_maps_and_retracts_nulls():
     pi = Pi4(3, 2, free=True)
     pi.normalized = False
     with torch.no_grad():
-        pi.raw.copy_(torch.tensor([[[.6, -.1], [-.2, .5], [0., 0.]]]))
+        # A literal for each lane of each input and product (e81babb6e4): a
+        # product reads its own lane of one input and the other lane of the
+        # other; the third input feeds neither.
+        pi.raw.zero_()
+        pi.raw[0, [0, 1, 2, 3], [0, 1, 2, 3]] = torch.tensor([.6, .6, .5, .5])
+        pi.raw[0, [0, 1, 2, 3], [3, 2, 1, 0]] = torch.tensor([.1, .1, .2, .2])
         x = torch.tensor([[[.6, .3, .2], [.6, .8, .4]]])
         z = pi.reverse(pi(x))
         torch.testing.assert_close(z[..., :2], x[..., :2])
         assert not z[..., 2].any()
-        cached = pi.operator()._absolute_inverse
+        # The literal map is unsigned, so its one inverse serves both lanes.
+        cached = pi.operator().M
         pi.reverse(pi(x))
-        assert pi.operator()._absolute_inverse is cached
+        assert pi.operator().M is cached
         pi.raw.zero_()
         assert not pi.reverse(pi(x)).any()
-        assert pi.operator()._absolute_inverse is not cached
+        assert pi.operator().M is not cached
 
 
 def test_stage_target_is_local_and_silent_on_absence():

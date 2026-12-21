@@ -26,13 +26,14 @@ def test_91_observed_formal_membership_is_also_a_field_definition():
     speech.add(word, 'change_argin1')
     cs._observed_knowing[0, cs._concept_row_of(word), 0] = 1.
     context = cs.placement_context(0)
-    # The definition is read through the store's Sigma: tanh of the one
-    # entry's weight (admitted at a random size) over the observed word.
+    # The definition is read through the store's Sigma, which is linear
+    # (``NormalizePercepts``, the default since ca71a1bfbf): the one entry's
+    # weight (admitted at a random size) over the observed word.
     row = cs._concept_row_of(speech.concepts['change_argin1'])
     store = cs._concept_allocator.layer(0)
     entries = [index for (target, _), index in store._index.items() if target == row]
     assert len(entries) == 1
-    assert context[row] == torch.tanh(store.values[entries[0]].detach())
+    assert context[row] == store.values[entries[0]].detach()
 
 
 def test_91_one_step_uses_only_context_and_background_of_the_rows_order():

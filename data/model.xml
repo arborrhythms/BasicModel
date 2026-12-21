@@ -30,6 +30,9 @@
     <twoWayPump>false</twoWayPump>
     <viterbiCredit>true</viterbiCredit>
     <sigmaPiPredictors>true</sigmaPiPredictors>
+    <!-- The file the debug hooks write, one JSON line an event; empty turns
+         the hooks off. -->
+    <debugTrace></debugTrace>
     <!-- Mental age in years before the first assessment. -->
     <age>0</age>
     <!-- Keep proprioception's record of the last round for Attention to

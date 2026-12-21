@@ -172,7 +172,8 @@ def test_intuit_deposits_only_when_selected_and_derives_higher_orders(monkeypatc
     field = knowing(model)
     address = (field.concept_ids == parent).nonzero().item()
     # Two-channel non-negative Sigma keeps both lanes un-collapsed: .8 for (a) and .2 against (b).
-    torch.testing.assert_close(field.evidence[address,0,0], torch.tensor([math.tanh(.8), math.tanh(.2)]))
+    # The Sigma is linear (``NormalizePercepts``, the default since ca71a1bfbf).
+    torch.testing.assert_close(field.evidence[address,0,0], torch.tensor([.8, .2]))
     trial.restore(effects_only=True)
     torch.testing.assert_close(knowing(model).evidence, field.evidence)
     trial.restore()

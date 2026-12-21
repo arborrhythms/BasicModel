@@ -1629,14 +1629,14 @@
     },
     {
       "file": "bin/Salience.py",
-      "function": "above",
+      "function": "descend_orders",
       "attributes": [
         "when"
       ],
       "role": "conceptual Sigma-Pi read",
       "previous_absolute_time": false,
       "now": "Compares the percept field's time bands with one another for coincidence; no learned scorer receives the band.",
-      "line": 160,
+      "line": 121,
       "reads": "absolute"
     },
     {
@@ -1736,6 +1736,30 @@
       "previous_absolute_time": false,
       "now": "Scatters a windowed field's and percepts' time bands back to the full brick's columns; it moves them and reads no phase.",
       "line": 458,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/LookNetwork.py",
+      "function": "SharedEncoding.root_view",
+      "attributes": [
+        "when"
+      ],
+      "role": "shared STM encoding",
+      "previous_absolute_time": false,
+      "now": "Projects the pump's uncommitted leaf time band beside the ordered roots' held bands, places, activity and operators.",
+      "line": 446,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/SensoryCortex.py",
+      "function": "index_input",
+      "attributes": [
+        "when_band"
+      ],
+      "role": "order-zero loop",
+      "previous_absolute_time": false,
+      "now": "Keeps the shared instant's one tick column for the indexed input and expands it back over the bank's band; it moves the band and reads no phase.",
+      "line": 39,
       "reads": "absolute"
     }
   ],

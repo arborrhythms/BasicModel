@@ -3676,10 +3676,10 @@ class ModifierLayer(ChangeLayer):
         kwargs.setdefault("force_modifier_eig_edit", True)
         super().__init__(*args, **kwargs)
 
-    def compose(self, left, right, gate=None):
+    def compose(self, left, right):
         # Element-wise product is the alternative to the gain.
         # return left * right
-        return self.forward(left, right, gate=gate)
+        return self.forward(left, right)
 
     def forward(self, left, right, gate=None):
         if self.meaning_layout is not None and left.shape[-1] == self.meaning_layout[1]:
