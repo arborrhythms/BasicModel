@@ -3460,7 +3460,8 @@ class Codebook(Tensor):
         if torch.is_tensor(rows):
             idx = rows.detach().reshape(-1).long().cpu()
         else:
-            idx = torch.tensor([int(rows)], dtype=torch.long)
+            self.ramsification[int(rows), int(pass_idx)] = int(route)
+            return
         if idx.numel() == 0:
             return
         self.ramsification[idx, int(pass_idx)] = int(route)

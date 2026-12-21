@@ -82,15 +82,20 @@ def observe_ordered(tensors, rate, keep):
     codes, mean, centroid, n, samples, counts, total, present, held, others = tensors
     sides = []
     with torch.autocast(codes.device.type, enabled=False):
+        # Counts depend only on the mask. Keep code and centroid recurrence
+        # ordered, but issue normalization once per tile instead of per unit.
+        visits = held.cumsum(0) + samples
+        steps = visits.clamp_min(1).to(torch.float32).reciprocal()
+        denominators = total.clamp_min(1.)
         for u in range(len(held)):
             weight, here, mask = counts[u], present[u][:, None], held[u]
-            centre = (weight @ codes) / total[u].clamp_min(1.)
+            centre = (weight @ codes) / denominators[u]
             drawn = codes + rate * (centre - codes)
             away = drawn - drawn[others[u]]
             drawn = drawn + rate / 4 * away / (away.norm(dim=-1, keepdim=True) + _TINY)
             drawn = drawn / drawn.norm(dim=-1, keepdim=True).clamp_min(1.)
             codes = torch.where(here, drawn, codes)
-            x = (weight @ codes) / total[u].clamp_min(1.)
+            x = (weight @ codes) / denominators[u]
             grown = n * keep + 1
             a = grown.reciprocal()
             on = mask[:, None]
@@ -101,13 +106,12 @@ def observe_ordered(tensors, rate, keep):
             # one is the running mean of the points it won and of the
             # negated points its reflection won.
             sign = 1. - 2. * negative.to(torch.float32)
-            samples = samples + mask
-            step = samples.clamp_min(1).to(torch.float32).reciprocal()
+            step = steps[u]
             drawn = centroid + step[:, None] * (sign[:, None] * offset - centroid)
             centroid = torch.where(on, drawn, centroid)
             n = torch.where(mask, grown, n)
             sides.append(negative)
-    return [codes, mean, centroid, n, samples, torch.stack(sides)]
+    return [codes, mean, centroid, n, visits[-1].clone(), torch.stack(sides)]
 
 
 @torch.library.custom_op('basicmodel::member_scan', mutates_args=())

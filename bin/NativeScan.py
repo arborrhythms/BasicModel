@@ -734,6 +734,16 @@ def _layout_limit():
     return number or sys.maxsize
 
 
+def _keep_cache(allocator, legacy):
+    """An explicit 0 or 1 for one pool overrides the old joint switch."""
+    flag = os.getenv(f'BASICMODEL_{allocator}_KEEP_CACHE')
+    if flag is None:
+        return legacy
+    if flag not in ('0', '1'):
+        raise ValueError(f'Invalid {allocator} cache retention flag')
+    return flag == '1'
+
+
 @contextmanager
 def _allocator(mx, *, page):
     """Restore process-wide MLX limits even after a failed launch."""
@@ -855,7 +865,7 @@ class NativeRuntime:
         # storage, not command order. Synchronize once at the handoff.
         if device.type == "mps":
             torch.mps.synchronize()
-            if not keep:
+            if not _keep_cache('MPS', keep):
                 torch.mps.empty_cache()
         bound = time.perf_counter()
         caller = time.thread_time()
@@ -891,7 +901,7 @@ class NativeRuntime:
         # The allocators share the same physical pool, but cannot reuse
         # one another's cached buffers during publication.
         del arrays, state, fixed, result
-        if not keep:
+        if not _keep_cache('MLX', keep):
             mx.clear_cache()
         return outputs
 
@@ -939,7 +949,7 @@ def compile_page(graph, inputs, *, round_methods=None):
         with _allocator(mx, page=True) as keep:
             if any(x.device.type == 'mps' for x in values):
                 torch.mps.synchronize()
-                if not keep:
+                if not _keep_cache('MPS', keep):
                     torch.mps.empty_cache()
             try:
                 result = fn(tuple(mx.from_dlpack(x) for x in values), ticks,
@@ -947,7 +957,7 @@ def compile_page(graph, inputs, *, round_methods=None):
                 execute.timings = fn.timings
                 return tuple(torch.from_dlpack(x) for x in result)
             finally:
-                if not keep:
+                if not _keep_cache('MLX', keep):
                     mx.clear_cache()
 
     return execute

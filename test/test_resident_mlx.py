@@ -813,3 +813,43 @@ def test_native_index_checks_group_by_shape_and_keep_64_bit_suffix():
         expected = base.copy()
         expected[lo:hi] = src
         assert np.array_equal(out, expected)
+
+
+def test_registry_reader_never_rebinds_grid_to_deferred_storage():
+    from WhereRegistry import WhereRegistry
+    registry = WhereRegistry([('text', 64), ('parts', 32)])
+    grid = registry.grid
+    wires = grid.detach().clone()
+    maps = registry.distance_maps
+    # Metadata-only transfers stand in for a foreign device at capture.
+    points = torch.empty(4, dtype=torch.long, device='meta')
+    assert registry.point_band(points).device.type == 'meta'
+    assert registry.grid is grid and registry.distance_maps is maps
+    assert torch.equal(grid, wires)
+    result = registry.point_band(torch.arange(len(grid), device=grid.device))
+    assert torch.equal(result, wires)
+    result.sum().backward()
+    assert torch.equal(grid.grad, torch.ones_like(grid))
+
+
+def test_independent_allocator_retention(monkeypatch):
+    from NativeScan import _keep_cache
+    for name in ('MPS', 'MLX'):
+        monkeypatch.delenv(f'BASICMODEL_{name}_KEEP_CACHE', raising=False)
+        assert _keep_cache(name, True) and not _keep_cache(name, False)
+    for name, other in (('MPS', 'MLX'), ('MLX', 'MPS')):
+        monkeypatch.setenv(f'BASICMODEL_{name}_KEEP_CACHE', '1')
+        monkeypatch.setenv(f'BASICMODEL_{other}_KEEP_CACHE', '0')
+        assert _keep_cache(name, False)
+        assert not _keep_cache(other, True)
+
+
+def test_packed_spelling_directory_preserves_offsets_and_collisions(monkeypatch):
+    import FieldReverse as reverse
+    monkeypatch.setattr(reverse, 'HASH_MODULUS', 1)
+    rows, table, groups = reverse.index_spellings([(5, b'a'), (9, b'\x00'), (6, b'ab')], 'cpu')
+    assert rows.tolist() == [5, 9, 6]
+    assert table.tolist() == [[97, -1], [0, -1], [97, 98]]
+    assert [(n, keys.tolist(), ids.tolist()) for n, keys, ids in groups] == [
+        (1, [0], [0]), (1, [0], [1]), (2, [0], [2])]
+    assert reverse.index_spellings([], 'cpu')[1].shape == (0, 1)

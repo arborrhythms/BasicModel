@@ -129,24 +129,34 @@ def concatenate_parts(parts, width):
     return result.scatter_reduce(1, target, parts.flatten(1), 'amax')[:, :width]
 
 
+def _padded_bytes(words, width, device):
+    """One host construction and transfer, including empty and NUL bytes."""
+    rows = [list(word) + [-1] * (width - len(word)) for word in words]
+    return torch.tensor(rows, dtype=torch.long, device='cpu').reshape(len(rows), width).to(
+        device, non_blocking=True)
+
+
 def _assemble_definitions(definitions, width, device):
     occurrences = max(map(len, definitions))
     length = max((len(part) for group in definitions for part, _ in group), default=0)
-    parts = torch.full((len(definitions), occurrences, length), -1, dtype=torch.long, device='cpu')
-    starts = torch.full((len(definitions), occurrences), -1, dtype=torch.long, device='cpu')
+    pieces, starts = [], []
     contiguous = True
-    for row, group in enumerate(definitions):
+    for group in definitions:
         end = 0
-        for i, (part, start) in enumerate(group):
+        offsets = []
+        for part, start in group:
             contiguous &= start == end and start + len(part) <= width
             end = start + len(part)
-            parts[row, i, :len(part)] = torch.tensor(list(part), device='cpu')
-            starts[row, i] = start
-    parts = parts.to(device)
+            pieces.append(part)
+            offsets.append(start)
+        missing = occurrences - len(group)
+        pieces.extend([b''] * missing)
+        starts.append(offsets + [-1] * missing)
+    parts = _padded_bytes(pieces, length, device).view(len(definitions), occurrences, length)
     if contiguous:
         return concatenate_parts(parts, width)
     # Old checkpoints may carry overlapping, explicitly located witnesses.
-    return assemble_parts(parts, starts.to(device), width)
+    return assemble_parts(parts, torch.tensor(starts, dtype=torch.long, device=device), width)
 
 
 def spelling(basic, row):
@@ -195,18 +205,16 @@ def _spelling_inventory(basic):
             rows.append(row)
             definitions.append((width, raw, children))
     width = max((length for length, _, _ in definitions), default=1)
-    table = torch.full((len(rows), width), -1, dtype=torch.long, device='cpu')
     nested, seats = [], []
     for n, (_, raw, children) in enumerate(definitions):
         if children is not None:
             seats.append(n)
             nested.append(children)
-        else:
-            table[n, :len(raw)] = torch.tensor(list(raw), device='cpu')
     device = basic.value_codes.device
     # Nested definitions are assembled directly into their device seats.
     # The substring index below uses the original spelling witnesses.
-    table = table.to(device)
+    table = _padded_bytes((raw if children is None else b'' for _, raw, children in definitions),
+                          width, device)
     if nested:
         table = table.index_copy(0, torch.tensor(seats, device=device), _assemble_definitions(nested, width, device))
     # The forward read pools each admitted part once within the extent of
@@ -279,15 +287,16 @@ def store_forms(radix, device=None):
 def index_spellings(found, device):
     """Index (address, bytes) pairs by length, preserving every hash collision."""
     length = max((len(raw) for _, raw in found), default=1)
-    spellings = torch.full((len(found), length), -1, dtype=torch.long, device='cpu')
+    spellings = _padded_bytes((raw for _, raw in found), length, device)
     by_length = {}
     for n, (_, raw) in enumerate(found):
-        spellings[n, :len(raw)] = torch.tensor(list(raw), device='cpu')
         h = 0
         for byte in raw:
             h = (h * HASH_BASE + byte + 1) % HASH_MODULUS
         by_length.setdefault(len(raw), {}).setdefault(h, []).append(n)
-    groups = []
+    # Transfer the hash directory once. Buckets are views into this packet.
+    packet = [row for row, _ in found]
+    descriptors = []
     for size, by_hash in sorted(by_length.items()):
         # Most hashes have just one candidate. Keep colliding candidates
         # in additional tables so every exact occurrence survives the lookup.
@@ -299,10 +308,12 @@ def index_spellings(found, device):
                 buckets[tie][0].append(key)
                 buckets[tie][1].append(n)
         for keys, indices in buckets:
-            groups.append((size, torch.tensor(keys, dtype=torch.long, device=device),
-                           torch.tensor(indices, dtype=torch.long, device=device)))
-    return (torch.tensor([row for row, _ in found], dtype=torch.long, device=device),
-             spellings.to(device), groups)
+            descriptors.append((size, len(packet), len(keys)))
+            packet.extend(keys)
+            packet.extend(indices)
+    packed = torch.tensor(packet, dtype=torch.long, device='cpu').to(device, non_blocking=True)
+    groups = [(size, packed[i:i+n], packed[i+n:i+2*n]) for size, i, n in descriptors]
+    return packed[:len(found)], spellings, groups
 
 
 def _window_hits(raw, valid, spellings, groups):

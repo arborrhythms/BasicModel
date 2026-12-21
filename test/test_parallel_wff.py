@@ -609,3 +609,24 @@ def test_private_pin_reuses_storage_and_matches_functional_history():
             reference = _pin(reference, value, row, publish & active)
             assert _pin(bank, value, row, publish, active) is bank
             assert torch.equal(bank, reference)
+
+
+@torch.no_grad()
+def test_shared_publication_destination_and_projection():
+    from WffCompiler import _publication_address, _write_column, projection
+    generation = torch.tensor([0, -1, 2, 3])
+    publish = torch.tensor([True, True, False, True])
+    banks = [torch.randn(4, 3, 8, 2), torch.randint(8, (4, 3, 5))]
+    destination = _publication_address(banks[0], generation, publish, torch.tensor(True))
+    for bank in banks:
+        expected = bank.clone()
+        value = torch.ones_like(bank[:, 0])
+        expected[0, 0] = value[0]
+        assert _write_column(bank, value, *destination) is bank
+        assert torch.equal(bank, expected)
+    codes, idea = torch.rand(256, 32), torch.rand(4, 16, 2)
+    for dtype in (torch.bfloat16, torch.float32):
+        current = torch.zeros(4, 256, 2, dtype=dtype)
+        expected = (idea.transpose(1, 2) @ codes[:, :16].T).transpose(1, 2)
+        expected = torch.where(publish[:, None, None], expected.to(current), 0.)
+        assert torch.equal(projection(None, current, codes, idea, publish), expected)

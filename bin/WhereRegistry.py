@@ -155,9 +155,11 @@ class WhereRegistry:
     def point_band(self, addresses, *, audit=None):
         """The single-corner ``POINT_WIRES`` rows at registry ``addresses``;
         an address below zero makes no location claim and reads nothing."""
-        if self.grid.device != addresses.device:
-            self.grid.data = self.grid.data.to(addresses.device)
-        rows = self.grid.index_select(0, addresses.clamp_min(0).reshape(-1).to(torch.long))
+        # A Page records transfers lazily. Rebinding Parameter.data here
+        # installs unmaterialized storage as a new, unrelated input port.
+        # Keep the registered leaf and its distance maps on their owner.
+        grid = self.grid.to(device=addresses.device)
+        rows = grid.index_select(0, addresses.clamp_min(0).reshape(-1).to(torch.long))
         if audit is not None:
             audit(endpoint_addresses=addresses, index_select=rows)
         rows = rows.reshape(*addresses.shape, self.grid.shape[-1])

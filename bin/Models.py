@@ -8621,6 +8621,12 @@ class BasicModel(BaseModel):
         native = (SentenceAttends.narrow, FieldReverse._reverse_core,
                   ChunkJournal.ChunkJournal._apply_core) if (
             exact_pump or (_is_inductor and device_type == "mps" and not local)) else ()
+        if (exact_pump and _is_inductor and device_type == 'mps'
+                and getattr(self, 'parallel_wff', False) and getattr(self, 'dynamic_batch_rounds', 0)):
+            # Once per brick. Keep allocation and FIFO validation out of
+            # the Metal compiler cache, especially as drain lengths vary.
+            import ContinuousBrick
+            native += (ContinuousBrick.start, ContinuousBrick.end)
         first_region = True
         def _compile_region(fn, *, static=False, dynamic=None):
             nonlocal first_region
