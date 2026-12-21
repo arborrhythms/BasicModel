@@ -1859,7 +1859,7 @@ class Attends:
                                    (s.owner.order_zero, *store.orders, *store.field_pi)
                                    if hasattr(layer, '_graph_matrix') and layer._graph_matrix.op.samples is not None)
 
-            def body(*tensors):
+            def body(*tensors, write_if=None):
                 step = unpack(tensors)
                 if sample_ops:
                     live_tick = _pending_mask(step).any()
@@ -1868,7 +1868,7 @@ class Attends:
                 if not sync and free(self.present) and getattr(self.model, 'project_on_demand', False):
                     look, stroke, fields = _projection_demand(step[0], self.model.languageSpace.TREE_OPERATORS)
                     return pack(_body_step(step, has_look=look, has_stroke=stroke, fields=fields))
-                return pack(_body_step(step))
+                return pack(_body_step(step, write_if=write_if))
 
         def _write_receipt(turn, column, value):
             # Under autocast an arrival may hand a half-width value to a
@@ -1924,7 +1924,7 @@ class Attends:
                                 lane_active_hist, lane_seg_hist, next_sent_rounds)
             return rounds, inputs, grammar, slots, buffer, stream_carry, next_cur_live
 
-        def _body_step(loop_state, *, has_look=True, has_push=True, has_rule=True,
+        def _body_step(loop_state, *, write_if=None, has_look=True, has_push=True, has_rule=True,
                        has_tree=True, has_reverse=True, has_stroke=True, fields=None):
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry, viterbi_carry, stream_carry = loop_state
             cur_live = (
@@ -2511,7 +2511,7 @@ class Attends:
                     if local_costs and critic:
                         viterbi_carry = WffRound.credit(self.model.languageSpace, state.chooser,
                             viterbi_carry, cursor, features, chosen, cost, episode, active,
-                            scheduled[11][4], immediate, pushing, edits, grammar, node, rule)
+                            scheduled[11][4], immediate, pushing, edits, grammar, node, rule, write_if=write_if)
                 if getattr(s.attention_network, 'downward', None) is not None:
                     net = s.attention_network
                     command = GraphPump.highlight(command, scheduled[-1],
@@ -2649,8 +2649,10 @@ class Attends:
                     if interval > 0 and (tick + 1) % interval == 0:
                         torch.mps.event.Event().record()
                     active = condition(*result)
-                    stepped = body(*result)
+                    private = parallel and not capturing and page is None and self.model.no_backprop
+                    stepped = body(*result, write_if=active if private else None)
                     result = choose_each(active, stepped, result)
+                    del stepped
             for op in sample_ops:
                 op.sample_live = None
             loop_out = unpack(result)

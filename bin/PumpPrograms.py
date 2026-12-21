@@ -158,7 +158,12 @@ class Recorder(TorchDispatchMode):
             value = args[i] if i < len(args) else kwargs.get(a.name, a.default_value)
             # Seat/table ceilings change with admission. Like shape-list
             # ports these are already host metadata, constant within a loop.
-            if schema.name in ('aten::clamp', 'aten::clamp_max') and a.name == 'max' and type(value) is int:
+            # Packed history boundaries also move when new rows are
+            # admitted. Keep the dimension and stride in the program key.
+            bound = ((schema.name in ('aten::clamp', 'aten::clamp_max') and a.name == 'max')
+                     or (schema.name == 'aten::slice' and a.name in ('start', 'end')
+                         and value not in (0, 2**63 - 1)))
+            if bound and type(value) is int:
                 self.inputs.append(value)
                 ports.append(self.graph.addInput().setType(torch._C.IntType.get()))
             else:

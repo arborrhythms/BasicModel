@@ -313,3 +313,21 @@ def test_device_queue_barrier_keeps_checks_before_parameter_publication():
         packet.settle()
         torch.testing.assert_close(model.weight, before + .25)
     assert packet.reads == packet.enqueued == 2
+
+
+def test_many_repeated_lane_checks_reduce_in_bounded_blocks(monkeypatch):
+    packet = BreakPacket()
+    stack = torch.stack
+    sizes = []
+    def observed(rows, *args, **kwargs):
+        if rows[0].dtype == torch.bool:
+            sizes.append(len(rows))
+        return stack(rows, *args, **kwargs)
+    monkeypatch.setattr(torch, 'stack', observed)
+    with pytest.raises(ValueError, match='multi-block'):
+        with packet.brick(4, 'cpu'):
+            for i in range(260):
+                packet.require(torch.tensor([i != 0, True, i != 130, i != 259]),
+                               'multi-block', streams=True)
+            assert packet.sound().tolist() == [False, True, False, False]
+    assert max(sizes) <= 64

@@ -11881,6 +11881,18 @@ Final combined CPU run after the frontier launch changes passed **304 tests** wi
 python -m pytest -q test/test_two_way_pump.py test/test_resident_mlx.py test/test_attention_downward.py test/test_no_backprop_everywhere.py test/test_parallel_wff.py test/test_single_pump.py test/test_model_defaults.py test/test_doc_links.py test/test_document_covers.py --tb=short
 ```
 
+## CPU packed-dispatch checks from 204433af55
+
+```sh
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test
+python test/bench_tree_pump.py --no-backprop --sigma-pi-cost-critic --batch-size 2 --sentences-per-brick 2 --dynamic-batch-rounds 32 --parallel-wff --pack-drain --seed 1 --bricks 2
+python -m pytest -q test/test_pump_programs.py test/test_parallel_wff.py test/test_break_packet.py test/test_no_backprop_everywhere.py test/test_doc_links.py test/test_document_covers.py --tb=short
+```
+
+The suite passed 255 tests. The two-brick smoke recorded 0.70184016 and 0.74318051 reconstruction, with two then one published WFFs. TorchScript now takes moving history slice bounds as integer ports. Rebinding 368:459 to 372:464 must reuse the same program and read the new range. The private no-backprop parallel WFF journal writes one lane row per decision in place and preserves the entire prior page on a frozen tick. Exported and recorded loops still use functional updates. This removes a full state index_copy and a full state where on each ordinary tick. The old stepped tuple also died one tick too late. Repeated packet checks now reduce in blocks of at most 64 lane vectors.
+
+Packet conditions are already collapsed to a Boolean per stream at require time. A 64 × 48 slab is 3072 bytes. A failure surfaced in _fold is not evidence that the 1.54 GiB allocator request represents that many live flags. Recheck the original ind_dyn_wff_pack at 0.35 on ArborStudio, including peak before the first packet fold. Repeat ind_ring_pack for four bricks with --require-warm to check for any other changing constants.
+
 ## Codex two-way pump landing & ArborStudio MPS/MLX gate (`b6e0a38fef` + held Claude Stage A trial)
 
 Integrated `origin/codex/two-way-pump-stage` (`b3f1d6ecab`) onto `b9a60f6b62` at `b6e0a38fef`. Tested a local trial merge with `origin/claude/attention-stage-a` (`1e08358000`) at `81929214d9` (`199/201` targeted CPU passed, only untracked `Spaces 2.py` in `test_model_defaults` and a 1-arg `_pump_up` monkeypatch in `test_two_way_pump.py`, fixed and rerun **`12/12` passed** including `test_assessment.py` `reading_forest`/`restores`).
