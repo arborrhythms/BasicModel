@@ -8637,9 +8637,6 @@ class BasicModel(BaseModel):
             compiled = _util.compile(fn, verbose=first_region, fullgraph=True, backend=_region_backend,
                                      dynamic=False if static else dynamic)
             first_region = False
-            if getattr(self, 'rounds_per_commit', 0):
-                from PumpPrograms import region
-                return region(compiled)
             return compiled
         for _cs in (getattr(self, "conceptualSpaces", None) or ()):
             _alloc = getattr(_cs, "_concept_allocator", None)
@@ -8651,13 +8648,17 @@ class BasicModel(BaseModel):
             import SparseGraph
             _cs._compiled_field_pool_up = _compile_region(Symbols._field_pool_core)
             _cs._compiled_field_pool_down = _compile_region(Symbols._field_pool_core)
-            _cs._compiled_activation_products = _compile_region(SparseGraph.activation_products)
+            # The packed reader changes source and inventory widths even
+            # within a single brick. Capture those axes on first contact.
+            _cs._compiled_activation_products = _compile_region(
+                SparseGraph.activation_products, dynamic=True if packed_wff else None)
             _cs._compiled_sparse_pi_down = _compile_region(SparseGraph._pi_eval_core)
             _cs._compiled_sparse_window = _compile_region(SparseGraph.window_tensors)
             if local:
                 import Salience
                 if exact_pump:
-                    _cs._compiled_principal = _compile_region(SparseGraph.principal_window)
+                    _cs._compiled_principal = _compile_region(
+                        SparseGraph.principal_window, dynamic=True if packed_wff else None)
                     _cs._compiled_inverse_logs = _compile_region(Salience.inverse_logs)
                     _cs._compiled_updated_lanes = _compile_region(Salience.updated_lanes)
         # Native widths are independent of profiling wrappers around narrow.
@@ -23018,8 +23019,8 @@ class BasicModel(BaseModel):
             retained_ids.update(item[0] for item in entries)
             queries.append(query)
         types = self._sentence_reference_types(like)
-        inventory = ids.new_tensor(sorted(retained_ids.union(
-            () if components is None else components.individual_ids)))
+        inventory = sorted(retained_ids.union(
+            () if components is None else components.individual_ids))
         interpreter, associations, lexical_capacity, literals = None, None, 0, None
         if getattr(self, '_component_reading', False):
             owner = self._concept_owner()
@@ -23030,11 +23031,16 @@ class BasicModel(BaseModel):
             for word in owner.definitions.word_ids:
                 pairs.update((int(word), int(target)) for target in
                              owner.definitions.objects(word) if target in retained_ids)
-            associations = ids.new_tensor(sorted(pairs)).reshape(-1, 2)
+            associations = [v for pair in sorted(pairs) for v in pair]
             lexical_capacity = max(collections.Counter(word for word, _ in pairs).values(), default=0)
             arguments = self.languageSpace.parts_of_speech
-            literals = ids.new_tensor(arguments.members('surface_argin1')
-                if 'surface_argin1' in arguments.index else ())
+            literals = arguments.members('surface_argin1') if 'surface_argin1' in arguments.index else ()
+            packet = torch.tensor([*inventory, *associations, *literals], device='cpu', dtype=ids.dtype)
+            inventory, associations, literals = packet.to(ids.device, non_blocking=True).split(
+                (len(inventory), len(associations), len(literals)))
+            associations = associations.view(-1, 2)
+        else:
+            inventory = ids.new_tensor(inventory)
         from ReferenceContext import inventory_ends
         owner = self._concept_owner()
         concept_rows = owner._concept_allocator.layer(0).concept_rows(ids)

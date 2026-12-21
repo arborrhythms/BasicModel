@@ -82,7 +82,10 @@ class LookForecast:
         self.rows = inventory(owner)
         self.basic_count = sum(row < self.order_zero_width for row in self.rows)
         self.spans = spans
-        allocated = spans.new_tensor(self.rows)
+        caps = owner._order_caps()
+        layout = torch.tensor([*self.rows, *caps], device='cpu', dtype=torch.long).to(
+            spans.device, non_blocking=True)
+        allocated = layout[:len(self.rows)]
         self.allocated = allocated
         self.higher_rows = allocated[self.basic_count:]
         self.forecast_rows = torch.cat((torch.arange(self.order_zero_width, device=spans.device),
@@ -91,8 +94,7 @@ class LookForecast:
         self.index[allocated] = torch.arange(len(allocated), device=spans.device)
         ce = getattr(owner, 'concept_expectation', None)
         if ce is not None and getattr(owner, 'similarity_codebook', None) is not None:
-            caps = owner._order_caps()
-            ends = spans.new_tensor(caps, dtype=torch.long).cumsum(0)
+            ends = layout[len(self.rows):].cumsum(0)
             self.allocated_orders = torch.bucketize(allocated, ends, right=True).clamp_max(len(caps) - 1)
             pred_dtype = ce.expectation_predictor.dtype
             if len(allocated):

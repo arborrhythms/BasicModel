@@ -141,6 +141,20 @@ def step(r, transition):
                 r.received, r.fault | errors, r.stopped, r.commits + commit.long(), state)
 
 
+def run(step, initial, budget):
+    """Sequential fallback. The step owns its compiled regions and journals."""
+    import os
+    if os.getenv('BASICMODEL_REQUIRE_NATIVE_ROUND') == '1':
+        raise RuntimeError('sequential round fallback reached during native parity gate')
+    state = initial
+    interval = int(os.getenv('BASICMODEL_MPS_SUBMIT_EVERY', '0')) if state[0].device.type == 'mps' else 0
+    for tick in range(budget):
+        if interval and tick and tick % interval == 0:
+            torch.mps.event.Event().record()
+        state = step(state)
+    return state
+
+
 def replay(r, transition, count):
     """One static fullgraph submission. No lane status escapes the loop."""
     for _ in range(count):

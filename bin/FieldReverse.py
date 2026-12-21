@@ -463,7 +463,7 @@ def content(amounts, byte_codes, spellings, form_codes):
     return out + cover.transpose(1, 2) @ form_codes
 
 
-def where_match(wires, grid, axes, sharpness, *, tiled=False, tile_elements=None, distance_maps=None):
+def where_match(wires, grid, axes, sharpness, *, tiled=False, tile_elements=None, distance_maps=None, text_range=None):
     """Each leaf's match ``[..., addresses]`` of its ``.where`` wires against
     the grid's rows, axis by axis (each a slice of the wires), by distance:
     a softmax of the summed distances over the three axes."""
@@ -494,6 +494,11 @@ def where_match(wires, grid, axes, sharpness, *, tiled=False, tile_elements=None
             return total
         return sum((rows[..., None, lo:hi] - points[:, lo:hi]).norm(dim=-1) for lo, hi in axes)
 
+    if text_range is not None:
+        # Softmax and ties still include all address spaces. Only text survives
+        # the drain, so never allocate the full batch by inventory result.
+        return _where_tiles(wires, grid, distances, sharpness, tile_elements or 1 << 21,
+                            text_range=text_range)
     if (tiled and not torch.compiler.is_compiling() and not torch.is_grad_enabled()
             and (tile_elements is not None or wires.numel() * len(grid) > 1 << 24)):
         # Keep the full address axis and the exact same softmax in each
@@ -515,16 +520,21 @@ def where_match(wires, grid, axes, sharpness, *, tiled=False, tile_elements=None
     return torch.softmax(-sharpness * distance, -1)
 
 
-def _where_tiles(wires, grid, distances, sharpness, elements=1 << 23):
+def _where_tiles(wires, grid, distances, sharpness, elements=1 << 21, *, text_range=None):
     rows = wires.reshape(-1, wires.shape[-1])
+    lo, hi = text_range if text_range is not None else (0, len(grid))
     step = max(1, elements // (rows.size(1) * len(grid)))
-    first = torch.softmax(-sharpness * distances(rows[:step], grid), -1)
-    result = first.new_empty(len(rows), len(grid))
-    result[:step].copy_(first)
-    for offset in range(step, len(rows), step):
-        tile = distances(rows[offset:offset+step], grid)
-        result[offset:offset+step].copy_(torch.softmax(-sharpness * tile, -1))
-    return result.view(*wires.shape[:-1], len(grid))
+    result = grid.new_empty(len(rows), hi - lo, dtype=torch.promote_types(wires.dtype, grid.dtype))
+    for offset in range(0, len(rows), step):
+        tile = rows[offset:offset+step]
+        probabilities = torch.softmax(-sharpness * distances(tile, grid), -1)
+        if text_range is not None:
+            nearest = probabilities.argmax(-1)
+            keep = tile.ne(0).any(-1) & (nearest >= lo) & (nearest < hi)
+            probabilities = probabilities[:, lo:hi] * keep[:, None]
+        result[offset:offset+step].copy_(probabilities)
+        del probabilities
+    return result.view(*wires.shape[:-1], hi - lo)
 
 
 def drawn(score, *, noise=None):
@@ -668,25 +678,33 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     if P:
         score = spelling_scores(held, kept, (spelled, pull))
         w = torch.softmax(float(TheXMLConfig.get('architecture.reconstructionWhatSharpness')) * score, -1).to(presence.dtype)
-        spelt = (table[..., None] == index_range(256, table.device)).to(w)   # [P, L, 256]
-        offsets = ((w * presence[..., None]).reshape(B * E, P) @ spelt.reshape(P, L * 256)).reshape(B, E, L, 256)
         choice = drawn(score.detach(), noise=rand_what)
+        del score
     else:
-        offsets = value.new_zeros(B, E, L, 256)
         choice = torch.zeros(B, E, dtype=torch.long, device=value.device)
+    # Finish the address reduction before allocating the occurrence x byte
+    # page. Keep the two draws in their original order.
     # The .where wires against the grid; a reading with no wires has no place.
     t0, t1 = registry._ranges['text']
     grid = registry.grid.detach().to(value.device).float()
     wires = field.wires.to(value.device).float()
+    tiled = bool(getattr(model, 'rounds_per_commit', 0) or getattr(model, 'no_backprop', False))
+    restrict = tiled and not torch.compiler.is_compiling() and not torch.is_grad_enabled()
     q = where_match(wires, grid, registry.axes, float(TheXMLConfig.get('architecture.reconstructionWhereSharpness')),
                     distance_maps=getattr(registry, 'distance_maps', None),
-                    tiled=bool(getattr(model, 'rounds_per_commit', 0) or getattr(model, 'no_backprop', False)))
-    # A reading is put back as text only where its place is a place of text:
-    # an intensity lies near the text axis, not on it.
-    nearest = q.argmax(-1)
-    of_text = wires.ne(0).any(-1) & (nearest >= t0) & (nearest < t1)
-    q = (q[..., t0:t1] * of_text[..., None]).to(value)                      # [B, E, A]
+                    tiled=tiled, text_range=(t0, t1) if restrict else None)
+    if not restrict:
+        nearest = q.argmax(-1)
+        of_text = wires.ne(0).any(-1) & (nearest >= t0) & (nearest < t1)
+        q = q[..., t0:t1] * of_text[..., None]
+    q = q.to(value)
     place = drawn(q.detach(), noise=rand_where)
+    if P:
+        spelt = (table[..., None] == index_range(256, table.device)).to(w)
+        offsets = ((w * presence[..., None]).reshape(B * E, P) @ spelt.reshape(P, L * 256)).reshape(B, E, L, 256)
+        del spelt
+    else:
+        offsets = value.new_zeros(B, E, L, 256)
     A = t1 - t0
     # Paste: byte i of a leaf's percept at its place plus i.
     width = A + L

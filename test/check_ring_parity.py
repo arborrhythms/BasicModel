@@ -70,13 +70,20 @@ def parameter_errors(reference, actual, names):
                     prior_current_pairs=[
                         [float(t[i-1, src, pole]) for t in (left, right)] if i else None
                         for i in flips])
+    for gate in ('illuminate', 'consume'):
+        name = key + gate
+        if name in errors and errors[name].get('changed'):
+            a, b = reference[name], actual[name].detach().cpu()
+            tick, lane, column = (a != b).nonzero()[0].tolist()
+            errors[name].update(sample=tick, lane=lane, column=column,
+                                sequential=a[tick, lane].tolist(), replay=b[tick, lane].tolist())
     return errors
 
 
 def execute(args, sequential):
     import torch
     import bench_tree_pump
-    import PumpPrograms
+    import ContinuousBrick
     from MemberCut import MemberCut
     from Models import BasicModel
     from SentenceAttends import Attends
@@ -125,7 +132,7 @@ def execute(args, sequential):
         data = x.detach().cpu().contiguous().reshape(-1).view(torch.uint8)
         return hashlib.sha256(data.numpy()).hexdigest()
 
-    def ticks(step, state, budget, session, packet):
+    def ticks(step, state, budget):
         for _ in range(budget):
             state = step(state)
         return state
@@ -155,7 +162,7 @@ def execute(args, sequential):
         canvases.append(self._painted)
         return result
 
-    compiled = not sequential and args.engine != 'recorded'
+    compiled = not sequential
 
     if compiled and args.engine == 'scan-cpu':
         from reference_scan import CPUScan
@@ -212,6 +219,42 @@ def execute(args, sequential):
 
         Operator.record_sample = sample
 
+        if args.audit_coverage:
+            # Follow the activity before/after the two destructive masks.
+            # Carry these pages the same way as the learning journal. No
+            # per-tick CPU reads and no evidence returned into execution.
+            import BasicPercepts
+            from Articulation import Temporal
+            illuminate, consume = Temporal.illuminate, BasicPercepts.consume
+
+            def note(label, columns, offset):
+                if journal + 'cursor' not in learning or journal + 'count' in learning:
+                    return
+                row = torch.stack(columns, 1).long()
+                key = journal + label
+                if key not in learning:
+                    learning[key] = row.new_full((args.audit_sigma_steps, *row.shape), -1)
+                pos = (learning[journal + 'cursor'] + offset).clamp(0, args.audit_sigma_steps - 1)
+                history = learning[key]
+                old = history.index_select(0, pos)
+                live = getattr(first_order._graph_matrix.op, 'sample_live', None)
+                update = row[None] if live is None else torch.where(live, row[None], old)
+                history.index_copy_(0, pos, update)
+
+            def lit(self, span, activity, last=None):
+                out = illuminate(self, span, activity, last)
+                note('illuminate', (self.current_drive(), (activity > 0).sum(1),
+                                    (out > 0).sum(1), (out > 0).long().argmax(1)), 0)
+                return out
+
+            def consumed(bank, own, index, pushed):
+                out, covered = consume(bank, own, index, pushed)
+                note('consume', (index, pushed, covered, (own > 0).sum(1), (out > 0).sum(1)), -1)
+                return out, covered
+
+            Temporal.illuminate = lit
+            BasicPercepts.consume = consumed
+
     if args.audit_learning:
         from LocalLearning import LocalLearningSession
         commit = LocalLearningSession.commit
@@ -246,7 +289,7 @@ def execute(args, sequential):
         LocalLearningSession.commit = inspect_commit
 
     def unexpected_vm(*args):
-        raise RuntimeError('compiled replay fell back to the recorded VM')
+        raise RuntimeError('compiled replay fell back to sequential ticks')
 
     def capture(self, *a, **kw):
         nonlocal first_order
@@ -282,6 +325,13 @@ def execute(args, sequential):
                 raise RuntimeError(f'incomplete {journal} journal ({count} vs {learning[journal + "count"]})')
             steps = learning[journal + 'steps'][:count]
             learning[journal + 'steps'] = steps
+            if args.audit_coverage:
+                gates = {name: learning[journal + name][:count].cpu().tolist()
+                         for name in ('consume', 'illuminate') if journal + name in learning}
+                if not gates:
+                    raise RuntimeError('no coverage gates observed')
+                phase = 'sequential' if sequential else 'replay'
+                (args.out / f'{phase}-coverage-{len(records)}.json').write_text(json.dumps(gates))
             total = learning[journal + 'x'].cpu()
             learning[journal + 'bias_column'] = total.new_tensor(getattr(first_order, '_bias_column', -1), dtype=torch.long)
             if args.sigma_order == 0 and owner.percept_delay:
@@ -356,7 +406,7 @@ def execute(args, sequential):
         argv.append('--parallel-wff')
     with patch.object(sys,'argv',argv), patch.object(Attends,'run',observed), \
             patch.object(MemberCut,'_generator',generator), patch.object(BasicModel,'runBatch',capture), \
-            patch.object(PumpPrograms,'run',ticks if sequential else unexpected_vm if compiled else PumpPrograms.run):
+            patch.object(ContinuousBrick,'run',ticks if sequential else unexpected_vm):
         if args.cpu_bf16:
             if os.environ.get('BASICMODEL_DEVICE') != 'cpu':
                 raise ValueError('--cpu-bf16 requires BASICMODEL_DEVICE=cpu')
@@ -389,8 +439,10 @@ def main():
     p.add_argument('--parallel-wff', action='store_true')
     p.add_argument('--unexplained-mass', action='store_true')
     p.add_argument('--dynamic', action='store_true', help='use dynamic admission for both runs')
-    p.add_argument('--engine', default='recorded', choices=(
+    p.add_argument('--engine', default='reference', choices=(
         'recorded', 'reference', 'reference-brick', 'resident-cpu', 'stages-cpu', 'scan-cpu', 'mlx-native', 'mlx-brick', 'inductor-round', 'inductor-brick'))
+    p.add_argument('--audit-coverage', action='store_true',
+                   help='journal per-lane illumination and overlap decisions alongside order-zero samples')
     p.add_argument('--audit-learning', action='store_true',
                    help='also compare pre-adoption sample sums, counts, unused mass and Q proposals')
     p.add_argument('--audit-places', action='store_true',
@@ -414,8 +466,10 @@ def main():
         p.error('compare one scheduling change at a time')
     if args.dynamic and args.compare_admission:
         p.error('choose one policy comparison')
-    if (args.dynamic or args.compare_admission) and args.engine == 'recorded':
-        p.error('dynamic admission has no recorded VM, select a scan engine')
+    if args.engine == 'recorded':
+        args.engine = 'reference'  # old CLI spelling for the portable scan
+    if args.audit_coverage and (not args.audit_sigma_steps or args.sigma_order != 0):
+        p.error('--audit-coverage needs --sigma-order 0 and --audit-sigma-steps')
     if args.mode:
         return execute(args, args.mode=='sequential')
     args.out.mkdir(exist_ok=False, parents=True)
@@ -423,7 +477,7 @@ def main():
     print('trial',trial,flush=True)
     pages = []
     for mode in ('sequential','replay'):
-        backend = 'none' if mode == 'sequential' or args.engine == 'recorded' else (
+        backend = 'none' if mode == 'sequential' else (
             'mlx' if args.engine.startswith('reference') else args.engine)
         if backend == 'scan-cpu':
             backend = 'mlx-native'

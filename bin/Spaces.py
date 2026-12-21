@@ -10165,7 +10165,12 @@ class InputSpace(Space):
         delivered = getattr(self, '_delivered_presence', None)
         if delivered is not None and len(delivered) == len(active):
             from Meaning import require_sentence_tensor
-            require_sentence_tensor(any_active == any_active.new_tensor(delivered),
+            cached = self.__dict__.get('_presence_manifest')
+            if cached is None or cached[0] is not delivered or cached[1].device != dev:
+                cached = delivered, torch.tensor(delivered, dtype=torch.bool, device='cpu').to(
+                    dev, non_blocking=True)
+                self.__dict__['_presence_manifest'] = cached
+            require_sentence_tensor(any_active == cached[1],
                                     'word layout disagrees with supplied rows', streams=True)
 
     def finalize_stem(self, sub, ps):
@@ -11434,10 +11439,11 @@ class PartSpace(Space):
             return located
         store.ensure_atomic_bytes([bytes([b]) for b in missing],
                                   optimizer=getattr(self, "_radix_optimizer", None), owner_space=self)
-        index = self.byte_store_rows.new_tensor(missing)
-        self.byte_store_rows.index_copy_(0, index, index.new_tensor([store.hash_map[bytes([b])] for b in missing]))
+        index, seats = torch.tensor([missing, [store.hash_map[bytes([b])] for b in missing]],
+            device='cpu', dtype=torch.long).to(rows.device, non_blocking=True).unbind()
+        self.byte_store_rows.index_copy_(0, index, seats)
         atoms = [identity._atom(('part', text_of(bytes([b])))) for b in missing]
-        self.form_part_rows.index_copy_(0, index, index.new_tensor(atoms))
+        self.form_part_rows.index_copy_(0, index, torch.tensor(atoms, device="cpu", dtype=index.dtype).to(index.device, non_blocking=True))
         # Native leaves can be sensed before a repeated whole earns a form.
         for atom in atoms:
             identity.basic.reserve((atom,), ())

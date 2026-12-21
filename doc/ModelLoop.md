@@ -11,7 +11,7 @@ Normative contract for one BasicModel cognitive step, its attention/control poli
 | `architecture.activationPlacement` | `false` | Opt-in focused placement (`PumpPlacement`) and overlapping higher-order `Sigma` edges. |
 | `architecture.parallelWff` | `false` | Opt-in parallel WFF compilation (`GraphPump.apply`, `wffAssignments=8`). |
 | `architecture.attentionDownward` | `true` | Inject compact projected Attention emphasis via `GraphPump.attend` before `reverse` ([spec](plans/2026-12-19-attention-downward-pass.md)). |
-| `training.roundsPerCommit` | `0` | Opt-in compiled start/round/end interval cutoff (`PumpPrograms`). |
+| `training.roundsPerCommit` | `0` | Opt-in admission cutoff with native scan or sequential tensor regions (`ContinuousBrick`). |
 
 ![Single-pump cognitive round sequence and timing](diagrams/single_pump_round.svg)
 

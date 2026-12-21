@@ -961,3 +961,53 @@ def test_order_zero_drain_follows_prior_support_without_relaxing_places():
     assert diff['weight']['small_fp32_same_support']
     assert diff['places.grid']['changed'] == 1
     assert 'small_fp32_same_support' not in diff['places.grid']
+
+
+def test_occurrence_consumption_on_repeated_tokens_and_inactive_drain_lanes():
+    from types import SimpleNamespace
+    from BasicPercepts import consume
+    from Articulation import Temporal
+    bank = SimpleNamespace(span=torch.tensor([[[0, 2], [1, 2], [2, 4]]] * 4),
+                           token=torch.tensor([[7, 8, 7]] * 4))
+    own = torch.ones(4, 3)
+    take = torch.tensor([True, True, False, True])
+    pick = torch.tensor([0, 2, 1, -1])
+    def step(activity, index, pushed):
+        return consume(bank, activity, index, pushed)
+    compiled = torch.compile(step, backend='aot_eager', fullgraph=True)
+    for fn in (step, compiled):
+        after, covered = fn(own, pick, take)
+        assert torch.equal(after, own.new_tensor([[0, 0, 1], [1, 1, 0], [1, 1, 1], [1, 1, 1]]))
+        assert not covered.any()
+        scores = torch.tensor([[1., 0.], [1., 1.], [0., 0.], [0., 1.]])
+        temporal = Temporal(torch.zeros_like(scores), scores, scores > 0)
+        assert torch.equal(temporal.illuminate(bank.span, after), after)
+        ended, covered = fn(after, torch.tensor([2, 0, -1, -1]), take)
+        assert torch.equal(covered, torch.tensor([True, True, False, False]))
+        assert not ended[:2].any() and torch.equal(ended[2:], own[2:])
+
+
+def test_drain_tiles_keep_full_address_normalization_and_exclude_other_spaces():
+    from FieldReverse import where_match
+    grid = torch.rand(47, 12)
+    wires = torch.cat([torch.zeros(1, 12), grid[:20], grid[-1:]]).view(2, 11, 12)
+    axes = [(0, 4), (4, 8), (8, 12)]
+    with torch.no_grad():
+        full = where_match(wires, grid, axes, 1.)
+        nearest = full.argmax(-1)
+        mask = (nearest >= 4) & (nearest < 16) & wires.ne(0).any(-1)
+        expected = full[..., 4:16] * mask[..., None]
+        actual = where_match(wires, grid, axes, 1., tiled=True, tile_elements=2048,
+                             text_range=(4, 16), distance_maps=[None] * 3)
+    assert torch.equal(actual, expected)
+    assert actual.untyped_storage().nbytes() == actual.numel() * actual.element_size()
+
+
+def test_default_native_geometry_cache_reuses_two_sweeps(monkeypatch):
+    from NativeScan import NativeRuntime
+    monkeypatch.delenv('BASICMODEL_MLX_LAYOUT_CAPACITY', raising=False)
+    engine = NativeRuntime()
+    monkeypatch.setattr(engine, '_compile', lambda body, args: body)
+    for cold in (True, False):
+        for n in range(32):
+            assert engine._method((n, n + 512), object, ())[1] == cold

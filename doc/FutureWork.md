@@ -9,6 +9,17 @@ where the learning measurements named below are taken. Section-local future-work
 [SymbolFirewall](SymbolFirewall.md#future-work-out-of-scope-for-this-pass))
 stay where they are.
 
+## After the Item 1.0 device gates
+
+- Stabilize [MTM as a resident cache of LTM ideas](Testing.md#mtm-as-the-resident-cache-of-ltm-ideas-experimental-2026-12-16).
+  Verify eviction, pending sweeps and checkpoint recovery before changing authority.
+- Extend device selection to typed interactive thought. Preserve the existing
+  executor as a reference for choices, receipts and work spent.
+- Move remaining cold vocabulary, chunk, concept and relation growth, ledger
+  expansion, pair reads and Space catalog maintenance to the brick boundary.
+  Any operation shown to stall the measured brick or retain its buffers under
+  the 0.35 watermark remains an [Item 1.0 blocker](../todo.md).
+
 ## Learned identity components: the gates still owed
 
 The mechanism is built: gradient sparse coding for the change columns, with
