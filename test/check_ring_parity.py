@@ -15,6 +15,7 @@ import sys
 
 def parameter_errors(reference, actual, names):
     """Compare on CPU after publication, preserving strict byte-level verdicts."""
+    import torch
     errors = {}
     for name in sorted(names):
         if name not in reference or name not in actual:
@@ -27,6 +28,11 @@ def parameter_errors(reference, actual, names):
         difference = (left.double() - right.double()).abs()
         errors[name] = dict(max_abs=difference.max().item() if difference.numel() else 0.,
                             changed=int((left != right).sum()), dtypes=[str(left.dtype), str(right.dtype)])
+        if left.dtype == right.dtype == torch.float32 and not name.startswith(('place_trace.', 'places.')):
+            # Triage only. This never changes the digest or success criterion.
+            errors[name]['small_fp32_same_support'] = bool(
+                errors[name]['max_abs'] <= 4 * torch.finfo(torch.float32).eps
+                and torch.equal(left.sign(), right.sign()))
     # Trace names sort by visit and execution order. Report a scalar witness
     # for every differing operation, including upstream address selection.
     for name, error in errors.items():
@@ -53,6 +59,17 @@ def parameter_errors(reference, actual, names):
                                      changed_samples=int(trace.count_nonzero()),
                                      summed_delta=float(trace.sum()),
                                      accumulation_delta=float(sums[row, pole] - trace.sum()))
+            capacity = int(reference.get(key + 'delay_base', 0))
+            if capacity and capacity <= row < 2 * capacity:
+                # The delay broadcasts a previous extent maximum. The current
+                # sample is a mean, so compare support, not magnitudes.
+                src = row - capacity
+                flips = ((a == 0) ^ (b == 0)).nonzero().flatten().tolist()
+                errors[key + 'x'].update(
+                    source='delayed_percept', percept=src, flip_samples=flips,
+                    prior_current_pairs=[
+                        [float(t[i-1, src, pole]) for t in (left, right)] if i else None
+                        for i in flips])
     return errors
 
 
@@ -267,6 +284,8 @@ def execute(args, sequential):
             learning[journal + 'steps'] = steps
             total = learning[journal + 'x'].cpu()
             learning[journal + 'bias_column'] = total.new_tensor(getattr(first_order, '_bias_column', -1), dtype=torch.long)
+            if args.sigma_order == 0 and owner.percept_delay:
+                learning[journal + 'delay_base'] = total.new_tensor(owner.basic_percepts.capacity, dtype=torch.long)
             gap = (steps.cpu().double().sum(0) - total.double()).abs().max()
             print('Sigma', args.sigma_order, 'samples', count, 'max accumulation error', float(gap), flush=True)
         values = dict(self.named_parameters())

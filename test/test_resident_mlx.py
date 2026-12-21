@@ -300,6 +300,10 @@ def test_pi_published_offset_preserves_zeros_and_learning_means():
         result = activation_products(*args, (*rf, floor, weights[narrow:].sum(1)*floor))
         for actual, expected in zip(result, ref, strict=True):
             assert torch.equal(actual, expected)
+        padded = torch.nn.functional.pad(packed, (0, 0, 0, 0, 0, 1))
+        result = activation_products(*args, (*rf[:3], padded, floor, weights[narrow:].sum(1)*floor))
+        for actual, expected in zip(result, ref, strict=True):
+            assert torch.equal(actual, expected)
 
 
 def test_native_scan_rebinds_ports_without_warm_fx_construction():
@@ -934,3 +938,26 @@ def test_fresh_percept_admission_avoids_host_read_and_preserves_direct_writes():
     layer.append(['d'])
     assert layer.indices[1, :2].tolist() == [layer.member('c'), layer.member('d')]
     assert layer.raw_values[1, :2].tolist() == [.5, 1.]
+
+
+def test_order_zero_drain_follows_prior_support_without_relaxing_places():
+    from check_ring_parity import parameter_errors
+    key = 'precommit.sigma.0.'
+    steps = torch.zeros(9, 4, 2, device='cpu')
+    replay = steps.clone()
+    replay[6, 1, 0] = 1/1024
+    replay[7, 3, 0] = 1/108
+    def snapshot(x, value):
+        return {key + 'steps': x, key + 'x': x.sum(0), key + 'delay_base': torch.tensor(2, device='cpu'),
+                key + 'bias_column': torch.tensor(-1, device='cpu'),
+                'places.grid': value, 'weight': value}
+    one = torch.ones(1, device='cpu')
+    before, after = snapshot(steps, one), snapshot(replay, one + torch.finfo(one.dtype).eps)
+    diff = parameter_errors(before, after, before.keys())
+    e = diff[key + 'x']
+    assert (e['source'], e['percept'], e['flip_samples']) == ('delayed_percept', 1, [7])
+    assert e['prior_current_pairs'] == [[0., 1/1024]]
+    assert not e['small_fp32_same_support']
+    assert diff['weight']['small_fp32_same_support']
+    assert diff['places.grid']['changed'] == 1
+    assert 'small_fp32_same_support' not in diff['places.grid']

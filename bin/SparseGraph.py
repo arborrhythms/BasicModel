@@ -273,10 +273,16 @@ def activation_products(source, ids, weights, narrow, aggregate, rf=None):
         if packed:
             # The exponent and support test use the same input address.
             # Gather them as one contiguous record per occupied seat.
-            pair = rf[3].index_select(0, safe.flatten()).view(*safe.shape, 2, len(weights)-skip)
+            # Published routes include a zero sentinel. Gather it directly
+            # instead of masking a whole seat-by-output page every pump.
+            sentinel = rf[3].size(0) == weights.size(1) + 1
+            address = torch.where(valid, at, weights.size(1)) if sentinel else safe
+            pair = rf[3].index_select(0, address.flatten()).view(*safe.shape, 2, len(weights)-skip)
             # Keep the paired layout through the candidate-only contraction.
             # Splitting and stacking again copies every selected edge.
-            paired_rows = (pair * valid[..., None, None]).transpose(1, 2).transpose(2, 3)
+            if not sentinel:
+                pair = pair * valid[..., None, None]
+            paired_rows = pair.transpose(1, 2).transpose(2, 3)
             w, checks = paired_rows.unbind(1)
         else:
             w = weights[skip:, safe].movedim(0, 1) * valid[:, None]
@@ -286,7 +292,7 @@ def activation_products(source, ids, weights, narrow, aggregate, rf=None):
         if packed and len(rf) == 6:
             floor, offset = rf[4:]
         else:
-            floor = weights.new_tensor(EPS_LOG).log()
+            floor = weights.new_full((), EPS_LOG).log()
             offset = weights[narrow:].sum(1)*floor
         differences = (logs-floor).flatten(2)
         positive = (x > 0).float().flatten(2)
@@ -678,8 +684,9 @@ class Pi:
             support, minimum = product_support(op.weight, op.narrow)
             start = op.narrow if empty else 0
             paired = torch.stack((op.weight[start:].T, support[start:].T), 1)
+            paired = torch.nn.functional.pad(paired, (0, 0, 0, 0, 0, 1))
             from Layers import EPS_LOG
-            floor = op.weight.new_tensor(EPS_LOG).log()
+            floor = op.weight.new_full((), EPS_LOG).log()
             offset = op.weight[op.narrow:].sum(1)*floor
             op.direct_routes = (support, minimum, empty, paired, floor, offset)
         return op.direct_routes

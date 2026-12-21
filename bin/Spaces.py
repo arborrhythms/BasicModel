@@ -11203,10 +11203,14 @@ class PartSpace(Space):
                    if count >= table.threshold or raw in identity.word_rows]
         if publish:
             width = max(map(len, publish))
-            data = table.left.new_tensor([list(raw.ljust(width, b'\0')) for raw in publish])
-            lengths = table.left.new_tensor(list(map(len, publish)))
+            # One contiguous upload for the radix keys and their metadata.
+            packet = torch.tensor([list(raw.ljust(width, b'\0')) + [len(raw), counts[raw]]
+                                   for raw in publish], dtype=torch.long, device='cpu').to(
+                                       table.left.device, non_blocking=True)
+            data = packet[:, :width].to(table.left)
+            lengths = packet[:, width].to(table.left)
             roots = table.insert(data, lengths, longest=width)
-            table.count.index_add_(0, roots, table.count.new_tensor([counts[raw] for raw in publish]))
+            table.count.index_add_(0, roots, packet[:, -1].to(table.count))
             for raw in publish:
                 del counts[raw]
             table.recentre_rows(roots)
@@ -11225,9 +11229,12 @@ class PartSpace(Space):
                 longest = max(table.longest, int(table.length[incoming].amax()))
                 spelled, lengths = table.spell(incoming, longest=longest)
                 new_words, new_parts = [], []
-                for spelling, n in zip(spelled.tolist(), lengths.tolist(), strict=True):
+                # Return the known radix address with the spelling. Otherwise
+                # admission looks each word up again, synchronizing per form.
+                records = torch.cat((incoming[:, None], lengths[:, None], spelled), dim=1)
+                for row, n, *spelling in records.tolist():
                     raw = bytes(spelling[:n])
-                    native = identity.admit(raw)
+                    native = identity.admit(raw, form_row=row)
                     dur_row = None
                     if model is not None and getattr(model, 'wholeSpace', None) is not None:
                         owner = model._concept_owner()
@@ -11254,8 +11261,10 @@ class PartSpace(Space):
                     promoted_updates[raw] = (dur_row, retired_row)
                     new_words.append(identity.word_rows[raw])
                     new_parts.append(identity.atoms[('part', text_of(raw))])
-                words.index_copy_(0, missing, words.new_tensor(new_words))
-                parts.index_copy_(0, missing, parts.new_tensor(new_parts))
+                updates = torch.tensor([new_words, new_parts], dtype=words.dtype, device='cpu').to(
+                    words.device, non_blocking=True)
+                words.index_copy_(0, missing, updates[0])
+                parts.index_copy_(0, missing, updates[1].to(parts))
             self.form_word_rows.index_copy_(0, found, words)
             self.form_part_rows.index_copy_(0, found, parts)
         # First-sight unseen multi-byte runs wait until end of brick without

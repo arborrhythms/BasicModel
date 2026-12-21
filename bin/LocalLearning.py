@@ -517,7 +517,9 @@ def pi_updates(field, chart, required, logs, seat):
     missing = (field.flatten(0, -2) <= 0).float()
     with torch.autocast(missing.device.type, enabled=False):
         complete = required @ missing.T == 0
-    return delta(chart, (err * complete).T)
+    # Dynamic Dynamo lifts delta.__defaults__[0] as a float64 input.
+    # Inline its fp32 arithmetic literal at the compiled call boundary.
+    return delta(chart, (err * complete).T, eps=1.e-6)
 
 
 def sigma_updates(inputs, valid, error, live, seat, count, paired):
