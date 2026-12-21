@@ -138,7 +138,7 @@ def choice_target(chooser, source, rows, errors, submit, *, generation=False):
         change = real_target(chooser.tool_to_hidden, tools, direction, submit)
         submit(chooser.menu_head, torch.zeros_like(chooser.menu_head).index_add(0, rows, direction))
         with torch.autocast(errors.device.type, enabled=False):
-            real_target(chooser.sp_trunk, x, errors @ op, submit)
+            real_target(chooser.sp_trunk, x, errors.float() @ op.float(), submit)
     else:
         x = torch.cat((read, read, tools, pos), -1)
         h = F.relu(sigma_pi_read(chooser.sp_trunk, x))
@@ -233,7 +233,9 @@ def cost_proposals(critic, tape, targets, destinations, *, chunk_rows=2048):
         with torch.autocast(tape.state.device.type, enabled=False):
             coverage = torch.zeros_like(critic.coverage).index_add_(0, at_all, take_all.float())
             inv_count = coverage.clamp_min(1.).reciprocal()
-            op_inverse = critic.seen_inverses(choices_all, take_all)
+            # Coverage is already reduced. Avoid an [operators,T*B*K]
+            # comparison for concurrent WFF choices.
+            op_inverse = critic.seen_inverses(torch.arange(len(coverage), device=coverage.device), coverage > 0)
             dx_out = torch.empty((T, B, critic.inputs), device=tape.state.device, dtype=torch.float32)
             for t0 in range(0, T, chunk_t):
                 t1 = min(T, t0 + chunk_t)
@@ -246,6 +248,8 @@ def cost_proposals(critic, tape, targets, destinations, *, chunk_rows=2048):
                 for buffer, change in zip(destinations, (dw, ds, db)):
                     buffer.index_add_(0, at_c, change * scale_c.reshape(-1, *([1] * (change.ndim - 1))))
                 dx_out[t0:t1] = dx_c.reshape(t1 - t0, B, K, -1).sum(2)
+                # Release the [T*B*K,H,D] update before the next gather.
+                del dw, ds, db, change, dx_c, feat_c
         return coverage, dx_out
     choices = rows.flatten()
     take = active.flatten()
@@ -792,7 +796,7 @@ class LocalLearningSession(LocalTrainingStep):
         if x.size(1) > layer.in_features:
             weight = torch.cat((weight, layer.anonymous), 1)
         with torch.autocast(err.device.type, enabled=False):
-            dx = err @ weight
+            dx = err.float() @ weight.float()
         # Sequential normalized delta within a small presentation. The
         # correction remains private until commit. This avoids cancellation
         # between similar exposures when the row weights are large.

@@ -6,6 +6,30 @@ import torch
 from MLXTraining import Runtime
 
 
+def _metal_predicate(x, dim=None, keepdim=False, *, all_true=False):
+    """Avoid Metal any's string-typed threadgroup accumulator in a fused mask."""
+    match = (x == 0) if all_true else (x != 0)
+    if isinstance(dim, (list, tuple)) and not dim:
+        return x.bool().to(torch.uint8 if x.dtype == torch.uint8 else torch.bool)
+    count = match.sum(dim=dim, keepdim=keepdim, dtype=torch.int32)
+    value = (count == 0) if all_true else (count != 0)
+    return value.byte() if x.dtype == torch.uint8 else value
+
+
+def metal_predicates(module):
+    """Rewrite reductions in the admitted FX graph before AOT decomposition."""
+    aten = torch.ops.aten
+    changed = False
+    for node in module.graph.nodes:
+        if node.target in (aten.any.default, aten.any.dim, aten.any.dims,
+                           aten.all.default, aten.all.dim, aten.all.dims):
+            node.kwargs = dict(node.kwargs, all_true=node.target.overloadpacket is aten.all)
+            node.target = _metal_predicate
+            changed = True
+    if changed:
+        module.recompile()
+
+
 class Engine:
     def __init__(self, backend):
         if backend not in ('inductor-round', 'inductor-brick', 'mlx-brick'):
@@ -37,6 +61,7 @@ class Engine:
         prepared = time.perf_counter()
         if rebuilt:
             if self.backend.startswith('inductor') and any(t.device.type == 'mps' for t in inputs):
+                metal_predicates(rounds.step)
                 from util import configure_metal_fusion
                 configure_metal_fusion(torch._inductor.config, lambda msg: None)
             if len(self.methods) >= 4:

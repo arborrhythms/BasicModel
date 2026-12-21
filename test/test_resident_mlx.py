@@ -538,3 +538,43 @@ def test_inherited_window_compiled_replay_has_live_gain_and_bias():
         actual = compiled(x.clone(), *args, **options)
         assert all(torch.equal(a, b) for a, b in
                    zip(actual, (*values, receipt.gain, receipt.bias), strict=True))
+
+
+def test_logit_lowering_preserves_domain_and_epsilon():
+    import numpy as np
+    from NativeScan import _lower
+    x = torch.tensor([-.01, 0., .01, .48, .5, .99, 1., 1.01])
+    for eps in (None, 1.e-6, .1):
+        with np.errstate(invalid='ignore', divide='ignore'):
+            out = _lower(np, 'logit', (x.numpy(), eps), {}, np.float32, x.shape)
+        torch.testing.assert_close(torch.from_numpy(out), torch.logit(x, eps), equal_nan=True)
+
+
+def test_metal_predicates_keep_mask_dtype_after_fusion():
+    from CompiledBrick import metal_predicates
+    from torch.fx.experimental.proxy_tensor import make_fx
+    def predicate(x):
+        return (x.any(-1) & x.all(1), x.any(), x.all((1, 2), keepdim=True))
+    for dtype in (torch.bool, torch.uint8, torch.int64):
+        x = torch.randint(-1, 2, (4, 3, 3)).to(dtype)
+        graph = make_fx(predicate)(x)
+        metal_predicates(graph)
+        assert 'aten.any' not in graph.code and 'aten.all' not in graph.code
+        for a,b in zip(graph(x), predicate(x), strict=True):
+            assert a.dtype == b.dtype and torch.equal(a,b)
+
+
+def test_publication_only_expansion_stays_out_of_saved_ports():
+    from torch.fx.experimental.proxy_tensor import make_fx
+    from NativeScan import ResidentStages, _rounds
+    def page(x):
+        table = x.unsqueeze(1).expand(-1, 1024)
+        return (_rounds([x + 1], 1)[0][:, None] + table,)
+    x = torch.rand(9)
+    graph = make_fx(page, tracing_mode='fake')(x)
+    marker, = (n for n in graph.graph.nodes if n.target == torch.ops.basicmodel.native_rounds.default)
+    stages = ResidentStages(graph, marker, lambda m: lambda *a: (*m(*a), True), None, 1)
+    carry, valid = stages.open(x)
+    assert valid and stages.deferred_views == 2
+    y, valid = stages.commit((carry,), x)
+    assert valid and torch.equal(y, (x+1)[:,None] + x[:,None].expand(-1, 1024))

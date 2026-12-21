@@ -196,6 +196,10 @@ def _lower(mx, op, args, kw, dtype, shape):
         return mx.softmax(x, axis=a[0], precise=True)
     if op == "exp2":
         return mx.power(2.0, x)
+    if op == "logit":
+        eps = a[0] if a else kw.get("eps")
+        p = x if eps is None or eps < 0 else mx.clip(x, eps, 1. - eps)
+        return mx.log(p / (1. - p))
     if op == "relu":
         return mx.maximum(x, 0)
     if op == "clamp":
@@ -432,13 +436,26 @@ class ResidentStages:
         fills = {torch.ops.aten.zeros.default, torch.ops.aten.ones.default,
                  torch.ops.aten.full.default}
         later = set(after)
-        deferred = tuple(n for n in before if n.target in fills and not n.all_input_nodes
-                         and n.users and later.issuperset(n.users))
+        # A publication-only expanded view can dwarf its entire source.
+        # Replay cheap view chains at commit, retaining only their base.
+        # Do not move a mutation or postpone a value needed by the scan.
+        views = {torch.ops.aten.expand.default, torch.ops.aten.view.default,
+                 torch.ops.aten.permute.default, torch.ops.aten.transpose.int,
+                 torch.ops.aten.unsqueeze.default, torch.ops.aten.squeeze.dim,
+                 torch.ops.aten.detach.default, torch.ops.aten.alias.default}
+        move = []
+        for n in reversed(before):
+            if (n.target in views or (n.target in fills and not n.all_input_nodes)) and (
+                    n.users and later.issuperset(n.users)):
+                move.append(n)
+                later.add(n)
+        deferred = tuple(reversed(move))
         if deferred:
             moved = set(deferred)
             before = tuple(n for n in before if n not in moved)
             after = deferred + after
-        self.deferred = len(deferred)
+        self.deferred = sum(n.target in fills for n in deferred)
+        self.deferred_views = len(deferred) - self.deferred
         # The functionalized graph has explicit dependencies even for
         # mutations through views. Only carry tensors used after the loop.
         reads = {x for n in after for x in n.all_input_nodes}
@@ -497,7 +514,8 @@ class ResidentStages:
             mx.eval(opening)
             def mib(xs):
                 return sum(x.nbytes for x in torch.utils._pytree.tree_leaves(xs)) / 2**20
-            layout = dict(open_bypassed=self.bypassed, deferred_fills=self.deferred, carry_mib=mib(state),
+            layout = dict(open_bypassed=self.bypassed, deferred_fills=self.deferred,
+                          deferred_views=self.deferred_views, carry_mib=mib(state),
                           fixed_mib=mib(fixed), saved_mib=mib(saved),
                           open_active_mib=mx.get_active_memory()/2**20)
         del opening
