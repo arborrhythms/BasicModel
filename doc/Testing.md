@@ -13330,3 +13330,108 @@ A second fresh run of the final XML yielded exact zero for both errors
 on every row. The two CLI tests and three cross-place certificates passed
 in 34.33 s. Documentation links, covers and symbol access passed 166 tests
 in 18.28 s. The CLI regression now checks each row before display rounding.
+
+## Item 1.0 local-only training and resident replay
+
+Integration base `bd09012195`. Default switch `eadc4942f8`, trainer removal
+`4011121613`, resident execution and final removal of unreachable chooser
+training `38f1778f02`. These supersede the earlier [graduation procedure](#item-10-graduation-run)
+where it selects the old trainer. Use an older checkout for autograd comparisons.
+The production learner accepts omission or true, rejects false, restores local
+session state, and discards legacy optimizer moments with a message. Separate
+gradient experiments and the standalone embedding trainer remain independent.
+
+### CPU observations on the integration branch
+
+One Torch thread, `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0`,
+7,700 MiB process-tree cutoff per worker. The recording tests explicitly
+substitute CPU graph interpreters. No Metal rates are inferred from them.
+
+- The unmodified XOR recipe without a learner override gave output MSE
+  0, 0, 0, 2.220446049e-16 in binary input order on the first run.
+  Reconstruction MSE was zero on every row.
+- Fresh MM_early Teacher gates with the cost critic, two epochs available,
+  batch size 16, target and minimum age 1.00. The original pump took
+  55.810 s (3,338.64 MiB peak), the two-way pump 48.556 s (3,767.97 MiB).
+  Both reloaded at 1.00 with recall 8/8, forms 8/8, echo 19/19 and Felix
+  10/11. Separate Assessment on the second checkpoint measured age 1.00
+  over 46 sentences in 34.03 s. The initial Assessment invocation named a
+  temporary candidate checkpoint. The published file is `age-1.00.ckpt`.
+- The first local suite reported two obsolete signed-Pi fixtures. The new
+  fixtures check the full independent literal matrix, frame and magnitudes.
+  42/42 passed after repair, including rejection, rollback and a training
+  brick that forbids backward, autograd gradients and optimizer construction.
+  The initial compiler/recording group passed 88/89. A routed group could
+  be empty, making the correction reshape ambiguous and the bias mean
+  undefined. No witnesses now submit no proposals. The repeat passed 93/93.
+- Resident CPU reproduction with three B=2 S=2 bricks, a prewarm sweep
+  and cloned-input ATen execution. All three measured layouts rebuilt
+  before the fix. The first recording put arange operations inside the
+  program but left cached unmaterialized results as input ports on replay.
+  Constructing the cached indices outside Page made all three hits.
+  The two steady bricks processed 29 words in 16.564 s with graph directory
+  dumps enabled, peak 5,006.05 MiB. A recursive dispatch closure also kept
+  each page alive until cyclic collection. A weak-reference test checks
+  immediate release. The whole-brick runtime records and publishes opening
+  and commit work as well as the repeated round. Compare prepare, scan
+  and publication times separately before assigning the 83 vs 185 words/s
+  hardware difference to a particular stage.
+- Packed B=4 S=2 CPU diagnostic over two bricks found 3,873 unreachable
+  objects but zero MiB of unreachable CPU tensor storage at both breaks.
+  Peak 4,597.98 MiB. This does not identify the Metal allocator's 1.15 GiB
+  increase. After new Metal compilations the boundary collects compiler
+  cycles once. Warm bricks avoid collection. Private reconstruction pages
+  now merge maxima in place and paste said bytes by sparse index without a
+  second full byte page. Packed regions request symbolic widths on first
+  capture except where explicitly static. The live Metal allocation and
+  recompilation counts remain hardware gates.
+
+- `check_ring_parity.py --engine scan-cpu --batch-size 2 --depth 2 --rounds 32
+  --trial 1958787893 --dynamic --parallel-wff --compare-drain --audit-learning
+  --sigma-order 0 --audit-sigma-steps 256 --audit-coverage`, repeated with
+  `--no-two-way-pump` and `--two-way-pump`. Both matched exactly on both
+  bricks, including 45 and 15 coverage samples. Peaks were 3,070.42 and
+  3,769.48 MiB respectively. The historical 3→2 transition occurs at sample
+  **4** on CPU, not the Metal sample 5. Both eligible scores are
+  0.1176719293 (one-way) or 0.1176649332 (two-way), both support sums
+  0.9814810753. The earliest exact winner gives `[0,1,1,3,2]`, then
+  `[1,0,0,2,2]` at sample 5. Explicit address minimum handles exact ties
+  without rounding distinct scores. Only native replay can determine whether
+  Metal also sees a tie.
+
+### Reproducing the hardware gates
+
+Use a clean BasicModel checkout on ArborStudio. Run sequentially, retaining
+the two output directories even if the first command reports a failed cell.
+
+```sh
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 MODEL_COMPILE=none BASIC_AUTOLOAD=0
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+export PYTHONPATH=bin:test OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTORCH_ENABLE_MPS_FALLBACK=1
+r=$(mktemp -d)
+echo "$r"
+.venv/bin/python test/item10_graduation.py --out "$r/graduation"
+.venv/bin/python test/sweep_mlx_flags.py --out "$r/sweep"
+```
+
+- The launchers isolate compiler and cache settings. The speed cell uses
+  B=48 S=4, superstep 4, evaluation every 16 ticks, 64 layouts and fusion
+  distance 8. Require >200 steady words/s and no recompilation after
+  rehearsal. Inspect the host profile at B1 and B9 for point lookup,
+  spelling masks, batched catalog codes, spelling metadata and work budgets.
+  Host transfer times include queue waits and cannot be added as savings.
+  Compare all three resident cache limits and report the best valid sweep cell.
+- Compare `mlx-native` and `historical-drain` with their own sequential
+  references. Under each output directory, `*-coverage-1.json` contains
+  `competition` columns for the first two live masks, first two concept
+  strengths, first two support sums and the chosen local address. `consume`
+  reports the physical occurrence after address translation. The new
+  diagnostic does not change the strict digest verdict. Require zero support
+  flips, strict place parity and review every other numerical difference.
+- Require four successful packed bricks without auditing at 0.35, <44 cold
+  graphs, zero warm graphs, and compare retained allocation with the audit
+  variant. Compare matched stream work, idle rounds and WFF publications
+  before assigning a performance gain. Recheck the recycled CPU generator
+  under MPS DeviceContext. Review hub stress, placement, the eight matched
+  local factorial cells and the held-out and fresh age results under both
+  pump schedules. The old autograd comparison is historical.
