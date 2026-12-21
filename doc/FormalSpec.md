@@ -1,31 +1,33 @@
 # BasicModel Formal Specification
 
-**Abstract.** BasicModel represents experience across linked perceptual, conceptual, and symbolic spaces. Its central representation is **Conceptual Space**, a truth space whose signed value in $[-1, 1]$ measures the **luminosity** with which a concept appears to the mind: positive values affirm support, negative values affirm opposition, and values near zero indicate either absence of evidence or unresolved conflict. Every perceptual occurrence carries explicit spatial and temporal coordinates, while concepts generalize into kinds and symbols support compositional grammar and thought.
+**Abstract.** BasicModel recognizes located events, forms concepts of increasing order, and uses those concepts to direct perception and action. Each concept carries independent evidence for and against. Their difference gives its signed **luminosity**. The pair distinguishes a conflict from a lack of evidence even when both give zero luminosity.
+
+**Scope.** The reference configuration in [model.xml](../data/model.xml) uses a single sparse graph with downward attention, normalization of percepts and concepts, and inherited unexplained mass. The staggered two-way pump, parallel expression construction and local cost critic are optional. Sections 6, 8 and 11 distinguish those choices from the underlying mathematical operations.
 
 ## 1. Dimensions
 
-Every located representation separates **content** (`.what`) from the three dimensions of human experience: **space** (`.where`), **time** (`.when`), and **possibility** (`.state`).
+A located occurrence answers four questions. What is present? Where and when does it occur? In what state does the mind attend to it?
 
 ### `.what` — Percepts, Parts, and Properties
 
-The content of experience is structured by two peer perceptual towers that operate directly on the input field without passing through one another:
+Two peer towers read the same field. Both describe graded presence.
 
-- **Part Space (synthesis, bottom-up from zero):** combines ordered elements (characters, words, or local primitives) into composite parts. Each composite carries an ordered witness of its constituents, allowing exact top-down decomposition.
-- **Whole Space (PropertySpace; analysis, top-down from one):** partitions the field into regions using a basis of low-frequency **properties** (coarse classes such as letters, capitals, digits, punctuation, and whitespace). A whole is a maximal constant-type run over the field. Properties are allowed to overlap—a capital letter satisfies both *letter* and *capital*—so conjunctions do not mint redundant properties.
-
-Parts and properties are both extensional and carry positive presence only: something is either found to a degree or not found at all.
+- **Part Space** synthesizes from zero. It combines ordered elements into larger parts and retains a witness of the constituents and their order. The witness permits exact decomposition even when two arrangements share a code.
+- **Whole Space** analyzes from one. It identifies maximal runs that share a property, such as being a letter, a capital, a digit or whitespace. Properties can overlap. A capital letter belongs to both the letter and capital classes.
 
 ### `.where`, `.when`, and `.state` — Space, Time, and Possibility
 
-The three experiential dimensions are each encoded as sinusoids in quadrature (sine–cosine pairs scaled into $[0, 1]$):
+Place and time use sine–cosine pairs scaled into $[0,1]$. Attention supplies the modal state.
 
-- **`.where` (space, 24 wires):** a two-place region $[p_{\text{start}}, p_{\text{end}}]$ in three axes $(x, y, z)$, using four quadrature wires per axis per corner ($2 \times 3 \times 4 = 24$).
-- **`.when` (time, 4 wires):** a single onset clock $s$ marking when an occurrence begins.
-- **`.state` (possibility, 2 wires):** a discrete modal ordinate $\theta \in [0, 1]$ distinguishing actual from alternative or hypothetical states.
+| Band | Wires | Meaning |
+| --- | ---: | --- |
+| `.where` | 24 | Start and end of a region. Each endpoint uses four wires on each of three axes $(x,y,z)$. |
+| `.when` | 4 | The onset of the occurrence. |
+| `.state` | 2 | Support and opposition in the attending state, stamped when the occurrence is read. |
 
 ## 2. Muxed Percepts and Common Sense
 
-Each coordinate wire is carried on two evidence lanes `(for, against)`. Concatenating content with the coordinate bands yields a single muxed percept vector:
+A coordinate wire of value $c$ occupies two lanes $(c,1-c)$. For example, a state $(s^+,s^-)$ occupies four entries $(s^+,1-s^+,s^-,1-s^-)$. The two state values are independent. Concatenating the bands gives
 
 $$
 \mathbf{z} = \Big[\,
@@ -36,51 +38,55 @@ $$
 \,\Big].
 $$
 
-With three spatial axes, the positional band adds $2 \times (24 + 4) = 56$ values (or $60$ when modal `.state` is attached). This shared multiplexing acts as the model's **common sense**: distinct features and properties from separate modalities are unified whenever they occupy the same region and onset.
+The place and time bands contribute $2(24+4)=56$ entries, or $60$ with state. A missing occurrence has no active wires. The indexed sensory bank retains occurrence addresses, spans and timing so that an attended selection can be materialized by value in **Sensory Cortex**. Its default capacity is 64 occurrences per lane. A seat is a presentation of a percept at a particular place and time. Repeated instances can share a content code while keeping distinct addresses.
+
+Order zero is an **event space**. The shared mux supplies a **common sense** across modalities by binding the evidence for a particular event. Reconstruction first returns to the muxed coordinates and then reads out the corresponding content, location and time together. A pooled attention score alone cannot reconstruct where a particular instance occurred.
 
 ## 3. Modalities
 
-The model interacts with its environment and internal state through **three input modalities** and **two output modalities**:
-
 ### Inputs
 
-- **Words:** discrete lexical streams (tokens, characters, and grammatical delimiters) mapped into parts and run-based properties.
-- **Intensity:** continuous sensory magnitudes and spatial fields (such as visual brightness or numeric quantities) represented directly as graded activation levels.
-- **Proprioception:** an internal **input** modality—not a memory space—reporting the model's immediate bodily and task state from the previous round: the last chosen operator, motor cursor position, recent look history (`.where` regions), remaining word budget, pending unit status, and attention's own emitted percepts.
+- **Words** arrive as lexical streams of characters, tokens and delimiters. Both perceptual towers read them.
+- **Intensity** carries graded magnitudes such as brightness or numeric quantities.
+- **Proprioception** carries internal feedback, including the last operation, motor cursor, recent regions of attention, remaining word budget, pending unit and Attention’s own emitted percepts.
 
 ### Outputs
 
-- **Motor / Words:** discrete strokes emitted through Motor Cortex and decoded back into text or word sequences through the shared order-0 inverse.
-- **Intensity / Continuous:** graded magnitudes and spatial or numeric readouts emitted directly from the conceptual field without a discrete grammar walk.
+- **Words and actions** are emitted as strokes. Motor Cortex accepts a stroke at its addressed position when pressure and activation are positive. A silent tick leaves the canvas unchanged. The shared order-zero inverse supports decoding.
+- **Continuous outputs** express graded spatial or numeric responses directly.
 
 ## 4. Truth and Mereology
 
 Conceptual propositions carry paired unsigned evidence poles $e = (e^+, e^-) \in [0, 1]^2$, representing support *for* and *against*. Their net signed value is $v = e^+ - e^- \in [-1, 1]$, the luminosity of the proposition in Conceptual Space.
 
-| Value | $(e^+, e^-)$ | Signed $v$ | `Not` $(e^-, e^+)$ | `Non` $(1 - \|v\|)$ | Meaning |
+| Value | $(e^+, e^-)$ | Signed $v$ | `Not` $(e^-, e^+)$ | `Non` $(1 - \lvert v\rvert)$ | Meaning |
 | --- | :---: | :---: | :---: | :---: | --- |
 | **T** | $(1, 0)$ | $+1$ | $(0, 1)$ | $0$ | Supported, unopposed |
 | **F** | $(0, 1)$ | $-1$ | $(1, 0)$ | $0$ | Opposed, unsupported |
 | **B** | $(1, 1)$ | $0$ | $(1, 1)$ | $1$ | Conflicting evidence |
 | **U** | $(0, 0)$ | $0$ | $(0, 0)$ | $1$ | No evidence |
 
-Affirming negation (**`Not`**) exchanges the two poles (negating $v$). Non-affirming negation (**`Non`**) measures the undecided residual, completing the partition of unity $t + f + \mathrm{non} = 1$.
+Affirming negation (**`Not`**) exchanges the two poles (negating $v$). For a signed readout, the residual **`Non`** satisfies $\max(v,0)+\max(-v,0)+(1-|v|)=1$. This identity applies to the signed projection. The original poles can sum to two. The grammar operation `non` withholds both asserted poles and retains the excluded operand as a witness.
 
 ### Mereology
 
-On aligned feature vectors $a, b \in [0, 1]^d$, parthood is coordinatewise containment and graded overlap measures directed shared mass:
+Compare concept codes on the **same ordered basis**. For $a,b\in[0,1]^d$, coordinatewise inclusion defines parthood. For nonzero $a$, the directed overlap is the fraction of its mass covered by $b$.
 
 $$
 a \sqsubseteq b \iff \forall k,\; a_k \le b_k,
 \qquad
-\mathrm{deg}(a, b) = \frac{\sum_k \min(a_k, b_k)}{\sum_k a_k}.
+\text{deg}(a, b) = \frac{\sum_k \min(a_k, b_k)}{\sum_k a_k}.
 $$
 
-Fusion joins codes by elementwise maximum; relative complement removes one aligned profile from another while respecting containment; identity compares two known profiles by their largest coordinate gap.
+Fusion takes the coordinatewise maximum. To compare across orders, first express the higher-order concept in the lower basis, for example with `visualize()`, then apply `part()` to aligned profiles. A missing or lossy extension limits the conclusion. Membership in a kind and containment of a part are distinct relations. An ant can support both *insect* and *animal* without either instantaneous activation measuring how much of the other concept it contains.
+
+Normalization changes the activation of an occurrence in context. It leaves the underlying concept code unchanged. Increasing evidence for one member can lower the normalized share of another, so normalized shares do not define the parthood order.
 
 ## 5. Sigma and Pi
 
-All higher-order mappings are built from two dual operators over paired evidence lanes `(for, against)`. Each signed weight splits into nonnegative parts $W = W^+ - W^-$ with $W^+ = \max(W, 0)$ and $W^- = \max(-W, 0)$: positive edges preserve polarity while negative edges swap lanes.
+A symbol is a conjunction over concepts in its source order. Its receptive field lies in that conceptual space. Forming a symbol preserves the order of its inputs. Gathering the resulting symbols into a kind raises the order. We index each higher-order pair of operators by its destination concept order $k$, so $\Pi_k$ reads $\mathcal C_{k-1}$ and $\Sigma_k$ produces $\mathcal C_k$.
+
+For a signed linear map, write $W=W^+-W^-$ with $W^+=\max(W,0)$ and $W^-=\max(-W,0)$. Positive edges preserve polarity and negative edges exchange the poles.
 
 ### $\Sigma$ (disjunctive synthesis of kinds)
 
@@ -94,86 +100,118 @@ $\Sigma$ gathers alternative instances into a general kind, staying active when 
 
 ### $\Pi$ (conjunctive composition of things)
 
+For an established symbol let $R_i$ contain its connected inputs with strictly positive exponents $w_{ij}$. For either pole $p$ and positive connected inputs,
+
 $$
-y_i = \prod_{j} x_j^{W_{ij}},
-\qquad
-\log y_i = \sum_{j} W_{ij} \log x_j.
+y_i^p = \prod_{j\in R_i}(x_j^p)^{w_{ij}}
+      = \exp\!\left(\sum_{j\in R_i} w_{ij}\log x_j^p\right).
 $$
 
-$\Pi$ multiplies constituent factors in the log chart (with a safe positive floor). A **factor mask** enforces exact zeros whenever a required factor ($|W_{ij}| \ge 1$) is absent or no connected positive source is present, preventing missing constituents from leaking activation into a conjunction.
+Every connected factor of an established row is required, including a fractional exponent. A zero factor makes that pole zero. An empty row produces zero. Padding contributes the multiplicative identity. A single edge of weight one passes its input through. For example, exponents $(1,1/2)$ give $0.8\sqrt{0.25}=0.4$ on $(0.8,0.25)$ and zero on $(0.8,0)$.
+
+Wide candidates can retain weak exploratory edges. They use a finite logarithmic floor, require at least one present connected factor, and suppress a product if any mandatory factor ($w_{ij}\geq1$) is absent. Learning statistics use finite coordinates even when the forward product vanishes.
 
 ## 6. Normalization and Regularization
 
-Outgoing weights from each source $j$ share a unit $L_1$ budget. Established units are normalized first; candidate units may claim only the remaining slack $u_j$. At each order boundary, a **reversible dividing neuron** normalizes activations across all competing units and poles using an incoming bias $b_{\text{in}}$ (initialized to $1$ and inheriting the preceding layer's activation-weighted unexplained outgoing mass $b_{\text{next}} = g + \sum_j a_j u_j$):
+### Connection budgets
+
+For a column-budgeted map, established connections have first claim on the outgoing mass of source $j$. Candidates share the remainder. The unused fraction $u_j$ carries no evidence.
 
 $$
-\sum_{i \in \text{est}} |W_{ij}| + \sum_{i \in \text{cand}} |W_{ij}| + u_j = 1 \;\; (u_j \ge 0),
-\qquad
-d = b_{\text{in}} + \sum_i y_i,
-\qquad
-\hat{y}_i = \frac{y_i}{d},
-\qquad
-g = \frac{1}{d}.
+\sum_{i\in\text{est}} |W_{ij}|+\sum_{i\in\text{cand}}|W_{ij}|+u_j=1,
+\qquad u_j\geq0.
 $$
 
-Because $g$ preserves the denominator degree of freedom, the downward traversal reverses normalization exactly via $y_i = \hat{y}_i / g$. Three structural regularizers keep the graph sparse and stable: each established unit reads at most $K = 8$ established inputs, small candidate coefficients outside the strongest group are soft-thresholded toward zero at commit boundaries, and remaining capacity represents explicit *unknown* slack rather than an extra vote.
+An established sparse row has **at most eight** connected inputs. Candidates have a wider search domain until admission. Overlapping receptive fields can share a source. Where outgoing mass is unconstrained, use $u_j=\max(0,1-\sum_i|W_{ij}|)$ for the unused fraction. With optional `activationPlacement`, higher-order established kinds can each receive full support from the same symbol. Each candidate then has its own unit incoming budget for current symbols.
+
+### Reversible dividing neuron
+
+Each competition spans active rows and both poles for one observation. Let $y_i^p$ denote the nonnegative response before competition. At a percept or symbol boundary, set $m_i^p=y_i^p$. At a concept boundary, masked softmax uses $m_i^p=\exp(y_i^p)$ for $y_i^p>0$ and zero for silent entries. For an incoming reference mass $b_{\text{in}}>0$,
+
+$$
+d=b_{\text{in}}+\sum_{i,p}m_i^p,\qquad
+a_i^p=\frac{m_i^p}{d},\qquad
+g=\frac{b_{\text{in}}}{d},\qquad
+g+\sum_{i,p}a_i^p=1.
+$$
+
+The reference neuron participates in the denominator without voting for a concept. Its output $g$ and input $b_{\text{in}}$ travel together in `DivisiveState(gain, bias)`. On descent, restore $m_i^p=b_{\text{in}}a_i^p/g$. For active concepts take the logarithm to recover $y_i^p$. Silent entries remain zero. This reverses the normalization in exact arithmetic, subject to numerical precision in the stored values.
+
+For example, $b_{\text{in}}=1/2$ and masses $(1,1/2)$ give $d=2$, $a=(1/2,1/4)$ and $g=1/4$. Dividing $a$ by $g$ alone would double the original masses. Multiplication by $b_{\text{in}}/g=2$ restores them.
+
+The first reference is one. With inherited unexplained mass enabled, each successive reference includes the preceding reference output and the activity for which outgoing connections have no assignment.
+
+$$
+b_{\text{next}}=\max\!\left(10^{-6},\ g+\sum_{j,p}a_j^p u_j\right).
+$$
+
+If all outgoing mass is unused, $b_{\text{next}}=1$. If it is fully assigned, only the reference output remains, subject to the floor. With unit bias, $g=1/d$ and a single scalar suffices for reversal. Bypassing normalization leaves the signal unchanged with unit scale. See [Reversible bias normalization](plans/2026-12-20-reversible-bias-normalization.md).
 
 ## 7. SVD Weights
 
-Each linear operator maintains a thin singular-value frame and its pseudoinverse:
+For a retained singular frame of a linear map, the reverse uses the thresholded pseudoinverse $W^\dagger$. The superscript $+$ in Section 5 denotes the positive part of a coefficient.
 
 $$
-W = U \operatorname{diag}(s) V^\top,
+W=U\operatorname{diag}(s)V^\top,\qquad
+W^\dagger=V\operatorname{diag}(s^\dagger)U^\top,
 \qquad
-W^+ = V \operatorname{diag}(s^+) U^\top,
+s_i^\dagger=\begin{cases}
+1/s_i & s_i>\max(2^{-12}\max_j s_j,2^{-20}),\\
+0 & \text{otherwise}.
+\end{cases}
 $$
 
-where singular values below a relative cutoff are zeroed in $s^+$. This gives exact conditional reversal: held inputs are projected forward and subtracted as a residual before inverting onto the free variables. Under local learning (without backpropagation), each layer updates its persistent frame $(U, s, V)$ from explicit local error targets using bounded tangent rotations and orthogonal retraction, followed by outgoing simplex clamping. New candidate units are admitted via rank-preserving rotations that leave existing weights unchanged.
+Split the reverse coefficients into polarity-preserving and polarity-exchanging parts just as in Section 5. On net evidence, $W^\dagger W$ projects onto the retained input subspace. This does not guarantee recovery of the original two poles or of discarded directions.
+
+For known delayed inputs $x_H$, subtract their forward contribution in the appropriate chart and invert the **free** columns, $\hat x_F=W_F^\dagger(y-W_Hx_H)$. The result is the minimum-norm estimate on the retained free subspace. Under local learning, updates to the persistent factors and changes to admissible sparse support are published at the brick boundary.
 
 ## 8. Q Learning
 
-Operator choice across the shared grammar and thought menu is trained with local one-step Bellman expected-cost updates rather than global backpropagation:
+Attention chooses among legal operations using the current conceptual field, STM roots, proprioception and phase. The training defaults leave `noBackprop` and `sigmaPiCostCritic` off. Enabling both selects a local cost critic with a separate prediction for each operation, including idle. Lower predicted cost is preferred. Structural and legality constraints remain outside the prediction.
+
+The critic records each executed choice on a per-lane tape. For an episode ending at $T$, the return at $t$ includes all remaining step costs and the terminal cost. Let $H$ be the horizon, $c_{\max}$ the step bound and $C_{\max}>0$ the terminal bound. For a positive step budget, define
 
 $$
-Q(s_t, a_t) \leftarrow c_t + \gamma \min_{a'} Q(s_{t+1}, a'),
+B=\min(Hc_{\max},C_{\max}),\qquad
+G_t=\frac{C_T+\frac{B}{Hc_{\max}}\sum_{r=t}^{T}c_r}
+{1.25(B+C_{\max})}.
 $$
 
-where $s_t$ summarizes the active roots, proprioception, and phase, $a_t$ is the selected operator, $c_t$ is the immediate transition cost, and $\gamma$ discounts future cost. Terminal reconstruction and answer errors anchor the cost tape at sentence end; local inverse credit flows back from the critic to attention's emitted percepts, temporal bindings, and delayed recall.
+A zero step budget contributes zero. Costs are bounded before accumulation and returns lie in $[0,0.8]$. With $H=64$ and both bounds equal to one, a unit terminal error contributes $0.4$. Concurrent operations share a transition. Returns stop at sentence boundaries. A continuing episode cut by a page boundary can bootstrap from its least costly legal successor.
+
+Fitting the critic moves its prediction toward the realized return. Control credit instead asks how to move toward lower cost. Attention may change its requests on that signal. Learning the sensory model requires reconstruction evidence independent of what the controller wanted.
 
 ## 9. Cognition and Imagination
 
-Both emit located occurrences into the bounded attended sensory buffer (up to 64 active seats per lane per round). The first $\Pi$ binds parts and properties into **basic percepts**, and higher-order **symbols** are themselves percepts (intensional things formed by $\Pi_k$):
+**Cognition** follows attended evidence upward. The first $\Pi$ binds parts and properties at a location into basic percepts. Order-zero $\Sigma$ integrates them into events. Each subsequent pair forms symbols and then concepts of the next order. A negative route exchanges the poles. The diagram below uses the destination index for each pair.
 
 $$
 \mathcal{P}_0 \;\xrightarrow{\;\Sigma_0\;}\; \mathcal{C}_0
 \;\xrightarrow{\;\Pi_1\;}\; \mathcal{S}_1
-\;\xrightarrow{\;\text{Not},\,\Sigma_1\;}\; \mathcal{C}_1
+\;\xrightarrow{\;\Sigma_1\;}\; \mathcal{C}_1
 \;\xrightarrow{\;\Pi_2\;}\; \cdots
-\;\xrightarrow{\;\text{Not},\,\Sigma_{L-1}\;}\; \mathcal{C}_{L-1}.
+\;\xrightarrow{\;\Sigma_{L-1}\;}\; \mathcal{C}_{L-1}.
 $$
 
 | Stratum | Operator | Role | Coordinates | Evidence |
 | --- | --- | --- | --- | --- |
-| **Percepts** — Basic percepts $\mathcal{P}_0$ | $\Pi_0$ | Concrete occurrence | `.where`, `.when` | Positive only $(p, 0)$ |
-|   ↳ Symbols $\mathcal{S}_k$ | $\Pi_k$ | Higher-order percept (intensional thing) | Dimensionless | Paired $(e^+, e^-)$ |
-| **Concepts** $\mathcal{C}_k$ | $\Sigma_k$ | General kind | Opaque (none) | Paired $(e^+, e^-)$ |
+| **Percepts** — Basic percepts $\mathcal{P}_0$ | $\Pi_0$ | Concrete occurrence | `.where`, `.when` | Positive sensory strength $(p,0)$ |
+|   ↳ Symbols $\mathcal{S}_k$ | $\Pi_k$ | Higher-order percept (intensional thing) | Source concept basis | Paired $(e^+, e^-)$ |
+| **Concepts** $\mathcal{C}_k$ | $\Sigma_k$ | Event or kind | Order-specific code | Paired $(e^+, e^-)$ |
 
-Delayed edges supply prior-tick activations inside the same graph to capture relational and verbal arity. **Imagination** runs top-down: descending from symbolic or conceptual intent through the inverse $\Sigma$ and $\Pi$ maps projects expected or requested percepts into perceptual space, guiding the next look without overwriting observed sensory receipts.
+Delayed edges supply prior-tick activations inside the same graph to capture relational and verbal arity. **Imagination** projects symbolic or conceptual intent through the inverse $\Sigma$ and $\Pi$ maps. The resulting expectations guide the next look while the original sensory evidence stays available for reconstruction.
 
-### Dependent Co-Origination, Attachment ($\alpha$), and World/Mental Errors
+### Dependent co-origination, Mental Error and World Error
 
-Where bottom-up input $I \in [0, 1]$ meets top-down attention $O \in [0, 1]$ on each evidence lane `(for, against)`, experience luminosity is governed by the normalized rational blend:
+The standard sensory gate uses $I[(1-\beta)+\beta O]$. With `twoWayPump=true`, the default merge at sensory and conceptual reads is rational. For each pole independently, $I$ is bottom-up evidence, $O$ is top-down emphasis, and $z$ is experienced evidence. Both inputs lie in $[0,1]$.
 
 $$
 z(I, O) = \frac{b\, I + O I + \alpha\, O}{b + 1 + \alpha} \in [0, 1],
 $$
 
-where $b \ge 0$ is the will/salience of the **world**, $O I$ is the interaction term capturing the **dependent co-origination** of perception and attention, and $\alpha \ge 0$ is the **attachment / will of the organism**.
+Here $b$ weights world salience, $OI$ expresses dependent co-origination and $\alpha$ weights the organism’s attachment. Both coefficients are nonnegative. The denominator is the sum of the three weights, so the blend stays bounded without clipping. With the default $b=1$ and $\alpha=0$, an unrequested pole passes at half strength and a fully attended pole passes unchanged. No request can create evidence at a silent input. With positive attachment, the term $\alpha O/(b+1+\alpha)$ can contribute even in silence.
 
-- **Zero attachment ($\alpha = 0$, default waking knowing mind):** $z = I \cdot \frac{b + O}{b + 1}$. Absent input yields $z = 0$ identically (strict zero hallucination), the interaction term still rewards co-arising agreement, and wide-open expectation $O = (1, 1)$ is an exact unmasked identity ($z = I$).
-- **Active attachment / will / imagination ($\alpha > 0$):** smoothly introduces autonomous top-down presence $\frac{\alpha}{b + 1 + \alpha} O$ (approaching pure imagination $z \to O$ as $b = 0, \alpha \to \infty$).
-
-Measured against $z$, the subtractive differences partition into mirror-symmetric **Mental Error** (trains $\Sigma/\Pi$) and **World Error** (drives motor action and gaze), invariant under $(I, b) \leftrightarrow (O, \alpha)$:
+**Mental Error** compares experience with the request. **World Error** compares it with observation. Exchanging $(I,b)$ and $(O,\alpha)$ exchanges the two errors.
 
 $$
 e_{\text{mental}} = z - O = \frac{b(I - O) + O(I - 1)}{b + 1 + \alpha},
@@ -181,7 +219,15 @@ e_{\text{mental}} = z - O = \frac{b(I - O) + O(I - 1)}{b + 1 + \alpha},
 e_{\text{world}} = z - I = \frac{\alpha(O - I) + I(O - 1)}{b + 1 + \alpha}.
 $$
 
-At wide-open awareness ($\alpha = 0,\ O = (1, 1)$), **World Error** vanishes identically ($e_{\text{world}} = 0$). At $\alpha = 0,\ I = 0,\ O = 1$, luminosity stays strictly zero ($z = 0$, zero hallucination) while **Mental Error** is $-1$ (signaling the missing expectation). In short: $z$ governs **appearance** (luminosity), while **World Error** and **Mental Error** govern **change** (action and learning).
+| Encounter at $b=1$, $\alpha=0$ | Experience $z$ | Mental Error | World Error |
+| --- | --- | --- | --- |
+| Wide-open awareness, $O=1$ | $I$ | $I-1$ | $0$ |
+| Missing expected signal, $I=0$, $O=1$ | $0$ | $-1$ | $0$ |
+| Unrequested signal, $I=1$, $O=0$ | $1/2$ | $1/2$ | $-1/2$ |
+
+On both poles together, the open request $(1,1)$ means openness to either polarity. An observed $(1,1)$ instead means conflicting evidence. The role of the vector matters.
+
+**Learning boundary.** These differences describe the encounter. Weight updates require a separate choice of target. A sensory reconstruction compares a round trip with its original observation. A pure internal cycle compares a reconstructed idea with its starting idea. Either can test the graph’s fidelity. An unmet request in the presence of external input belongs to control credit for attention or action. It must never teach the world model that a desired observation occurred. See [Attention on cognitive state](plans/2026-12-20-attention-on-cognitive-state.md) and [Two-way pump and STM roots](plans/2026-12-20-two-way-pump-and-stm-roots.md).
 
 See Appendix A ([orders_ladder.svg](diagrams/orders_ladder.svg)).
 
@@ -192,37 +238,36 @@ See Appendix A ([orders_ladder.svg](diagrams/orders_ladder.svg)).
 | Input Space | `.where`, `.when` | Extensional | Raw sensory stream stamped with place and onset |
 | Part Space | `.where`, `.when` | Extensional | Bottom-up synthesis of ordered parts |
 | Whole Space (PropertySpace) | `.where`, `.when` | Extensional | Top-down analysis by primitive properties |
-| Conceptual Space | None (opaque) | Truth space | Stacked signed orders $[-1, 1]$ measuring luminosity |
-| Symbol Space | `.where`, `.when` | Symbolic host | Zero-dim references and grammar operations |
+| Conceptual Space | One basis per order | Truth space | Holds concept codes and paired activations |
+| Symbol Space | References into conceptual orders | Symbolic host | Reads symbols and supports grammatical operations on located arguments |
 | Output Space | None (terminal) | Terminal | Emitted answer or action target |
 
-Sensory, memory, and motor strata surrounding the graph:
+- **Sensory Cortex** holds the current attended selection. Observation remains available separately for reconstruction.
+- **Short-Term Memory (STM)** holds ordered roots of pending expression trees. Ascent does not write their slots or include them in normalization denominators. Attention reads them directly. An explicit operation such as `visualize()` can select a root for descent.
+- **Medium-Term Memory (MTM)** holds temporary links for bound references and recalled concepts.
+- **Long-Term Memory (LTM)** retains episodic ideas and relation pairs. Sleep handles consolidation and forgetting.
+- **Motor Cortex** accumulates accepted strokes. Position and strength return through proprioception, allowing the next decision to take account of the last action.
 
-- **Sensory Cortex:** bounded attended sensory buffer (up to 64 active perceptual seats per lane per round) at the order-0 boundary, where incoming percepts meet top-down expectations without overwriting observed sensory receipts.
-- **Short-Term Memory (STM):** isolated apex working-root array of pending expression trees with in-degree 0 from bottom-up ascent and no automatic mid-sentence descent (bridging into the main graph only on `close`/`publish` or explicit `visualize`/`imagine`).
-- **Medium-Term Memory (MTM):** temporary links for bound references and recalled concepts, reclaimed when unreferenced.
-- **Long-Term Memory (LTM):** durable episodic ideas and relation pairs; a flat truth view exposes nonzero-trust claims for consistency checks. Forgetting runs **only** during Sleep.
-- **Motor Cortex:** accumulates output strokes and feeds `(where, strength)` back on the next ascent.
+With `parallelWff=true`, constructing a well-formed formula (WFF) and evaluating it are distinct operations. Parsing attaches syntax, including binding nodes. An explicit `understand(node)` can cache an idea without replacing the node’s lexical, grammatical or binding information. An enclosing expression can reuse that idea only when no external binder can change its interpretation. Only a completed, resolved root can be published as a sentence idea. An utterance can occur before such a root exists.
 
 See Appendix B ([vector_spaces.svg](diagrams/vector_spaces.svg)).
 
 ## 11. Cognitive Round Summary
 
-Each sentence begins with one unmasked opening look, then advances through matched ascent-and-descent ticks on a single sparse graph:
+A fresh sentence starts with an open look. Admission builds the occurrence index and opening field. The opening and closing ticks still perform ordinary round work.
 
-| Stage | Spaces | Operation |
+| Stage | Read or write | Operation |
 | --- | --- | --- |
-| Opening Look | Input → Part / Whole → CS | Evaluate full input unmasked; index occurrences and opening field (no forgetting). |
-| 1. Ascent | PS → CS → SS | Select up to 64 occurrences gated by expectation; evaluate $\Pi$/$\Sigma$ ladder upward. |
-| 2. Attention & Proposal | CS, Proprioception → Q-Critic | Pick peak concept, propose leaf, read roots + proprioception, sample operator. |
-| 3. Action & Edits | SS, STM, Motor, PS | Emit motor stroke, apply grammar rule or swap to STM, accept enqueued leaf. |
-| 4. Top-Down Emphasis | Attention → CS *(opt-in)* | Add top-down emphasis onto live seats before descent (explicit roots take priority). |
-| 5. Single Descent | SS → CS → PS | Propagate intent downward; emit next-tick expectation, focus, and order-0 receipt. |
-| 6. Rollover & Register | All active lanes | Reset closed lanes, seal completed motor output, carry state to tick $t+1$. |
-| Brick-End Commit | Local Learner → Graph | Update local frames and apply atomic commit check; reject batch if invalid. |
-| Sleep | LTM, CS | Replay, promote durable concepts, consolidate weights, and perform forgetting. |
+| 1. Ascent | Perceptual → Conceptual → Symbol | Select attended occurrences and propagate evidence upward. Retain the normalization references for this ascent. |
+| 2. Attention and proposal | Graph, STM roots, proprioception | Read the active field, propose a leaf from the strongest eligible concept and choose legal operations. |
+| 3. Action and edits | Motor Cortex and STM | `act()` reads the pre-edit state. A successful `enqueue()` commits the proposed leaf. An unused proposal expires. |
+| 4. Top-down emphasis | Attention → Conceptual | Add emphasis to live seats and bound the result to $[0,1]$. An explicit operand can take priority. Keep the observed field intact. |
+| 5. Descent | Symbol → Conceptual → Perceptual | Use the matching inverse maps and references to produce expectation and focus. Preserve the order-zero reconstruction receipt. |
+| 6. Rollover | Per-lane state | Seal completed output, reset sentence-local state and admit another sentence when the schedule permits. |
 
-In the opt-in two-way pipelined lattice filter, after the unmasked opening look, each subsequent round overlaps `Ascent(t)` with `Descent(t-1)` and carries prior-round **World Error** and **Mental Error** propagation alongside the forward streams (with zero intra-brick weight staleness).
+Under the standard schedule, emphasis issued at tick $t$ can guide the read at $t+1$. The optional **two-way pump** holds the return path for one additional tick. It stages expectation, focus, region and motor feedback together, so the corresponding field credit links $t$ to $t+2$. A fresh lane resets its pending return path. The delay expresses a data dependency and does not guarantee hardware concurrency.
+
+A **brick** groups rounds under one published weight version. Each lane has its own sentence cursor. Closing a sentence ends its credit segment. At the brick boundary the model checks the transaction before publishing learning and durable changes. Sleep is separate from the round.
 
 See Appendix C ([single_pump_round.svg](diagrams/single_pump_round.svg)).
 
@@ -236,4 +281,4 @@ See Appendix C ([single_pump_round.svg](diagrams/single_pump_round.svg)).
 
 ## Appendix C: Single-Pump Cognitive Round
 
-![Single-pump cognitive round sequence and timing](diagrams/single_pump_round.svg)
+![Single-pump cognitive round and return path](diagrams/single_pump_round.svg)

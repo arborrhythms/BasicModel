@@ -362,90 +362,86 @@ def make_luminosity():
 # Content follows doc/Spaces.md (Overview; "Perceptual and conceptual
 # ownership"; the space sections) and the Spaces table in doc/Architecture.md.
 
+def spec_figure(width, height, title, subtitle, body):
+    """Shared, scalable landscape frame for the three FormalSpec appendices."""
+    defs = "<defs>" + "".join(arrow_marker(m, c) for m, c in MARKERS) + "</defs>"
+    header = [rect(0, 0, width, 54, BLUE_DK, rx=0),
+              txt(width / 2, 37, title, fs=26, fill="white", bold=True),
+              txt(width / 2, 80, subtitle, fs=19, fill=GRY, italic=True)]
+    return svg(width, height, "\n".join([defs, *header, *body]),
+               extra=f"viewBox='0 0 {width} {height}'")
+
+
 def make_vector_spaces():
     W, H = 1440, 960
-    SANS = "Helvetica, Arial, sans-serif"
-    defs = ("<defs>" + arrow_marker("arrd", BLUE_DK) + arrow_marker("arrb", BLUE)
-            + arrow_marker("arrg", GRN) + arrow_marker("arro", ORG)
-            + arrow_marker("arrp", PURP) + "</defs>")
-    parts = [defs]
-    parts.append(txt(W // 2, 46, "BasicModel Space Hierarchy", fs=36, fill="#222222", bold=True, ff=SANS))
-    parts.append(txt(W // 2, 80, "Forward: Input → {Part, Whole, Symbol} → Concept → Output  ·  Reverse: top-down descent",
-                     fs=20, fill=GRY))
+    parts = []
 
     def bullets(x, y, rows, fs=20, step=31, fill=BLUE_DK):
         return [txt(x, y + i * step, "• " + r, anchor="start", fs=fs, fill=fill) for i, r in enumerate(rows)]
 
-    def ortho(points, color=BLUE_DK, mid="arrd", sw=2.4, dash=""):
-        d = "M " + " L ".join(f"{px} {py}" for px, py in points)
-        da = f" stroke-dasharray='{dash}'" if dash else ""
-        return (f"<path d='{d}' fill='none' stroke='{color}' stroke-width='{sw}'{da}"
-                f" marker-end='url(#{mid})'/>")
-
     def space(x, y, w, h, code, label, rows, fill, stroke_col, step=31, title_fs=24):
         out = [rect(x, y, w, h, fill, stroke=stroke_col, sw=2.2, rx=12),
                txt(x + 20, y + 42, code, anchor="start", fs=30, fill=stroke_col, bold=True),
-               txt(x + 24 + 26 * len(code), y + 41, label, anchor="start", fs=title_fs, fill=BLUE_DK, bold=True)]
+               txt(x + 92, y + 41, label, anchor="start", fs=title_fs, fill=BLUE_DK, bold=True)]
         return out + bullets(x + 20, y + 84, rows, fs=19.5, step=step)
 
     # InputSpace above the perceptual towers.
     ix, iy, iw, ih = 320, 108, 320, 56
     parts.append(rect(ix, iy, iw, ih, BLUE_L, stroke=BLUE, sw=2.4, rx=12))
-    parts.append(txt(ix + iw // 2, iy + 36, "InputSpace (IS)", fs=24, fill=BLUE_DK, bold=True))
+    parts.append(txt(ix + iw // 2, iy + 36, "Input Space", fs=24, fill=BLUE_DK, bold=True))
 
     # Perceptual container: two peer towers, no PS -> WS edge.
     px0, py0, pw, ph = 30, 204, 900, 344
     parts.append(rect(px0, py0, pw, ph, "#eef6fb", stroke=BLUE, sw=2.2, rx=14))
-    parts.append(txt(px0 + pw // 2, py0 + 38, "Perceptual Spaces", fs=26, fill=BLUE_DK, bold=True))
-    parts.append(txt(px0 + pw // 2, py0 + ph - 14, "peers: input fans to both towers; no PS → WS edge",
-                     fs=18, fill=BLUE_DK, italic=True))
+    parts.append(txt(px0 + pw // 2, py0 + 38, "Perceptual spaces", fs=26, fill=BLUE_DK, bold=True))
+    parts.append(txt(480, 535, "Sensory Cortex · 64 seats per lane", fs=17, fill=BLUE_DK, italic=True))
     ps = (54, 258, 412, 246)
     ws = (494, 258, 412, 246)
     parts += space(*ps, "PS", "Part Space", [
-        "bottom-up ordered parts",
-        "starts from zero (synthesis)",
-        "code = max of parts",
-        "witness gives exact reverse",
-        "no learned fold inside tower",
+        "Synthesize ordered parts",
+        "Begin at zero",
+        "Join constituent codes",
+        "Retain the ordered witness",
+        "Keep start and end positions",
     ], BLUE_L, BLUE)
-    parts += space(*ws, "WS", "WholeSpace (PropertySpace)", [
-        "top-down primitive properties",
-        "starts from one (analysis)",
-        "maximal constant-type runs",
-        "coarser low-frequency basis",
-        "reads conceptual context",
+    parts += space(*ws, "WS", "Whole Space", [
+        "Analyze properties",
+        "Begin at one",
+        "Find constant-type runs",
+        "Allow overlapping properties",
+        "Retain each located span",
     ], GRN_L, GRN, title_fs=21)
 
-    # SymbolSpace only (no LanguageSpace).
+    # Symbol Space reads the conceptual field.
     ss = (964, 204, 446, 344)
     parts.append(rect(*ss, ORG_L, stroke=ORG, sw=2.2, rx=14))
     parts.append(txt(ss[0] + 24, ss[1] + 46, "SS", anchor="start", fs=32, fill=ORG, bold=True))
-    parts.append(txt(ss[0] + 82, ss[1] + 44, "SymbolSpace", anchor="start", fs=26, fill=BLUE_DK, bold=True))
+    parts.append(txt(ss[0] + 82, ss[1] + 44, "Symbol Space", anchor="start", fs=26, fill=BLUE_DK, bold=True))
     parts += bullets(ss[0] + 24, ss[1] + 98, [
-        "zero-dim references to CS",
-        "grammar: compose, thought,",
-        "  and generate operations",
-        "selects rule choices → CS",
-        "TruthLayer and LTM0 store",
-        "no percept codebook",
+        "Read conceptual activations",
+        "Refer to ordered arguments",
+        "Read the STM root stack",
+        "Choose legal operations",
+        "Bind and compose expressions",
+        "Return intent for descent",
     ], fs=20.5, step=35)
 
     # ConceptualSpace: sole reducer / truth space.
     cx0, cy0, cw0, ch0 = 120, 622, 1200, 212
     parts.append(rect(cx0, cy0, cw0, ch0, "#f5eef8", stroke=PURP, sw=2.4, rx=14))
-    parts.append(txt(cx0 + 28, cy0 + 42, "Conceptual Space (CS) — Truth Space [-1, 1]",
+    parts.append(txt(cx0 + 28, cy0 + 42, "Conceptual Space (CS)",
                      anchor="start", fs=26, fill=PURP, bold=True))
     parts += bullets(cx0 + 28, cy0 + 84, [
-        "sole reducer: commits concepts, STM trees, and grammar operations",
-        "stacked orders: Π makes things, Σ makes kinds, Not gives opposition",
-        "STM (pending roots) · MTM (bound links) · LTM1 (relations)",
-        "expectation and luminosity: signed evidence (for, against) in [-1, 1]",
+        "Order zero integrates content, location and time into an event.",
+        "Π forms a conjunction in the source order. Σ collects symbols into the next order.",
+        "Independent evidence poles lie in [0, 1]. Their difference gives signed luminosity in [−1, 1].",
+        "Normalization scales activations. Concept codes retain their inclusion geometry.",
     ], fs=20.5, step=33)
 
     # OutputSpace below.
-    ox, oy, ow, oh = 560, 868, 320, 56
+    ox, oy, ow, oh = 480, 868, 480, 56
     parts.append(rect(ox, oy, ow, oh, ORG_L, stroke=ORG, sw=2.4, rx=12))
-    parts.append(txt(ox + ow // 2, oy + 36, "OutputSpace (OS)", fs=24, fill=ORG, bold=True))
+    parts.append(txt(ox + ow // 2, oy + 36, "Motor Cortex → Output Space", fs=24, fill=ORG, bold=True))
 
     # Forward arrows.
     ps_c, ws_c = ps[0] + ps[2] // 2, ws[0] + ws[2] // 2
@@ -458,18 +454,19 @@ def make_vector_spaces():
     # CS <-> SS bidirectional arrows.
     up_x, down_x = 1110, 1200
     parts.append(ortho([(up_x, cy0), (up_x, ss[1] + ss[3])], PURP, "arrp"))
-    parts.append(ortho([(down_x, ss[1] + ss[3]), (down_x, cy0)], ORG, "arro"))
-    parts.append(txt(down_x + 14, 594, "choices and symbols", anchor="start", fs=19, fill=BLUE_DK, italic=True))
+    parts.append(ortho([(down_x, ss[1] + ss[3]), (down_x, cy0)], PURP, "arrp", dash="9,6"))
+    parts.append(txt(down_x + 14, 594, "intent", anchor="start", fs=19, fill=BLUE_DK, italic=True))
 
     # Conceptual pass-back dashed arrows.
     parts.append(ortho([(ps_c - 64, cy0), (ps_c - 64, ps[1] + ps[3])], PURP, "arrp", sw=2.4, dash="9,6"))
     parts.append(ortho([(ws_c + 64, cy0), (ws_c + 64, ws[1] + ws[3])], PURP, "arrp", sw=2.4, dash="9,6"))
     parts.append(txt(ps_c - 78, 594, "attention", anchor="end", fs=19, fill=PURP, italic=True))
-    parts.append(txt(ws_c + 78, 594, "context", anchor="start", fs=19, fill=PURP, italic=True))
+    parts.append(txt(ws_c + 78, 594, "expectation", anchor="start", fs=19, fill=PURP, italic=True))
 
-    parts.append(txt(W // 2, H - 12, "solid: forward / commit  ·  dashed: top-down attention and context",
+    parts.append(txt(W // 2, H - 12, "Solid arrows carry evidence or actions. Dashed arrows carry top-down signals.",
                      fs=18, fill=GRY, italic=True))
-    return svg(W, H, "\n".join(parts))
+    return spec_figure(W, H, "Spaces of the cognitive graph",
+                       "Input feeds two peer towers. Symbols refer to the concepts formed from their evidence.", parts)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
