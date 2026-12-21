@@ -8,7 +8,7 @@ Today each cognitive round runs serially (`Ascent(t) → Attention(t) → Descen
 
 Because true **reconstruction errors** are round-trip quantities — unlike 1-pass prediction errors — each error exists only after a full cycle:
 - **World / input reconstruction error:** $e_{\text{world}}(t) = f^{-1}(f(x_t)) - x_t$ requires **Up → Down**.
-- **Mind / attention reconstruction error:** $e_{\text{mind}}(t) = f(f^{-1}(\hat{x}_t)) - \hat{x}_t$ requires **Down → Up**.
+- **Mind / attention reconstruction error:** $e_{\text{mental}}(t) = f(f^{-1}(\hat{x}_t)) - \hat{x}_t$ requires **Down → Up**.
 
 With `architecture.twoWayPump` (opt-in `false` until parity and speed gates pass), the main graph (`PS ↔ CS ↔ SS`) pipelines both directions and error propagation as a **two-stage lattice filter** after the Round-0 bottom-up open-attention pass:
 
@@ -42,16 +42,16 @@ $$z_p(I, O) = \frac{b\, I^p + O^p I^p + \alpha\, O^p}{b + 1 + \alpha} \qquad (b 
 
 Here $b$ is the will/salience of the world, $O^p I^p$ is the interaction term (**dependent co-origination** of perception and attention), and $\alpha$ is the **attachment / will of the organism**.
 
-### Mirror-Symmetric Mind Error and World Error
+### Mirror-Symmetric Mental Error and World Error
 
 Measuring how far **Mind ($O$)** and **World ($I$)** each lie from blended experience $z$ gives two mirror-symmetric errors invariant under $(I, b) \leftrightarrow (O, \alpha)$:
 
-$$e_{\text{mind}} = z - O = \frac{b(I - O) + O(I - 1)}{b + 1 + \alpha}, \qquad e_{\text{world}} = z - I = \frac{\alpha(O - I) + I(O - 1)}{b + 1 + \alpha}.$$
+$$e_{\text{mental}} = z - O = \frac{b(I - O) + O(I - 1)}{b + 1 + \alpha}, \qquad e_{\text{world}} = z - I = \frac{\alpha(O - I) + I(O - 1)}{b + 1 + \alpha}.$$
 
-| Regime | Parameters | Blend $z$ | Mind Error ($z - O$) | World Error ($z - I$) | Effect |
+| Regime | Parameters | Blend $z$ | Mental Error ($z - O$) | World Error ($z - I$) | Effect |
 | --- | --- | --- | --- | --- | --- |
 | **Open awareness** | $\alpha = 0,\ O = (1, 1)$ | $I$ (exact) | $\frac{b(I - 1) + (I - 1)}{b + 1} = I - 1$ | **$0$ (none)** | Exact unmasked perception, zero floor, zero World Error |
-| **Knowing mind** | $\alpha = 0$ (any $O$) | $I \cdot \frac{b + O}{b + 1}$ | $\frac{b(I - O) + O(I - 1)}{b + 1}$ | $\frac{I(O - 1)}{b + 1}$ | Strict zero hallucination ($I = 0 \Rightarrow z = 0$); missing expectation $I=0, O=1$ gives $e_{\text{mind}} = -1$ |
+| **Knowing mind** | $\alpha = 0$ (any $O$) | $I \cdot \frac{b + O}{b + 1}$ | $\frac{b(I - O) + O(I - 1)}{b + 1}$ | $\frac{I(O - 1)}{b + 1}$ | Strict zero hallucination ($I = 0 \Rightarrow z = 0$); missing expectation $I=0, O=1$ gives $e_{\text{mental}} = -1$ |
 | **Subtle will / "small prayer"** | $b = 1,\ \alpha \approx 0.05$ | $\frac{I + OI + 0.05 O}{2.05}$ | Dominant | Small ($\sim 2.4\%$ autonomous $O$) | World anchors experience with gentle attentional/will pull |
 | **World dominates** | $b \to \infty$ | $I$ | $I - O$ | $0$ | Pure learning from the world |
 | **Will / imagination** | $b = 0,\ \alpha \to \infty$ | $O$ | $0$ | $O - I$ | Pure action / dreaming (drives motor cortex to match $O$) |
@@ -62,17 +62,17 @@ $$e_{\text{out}}^{(k)} = \hat{x}^{(k)} - x^{(k)}, \qquad e_{\text{in}}^{(k)} = f
 
 Because $\hat{x}^{(k-1)} = f_k^{-1}(\hat{x}^{(k)})$, the input error of stage $k$ equals the output error of stage $k-1$, yielding one consistent discrepancy field across the hierarchy (and recovering both the DTP step of [LocalLearning.py](../../bin/LocalLearning.py) and the local reconstruction residual).
 
-### Hard Learning Boundary: World/Pure-Cycle Errors vs. World-Gated Mind Error
+### Hard Learning Boundary: World/Pure-Cycle Errors vs. World-Gated Mental Error
 
 Inference unifies input and attention via the normalized rational blend, but **learning must keep their directions of fit strictly separated**:
 
 | Error signal | Formula | What it trains | Never trains |
 | --- | --- | --- | --- |
 | **World reconstruction error** | $e_{\text{world}}^{(k)} = f_k^{-1}(f_k(x^{(k-1)})) - x^{(k-1)}$ | World-model $\Sigma/\Pi$ weights (faithful perception, $f_k^{-1} \circ f_k \to I$) | — |
-| **Pure mind cycle error** | $e_{\text{mind,cycle}}^{(k)} = f_k(f_k^{-1}(\hat{x}^{(k)})) - \hat{x}^{(k)}$ (no new stimulus) | World-model $\Sigma/\Pi$ weights (grounded imagination, $f_k \circ f_k^{-1} \to I$) | — |
+| **Pure mind cycle error** | $e_{\text{mental,cycle}}^{(k)} = f_k(f_k^{-1}(\hat{x}^{(k)})) - \hat{x}^{(k)}$ (no new stimulus) | World-model $\Sigma/\Pi$ weights (grounded imagination, $f_k \circ f_k^{-1} \to I$) | — |
 | **World-gated mind fulfillment error** | $f_k\bigl(\operatorname{combine}(x_t, f_k^{-1}(\hat{x}_{t-1}))\bigr) - \hat{x}_{t-1}$ | Motor cortex (`act()`), attention shifts, Q-value control | **World-model $\Sigma/\Pi$ weights** (prevents wishful hallucination) |
 
-- **Four-valued lane behavior:** Under default `'rational'` `combine_top_down` at $\alpha = 0$ (zero attachment), absent perception $I = (0, 0)$ paired with active expectation $O = (1, 0)$ yields strictly $z = (0, 0)$ (zero hallucination, exact-zero $\Pi$ log chart intact) while $e_{\text{mind}} = (-1, 0)$ signals the missing expectation. Only explicit $\alpha > 0$ introduces autonomous top-down presence $\frac{\alpha}{b+1+\alpha} O$.
+- **Four-valued lane behavior:** Under default `'rational'` `combine_top_down` at $\alpha = 0$ (zero attachment), absent perception $I = (0, 0)$ paired with active expectation $O = (1, 0)$ yields strictly $z = (0, 0)$ (zero hallucination, exact-zero $\Pi$ log chart intact) while $e_{\text{mental}} = (-1, 0)$ signals the missing expectation. Only explicit $\alpha > 0$ introduces autonomous top-down presence $\frac{\alpha}{b+1+\alpha} O$.
 - **Optional goal-shaping (deferred):** If goal-directed shaping of internal conceptual weights is later needed without overwriting perception, compare a goal-nudged pass against the free expectation pass via Equilibrium Propagation, $\frac{1}{\beta}(z_{\text{nudged}}^{(k)} - z_{\text{free}}^{(k)})$.
 
 ## 3. Isolated STM Roots (Zero Bottom-Up Inputs, Zero Automatic Descent)

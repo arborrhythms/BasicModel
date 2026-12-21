@@ -40,16 +40,16 @@ $$z_p(I, O) = \frac{b\, I^p + O^p I^p + \alpha\, O^p}{b + 1 + \alpha} \in [0, 1]
 - **Active attachment / will / imagination ($\alpha > 0$):** smoothly introduces autonomous top-down presence $\frac{\alpha}{b+1+\alpha} O^p$ (e.g., $2.4\%$ at $b=1, \alpha=0.05$; pure imagination/dreaming $z \to O$ as $b = 0, \alpha \to \infty$).
 - **Two-lane symmetry:** `For` and `Against` remain strictly separate per lane unless explicitly masked on $I^p$ (e.g., `Against`-lane latch clearing / negation in §4).
 
-### Mirror-Symmetric Mind Error and World Error
+### Mirror-Symmetric Mental Error and World Error
 
-Measured against $z$, the subtractive differences partition cleanly into **Mind Error** (trains $\Sigma, \Pi$) and **World Error** (drives `act()` / gaze):
+Measured against $z$, the subtractive differences partition cleanly into **Mental Error** (trains $\Sigma, \Pi$) and **World Error** (drives `act()` / gaze):
 
-$$e_{\text{mind}} = z - O = \frac{b(I - O) + O(I - 1)}{b + 1 + \alpha}, \qquad e_{\text{world}} = z - I = \frac{\alpha(O - I) + I(O - 1)}{b + 1 + \alpha}.$$
+$$e_{\text{mental}} = z - O = \frac{b(I - O) + O(I - 1)}{b + 1 + \alpha}, \qquad e_{\text{world}} = z - I = \frac{\alpha(O - I) + I(O - 1)}{b + 1 + \alpha}.$$
 
 - At **$\alpha = 0,\ O = (1, 1)$ (wide-open awareness):** $e_{\text{world}} = 0$ identically.
-- At **$\alpha = 0,\ I = 0,\ O = 1$ (missing expectation):** $z = 0$ (zero hallucination) and $e_{\text{mind}} = -1$ (full Mind Error).
-- As **$b \to \infty$ (world dominates):** $z \to I$, $e_{\text{world}} \to 0$, $e_{\text{mind}} \to I - O$.
-- As **$\alpha \to \infty$ (organism will dominates):** $z \to O$, $e_{\text{mind}} \to 0$, $e_{\text{world}} \to O - I$.
+- At **$\alpha = 0,\ I = 0,\ O = 1$ (missing expectation):** $z = 0$ (zero hallucination) and $e_{\text{mental}} = -1$ (full Mental Error).
+- As **$b \to \infty$ (world dominates):** $z \to I$, $e_{\text{world}} \to 0$, $e_{\text{mental}} \to I - O$.
+- As **$\alpha \to \infty$ (organism will dominates):** $z \to O$, $e_{\text{mental}} \to 0$, $e_{\text{world}} \to O - I$.
 
 ### Swappable Comparison Modes
 

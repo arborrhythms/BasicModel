@@ -104,15 +104,19 @@ $\Pi$ multiplies constituent factors in the log chart (with a safe positive floo
 
 ## 6. Normalization and Regularization
 
-Outgoing weights from each source $j$ share a unit $L_1$ budget. Established units are normalized first; candidate units may claim only the remaining slack $u_j$. At each order boundary, total activation mass across units and poles is capped without amplifying incomplete observations:
+Outgoing weights from each source $j$ share a unit $L_1$ budget. Established units are normalized first; candidate units may claim only the remaining slack $u_j$. At each order boundary, a **reversible dividing neuron** normalizes activations across all competing units and poles using an incoming bias $b_{\text{in}}$ (initialized to $1$ and inheriting the preceding layer's activation-weighted unexplained outgoing mass $b_{\text{next}} = g + \sum_j a_j u_j$):
 
 $$
 \sum_{i \in \text{est}} |W_{ij}| + \sum_{i \in \text{cand}} |W_{ij}| + u_j = 1 \;\; (u_j \ge 0),
 \qquad
-\hat{y} = \frac{y}{\max\!\big(1,\; \sum y\big)}.
+d = b_{\text{in}} + \sum_i y_i,
+\qquad
+\hat{y}_i = \frac{y_i}{d},
+\qquad
+g = \frac{1}{d}.
 $$
 
-Three structural regularizers keep the graph sparse and stable: each established unit reads at most $K = 8$ established inputs, small candidate coefficients outside the strongest group are soft-thresholded toward zero at commit boundaries, and remaining capacity represents an explicit *unknown* slack rather than an extra vote.
+Because $g$ preserves the denominator degree of freedom, the downward traversal reverses normalization exactly via $y_i = \hat{y}_i / g$. Three structural regularizers keep the graph sparse and stable: each established unit reads at most $K = 8$ established inputs, small candidate coefficients outside the strongest group are soft-thresholded toward zero at commit boundaries, and remaining capacity represents explicit *unknown* slack rather than an extra vote.
 
 ## 7. SVD Weights
 
@@ -156,7 +160,7 @@ $$
 
 Delayed edges supply prior-tick activations inside the same graph to capture relational and verbal arity. **Imagination** runs top-down: descending from symbolic or conceptual intent through the inverse $\Sigma$ and $\Pi$ maps projects expected or requested percepts into perceptual space, guiding the next look without overwriting observed sensory receipts.
 
-### Dependent Co-Origination, Attachment ($\alpha$), and Mind/World Errors
+### Dependent Co-Origination, Attachment ($\alpha$), and World/Mental Errors
 
 Where bottom-up input $I \in [0, 1]$ meets top-down attention $O \in [0, 1]$ on each evidence lane `(for, against)`, experience luminosity is governed by the normalized rational blend:
 
@@ -169,15 +173,15 @@ where $b \ge 0$ is the will/salience of the **world**, $O I$ is the interaction 
 - **Zero attachment ($\alpha = 0$, default waking knowing mind):** $z = I \cdot \frac{b + O}{b + 1}$. Absent input yields $z = 0$ identically (strict zero hallucination), the interaction term still rewards co-arising agreement, and wide-open expectation $O = (1, 1)$ is an exact unmasked identity ($z = I$).
 - **Active attachment / will / imagination ($\alpha > 0$):** smoothly introduces autonomous top-down presence $\frac{\alpha}{b + 1 + \alpha} O$ (approaching pure imagination $z \to O$ as $b = 0, \alpha \to \infty$).
 
-Measured against $z$, the subtractive differences partition into mirror-symmetric **Mind Error** (trains $\Sigma/\Pi$) and **World Error** (drives motor action and gaze), invariant under $(I, b) \leftrightarrow (O, \alpha)$:
+Measured against $z$, the subtractive differences partition into mirror-symmetric **Mental Error** (trains $\Sigma/\Pi$) and **World Error** (drives motor action and gaze), invariant under $(I, b) \leftrightarrow (O, \alpha)$:
 
 $$
-e_{\text{mind}} = z - O = \frac{b(I - O) + O(I - 1)}{b + 1 + \alpha},
+e_{\text{mental}} = z - O = \frac{b(I - O) + O(I - 1)}{b + 1 + \alpha},
 \qquad
 e_{\text{world}} = z - I = \frac{\alpha(O - I) + I(O - 1)}{b + 1 + \alpha}.
 $$
 
-At wide-open awareness ($\alpha = 0,\ O = (1, 1)$), World Error vanishes identically ($e_{\text{world}} = 0$). At $\alpha = 0,\ I = 0,\ O = 1$, luminosity stays strictly zero ($z = 0$, zero hallucination) while Mind Error is $-1$ (signaling the missing expectation). In short: $z$ governs **appearance** (luminosity), while the mirror-symmetric differences govern **change** (learning and action).
+At wide-open awareness ($\alpha = 0,\ O = (1, 1)$), **World Error** vanishes identically ($e_{\text{world}} = 0$). At $\alpha = 0,\ I = 0,\ O = 1$, luminosity stays strictly zero ($z = 0$, zero hallucination) while **Mental Error** is $-1$ (signaling the missing expectation). In short: $z$ governs **appearance** (luminosity), while **World Error** and **Mental Error** govern **change** (action and learning).
 
 See Appendix A ([orders_ladder.svg](diagrams/orders_ladder.svg)).
 
@@ -195,7 +199,7 @@ See Appendix A ([orders_ladder.svg](diagrams/orders_ladder.svg)).
 Sensory, memory, and motor strata surrounding the graph:
 
 - **Sensory Cortex:** bounded attended sensory buffer (up to 64 active perceptual seats per lane per round) at the order-0 boundary, where incoming percepts meet top-down expectations without overwriting observed sensory receipts.
-- **Short-Term Memory (STM):** working root array of pending expression trees.
+- **Short-Term Memory (STM):** isolated apex working-root array of pending expression trees with in-degree 0 from bottom-up ascent and no automatic mid-sentence descent (bridging into the main graph only on `close`/`publish` or explicit `visualize`/`imagine`).
 - **Medium-Term Memory (MTM):** temporary links for bound references and recalled concepts, reclaimed when unreferenced.
 - **Long-Term Memory (LTM):** durable episodic ideas and relation pairs; a flat truth view exposes nonzero-trust claims for consistency checks. Forgetting runs **only** during Sleep.
 - **Motor Cortex:** accumulates output strokes and feeds `(where, strength)` back on the next ascent.
@@ -217,6 +221,8 @@ Each sentence begins with one unmasked opening look, then advances through match
 | 6. Rollover & Register | All active lanes | Reset closed lanes, seal completed motor output, carry state to tick $t+1$. |
 | Brick-End Commit | Local Learner → Graph | Update local frames and apply atomic commit check; reject batch if invalid. |
 | Sleep | LTM, CS | Replay, promote durable concepts, consolidate weights, and perform forgetting. |
+
+In the opt-in two-way pipelined lattice filter, after the unmasked opening look, each subsequent round overlaps `Ascent(t)` with `Descent(t-1)` and carries prior-round **World Error** and **Mental Error** propagation alongside the forward streams (with zero intra-brick weight staleness).
 
 See Appendix C ([single_pump_round.svg](diagrams/single_pump_round.svg)).
 
