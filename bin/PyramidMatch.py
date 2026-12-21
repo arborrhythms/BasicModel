@@ -18,14 +18,20 @@ def match(put: torch.Tensor, wanted: torch.Tensor, axes: list[int]) -> tuple[tor
     match = lambda: torch.minimum(put, wanted).flatten(1).sum(-1)
     if levels == 0:
         return match(), total
-    K = match() / 2
+    # Collect one scalar per lane per level. Fold coarse to fine so
+    # the small dyadic corrections are combined before the largest term.
+    # Dividing first keeps even a near-limit intersection representable.
+    intersections = [match()]
     for level in range(levels - 1, -1, -1):
         for axis in axes:
             if put.shape[axis] > 1:
                 shape = list(put.shape)
                 shape[axis:axis + 1] = [shape[axis] // 2, 2]
                 put, wanted = put.reshape(shape).sum(axis + 1), wanted.reshape(shape).sum(axis + 1)
-        K = K + match() / (1 << (levels - level + 1 if level else levels))
+        intersections.append(match())
+    K = intersections.pop()
+    for finer in reversed(intersections):
+        K = K * 0.5 + finer * 0.5
     return K, total
 
 

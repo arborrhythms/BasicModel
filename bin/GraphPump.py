@@ -64,6 +64,8 @@ def opening_signals(model, walk, inputs, live):
             signed = torch.where(live[None], signed, 0.)
         expected = torch.stack((signed.relu().amax(2), (-signed).relu().amax(2)), -1).clamp_max(1.)
     focus = current.transpose(0, 1).detach().contiguous()
+    if prior is None and getattr(model, "two_way_pump", False):
+        focus = torch.ones_like(focus)
     return expected.to(current), focus
 
 
@@ -81,7 +83,7 @@ def gate(percepts, expected, beta, *, two_way=False):
     """Keep the raw bank for targets. Apply modality once before Order 0."""
     from SensoryField import encounter, combine_top_down
     request = expected[:, :, None].to(percepts.values)
-    values = (combine_top_down(percepts.values, request, 1-beta) if two_way else
+    values = (combine_top_down(percepts.values, request) if two_way else
               encounter(percepts.values, request, beta).experience)
     return replace(percepts, values=values)
 

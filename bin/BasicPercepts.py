@@ -69,7 +69,7 @@ def occurrence_gate(events, expected, location, beta, *, two_way=False):
         prediction = prediction * location[None].to(events)
     if two_way:
         from SensoryField import combine_top_down
-        return combine_top_down(events, prediction, 1-beta)
+        return combine_top_down(events, prediction)
     return encounter(events, prediction, beta).experience
 
 

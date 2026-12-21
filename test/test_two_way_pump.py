@@ -124,10 +124,10 @@ def test_will_cannot_create_observations_or_update_world_weights():
     from LocalLearning import sigma_updates
     absent = torch.zeros(2)
     goal = torch.tensor([1., 0.])
-    assert torch.equal(combine_top_down(absent, goal, .5), absent)
+    assert torch.equal(combine_top_down(absent, goal), absent)
     assert torch.equal(goal - absent, goal)
-    assert torch.equal(combine_top_down(torch.ones(2), goal, .5), goal)
-    assert torch.equal(combine_top_down(torch.ones(2), torch.ones(2), .5), torch.ones(2))
+    assert torch.equal(combine_top_down(torch.ones(2), goal, alpha=.5, mode="multiplicative"), goal)
+    assert torch.equal(combine_top_down(torch.ones(2), torch.ones(2)), torch.ones(2))
     sink = []
     error = goal.view(1, 1, 1, 2)
     # Even a nonzero delay/bias input must receive no weight change.
@@ -263,3 +263,49 @@ def test_two_clock_field_credit_requires_a_live_unbroken_episode(monkeypatch):
     (issued, correction), = signals
     assert torch.equal(issued, state[0, :, :4])
     assert torch.equal(correction, torch.tensor([[.5]*4, [0.]*4, [0.]*4]))
+
+
+def test_rational_corners_and_mirror_errors():
+    from SensoryField import blend_errors, combine_top_down
+    states = torch.tensor([[0., 0.], [1., 0.], [0., 1.], [1., 1.]])
+    i, o = states[:, None], states[None]
+    for b, alpha in ((1., 0.), (0., 0.), (2., 1.), (0., 3.)):
+        z, mind, world = blend_errors(i, o, b=b, alpha=alpha)
+        assert ((0 <= z) & (z <= 1)).all()
+        assert torch.equal(z, combine_top_down(o, i, b=alpha, alpha=b))
+        assert torch.equal(mind, (b*(i-o) + o*(i-1))/(b+1+alpha))
+        assert torch.equal(world, (alpha*(o-i) + i*(o-1))/(b+1+alpha))
+    z, mind, world = blend_errors(i, o)
+    assert not z[0].any() and torch.equal(mind[0], -states)
+    assert torch.equal(z[:, 0], states / 2)
+    assert torch.equal(z[:, -1], states) and not world[:, -1].any()
+    assert torch.equal(combine_top_down(i, o, alpha=.5, mode='linear'), (i+o)/2)
+    assert torch.equal(combine_top_down(i, o, alpha=.5, mode='quadratic'), (i+o+2*i*o)/4)
+
+
+def test_open_awareness_is_identity_at_both_interfaces():
+    from types import SimpleNamespace
+    from GraphPump import opening_signals
+    from SensoryField import blend_errors
+    x = torch.linspace(0, 1, 34).view(1, 17, 2)
+    sensory, conceptual = opening_signals(SimpleNamespace(two_way_pump=True),
+        SimpleNamespace(bank=SimpleNamespace(row_ids=torch.arange(17))),
+        SimpleNamespace(current=x), None)
+    for o in (sensory, conceptual):
+        z, _, world = blend_errors(x.transpose(0, 1), o)
+        assert torch.equal(z, x.transpose(0, 1)) and not world.any()
+
+
+def test_pyramid_preserves_small_coarse_matches_in_single_precision():
+    from PyramidMatch import match
+    # A unit match at every level, plus two separate signals of one ULP.
+    # The displacement by 1 matches at cell sizes >= 2, by 4 at sizes >= 8.
+    # They contribute (1/2 + 1/8) ULP, which rounds up when combined.
+    eps = torch.finfo(torch.float32).eps
+    put = torch.zeros(1, 16, 3)
+    put[0, 0] = torch.tensor([1., eps, eps])
+    wanted = torch.zeros_like(put)
+    wanted[0, 0, 0] = 1
+    wanted[0, 1, 1] = wanted[0, 4, 2] = eps
+    score, _ = match(put, wanted, [1])
+    assert torch.equal(score, put.new_tensor([1 + eps]))

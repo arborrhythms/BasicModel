@@ -17832,7 +17832,7 @@ class ConceptualSpace(Space):
 
 
     def bound_content(self, percepts, previous=None, field_caps=None, *, opening=False, row_filter=None,
-                      proprio=None, attachment=None, held=None, prediction=None, alpha=1.):
+                      proprio=None, attachment=None, held=None, prediction=None, alpha=0.):
         """Read the conceptual field from the percepts at this look's inventory rows.
         ``proprio`` ``[B, SEATS]``: proprioception's rows, which the order-zero
         Sigma reads beside the percepts' (``ConceptualSpace.proprioceptive_input``)."""
@@ -17852,7 +17852,7 @@ class ConceptualSpace(Space):
         return knowing, binding, zero.detach(), acts, selected
 
 
-    def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None, reading=None, attachment=None, held=None, scales=None, prediction=None, alpha=1.):
+    def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None, reading=None, attachment=None, held=None, scales=None, prediction=None, alpha=0.):
         """Read each higher order at the seats selected for this look."""
         from ConceptEvidence import symbols, placement, coincidence
         store = _concept_alloc_of(self).layer(0)
@@ -17885,7 +17885,7 @@ class ConceptualSpace(Space):
             prior = (prediction.index_select(0, at) if at.ndim == 1 else
                      prediction[at, torch.arange(B, device=at.device)])
             prior = prior.unsqueeze(2)
-            a_0 = combine_top_down(a_0, prior[:len(a_0)], alpha)
+            a_0 = combine_top_down(a_0, prior[:len(a_0)], alpha=alpha)
         n0 = int(a_0.shape[0])
         field = torch.cat((a_0, a_0.new_zeros(S - n0, B, L, 2)))
         if attachment is not None:
@@ -17960,7 +17960,7 @@ class ConceptualSpace(Space):
                     b_sigma = unexplained_bias(sigma_acts, sigma_u, prev_gain=sigma_gain)
                 candidate = concept_softmax(candidate, gains=scales, bias=norm_bias, incoming_bias=b_sigma)
             if prediction is not None:
-                candidate = combine_top_down(candidate, prior[start:end], alpha)
+                candidate = combine_top_down(candidate, prior[start:end], alpha=alpha)
             rank = symbols(candidate).amax(-1)
             score = None
             if p_rel is not None:
@@ -20970,7 +20970,7 @@ class ConceptualSpace(Space):
                 enabled=getattr(self, 'normalize_percepts', False), bias=getattr(self, 'normalization_bias', False)))
             result = self.bound_content(subspace.percepts, subspace.previous, subspace.caps,
                                         proprio=subspace.proprio, attachment=subspace.attachment, held=held,
-                                        prediction=subspace.prediction, alpha=1-subspace.beta)
+                                        prediction=subspace.prediction)
             # A partial window cannot be indexed as a complete order bank.
             cache = tuple(held) if held and len(held) == len(result[1][0]) - 1 else ()
             return subspace._replace(composition=result, held=cache)
