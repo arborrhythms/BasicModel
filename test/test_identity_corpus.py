@@ -294,3 +294,24 @@ def test_native_observer_preserves_multi_sentence_slots_across_sid_zero_batches(
         assert sorted(captured.keys()) == [0, 1]
         assert graded['references'] == {'m0': addr0, 'm1': addr1}
         assert score_document(label, graded)['rows']['resolved']
+
+
+def test_stage5_observer_uses_public_word_offsets_in_source_order(monkeypatch):
+    from types import SimpleNamespace
+    import torch
+    import identity_measurement as grading
+    from test_clause_acceptance import SentenceFixture
+    fixture = SentenceFixture(monkeypatch)
+    entry = SimpleNamespace(word_rows=[0, 1, 2], word_ids=[11, 22, 33])
+    monkeypatch.setattr(grading, 'journal_requests', lambda language, program: {0: 42, 1: 13})
+    model = SimpleNamespace(languageSpace=fixture.language,
+        symbolSpace=SimpleNamespace(ltm_store=fixture.store),
+        inputSpace=SimpleNamespace(_word_active_mask=torch.ones(1, 3, dtype=torch.bool),
+                                   _unit_span_fn=lambda text: [(0, 1), (1, 3), (3, 6)]),
+        _sentence_sources=[(('d', 1),)],
+        _sentence_observation=lambda *a, **kw: dict(entries=(entry,)),
+        _parse_program=lambda *a: (torch.tensor([[2, 1, 0]]),))
+    with grading.native_observer(model, documents=[dict(sentences=['a  cat'])]) as captured:
+        model._sentence_observation(None, 0, None, admit=True)
+    assert set(captured[0][0]['tokens']) == {0, 1}
+    assert captured[0][0]['tokens'][1]['reference'] == 42

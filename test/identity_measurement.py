@@ -5,7 +5,7 @@ rows. It never supplies a reading, reference, candidate or target to the model.
 Missing references and candidate collisions stay in the unconditional denominator.
 This cold baseline is not a learning or rule-retirement certificate.
 """
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import contextmanager
 import argparse
 import hashlib
@@ -230,9 +230,12 @@ def native_observer(model, *, documents=None):
                         source='selected' if valid_reference(reference) else 'unresolved')
             slot_records[b] = dict(tokens=tokens)
             if state is not None and program is None:
-                depth = int(state[1][11][b, sid])
-                slot_records[b].update(depth=depth, pushed=int((positions[b] >= 0).sum()),
-                    missing_reason='unjoined_roots' if depth > 1 else 'no_admitted_program')
+                from Memory import STMChunks
+                depth = int(state[0][STMChunks.DEPTH][b])
+                slot_records[b].update(depth=depth, rdepth=int(state[1][11][b, sid]),
+                    pushed=int((positions[b] >= 0).sum()),
+                    missing_reason=('unjoined_roots' if depth > 1 else
+                                    'no_admitted_program' if depth else 'empty_reading'))
         return value
     def writing(write,target,clause,*args,**kwargs):
         row=write(clause,*args,**kwargs)
@@ -306,11 +309,17 @@ def grade_capture(label, captured, batch_row):
     refs={}; provenance={}
     for mention in label['mentions']:
         entries=captured.get(mention['sentence'],())
-        token=(entries[batch_row]['tokens'].get(mention['word'],
-            dict(reference=None, **{k: v for k, v in entries[batch_row].items() if k != 'tokens'})) if batch_row<len(entries) else
-            dict(reference=None,missing_reason='sentence_not_observed'))
-        token=dict(token)
-        token.setdefault("missing_reason", "leaf_not_admitted")
+        if batch_row >= len(entries):
+            token = dict(reference=None, missing_reason='sentence_not_observed')
+        else:
+            record = entries[batch_row]
+            word = record['tokens'].get(mention['word'])
+            if word is None:
+                token = dict(record, reference=None)
+                del token['tokens']
+                token.setdefault('missing_reason', 'leaf_not_admitted')
+            else:
+                token = dict(word)
         if token.get('missing_reason')=='mint_awaits_row_write':
             token['missing_reason']='no_clause_write_observed'
         refs[mention['id']]=token.get('reference')
@@ -382,6 +391,27 @@ def run(args):
         model._tensor_peer_while_eager=True; model.environment.checkpoint_every_batches=0
         model.inputSpace.data.has_supervised_outputs=False
         data=model.inputSpace.data
+        decisions = Counter()
+        if stage:
+            # Count only held-out turns up to the first done per lane. The
+            # action column survives a failed execution, unlike rule.
+            from SentenceAttends import Attends
+            run_loop = Attends._run_compose_loop
+            def observe_choices(reader):
+                result = run_loop(reader)
+                if not model.training:
+                    rounds = reader._compose_rounds
+                    history = rounds.history
+                    for live, actions in zip(reader.present.tolist(), history.action.T.tolist(), strict=True):
+                        if live:
+                            for action in actions:
+                                if action < 0:
+                                    break
+                                decisions[action] += 1
+                                if action == 1:
+                                    break
+                return result
+            patch.setattr(Attends, '_run_compose_loop', observe_choices)
         plans=[('train',train_texts)]*args.epochs+[('evaluation',texts)]
         try:
             for epoch,(phase,selected) in enumerate(plans):
@@ -451,7 +481,7 @@ def run(args):
         epochs=args.epochs, training_documents=trained, requested_training_documents=len(train_texts)*args.epochs,
         failure=failure, corpus_sha256=corpus_before, seconds=time.monotonic()-start,
         source_manifest=source, component_columns=component_columns,
-        summary=summarize(results), controls=controls, results=results)
+        held_out_actions=dict(decisions), summary=summarize(results), controls=controls, results=results)
     (args.out/'observations.json').write_text(json.dumps(observed,indent=2)+'\n')
     (args.out/'results.json').write_text(json.dumps(report,indent=2)+'\n')
     assert source_snapshot(ROOT)==source,'source changed during measurement'

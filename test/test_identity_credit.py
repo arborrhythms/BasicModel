@@ -182,8 +182,38 @@ def test_bind_and_birth_config_in_training_brick(tmp_path, monkeypatch):
         session = model.getOptimizer()
         assert model._concept_owner().components.reference_close.bind_target is not None
         assert model.ltm.ltm_choose_witness.shape == (model.ltm.capacity, model.attention_network.critic.inputs)
+        # Match each price to its actual attachment verdict, including
+        # refusals after the initial arity check. No forced choices.
+        import GraphTree
+        from Language import round_cost
+        from SentenceAttends import Attends
+        from ViterbiCredit import CostTape
+        choose, attach, record = Attends._choose_round, GraphTree.attach, CostTape.record
+        pending, prices = [], []
+        def watch_choice(reader, *args, **kwargs):
+            result = choose(reader, *args, **kwargs)
+            pending.append((kwargs['concept_ready'], result[7]))
+            return result
+        def watch_attachment(*args, **kwargs):
+            result = attach(*args, **kwargs)
+            ready, failed = pending.pop()
+            prices.append((ready, failed + result[-1]))
+            return result
+        compared = []
+        def watch_record(tape, turn, features, action, cost, *args, **kwargs):
+            ready, failures = prices.pop()
+            expected = round_cost() + failures.float() * model.languageSpace.illegal_operator_cost
+            compared.append((features[:, -2], ready.to(features), cost, expected))
+            return record(tape, turn, features, action, cost, *args, **kwargs)
+        monkeypatch.setattr(Attends, '_choose_round', watch_choice)
+        monkeypatch.setattr(GraphTree, 'attach', watch_attachment)
+        monkeypatch.setattr(CostTape, 'record', watch_record)
         with accelerator_rules(), torch.no_grad():
             model.runEpoch(optimizer=session, batchSize=2, max_batches=1)
+        assert compared and not pending and not prices
+        for feature, ready, actual, expected in compared:
+            assert torch.equal(feature, ready)
+            assert torch.equal(actual, expected)
         saved = model.mtm.state()
         model.mtm.restore(saved)
         for name, value in model.mtm.bind_links.named_buffers():
