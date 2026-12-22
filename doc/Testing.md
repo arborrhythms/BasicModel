@@ -13292,6 +13292,8 @@ Two stale precompiled Inductor headers under the temporary `torchinductor` folde
 
 Checked one file at a time with the CPU environment of the section above: `test_item17_layers.py` 7 passed, `test_item17_order_zero.py` 19, `test_item17_spread.py` 15, `test_item17_sparse_ldu.py` 8, `test_retired_names.py` 1, `test_reference_table.py` 2 and 1 skipped (its standing slow mark), `test_registration_drift.py` 1, `test_sigma_pi_everywhere.py` 4, `test_serial_stm_split.py` 4, `test_step4_solve_free.py` 9, `test_cs_reentrancy.py` 2, `test_pi_sigma_ownership.py` 2, `test_ps_single_arg_refactor.py` 3, `test_lexical_gate_lift_lower.py` 5, `test_invertibility_contract.py` 18, `test_contractive_linear.py` 19; collection of the whole suite has no import error (9486 cases). These removals came after the complete sweep above and are not covered by it.
 
+Before the push, `test_doc_links.py`, `test_document_covers.py`, `test_item135_symbol_access.py`, `test_operator_catalogue.py`, `test_item17_layers.py`, `test_retired_names.py` and `test_item18_tree_first.py` ran together in the checkout: 220 passed, 1 failed. The failure, `test_item18_tree_first.py::test_comprehension_stages_native_values_without_mutating_words_or_mtm`, is intermittent and older than the removals: run after `test_retired_names.py` it failed 1 of 6 times after them and 3 of 6 times on `f3310c7149`; alone it passed 3 of 3. Not investigated.
+
 ## Independent literal DNF phase 1
 
 CPU review from `292bc0dab5`. Dense layers alone changed. Conceptual-order
