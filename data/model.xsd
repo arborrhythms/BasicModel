@@ -1028,6 +1028,13 @@
       <xs:element name="intervalLogFile" type="xs:string" minOccurs="0"/>
       <xs:element name="profile" type="xs:boolean" minOccurs="0"/>
       <xs:element name="certainty" type="xs:boolean" minOccurs="0"/>
+      <!-- The amount charged at each place of a wanted answer that was never
+           painted. A byte painted in full is one. -->
+      <xs:element name="unpaintedCharge" minOccurs="0">
+        <xs:simpleType><xs:restriction base="xs:double">
+          <xs:minInclusive value="0"/>
+        </xs:restriction></xs:simpleType>
+      </xs:element>
       <!-- Local activation-prediction objectives at word and sentence boundaries. -->
       <xs:element name="wordExpectation" type="xs:boolean" minOccurs="0"/>
       <!-- End a local learner's credit at what its network observes. Credit

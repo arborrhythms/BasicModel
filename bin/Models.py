@@ -10812,8 +10812,8 @@ class BasicModel(BaseModel):
                 if not painted:
                     width = max(len(value.encode('utf8')), 1)
                     raw = torch.rand((1, width, 256), device=actual.device, dtype=torch.get_default_dtype())
-                    from SentenceField import UNPAINTED_MASS
-                    noise = raw / raw.sum(-1, keepdim=True).clamp_min(1e-6) * UNPAINTED_MASS
+                    mass = float(TheXMLConfig.training("unpaintedCharge"))
+                    noise = raw / raw.sum(-1, keepdim=True).clamp_min(1e-6) * mass
                     costs.append(answer_charge(self, noise, value, place=getattr(value, 'place', 0)).squeeze(0))
                 else:
                     costs.append(answer_charge(self, construction.byte_amounts[row:row+1], value,

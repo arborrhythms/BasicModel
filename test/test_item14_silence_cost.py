@@ -138,6 +138,17 @@ def test_untouched_motor_cortex_costs_more_than_emitted_silence(model):
     assert 1. < wrong < long_wrong
     for nothing in (untouched, muted):
         assert cost(model, nothing, WANTED) > long_wrong
+    # The charge is the model's setting (``training.unpaintedCharge``):
+    # with less noise an unpainted answer costs less.
+    from util import TheXMLConfig
+    assert float(TheXMLConfig.training('unpaintedCharge')) == 10.
+    full = cost(model, untouched, WANTED)
+    training = TheXMLConfig.training
+    try:
+        TheXMLConfig.training = lambda key, *rest: 1. if key == 'unpaintedCharge' else training(key, *rest)
+        assert cost(model, untouched, WANTED) < full
+    finally:
+        del TheXMLConfig.training
 
     c_right = cost(model, exact, WANTED)
     c_spaces = cost(model, emitted_spaces, WANTED)

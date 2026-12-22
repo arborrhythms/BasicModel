@@ -15343,17 +15343,28 @@ Wider users after the change: `test_motor_cortex.py`,
 
 ### Rulings of 2026-12-22 not yet implemented
 
-- **The drive's start is the identity of its equation**, not a random
-  positive draw. The one score is read by three equations with different
+- **The drive's start** stays the small random positive draw (Alec, later
+  the same day). Considered first: the identity of its equation. The one score is read by three equations with different
   identities: the stroke's power multiplies (identity one), the menu's
   log-odds add (identity zero), and the output objective reads it as a
-  logit. The start in the code is still `rand * DRIVE_START`.
+  logit.
 - **Where silence is wanted the model produces silence by acting**; a
   missing action is not relied on for it. The code agrees as far as it
   goes: an untouched canvas is charged when silence is wanted, and a
   zero-pressure act is not.
-- **The unpainted charge should live in `[0, 1]`** with room to grow by
-  multiplication, not be a mass of ten. `UNPAINTED_MASS` is still `10`.
+- **Silence is produced by outputting zeros**, not by a global power
+  setting. Whether the motor can paint zeros at positive power, as distinct
+  from an act of no power, has not been checked.
 - **Tests are on behaviour.** The two word-reading tests are not to be
   rewritten to look at the units a student pushes. What behaviour would
   tell a word read whole from a word read by its letters is open.
+
+### The unpainted charge is a model setting (Alec, 2026-12-22)
+
+Ruling: ten is acceptable and belongs in the model's parameters. It is
+`architecture.training.unpaintedCharge`, default `10` in
+[data/model.xml](../data/model.xml) and declared in
+[data/model.xsd](../data/model.xsd); `UNPAINTED_MASS` is gone from
+`bin/SentenceField.py`. `test_item14_silence_cost.py` reads the default and
+shows that a smaller setting charges less. `test_item14_silence_cost.py`,
+`test_model_defaults.py`, `test_sentence_path.py`: 23 passed.
