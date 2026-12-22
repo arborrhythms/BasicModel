@@ -44,13 +44,38 @@ stay where they are.
   `SharedEncoding` bandwidth (Option A). **Scheduled with Item 0.9 in
   [todo.md](../todo.md).**
 - <a id="the-removal-of-obscurations"></a>**The removal of obscurations (Alec, 2026-12-22).**
-  See [FormalSpec §0.2](FormalSpec.md#the-removal-of-obscurations). Measure
-  global luminosity under the simultaneous projection of all memories into
-  cognitive space to detect dark, interfering regions where conflicting
-  properties or verbs conflate onto the same conceptual coordinates. Use
-  attention-driven `.state` perspective contextualization to separate and
-  preserve both truths simultaneously without collapsing into false objectivity
-  or nihilism.
+  See [FormalSpec §0.2](FormalSpec.md#the-removal-of-obscurations) and
+  [SpiritualProblems.md](SpiritualProblems.md). Measure global luminosity
+  under the simultaneous projection of all memories into cognitive space to
+  detect dark, interfering regions where conflicting properties or verbs
+  conflate onto the same conceptual coordinates, and contextualize them
+  without collapsing into false objectivity or nihilism. Concrete deliverables:
+  1. **Interaction-based `.state` equation:** Replace raw top-down attention
+     on `.state` with the realized encounter and signed boundary discrepancy
+     $s(I, O) = (z(I, O),\ e_{\text{mental}})$, where
+     $z(I, O) = \frac{bI + OI + \alpha O}{b + 1 + \alpha}$ and
+     $e_{\text{mental}} = z - O$. This incorporates our known $(O, \alpha, b)$
+     and cleanly separates fulfillment, frustrated will, unsought arrival, and
+     quiet absence while keeping waking `.state` deterministic (routing
+     unobserved external cause into the unexplained-mass channel $u_j$).
+  2. **Ergodicity in imagination (`imagine()`):** When live external input
+     $I$ is absent during mental simulation, model unobserved external
+     will/determination with a bounded ergodic random process drawing
+     $\tilde{I}$ within the $(b, \alpha)$ / unexplained-mass envelope,
+     evaluating $s_{\text{imag}} = (z(\tilde{I}, O),\ e_{\text{mental}}(\tilde{I}, O))$
+     so counterfactual simulation tests plans across plausible external wills
+     rather than a single deterministic echo.
+  3. **`.state` parsimony pressure (anti-relativism guard):** Prevent
+     `.state` over-splitting by splitting perspective only when both
+     conflicting observations consistently survive world reconstruction, rather
+     than inventing new perspectives to compartmentalize away real factual
+     contradictions.
+  4. **Multi-agent dyadic stability tests (beyond single-step activation
+     contraction):** Empirically test two coupled adapting BasicModel instances
+     ($I_A = T(O_B)$, $I_B = T(O_A)$) over long horizons to verify
+     **weight-level and policy-level** stability (checking for limit cycles,
+     lock-in, or manipulative drift beyond single-step $z(x, x) < x$
+     contraction).
 
 ## Learned identity components: the gates still owed
 
