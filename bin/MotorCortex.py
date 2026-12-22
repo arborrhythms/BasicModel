@@ -80,8 +80,10 @@ def paint_canvas(canvas, stroke):
 def sum_stroke(canvas, stroke, motor):
     """Commit one stroke per lane. Equal positions share a canvas column.
 
-    A zero write leaves even its address unpublished. The activity sum
-    retains the derivative with respect to pressure at the silent boundary.
+    A stroke at no pressure leaves even its address unpublished. A stroke
+    of zeros at some pressure publishes its address: that is silence said.
+    The activity sum retains the derivative with respect to pressure at the
+    silent boundary.
     """
     ids, strength, where, count = canvas
     incoming, value, place = stroke
@@ -337,14 +339,19 @@ class MotorNetwork(nn.Module):
         if temporal:
             # The output has a place of its own. Only the reconstruction
             # keeps the places of the input.
+            unsaid = articulation.unsaid(tree)
             articulation, where = articulation.from_tree(tree), cursor
             rows, _, local = bottom_rows(slot[:0], articulation, capacity)
             activity = local.activity(query.new_zeros(len(rows), len(slot)))
             ids, power = strongest(rows, activity, responses)
+            # A word the motor declines is still put out, as zeros.
+            silent = (unsaid >= 0) & ~(ids >= 0).any(-1)
+            ids = torch.cat((torch.where(silent, unsaid, ids[:, 0])[:, None], ids[:, 1:]), 1)
         else:
             ids = C.gather(tree[C.PERCEPTS], at)
             power = C.gather(tree[C.PERCEPT_ACTIVITY], at)
             power = torch.where((slot >= 0)[:, None] & (ids >= 0), power, 0.)
+            ids = ids.masked_fill(power <= 0, -1)
             where = C.gather(tree[C.WHERE], at)
             if articulation is not None:
                 rows, _, local = bottom_rows(slot[:0], articulation, capacity)

@@ -353,3 +353,83 @@ def test_an_untaught_drive_starts_with_variance_above_indifference(tmp_path, mon
     finally:
         model.End()
         model.symbolSpace.soft_reset()
+
+
+def _spoken(tmp_path, monkeypatch, *, declined, act):
+    """Read ``alpha`` where silence is wanted and return what was said, what
+    it costs against silence and what it costs against ``beta``. ``declined``:
+    the motor has learned not to say the word. ``act``: one ``act`` is made
+    once the word is read."""
+    import SentencePath
+    from What import What, WhatAnswer
+    from reading_fixtures import SourceOrder, push_action, pushing
+    from test_item17_places import nominate
+    model = _small_model(tmp_path, monkeypatch, rules="look done enqueue act")
+    try:
+        nominate(model, ("alpha", "beta"))
+        motor = model.outputSpace.motor_network
+        with torch.no_grad():
+            motor.emit_bias.zero_()
+            if declined:
+                motor.temporal_selection.fill_(-1e-2)
+                motor.selection[:, 0].fill_(-1e-2)
+        monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', True)
+        monkeypatch.setattr(model.inputSpace.data, 'what', lambda question: WhatAnswer(question, ""))
+        monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+        chooser = model._stm_reducer()
+        choose = chooser.choose_look
+        speak = model.languageSpace.TREE_OPERATORS.index('act')
+        made = []
+
+        def read_then_speak(key, can_look, **options):
+            push = pushing(chooser, options, can_look)
+            action = torch.where(push, push_action(chooser, options), torch.where(can_look, 0, 1))
+            if act and not made and not bool((can_look | push).any()):
+                action = torch.full_like(action, push_action(chooser, options) + 1 + speak)
+                made.append(True)
+            options['replay_action'] = action
+            return choose(key, can_look, **options)
+        monkeypatch.setattr(chooser, 'choose_look', read_then_speak)
+        output = SentencePath.output
+        heard = []
+
+        def capture(*args, **kwargs):
+            result = output(*args, **kwargs)
+            construction = result[1]
+            heard.append((construction.texts[0],
+                          float(model._output_target_cost(construction, [''])),
+                          float(model._output_target_cost(construction, ['beta']))))
+            return result
+        monkeypatch.setattr(SentencePath, 'output', capture)
+        with torch.no_grad():
+            model.runBatch(train=False, optimizer=model.getOptimizer(lr=.003), batchSize=1,
+                           questions=(What.supervised(0),),
+                           batch_override=(model.inputSpace.prepInput(['alpha']), torch.empty(1, 0)))
+        assert made == [True] * act and len(heard) == 1
+        return heard[0]
+    finally:
+        model.End()
+        model.symbolSpace.soft_reset()
+
+
+@pytest.mark.usefixtures('taught_models')
+def test_silence_is_an_act_that_puts_out_zeros(tmp_path, monkeypatch):
+    """Alec, 2026-12-22: "Silence should be produced by outputting zeros, not
+    by a global power parameter", and where silence is wanted "we should not
+    rely on the non-emission of action". A motor that has learned not to say
+    a word and acts says nothing, and that is the silence wanted. The same
+    motor not acting has put out nothing at all, which costs the charge of an
+    unpainted answer, and a motor that says the word is wrong."""
+    from util import TheXMLConfig
+    large = float(TheXMLConfig.training('unpaintedCharge')) / 2
+    text, silent, unsaid = _spoken(tmp_path / 'a', monkeypatch, declined=True, act=True)
+    assert text.strip('\x00') == ''
+    assert silent < 1.
+    _, untouched, _ = _spoken(tmp_path / 'b', monkeypatch, declined=True, act=False)
+    assert untouched > large
+    said, loud, wrong = _spoken(tmp_path / 'c', monkeypatch, declined=False, act=True)
+    # Said whole or letter by letter, as the untaught reading falls.
+    assert 'alpha' in said.replace('\x00', '')
+    assert silent < loud
+    # Where a word is wanted, saying nothing still costs more than a wrong word.
+    assert unsaid > wrong

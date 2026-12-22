@@ -233,8 +233,11 @@ def test_echo_a_word_with_its_own_look(tmp_path, monkeypatch, educated_student):
     cell(tmp_path, monkeypatch, mark='', grammar=True, student=educated_student(ECHO_A_WORD_AGE))
 
 
-def test_echo_a_word_and_its_mark_read_whole_by_a_model_that_reads(tmp_path, monkeypatch):
-    cell(tmp_path, monkeypatch, mark='.', grammar=False)
+def test_echo_a_word_and_its_mark_read_whole_by_a_model_that_reads(tmp_path, monkeypatch, educated_student):
+    """The model that reads is the student Teacher educated to the age of the
+    one-word echo: a model taught here from nothing reads a word by its
+    letters (Alec, 2026-12-21: a capability is asked of an educated student)."""
+    cell(tmp_path, monkeypatch, mark='.', grammar=False, student=educated_student(ECHO_A_WORD_AGE))
 
 
 def test_echo_a_sentence_of_two_words(tmp_path, monkeypatch, educated_student):
