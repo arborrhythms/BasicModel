@@ -2390,6 +2390,12 @@ class XMLConfig:
                         raise ValueError('sigmaPiVersion below 4 was removed')
                     arch.remove(item)
                     migrated = True
+                elif item.tag == 'motorLayers':
+                    # The motor network has one sparse reader; the depth selects nothing (Legacy.motor_layers).
+                    if list(item) or item.attrib or (item.text or '').strip() not in ('1', '2'):
+                        raise ValueError('architecture.motorLayers must be 1 or 2')
+                    arch.remove(item)
+                    migrated = True
         XMLConfig._validate_against_schema(path, tree if migrated else None)
         cfg = {}
         for section in root:

@@ -4,6 +4,7 @@ import tempfile
 
 import torch
 
+from Legacy import motor_project_concepts
 from LookNetwork import Encoded, SharedEncoding
 from MotorCortex import MotorNetwork
 from SigmaPi4 import SigmaPi4Stack
@@ -123,7 +124,7 @@ def test_motor_network_sigmapi_band_heads_and_coverage():
         percepts=torch.rand(2, enc.percept_width),
         stm=torch.randn(2, enc.stm_width) if enc.stm_width else torch.zeros(2, 0),
     )
-    concepts, where, pressure = motor.project_concepts(state, encoded=enc_in, return_pressure=True)
+    concepts, where, pressure = motor_project_concepts(motor, state, encoded=enc_in, return_pressure=True)
     assert concepts.shape == (2, V, 2) and where.shape[0] == 2 and pressure.shape == (2, 1)
     assert torch.isfinite(concepts).all() and torch.isfinite(where).all() and torch.isfinite(pressure).all()
     (concepts.sum() + where.sum() + pressure.sum()).backward()

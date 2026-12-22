@@ -19,6 +19,8 @@ if str(_BIN) not in sys.path:
     sys.path.insert(0, str(_BIN))
 
 from CognitiveState import CognitiveState  # noqa: E402
+import Legacy  # noqa: E402
+from Legacy import motor_project_concepts, motor_stroke  # noqa: E402
 from MotorCortex import MotorNetwork, empty_canvas, paint_canvas  # noqa: E402
 from Understanding import MotorCortex  # noqa: E402
 from reading_fixtures import use_eager_reading  # noqa: E402
@@ -77,8 +79,8 @@ def test_motor_network_reads_live_symbols_and_credits_the_symbols_and_its_sparse
         cog = cog._replace(symbols=torch.cat((opened, tail), dim=1), primed=torch.cat((opened, tail), dim=1))
 
         count = torch.zeros(1, dtype=torch.long)
-        stroke = mnet.stroke(
-            owner,
+        stroke = motor_stroke(
+            mnet, owner,
             cog,
             encoded=model.shared_encoding(cog),
             count=count,
@@ -95,8 +97,8 @@ def test_motor_network_reads_live_symbols_and_credits_the_symbols_and_its_sparse
         # writes the registry's precise location even under autocast.
         grid = model.where_registry.band(torch.arange(4, device=model.where_registry.grid.device))
         with torch.no_grad(), torch.autocast('cpu', dtype=torch.bfloat16):
-            mixed = mnet.stroke(owner, cog, encoded=model.shared_encoding(cog),
-                                count=count, capacity=8, text_grid=grid)
+            mixed = motor_stroke(mnet, owner, cog, encoded=model.shared_encoding(cog),
+                                 count=count, capacity=8, text_grid=grid)
             canvas = empty_canvas(1, 8, percepts.shape[-1], device=grid.device,
                                   dtype=torch.bfloat16)
             painted = paint_canvas(canvas, mixed)
@@ -123,7 +125,7 @@ def test_motor_network_reads_live_symbols_and_credits_the_symbols_and_its_sparse
             for spacing in (1., .25):
                 sample = grid.new_zeros((2, WHERE_WIRES))
                 sample[1, 0] = spacing
-                _, place = mnet.project_concepts(cog, encoded=model.shared_encoding(cog),
+                _, place = motor_project_concepts(mnet, cog, encoded=model.shared_encoding(cog),
                                                   count=count, capacity=8, text_grid=sample)
                 steps.append(place)
                 torch.testing.assert_close(place.norm(dim=-1), place.new_full((1,), spacing))
@@ -250,8 +252,8 @@ def test_motor_stroke_and_paint_canvas_fullgraph_compile(tmp_path, monkeypatch):
 
         def step(symbols, percepts, activity, where, count):
             c_state = cog.with_symbols(symbols)
-            motor_concepts, stroke_where = mnet.project_concepts(
-                c_state, encoded=model.shared_encoding(c_state), count=count, capacity=4, text_grid=text_grid
+            motor_concepts, stroke_where = motor_project_concepts(
+                mnet, c_state, encoded=model.shared_encoding(c_state), count=count, capacity=4, text_grid=text_grid
             )
             # Compile-safe direct canvas update check using project_concepts + paint_canvas.
             rows = torch.arange(len(owner.basic_percepts.index), device=symbols.device)
@@ -290,7 +292,7 @@ def test_the_sparse_motor_reader_is_read_once_for_each_projection(tmp_path, monk
         calls = []
         hook = motor.sparse.register_forward_hook(lambda module, args, out: calls.append(module))
         try:
-            values, where = motor(state, encoded=encoded)
+            values, where = motor_project_concepts(motor, state, encoded=encoded)
         finally:
             hook.remove()
         assert calls == [motor.sparse]
@@ -304,7 +306,7 @@ def test_the_sparse_motor_reader_is_read_once_for_each_projection(tmp_path, monk
 
         def project(symbols):
             live = state.with_symbols(symbols)
-            return motor(live, encoded=model.shared_encoding(live))
+            return motor_project_concepts(motor, live, encoded=model.shared_encoding(live))
 
         compiled = torch.compile(project, backend="eager", fullgraph=True)
         torch.testing.assert_close(compiled(state.symbols), (values, where))
@@ -319,4 +321,4 @@ def test_invalid_motor_depth_is_rejected(monkeypatch, depth):
     monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *a, **kw:
                         depth if key == 'architecture.motorLayers' else get(key, *a, **kw))
     with pytest.raises(ValueError, match='motorLayers'):
-        MotorNetwork(2, 4, encoding=SimpleNamespace())
+        Legacy.motor_layers()

@@ -577,7 +577,7 @@ def run(args, parser, native, warming):
                 from AttentionNetwork import AttentionNetwork
                 from LookNetwork import SharedEncoding
                 for cls, names in (
-                    (Attends, ('_pump_up', '_choose_round', '_round_view', '_act', '_field_step')),
+                    (Attends, ('_pump_up', '_choose_round', '_round_view', '_field_step')),
                     (SharedEncoding, ('stm', 'given')),
                     (AttentionNetwork, ('units', 'scores', 'percepts', 'predict_value')),
                     (ComposeRounds, ('choose',)),

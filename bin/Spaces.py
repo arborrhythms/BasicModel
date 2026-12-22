@@ -192,28 +192,6 @@ def _sparse_embedding_eager(indices, weight):
 
 
 
-def registration_loss(pi_fold, sigma_fold, codes):
-    """The drift-keeper: ``σπσ = σ`` on stored symbols (MeronomySpec §5;
-    MeronomyPlan Stage 8).
-
-    Extent and intent are anti-monotone adjoints; the round-trips are
-    closure operators and well-formed concepts are their fixed points.
-    This differentiable consistency objective pulls the two towers (the
-    PS and WS codebooks, rev 2026-06-11) into mutual registration; it
-    sits beside CWCE as the meronymic analogue of reconstruction error.
-    Its second, load-bearing duty is MAINTENANCE: the asserted order and
-    the geometric order agree at mint by the §4 theorems, and training
-    drift is the only thing that can un-register them — this loss is the
-    mechanism that maintains the agreement (§8).
-
-    ``codes``: ``[N, D]`` memberships (stored symbol extents).
-    ``sigma_fold`` / ``pi_fold``: same-width membership folds.
-    """
-    s = sigma_fold.forward(codes)
-    sps = sigma_fold.forward(pi_fold.forward(s))
-    return ((sps - s) ** 2).mean()
-
-
 def asserted_dominance_loss(child, parent):
     """Isomorphic pressure, predication channel (MeronomySpec §5).
 

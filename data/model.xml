@@ -176,8 +176,6 @@
     <hetTolerance>1</hetTolerance>
     <!-- The width of the hidden layer of look's network and of act's. -->
     <requestReadWidth>64</requestReadWidth>
-    <!-- One or two fused Pi and Sigma stages in the motor network. -->
-    <motorLayers>1</motorLayers>
     <!-- Item 1.0 order policy. True requires strict ramification. -->
     <ramsifiedOrders>true</ramsifiedOrders>
     <!-- The request's start on every concept, as log-odds: small, so that

@@ -21,7 +21,7 @@ def measure(invoke, *, synchronize=None):
     body = next(c for c in Attends._run_compose_loop_body.__code__.co_consts
                 if isinstance(c, CodeType) and c.co_name == "_body_step")
     stages = {body: "Cognition", Attends._choose_round.__code__: "Attention",
-              Attends._step_round.__code__: "Sensation", Attends._act.__code__: "Action"}
+              Attends._step_round.__code__: "Sensation"}
     import GraphPump
     from Spaces import ConceptualSpace
     # These stages are exclusive, so Action time is removed from Descent.

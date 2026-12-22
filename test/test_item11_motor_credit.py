@@ -1,6 +1,8 @@
 """Motor choices use felt state, and supplied answers score the realized output."""
 import torch
 
+from Legacy import motor_project_concepts
+
 
 def test_stroke_and_fill_receive_menu_credit_through_proprioception():
     from Proprioception import rows, seated, width
@@ -75,22 +77,22 @@ def test_previous_symbol_is_learnable_without_consulting_the_question():
     previous[:, 0, 0] = 1.
     state = state._replace(previous=previous)
     encoded = net.shared(state, None)
-    before, _ = net.act.project_concepts(state, encoded=encoded)
-    empty, _ = net.act.project_concepts(state._replace(previous=None), encoded=encoded)
+    before, _ = motor_project_concepts(net.act, state, encoded=encoded)
+    empty, _ = motor_project_concepts(net.act, state._replace(previous=None), encoded=encoded)
     torch.testing.assert_close(before, empty, rtol=0, atol=0)
     current_gradient, = torch.autograd.grad(before[:, 1, 0].sum(), net.act.current_gain, retain_graph=True)
     gradient, = torch.autograd.grad(before[:, 0, 0].sum(), net.act.previous_gain)
     assert gradient.abs().sum() > 0
     with torch.no_grad():
         net.act.previous_gain.add_(gradient)
-    after, _ = net.act.project_concepts(state, encoded=encoded)
+    after, _ = motor_project_concepts(net.act, state, encoded=encoded)
     assert (after[:, 0, 0] > before[:, 0, 0]).any()
     torch.testing.assert_close(after[:, 1:], before[:, 1:], rtol=0, atol=0)
     with torch.no_grad():
         net.act.current_gain.sub_(current_gradient)
-    attenuated, _ = net.act.project_concepts(state, encoded=encoded)
+    attenuated, _ = motor_project_concepts(net.act, state, encoded=encoded)
     assert (attenuated[:, 1, 0] < after[:, 1, 0]).any()
-    no_previous, _ = net.act.project_concepts(state._replace(previous=None), encoded=encoded)
+    no_previous, _ = motor_project_concepts(net.act, state._replace(previous=None), encoded=encoded)
     torch.testing.assert_close(no_previous, empty, rtol=0, atol=0)
 
 
@@ -239,6 +241,6 @@ def test_dense_motor_query_can_run_without_sparse_delay():
     symbols = torch.rand_like(state.symbols, requires_grad=True)
     state = state._replace(symbols=symbols)
     encoded = networks.shared(state)
-    concepts, _ = networks.act.project_concepts(state, encoded=encoded)
+    concepts, _ = motor_project_concepts(networks.act, state, encoded=encoded)
     gradient, = torch.autograd.grad(concepts[:, -3:].sum(), symbols)
     assert gradient[:, -3:].abs().sum() > 0

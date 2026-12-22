@@ -5,6 +5,8 @@ from types import SimpleNamespace as NS
 import pytest
 import torch
 
+from Legacy import motor_project_concepts
+
 
 @pytest.mark.usefixtures('eager_reading')
 def test_first_sight_unseen_word_waits_for_end_of_brick_and_upgrades_cleanly(tmp_path_factory):
@@ -84,9 +86,9 @@ def test_motor_pressure_distinguishes_exact_repeat_from_near_match():
     enc_rep = net.shared(repeat_state, None)
     enc_near = net.shared(near_state, None)
 
-    _, _, p_none = net.act.project_concepts(no_prior_state, encoded=enc_none, return_pressure=True)
-    _, _, p_rep = net.act.project_concepts(repeat_state, encoded=enc_rep, return_pressure=True)
-    _, _, p_near = net.act.project_concepts(near_state, encoded=enc_near, return_pressure=True)
+    _, _, p_none = motor_project_concepts(net.act, no_prior_state, encoded=enc_none, return_pressure=True)
+    _, _, p_rep = motor_project_concepts(net.act, repeat_state, encoded=enc_rep, return_pressure=True)
+    _, _, p_near = motor_project_concepts(net.act, near_state, encoded=enc_near, return_pressure=True)
     assert torch.allclose(p_none, torch.ones_like(p_none))
     assert torch.allclose(p_rep, torch.ones_like(p_rep))
     assert torch.allclose(p_near, torch.ones_like(p_near))
@@ -101,16 +103,16 @@ def test_motor_pressure_distinguishes_exact_repeat_from_near_match():
     # Driving pressure down on near-match silences near-match while keeping exact repeat at 1.0.
     with torch.no_grad():
         net.act.pressure.sub_(g_near / g_near.norm().clamp_min(1e-8) * 2.0)
-    _, _, p_rep_after = net.act.project_concepts(repeat_state, encoded=enc_rep, return_pressure=True)
-    _, _, p_near_after = net.act.project_concepts(near_state, encoded=enc_near, return_pressure=True)
-    _, _, p_none_after = net.act.project_concepts(no_prior_state, encoded=enc_none, return_pressure=True)
+    _, _, p_rep_after = motor_project_concepts(net.act, repeat_state, encoded=enc_rep, return_pressure=True)
+    _, _, p_near_after = motor_project_concepts(net.act, near_state, encoded=enc_near, return_pressure=True)
+    _, _, p_none_after = motor_project_concepts(net.act, no_prior_state, encoded=enc_none, return_pressure=True)
     assert torch.allclose(p_rep_after, torch.ones_like(p_rep_after))
     assert torch.allclose(p_none_after, torch.ones_like(p_none_after))
     assert float(p_near_after.detach().max()) < float(p_near.detach().min())
 
     # previous_band and current_band isolate exact repeats (band 0) from near-matches (bands 1+).
-    mc_rep, _ = net.act.project_concepts(repeat_state, encoded=enc_rep)
-    mc_near, _ = net.act.project_concepts(near_state, encoded=enc_near)
+    mc_rep, _ = motor_project_concepts(net.act, repeat_state, encoded=enc_rep)
+    mc_near, _ = motor_project_concepts(net.act, near_state, encoded=enc_near)
     gp_rep, gc_rep = torch.autograd.grad(mc_rep.sum(), (net.act.previous_band, net.act.current_band))
     gp_near, gc_near = torch.autograd.grad(mc_near.sum(), (net.act.previous_band, net.act.current_band))
     assert gp_rep[0].abs().sum() > 0 and not gp_rep[1:].any()
@@ -582,7 +584,7 @@ def test_motor_pressure_silenced_band_is_exact_zero_forward_with_recovery_gradie
             teacher = torch.optim.Adam(weights, lr=.01)
             for _ in range(1000):
                 teacher.zero_grad()
-                _, _, taught = mnet(cog, encoded=encoded, return_pressure=True)
+                _, _, taught = motor_project_concepts(mnet, cog, encoded=encoded, return_pressure=True)
                 if float(taught.detach().item()) == 0.0:
                     break
                 taught.sum().backward()
@@ -600,14 +602,14 @@ def test_motor_pressure_silenced_band_is_exact_zero_forward_with_recovery_gradie
             assert max(float(g.abs().max()) for g in grads) > 0.0
 
         mnet.eval()
-        _, _, pressure_eval = mnet(cog, encoded=encoded, return_pressure=True)
+        _, _, pressure_eval = motor_project_concepts(mnet, cog, encoded=encoded, return_pressure=True)
         assert float(pressure_eval.detach().item()) == 0.0
         pressure_eval.sum().backward()
         recovery()
 
         mnet.zero_grad()
         mnet.train()
-        _, _, pressure_train = mnet(cog, encoded=encoded, return_pressure=True)
+        _, _, pressure_train = motor_project_concepts(mnet, cog, encoded=encoded, return_pressure=True)
         assert float(pressure_train.detach().item()) == pytest.approx(1e-4)
         pressure_train.sum().backward()
         recovery()

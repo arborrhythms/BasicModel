@@ -200,8 +200,8 @@ def test_householder_temporal_verb_vs_svd_block_comparison():
 
 
 def test_unit_triangular_inverse_and_invertible_linear_layer(monkeypatch):
+    from Legacy import ContractiveInvertibleLinearLayer
     from Layers import (
-        ContractiveInvertibleLinearLayer,
         InvertibleLinearLayer,
         NonNegativeInvertibleLinearLayer,
         unit_triangular_inverse,

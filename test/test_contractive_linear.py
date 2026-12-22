@@ -25,8 +25,8 @@ _BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'bin')
 if _BIN not in sys.path:
     sys.path.insert(0, _BIN)
 
-from Layers import (ContractiveInvertibleLinearLayer,
-                    NonNegativeInvertibleLinearLayer, D_MAX_STABLE)
+from Layers import NonNegativeInvertibleLinearLayer, D_MAX_STABLE
+from Legacy import ContractiveInvertibleLinearLayer
 
 ATOL = 1e-6
 

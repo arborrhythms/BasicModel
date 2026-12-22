@@ -2,6 +2,8 @@
 
 import torch
 
+from Legacy import motor_project_concepts
+
 
 def test_negative_first_update_does_not_kill_delayed_symbol_credit():
     from test_attention_look_act import _networks, _state
@@ -13,11 +15,11 @@ def test_negative_first_update_does_not_kill_delayed_symbol_credit():
     state = state._replace(previous=previous)
     encoded = net.shared(state, None)
     gain = net.act.previous_gain
-    initial, _ = net.act.project_concepts(state, encoded=encoded)
+    initial, _ = motor_project_concepts(net.act, state, encoded=encoded)
     g, = torch.autograd.grad(initial[0, 0, 0], gain)
     with torch.no_grad():
         gain.sub_(g / g.norm() * .01)
-    after, _ = net.act.project_concepts(state, encoded=encoded)
+    after, _ = motor_project_concepts(net.act, state, encoded=encoded)
     assert after[0, 0, 0] > initial[0, 0, 0]
     grad, = torch.autograd.grad(after[0, 0, 0], gain)
     assert torch.isfinite(grad).all() and grad.abs().sum() > 0

@@ -27,6 +27,8 @@ from AttentionNetwork import AttentionNetwork  # noqa: E402
 from CognitiveState import CognitiveState  # noqa: E402
 from Environment import Clock
 from Memory import ModelState, STMChunks, ShortTermMemory  # noqa: E402
+import Legacy  # noqa: E402
+from Legacy import motor_project_concepts  # noqa: E402
 from MotorCortex import MotorNetwork, empty_canvas  # noqa: E402
 from Proprioception import (  # noqa: E402
     SEATS, SPARE, adopt_checkpoint, adopt_inputs, last_round, last_stroke, rows as record_rows, seated,
@@ -122,7 +124,7 @@ def _took(rounds, action):
 
 
 def _stroke(net, state, encoded, canvas):
-    return net.act.project_concepts(state, encoded=encoded, count=canvas[3], capacity=canvas[0].shape[1])
+    return motor_project_concepts(net.act, state, encoded=encoded, count=canvas[3], capacity=canvas[0].shape[1])
 
 
 def _canvas():
@@ -287,7 +289,7 @@ def test_10_act_reads_its_last_stroke_only_on_proprioceptions_rows(monkeypatch):
     from SentenceAttends import Attends, LookInputs
     _settings(monkeypatch)
     net = _networks()
-    for method in (MotorNetwork.stroke, MotorNetwork.project_concepts):
+    for method in (Legacy.motor_stroke, Legacy.motor_project_concepts):
         assert not {'where', 'last'} & set(inspect.signature(method).parameters)
     # Each reads the shared encoding through these and nothing else: neither has an input of its own for a place.
     reads = lambda network: {name.split('.')[0] for name, _ in network.named_parameters() if name.endswith('_proj.weight')}
@@ -338,17 +340,17 @@ def test_10_act_reads_its_last_stroke_only_on_proprioceptions_rows(monkeypatch):
     # changes nothing.
     seen = []
 
-    def stroke(owner, cognitive_state, *, acting, **given):
+    def stroke(network, owner, cognitive_state, *, acting, **given):
         # The way back to the percepts is the owner's; the stroke here is
         # the network's concepts, strongest first.
         seen.append(given)
-        concepts, where = net.act.project_concepts(cognitive_state, **given)
+        concepts, where = motor_project_concepts(net.act, cognitive_state, **given)
         strength, percepts = concepts[..., 0].topk(3, -1)
         percepts = torch.where(acting[:, None], percepts, -1)
         return (percepts[:, None], torch.where(acting[:, None], strength, 0.)[:, None],
                 torch.where(acting[:, None], where, 0.)[:, None])
 
-    monkeypatch.setattr(net.act, 'stroke', stroke)
+    monkeypatch.setattr(Legacy, 'motor_stroke', stroke)
     # A stroke is painted at a place of text. Without the grid it would be
     # the bare learned offset, which the record (0 to 1) reads as no stroke
     # at all whenever no wire of it is above zero.
@@ -361,7 +363,7 @@ def test_10_act_reads_its_last_stroke_only_on_proprioceptions_rows(monkeypatch):
 
     def painted(where, canvas, encoded):
         inputs = LookInputs.of(None, memory, None, current, where, None, None, None)
-        return Attends._act(walker, inputs, acting, canvas, encoded=encoded)
+        return Legacy.attends_act(walker, inputs, acting, canvas, encoded=encoded)
 
     first = painted(here[:, None], _canvas(), one)
     for mine, yours in zip(first, painted(there[:, None], _canvas(), one)):
@@ -542,7 +544,7 @@ def test_each_network_steps_its_own_tree_weights(tmp_path, monkeypatch):
                 (attention.stm_proj.weight, lambda e: attention.scores(attention.units(e)).sum()),
                 (look.stm_proj.weight, lambda e: look.look(e).sum()),
                 # The motor has no weight on the tree: its products' are stepped.
-                (act.sparse.sigma, lambda e: act.project_concepts(state, encoded=e)[1].sum())):
+                (act.sparse.sigma, lambda e: motor_project_concepts(act, state, encoded=e)[1].sum())):
             stepping = [inner for inner in optimizer.optimizers
                         if any(p is weight for group in inner.param_groups for p in group['params'])]
             assert len(stepping) == 1
