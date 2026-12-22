@@ -1842,16 +1842,14 @@ class Attends:
             if local_costs:
                 q, legal, chosen, features = scheduled[11][:4]
                 episode = stream_carry[0] if stream_carry is not None else chosen.new_zeros(len(chosen))
-                cost = immediate + step_failed.float() * self.model.languageSpace.illegal_operator_cost
+                # Sample the current field now. Price the action only once
+                # the graph has checked its scope, type and available seats.
+                mental = None
                 if stagger and s.attention_network.downward is not None:
-                    # Only the control objective sees the unmet request.
                     geo = s.attention_network.encoding._geometry
                     observed = geo.take(inputs.current.transpose(0, 1)).transpose(0, 1)
-                    cost = cost + immediate * carry.mental_error(observed, geo.live)
+                    mental = immediate * carry.mental_error(observed, geo.live)
                 cursor = stream_carry[-1] if stream_carry is not None else turn
-                if not parallel:
-                    viterbi_carry = viterbi_carry.record(cursor, features, chosen, cost, episode,
-                                                        active & legal.any(1), scheduled[11][4])
             elif viterbi_carry is not None:
                 v_values, v_costs = viterbi_carry
                 if rounds.value is not None:
@@ -1951,7 +1949,7 @@ class Attends:
             prediction = previous_prediction
             # A word that arrived is the row's current word.
             word_at, closed, failed_ops = slots
-            failed_ops = failed_ops + step_failed.long()
+            failures = step_failed.long() + missed
             word_at = torch.where(pushing, word, word_at)
             names = self.model.languageSpace.TREE_OPERATORS
             if acting_now is None and has_stroke and buffer.painted is not None and ('act' in enabled_tree):
@@ -2019,7 +2017,7 @@ class Attends:
                         from TemporaryPools import BindSymbolLinks
                         refused = novel_gate & pool_carry[4].all(-1)
                         leaving = leaving & ~refused
-                        failed_ops = failed_ops + refused.long()
+                        failures = failures + refused.long()
                         allocated = BindSymbolLinks.allocate_in_carry(
                             pool_carry[:5], novel_gate,
                             intension=root_vec, order=root_order, evidence=deq_ev,
@@ -2073,14 +2071,21 @@ class Attends:
                     # so later clauses of the WFF can share its parts.
                     stm = STMChunks.mark_remembered(stm, remembering)
                     rem_carry = (rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_birth, rem_cover)
-                    failed_ops = failed_ops + remember_failed.long()
+                    failures = failures + remember_failed.long()
                 grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
             if getattr(self.model, 'round_reverse_rules', False):
                 stm, lang, feedback = grammar[2]
                 splitting = (reverse >= 0) & (STMChunks.root(stm) >= 0)
                 stm = split_entry(self.model.languageSpace, stm, splitting, reverse)
                 grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
-            failed_ops = failed_ops + missed
+            failed_ops = failed_ops + failures
+            if local_costs:
+                cost = immediate + failures.float() * self.model.languageSpace.illegal_operator_cost
+                if mental is not None:
+                    cost = cost + mental
+                if not parallel:
+                    viterbi_carry = viterbi_carry.record(cursor, features, chosen, cost, episode,
+                                                        active & legal.any(1), scheduled[11][4])
             slots = (word_at, closed + closing.long(), failed_ops)
             command = GraphPump.Descent(self, inputs, committed_inputs, previous_stm, buffer,
                                         issuing, tree, enabled_tree, ascent[5], held=ascent[8] if len(ascent) > 8 else (),
@@ -3184,7 +3189,9 @@ class Attends:
                 highlight = (emphasis,)
             if critic:
                 from Proprioception import control_phase
-                phase = control_phase(live, state.accepted, words_left, buffer.unit >= 0, buffer.painted)
+                # The pump acquires a concept directly. The legacy unit
+                # buffer stays empty even while there is a pending peak.
+                phase = control_phase(live, state.accepted, words_left, concept_ready, buffer.painted)
                 attention = s.attention_network.decide(encoded, None, phase, *prepared)
             else:
                 attention = s.attention_network.decide(encoded, None, *prepared)

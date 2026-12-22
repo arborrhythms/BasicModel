@@ -86,7 +86,7 @@ def main():
                 failures.append((bias+'-age', error.returncode))
             if (dest/'gate.json').is_file():
                 run.setdefault('age', {})[bias] = json.loads((dest/'gate.json').read_text())
-        for arm in ('local', 'cost', 'bind'):
+        for arm in ('cost', 'bind'):
             label = prefix + arm
             directory = out/label
             launch(label, 'test/identity_measurement.py','--out',str(directory),'--stage5',arm,
@@ -105,7 +105,7 @@ def main():
         if not args.smoke:
             for family in ('pronoun','determiner','determiner_conflict','same_kind'):
                 actual = run['arms'][prefix+'bind'][family]['correct']
-                if not actual or actual < run['arms'][prefix+'local'][family]['correct']:
+                if not actual or actual < run['arms'][prefix+'cost'][family]['correct']:
                     failures.append((bias, family))
     run['failures'] = failures
     (out/'ablation.json').write_text(json.dumps(run, indent=2)+'\n')

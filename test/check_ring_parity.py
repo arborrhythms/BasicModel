@@ -28,6 +28,15 @@ def parameter_errors(reference, actual, names):
         difference = (left.double() - right.double()).abs()
         errors[name] = dict(max_abs=difference.max().item() if difference.numel() else 0.,
                             changed=int((left != right).sum()), dtypes=[str(left.dtype), str(right.dtype)])
+        if name.endswith('_owned_bases.what.W') and left.ndim == 2:
+            rows = (left != right).any(-1).nonzero().flatten()
+            error = errors[name]
+            error['row_count'] = len(rows)
+            error['first_rows'] = rows[:16].tolist()
+            if len(rows):
+                peak = int(difference.amax(-1).argmax())
+                error.update(peak_row=peak, support_changes=int(
+                    ((left[peak] != 0) != (right[peak] != 0)).sum()))
         if left.dtype == right.dtype == torch.float32 and not name.startswith(('place_trace.', 'places.')):
             # Triage only. This never changes the digest or success criterion.
             errors[name]['small_fp32_same_support'] = bool(
@@ -325,6 +334,8 @@ def execute(args, sequential):
             lo, hi = registry.slices['text']
             # Independent of deferred page operations and their publication.
             entry_grid = registry.grid[lo:hi].detach().clone()
+            radix = self.perceptualSpace.percept_store
+            first_new = radix._size
         result = run(self, *a, **kw)
         if compiled:
             print('Scan receipt', self._mlx_runtime.last_call, flush=True)
@@ -397,6 +408,13 @@ def execute(args, sequential):
             if names:
                 errors = parameter_errors(torch.load(snapshot, mmap=True, weights_only=True),
                                           values, names)
+                if args.audit_places:
+                    what = errors.get('perceptualSpace._owned_bases.what.W', {})
+                    if 'peak_row' in what:
+                        row = what['peak_row']
+                        what.update(entry_size=first_new, exit_size=radix._size,
+                                    new_seat=first_new <= row < radix._size,
+                                    spelling_hex=radix.bytes_for(row).hex() if row < radix._size else None)
                 first = next((k for k in errors if k.startswith("place_trace.")), None)
                 if first:
                     print("First differing place operation", first, errors[first], flush=True)

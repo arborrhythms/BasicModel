@@ -16803,7 +16803,13 @@ class RadixLayer(Layer):
         master = self._basis.W
         with torch.no_grad():
             if init_vector is None:
-                row = master.data[new_id, :].normal_(mean=0.0, std=1.0)
+                # A new percept is a vocabulary event. Its initialization
+                # must be independent of the number of exploration draws
+                # consumed in earlier bricks. Address the run's own random
+                # stream by seat so a restored prefix needs no RNG cursor.
+                rng = torch.Generator(device=master.device)
+                rng.manual_seed(torch.initial_seed() ^ int.from_bytes(b'radix', 'big') ^ new_id)
+                row = master[new_id].normal_(generator=rng)
                 # §22: normalize before the cube clamp so letter joins do
                 # not inherit the max-abs initializer's saturated maxima.
                 row.div_(row.norm().clamp(min=1e-8)).clamp_(0.0, 1.0)

@@ -316,7 +316,13 @@ class Page(TorchDispatchMode):
               and all(torch.is_tensor(x) or type(x) in (bool, int, float) for x in args)):
             size, stride, dtype = _pointwise_spec(op, torch.get_default_dtype(),
                                                   *map(_argument_layout, args))
-            result = self._placeholder(torch.empty_strided(size, stride, dtype=dtype, device='meta'))
+            if self._fake is None:
+                # Native recording already knows this layout. Avoid making
+                # a second, transient meta tensor just to unpack it.
+                device = next(iter(self.inputs.values())).device if self.inputs else torch.device('cpu')
+                result = torch.empty_strided(size, stride, dtype=dtype, device=device)
+            else:
+                result = self._placeholder(torch.empty_strided(size, stride, dtype=dtype, device='meta'))
         else:
             ma, mk = _map(_shape, (args, kwargs))
             if 'device' in mk:
@@ -454,7 +460,12 @@ class Page(TorchDispatchMode):
             self.modules[name] = Rounds(torch.fx.GraphModule({}, g), count, len(args))
         if standalone:
             admission_cpu = time.thread_time() - started
-            result = self._execute_scan(name, (*args, *fixed), ports, len(current))
+            # The stroke journal belongs exclusively to this scan. Its
+            # returned value can be consumed directly by flush_strokes.
+            private = storage if native_scan and journal else None
+            result, returned = self._execute_scan(name, (*args, *fixed), ports, len(current), private)
+            if private is not None:
+                storage = returned
             if native_scan and hasattr(self.execute, 'last_call'):
                 self.execute.last_call['admit_cpu_s'] = admission_cpu
         else:
@@ -485,7 +496,7 @@ class Page(TorchDispatchMode):
             session.strokes = None
         return tuple(result)
 
-    def _execute_scan(self, name, arguments, ports, width):
+    def _execute_scan(self, name, arguments, ports, width, private):
         """Lower just one recurrent body. Setup and publication remain eager."""
         live = [i for i, x in enumerate(ports) if x.numel()]
         # Native scan binds ports directly in carry order. No FX wrapper,
@@ -501,7 +512,7 @@ class Page(TorchDispatchMode):
         # repeat() already cloned the first width carry tensors into
         # private contiguous storage. Only the external accumulators still
         # need isolation before the native runtime can donate its inputs.
-        writable = {id(x) for x in (ports[width:] if direct else ports)}
+        writable = {id(x) for x in (ports[width:] if direct else ports) if x is not private}
         inputs = tuple(x.detach().clone(memory_format=torch.contiguous_format)
                        if id(x) in writable else x.detach().contiguous()
                        for x in originals)
@@ -518,9 +529,14 @@ class Page(TorchDispatchMode):
         # Only private round accumulators are written here. Weight publication
         # stays behind the ordinary checked LocalLearning.commit barrier.
         for x, y in zip(ports[width:], values[width:], strict=True):
-            slices = tuple(slice(0, 1) if stride == 0 else slice(None) for stride in x.stride())
-            x[slices].copy_(y[slices])
-        return values[:width]
+            if x is private:
+                private = y
+            elif 0 not in x.stride():
+                x.copy_(y)
+            else:
+                slices = tuple(slice(0, 1) if stride == 0 else slice(None) for stride in x.stride())
+                x[slices].copy_(y[slices])
+        return values[:width], private
 
     def flush(self, packet, updates):
         if self.done:

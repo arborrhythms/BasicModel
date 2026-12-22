@@ -198,3 +198,70 @@ def test_dynamic_window_inherited_bias_has_no_lifted_double():
                 actual = window(args[0].clone(), *args[1:], **kw)
                 torch.testing.assert_close(actual, window_tensors(*args, **kw), atol=0, rtol=0)
     assert captures
+
+
+def test_dynamic_attachment_contract_has_no_foreign_table_guard():
+    """Exercise GraphTree's typed apply_choice boundary in a foreign frame."""
+    from GraphTree import Attachment
+    from Memory import STMChunks as C
+    from OrderContract import rule_id
+    from test_item10_order_contract import tree
+
+    def attach(state, rule):
+        one, zero = torch.ones_like(rule), torch.zeros_like(rule)
+        active = rule >= 0
+        choice = Attachment(one, zero, zero, one + one, active, active, zero,
+                            one, one, -one, one, state[C.BUFFER][:, 0], rule)
+        return C.apply_choice(state, choice)
+
+    compiled = torch.compile(attach, backend='aot_eager', dynamic=True, fullgraph=True)
+    for rows in ([4, 7], [7, 4]):
+        state = tree(rows)
+        rule = torch.tensor([rule_id('part')])
+        expected = attach(state, rule)
+        assert expected[C.DEPTH].item() == 1
+        torch.testing.assert_close(compiled(state, rule), expected, atol=0, rtol=0)
+
+
+def test_new_percept_after_drain_is_independent_of_exploration_draws():
+    from Layers import RadixLayer
+    from check_ring_parity import parameter_errors
+
+    a, b = (RadixLayer(128, initial_cap=4) for _ in range(2))
+    for store in (a, b):
+        store.insert(b'a')
+    a.insert(b'b')
+    torch.empty(8, 32, device=b._basis.W.device).exponential_()
+    b.insert(b'b')
+    left, right = a._basis.W[:2].detach().cpu(), b._basis.W[:2].detach().cpu()
+    assert torch.equal(left, right)
+    assert not torch.equal(left[0], left[1])
+    key = 'perceptualSpace._owned_bases.what.W'
+    changed = right.clone()
+    changed[1] = 0
+    error = parameter_errors({key: left}, {key: changed}, [key])[key]
+    assert error['first_rows'] == [1] and error['peak_row'] == 1
+    assert error['support_changes'] == int(torch.count_nonzero(left[1]))
+
+
+def test_native_journal_is_private_but_external_accumulators_remain_isolated():
+    from MLXTraining import Page
+    from types import SimpleNamespace
+
+    carry = torch.rand(4)
+    journal = torch.rand(16, 4)
+    accumulator = torch.rand(4)
+    expanded = torch.rand(1, 4).expand(2, -1)
+    before = accumulator.clone(), expanded.clone()
+    def scan(graph, inputs, live):
+        assert inputs[1].data_ptr() == journal.data_ptr()
+        assert inputs[2].data_ptr() != accumulator.data_ptr()
+        return [x + 1 for x in inputs]
+
+    page = Page(SimpleNamespace(backend='mlx-native', scan=scan))
+    ports = carry, journal, accumulator, expanded
+    (result,), written = page._execute_scan(None, ports, ports, 1, journal)
+    assert torch.equal(result, carry + 1)
+    assert torch.equal(written, journal + 1)
+    assert torch.equal(accumulator, before[0] + 1)
+    assert torch.equal(expanded, before[1] + 1)
