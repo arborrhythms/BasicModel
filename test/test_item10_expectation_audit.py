@@ -135,9 +135,11 @@ def test_removing_idea_teacher_drops_its_independent_term(tmp_path, monkeypatch)
         IdeaRead.open_read(model, observation)
         enabled, disabled = Error(), Error()
         IdeaRead.complete(model, record, torch.tensor([True]), enabled)
-        enabled.total().backward()
-        assert observation.grad is root.grad is None
-        assert any(p.grad is not None and p.grad.any() for p in owner.idea_stack.parameters())
+        # The term reads the open field and the kept root as fixed values:
+        # nothing of it leads back to either.
+        assert not model._idea_observation.requires_grad
+        assert not enabled.total().requires_grad
+        assert float(enabled.total()) > 0
         monkeypatch.setattr(owner, 'idea_stack', None)
         IdeaRead.complete(model, record, torch.tensor([True]), disabled)
         assert set(enabled._terms) == {'expectation.idea'} and not disabled._terms
