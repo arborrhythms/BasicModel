@@ -16,7 +16,6 @@ def _stack(**options):
 
 def test_a_free_pi_starts_with_no_offset_and_never_leaves_the_unit_interval():
     pi, plain = (Pi4(6, 8, free=True, hasBias=bias) for bias in (True, False))
-    # The products themselves, before their common mass is capped.
     pi.normalized = plain.normalized = False
     x = torch.rand(5, 2, 6)
     with torch.no_grad():
@@ -26,10 +25,15 @@ def test_a_free_pi_starts_with_no_offset_and_never_leaves_the_unit_interval():
         pi.biasWeight.uniform_(-2., 2.)
         narrowed = pi(x)
     assert (narrowed >= 0).all() and (narrowed <= start + 1e-6).all()
+    # A free Pi's products are bounded one by one, by their exponent budget
+    # (FormalSpec 3.2.3.3). Their sum is not capped: the normalized setting
+    # leaves them as they are, and the gain returned is one.
     pi.normalized = True
     with torch.no_grad():
-        capped = pi(x)
-    assert (capped >= 0).all() and (capped.sum((-1, -2)) <= 1. + 1e-5).all()
+        same, gain = pi(x, return_gain=True)
+    torch.testing.assert_close(same, narrowed, rtol=0, atol=0)
+    assert (same <= 1.).all() and (gain == 1.).all()
+    assert (same.sum((-1, -2)) > 1.).any()
     torch.testing.assert_close(narrowed, start * torch.exp(-pi.biasWeight.detach().view(-1, 2).T.abs()))
 
 

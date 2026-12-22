@@ -61,7 +61,7 @@ def stage_target(stage, x, error, submit):
             change = stated.transpose(-1, -2).reshape(-1, sigma.bias.numel()).mean(0)
             submit(sigma.bias, magnitude_step(sigma.bias, change) if sigma.normalized else change)
         moved = sigma.reverse(y + error) - sigma.reverse(y)
-        if pi.normalized:
+        if pi.capped:
             moved = shared_change(moved.unsqueeze(-2), h.unsqueeze(-2)).squeeze(-2)
         # In logs, a product's change counts by its own size. The log of a
         # target would not: one that takes a small product below zero has the

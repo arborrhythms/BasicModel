@@ -476,6 +476,11 @@ class Pi4(Layer):
             state_dict.setdefault(prefix + 'biasWeight', torch.zeros_like(self.biasWeight))
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
+    @property
+    def capped(self):
+        """Whether the products share one divisor once their sum passes one."""
+        return self.normalized and not self.free
+
     def coefficients(self):
         if self.free:
             raw = self.noise(self.raw) if hasattr(self, 'noise') else self.raw
@@ -526,7 +531,10 @@ class Pi4(Layer):
             logs = logs + self.offset(logs)
         out = logs.clamp_max(0).exp()
         from SigmaPiOperator import divider
-        out, gain = divider(out, (0,), enabled=self.normalized)
+        # A free Pi's products are bounded one by one, by their exponent
+        # budget: their sum is not capped (Alec, 2026-12-22). The gain it
+        # returns is then one.
+        out, gain = divider(out, (0,), enabled=self.capped)
         out = out.movedim(0, -1)
         result = out if self.out_lanes == 1 else self.restore(out)
         return (result, gain) if return_gain else result

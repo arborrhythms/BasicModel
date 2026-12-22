@@ -36,7 +36,8 @@ def test_linear_plus_minus(monkeypatch):
     monkeypatch.setattr(F, 'softplus', forbidden)
     x = torch.tensor([[.4, 1., 0., 0.]]).expand(2, -1)
     h = pi(smooth_lanes(x))
-    assert (h.sum((-1, -2)) <= 1.).all()
+    # Each product is bounded by its own exponent budget; their sum is not capped.
+    assert (h >= 0).all() and (h <= 1.).all()
     y = sigma(h)
     assert (y >= 0).all() and (y <= 1).all()
     assert sigma.reverse(y).isfinite().all()

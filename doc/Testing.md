@@ -15293,3 +15293,67 @@ Each asserts on the look record of an untaught, look-only model. On the
 student they would have to assert on the units pushed instead, which is a
 different statement. The operators' running flags are never lowered
 (`make_available`), so the student cannot be made look-only.
+
+### Pi sum cap removed from the free Pi4 (Alec, 2026-12-22)
+
+Ruling: the cap comes off now that the budget bounds each product. A free
+`Pi4` no longer divides its products by their sum (`Pi4.capped`,
+[bin/SigmaPi4.py](../bin/SigmaPi4.py)); the gain it returns is one. The
+local learner's shared-divisor correction for the Pi follows the same flag
+([bin/LocalLearning.py](../bin/LocalLearning.py)). A `Pi4` that is not free
+has no budget and keeps its cap.
+
+| Set | `611fb5f8cf` | Budget, cap on | Budget, cap off |
+|---|---|---|---|
+| Group A (19 cases) | 10 passed, 9 failed | 14 passed, 5 failed | 18 passed, 1 failed |
+| The 20 test files that build a `Pi4`, `SigmaPi4Layer` or stack directly | 226 passed, 0 failed | not run | 227 passed, 0 failed |
+| Two-stage XOR | passed | passed | passed |
+| Other XOR files (31 cases) | 23 passed, 8 failed | 23 passed, 8 failed | 22 passed, 9 failed |
+
+Group A's one failure is `test_recalled_sequence_runs_from_the_first_symbol[path4-signs4]`.
+The other XOR files differ by `test_item14_full_matrices.py::test_3` and
+`test_item16_values.py::test_v5`, which fail and pass by the draw on the
+unchanged code (above); the six `test_grounded_xor.py` cases and
+`test_a5_xor` fail throughout.
+
+Four tests stated the removed cap or an exponent above the budget and were
+rewritten to the spec; the last two were broken by the budget commit and
+were missed then, because their files were not among the seven:
+
+- `test_sigma_pi_offsets.py::test_a_free_pi_starts_with_no_offset_and_never_leaves_the_unit_interval`
+  and `test_pre_gpu_lock.py::test_linear_plus_minus` asserted the products'
+  sum at most one. They assert each product in `[0, 1]`.
+- `test_independent_lanes.py::test_dnf_and_independent_refutation` writes a
+  conjunction with two unit exponents. That is twice the budget, so it is
+  read as the geometric mean of its two literals, `sqrt(a b)`, not `a b`.
+- `test_item11_ergodic.py::test_wide_zero_exponents_have_consistent_descent_at_motor_rate`
+  asserted that descent enlarges every exponent. That holds for a product
+  within its budget. At the budget a product of equal inputs is that input
+  whatever the weights, and its gradient is zero; the test asserts both
+  cases and that both occur.
+
+Wider users after the change: `test_motor_cortex.py`,
+`test_attention_look_act.py`, `test_single_pump.py`,
+`test_item14_tree_read.py`, `test_item14_meta_concept.py`,
+`test_item14_unmuxed_read.py`, `test_item14_silence_cost.py` 73 passed;
+`test_item135_sentence_loop.py`, `test_sentence_path.py`, the one-word echo
+(19 of 19) and `test_item18_expect.py` 23 passed, 2 failed
+(`test_native_training_keeps_one_topology_until_sentence_close` and
+`test_81`, failing before). No whole-suite sweep was run.
+
+### Rulings of 2026-12-22 not yet implemented
+
+- **The drive's start is the identity of its equation**, not a random
+  positive draw. The one score is read by three equations with different
+  identities: the stroke's power multiplies (identity one), the menu's
+  log-odds add (identity zero), and the output objective reads it as a
+  logit. The start in the code is still `rand * DRIVE_START`.
+- **Where silence is wanted the model produces silence by acting**; a
+  missing action is not relied on for it. The code agrees as far as it
+  goes: an untouched canvas is charged when silence is wanted, and a
+  zero-pressure act is not.
+- **The unpainted charge should live in `[0, 1]`** with room to grow by
+  multiplication, not be a mass of ten. `UNPAINTED_MASS` is still `10`.
+- **Tests are on behaviour.** The two word-reading tests are not to be
+  rewritten to look at the units a student pushes. What behaviour would
+  tell a word read whole from a word read by its letters is open.
