@@ -156,7 +156,7 @@ def journal_requests(language, program):
 
 
 @contextmanager
-def native_observer(model):
+def native_observer(model, *, documents=None):
     """Read-only taps on the chosen journal and the existing row writer.
 
     First/second mention offsets are *grading* provenance. Mode names never
@@ -173,7 +173,7 @@ def native_observer(model):
         rows = getattr(model, '_sentence_sources', ())
         if b < len(rows) and rows[b]:
             from Occurrence import address_at
-            return int(address_at(model, b, int(sid))[1])
+            return int(address_at(model, b, int(sid))[1]) - 1  # Occurrence reserves zero
         return int(sid)
     def _drain_close_audits():
         pending = getattr(model, '_reference_close_audit', None)
@@ -205,6 +205,13 @@ def native_observer(model):
             tokens={}
             if program is not None:
                 source=isp._word_active_mask[b].nonzero().flatten().tolist()
+                if documents is not None:
+                    # The space cut emits separator leaves. The public corpus
+                    # indexes words only, regardless of the order of pushes.
+                    text = documents[b]['sentences'][doc_sid]
+                    source = [pos for pos, (start, end) in zip(
+                        source, isp._unit_span_fn(text), strict=True)
+                        if text[start:end].strip()]
                 requests=journal_requests(model.languageSpace,program)
                 for leaf,position in enumerate(positions[b].tolist()):
                     if position<0 or leaf>=len(program.word_rows) or position not in source:
@@ -222,6 +229,10 @@ def native_observer(model):
                         requested=leaf in requests,
                         source='selected' if valid_reference(reference) else 'unresolved')
             slot_records[b] = dict(tokens=tokens)
+            if state is not None and program is None:
+                depth = int(state[1][11][b, sid])
+                slot_records[b].update(depth=depth, pushed=int((positions[b] >= 0).sum()),
+                    missing_reason='unjoined_roots' if depth > 1 else 'no_admitted_program')
         return value
     def writing(write,target,clause,*args,**kwargs):
         row=write(clause,*args,**kwargs)
@@ -296,9 +307,10 @@ def grade_capture(label, captured, batch_row):
     for mention in label['mentions']:
         entries=captured.get(mention['sentence'],())
         token=(entries[batch_row]['tokens'].get(mention['word'],
-            dict(reference=None,missing_reason='leaf_not_admitted')) if batch_row<len(entries) else
+            dict(reference=None, **{k: v for k, v in entries[batch_row].items() if k != 'tokens'})) if batch_row<len(entries) else
             dict(reference=None,missing_reason='sentence_not_observed'))
         token=dict(token)
+        token.setdefault("missing_reason", "leaf_not_admitted")
         if token.get('missing_reason')=='mint_awaits_row_write':
             token['missing_reason']='no_clause_write_observed'
         refs[mention['id']]=token.get('reference')
@@ -342,7 +354,6 @@ def run(args):
             xml = ET.parse(ROOT/'data'/'BasicModel_dev4096.xml')
             architecture = xml.find('architecture')
             flags = {
-                     'training/sigmaPiCostCritic': stage in ('cost','bind'),
                      'bindTargetCritic': stage == 'bind',
                      'NormalizeConcepts': args.normalize_concepts,
                      'twoWayPump': args.two_way_pump,
@@ -393,7 +404,7 @@ def run(args):
                     captured={}; error=None
                     try:
                         max_sents=max(len(doc['sentences']) for doc in batch)
-                        with native_observer(model) as captured,torch.no_grad(),warnings.catch_warnings():
+                        with native_observer(model, documents=batch if stage else None) as captured,torch.no_grad(),warnings.catch_warnings():
                             warnings.simplefilter('ignore')
                             for s_idx in range(max_sents):
                                 step_texts=[doc['sentences'][s_idx] if s_idx<len(doc['sentences']) else '' for doc in batch]
@@ -453,7 +464,7 @@ if __name__=='__main__':
     parser.add_argument('--split',choices=('eval','reversed_eval'),default='eval')
     parser.add_argument('--out',type=Path,required=True)
     parser.add_argument('--unexplained-mass',action='store_true')
-    parser.add_argument('--stage5', choices=('local','cost','bind'))
+    parser.add_argument('--stage5', choices=('cost','bind'))
     parser.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument('--normalize-concepts', action='store_true')
     parser.add_argument('--seed',type=int)

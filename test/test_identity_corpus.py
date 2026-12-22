@@ -266,7 +266,7 @@ def test_native_observer_preserves_multi_sentence_slots_across_sid_zero_batches(
         languageSpace=fixture.language,
         symbolSpace=SimpleNamespace(ltm_store=fixture.store),
         inputSpace=SimpleNamespace(_word_active_mask=torch.ones(1, 2, dtype=torch.bool)),
-        _sentence_sources=[(('doc0', 0),)],
+        _sentence_sources=[(('doc0', 1),)],
         _sentence_observation=lambda *a, **k: dict(entries=(entries.pop(0),)),
         _parse_program=lambda *a: (torch.arange(2)[None],))
     with native_observer(model) as captured:
@@ -276,7 +276,7 @@ def test_native_observer_preserves_multi_sentence_slots_across_sid_zero_batches(
         fixture.store.write_clause(c0, written_rows=w0, stream=0)
         addr0 = operand_name(fixture.store.row_name(w0[id(c0.children[0])]))
 
-        model._sentence_sources = [(('doc0', 1),)]
+        model._sentence_sources = [(('doc0', 2),)]
         model._sentence_observation(None, 0, torch.ones(1, dtype=torch.bool), admit=True)
         c1 = finish_clause(fixture.language, second, registry=fixture.registry)
         w1 = {}
