@@ -264,9 +264,9 @@ def test_packed_history_slices_rebind_both_ends_without_a_round_miss():
 
 
 def test_private_wff_journal_retains_storage_and_freezes_inactive_pages():
-    from ViterbiCredit import CostTape
+    from credit_reference import Trajectory
     x = torch.arange(10.).view(2, 5)
-    tape = CostTape.empty(x, 4, 4, 5).parallel(2)
+    tape = Trajectory.empty(x, 4, 4, 5).parallel(2)
     ptr = tape.state.data_ptr()
     action = torch.tensor([1, 2])
     args = (torch.tensor([0, 1]), x, action, x[:, 0], torch.tensor([1, 0]),

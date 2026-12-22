@@ -68,7 +68,7 @@ def test_two_pages_follow_the_same_versions_as_eager_calls():
 def test_published_critic_matches_training_step():
     from types import SimpleNamespace
     from LocalLearning import LocalTrainingStep
-    from ViterbiCredit import CostTape
+    from credit_reference import Trajectory
     for normalized in (False, True):
         critic = OperatorCritic(('move', 'read'), 8, normalized=normalized)
         critic.cost_sigma.uniform_(-.2, .2)
@@ -81,7 +81,7 @@ def test_published_critic_matches_training_step():
         states = x[ring.data.T]
         scores = critic(states.flatten(0, 1)).view(3, 2, -1)
         actions = scores.masked_fill(~menus[ring.data.T], torch.inf).argmin(-1)
-        tape = CostTape(states, actions, c[ring.data.T], torch.zeros_like(actions),
+        tape = Trajectory(states, actions, c[ring.data.T], torch.zeros_like(actions),
                         torch.ones_like(actions, dtype=torch.bool), torch.full_like(actions, -1))
         train = LocalTrainingStep(.01)
         train.cost_credit(SimpleNamespace(critic=critic, write=None), tape, tape.returns(terminal, 3, 1.))

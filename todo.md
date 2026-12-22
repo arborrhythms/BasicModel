@@ -46,13 +46,10 @@ refill opt-in pending hardware verification. In the
 both prior `test_metal_gates.py` MPS failures **passed** (`23/24`),
 `Models.py:22595` `KeyError: torch.float64` **cleared** (Brick 0 passed with
 `42` cold graphs), and Stage 5 passed on CPU (`52/52` resolved, `28/52`
-correct, `4/4` conflict on both schedules). Three concrete Metal blockers
-remain: (1) `test/check_ring_parity.py:28` `.double()` on MPS tensors,
-(2) `mlx-brick` accumulating `+45/+65` extra `precommit.sigma.0.count`
-receipts and `+1` extra step (`[47]` vs `[46]`, `[67]` vs `[66]`) in
-`sigma.1..4` / `pi.0..3` / `sigma.1.steps`, and (3) `1_packed_wff` Brick 1
-triggering 5 warm recompiles (`[21/0_1]`, `[6/1]`, `[7/1]`, `[8/1]`, `[22/0]`)
-and a `+5.5 GiB` allocation jump (`8.65 GiB`, OOM at `WffCompiler.py:205`).
+correct, `4/4` conflict on both schedules). Recheck the CPU-first audit cast, per-bank
+sample counts and warm graph stability on Metal after the opening split.
+Repeat with the [full-width online critic](doc/Testing.md#online-critic-on-cpu)
+and check the larger persistent LTM witness allocation at deployment capacity.
 
 - [ ] Run the graduation command and the [MLX flag matrix](test/sweep_mlx_flags.py) on ArborStudio. Require zero replay rebuilds, including the first measured brick (fixed `200 w/s` gate dropped by Alec, 2026-12-22; `192.16 w/s` steady accepted with throughput still tracked). Compare resident execution and publication at 128, 1024 and 0 MiB. Require exact place parity and verify the [ordered placement reduction](doc/Testing.md#dynamic-descent-and-opening-placement) on Metal. Use the frame audit to locate any surviving Brick 1 amplification. The first norm difference alone did not reproduce it on CPU.
 - [ ] Confirm both dynamic drain policies preserve occurrence selection, support, credit and publication. Check sample 5 lane 1 on the historical trial, then compare idle work, throughput and WFF completions on matched streams.
@@ -139,7 +136,7 @@ Standing rules:
   - [ ] Align word-tree and object-tree orders (`k:k` above flat lexical leaves) across `interpret()` / `symbolize()`; unify serial and parallel evaluation on canonical `STMChunks[IDEA]` / `STMChunks[READY]`.
   - [ ] Add explicit unary **`project()`** (`1 → 1`, `orders="k:k"`) with per-lane `(for, against)` von Neumann neighbor projection (top-`m`, no `WorldReceipts` writes, zero work on seated concepts, enabling `symbolize(project(x))` and `imagine(project(x))`).
   - [ ] Wire two-tick static-shape separate-operand descent for `graph_intersection` / `graph_union` and mereological extensions (`part`, `whole`, `overlap`, `underlap`, `complement`, `connected`, identities), plus empty-extension **Project → Imagine → Examine** with waking `alpha = 0` isolation and predicate-override conflict handling.
-  - [ ] **[Online Critic, Zero `CostTape` & Full-Bandwidth Chooser](doc/plans/2026-12-21-online-critic-zero-tape-and-full-bandwidth.md):** retire `CostTape` via online 1-step $\text{TD}(0)$ (optional parameter-shaped $\text{TD}(\lambda)$ if needed), carry `lag` slots for online `network.downward` `dx` (`input_role='control'`), and remove the frozen `AttentionNetwork.encoder` trunk while preserving full `SharedEncoding` bandwidth.
+  - [ ] [Online critic](doc/plans/2026-12-21-online-critic-zero-tape-and-full-bandwidth.md) now uses full-width TD(0) and lag-one control. Investigate 6480 held-out actions versus 2812 despite equal binding scores. Verify retained reading, operator coverage and persistent memory on Metal before graduation.
   - [ ] **[MTM Identity Superposition, Summit Co-Activation, Online Type-Raising & LTM Triangulation](doc/plans/2026-12-21-mtm-identity-superposition-and-triangulation.md):** STM as per-lane 8-root tree outside the graph; MTM ($S_0$/$S_1$ cache on LTM) running at summit with Markov + $\Pi$ soft superposition, immediate online type-raising (`Alec`/`Greg` → `he`), and multi-call `query()` with next-brick LTM delivery + use-count triangulation. Also land the coupled two-timescale expectation/habituation option (on `OperatorCritic`, off on sensory/motor) and `0.1×–10×` reversible product-to-unity saturation ([FormalSpec](doc/FormalSpec.md#multiplicative-product-to-unity-and-saturation-bounds)).
 
 - **0.5. [Teach and certify childhood](doc/plans/2026-12-21-item-05-developmental-aging.md) (`0.70 → 5.00`):**

@@ -1,4 +1,6 @@
 """Device-local learning rules. A positive residual means target minus prediction."""
+from typing import NamedTuple
+
 import torch
 
 
@@ -332,6 +334,17 @@ def cost_proposals(critic, tape, targets, destinations, *, chunk_rows=2048):
     return coverage, dx.reshape(*rows.shape, -1).sum(2)
 
 
+class OnlineUpdates(NamedTuple):
+    control: torch.Tensor
+    coverage: torch.Tensor
+    deltas: tuple
+    downward: dict
+    links: torch.Tensor
+    base: float
+    penalty: float
+    reservations: tuple | None
+
+
 class LocalTrainingStep:
     """Accumulate independent objective proposals against one frozen parameter version."""
 
@@ -340,6 +353,7 @@ class LocalTrainingStep:
         self.clear()
 
     def clear(self):
+        self._td = None
         self.changes = {}
         self.stats = {}
         self.progress_widths = {}
@@ -372,8 +386,103 @@ class LocalTrainingStep:
         self.propose(parameter, change, 'R')
 
     @torch.no_grad()
+    def begin_online(self, network, pages=0):
+        """One frozen operator bank per brick. Retain just the control columns of its inverse."""
+        from SigmaPiOperator import cost_pi_inverse
+        from Language import round_cost, illegal_operator_cost
+        from util import TheXMLConfig
+        critic = network.critic
+        width = network.field_width
+        with torch.autocast(critic.cost_pi.device.type, enabled=False):
+            inverse = cost_pi_inverse(critic.cost_pi.float())
+            control = inverse[:, -width-3:-3].clone()
+        reservations = None
+        if critic.forest and TheXMLConfig.get('architecture.bindTargetCritic', default=False):
+            reservations = (critic.cost_pi.new_zeros(pages, critic.inputs),
+                            critic.coverage.new_zeros(pages, dtype=torch.bool))
+        self._td = OnlineUpdates(control, torch.zeros_like(critic.coverage),
+            tuple(torch.zeros_like(p) for p in (critic.cost_pi, critic.cost_sigma, critic.bias)),
+            {}, critic.coverage.new_zeros(()), round_cost(), illegal_operator_cost(),
+            reservations)
+
+    def finish_online(self, network):
+        """Average by actual witnesses once, independently for each operator."""
+        td, self._td = self._td, None
+        critic = network.critic
+        if td.reservations is not None:
+            self._teach_reservations(critic, *td.reservations, td.base)
+        if critic.normalized:
+            self.simplex.add(critic.cost_sigma)
+        for p, change in zip((critic.cost_pi, critic.cost_sigma, critic.bias), td.deltas):
+            divisor = td.coverage.clamp_min(1).view(-1, *([1] * (p.ndim-1)))
+            self.q(p, change / divisor)
+        for p, change in td.downward.items():
+            self.q(p, change / td.links.clamp_min(1))
+        self.stats.setdefault(critic.coverage, torch.zeros_like(td.coverage)).add_(td.coverage)
+
+    def _online_credit(self, network, decision, goals):
+        """Use each decision exactly once, with a legal successor or a terminal label."""
+        from HostReads import free
+        td = self._td
+        critic = network.critic
+        if critic.forest and decision.concurrent is None:
+            goals = goals + self.forest_charge(network, decision, td.base, td.penalty)
+            if td.reservations is not None:
+                charge = self.binding_charge(network, decision, td.base, td.penalty)
+                goals = goals + charge
+                # The isolated-operand lesson uses the first success in
+                # each sentence, including when it was the terminal action.
+                rows, seen = td.reservations
+                lanes = len(charge)
+                at = (decision.episode.clamp_min(0) % (len(rows) // lanes)) * lanes
+                at = at + torch.arange(lanes, device=charge.device)
+                taken = seen.index_select(0, at)
+                keep = ~taken & charge.ne(0)
+                rows.index_copy_(0, at, torch.where(keep[:, None], decision.state,
+                                                   rows.index_select(0, at)))
+                seen.index_copy_(0, at, taken | keep)
+        actions, take = decision.witnesses()
+        width = network.field_width
+        features = decision.state
+        dx = features.new_zeros(len(features), width)
+        lane = torch.arange(len(actions), device=actions.device)[:, None].expand_as(actions).flatten()
+        actions, take = actions.flatten(), take.flatten()
+        if free(take):
+            # Eager CPU can avoid all work on unused parallel WFF slots.
+            at = take.nonzero().flatten()
+            lane, actions, take = lane[at], actions[at], take[at]
+            if not len(at):
+                return
+        # Bound hidden x input intermediates even on a wide WFF frontier.
+        block = max(1, (1 << 22) // (critic.hidden * critic.inputs))
+        for start in range(0, len(lane), block):
+            idx = lane[start:start+block]
+            action = actions[start:start+block]
+            active = take[start:start+block]
+            choice = action.clamp_min(0)
+            dw, ds, db, change = critic.corrections(
+                features.index_select(0, idx), action, goals.index_select(0, idx), active,
+                op_inverse=td.control, input_role='control')
+            td.coverage.index_add_(0, choice, active.float())
+            for dest, delta_ in zip(td.deltas, (dw, ds, db)):
+                dest.index_add_(0, choice, delta_)
+            dx.index_add_(0, idx, change)
+        if network.downward is not None:
+            linked = decision.active & decision.linked
+            correction = torch.where(linked[:, None], dx, 0.).clamp(-1., 1.)
+            td.links.add_(linked.any().float())
+            def submit(p, delta_):
+                if p not in td.downward:
+                    td.downward[p] = torch.zeros_like(p)
+                td.downward[p].add_(delta_)
+            real_target(network.downward, decision.issuer, correction, submit)
+
+    @torch.no_grad()
     def cost_credit(self, network, tape, targets):
         """Teach the realized grammar and simultaneous motor decisions separately."""
+        from ViterbiCredit import Decision
+        if isinstance(tape, Decision):
+            return self._online_credit(network, tape, targets)
         critic = network.critic
         if critic.normalized:
             self.simplex.add(critic.cost_sigma)
@@ -462,21 +571,27 @@ class LocalTrainingStep:
         on the isolated operand (one root, no siblings or pending intake).
         Keep one actual successful witness per lane and no failed examples.
         """
-        from IdentityCredit import teach
         kept = charge.ne(0)
         at = kept.long().argmax(0)
         lane = torch.arange(len(at), device=at.device)
-        example = state.state[at, lane]
+        self._teach_reservations(critic, state.state[at, lane], kept.any(0), base)
+
+    def _teach_reservations(self, critic, example, kept, base):
+        from IdentityCredit import teach
         root = torch.ones_like(example[:, -3:-2])
         isolated = torch.cat((example[:, :-3], root, torch.zeros_like(example[:, -2:])), 1)
         teach(self, critic, critic.names.index('bind'), isolated,
-              torch.full_like(charge[0], base), kept.any(0))
+              torch.full_like(kept, base, dtype=torch.float32), kept)
 
     def attention(self, network, state, parts):
         if not getattr(network, 'sigma_pi_critic', False):
             raise ValueError('sigmaPiCostCritic=false is retired. Remove the setting to use the Sigma/Pi cost critic.')
         from Language import round_cost, illegal_operator_cost
         from util import TheXMLConfig
+        from ViterbiCredit import OnlineCredit
+        if isinstance(state, OnlineCredit):
+            weight = float(TheXMLConfig.get('architecture.inverseChainWeight', default=0.))
+            return state.close(self, network, parts.float().sum(-1), weight)
         horizon = max(1, int(TheXMLConfig.get('architecture.attentionBudget', default=64)))
         max_step = min(1., max(0., round_cost() + illegal_operator_cost()))
         weight = float(TheXMLConfig.get('architecture.inverseChainWeight', default=0.))

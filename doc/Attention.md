@@ -34,8 +34,8 @@ The single pump is the only schedule. The three-way and four-way pipelined
 schedules (`pipelinedRounds`, `laggedRounds`, `synchronousRounds`) were
 removed on 2026-12-21: they could not join a loop in which Attention writes
 the graph and the sensory and motor buffers
-([what was removed](ModelLoop.md#registered-rounds)). `twoWayPump` staggers
-the pump's return by one clock.
+([what was removed](ModelLoop.md#registered-rounds)). Both settings of `twoWayPump` return after one tick.
+The flag enables top-down world attention and its mental-error charge.
 
 For example, seeing a cup can activate its handle in Cognition. Attention
 can choose to examine that part from the committed concepts and priming
@@ -156,10 +156,13 @@ Under local learning (`noBackprop=true`, `sigmaPiCostCritic=true`, both now alwa
 | Surface | Domain | How credit is computed | Tape? |
 | --- | --- | --- | --- |
 | Perception & composition (`Sigma4`, `Pi4`, `LocalLearning.composition`) | Continuous, within a tick | Direct inverse (`sigma.reverse`, `pi.operator().inverse`, row pseudoinverse) from the immediate target | None |
-| Discrete menu chooser (`OperatorCritic`) | Discrete menu (`argmin Q`) | [CostTape](../bin/ViterbiCredit.py) records no-grad `(state, action, step_cost)` until sentence close; `CostTape.returns` computes exact suffix returns $G_t$; `OperatorCritic.corrections` ([AttentionNetwork.py](../bin/AttentionNetwork.py)) fits `(dw, ds, db)` locally to `desired - z` | Yes (`CostTape`, episodic per sentence) |
-| Continuous downward focus (`network.downward`) | Continuous emphasis field | `cost_proposals` ([LocalLearning.py](../bin/LocalLearning.py)) calls `OperatorCritic.corrections(..., input_role='control')`, inverting `-z.clamp_min(0.)` through `cost_pi_inverse` to emit dense field corrections `dx[lag:]` into `real_target(network.downward, ...)` (`lag = 1` standard, `lag = 2` under `twoWayPump`) | Reuses `CostTape` state/actions |
+| Discrete menu chooser (`OperatorCritic`) | Discrete menu (`argmin Q`) | [OnlineCredit](../bin/ViterbiCredit.py) fits the last action to its step cost plus the cheapest legal successor. The terminal decision receives the scored outcome once. | One decision per lane and sentence |
+| Continuous downward focus (`network.downward`) | Continuous emphasis field | [LocalLearning](../bin/LocalLearning.py) inverts positive cost toward zero with `input_role='control'`. Only the preceding tick's issuer within the same sentence receives the correction. | One issuer per decision |
 
-Fitting cost-to-go underneath the one-step cost inverse keeps continuous control non-myopic (avoiding greedy early `done` moves that save step cost while increasing terminal error). Today `network.encoder` is kept frozen (`requires_grad=False`) and does not receive `dx`; unfreezing or feeding `dx` into the encoder is a clean future lever if chooser representation becomes a bottleneck.
+The production critic and downward head read the full shared encoding.
+Terminal information can propagate one step farther per encounter. The
+optional selected-edge inverse chain preserves the tree's structural
+evidence without keeping a history of full input vectors.
 
 ### The age for reading in order
 

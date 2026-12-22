@@ -187,8 +187,8 @@ def test_bind_and_birth_config_in_training_brick(tmp_path, monkeypatch):
         import GraphTree
         from Language import round_cost
         from SentenceAttends import Attends
-        from ViterbiCredit import CostTape
-        choose, attach, record = Attends._choose_round, GraphTree.attach, CostTape.record
+        from ViterbiCredit import OnlineCredit
+        choose, attach, record = Attends._choose_round, GraphTree.attach, OnlineCredit.record
         pending, prices = [], []
         def watch_choice(reader, *args, **kwargs):
             result = choose(reader, *args, **kwargs)
@@ -207,7 +207,7 @@ def test_bind_and_birth_config_in_training_brick(tmp_path, monkeypatch):
             return record(tape, turn, features, action, cost, *args, **kwargs)
         monkeypatch.setattr(Attends, '_choose_round', watch_choice)
         monkeypatch.setattr(GraphTree, 'attach', watch_attachment)
-        monkeypatch.setattr(CostTape, 'record', watch_record)
+        monkeypatch.setattr(OnlineCredit, 'record', watch_record)
         with accelerator_rules(), torch.no_grad():
             model.runEpoch(optimizer=session, batchSize=2, max_batches=1)
         assert compared and not pending and not prices
@@ -224,7 +224,7 @@ def test_bind_and_birth_config_in_training_brick(tmp_path, monkeypatch):
 
 
 def test_forest_critic_prices_acquisition_and_join_separately_at_brick_break():
-    from ViterbiCredit import CostTape
+    from credit_reference import Trajectory
     # A single input feature block, only the number of available roots
     # changes. No answer, parse, label or grammatical identity is an input.
     names = ('intake', 'reduce', *(f'other{i}' for i in range(80)))
@@ -234,7 +234,7 @@ def test_forest_critic_prices_acquisition_and_join_separately_at_brick_break():
                                  [1., 1., 1.], [1., 1., 1.]])
     actions = torch.tensor([0, 1, 0, 1])
     costs = torch.tensor([.25, .75, .75, .25])
-    tape = CostTape.empty(state, 1, 4, critic.inputs)
+    tape = Trajectory.empty(state, 1, 4, critic.inputs)
     tape = tape.record(actions * 0, state, actions, costs, actions * 0, actions >= 0, -torch.ones_like(actions))
     before = critic(state)
     step = LocalTrainingStep(.0005)

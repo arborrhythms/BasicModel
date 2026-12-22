@@ -155,7 +155,7 @@ def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, mo
     """Attention, ``look`` and ``act`` each hold layers of their own; the
     encoding they share is the model's and no network's. One round of
     Attention and of ``look`` traces as one graph. Attention's scores are
-    its cost critic's (d557574741), read from its own encoder."""
+    its cost critic's (d557574741), read from the full shared encoding."""
     model = _small_model(tmp_path, monkeypatch)
     try:
         att_net = model.attention_network
@@ -163,7 +163,7 @@ def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, mo
         rr, motor, shared = model.inputSpace.look_network, model.outputSpace.motor_network, model.shared_encoding
         op_layer = model._stm_reducer()
         assert att_net.encoding is shared and rr.encoding is shared
-        assert att_net.critic is not None and att_net.encoder is not None
+        assert att_net.critic is not None and not hasattr(att_net, 'encoder')
         assert {id(p) for p in att_net.critic.parameters()} <= {id(p) for p in att_net.parameters()}
 
         owned = [{id(p) for p in module.parameters()} for module in (att_net, rr, motor, op_layer)]

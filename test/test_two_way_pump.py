@@ -5,8 +5,8 @@ import torch
 
 
 def test_terminal_range_survives_a_full_horizon_and_preserves_relative_steps():
-    from ViterbiCredit import CostTape
-    tape = CostTape.empty(torch.empty(0), 64, 2, 4)
+    from credit_reference import Trajectory
+    tape = Trajectory.empty(torch.empty(0), 64, 2, 4)
     tape.active.fill_(True)
     tape.cost[0] = .25
     tape.cost[1] = .5
@@ -20,7 +20,7 @@ def test_terminal_range_survives_a_full_horizon_and_preserves_relative_steps():
 def test_control_reduces_positive_cost_even_when_critic_underestimates_it():
     from AttentionNetwork import OperatorCritic
     from LocalLearning import cost_proposals
-    from ViterbiCredit import CostTape
+    from credit_reference import Trajectory
     for normalized in (True, False):
         critic = OperatorCritic(('read',), 8, normalized=normalized)
         critic.cost_pi[0].copy_(torch.eye(8))
@@ -37,7 +37,7 @@ def test_control_reduces_positive_cost_even_when_critic_underestimates_it():
         assert (fit[-1][0] > 0).all() and (control[-1][0] < 0).all()
         assert not control[-1][1].any()
         assert critic(state + control[-1])[0, 0] < critic(state)[0, 0]
-        tape = CostTape.empty(state, 1, 2, 8)._replace(
+        tape = Trajectory.empty(state, 1, 2, 8)._replace(
             state=state[None], action=action[None], active=live[None])
         dest = [torch.zeros_like(p) for p in (critic.cost_pi, critic.cost_sigma, critic.bias)]
         _, dx = cost_proposals(critic, tape, goal[None], dest)
@@ -230,11 +230,11 @@ def test_two_way_real_ascent_uses_the_matching_held_orders(monkeypatch, tmp_path
 
 
 def test_concurrent_cost_chunks_split_a_wide_time_slab_without_splitting_actions():
-    from ViterbiCredit import CostTape
+    from credit_reference import Trajectory
     from AttentionNetwork import OperatorCritic
     from LocalLearning import cost_proposals
     net = OperatorCritic(('a', 'b', 'c'), 12, hidden=8, normalized=True)
-    tape = CostTape.empty(torch.empty(0), 2, 9, 12).parallel(8)
+    tape = Trajectory.empty(torch.empty(0), 2, 9, 12).parallel(8)
     tape.state.normal_()
     tape.action.random_(0, 3)
     tape.concurrent.random_(-1, 3)
@@ -260,11 +260,11 @@ def test_binding_interaction_needs_four_matched_prefixes():
 def test_one_clock_field_credit_requires_a_live_unbroken_episode(monkeypatch):
     import LocalLearning as learning
     from AttentionNetwork import OperatorCritic
-    from ViterbiCredit import CostTape
+    from credit_reference import Trajectory
     critic = OperatorCritic(('read',), 12, normalized=True)
     network = NS(critic=critic, downward=object(), write=None, width=4, field_width=4, field_delay=1)
     state = torch.rand(3, 3, 12)
-    tape = CostTape.empty(state, 3, 3, 12)._replace(
+    tape = Trajectory.empty(state, 3, 3, 12)._replace(
         state=state, active=torch.tensor([[True]*3, [True, True, False], [True]*3]),
         episode=torch.tensor([[0, 0, 0], [0, 0, 0], [0, 1, 0]]))
     dx = torch.zeros_like(state)

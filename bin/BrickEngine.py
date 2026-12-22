@@ -8,7 +8,7 @@ actions and publishes the new critic version atomically with the read cursor.
 import torch
 from torch import nn
 from ContinuousBrick import State, Proposal, Ring, open_ring, step
-from ViterbiCredit import CostTape
+from ViterbiCredit import DecisionBatch
 from LocalLearning import cost_proposals
 
 
@@ -25,7 +25,7 @@ class DecisionPage(nn.Module):
         q = critic(features.flatten(0, 1)).reshape(length, batch, -1)
         actions = torch.where(legal, q, torch.inf).argmin(-1)
         actions = torch.where(valid, actions, -1)
-        tape = CostTape(features, actions, costs, torch.zeros_like(actions), valid,
+        tape = DecisionBatch(features, actions, costs, torch.zeros_like(actions), valid,
                         torch.full_like(actions, -1))
         targets = tape.returns(terminal, self.horizon or length, self.max_step)
         params = critic.cost_pi, critic.cost_sigma, critic.bias

@@ -1608,14 +1608,15 @@ class Attends:
         self._local_decisions = None
         if local_costs:
             from Language import round_cost
-            from ViterbiCredit import CostTape
+            from ViterbiCredit import OnlineCredit
             immediate = round_cost()
             segments = stream_plan.max_packed if stream_plan is not None else 1
-            # One bounded page per sentence. Closed pages retain their
-            # terminal slot until score() returns the labels together.
+            # Only the compact selected-edge chain needs a horizon.
             cap = max(1, self.model.attention_budget) + 1
-            viterbi_carry = CostTape.empty(inputs.current, cap, B_init * segments,
-                                           s.attention_network.critic.inputs)
+            net = s.attention_network
+            viterbi_carry = OnlineCredit.empty(inputs.current, B_init * segments,
+                                              net.critic.inputs, net.width if net.downward is not None else 0)
+            session.begin_online(net, B_init * segments)
             if parallel:
                 viterbi_carry = viterbi_carry.parallel(STMChunks.entries(grammar[2][0]))
             if getattr(self.model, 'inverse_chain_weight', 0.):
@@ -1801,6 +1802,7 @@ class Attends:
                     observed = geo.take(inputs.current.transpose(0, 1)).transpose(0, 1)
                     mental = immediate * carry.mental_error(observed, geo.live)
                 cursor = stream_carry[-1] if stream_carry is not None else turn
+                viterbi_carry.bootstrap(session, s.attention_network, cursor, episode, active, q, legal)
             elif viterbi_carry is not None:
                 v_values, v_costs = viterbi_carry
                 if rounds.value is not None:

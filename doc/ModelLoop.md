@@ -44,7 +44,7 @@ Executed once per sentence at admission (`open_look`, `SensoryCortex.index_input
 Default single-pump transition on tick `t` (device-resident, `0/0/0` host producer reads inside the brick):
 
 1. **Ascent (`_pump_up`):** select `≤ 64` live occurrences (`SensoryCortex.select`, gated by `expected` from tick `t-1`); evaluate `concept[k] → Pi[k] → symbol[k] → Sigma[k] → concept[k+1]` with `K=8` established fan-in + order-boundary normalization; restore page; publish `symbols`. Optional: `PumpPlacement.observe(symbols, active)`.
-2. **Attention & Proposal:** `select_concept` picks the peak eligible concept; `GraphPump.propose` forms the provisional leaf; `_choose_round` reads live roots + proprioception (`SharedEncoding.pump_fields` / `root_view`) and runs `OperatorCritic` + policy sampling, recording to `CostTape`.
+2. **Attention & Proposal:** `select_concept` picks the peak eligible concept; `GraphPump.propose` forms the provisional leaf; `_choose_round` reads live roots + proprioception (`SharedEncoding.pump_fields` / `root_view`) and runs `OperatorCritic` + policy sampling, settling the preceding decision and recording the new one in `OnlineCredit`.
 3. **Action & Edits:**
    - `GraphPump.act`: commits stroke to `MotorCortex` from pre-edit snapshot `committed_inputs`.
    - `GraphTree.attach`: applies grammar rule / `swap` to `STM`.

@@ -38,7 +38,7 @@ Instead of buffering an entire sentence of up to `cap` ticks before fitting `Ope
 
 Under the [dual chooser credit strategy](../FormalSpec.md#dual-chooser-credit-cost-to-go-and-cost-inversion), discrete menu selection uses the cost-to-go critic while continuous downward emphasis inverts that critic toward lower cost:
 
-- Carry only `lag` ticks (`lag = 1` standard, `lag = 2` under `twoWayPump`) of downward input, strictly masked by matching `episode` (never across rollover).
+- Carry only `lag` ticks (one tick under both settings) of downward input, strictly masked by matching `episode` (never across rollover).
 - On tick $t$, call `OperatorCritic.corrections(..., input_role='control')` to invert `-z.clamp_min(0.)` through `cost_pi_inverse` (`8 × 8` per executed operator) and apply `real_target(network.downward, ...)` online.
 - Sensory world-model learning stays strictly anchored to independent reconstruction evidence.
 
@@ -67,6 +67,6 @@ With `CostTape` gone, keeping the full `SharedEncoding` bandwidth (`D ≈ 23,500
 
 1. Zero `CostTape` allocations in [ViterbiCredit.py](../../bin/ViterbiCredit.py) / [SentenceAttends.py](../../bin/SentenceAttends.py); zero frozen `requires_grad=False` shared projection trunk in [AttentionNetwork.py](../../bin/AttentionNetwork.py).
 2. Strict bitwise add/drop operator invariance (`test_cost_critic_add_train_drop_not`).
-3. Rollover isolation: no bootstrap or `dx` link crosses an `episode` boundary on either `lag = 1` or `lag = 2` (`twoWayPump`).
+3. Rollover isolation: no bootstrap or `dx` link crosses an `episode` boundary with or without world feedback.
 4. Retained age `1.00` (`MM_early.xml`), Stage 5, and reading convergence (evaluating pure $\text{TD}(0)$ first, then parameter-shaped $\text{TD}(\lambda)$ if needed).
 5. ArborStudio Metal sign-off: `2_mlx_brick_128` stays under the `9.83 GiB` (`0.35`) watermark with `0` warm rebuilds, and `4_speed_fuse8` maintains `>= 200 w/s` steady throughput.

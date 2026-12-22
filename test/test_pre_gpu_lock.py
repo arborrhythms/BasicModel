@@ -5,7 +5,7 @@ import torch
 
 from AttentionNetwork import OperatorCritic
 from LocalLearning import LocalTrainingStep
-from ViterbiCredit import CostTape
+from credit_reference import Trajectory
 
 
 def test_column_budget_and_candidate_overflow():
@@ -49,7 +49,7 @@ def test_linear_plus_minus(monkeypatch):
 
 def teach_pair(critic, x, costs):
     actions = torch.arange(2)
-    tape = CostTape.empty(x, 2, 2, x.size(-1))
+    tape = Trajectory.empty(x, 2, 2, x.size(-1))
     tape = tape.record(actions * 0, x, actions, costs, actions * 0,
                        actions >= 0, torch.full_like(actions, -1))
     learner = LocalTrainingStep(.1)
@@ -76,7 +76,7 @@ def test_closed_root_inverse_rewards_only_reachable_correct_operations():
     assert torch.equal(chain._replace(edges=edges[:1]).loss(), chain.loss())
     state = torch.tensor([[.4, 1., 0., 0.]]*2)
     action = torch.arange(2)
-    tape = CostTape.empty(state, 2, 2, 4).record(
+    tape = Trajectory.empty(state, 2, 2, 4).record(
         action*0, state, action, torch.zeros(2), action*0, action >= 0, action-2)
     targets = tape._replace(chain=chain).returns(torch.zeros(2), 1, .25, inverse_weight=1.)
     critic = OperatorCritic(('plus', 'minus'), 4, normalized=True)

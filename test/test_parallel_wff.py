@@ -444,14 +444,14 @@ def test_concurrent_commands_share_one_suffix_and_update_critic():
     from types import SimpleNamespace
     from AttentionNetwork import OperatorCritic
     from LocalLearning import LocalTrainingStep
-    from ViterbiCredit import CostTape
+    from credit_reference import Trajectory
     from WffRound import Edits, credit
     grammar = make_tree(2)
     names = ('binary', 'enqueue', 'understand', 'interpret', 'non', 'unused')
     critic = OperatorCritic(names, 8)
     chooser = SimpleNamespace(_rule_menu_columns=torch.tensor([0,3,4]), r_reduce=1, _push_menu_column=1)
     state = torch.ones(1,8)
-    tape = CostTape.empty(state, 2, 1, 8).parallel(2)
+    tape = Trajectory.empty(state, 2, 1, 8).parallel(2)
     zero = torch.tensor([0])
     yes = zero == 0
     edits = Edits(torch.tensor([[0,1]]), torch.tensor([[1,0]]), zero+1)

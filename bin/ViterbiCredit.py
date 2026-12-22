@@ -1,4 +1,5 @@
-"""Scalar Bellman / Viterbi credit assignment and cross-round graph detachment.
+"""OnlineCredit is the live TD(0) learner. The scalar Bellman / Viterbi
+backups below also serve offline examples and reference comparisons.
 
 Replaces cross-round backpropagation through time with:
 1. ``detach_carry`` at round boundaries so each round retains only 1-step local
@@ -275,8 +276,8 @@ class ClosedChain(NamedTuple):
         return loss
 
 
-class CostTape(NamedTuple):
-    """Realized choices, frozen until SentenceCredit supplies the terminal cost."""
+class DecisionBatch(NamedTuple):
+    """A supplied dataset for the offline ring export and structural exercise."""
     state: torch.Tensor
     action: torch.Tensor
     cost: torch.Tensor
@@ -286,48 +287,6 @@ class CostTape(NamedTuple):
     chain: ClosedChain | None = None
     concurrent: torch.Tensor | None = None
     nodes: torch.Tensor | None = None
-
-    @classmethod
-    def empty(cls, like, capacity, lanes, width):
-        def zeros(*shape, dtype=torch.float32):
-            return torch.zeros(capacity, lanes, *shape, dtype=dtype, device=like.device)
-        return cls(zeros(width), zeros(dtype=torch.long)-1, zeros(),
-                   zeros(dtype=torch.long), zeros(dtype=torch.bool), zeros(dtype=torch.long)-1)
-
-    def parallel(self, roots):
-        # Extra actions are intake, understand and one unary per root.
-        shape = (*self.active.shape, roots + 2)
-        return self._replace(concurrent=self.action.new_full(shape, -1),
-                             nodes=self.action.new_full((*shape[:2], roots + 4), -1))
-
-    def record(self, turn, features, action, cost, episode, active, motor, concurrent=None, nodes=None, *, write_if=None):
-        """Seat each lane in its own sentence page, including asynchronous closes."""
-        cap, width = self.active.shape
-        batch = action.size(0)
-        lane = torch.arange(batch, device=action.device)
-        page = episode.clamp(0, width // batch - 1)
-        # The stream limit forces close before cap. Park inactive writes
-        # outside the live prefix so padding cannot overwrite the last action.
-        slot = torch.where(active, turn, cap - 1) * width + page * batch + lane
-
-        def put(bank, value):
-            flat = bank.flatten(0, 1)
-            return flat.index_copy(0, slot, value.detach().to(bank)).view_as(bank)
-
-        if write_if is None:
-            state = put(self.state, features)
-        else:
-            # Only the ordinary no-grad loop owns a private journal. Preserve
-            # even the padding slots on a frozen tick, with a lane-sized read.
-            state = self.state
-            flat = state.flatten(0, 1)
-            rows = torch.where(write_if, features.detach().to(state), flat.index_select(0, slot))
-            flat.index_copy_(0, slot, rows)
-        return CostTape(state, put(self.action, torch.where(active, action, -1)),
-                        put(self.cost, cost), put(self.episode, episode), put(self.active, active),
-                        put(self.motor, torch.where(active, motor, -1)), self.chain,
-                        None if concurrent is None else put(self.concurrent, concurrent),
-                        None if nodes is None else put(self.nodes, nodes))
 
     def witnesses(self, returns):
         """Each executed command owns the same transition and successor value."""
@@ -373,3 +332,102 @@ class CostTape(NamedTuple):
             total = torch.cat((total[:-distance] + tail, total[-distance:]), 0)
             distance *= 2
         return torch.where(self.active, (total + end).clamp(0., .8), 0.)
+
+
+class Decision(NamedTuple):
+    """A pending decision per lane. A closed sentence keeps its final decision."""
+    state: torch.Tensor
+    action: torch.Tensor
+    cost: torch.Tensor
+    episode: torch.Tensor
+    active: torch.Tensor
+    motor: torch.Tensor
+    turn: torch.Tensor
+    issuer: torch.Tensor
+    linked: torch.Tensor
+    concurrent: torch.Tensor | None = None
+
+    def rows(self, indices):
+        return Decision(*(None if x is None else x.index_select(0, indices) for x in self))
+
+    def witnesses(self):
+        actions = torch.stack((self.action, self.motor), -1)
+        if self.concurrent is not None:
+            actions = torch.cat((actions, self.concurrent), -1)
+        return actions, self.active[:, None] & (actions >= 0)
+
+    def target(self, successor):
+        """One physical step. Learn only from legal successors in this episode."""
+        return self.cost + successor
+
+    def terminal(self, labels):
+        lane = torch.arange(len(self.cost), device=labels.device) % len(labels)
+        if labels.ndim == 1:
+            last = torch.where(self.active, self.episode, -1).view(-1, len(labels)).amax(0)
+            return labels[lane] * (self.episode == last[lane])
+        return labels[lane, self.episode.clamp(0, labels.size(1)-1)]
+
+
+class OnlineCredit(NamedTuple):
+    """Overwrite the pending slot only after teaching its incoming transition.
+
+    Pages are indexed by sentence and lane, never by horizon. The sole
+    history of selected graph sections is the optional STM edge chain.
+    """
+    pending: Decision
+    chain: ClosedChain | None = None
+
+    @classmethod
+    def empty(cls, like, lanes, width, control):
+        def zeros(*shape, dtype=torch.float32):
+            return torch.zeros(lanes, *shape, dtype=dtype, device=like.device)
+        idx = zeros(dtype=torch.long) - 1
+        return cls(Decision(zeros(width), idx, zeros(), idx.clone(), zeros(dtype=torch.bool),
+                            idx.clone(), idx.clone(), zeros(control), zeros(dtype=torch.bool)))
+
+    def parallel(self, roots):
+        return self._replace(pending=self.pending._replace(
+            concurrent=self.pending.action.new_full((len(self.pending.cost), roots + 2), -1)))
+
+    def address(self, episode):
+        batch = len(episode)
+        return (episode.clamp(0, len(self.pending.cost) // batch - 1) * batch
+                + torch.arange(batch, device=episode.device))
+
+    def bootstrap(self, session, network, turn, episode, active, q, legal):
+        prior = self.pending.rows(self.address(episode))
+        # A later decision replaces the pending slot. Settle a gap at its
+        # actual step cost, without borrowing a non-adjacent successor.
+        replace = active & legal.any(1) & prior.active & (prior.episode == episode)
+        linked = replace & (prior.turn + 1 == turn)
+        best = q.masked_fill(~legal, torch.inf).amin(1)
+        session.cost_credit(network, prior._replace(active=replace),
+                            prior.target(torch.where(linked, best, 0.)))
+
+    def record(self, turn, features, action, cost, episode, active, motor,
+               concurrent=None, nodes=None, *, write_if=None):
+        slot = self.address(episode)
+        old = self.pending
+        if write_if is not None:
+            active = active & write_if
+        width = old.issuer.size(1)
+        # Only a contiguous decision can have issued this tick's field.
+        linked = (old.active[slot] & (old.episode[slot] == episode)
+                  & (old.turn[slot] + 1 == turn))
+        def put(bank, value):
+            if bank is None:
+                return None
+            mask = active.view(-1, *([1] * (bank.ndim - 1)))
+            new = torch.where(mask, value.detach().to(bank), bank.index_select(0, slot))
+            return bank.index_copy(0, slot, new)
+        arrivals = Decision(features, action, cost, episode, active, motor, turn.expand_as(action),
+                            old.state[slot, :width], linked, concurrent)
+        return self._replace(pending=Decision(*map(put, old, arrivals)))
+
+    def close(self, session, network, terminal, inverse_weight):
+        pending = self.pending
+        end = pending.terminal(terminal)
+        if self.chain is not None:
+            end = end + inverse_weight * self.chain.loss(session, inverse_weight)
+        session.cost_credit(network, pending, pending.target(end))
+        session.finish_online(network)

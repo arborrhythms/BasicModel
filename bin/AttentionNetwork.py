@@ -297,9 +297,12 @@ class AttentionNetwork(nn.Module):
             return layer
         self.has_stm = bool(encoding.stm_width)
         if self.use_sigma_pi:
-            # One encoder over the whole encoding Attention reads.
+            # Production critic columns directly address SharedEncoding.
             total_in = encoding.fields_width + 8 + encoding.proprio_width + (encoding.stm_width or 0)
-            self.encoder = sigma_pi_stack(total_in, self.width, self.width, live=True)
+            if self.sigma_pi_critic:
+                self.width = total_in
+            else:
+                self.encoder = sigma_pi_stack(total_in, self.width, self.width, live=True)
             self.stm_proj = None
         else:
             self.first = nn.Linear(encoding.fields_width, self.width)
@@ -308,7 +311,6 @@ class AttentionNetwork(nn.Module):
             self.stm_proj = silent(encoding.stm_width) if encoding.stm_width else None
         if self.sigma_pi_critic:
             self.viterbi_credit = True
-            self.encoder.requires_grad_(False)
         else:
             self._policy_heads(menu_size)
         self._init_outputs(encoding, operation_layer, menu_size)
@@ -422,7 +424,7 @@ class AttentionNetwork(nn.Module):
         result.width = self.width
         result.viterbi_credit = self.viterbi_credit
         result.use_sigma_pi = self.use_sigma_pi
-        for name in ('has_stm', 'sigma_pi_critic', 'field_width', 'field_rank'):
+        for name in ('has_stm', 'sigma_pi_critic', 'field_width', 'field_rank', 'field_delay'):
             if name in self.__dict__:
                 result.__dict__[name] = self.__dict__[name]
         for p_name, p in self._parameters.items():
@@ -451,6 +453,8 @@ class AttentionNetwork(nn.Module):
     ):
         self._drop_percepts(state_dict, prefix)
         if self.sigma_pi_critic:
+            if any(k.startswith(prefix + 'encoder.') for k in state_dict):
+                raise RuntimeError("Compressed Attention checkpoint requires a fresh full-width critic")
             # The child aligns its own named rows before copying parameters.
             return super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                                   missing_keys, unexpected_keys, error_msgs)
@@ -523,14 +527,14 @@ class AttentionNetwork(nn.Module):
         shared encoding."""
         if self.use_sigma_pi:
             from LookNetwork import sigma_pi_read
-            w = self.encoder.stages[0].pi.raw
+            w = self.critic.cost_pi if self.sigma_pi_critic else self.encoder.stages[0].pi.raw
             parts = [encoded.fields, encoded.tail.detach(), encoded.proprio]
             if self.has_stm:
                 parts.append(encoded.stm)
             if self._cut_observation:
                 parts = [part.detach() for part in parts]
             cat = torch.cat([part.to(device=w.device, dtype=w.dtype) for part in parts], -1)
-            return F.relu(sigma_pi_read(self.encoder, cat))
+            return cat if self.sigma_pi_critic else F.relu(sigma_pi_read(self.encoder, cat))
         like = dict(device=self.first.weight.device, dtype=self.first.weight.dtype)
         hidden = self.first(encoded.fields.to(**like))
         hidden = hidden + self.tail_proj(encoded.tail.detach().to(**like))

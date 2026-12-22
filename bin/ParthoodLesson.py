@@ -68,7 +68,7 @@ def audit(domain, visual, truth):
 @torch.no_grad()
 def episode(chooser, lesson, *, training=False):
     """All ordered pairs. Up to two descents and one comparison, in any order."""
-    from ViterbiCredit import CostTape
+    from ViterbiCredit import DecisionBatch
     field = lesson.field
     ids = torch.arange(len(field), device=field.device)
     pairs = torch.cartesian_prod(ids, ids)
@@ -79,7 +79,7 @@ def episode(chooser, lesson, *, training=False):
     prediction = torch.zeros_like(live)
     depth = torch.zeros_like(pairs)
     zeros = torch.zeros_like(pairs[:, 0])
-    tape = CostTape.empty(field, 4, len(pairs), operands[0].numel())
+    examples = []
     for tick in range(3):
         state = operands.flatten(1)
         costs = chooser(state)
@@ -89,8 +89,7 @@ def episode(chooser, lesson, *, training=False):
                   if training else costs.argmin(1))
         compare = live & (action == 0)
         expand = live[:, None] & (action[:, None] == pairs.new_tensor([1, 2]))
-        tape = tape.record(zeros + tick, state, action, .04 * expand.any(1).float(),
-                           zeros, live, zeros - 1)
+        examples.append((state, action, .04 * expand.any(1).float(), zeros, live.clone(), zeros - 1))
         # A cross-basis call is invalid, even if the numbers happen to compare.
         same = (operands[:, 0].any(-1) == operands[:, 1].any(-1)).all(-1)
         answered |= compare & same
@@ -104,6 +103,7 @@ def episode(chooser, lesson, *, training=False):
     exact = answered & (depth == optimal).all(1)
     correct = answered & (prediction == truth)
     # Only the outcome and effort teach the critic. Depth is held out for scoring.
+    tape = DecisionBatch(*(torch.stack(column) for column in zip(*examples)))
     targets = tape.returns((~correct).float(), 3, .04)
     if training:
         return tape, targets, None
