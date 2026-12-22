@@ -14720,3 +14720,164 @@ Ran the five gates sequentially on `ArborStudio.local` (`MPS bf16`,
 | `3_parity_brick` (`mlx-brick`, trial `1958787893`, fresh `--out`) | 1 | 70 s | 2.77–2.90 | FAIL (strict) — zero `what.W` diffs; B0 `21` tensors (`0.69992936 / 0.69992721`, peak `4.21e-6` in `orders.0.candidate_weight`), B1 `22` tensors (`0.54494619 / 0.54498875`, peak `0.1160` in `orders.0.candidate_against`) |
 | `4_speed_fuse8` (`mlx-native`, `MLX_MAX_FUSE_DISTANCE=8`, `SUPERSTEP=4`, `EVAL_EVERY=16`, `LAYOUT_CAPACITY=64`, 10 bricks) | 0 | 190 s | 2.50–2.77 (warm B1–9: 2.50–2.72) | **PASS** — **`192.16 w/s` steady** (`+1.96 w/s` vs `353908b898`), B0 `221.32 w/s`, B1–9 `202.26 / 195.38 / 175.76 / 195.72 / 192.94 / 189.15 / 185.62 / 203.38 / 192.00 w/s`, rehearsal `105.48 s`, `0` warm rebuilds, `0` graphs, `exec_med=2.327 s`, `caller_med=1.379 s`, `out_med=1.850 s`, `admit_cpu_med=0.094 s`, `mlx_pk_max=3,652.7 MiB`, `warm_drv=8,149.5–8,164.5 MiB` |
 | `5_parity_first_diff` (`BASICMODEL_MLX_FIRST_DIFF=1`) | 1 | 48 s | 2.57–2.58 | **First differing op located** in `open_stage`: `norm (aten.norm.ScalarOpt_dim)` `output 0 flat[1] ATen=0.9788472652435303 MLX=0.978847324848175 max_abs=2.384185791015625e-07 inputs=(clamp_2, 2.0, [-1], True)` |
+
+## Educated students and concrete bugs from ce5b609607 (claude/educated-student-and-bugs, 2026-12-22)
+
+The branch is `origin/main` at `ce5b609607` with the 44 commits of
+`claude/rulings-and-sigmapi-cleanup` that were made after its pushed tip
+`816f1e3fb8` merged in (the four triage rounds and the legacy motor depth
+fix). No core learner math changed; `Pi4.forward` is as it was.
+
+Focused runs use
+`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test .venv/bin/python -m pytest -q -p no:cacheprovider <tests>`.
+Sweeps are `BASICMODEL_DEVICE=cpu PYTHONPATH=bin .venv/bin/python test/test_report.py`
+on ArborStudio from an exported copy of the commit.
+
+### The sweep that closed the cleanup branch
+
+`996732cd89` (all four triage rounds merged, before the legacy motor depth
+fix): 9478 cases, 8983 passed, 153 failed, 332 skipped, 4 xpassed, 6 xfailed.
+Of the 153, 51 are artefacts of the exported copy (40 in
+`test_attention_host_work.py`, 7 in `test_item17_layers.py`, 4 in
+`test_doc_links.py`), which leaves 102. Main at `a6fb041ea0` had 323 failed of
+9523, about 275 without the artefacts. `test_model_defaults` is one of the
+102 and passes since `4238304071`.
+
+Two tests that looked new in the middle sweep are the draw, on main as well:
+`test_item14_tree_operators.py::test_visualize_lights_the_attended_buffer_and_leaves_the_tree`
+and `test_retire_mode.py::test_native_every_completed_field_reaches_the_chooser`
+passed twice and failed once on untouched `a6fb041ea0`, and passed once and
+failed once on the branch.
+
+### The educated-student fixture
+
+[test/educated_student.py](../test/educated_student.py) and the
+`educated_student` fixture in [test/conftest.py](../test/conftest.py).
+`educated_student(age)` runs `bin/Teacher.py --model data/MM_early.xml --epochs 2 --target <age> --output <dir>`
+in a process of its own, once per cache key (the sources under `bin/`, the
+model, grammar and lesson files under `data/`, the numerical runtime; not the
+tests), under `~/.cache/basicmodel/educated/<key>/age-<age>/`. It restores a
+new model from the checkpoint the course certified on reload. A course that
+does not reach the age is kept too, and every test that asks for that age
+fails before its own check with one line: the age certified, the course
+status, the first unmet row of the chart with its score, and the practice
+rounds given. Nothing is seeded.
+
+Tests moved onto it:
+
+| Test | Age asked | Before | Now |
+|---|---|---|---|
+| `test_item17_echo.py::test_echo_a_word_with_its_own_look` | 1.00 | failed, 13 of 19 echoed after 3 rounds taught in the test | passes: 19 of 19 at the first two measures, 51 s with the course, 4 s cached |
+| `test_item17_echo.py::test_echo_a_sentence_of_two_words` | 1.75 | failed, 1 of 6 echoed | fails first on the course (below) |
+| `test_item17_reading_memory.py::test_the_stm_head_names_the_operators_and_their_operands` | 1.00 | failed by the draw (7 occurrences held for 6 words: a word read by its letters) | passed 2 of 2 |
+
+Assertions are as they were. The reading-memory test opens `surface` on the
+student (`make_available`), which the course to age 1.00 does not open.
+
+Not moved, and why:
+
+- `test_item17_echo.py::test_echo_a_word_and_its_mark_read_whole_by_a_model_that_reads` uses a model with no grammar and no answer in words. `Teacher` requires answer synthesis, so it has no student of that kind. Still fails, 0 of 19.
+- `test_reference_description.py::test_ordinary_description_keeps_its_phrase_and_scores_by_containment` (both cases) is built from `SentenceFixture`, which has no model to educate. Still fails, `('ltm', 'stm-v1', 0) in ()`. Not investigated.
+- `test_sentence_path.py::test_kept_verbal_output_trains_the_motor_network_from_live_cognition`: tried on the age-1.00 student and put back. The student has the drive (below), but the test supplies its own schedule of rounds, which does not fit a student who already acts. It needs the echo lesson's own protocol, not a swap of the model.
+
+### Where Teacher stalls
+
+Fresh CPU students from `data/MM_early.xml`, one run each unless said.
+
+| Command | Result | Seconds |
+|---|---|---|
+| `bin/Teacher.py --gate --model data/MM_early.xml --epochs 2 --min-age 1.00` | passed, certified 1.00 on reload: `one word` 8/8, `recognise a form` 8/8, `test_echo_a_word_with_its_own_look` 19/19, `Felix` 10/11; one practice round of `one word` | 46 |
+| `bin/Teacher.py --model data/MM_early.xml --epochs 4 --target 2.0` | `exhausted` at `Felix`: certified 1.00; `Felix` 10/11 at every one of six readings, unchanged by four practice rounds | 164 |
+| the fixture's course to 1.75 (`--epochs 2`) | `exhausted` at `Felix`: certified 1.00, `Felix` 10/11, practice rounds `{'one word': 1, 'Felix': 2}` | cached |
+
+**The earliest stall is the row `Felix` at age 1.50, scored 10 of 11.** The
+ten single words are echoed. The one case missed is the question: input
+`This is Felix.`, prompt `What is this?`, expected `Felix`, returned the
+empty string, in every reading. Practice does not move it. I did not trace
+why the answer comes back empty. The open todo item on grounded presentation
+(pairing `This is Felix.` and `What is this?` with a real intensity object,
+no disembodied `this`) is about this same case.
+
+So age 1.00 is reachable in under a minute and everything from 1.50 up is
+not reachable today. Any capability test that asks for 1.50 or more will
+report this row until it is.
+
+### Concrete bugs
+
+| Item | State | Receipt |
+|---|---|---|
+| `test_single_pump.py` commit stubs and retired `sparseGraph` | fixed on the cleanup branch's later commits, carried here | `test_single_pump.py`, `test_item14_tree_read.py` and `test_motor_cortex.py` together: 47 passed in 75 s |
+| `test_item14_tree_read.py` `clause_built` and `test_once_taught…` | same | same run |
+| `test_motor_cortex.py` `KeyError: 'sparse.pi'` | same | same run |
+| `GraphPump.manifest` writing `reader.prediction` in the loop body | fixed, `93d90eb41c` | `test_item135_sentence_loop.py::test_captured_compose_graph_contains_the_complete_reading` passes |
+| `ActivationPredictor._credit` and `base_rate` | crash fixed, `93d90eb41c`; the test still fails | below |
+| `test_item18_expect::test_81` | not fixed; the proposed fix is not robust | below |
+| kept verbal output and the sparse motor reader | cause found, not fixed | below |
+
+**The pump loop.** `manifest` set `reader.prediction` and cleared
+`reader.readings` on the first pump, inside the `while_loop` body. The
+prediction is made from the readings and locations taken before the loop and
+from order-zero weights no pump changes, so `GraphPump.locate` now makes it
+once before the loop and `manifest` reads it. With a temporary check in
+place, the value made before the loop was equal (`torch.equal`) to the one
+made in the first pump on every eager reading in `test_item135_sentence_loop.py`,
+`test_item18_expect.py`, `test_sentence_path.py` and the one-word echo (20
+passing tests and the 5 that fail for other reasons). The check is removed.
+The edit to `bin/SentenceAttends.py` is one line before the loop opens, not
+in the bind path.
+
+**The linear predictor.** `_credit` is the Sigma/Pi reader's local rule: it
+submits `base_rate` and sends targets to stages, and the linear reader has
+neither. The linear reader is no longer sent there, so
+`sigmaPiPredictors=false` no longer crashes in `loss_concepts`. Both cases of
+`test_item13_opening_transitions.py::test_word_and_intensity_predict_their_partners_observed_fields`
+still fail, at the test's own `loss.backward()`: the test drives Adam and the
+removed inverse session, and `opening_transition_loss` goes through
+`sequence_logits`, which has no local learner. The linear reader has no local
+learner at all.
+
+**`test_81`.** Averaging the local step over the witnessed rows instead of
+all bank seats was prototyped behind an environment switch and removed. Of
+205 seats, 4 are witnessed.
+
+| | `alpha gamma`: hidden word, greatest other absent | `beta delta`: hidden word, greatest other absent | Result |
+|---|---|---|---|
+| as it is | `0.49582925`, `0.49582902` | `0.49584743`, `0.49585405` | fails |
+| witnessed rows, run 1 | `0.36313799`, `0.36312082` | `0.36294913`, `0.36312270` | fails |
+| witnessed rows, run 2 | `0.36314777`, `0.36313075` | `0.36295962`, `0.36313283` | fails |
+
+The larger step moves every seat's prediction down together (the base rate:
+most seats are absent) and does not separate the hidden word from the other
+absent words. One sentence passes by `2e-5` and the other fails by `2e-4`,
+the same way in both runs. It is not the fix. What the predictor lacks is a
+signal that tells the partner's row from the other absent rows, not step
+size.
+
+**The motor reader.** In
+`test_sentence_path.py::test_kept_verbal_output_trains_the_motor_network_from_live_cognition`
+the forced `act` reaches `MotorNetwork.junctions` with `acting` 1 and
+pressure `0.95`, and the stroke it returns has no percept and no power. With
+a temporal articulation the stroke's power is `tanh(score).relu() * live`
+(`Articulation.activity`), and in the untaught model both of the
+articulation's scores are exactly `0.0`, so `current_drive` is false and the
+power is zero. Nothing is painted, `motor_activity` is all zero, and there
+is no stroke for the session to teach the sparse reader from. On the
+age-1.00 student the same read shows a score of `16.0` and a live present
+drive. So the sparse reader is not failing to learn from a kept stroke; an
+untaught model makes no stroke to keep. Whether a forced `act` should paint
+at some floor before the drive is learned is a design question, not
+decided here.
+
+### Draw-dependent, checked
+
+`test_item17_reading_memory.py::test_looks_extend_one_head_and_commit_it_once`
+failed 5 of 10 runs at `93d90eb41c` and 4 of 10 at `8ad85f05b1` (before the
+pump change): the draw, an untaught model reading a word by its letters.
+`test_item135_sentence_loop.py::test_native_training_keeps_one_topology_until_sentence_close`
+fails the same way (`[0, 0, 0, 2, 2, 2]` for `[0, 2]`).
+
+### The seven product-to-unity questions
+
+Unchanged and waiting for a decision: the seven numbered points under
+[Where the spec needs a decision before code](#sigmapi-learner-audit-against-the-product-to-unity-spec).
+`Pi4.forward` still divides by the sum.
