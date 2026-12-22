@@ -14882,6 +14882,41 @@ pump change): the draw, an untaught model reading a word by its letters.
 `test_item135_sentence_loop.py::test_native_training_keeps_one_topology_until_sentence_close`
 fails the same way (`[0, 0, 0, 2, 2, 2]` for `[0, 2]`).
 
+### The sweep of this branch
+
+`93d90eb41c` (the fixture, the pump loop and the predictor fix; later commits
+are documents only), run `20261222-051814-e5bef0` in
+`~/WikiOracle/item14-runs/r14-edu-93d90eb41c` on ArborStudio: 9484 cases,
+8998 passed, 144 failed, 332 skipped, 4 xpassed, 6 xfailed. Without the 51
+artefacts of the exported copy, 93, against 102 at `996732cd89`.
+
+Seventeen that failed there pass here: the three this round fixed
+(`test_captured_compose_graph_contains_the_complete_reading`, the one-word
+echo, the reading-memory head test), `test_model_defaults`, the seven in
+`test_item17_symbols.py`, and six more that came with main's newer commits
+or the draw (`test_candidate_budget`, `test_one_slot_preserves_forward_and_gradients`,
+`test_native_sentence_carries_grammar_through_done`,
+`test_interpret_sits_above_symbolize_and_symbolize_above_a_word`,
+`test_corpus_candidate_matches_follow_the_two_coverages`,
+`test_sentence_trees_are_released_without_the_collector`).
+
+Eight fail here that passed there. None is from this branch's changes:
+
+| Test | On untouched main `ce5b609607`, 3 runs | On this branch, 3 runs |
+|---|---|---|
+| `test_item14_meta_concept.py::test_b_alternation_makes_the_word_and_the_intensity_read_each_other` | failed 3 | failed 3 |
+| `test_item14_unmuxed_read.py::test_4_a_look_slot_holds_rows_of_the_first_pi_on_one_lane` | failed 3 | failed 3 |
+| `test_item14_parthood_imagine.py::test_the_harness_imagines_as_the_loop_does` | failed 1 | failed 2 |
+| `test_item17_in_order.py::test_a_supplied_reading_in_order_scores_in_order_and_the_exchanged_one_does_not` | failed 1 | failed 2 |
+| `test_item17_carry_down_trial.py::test_b_a_sentence_of_more_than_256_occurrences` | passed 3 | passed 3 |
+| `test_item17_carry_down_trial.py::test_c_the_first_two_looks_of_this_is_felix` | passed 3 | passed 3 |
+| `test_item17_reading_memory.py::test_looks_extend_one_head_and_commit_it_once` | the draw, above | |
+| `test_retire_mode.py::test_native_every_completed_field_reaches_the_chooser` | the draw, above | |
+
+The first two fail every time on main since `a6fb041ea0`; they arrived with
+main's commits between `a6fb041ea0` and `ce5b609607`, not investigated. The
+two `carry_down_trial` cases failed only in the sweep.
+
 ### The seven product-to-unity questions
 
 Unchanged and waiting for a decision: the seven numbered points under
