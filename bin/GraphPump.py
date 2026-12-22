@@ -285,6 +285,12 @@ def apply(tick: Descent, request, compilation, pool=None, scorer=None, *, write_
 
 def imagine(model, tick):
     """SS -> CS -> PS uses the post-apply field and the original ascent receipts."""
+    if not getattr(model, 'world_model_inversion', True):
+        # Preserve the clock and grammar writes without issuing a prediction.
+        expected = tick.inputs.current.new_ones(len(tick.reader._walk_state.bank.row_ids),
+                                                len(tick.active), 2)
+        return advance(tick, tick.inputs, tick.buffer, expected,
+                       torch.ones_like(tick.inputs.current.transpose(0, 1)), None)
     intent = model.symbolSpace.reverse(tick)
     concepts = model._concept_owner().reverse(intent)
     return model.perceptualSpace.reverse(concepts)
@@ -513,6 +519,13 @@ def manifest(tick):
             changed = torch.where((tree == names.index(name))[:, None, None],
                                   value.transpose(0, 1), inputs.current)
             inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(changed))
+    return advance(tick, inputs, buffer, expected, field, latch)
+
+
+def advance(tick, inputs, buffer, expected, field, latch):
+    before, active = tick.before, tick.active
+    s = tick.reader._walk_state
+    owner = s.owner
     # Move the unit delay exactly once, after every operator of the round.
     # The field as it stands becomes the field one pump back, and what is
     # carried into the next pump is its faded copy. Nothing else forgets.

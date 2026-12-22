@@ -163,16 +163,21 @@ class OperatorCritic(nn.Module):
         return smooth_lanes(state.float()).clamp_min(1.e-12).log()
 
     def forward(self, state):
+        return self.evaluate(state)[0]
+
+    def evaluate(self, state):
+        """Return the menu and its local learning witnesses in the same contraction."""
         from SigmaPiOperator import cost_pi_product
         with torch.autocast(state.device.type, enabled=False):
             logs = self.memberships(state)
             pos, neg = cost_pi_product(logs, self.cost_pi, menu=True)
             if self.normalized:
                 pos, neg = self._partition(pos, neg)
-                return self.read_columns(pos, neg)
+                q = self.read_columns(pos, neg)
+                return q, logs, pos, neg, q
             net = pos - neg
             z = (net * self.cost_sigma[:, 0]).sum(-1) + self.bias[:, 0] - self.bias[:, 1]
-            return z.tanh()
+            return z.tanh(), logs, pos, neg, z
 
     def seen_inverses(self, action, active):
         """Compute per-operator log-chart inverses once across all active rows."""
@@ -184,7 +189,7 @@ class OperatorCritic(nn.Module):
             basis = torch.where(seen[:, None, None], self.cost_pi.float(), 0.)
             return torch.where(seen[:, None, None], cost_pi_inverse(basis), 0.)
 
-    def corrections(self, state, action, target, active, *, op_inverse=None, input_role='fit'):
+    def corrections(self, state, action, target, active, *, op_inverse=None, input_role='fit', receipt=None, with_direction=False, submit=None, lanes=None):
         """Fit weights to realized returns. Invert either a representation
         target (fit) or a lower cost target (control) for the input only.
         """
@@ -192,8 +197,18 @@ class OperatorCritic(nn.Module):
             raise ValueError('unknown critic input role')
         from SigmaPiOperator import cost_pi_inverse, cost_pi_product
         with torch.autocast(state.device.type, enabled=False):
-            x = torch.where(active[:, None], state.float(), 0.)
-            logs = self.memberships(x)
+            x = state if receipt is not None else torch.where(active[:, None], state.float(), 0.)
+            logs = receipt[0] if receipt is not None else None
+            sparse = isinstance(self, SparseCritic)
+            if sparse and receipt is None:
+                receipt = self.selected(x, action.clamp_min(0))
+                logs = receipt[0]
+            if logs is None:
+                logs = self.memberships(x)
+            if sparse and op_inverse is None:
+                # Direct identity teaching needs no correction to the input.
+                op_inverse = (self.cost_pi.new_zeros(len(self.names), 0, self.hidden)
+                              if input_role == 'fit' else self.seen_inverses(action, active))
             if op_inverse is None:
                 # Fixed-size inverse cache. Padding aliases an executed row
                 # rather than factoring unused operators. One entry per name.
@@ -214,18 +229,24 @@ class OperatorCritic(nn.Module):
                 inverse = op_inverse
                 slot = at
             powers = self.cost_pi.index_select(0, at)
-            sigma = self.cost_sigma[:, 0].index_select(0, at)
+            sigma = self.columns()[0][:, 0].index_select(0, at)
             bias = self.bias.index_select(0, at)
-            pos, neg = cost_pi_product(logs, powers)
+            if receipt is None:
+                pos, neg = cost_pi_product(logs, powers)
+            else:
+                _, pos, neg, z = receipt
             if self.normalized:
-                pos, neg = self._partition(pos, neg)
+                if receipt is None:
+                    pos, neg = self._partition(pos, neg)
                 # A zero column is free to take mass on its first encounter.
                 features = torch.where(sigma < 0, -neg, pos)
-                z = (sigma * features).sum(-1)
+                if receipt is None:
+                    z = (sigma * features).sum(-1)
                 desired = target.clamp(-1., 1.) / self.shares  # deferred recall can earn a signed rebate
             else:
                 features = pos - neg
-                z = (features * sigma).sum(-1) + bias[:, 0] - bias[:, 1]
+                if receipt is None:
+                    z = (features * sigma).sum(-1) + bias[:, 0] - bias[:, 1]
                 wanted = target.clamp(-.95, .95)
                 desired = .5 * ((1 + wanted).log() - (1 - wanted).log())
             error = torch.where(active, desired - z, 0.)
@@ -242,9 +263,12 @@ class OperatorCritic(nn.Module):
                 change = (old + delta).clamp(1.e-8, 1.).log() - old.clamp_min(1.e-8).log()
                 return torch.where(active[:, None], change, 0.)
             dp, dn = move(pos, .5 * shift), move(neg, -.5 * shift)
-            same = dp[:, :, None] * logs[:, :1] + dn[:, :, None] * logs[:, 1:]
-            cross = dp[:, :, None] * logs[:, 1:] + dn[:, :, None] * logs[:, :1]
-            dw = torch.where(powers >= 0, same, -cross) / logs.square().sum((1, 2), keepdim=True).clamp_min(1.e-6)
+            if sparse:
+                dw, ds = self.local_change(at, logs, dp, dn, ds, submit, lanes, active)
+            else:
+                same = dp[:, :, None] * logs[:, :1] + dn[:, :, None] * logs[:, 1:]
+                cross = dp[:, :, None] * logs[:, 1:] + dn[:, :, None] * logs[:, :1]
+                dw = torch.where(powers >= 0, same, -cross) / logs.square().sum((1, 2), keepdim=True).clamp_min(1.e-6)
             if input_role == 'control':
                 # Do not spend a negative rebate by trying to raise it to zero.
                 lower = torch.where(active, -z.clamp_min(0.), 0.)
@@ -252,7 +276,132 @@ class OperatorCritic(nn.Module):
                 dp, dn = move(pos, .5 * shift), move(neg, -.5 * shift)
             # log(sigmoid(x)) - log(sigmoid(-x)) == x.
             dx = (inverse.index_select(0, slot) @ (dp - dn).unsqueeze(-1)).squeeze(-1)
-            return dw, ds[:, None], db, dx
+            return dw, ds[:, None], db, (dx, dp - dn) if with_direction else dx
+
+
+class SparseCritic(OperatorCritic):
+    """K ports per product and per bid. The last three ports start on phase."""
+    def __init__(self, names, inputs, hidden, *, field_width, forest):
+        from AttentionRF import K, Ports
+        super().__init__(names, K, hidden, forest=forest)
+        self.inputs = inputs
+        self.field_width = field_width
+        n = len(self.names)
+        rows = n * hidden
+        ids = torch.arange(rows * K).reshape(rows, K) % (inputs - 3)
+        if field_width:
+            ids[:, 4] = inputs - 3 - field_width + torch.arange(rows) % field_width
+        ids[:, -3:] = torch.arange(inputs-3, inputs)
+        self.pi = Ports(inputs, ids, self._parameters.pop("cost_pi"))
+        # Each bid sums its own products, never the competing bids.
+        cols = torch.arange(K).expand(n, K).clone()
+        sigma = self._parameters.pop("cost_sigma")
+        if hidden != K:
+            sigma = nn.Parameter(sigma[..., :K].contiguous(), requires_grad=False)
+        self.sigma = Ports(hidden, cols, sigma)
+
+    @property
+    def cost_pi(self):
+        return self.pi.rf_weights
+
+    @property
+    def cost_sigma(self):
+        return self.sigma.rf_weights
+
+    def align(self, state, prefix):
+        """A column number is meaningless without the matching port table."""
+        key = prefix + 'operator_names'
+        if key not in state:
+            return
+        if prefix + 'pi.rf_indices' not in state:
+            raise ValueError('Dense chooser checkpoint requires retraining with sparse Attention')
+        if torch.equal(state[key].cpu(), self.operator_names.cpu()):
+            return
+        old = bytes(state[key].cpu().tolist()).decode().split('\0')
+        if len(set(old)) != len(old):
+            raise ValueError('ambiguous cost critic checkpoint')
+        # Remap established rows by operator name. Restart discovery on
+        # a changed menu rather than assigning a nursery to another bid.
+        fresh = self.state_dict()
+        for name in ('coverage', 'bias', 'pi.rf_indices', 'pi.rf_weights',
+                     'sigma.rf_indices', 'sigma.rf_weights'):
+            src = state[prefix + name]
+            rows = src.reshape(len(old), -1)
+            target = fresh[name].to(src).reshape(len(self.names), -1)
+            aligned = torch.stack([rows[old.index(op)] if op in old else target[i]
+                                   for i, op in enumerate(self.names)])
+            state[prefix + name] = aligned.view_as(fresh[name])
+        for name, layer in (('pi.', self.pi), ('sigma.', self.sigma)):
+            for buf in ('rf_previous', 'rf_stability', 'seats'):
+                state[prefix + name + buf] = fresh[name + buf].clone()
+            ix, w = (state[prefix + name + k] for k in ('rf_indices', 'rf_weights'))
+            state[prefix + name + 'candidate_weight'] = layer.seed(layer.seats.to(ix.device), ix, w)
+        state[key] = fresh['operator_names'].clone()
+
+    def columns(self):
+        signed = self.sigma.matrix(0, self.hidden)
+        return signed[:, None], (1. - signed.abs().sum(0)).clamp_min(0.)
+
+    def evaluate(self, state):
+        with torch.autocast(state.device.type, enabled=False):
+            logs = self.memberships(state)
+            pos, neg = (v.unflatten(-1, (-1, self.hidden)) for v in self.pi.products(logs))
+            signed = self.columns()[0][:, 0]
+            if self.normalized:
+                pos, neg = self._partition(pos, neg)
+                q = (pos * signed.relu() + neg * (-signed).relu()).sum(-1)
+                return q, logs, pos, neg, q
+            z = ((pos-neg) * signed).sum(-1) + self.bias[:, 0] - self.bias[:, 1]
+            return z.tanh(), logs, pos, neg, z
+
+    def control(self, width):
+        from SigmaPiOperator import cost_pi_inverse
+        if not width:
+            return self.cost_pi.new_empty(len(self.names), 0, self.hidden)
+        w = self.pi.matrix(self.inputs - width - 3, width)
+        return cost_pi_inverse(w.view(len(self.names), self.hidden, width))
+
+    def seen_inverses(self, action, active):
+        # Offline trajectory diagnostics expect a full input-shaped answer.
+        # The online path consumes only the small field map above.
+        return F.pad(self.control(self.field_width), (0, 0, self.inputs-self.field_width-3, 3))
+
+    def selected(self, state, at):
+        _, logs, p, n, z = self.evaluate(state)
+        row = torch.arange(len(at), device=at.device)
+        return logs, p[row, at], n[row, at], z[row, at]
+
+    def local_change(self, at, logs, dp, dn, ds, submit, lanes, active):
+        pi = self.pi
+        ids = pi.rf_indices.view_as(self.cost_pi)[at]
+        if lanes is None:
+            lanes = torch.arange(len(at), device=at.device)
+        def read(x):
+            return x[lanes[:, None, None], ids.clamp_min(0)].masked_fill(ids < 0, 0.)
+        a, b = logs.unbind(1)
+        left, right = read(a), read(b)
+        same = dp[..., None] * left + dn[..., None] * right
+        cross = dp[..., None] * right + dn[..., None] * left
+        dw = torch.where(self.cost_pi[at] >= 0, same, -cross)
+        dw = dw / (left.square() + right.square()).sum(-1, keepdim=True).clamp_min(1.e-6)
+        if submit is not None:
+            # Route only the few nursery witnesses through full-domain GEMMs.
+            op, unit = pi.seats // self.hidden, pi.seats % self.hidden
+            mask = ((at[None] == op[:, None]) & active).float()
+            gain = logs.square().sum((1, 2)).clamp_min(1.e-6)
+            # Simultaneous witnesses share one log row. Reduce their errors
+            # before the wide operation, never replicate logs per WFF node.
+            scale = mask / mask.sum(1, keepdim=True).clamp_min(1)
+            def collapse(value):
+                return value.new_zeros(len(unit), len(logs)).index_add_(
+                    1, lanes, value[:, unit].T * scale) / gain
+            u, v = collapse(dp), collapse(dn)
+            submit(pi.candidate_weight, torch.where(pi.candidate_weight >= 0,
+                u @ a + v @ b, -(u @ b + v @ a)))
+            mask = ((at[None] == self.sigma.seats[:, None]) & active).float()
+            submit(self.sigma.candidate_weight, (mask @ ds) / mask.sum(1, keepdim=True).clamp_min(1))
+        cols = self.sigma.rf_indices[at]
+        return dw, ds.gather(1, cols.clamp_min(0)).masked_fill(cols < 0, 0.)
 
 
 class AttentionNetwork(nn.Module):
@@ -359,15 +508,17 @@ class AttentionNetwork(nn.Module):
             if not self.field_rank:
                 raise ValueError('attentionDownward supports at most 32 conceptual orders')
             self.field_width = 2 * self.field_rank * orders
-            self.downward = sigma_pi_stack(self.width, self.field_width, min(32, self.width))
+            from AttentionRF import Downward
+            self.downward = (Downward(self.width, self.field_width) if self.sigma_pi_critic else
+                             sigma_pi_stack(self.width, self.field_width, min(32, self.width)))
         if self.sigma_pi_critic:
             names = operation_layer._rule_owner.rule_names
             if len(names) != menu_size:
                 raise ValueError('Attention menu and cost critic disagree')
             # The critic reads the encoding (the focus idea of the last
             # pump among proprioception's rows), the field and the phase.
-            self.critic = OperatorCritic(names, self.width + self.field_width + 3,
-                int(TheXMLConfig.training('sigmaPiCostHidden', 8)),
+            self.critic = SparseCritic(names, self.width + self.field_width + 3,
+                int(TheXMLConfig.training('sigmaPiCostHidden', 8)), field_width=self.field_width,
                 forest=(getattr(operation_layer._rule_owner, 'learned_legality', False)
                         and not TheXMLConfig.get('architecture.parallelWff', default=False)
                         and not operation_layer._rule_owner.motor_output_enabled()))
@@ -658,11 +809,11 @@ class AttentionNetwork(nn.Module):
             contact = () if contact is None else (contact,)
             state = torch.cat((h, *contact, phase.to(h)), 1).detach().float()
             cost = None if torch.compiler.is_compiling() else getattr(self.critic, '_compiled_cost', None)
-            q = self.critic(state) if cost is None else cost(self.critic, state)
+            q, *receipt = self.critic.evaluate(state) if cost is None else cost(self.critic, state)
             logits = -self.SIGMA_PI_LOGIT_SCALE * q
             scores = logits[:, :-1]
             return AttentionRound(scores, encoded,
-                                  logits[:, -1:].expand(-1, 3), (state, q))
+                                  logits[:, -1:].expand(-1, 3), (state, q, *receipt) if self.training else (state, q))
         idle = None if self.idle_head is None else F.linear(h, self.idle_head, self.idle_bias)
         scores = self.scores(h)
         return AttentionRound(scores, encoded, idle, self.predict_value(h))

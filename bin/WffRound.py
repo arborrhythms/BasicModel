@@ -250,7 +250,7 @@ def finish(grammar):
 
 
 def credit(language, chooser, tape, cursor, features, chosen, cost, episode,
-           active, stroke, unit, pushing, edits, grammar, node, rule, *, write_if=None):
+           active, stroke, unit, pushing, edits, grammar, node, rule, *, write_if=None, receipt=None):
     """One transition, one Bellman target and all actual commands on the page."""
     tree = grammar[2][0]
     heads = chooser._rule_menu_columns[chooser.r_reduce:]
@@ -262,4 +262,6 @@ def credit(language, chooser, tape, cursor, features, chosen, cost, episode,
                        torch.where(pushing, C.at(tree), -1)[:, None], edits.understand[:, None],
                        torch.where(edits.unary >= 0, edits.targets, -1)), 1)
     count = (actions >= 0).sum(1) + (stroke >= 0).long() + (node >= 0).long()
-    return tape.record(cursor, features, chosen, cost + unit*count, episode, active, stroke, actions, nodes, write_if=write_if)
+    extra = {} if receipt is None else dict(receipt=receipt)
+    return tape.record(cursor, features, chosen, cost + unit*count, episode, active,
+                       stroke, actions, nodes, write_if=write_if, **extra)

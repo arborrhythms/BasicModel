@@ -8280,7 +8280,7 @@ class BasicModel(BaseModel):
             encoding._compiled_stm = _compile_region(type(encoding).stm, static=True)
             encoding._compiled_roots = _compile_region(type(encoding).root_view, static=True)
         if critic is not None:
-            critic._compiled_cost = _compile_region(type(critic).forward, static=True)
+            critic._compiled_cost = _compile_region(type(critic).evaluate, static=True)
         _lang = getattr(self, "languageSpace", None)
         if _lang is not None and hasattr(_lang, "sync_enabled_tree_ops"):
             _lang.sync_enabled_tree_ops()
@@ -17701,6 +17701,7 @@ class BasicModel(BaseModel):
                                   or self.dynamic_batch_rounds > 0 or bool(
                                       TheXMLConfig.get("architecture.training.continuousRefill", default=False)))
         self.opening_everything = TheXMLConfig.get("architecture.openingEverything", default=True)
+        self.world_model_inversion = TheXMLConfig.get("architecture.worldModelInversion", default=True)
         self.two_way_pump = TheXMLConfig.get("architecture.twoWayPump", default=False)
         self.parallel_wff = TheXMLConfig.get("architecture.parallelWff", default=False)
         self.wff_assignments = int(TheXMLConfig.get("architecture.wffAssignments", default=8))

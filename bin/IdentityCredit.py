@@ -29,7 +29,11 @@ def teach(step, critic, index, features, target, active):
     """Direct signed targets bypass the nonnegative Bellman horizon scaling."""
     with torch.autocast(features.device.type, enabled=False):
         actions = torch.full_like(active, index, dtype=torch.long)
-        dp, ds, db, _ = critic.corrections(features.float(), actions, target.float(), active)
+        # A direct identity target trains the bid, never its input.
+        empty = features.new_empty(len(critic.names), 0, critic.hidden, dtype=torch.float32)
+        extra = dict(submit=step.q) if hasattr(critic, 'control') else {}
+        dp, ds, db, _ = critic.corrections(features.float(), actions, target.float(), active,
+                                          op_inverse=empty, **extra)
         scale = active.sum().clamp_min(1)
         for param, change in zip((critic.cost_pi, critic.cost_sigma, critic.bias), (dp, ds, db)):
             step.accumulator(param, 'Q')[index].add_(change.sum(0) / scale)

@@ -1,0 +1,166 @@
+"""Narrow Attention topology, local publication and pump isolation."""
+from types import SimpleNamespace as NS
+
+import torch
+
+from AttentionNetwork import SparseCritic
+from AttentionRF import Downward
+from LocalLearning import LocalTrainingStep
+from ViterbiCredit import OnlineCredit
+
+
+def test_nursery_discovers_an_unwired_literal_and_publishes_only_at_break():
+    head = Downward(4096, 32)
+    bank = head.stages[0].pi
+    assert bank.rf_weights.shape == (32, 8)
+    x = torch.zeros(2, 4096)
+    x[:, -1] = 1
+    assert not (bank.rf_indices == 4095).any()
+    assert bank.project(x)[:, bank.seats].gt(0).all()
+    original = bank.seats.clone()
+    for _ in range(2):
+        updates = {}
+        bank.learn(x, torch.ones(2, 32), lambda p, change: updates.update({p: p + change}))
+        bank.adopt(updates, .25)
+        assert not (bank.rf_indices == 4095).any()
+        for p, value in updates.items():
+            p.copy_(value)
+    assert (bank.rf_indices[original] == 4095).any(-1).all()
+    assert not torch.isin(original, bank.seats).any()
+    assert bank.project(x)[:, original].gt(0).all()
+    bank.rf_indices[original] = -1
+    for y in bank.products(torch.rand(2, 2, 4096).log()):
+        assert not y[:, original].any()
+
+
+def test_decision_uses_frozen_maps_and_existing_products(monkeypatch):
+    import SigmaPiOperator
+    critic = SparseCritic(('read', 'write'), 1035, 8, field_width=8, forest=False)
+    critic.cost_sigma.fill_(.25)
+    net = NS(critic=critic, downward=Downward(1024, 8), field_width=8)
+    for layer in (critic.pi, critic.sigma, net.downward.stages[0].pi, net.downward.stages[0].sigma):
+        assert layer.rf_indices.size(-1) == 8
+        assert layer.candidate_weight.size(-1) == layer.inputs
+    step = LocalTrainingStep(.01)
+    step.begin_online(net)
+    def forbidden(*args, **kwargs):
+        raise AssertionError('inverse or replay in a pump')
+    monkeypatch.setattr(SigmaPiOperator, 'cost_pi_inverse', forbidden)
+    monkeypatch.setattr(SigmaPiOperator.Operator, 'inverse', forbidden)
+    x = torch.randn(16, critic.inputs)
+    book = OnlineCredit.empty(x, len(x), critic.inputs, 1024, critic=critic)
+    zero = torch.zeros(len(x), dtype=torch.long)
+    active = zero == 0
+    q, *receipt = critic.evaluate(x)
+    monkeypatch.setattr(critic, 'memberships', forbidden)
+    for turn in range(3):
+        clock = zero + turn
+        book.bootstrap(step, net, clock, zero, active, q, q.isfinite())
+        book = book.record(clock, x, zero, x[:, 0], zero, active, zero + 1, receipt=receipt)
+    book.close(step, net, torch.rand(len(x)), 0.)
+    assert not critic.coverage.any()
+    step.publish_offline()
+    assert critic.coverage.tolist() == [48, 48, 0]
+    assert net.downward.stages[0].sigma.weight.ne(0).any()
+
+
+def test_disabled_world_inversion_keeps_live_clock(tmp_path, monkeypatch):
+    from Assessment import begin_echo_lesson
+    from test_item18_expect import lesson
+    from test_item17_places import nominate
+    import GraphPump
+    model = lesson(tmp_path, monkeypatch, 'look enqueue act done',
+                   architecture_overrides={'worldModelInversion': 'false', 'twoWayPump': 'true'})
+    try:
+        assert not model.world_model_inversion
+        begin_echo_lesson(model, include_act=True)
+        model.eval()
+        nominate(model, ('alpha',))
+        calls = []
+        advance = GraphPump.advance
+        def observe(*args):
+            calls.append(1)
+            return advance(*args)
+        def forbidden(*args, **kwargs):
+            raise AssertionError('unexpected descent')
+        monkeypatch.setattr(GraphPump, 'advance', observe)
+        monkeypatch.setattr(model.symbolSpace, 'reverse', forbidden)
+        model.understand(model.inputSpace.prepInput(['alpha']))
+        assert calls
+    finally:
+        model.End()
+
+
+def test_tiled_pyramid_preserves_lane_reduction():
+    from PyramidMatch import match
+    x = torch.rand(5, 1024, 1024)
+    y = torch.rand_like(x)
+    result = match(x, y, [1, 2])
+    for i, expected in enumerate(zip(*(match(a[None], b[None], [1, 2])
+                                       for a, b in zip(x, y)))):
+        assert torch.equal(result[i], torch.cat(expected))
+
+
+def test_sparse_checkpoint_preserves_topology_and_products():
+    critic = SparseCritic(('first', 'second'), 83, 8, field_width=16, forest=True)
+    state = torch.randn(3, 83)
+    replica = SparseCritic(('first', 'second'), 83, 8, field_width=16, forest=True)
+    replica.load_state_dict(critic.state_dict())
+    torch.testing.assert_close(replica(state), critic(state), rtol=0, atol=0)
+    compiled = torch.compile(replica.evaluate, backend='aot_eager', fullgraph=True)
+    torch.testing.assert_close(compiled(state), critic.evaluate(state), rtol=0, atol=0)
+
+
+def test_native_bank_clocks_survive_repeat_without_mutating_opening():
+    from SigmaPiOperator import Operator, counted_scan
+    banks = [Operator(torch.eye(3), lazy=True, record=True) for _ in range(2)]
+    x = torch.rand(3, 2)
+    for op in banks:
+        op.bounded_samples = True
+        op.sample_live = op.sample_mass = None
+    banks[1].record_sample(x, x)
+
+    def tick(state):
+        t, = state
+        for op in banks:
+            op.sample_live = t < 3
+            op.record_sample(x, x)
+        return (t + 1,)
+
+    def repeat(step, state, count, session, *, standalone):
+        opening = state[-1]
+        for _ in range(count):
+            state = step(state)
+        assert opening.tolist() == [1, 2]
+        return state
+
+    first = tick((torch.zeros((), dtype=torch.long),))
+    end, = counted_scan(NS(repeat=repeat), banks, tick, first, 6, None, standalone=False)
+    assert int(end) == 7
+    assert [int(op.sample_mass) for op in banks] == [3, 4]
+
+
+def test_prior_issuer_map_matches_fp32_under_cpu_autocast():
+    critic = SparseCritic(('read', 'write'), 267, 8, field_width=8, forest=False)
+    critic.normalized = True
+    head = Downward(256, 8)
+    for p in (critic.cost_sigma, critic.sigma.candidate_weight, head.stages[0].sigma.weight):
+        p.uniform_(.01, .1)
+    network = NS(critic=critic, downward=head, field_width=8)
+    x = torch.rand(4, critic.inputs)
+    zero = torch.zeros(len(x), dtype=torch.long)
+    active = zero == 0
+    q, *receipt = critic.evaluate(x)
+    book = OnlineCredit.empty(x, 4, critic.inputs, 256, critic=critic)
+    for clock in (zero, zero + 1):
+        book = book.record(clock, x, zero, x[:, 0], zero, active, zero + 1, receipt=receipt)
+
+    def update(amp):
+        step = LocalTrainingStep(.01)
+        with torch.autocast('cpu', dtype=torch.bfloat16, enabled=amp):
+            step.begin_online(network)
+            book.close(step, network, x[:, 1], 0.)
+        return step.changes[head.stages[0].pi.weight]['Q']
+    plain = update(False)
+    assert plain.ne(0).any()
+    torch.testing.assert_close(plain, update(True), rtol=0, atol=0)

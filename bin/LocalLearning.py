@@ -37,7 +37,7 @@ def shared_change(change, value):
 
 
 @torch.no_grad()
-def stage_target(stage, x, error, submit):
+def stage_target(stage, x, error, submit, *, input_credit=True):
     """One local stage. Recompute from the frozen version, without a tape."""
     from Layers import membership_log
     from InverseLearning import dense_change
@@ -78,13 +78,15 @@ def stage_target(stage, x, error, submit):
             raised = (diff / denom).reshape(-1, pi.nOutput).mean(0)
             submit(pi.biasWeight, magnitude_step(pi.biasWeight, -raised))
         submit(pi.raw, proposal.T[None])
+        if not input_credit:
+            return None
         # The same change in the logs of what the Pi read.
         back = pi.restore(pi.operator().inverse(diff.movedim(-1, 0)).movedim(0, -1))
         return x * back.clamp(-1., 1.)
 
 
 @torch.no_grad()
-def teach(stack, x, error, submit):
+def teach(stack, x, error, submit, *, input_credit=True):
     """Transport explicit corrections across local boundaries, including the entry."""
     # Empty routed groups supply no witnesses, including for the bias mean.
     if x.numel() == 0:
@@ -94,14 +96,18 @@ def teach(stack, x, error, submit):
         source = x
         for j in range(i):
             source = stages[j]._direct(source)
-        error = stage_target(stages[i], source, error, submit)
+        error = stage_target(stages[i], source, error, submit,
+                             input_credit=input_credit or i != 0)
     return error
 
 
-def real_target(stack, source, error, submit):
+def real_target(stack, source, error, submit, *, input_credit=True):
     """Read a signed feature through the same membership chart as sigma_pi_read."""
     from SigmaPi4 import smooth_lanes
-    correction = teach(stack, smooth_lanes(source.float()), error.float(), submit)
+    correction = teach(stack, smooth_lanes(source.float()), error.float(), submit,
+                       input_credit=input_credit)
+    if not input_credit:
+        return None
     return correction[..., 0, :] - correction[..., 1, :]
 
 
@@ -165,7 +171,7 @@ def choice_target(chooser, source, rows, errors, submit, *, generation=False):
         change = real_target(chooser.tool_to_hidden, tools, direction, submit)
         submit(chooser.menu_head, torch.zeros_like(chooser.menu_head).index_add(0, rows, direction))
         with torch.autocast(errors.device.type, enabled=False):
-            real_target(chooser.sp_trunk, x, errors.float() @ op.float(), submit)
+            real_target(chooser.sp_trunk, x, errors.float() @ op.float(), submit, input_credit=False)
     else:
         x = torch.cat((read, read, tools, pos), -1)
         h = F.relu(sigma_pi_read(chooser.sp_trunk, x))
@@ -197,14 +203,17 @@ def fixation_target(look, encoded, desired, submit):
 
 
 @torch.no_grad()
-def _stroke_mean(values):
+def _stroke_sum(values):
     """Fix the lane reduction tree independently of the journal stride."""
-    count = values.size(0)
     while values.size(0) > 1:
         n = values.size(0) // 2
         sums = values[:n] + values[n:2*n]
         values = torch.cat((sums, values[-1:])) if values.size(0) % 2 else sums
-    return values[0] / count
+    return values[0]
+
+
+def _stroke_mean(values):
+    return _stroke_sum(values) / values.size(0)
 
 
 @torch.no_grad()
@@ -218,10 +227,12 @@ def stroke_target(motor, encoded, code, feedback, submit, *, prediction=None):
     code, feedback = code.contiguous(), feedback.contiguous()
     accepted = feedback[:, -1:] > 0
     target = F.pad(code.float(), (0, max(0, query.size(1)-code.size(1))))[:, :query.size(1)]
-    err = (F.normalize(target, dim=1) - query) * accepted
+    # Use the same explicit reduction tree for both journal layouts.
+    norm = _stroke_sum(target.square().T)
+    err = (target / norm.sqrt().clamp_min(1.e-12)[:, None] - query) * accepted
     residual = (feedback[:, :-2] - place * motor.where_scale - motor.where_bias) * accepted
-    submit(motor.where_bias, residual.mean(0))
-    submit(motor.where_scale, (residual * place).mean(0))
+    submit(motor.where_bias, _stroke_mean(residual))
+    submit(motor.where_scale, _stroke_mean(residual * place))
     submit(motor.select_bias, ((1-feedback[:, -1:])*accepted).mean().expand_as(motor.select_bias))
     error = torch.cat((err, residual), 1)
     sparse = getattr(motor, 'sparse', None)
@@ -240,7 +251,7 @@ def stroke_target(motor, encoded, code, feedback, submit, *, prediction=None):
         submit(sparse.sigma, torch.stack((corr, -corr), -1) * .5)
         signed = sparse.sigma[..., 0] - sparse.sigma[..., 1]
         submit(sparse.pi, -_stroke_mean(error[..., None, None] * signed[..., None] * lack))
-        submit(sparse.tonic, error.mean(0))
+        submit(sparse.tonic, _stroke_mean(error))
     else:
         scales = (motor.tail_scale, motor.proprio_scale, motor.stm_scale)
         readings = (encoded.tail, encoded.proprio, encoded.stm)
@@ -343,6 +354,7 @@ class OnlineUpdates(NamedTuple):
     base: float
     penalty: float
     reservations: tuple | None
+    transfer: torch.Tensor | None
 
 
 class LocalTrainingStep:
@@ -394,8 +406,12 @@ class LocalTrainingStep:
         critic = network.critic
         width = network.field_width
         with torch.autocast(critic.cost_pi.device.type, enabled=False):
-            inverse = cost_pi_inverse(critic.cost_pi.float())
-            control = inverse[:, -width-3:-3].clone()
+            if hasattr(critic, 'control'):
+                control = critic.control(width)
+                transfer = network.downward.prepare(control) if width else None
+            else:
+                control = cost_pi_inverse(critic.cost_pi.float())[:, -width-3:-3]
+                transfer = None
         reservations = None
         if critic.forest and TheXMLConfig.get('architecture.bindTargetCritic', default=False):
             reservations = (critic.cost_pi.new_zeros(pages, critic.inputs),
@@ -403,7 +419,7 @@ class LocalTrainingStep:
         self._td = OnlineUpdates(control, torch.zeros_like(critic.coverage),
             tuple(torch.zeros_like(p) for p in (critic.cost_pi, critic.cost_sigma, critic.bias)),
             {}, critic.coverage.new_zeros(()), round_cost(), illegal_operator_cost(),
-            reservations)
+            reservations, transfer)
 
     def finish_online(self, network):
         """Average by actual witnesses once, independently for each operator."""
@@ -415,7 +431,12 @@ class LocalTrainingStep:
             self.simplex.add(critic.cost_sigma)
         for p, change in zip((critic.cost_pi, critic.cost_sigma, critic.bias), td.deltas):
             divisor = td.coverage.clamp_min(1).view(-1, *([1] * (p.ndim-1)))
-            self.q(p, change / divisor)
+            change.div_(divisor)
+            group = self.changes.setdefault(p, {})
+            if 'Q' in group:
+                group['Q'].add_(change)
+            else:
+                group['Q'] = change
         for p, change in td.downward.items():
             self.q(p, change / td.links.clamp_min(1))
         self.stats.setdefault(critic.coverage, torch.zeros_like(td.coverage)).add_(td.coverage)
@@ -454,28 +475,45 @@ class LocalTrainingStep:
             if not len(at):
                 return
         # Bound hidden x input intermediates even on a wide WFF frontier.
-        block = max(1, (1 << 22) // (critic.hidden * critic.inputs))
-        for start in range(0, len(lane), block):
-            idx = lane[start:start+block]
-            action = actions[start:start+block]
-            active = take[start:start+block]
-            choice = action.clamp_min(0)
-            dw, ds, db, change = critic.corrections(
-                features.index_select(0, idx), action, goals.index_select(0, idx), active,
-                op_inverse=td.control, input_role='control')
-            td.coverage.index_add_(0, choice, active.float())
-            for dest, delta_ in zip(td.deltas, (dw, ds, db)):
-                dest.index_add_(0, choice, delta_)
-            dx.index_add_(0, idx, change)
+        def submit(p, delta_):
+            if p not in td.downward:
+                td.downward[p] = torch.zeros_like(p)
+            td.downward[p].add_(delta_)
+        choice = actions.clamp_min(0)
+        cached = {}
+        sparse = hasattr(critic, 'control')
+        if decision.logs is not None:
+            if sparse:
+                cached['lanes'] = lane
+            cached['receipt'] = (decision.logs if sparse else decision.logs.index_select(0, lane),
+                                 decision.positive[lane, choice], decision.negative[lane, choice],
+                                 decision.logits[lane, choice])
+        if sparse:
+            cached.update(with_direction=td.transfer is not None, submit=submit)
+        dw, ds, db, change = critic.corrections(
+            features if 'lanes' in cached else features.index_select(0, lane),
+            actions, goals.index_select(0, lane), take,
+            op_inverse=td.control, input_role='control', **cached)
+        td.coverage.index_add_(0, choice, take.float())
+        for dest, delta_ in zip(td.deltas, (dw, ds, db)):
+            dest.index_add_(0, choice, delta_)
+        if td.transfer is not None:
+            change, direction = change
+        dx.index_add_(0, lane, change)
         if network.downward is not None:
             linked = decision.active & decision.linked
             correction = torch.where(linked[:, None], dx, 0.).clamp(-1., 1.)
             td.links.add_(linked.any().float())
-            def submit(p, delta_):
-                if p not in td.downward:
-                    td.downward[p] = torch.zeros_like(p)
-                td.downward[p].add_(delta_)
-            real_target(network.downward, decision.issuer, correction, submit)
+            if td.transfer is None:
+                real_target(network.downward, decision.issuer, correction, submit)
+            else:
+                delta = direction * linked.index_select(0, lane)[:, None]
+                # Functional page replay runs with AMP disabled. Keep this
+                # small composed inverse in the same chart as its factors.
+                with torch.autocast(delta.device.type, enabled=False):
+                    moved = td.transfer.index_select(0, choice) @ delta.float().unsqueeze(-1)
+                lifted = moved.new_zeros(len(features), moved.size(1)).index_add_(0, lane, moved.squeeze(-1))
+                network.downward.teach(decision.issuer, correction, lifted, submit)
 
     @torch.no_grad()
     def cost_credit(self, network, tape, targets):
@@ -498,8 +536,13 @@ class LocalTrainingStep:
             width = network.field_width
             change = dx[1:, :, -width-3:-3]
             correction = torch.where(linked[..., None], change, 0.).clamp(-1., 1.)
-            real_target(network.downward, tape.state[:-1, :, :network.width].flatten(0, 1),
-                        correction.flatten(0, 1), self.q)
+            source = tape.state[:-1, :, :network.width].flatten(0, 1)
+            if hasattr(network.downward, 'prepare'):
+                lift = network.downward.prepare(torch.eye(width, device=dx.device))
+                network.downward.teach(source, correction.flatten(0, 1),
+                                       correction.flatten(0, 1) @ lift.T, self.q)
+            else:
+                real_target(network.downward, source, correction.flatten(0, 1), self.q)
 
     @torch.no_grad()
     def composition(self, layer, ports, code, pair, target, live):
@@ -1075,6 +1118,12 @@ class LocalLearningSession(LocalTrainingStep):
                 if weights in updates:
                     packet.report_bit((updates[weights] == 0).all(),
                                       lambda empty, layer=layer: empty_banks.append(layer) if empty else None)
+        network = getattr(self.model, 'attention_network', None)
+        if network is not None and self.only is None:
+            from AttentionRF import Ports
+            for layer in network.modules():
+                if isinstance(layer, Ports):
+                    layer.adopt(updates, self.model.candidate_shrink)
         self.stage_frames(updates)
         checks = [value.isfinite().all() for value in updates.values() if value.is_floating_point()]
         if loss is not None:

@@ -268,7 +268,8 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
         reading = model.forward(Ascent(owner, bank, activity, previous, field_caps, proprio,
                                        sal.row_lanes, model.expectation_beta,
                                        None if getattr(model, 'parallel_wff', False) else projected[2:4] or None,
-                                       prediction=projected[1] if getattr(model, 'two_way_pump', False) else None,
+                                       prediction=projected[1] if (getattr(model, 'two_way_pump', False)
+                                                                  and getattr(model, 'world_model_inversion', True)) else None,
                                        location=sal.where_when, region=projected[4] if len(projected) > 4 else None,
                                        sensed=projected[5] if len(projected) > 5 else None))
     else:
@@ -1566,7 +1567,8 @@ class Attends:
         else:
             stream_carry = None
             init_cur_live = None
-        world_attention = getattr(self.model, 'two_way_pump', False)
+        world_attention = (getattr(self.model, 'two_way_pump', False) and
+                           getattr(self.model, 'world_model_inversion', True))
         parallel = getattr(self.model, 'parallel_wff', False)
         WffRound = WffCompiler = None
         if parallel:
@@ -1615,7 +1617,8 @@ class Attends:
             cap = max(1, self.model.attention_budget) + 1
             net = s.attention_network
             viterbi_carry = OnlineCredit.empty(inputs.current, B_init * segments,
-                                              net.critic.inputs, net.width if net.downward is not None else 0)
+                                              net.critic.inputs, net.width if net.downward is not None else 0,
+                                              critic=net.critic)
             session.begin_online(net, B_init * segments)
             if parallel:
                 viterbi_carry = viterbi_carry.parallel(STMChunks.entries(grammar[2][0]))
@@ -2050,7 +2053,8 @@ class Attends:
                     cost = cost + mental
                 if not parallel:
                     viterbi_carry = viterbi_carry.record(cursor, features, chosen, cost, episode,
-                                                        active & legal.any(1), scheduled[11][4])
+                                                        active & legal.any(1), scheduled[11][4],
+                                                        receipt=scheduled[11][5])
             slots = (word_at, closed + closing.long(), failed_ops)
             command = GraphPump.Descent(self, inputs, committed_inputs, previous_stm, buffer,
                                         issuing, tree, enabled_tree, ascent[5], held=ascent[8] if len(ascent) > 8 else (),
@@ -2078,7 +2082,8 @@ class Attends:
                 if local_costs and critic:
                     viterbi_carry = WffRound.credit(self.model.languageSpace, state.chooser,
                         viterbi_carry, cursor, features, chosen, cost, episode, active,
-                        scheduled[11][4], immediate, pushing, edits, grammar, node, rule, write_if=write_if)
+                        scheduled[11][4], immediate, pushing, edits, grammar, node, rule, write_if=write_if,
+                        receipt=scheduled[11][5])
             if getattr(s.attention_network, 'downward', None) is not None:
                 net = s.attention_network
                 command = GraphPump.highlight(command, scheduled[-1],
@@ -2165,9 +2170,11 @@ class Attends:
                 result = ContinuousBrick.run(advance, advance(result, located), budget - 1)
             elif page is not None and budget > 1:
                 # First contact reserves local destinations and lazy table reads.
-                result = page.repeat(advance, advance(result, located), budget - 1,
-                                     self.model._inverse_session, standalone=page is not getattr(
-                                         self.model.environment.packet, "mlx_page", None))
+                from SigmaPiOperator import counted_scan
+                result = counted_scan(page, sample_ops, advance, advance(result, located),
+                                      budget - 1, self.model._inverse_session,
+                                      standalone=page is not getattr(
+                                          self.model.environment.packet, "mlx_page", None))
             elif capturing and getattr(self, '_hop_safe', True):
                 result = torch.while_loop(condition, body, result)
             else:
@@ -3269,11 +3276,11 @@ class Attends:
                     chooser._reverse_menu_columns if reverse_open is not None else chooser._reverse_menu_columns[:0],
                     scores.new_full((1,), scores.size(1), dtype=torch.long)))
                 chosen = columns[stages.actions[:, 1]]
-                features, costs = attention.value
+                features, costs, *receipt = attention.value
                 legal = torch.zeros_like(costs, dtype=torch.bool).scatter(
                     1, columns.expand_as(logits), torch.isfinite(logits))
                 stroke = torch.where(operator['stroke'], columns[stages.actions[:, 2]], -1)
-                return (*scheduled, (costs, legal, chosen, features, stroke), *extra)
+                return (*scheduled, (costs, legal, chosen, features, stroke, receipt), *extra)
             return (*scheduled, operator.get('replay'), *extra)
         focus = (inputs.current.new_ones(s.read.rows, len(rows), 2)
                  if committed is None else committed[1])
