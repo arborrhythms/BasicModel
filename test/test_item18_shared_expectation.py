@@ -51,9 +51,18 @@ def test_only_the_concept_owner_builds_the_intuit_map_and_optimizer(tmp_path, mo
         for space in model.conceptualSpaces:
             assert (space.intuit_map is not None) == (space is owner)
             assert not hasattr(space, 'intuit_stack')
+        # The one learner is the local session (4011121613): it keeps no
+        # optimizer groups, holds the map's parameters out of autograd, and
+        # steps each of its Sigma and Pi through the frame it binds.
+        from LocalLearning import LocalLearningSession
         optimizer = model.getOptimizer(lr=.003)
-        from learner_fixtures import one_learner_each
-        assert one_learner_each(owner.intuit_map, optimizer)
+        assert isinstance(optimizer, LocalLearningSession)
+        assert not any(group['params'] for group in optimizer.param_groups)
+        parameters = list(owner.intuit_map.parameters())
+        assert parameters and not any(p.requires_grad for p in parameters)
+        for stage in owner.intuit_map.stages:
+            assert optimizer.predictors[stage.sigma.weight] is stage.sigma
+            assert optimizer.predictors[stage.pi.raw] is stage.pi
         assert not any('intuit_stack' in name for name, _ in model.named_parameters())
     finally:
         model.End(); model.symbolSpace.soft_reset()
