@@ -26,6 +26,12 @@ Instead of buffering an entire sentence of up to `cap` ticks before fitting `Ope
 - **Closing-sentence terminal slot (`[B*S, D] ≈ 17 MiB` at `B=48, S=4`):** Retain only the single final tick of each closed sentence so `score()` applies $c_{\text{terminal}}$ once at sentence close (no multi-tick tape).
 - **Optional $\text{TD}(\lambda)$ eligibility trace:** Because pure 1-step $\text{TD}(0)$ propagates terminal error backward 1 tick per encounter, add a fixed, parameter-shaped eligibility trace (zero time axis) if Stage 5 or serial reading requires faster multi-tick credit on the first encounter.
 
+### 2.1 Selected-Path Inverse Chaining & Multi-Branch Comparison
+
+- **`argmin` selects an invertible network section:** At tick $t$, choosing operator $a_t$ routes execution through a concrete invertible section $f_{a_t}$. Chaining $f_{a_1}^{-1} \circ \dots \circ f_{a_T}^{-1}$ backward from the terminal target produces intermediate targets $s_{T-1}^*, \dots, s_0^*$ and per-branch inverse residuals $\|s_t^* - s_t\|$ using only the tiny STM tree / chosen action-ID trace (as in `ClosedChain`, [ViterbiCredit.py](../../bin/ViterbiCredit.py)), never a `[cap, B*S, 23,500]` `CostTape`.
+- **Branch comparison across compound trees:** A single compound sentence containing multiple phrases (for example, clauses conjoined with an `AND` at the root, or parallel WFF branches) exercises multiple operator sections within one tree. Inverting back down through the root `AND` yields a separate inverse residual for each sub-branch.
+- **Role of online $\text{TD}(0)$ / $\text{TD}(\lambda)$:** `OperatorCritic` aggregates these per-branch inverse residuals alongside step and terminal costs online (supplemented by normal exploration across sentences), allowing `argmin` to compare candidate branches at any state $s_t$ with zero time-indexed `CostTape` and full `SharedEncoding` bandwidth.
+
 ---
 
 ## 3. Online Continuous Control (`network.downward`)
