@@ -137,7 +137,8 @@ def test_basic_model_viterbi_and_sigmapi_xml_roundtrip(tmp_path):
     model, _ = BaseModel.from_config(str(cfg_path), data=Data())
     assert model.attention_network is not None
     assert model.attention_network.viterbi_credit is True
-    assert model.attention_network.value_head is not None
+    # The Sigma/Pi cost critic scores the operators.
+    assert model.attention_network.sigma_pi_critic and model.attention_network.critic is not None
     assert any(isinstance(m, ActivationPredictor) and m.use_sigma_pi for m in model.modules())
 
     try:
@@ -148,15 +149,19 @@ def test_basic_model_viterbi_and_sigmapi_xml_roundtrip(tmp_path):
         model.inputSpace.data.train_output = None
         opt = model.getOptimizer()
         owners = model.objective_parameter_groups(opt)
-        vh_params = tuple(model.attention_network.value_head.parameters())
-        # The sparse graph trains by the inverse: no
-        # optimizer group holds the critic, and the epoch still teaches it.
+        critic = model.attention_network.critic
+        vh_params = (critic.cost_pi, critic.cost_sigma, critic.bias)
+        # The critic learns locally from the cost tape: no
+        # optimizer group holds it, and the epoch still teaches it.
         assert 'chooser' in owners and not any(
             p is vp for group in owners.values() for p in group for vp in vh_params)
+        assert not any(p is vp for group in opt.param_groups for p in group['params'] for vp in vh_params)
         before = [p.detach().clone() for p in vh_params]
+        coverage = critic.coverage.clone()
         model.runEpoch(optimizer=opt, batchSize=2, split='train', max_batches=1)
         assert all(torch.isfinite(p).all() for p in vh_params)
         assert any(not torch.equal(p.detach(), q) for p, q in zip(vh_params, before))
+        assert float((critic.coverage - coverage).sum()) > 0
     finally:
         from util import TheXMLConfig
         TheXMLConfig.set('architecture.viterbiCredit', True)
@@ -256,7 +261,8 @@ def test_occurrence_credit_local_mode_cuts_graph_and_preserves_look_gradients(tm
         finally:
             OccurrenceCredit.forecast = orig_forecast
         forecast_census.assert_boundary()
-        head = tuple(model.attention_network.value_head.parameters())
+        critic = model.attention_network.critic
+        head = (critic.cost_pi, critic.cost_sigma, critic.bias)
         assert head and all(torch.isfinite(p).all() for p in head)
     finally:
         from util import TheXMLConfig
@@ -338,7 +344,7 @@ def test_predictors_sigma_pi_stack_shapes_and_reload():
     att.load_state_dict(att_sd, strict=True)
 
 
-def test_local_bridge_cached_y_and_inverse_session_with_sigmapi_predictors(tmp_path):
+def test_local_bridge_cached_y_and_local_session_with_sigmapi_predictors(tmp_path):
     from Assessment import begin_echo_lesson
     from InverseLearning import _LocalBridge
     from Models import BaseModel
@@ -381,26 +387,24 @@ def test_local_bridge_cached_y_and_inverse_session_with_sigmapi_predictors(tmp_p
         model.inputSpace.data.train_output = None
         opt = model.getOptimizer()
         session = getattr(model, '_inverse_session', None)
-        assert session is not None and len(session.dense) > 0
-        # All SigmaPi4Layer params in LookNetwork / AttentionNetwork are owned by InverseSession, not Adam.
+        assert session is opt and len(session.predictors) > 0
+        # All SigmaPi4Layer params in LookNetwork / AttentionNetwork are owned
+        # by the local session, not an optimizer: its Sigma is one of the
+        # session's dense learners.
         for mod in (model.inputSpace.look_network, model.attention_network):
             for layer_m in mod.modules():
                 if isinstance(layer_m, SigmaPi4Layer):
                     assert all(not p.requires_grad for p in layer_m.parameters())
-                    assert hasattr(layer_m, '_inverse_receipt')
+                    assert session.predictors.get(layer_m.sigma.weight) is layer_m.sigma
         from GradientProjection import receipt as projection_receipt
-        before_weights = [
-            p.detach().clone()
-            for t in session.dense
-            for p in t.stack.parameters()
-        ]
+        before_weights = [p.detach().clone() for p in session.predictors]
         model.runEpoch(optimizer=opt, batchSize=2, split='train', max_batches=1)
         proj = projection_receipt(model)
         assert isinstance(proj, dict)
         # Zero-autograd SigmaPi4Layer weights must not be Adam-owned projection targets.
-        dense_ids = {id(p) for t in session.dense for p in t.stack.parameters()}
+        dense_ids = {id(p) for p in session.predictors}
         assert all(id(p) not in dense_ids for p in opt.param_groups[0]['params'])
-        after_weights = [p.detach() for t in session.dense for p in t.stack.parameters()]
+        after_weights = [p.detach() for p in session.predictors]
         assert all(torch.isfinite(a).all() for a in after_weights)
         assert any(not torch.equal(b, a) for b, a in zip(before_weights, after_weights))
         for layer_m in model.modules():
