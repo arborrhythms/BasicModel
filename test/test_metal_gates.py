@@ -223,6 +223,31 @@ def test_dynamic_attachment_contract_has_no_foreign_table_guard():
         torch.testing.assert_close(compiled(state, rule), expected, atol=0, rtol=0)
 
 
+def test_foreign_contract_graph_uses_only_explicit_tables():
+    import OrderContract as contract
+    from Memory import STMChunks as C
+    from test_item10_order_contract import tree
+
+    def kernel(state, rules, tables):
+        left, right = C.at(state, 1), C.at(state)
+        return (contract.permits(state, rules, left, right, rules < 0, contracts=tables),
+                contract.derive(rules, left, right, 3, contracts=tables))
+
+    def backend(graph, inputs):
+        # AOT eager alone accepts the broken graph on CPU. Inductor then
+        # guards the synthetic globals in the wrong module on Metal.
+        assert not [n.target for n in graph.graph.nodes if n.op == 'get_attr']
+        return graph.forward
+
+    compiled = torch.compile(kernel, backend=backend, dynamic=True, fullgraph=True)
+    for rows in ([4, 7], [7, 4]):
+        state = tree(rows)
+        rules = torch.tensor([contract.rule_id('part')])
+        tables = contract.attachment_tables(state[C.BLOCK_ENDS])
+        torch.testing.assert_close(compiled(state, rules, tables), kernel(state, rules, None),
+                                   atol=0, rtol=0)
+
+
 def test_new_percept_after_drain_is_independent_of_exploration_draws():
     from Layers import RadixLayer
     from check_ring_parity import parameter_errors

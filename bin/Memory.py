@@ -1276,7 +1276,7 @@ class STMChunks:
 
 
     @staticmethod
-    def apply_choice(state, choice, *, operand_actions=None):
+    def apply_choice(state, choice, *, operand_actions=None, contracts=None):
         """A rule's node in the tree. A binary rule reads the last two entries
         of the vine and leaves one new node in their place whose left and
         right are the two it read: they leave the vine and hang under it. A
@@ -1301,7 +1301,7 @@ class STMChunks:
         contract = getattr(choice, 'rule_id', None)
         if contract is not None:
             from OrderContract import permits
-            legal = permits(state, contract, first, torch.where(binary, newest, -1), bind)
+            legal = permits(state, contract, first, torch.where(binary, newest, -1), bind, contracts=contracts)
             binary, unary = binary & legal, unary & legal
         state, fresh = STMChunks.allocate_chunk(state, (binary & (older >= 0)) | (unary & (chosen >= 0)))
         node = fresh
