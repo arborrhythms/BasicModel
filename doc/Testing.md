@@ -13283,6 +13283,12 @@ Two stale precompiled Inductor headers under the temporary `torchinductor` folde
 **Failing at `bd09012195` too, not investigated in this round, 10.** `test_item14_symbolize.py::test_interpret_sits_above_symbolize_and_symbolize_above_a_word` (`symbolize requires an uninterpreted leaf`); `test_item18_trust.py::test_51_…[False]`, `::test_52_…` (passed when rerun alone) and `::test_54_…` (`LTM0 construction capacity exhausted`); `test_math_chain_section14.py`; `test_operators_final_b.py`; `test_output_path_supervised.py`, three cases; `test_property_configuration.py::test_configuration_without_property_element_binds_at_first_sentence`.
 
 
+### Removed after the sweep, on Alec's rulings
+
+`ExtendPrototype` and `Layers.MeronymicFoldAdapter` were ruled obsolete on 2026-12-21. Removed: `bin/ExtendPrototype.py`, the adapter class, `Legacy.PiLayer2`, `SigmaLayer2`, `PiLayer3` and `SigmaLayer3` (31 files, 4921 lines), seven test files whose only subject they were (`test_item13_extend_prototype.py`, `test_item13_recurrent_lamps.py`, `test_item13_lamp_illumination.py`, `test_meronymic_butterfly.py`, `test_word_base_mereology.py`, `test_pi2_sigma2_folds.py` and the probe `reverse_selector_probe.py`) and 17 tests inside kept files. `test_retired_names.py` and `test_sigma_pi_everywhere.py` now assert the names stay absent. Also removed: `test_2_first_document_matches_recorded_object_readings`, its recording and `test/comprehension_replay.py`, whose subject `CaseBank` is gone.
+
+Checked one file at a time with the CPU environment of the section above: `test_item17_layers.py` 7 passed, `test_item17_order_zero.py` 19, `test_item17_spread.py` 15, `test_item17_sparse_ldu.py` 8, `test_retired_names.py` 1, `test_reference_table.py` 2 and 1 skipped (its standing slow mark), `test_registration_drift.py` 1, `test_sigma_pi_everywhere.py` 4, `test_serial_stm_split.py` 4, `test_step4_solve_free.py` 9, `test_cs_reentrancy.py` 2, `test_pi_sigma_ownership.py` 2, `test_ps_single_arg_refactor.py` 3, `test_lexical_gate_lift_lower.py` 5, `test_invertibility_contract.py` 18, `test_contractive_linear.py` 19; collection of the whole suite has no import error (9486 cases). These removals came after the complete sweep above and are not covered by it.
+
 ## Independent literal DNF phase 1
 
 CPU review from `292bc0dab5`. Dense layers alone changed. Conceptual-order

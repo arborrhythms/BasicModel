@@ -248,7 +248,7 @@ unresolved in this matched test.
 
 ### Two-pass lamp experiment
 
-The [recurrent lamp experiment](../../test/test_item13_recurrent_lamps.py) uses
+The recurrent lamp experiment (`test_item13_recurrent_lamps.py`, removed 2026-12-21) uses
 one existing Π–Σ stage twice with shared weights at both lamp locations. The
 first pass receives the verb cue. The second receives its output, the selected
 participant, and both lamps’ initial intensities. The later percept supplies

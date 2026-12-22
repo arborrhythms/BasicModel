@@ -1,6 +1,6 @@
 # Item 1.3 Operator Specification: Unified `OPERATION` and `MUX` (`extend()`)
 
-*Companion specification to [the shared `extend()` proposal](../extend_proposal.md) and prototype [ExtendPrototype.py](../../bin/ExtendPrototype.py) (2026-11-28).*
+*Companion specification to [the shared `extend()` proposal](../extend_proposal.md) and prototype `ExtendPrototype.py` (removed 2026-12-21) (2026-11-28).*
 
 ## 1. Core Unification: Two Primitives Across Two Subspaces
 
@@ -50,7 +50,7 @@ Commit `71441ceec9` moved Step 4 of Item 1.4 ("Verbs as operations", [the item 1
 
 - **~24 learned verb classes over `(now, one step back)` pairs (§9.6.3, §9.17.1) ↔ subspace `OPERATION(e_T)` + `MUX`:** The ~24 learned verb classes in Π–Not–Σ over `(now, delayed)` pairs form the learned basis and attractors of the temporal-change subspace $\mathcal{T}$. Placing a verb word on the stack selects/invokes its class's `OPERATION` inside $\mathcal{T}$ (allowing `ADV(VP)` modification before participant binding), and `MUX(NP, VP)` applies the change to the noun with Π–Not–Σ affordance gating.
 - **Verb extension ("map of `running()` to the extension of 'things that run'"):** `extend(e_S, VP)` maps a verb's temporal intension in $\mathcal{T}$ to its generic event/change extension, while `TemporalVerbPiNotSigma` over `(before, now)` concept pairs classifies observed transitions into the verb's extension.
-- **Toy test of "verbs as the Not on the pair of now and one step back":** [ExtendPrototype.py](../../bin/ExtendPrototype.py) exercises this toy directly via `TemporalVerbPiNotSigma` (`PiLayer3` + `NotLayer3` + `SigmaLayer3` over `(before_pt, now_pt)`, recognizing held-out `(unicorn_before, unicorn_running)` as `'run'`); wiring this into the live unit-delay columns of the production concept store remains for the production build.
+- **Toy test of "verbs as the Not on the pair of now and one step back":** `ExtendPrototype.py` (removed 2026-12-21) exercises this toy directly via `TemporalVerbPiNotSigma` (`PiLayer3` + `NotLayer3` + `SigmaLayer3` over `(before_pt, now_pt)`, recognizing held-out `(unicorn_before, unicorn_running)` as `'run'`); wiring this into the live unit-delay columns of the production concept store remains for the production build.
 
 ---
 
@@ -108,7 +108,7 @@ The [integrated language design](2026-12-04-new-proposal-for-language.md#what-ea
 
 ## 5. `MUX` = Shared `extend()` with Π–Not–Σ Affordance Gating
 
-`MUX(s_point, t_point)` cannot be blind vector addition: pasting `run`'s dynamic change onto a legless `fish` would hallucinate `gait_stride=FOR`. Instead, `MUX` performs three coordinated steps inside the Π–Not–Σ hierarchy (`PiNotSigmaMux` in [ExtendPrototype.py](../../bin/ExtendPrototype.py)):
+`MUX(s_point, t_point)` cannot be blind vector addition: pasting `run`'s dynamic change onto a legless `fish` would hallucinate `gait_stride=FOR`. Instead, `MUX` performs three coordinated steps inside the Π–Not–Σ hierarchy (`PiNotSigmaMux` in `ExtendPrototype.py` (removed 2026-12-21)):
 
 1. **Spatial descent (once):** `base_ext = hierarchy.extend(s_point)` descends from $\mathcal{S}$ through order-2 kinds to phenomenal traits (`legs`, `horn`, `hooves`, `mane`, ...).
 2. **Temporal change decoding:** `temporal_stage(t_point)` decodes $\mathcal{T}$ centered at `e_T` into proposed phenomenal deltas (`delta_basic`, `delta_kinds`) and learned replace-gates (`replace_basic`, `replace_kinds`) so dynamic features can be overwritten regardless of starting state (`rest_before` vs `calm_before`) while untouched intrinsic coordinates keep zero change.
@@ -128,7 +128,7 @@ With `OPERATION` factored by subspace and `MUX` shared across candidates:
 
 ## 7. Prototype Measurements
 
-Observed on [ExtendPrototype.py](../../bin/ExtendPrototype.py) and [test_item13_extend_prototype.py](../../test/test_item13_extend_prototype.py) (unpinned runs):
+Observed on `ExtendPrototype.py` (removed 2026-12-21) and `test_item13_extend_prototype.py` (removed 2026-12-21) (unpinned runs):
 
 - **Experiment 1A (held-out *the unicorn ran*, `unicorn` unseen in all intransitive verbs and `chase`):**
   - Shared `extend(run(unicorn))`: `dynamic_acc=1.000`, `intrinsic_acc=1.000`, `mse=0.0001`, `horn_for=0.904`, `gait_for=0.943`, `fast_for=0.941`, `horned=0.875`, `running_event=0.912`, `kinds_acc=1.000`.
@@ -174,7 +174,7 @@ Once Item 1.4's verbs are built, Item 1.3 collapses the four-form operator contr
 
 ## 10. Prototype Lessons, Open Questions, and Landing Gates
 
-### Four engineering lessons from [ExtendPrototype.py](../../bin/ExtendPrototype.py)
+### Four engineering lessons from `ExtendPrototype.py` (removed 2026-12-21)
 
 1. **OOD disentanglement in Π–Not–Σ:** Atomic 1-hot Π seats (`[:atomic]`) must start clean (no off-diagonal init noise) and carry lower L1 regularization than `few=2` conjunctive seats (`[atomic:]`). Otherwise unseen compositions (`unicorn + run`) entangle rare traits (`horn`) with resting features (`¬speed_fast`).
 2. **Constant-feature nullspace in affine chart operators:** On dimensions constant across training (`before == after == -1.35`), `gain * (-1.35) + shift = -1.35` leaves a nullspace that shrinks unseen `+1.35` toward `0.50` unless `log_scale` (L1 + L2) and paired Householder reflections `(ref[0::2] - ref[1::2])^2` are regularized toward identity.
