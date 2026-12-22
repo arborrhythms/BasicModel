@@ -13219,6 +13219,70 @@ Final check, `-m pytest test/test_where_two_place.py test/test_teacher_gate.py t
 
 The signs are right in 3 or 4 of the 4 cases and the loss falls, slowly. Cause: a normalized `Pi4` shares a total of 1 over its `2 × hidden` lanes, so each product is near 0.04; the Sigma step is the error times that input, scaled by `lr/sqrt(nInput)` and divided by the square root of the readout gain, and the gain reaches its cap of 20 by step 100, after which the weights move about 0.02 in 300 steps. A trial (not on the branch) that divides the Sigma step by the energy of the products it read gives 0.68, 0.75, 0.80 (`pairs=1`) and 0.63, 0.56, 0.59 (`pairs=2`) at 300 steps: better, still above the bar. No change to the learner was made; it needs a decision.
 
+## Clean `make test` round from bd09012195 (`claude/clean-make-test`, 2026-12-21)
+
+CPU only, no fixed seed added, nothing skipped or marked xfail, no tolerance loosened, nothing added to `test/failures_ok.txt`. MPS was not run. **The suite is not green: 75 cases failed in the final sweep, against 204 real failures at the start.** Each remaining failure is listed below with its cause or marked not investigated.
+
+### Sweeps
+
+| Commit | Where | Command | Cases | Passed | Failed | Skipped | xfailed | xpassed |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `bd09012195` (start) | ArborStudio, export, 3 workers | `BASICMODEL_DEVICE=cpu PYTHONPATH=bin .venv/bin/python test/test_report.py` | 9620 | 9019 | 259 | 333 | 5 | 4 |
+| `b3f52fa0f9` (midway) | ArborStudio, export, 3 workers | same | 9603 | 9087 | 174 | 333 | 6 | 3 |
+| `bba6feacea` | local checkout, 2 workers, 8 GiB each | `BASICMODEL_DEVICE=cpu make test` | 9592 | 9176 | 75 | 332 | 7 | 2 |
+
+In an export outside the parent repository 55 failures are artefacts of the export (40 in `test_attention_host_work.py` and 11 in `test_item17_layers.py` read older commits with `git show`; 4 in `test_doc_links.py` need the parent repository's documents), so the first two rows hold 204 and 119 real failures. The local run completed 9589 of 9589 selected cases in 9224.67 s with peak aggregate memory 10.70 GiB and wrote `output/tests/latest.json` (run `20261221-153547-e746cb`, exit 1, `test_failure`). A first local baseline was aborted at 3413 of 9617 by the 1800 s worker limit because other work was loading the machine; the baseline was rerun on idle ArborStudio.
+
+Two of the 75 were this branch's own and are repaired in the commit after `bba6feacea`, checked by `pytest test/test_operator_catalogue.py test/test_item17_layers.py` (60 passed): the catalogue's `act` row linked a test this branch renamed, and `test_the_old_classes_have_the_same_source` compared class docstrings, which the `DEPRECATED(remove)` notes of 2026-12-21 changed (it now compares the code without the class docstring).
+
+### Producer repairs
+
+| File | Repair |
+| --- | --- |
+| [bin/SigmaPi4.py](../bin/SigmaPi4.py) | `householder_masked_pcg` stops stepping once the curvature or the residual product is no longer positive or no longer falls; before, a breakdown step in float32 left 1.5e-4 of error. The test now compares the solver with the naive solve over the whole range in float64, and in float32 where the forward gain is at most e (beyond that the forward pass saturates and the two solves differ by rounding, not by the solver). 20,500 in-process solves clean. |
+| [bin/AttentionNetwork.py](../bin/AttentionNetwork.py) | Loading a checkpoint whose Sigma/Pi head has a smaller menu widens `sigma.weight` and `sigma.bias` by two rows per added entry (the independent literal lanes of `e81babb6e4`). |
+| [bin/MemoryCache.py](../bin/MemoryCache.py) | `_carry_events` removes an emptied event map from the durable store, so an idea no longer appears owned after its events have moved. |
+| [bin/NumericPercepts.py](../bin/NumericPercepts.py) | `reverse` un-charts with the chart its Sigma used (linear when the Sigma is column normalized). This was one cause of the intermittent XOR failures. |
+| [bin/SentenceAttends.py](../bin/SentenceAttends.py), [bin/Language.py](../bin/Language.py) | Stream cells are bound on both sides of the stream branch; `forward_binary_step` returns a contiguous copy from the taken `cond` branch. Both were refused under compile capture. |
+| [bin/Language.py](../bin/Language.py) | `ModifierLayer.compose(left, right)` follows `modifier(subject, predicate)` of `89e9cd9e20`. |
+| [bin/Models.py](../bin/Models.py) | The host checkpoint copies and restores `DivisiveState`. |
+| [bin/SentenceStrata.py](../bin/SentenceStrata.py) | `capture` collects garbage once and retries before it raises `OverflowError`; released strata held in reference cycles were the cause of most `grammar_reconstruction_gate` failures. |
+| [bin/Salience.py](../bin/Salience.py) | One `int()` on a tensor removed from a traced path. |
+| [data/model.xml](../data/model.xml), [data/scene/BasicModel_scene.xml](../data/scene/BasicModel_scene.xml) | `debugTrace` has an empty default; nine scene widths follow the current seat counts (1008 to 1020, 112 to 124). |
+
+### Dead branches removed
+
+`single_pump` and `synchronous_rounds` are gone from `bin/` and `test/` (33 files, 1655 lines removed, 614 added). Thirteen tests that stubbed the removed path are deleted. `ExtendPrototype` and `Layers.MeronymicFoldAdapter` are untouched. After the removal `compileall` was clean and `test_single_pump.py`, `test_teacher_gate.py` and `test_debug_trace.py` gave 42 passes.
+
+### Does the pump read each word once?
+
+No letter is read twice, but a word can be pushed more than once: the pump reads a unit either whole (one push) or letter by letter (one push for each letter), and which it does depends on the draw. First bad commit for the letter-by-letter reading: `0a0ed5424f`. `test_item17_looks.py::test_38a_the_pump_reads_every_unit_whole_or_letter_by_letter` reads the debug file and states what holds for every draw: every unit is taken, each in one push or one push for each letter, all accepted. It passed 6 of 6 runs and both modes occurred.
+
+### Stale test contracts restated
+
+Most of the other cured failures were tests that asserted behaviour that later commits changed on purpose. They were restated against the current design, or deleted where their subject was removed. Causes: sparse graph and column-normalized defaults (`ca71a1bfbf`, `23087a81f7`), `NormalizeConcepts` default (`208fc64bae`), Sigma/Pi offsets and independent lanes (`d52838df88`, `e81babb6e4`), `sigmaPiPredictors` default (`e0e498163e`), `modifier(subject, predicate)` (`89e9cd9e20`), removed `ask`, `compound`, `CaseBank`, `_reasoning_spaces` and `Proprioception.where_code` (`87574bc9d5`, `094e60edb8`, `649f9890bd`), and the removed serial loop (`7495dcdb5e`, `7247eadc0c`). Deleted with their subject: two dense coordinate-chart Pi tests (`test_item11_field_pi.py`), `test_9` and `test_16` of `test_attention_look_act.py`, six tests of the removed loop and the unreachable `_act` entry in `test_item14_tree_operators.py`, and the `[ordinary]` cases of `test_sentence_fullgraph_regions.py`. Two tests now state a narrower setting than before and need a ruling: `test_grammar_word_learning.py` and `test_item13_modal_vp.py` set `sigmaPiPredictors` false.
+
+Two stale precompiled Inductor headers under the temporary `torchinductor` folder made three `[inductor]` cases fail to compile; the two files were moved aside, not deleted.
+
+### The 73 failures that remain
+
+**Letter-by-letter reading of a known word, draw dependent (`0a0ed5424f`; ruling needed), 18.** `test_forgetting.py::test_unforced_grammar_turnover_reports_its_retained_occurrences`; `test_forward_discard.py::test_forward_discard_is_absent_from_the_loop`; `test_item135_sentence_loop.py::test_native_sentence_carries_grammar_through_done[linear]` and `::test_native_training_keeps_one_topology_until_sentence_close` (pushes `[0, 0, 0, 2]` against `[0, 2]`); `test_stage_caches_retired.py` (`test_terminal_stm_snapshot_available_after_forward`); `test_what_thinking_episode.py::test_neutral_chooser_is_single_step_and_iterations_one_builds_no_chooser`; `test_stm_parse.py::test_live_sentence_uses_heads_and_device_costs_without_index_replay`; `test_reduction_pressure.py::test_native_packed_unary_preference_still_records_every_sentence`; `test_item14_tree_operators.py::test_visualize_lights_the_attended_buffer_and_leaves_the_tree` (about 1 run in 2); `test_output_percept_pyramid.py::test_returned_words_pay_for_a_transposition_with_the_same_byte_counts`; `test_item14_unmuxed_read.py::test_4_…` and `::test_5_…`; `test_item17_reading_memory.py::test_looks_extend_one_head_and_commit_it_once` (reads `Th Th … This`); `test_item11_joint_candidates.py::test_paired_lesson_updates_shared_placement_and_survives_reload` and `test_retire_mode.py::test_native_every_completed_field_reaches_the_chooser` (both passed at `bd09012195` and `b3f52fa0f9`; a bisection of the first ends on a commit that changes one unrelated test, which only re-teaches the cached reading); `test_item17_echo.py`, three tests (17 and 13 of 19, 5 and 1 of 6 in two runs, and 0 of 19 for the read-whole model). The last five are placed here on that evidence and are not traced further.
+
+**`inverseSigmaPi=false` is refused by the sparse graph (`cc841a6e22`; is the setting retired?), 6.** `test_item20_round34_repair.py::test_sentence_boundary_cuts_prior_writes_and_retains_perception`; `test_layer_implicit_candidates.py::…[optimizer]`; `test_objective_ownership.py::…[optimizer]`; `test_output_percept_pyramid.py::test_emitted_percepts_charge_content_place_and_silence`; `test_item13_sequence_exchange.py::test_exchange_order_one_after_b_swaps_the_exit_from_a`; `test_sentence_path.py::test_kept_verbal_output_trains_the_motor_network_from_live_cognition[autograd]`.
+
+**Sigma/Pi learners below their bar, 16.** `test_item13_sequence_learning.py`, eight cases (all pass 13 of 13 with the linear predictor; `e0e498163e`); `test_stage2a_expectation.py` (0.474 against 0.75); `test_learned_legality.py` (0.191 against 0.125); `test_normal_thought_controller.py`; `test_thought_intuition.py` (logits move 1e-7); `test_item13_opening_transitions.py`, both cases (not diagnosed); `test_graph_idea_homomorphism.py` (conjunction L1 0.0990 against 0.0839 since `87574bc9d5`); `test_item18_expect.py::test_81_…` (the expected word ties at 0.2527; not diagnosed).
+
+**Compile and toolchain, 4.** `test_item10_operator_loop.py::test_replay_scores_both_variants_like_full_legal_menu` (torch 2.15 Inductor buffer reuse; `allow_buffer_reuse=False` cures it); `test_item135_sentence_loop.py::test_captured_compose_graph_contains_the_complete_reading` (`GraphPump.manifest` writes `reader.prediction` inside the `while_loop` body); `test_item135_look_history.py`, two cases (bf16 and float32 mixed in the `while_loop` backward under the suite environment).
+
+**In the files Codex is changing for Item 1.0, left alone, 3.** `test_stm_recon_from_cleared_cache.py` (the grammar leaf mask in `WordSurfaces` includes the delimiter); `test_reading_curriculum.py::test_supplied_text_reader_preserves_shared_work_spent_during_sentence_scoring` (no `space-read` charge in `QueryWork`); `test_no_backprop_everywhere.py::test_persistent_predictor_frames_train_reload_and_replay_without_decomposition` (negative entries after a local step).
+
+**Removed subject or real regression, ruling or deeper work needed, 10.** `test_item18_tree_first.py::test_2_…` (its recorded fixture pickles the removed `CaseBank`); `test_item14_tree_read.py::test_the_loops_round_gives_the_chooser_the_tree` (the pump never calls `TreeRead.node_rows`, `9bb5e13eae`) and `::test_clause_reads_modified_verb_then_object_then_subject` (fixture error); `test_sentence_path.py::…[inverse_sigma_pi]` and `[inverse_sigma_pi-uncut]` (kept verbal output does not train the sparse motor reader under the pump); `test_reference_description.py`, two cases (regression from `094e60edb8`, not located); `test_joint_objectives.py` and `test_output_walk.py` (the sentence does not close); `test_understanding_reconstruct.py`.
+
+**First bad commit known, not investigated, 6.** `test_item14_tree_evaluation.py` (`c5344472e6`); `test_item14_unit_delay.py::test_a_discarded_path_…`; `test_item17_looks.py::test_41_…` (`23087a81f7`); `test_item17_places.py::test_place_cones_…` and `test_item17_word_from_concept.py` (`094e60edb8`); `test_grammar_reconstruction_gate.py` (about 1 run in 15 after the repair above).
+
+**Failing at `bd09012195` too, not investigated in this round, 10.** `test_item14_symbolize.py::test_interpret_sits_above_symbolize_and_symbolize_above_a_word` (`symbolize requires an uninterpreted leaf`); `test_item18_trust.py::test_51_…[False]`, `::test_52_…` (passed when rerun alone) and `::test_54_…` (`LTM0 construction capacity exhausted`); `test_math_chain_section14.py`; `test_operators_final_b.py`; `test_output_path_supervised.py`, three cases; `test_property_configuration.py::test_configuration_without_property_element_binds_at_first_sentence`.
+
+
 ## Independent literal DNF phase 1
 
 CPU review from `292bc0dab5`. Dense layers alone changed. Conceptual-order

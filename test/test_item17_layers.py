@@ -4,6 +4,7 @@ import ast
 import importlib.util
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -60,8 +61,17 @@ def test_the_old_classes_have_the_same_source(before):
     # `cf27ac04e3`, so the self-test of an old class reads its rate from
     # data/model.xml where it had 0.01.
     rate = 'lr=float(TheXMLConfig.training("learningRate"))'
+    # The class docstrings also differ by design: since 2026-12-21 each old
+    # class opens with a DEPRECATED(remove) note.  The certificate is about
+    # the code, so the class docstring is left out of both sides.
+    def code(source):
+        tree = ast.parse(textwrap.dedent(source))
+        body = tree.body[0].body
+        if ast.get_docstring(tree.body[0], clean=False) is not None:
+            del body[0]
+        return ast.dump(tree)
     for name in OLD_CLASSES:
-        assert new[name].replace(rate, 'lr=0.01') == old[name], name
+        assert code(new[name].replace(rate, 'lr=0.01')) == code(old[name]), name
 
 
 @pytest.mark.parametrize('name, build, domain', [
