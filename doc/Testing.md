@@ -14696,3 +14696,27 @@ conceptual-order Pi (`SparsePi4`) has no divider and was not touched.
 Not determined: why product-to-unity alone still fails 5 sequence tests; the
 suite-wide effect of either change beyond the seven dense files; MPS and
 compiled paths; whether the group F pass is robust.
+
+## ArborStudio re-verification (6593cb4928)
+
+Merged `origin/codex/item10-finish` (`dbce5560bb`) and
+`origin/claude/rulings-and-sigmapi-cleanup` (`816f1e3fb8`) into `main` at
+`6593cb4928` (`439 passed`, 5 pre-existing failures + 1 pre-existing error in
+`test_item14_tree_read.py`, `test_motor_cortex.py` and `test_single_pump.py`;
+`test_38a` and `test_38c_a_word_is_read_by_its_letters_before_it_is_read_whole`
+both passed separately).
+
+Ran the five gates sequentially on `ArborStudio.local` (`MPS bf16`,
+`PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35`, `LOW=0.30`,
+`PYTHONPATH=/private/tmp/arbor-mx:bin:test`, logs in
+`/tmp/int-arbor-item10-finish`), plus `BASICMODEL_MLX_FIRST_DIFF=1` after
+`4_speed_fuse8`:
+
+| Gate | Exit | Elapsed | Load avg | Result |
+|---|---:|---:|---|---|
+| `0_mps_metal_gates` | 0 | 12 s | 2.16–2.21 | **PASS** — `19 passed in 11.43s` (`1.455e-11` motor journal receipt diff cleared) |
+| `1_packed_wff` (`inductor`, `B=48 S=4`, 4 bricks) | 1 | 26 s | 2.12–2.16 | FAIL — **`SensoryField.py:22` `math.isinf` CLEARED**; now hits `InductorError: float64 is not supported by MPS` at `Salience.py:348` (`descend_orders` → `logs_fn`) |
+| `2_mlx_brick_128` (`mlx-brick`, `128 MiB`, 4 bricks) | 0 | 261 s | 2.12–2.90 | **PASS** — rehearsal B0–B3 `23.25 / 15.97 / 14.25 / 13.33 w/s` (`reh_drv=9,291.8–9,355.7 MiB`); warm B0–B3 `108.83 / 95.31 / 91.45 / 86.38 w/s`, steady B1–B3 `90.90 w/s`, `exec_med=4.845 s`, `peak_mib_max=7,328.1 MiB` (`-279 MiB`), `warm_drv=9,084.9–9,250.8 MiB`, `0` warm rebuilds, `0` graphs |
+| `3_parity_brick` (`mlx-brick`, trial `1958787893`, fresh `--out`) | 1 | 70 s | 2.77–2.90 | FAIL (strict) — zero `what.W` diffs; B0 `21` tensors (`0.69992936 / 0.69992721`, peak `4.21e-6` in `orders.0.candidate_weight`), B1 `22` tensors (`0.54494619 / 0.54498875`, peak `0.1160` in `orders.0.candidate_against`) |
+| `4_speed_fuse8` (`mlx-native`, `MLX_MAX_FUSE_DISTANCE=8`, `SUPERSTEP=4`, `EVAL_EVERY=16`, `LAYOUT_CAPACITY=64`, 10 bricks) | 0 | 190 s | 2.50–2.77 (warm B1–9: 2.50–2.72) | **PASS** — **`192.16 w/s` steady** (`+1.96 w/s` vs `353908b898`), B0 `221.32 w/s`, B1–9 `202.26 / 195.38 / 175.76 / 195.72 / 192.94 / 189.15 / 185.62 / 203.38 / 192.00 w/s`, rehearsal `105.48 s`, `0` warm rebuilds, `0` graphs, `exec_med=2.327 s`, `caller_med=1.379 s`, `out_med=1.850 s`, `admit_cpu_med=0.094 s`, `mlx_pk_max=3,652.7 MiB`, `warm_drv=8,149.5–8,164.5 MiB` |
+| `5_parity_first_diff` (`BASICMODEL_MLX_FIRST_DIFF=1`) | 1 | 48 s | 2.57–2.58 | **First differing op located** in `open_stage`: `norm (aten.norm.ScalarOpt_dim)` `output 0 flat[1] ATen=0.9788472652435303 MLX=0.978847324848175 max_abs=2.384185791015625e-07 inputs=(clamp_2, 2.0, [-1], True)` |

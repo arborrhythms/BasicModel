@@ -44,12 +44,13 @@ Local learning is the default. Keep twoWayPump opt-in. The CPU Stage 5 binding
 arm resolved 0/52 held-out cases with inherited bias and normalization.
 Require a passing paired comparison before changing the pump default.
 Keep parallel WFF and dynamic refill opt-in until the following checks pass.
-The [353908b898 Metal run](doc/Testing.md#arborstudio-re-verification-353908b898)
-reached 190.20 steady words/s. [CPU follow-up and handoff](doc/Testing.md#item-10-cpu-checks-after-the-353908b898-metal-run)
-cover dynamic world weights, aligned motor layouts, focus tie selection,
-resident replay and profiling. Verify all five Metal gates on this
-revision. Keep the exact journal assertion and locate the first Metal
-divergence if replay still differs.
+The [ArborStudio re-verification (`6593cb4928`)](doc/Testing.md#arborstudio-re-verification-6593cb4928) cleared
+`0_mps_metal_gates` (`19/19`), cleared `SensoryField.py:22` `math.isinf` in
+`1_packed_wff` (now hitting `float64 is not supported by MPS` at
+`Salience.py:348` `logs_fn`), lowered `2_mlx_brick_128` peak MLX memory by
+`279 MiB` (`7,328.1 MiB`), reached `192.16 w/s` steady on `4_speed_fuse8` (`0`
+warm rebuilds), and isolated the first `3_parity_brick` Metal divergence to
+`aten.norm.ScalarOpt_dim` (`max_abs=2.38e-7`, 2 fp32 ULPs) in `open_stage`.
 
 - [ ] Run the graduation command and the [MLX flag matrix](test/sweep_mlx_flags.py) on ArborStudio. Require >200 steady words/s at B=48 S=4 and no replay rebuilds, including the first measured brick. Compare resident execution and publication at 128, 1024 and 0 MiB. Require exact place parity and review all numerical deltas.
 - [ ] Confirm both dynamic drain policies preserve occurrence selection, support, credit and publication. Check sample 5 lane 1 on the historical trial, then compare idle work, throughput and WFF completions on matched streams.
@@ -122,7 +123,7 @@ Standing rules:
 ### Active Items
 
 - **1.0.** [Graduation checklist](#assigned-to-codex-finish-item-10). Move to Done after CPU and ArborStudio sign-off.
-  - Latest status (`353908b898`, [ArborStudio receipt](doc/Testing.md#arborstudio-re-verification-353908b898)): `1_packed_wff` **cleared** `GraphTree.py:72` Dynamo guard (now stops at `SensoryField.py:22` `if math.isinf(b):`), `2_mlx_brick_128` **PASS** (`reh_drv=8,267.9–8,330.0 MiB`, warm `108.54/94.81/91.03/86.09 w/s`, `warm_drv=9,085.3–9,250.2 MiB`), `4_speed_fuse8` **`190.20 w/s` steady** (`out_med=1.850 s`, `admit_cpu_med=0.094 s`, `mlx_pk_max=3,652.1 MiB`, `0` warm rebuilds), `0_mps_metal_gates` `14/15` (`test_motor_journal_*` `1.455e-11` on MPS `atol=0, rtol=0`), `3_parity_brick` zero `what.W` diffs (Brick 0 `4.21e-6`, Brick 1 `0.1160` in `orders.0.candidate_against`). See [the later CPU handoff](doc/Testing.md#stage-5-transaction-and-learning-checks) for journal and held-out results.
+  - Latest status (`6593cb4928`, [ArborStudio receipt](doc/Testing.md#arborstudio-re-verification-6593cb4928)): `0_mps_metal_gates` **PASS (`19/19`)**, `1_packed_wff` **cleared** `SensoryField.py:22` `math.isinf` (now `float64` at `Salience.py:348` `logs_fn`), `2_mlx_brick_128` **PASS** (`peak_mib_max=7,328.1 MiB`, `warm_drv=9,084.9–9,250.8 MiB`, `0` warm rebuilds), `4_speed_fuse8` **`192.16 w/s` steady** (`+1.96 w/s`, `exec_med=2.327 s`, `out_med=1.850 s`, `0` warm rebuilds), `3_parity_brick` first op isolated by `FIRST_DIFF` to `aten.norm.ScalarOpt_dim` (`max_abs=2.38e-7` in `open_stage`). Stage 5 [prefix bisection](doc/Testing.md#stage-5-prefix-bisection) reached `19/52` resolved / `12/52` correct at 64–88 docs before collapsing at docs 89–92.
   - *Resolved on `1ab7a00d71`:* `native_observer` multi-sentence overwrite ([identity_measurement.py](test/identity_measurement.py)) and `compose.silence` zero-word loophole ([Models.py](bin/Models.py)). *Resolved on `3ce2ea52e1`:* `twoWayPump` delayed reconstruction error (`ReturnPath.request`), `world_weight(beta)` gating, `focus_idea` amplitude preservation, row-level `WorldReceipts` masking (keep `twoWayPump=false` opt-in until paired Stage 5 at `--batch-size 4` passes).
   - Pre-`close-item10` MLX/Metal facts kept in scope: `BASICMODEL_MLX_CACHE_LIMIT_MIB` (`128` vs `1024` vs `0`), `BASICMODEL_MLX_WIRED_LIMIT_MIB` (re-test standalone without `KEEP_CACHES=1`), `BASICMODEL_MPS_KEEP_CACHE=1 BASICMODEL_MLX_KEEP_CACHE=0` default (`4adbb3fdb3`), `SUPERSTEP=4, EVAL_EVERY=16, LAYOUT_CAPACITY=64` defaults (`96df00d439`), `profile.log` host callers (`WhereRegistry.py:155:point_band`, `WordSurfaces.py:107:spelling_sources`, `BasicPercepts.py:2087:_codes_for`, `BasicPercepts.py:2036:subspace_bounds`, `_spelling_geometry`, `QueryWork.__init__`), and ExecuTorch 1.6.0 `mlx` delegate check ([evidence](doc/Testing.md#executorch-160-mlx-delegate-interpretation-not-mxcompile)).
   - Open bugs & test hygiene moved to [FutureWork (Claude)](doc/FutureWork.md#deferred-bugs-and-test-hygiene-from-items-10-and-05-assigned-to-claude-2026-12-20).
