@@ -491,10 +491,11 @@ def run(args, parser, native, warming):
                     (OnlineCredit, ('bootstrap', 'close')), (LocalLearningSession, ('attention', 'cost_credit', 'commit')), (InverseSession, ('commit',)), (InverseConceptualOrderTrainer, ('apply_brick',)),
                     (SentenceTraining, ('measure',)), (BasicModel, ('_run_sentence_word_bricks', '_sentence_path_cost',
                     '_commit_sentence', '_sentence_observation', '_sentence_reference_bank',
-                    '_run_tensor_peer_word_pipeline', '_forward_per_stage', '_sentence_train_step', '_backward_training_loss', '_stage_host_surface', '_prime_sentence_symbols')),
+                    '_run_tensor_peer_word_pipeline', '_forward_per_stage', '_sentence_train_step', '_stage_host_surface', '_prime_sentence_symbols')),
                     (Attends, ('run',))]:
                     for name in names:
-                        patch.setattr(cls, name, timed(getattr(cls, name)))
+                        if hasattr(cls, name):
+                            patch.setattr(cls, name, timed(getattr(cls, name)))
             # On CPU separate actual placement cost from whole-brick
             # timing variance without instrumenting the rest of the pump.
             if args.activation_placement and device.type == 'cpu' and not (
@@ -537,7 +538,8 @@ def run(args, parser, native, warming):
                     (LocalLearningSession, ('append', 'coordinates')),
                 ):
                     for name in names:
-                        patch.setattr(obj, name, timed(getattr(obj, name), rounds_only=True, label=name))
+                        if hasattr(obj, name):
+                            patch.setattr(obj, name, timed(getattr(obj, name), rounds_only=True, label=name))
                 for obj, name in ((attention, '_compiled_units'),
                                   (getattr(attention, 'critic', None), '_compiled_cost')):
                     kernel = getattr(obj, name, None)
@@ -554,7 +556,7 @@ def run(args, parser, native, warming):
             if args.profile_rounds:
                 import SparseGraph
                 import GraphPump
-                import ViterbiCredit
+                import SigmaPiOperator
                 import GraphTree
                 import Salience
                 from BasicPercepts import BasicPercepts
@@ -562,18 +564,23 @@ def run(args, parser, native, warming):
                 from Layers import SparsePiLDU
                 from Symbols import FieldPi
                 from Attention import ComposeRounds
-                from AttentionNetwork import AttentionNetwork
+                from AttentionNetwork import AttentionNetwork, OperatorCritic
+                from LocalLearning import LocalTrainingStep
                 from LookNetwork import SharedEncoding
+                from ViterbiCredit import OnlineCredit
                 for cls, names in (
                     (Attends, ('_pump_up', '_choose_round', '_round_view', '_field_step')),
                     (SharedEncoding, ('stm', 'given')),
                     (AttentionNetwork, ('units', 'scores', 'percepts', 'predict_value')),
+                    (OperatorCritic, ('corrections',)),
                     (ComposeRounds, ('choose',)),
                     (SparseGraph.Pi, ('evaluate', 'adjust')),
                     (SparseGraph.Sigma, ('forward', 'window')),
-                    (GraphPump, ('enqueue', 'register', 'output', 'act')),
+                    (GraphPump, ('manifest', 'enqueue', 'register', 'output', 'act')),
                     (LocalLearningSession, ('append', 'coordinates', 'record_stroke', 'flush_strokes')),
-                    (ViterbiCredit, ('pump_transition',)),
+                    (LocalTrainingStep, ('_online_credit', 'begin_online', 'finish_online')),
+                    (OnlineCredit, ('bootstrap', 'record')),
+                    (SigmaPiOperator, ('factors', 'cost_pi_inverse')),
                     (Salience, ('imagine', 'visualize')),
                     (BasicPercepts, ('read_bank',)),
                     (ConceptualSpace, ('descend', '_field_codes', '_active_order_zero_rows',
@@ -584,7 +591,8 @@ def run(args, parser, native, warming):
                     (GraphTree, ('attach', 'finish')),
                 ):
                     for name in names:
-                        patch.setattr(cls, name, timed(getattr(cls, name), rounds_only=True))
+                        if hasattr(cls, name):
+                            patch.setattr(cls, name, timed(getattr(cls, name), rounds_only=True))
                 patch.setattr(ConceptualSpace, 'strongest_concept',
                               staticmethod(timed(ConceptualSpace.strongest_concept, rounds_only=True)))
                 for name in ('field', 'order_fields'):
