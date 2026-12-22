@@ -37,6 +37,12 @@ stay where they are.
   ideas ("ice in a hot climate") via Project → Imagine → Examine on a marked
   imagined surface (waking `alpha = 0` unchanged). **Scheduled as Item 0.9 in
   [todo.md](../todo.md) (next item after Item 1.0 closes).**
+- **[Online Critic, Zero `CostTape` & Full-Bandwidth Chooser](plans/2026-12-21-online-critic-zero-tape-and-full-bandwidth.md) (Alec, 2026-12-21).**
+  Retires `CostTape` via online 1-step $\text{TD}(0)$ (optional parameter-shaped
+  $\text{TD}(\lambda)$) with `lag`-slot online `network.downward` control `dx`,
+  and removes the frozen `AttentionNetwork.encoder` trunk while preserving full
+  `SharedEncoding` bandwidth (Option A). **Scheduled with Item 0.9 in
+  [todo.md](../todo.md).**
 
 ## Learned identity components: the gates still owed
 
