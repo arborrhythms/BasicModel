@@ -198,3 +198,26 @@ def test_dynamic_window_inherited_bias_has_no_lifted_double():
                 actual = window(args[0].clone(), *args[1:], **kw)
                 torch.testing.assert_close(actual, window_tensors(*args, **kw), atol=0, rtol=0)
     assert captures
+
+
+def test_dynamic_attachment_contract_has_no_foreign_table_guard():
+    """Exercise GraphTree's typed apply_choice boundary in a foreign frame."""
+    from GraphTree import Attachment
+    from Memory import STMChunks as C
+    from OrderContract import rule_id
+    from test_item10_order_contract import tree
+
+    def attach(state, rule):
+        one, zero = torch.ones_like(rule), torch.zeros_like(rule)
+        active = rule >= 0
+        choice = Attachment(one, zero, zero, one + one, active, active, zero,
+                            one, one, -one, one, state[C.BUFFER][:, 0], rule)
+        return C.apply_choice(state, choice)
+
+    compiled = torch.compile(attach, backend='aot_eager', dynamic=True, fullgraph=True)
+    for rows in ([4, 7], [7, 4]):
+        state = tree(rows)
+        rule = torch.tensor([rule_id('part')])
+        expected = attach(state, rule)
+        assert expected[C.DEPTH].item() == 1
+        torch.testing.assert_close(compiled(state, rule), expected, atol=0, rtol=0)

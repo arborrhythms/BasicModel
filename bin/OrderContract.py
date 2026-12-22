@@ -153,14 +153,26 @@ def _tables(limit, revision, device):
             torch.tensor(orders, dtype=torch.long, device=device))
 
 
+# Dynamo installs a global for a constant tensor, but not for a tuple
+# of tensors. A tuple guard otherwise tries to resolve "tables" in
+# the caller's globals (e.g. GraphTree._attach_tree).
 @torch.compiler.assume_constant_result
+def _type_table(limit, revision, device):
+    return _tables(limit, revision, device)[0]
+
+
+@torch.compiler.assume_constant_result
+def _order_table(limit, revision, device):
+    return _tables(limit, revision, device)[1]
+
+
 def tables(limit, revision, device):
-    return _tables(limit, revision, device)
+    return _type_table(limit, revision, device), _order_table(limit, revision, device)
 
 
 def derive(rule_ids, left, right, limit):
     """Parallel applications of already category-checked operands."""
-    table = tables(limit, len(_contracts), rule_ids.device)[1]
+    table = _order_table(limit, len(_contracts), rule_ids.device)
     valid = ((rule_ids >= 0) & (rule_ids < len(_contracts)) &
              (left >= 0) & (left < limit) & (right >= -1) & (right < limit))
     out = table[rule_ids.clamp(0, len(_contracts)-1),
@@ -386,7 +398,7 @@ def _resolve_tree_types(state, *, by_level=False, with_reach=False, forest=None)
     known = torch.where((rules == -1) & (links == -1).all(-1), seated, 0)
     primitive = (rules == -1) & (operators >= 0)
     valid_rule = primitive | ((rules >= 0) & (rules < len(_contracts)))
-    table = tables(limit, len(_contracts), rows.device)[0]
+    table = _type_table(limit, len(_contracts), rows.device)
     left, right = links.unbind(-1)
     unary = right == -1
     N = rows.shape[1]
@@ -396,7 +408,7 @@ def _resolve_tree_types(state, *, by_level=False, with_reach=False, forest=None)
 
     # Precompute each node's finite transfer table. A fixed number of
     # gathers avoids a device predicate at every level under Inductor.
-    width = table.shape[-1]
+    width = 2 * limit + 1
     grid = torch.arange(width, device=rows.device)
     a, b = grid[:, None], grid[None, :]
     def column(x):
@@ -439,7 +451,7 @@ def menu(binary, unary, orders, categories, ends):
     if not limit:
         return ((binary < 0).expand(*orders[:, :-1].shape, -1),
                 (unary < 0).expand(*orders.shape, -1))
-    table = tables(limit, len(_contracts), orders.device)[0]
+    table = _type_table(limit, len(_contracts), orders.device)
     types = torch.where((orders >= 0) & (categories > 0),
                         orders + 1 + (categories - 1) * limit, 0)
     def candidates(ops, left, right):
@@ -469,7 +481,7 @@ def reverse_menu(state, rule_ids):
     root = C.root(state).clamp_min(0)[:, None]
     ends = state[C.BLOCK_ENDS]
     limit = _inventory_size(ends)
-    table = tables(limit, len(_contracts), order.device)[0]
+    table = _type_table(limit, len(_contracts), order.device)
     target = order.gather(1, root) + 1 + limit * (category.gather(1, root) - 1)
     outputs = table.index_select(0, rule_ids.clamp_min(0))
     types = torch.arange(outputs.shape[1], device=order.device)[None].expand(len(root), -1)
@@ -489,7 +501,7 @@ def permits(state, rules, first, second, binding):
     types = torch.where(order >= 0, order + 1 + (category - 1) * limit, 0)
     left = types.gather(1, first.clamp_min(0)[:, None])[:, 0]
     right = types.gather(1, second.clamp_min(0)[:, None])[:, 0]
-    table = tables(limit, len(_contracts), types.device)[0]
+    table = _type_table(limit, len(_contracts), types.device)
     result = table[rules.clamp(0, len(_contracts)-1), left, torch.where(second >= 0, right, 0)]
     legal = (result > 0) & projected(result[:, None], ends)[:, 0]
     legal = legal & ((second < 0) | (right > 0))
