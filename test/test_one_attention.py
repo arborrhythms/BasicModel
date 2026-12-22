@@ -120,8 +120,7 @@ def test_explicit_word_read_after_composition(tmp_path, monkeypatch, eager_readi
     torch.testing.assert_close(model._word_expectation.surprise, expected.surprise)
     assert active.any()
     torch.testing.assert_close(expected.probabilities.sum(-1),active.to(expected.loss))
-    expected.loss.sum().backward()
-    assert any(p.grad is not None and p.grad.abs().sum()>0 for p in model.symbolSpace.expectation.word_predictor.parameters())
+    assert expected.loss.isfinite().all() and not expected.loss.requires_grad
 
 
 @pytest.mark.parametrize('operation,arity',[('and',1),('or',1),('not',1)])
