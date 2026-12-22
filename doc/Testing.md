@@ -14441,3 +14441,64 @@ Strict parity breakdown (`3_parity_brick`, `/tmp/int-arbor-merged/parity_run`):
 |---:|---|---:|---|
 | 0 | `0.69992936 / 0.69992721` | 21 | `4.2096e-6` (`conceptualSpaces.0.concept_parts_layer.orders.0.candidate_weight`, `small_fp32_same_support=False`) |
 | 1 | `0.54494619 / 0.54498875` | 23 | `0.11603826` (`conceptualSpaces.0.concept_parts_layer.orders.0.candidate_against`; `orders.0.candidate_weight` `0.08199058`, zero `what.W` diffs) |
+
+## Rulings and Sigma/Pi cleanup from a6fb041ea0 (claude/rulings-and-sigmapi-cleanup, 2026-12-22)
+
+### Sigma/Pi learner audit against the product-to-unity spec
+
+Read-only audit of the 16 Sigma/Pi learner tests against
+[FormalSpec — product-to-unity and saturation bounds](FormalSpec.md#multiplicative-product-to-unity-and-saturation-bounds),
+on an untouched `a6fb041ea0`, CPU, `OMP_NUM_THREADS=1`. No learner code was
+changed. The spec's two proposals were prototyped as monkeypatches loaded by a
+pytest plugin (scratch files, not kept in the repository).
+
+**What the code does today.**
+
+| | Code | Spec |
+|---|---|---|
+| `Pi4.forward` bound | `logs.clamp_max(0).exp()`: each product in `[0, 1]` ([bin/SigmaPi4.py](../bin/SigmaPi4.py), `Pi4.forward`) | `M tanh(u / M)` in the log chart, `x` in `(0.1, 10)` |
+| `Pi4.forward` normalization | `divider(out, (0,))` without a reference: divides by the sum only when the sum exceeds one (`partition_divisor` in [bin/SigmaPiOperator.py](../bin/SigmaPiOperator.py)). A cap on the sum, not sum-to-unity | divide by the geometric mean of the active seats |
+| `Pi4` exponents | free `Pi4.coefficients()` is `|raw|` with no budget; only the inverse trainer projects `raw` to L1 at most one per product | not stated |
+| `Sigma4` | column-simplex weights, `z / (1 + sum z)`, exact reverse | matches the unit-reference case |
+| Sigma step, inverse trainer | already divided by input energy (`e81babb6e4`, `InverseSigmaPiStackTrainer.step`) | "energy-normalized" |
+| Sigma step, production | `LocalLearning.stage_target`, already divided by per-row input energy | same |
+
+`InverseSigmaPiStackTrainer.step` has no production caller (built in
+`Expectation.local_inverse_step`, which nothing in `bin/` calls, and in
+`InverseSession`, used by tests). The production learner is
+`LocalLearningSession`. So proposal (b) is already in both learners and
+touches none of the 16 tests.
+
+**The 16 tests fall into six groups.** Measured values are from one run and
+were identical on a rerun.
+
+| Group | Tests | Cause | Product-to-unity alone | Product-to-unity plus an exponent budget of one per product |
+|---|---|---|---|---|
+| A | `test_stage2a_expectation` parity; 8 in `test_item13_sequence_learning.py` | Trained by Adam. Pi exponent mass grows without bound (L1 per product `0.5` at step 0, up to `33` at step 80), products collapse (log-product down to `-23.6`), and the sum cap stops normalizing | 4 of 9 pass | 9 of 9 pass |
+| B | `test_learned_legality` | Settles on a bias-only answer: only 2 of 560 encoder inputs differ between the two rows, and the encoder's first gradient is about `1e-11` | `0.19098` against `< 0.125` | `0.198`; nothing tried moved it |
+| C | `test_normal_thought_controller`, `test_thought_intuition` | The tests fill both lanes alike, and the output is for-lane minus against-lane, so it is exactly zero. No learner runs | still zero | still zero |
+| D | `test_item13_opening_transitions[linear]`, `[sigma_pi]` | Code errors: `ActivationPredictor._credit` submits `base_rate`, which the linear predictor does not have; the test drives the removed inverse-session protocol | unchanged | unchanged |
+| E | `test_graph_idea_homomorphism` | No Sigma/Pi learner; the raw `conjunction_l1` assertion, dropped by ruling in `625ebe69db`. Passes now | n/a | n/a |
+| F | `test_item18_expect::test_81` | The local step is averaged over the whole bank (205 seats, most masked), not the witnessed seats: `4.8e-5` a step | fails | fails, `0.49630803` against `0.49631071`. Averaging over witnessed rows passed once, by `5e-7` |
+
+**Product-to-unity is not a drop-in change.** `Pi4` is built by every dense
+`SigmaPi4Layer`: attention encoder and heads, `ActivationPredictor`, the
+chooser, the motor and look heads and the intuition maps. On the seven core
+dense Sigma/Pi test files the prototype takes the failures from 5 to 13, and
+it breaks the inverse trainer on two-stage XOR (loss ratio `1.000` at 300 and
+`0.999` at 1500 steps, against `0.082` and `0.239` today). The sparse
+conceptual-order Pi (`SparsePi4`) has no divider and was not touched.
+
+**Where the spec needs a decision before code.**
+
+1. With outputs divided by their geometric mean the product is already one, so the reference `g_Π` is always one. Putting the reference inside the mean is a different function (it fails stage2a at 80 steps where the plain mean passes).
+2. After `M tanh` the product is no longer one (measured `1.035`). The spec does not say whether unity holds before or after saturation.
+3. "Around `0.1×` and `10×`" are the asymptotes; the knee is nearer `3×` (an input of `10×` comes out `5.8×`).
+4. In float32 `tanh` rounds to one beyond about 20 nats; Adam-trained products reach `-24` to `-200` nats, where the inverse is lost (round-trip error `0.62`) and the gradient is zero.
+5. The spec does not budget a Pi row's exponents. That gap, not the normalization, is what group A turns on.
+6. Silent seats are exactly zero and active seats at least `0.1`, so a seat cannot fade continuously.
+7. Habituation as an option inside Sigma/Pi is not in the code (no occurrence in `bin/`).
+
+Not determined: why product-to-unity alone still fails 5 sequence tests; the
+suite-wide effect of either change beyond the seven dense files; MPS and
+compiled paths; whether the group F pass is robust.
