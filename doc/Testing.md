@@ -15227,3 +15227,24 @@ PYTHONPATH=/private/tmp/arbor-mx:bin:test python test/check_ring_parity.py \
   --unexplained-mass --audit-places --audit-frames --sigma-order 1 \
   --audit-sigma-steps 128 --out "/tmp/close-steps-$$"
 ```
+
+## ArborStudio re-verification (cadd8a61eb)
+
+Merged `origin/codex/item10-close` (`0dbec83583`) into `main` at `cadd8a61eb`
+(`269 passed in 86.65s` on CPU across `test_metal_gates.py`,
+`test_identity_credit.py`, `test_resident_mlx.py`,
+`test_item135_symbol_access.py`, `test_doc_links.py`, and
+`test_document_covers.py`).
+
+Ran the sequential Metal gates on `ArborStudio.local` (`MPS bf16`,
+`PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35`, `LOW=0.30`,
+`PYTHONPATH=/private/tmp/arbor-mx:bin:test`, logs in
+`/tmp/int-arbor-item10-close/`):
+
+| Gate | Exit | Elapsed | Load avg | Result |
+|---|---:|---:|---|---|
+| `0_mps_metal_gates` | 1 | 15 s | 1.69–1.92 | FAIL — **`23 passed, 1 failed in 13.73s`**: both prior failures (`test_placement_direction_has_a_fixed_reduction_tree` and `test_motor_journal_packs_only_addressable_fields_and_matches_full_receipt`) **PASSED** on MPS (`atol=0, rtol=0`). Sole failure: new `test_sigma_sample_audit_finds_a_cancelled_change_before_a_flip` (`test/test_metal_gates.py:520` → `test/check_ring_parity.py:28` calls `left.double()` on an MPS tensor under `DeviceContext('mps')`). |
+| `1_packed_wff` (`inductor`, `B=48 S=4`, 4 bricks) | 1 | 53 s | 1.92–2.35 | FAIL — **`Models.py:22595` `KeyError: torch.float64` CLEARED.** Brick 0 **PASS** (`graphs: 42` < 44 cold ceiling, `words_s: 16.94`, `completed: 109`, `wff_published: 75`, `alloc: 3,146.4 MiB`, `driver: 7,844.0 MiB`). Brick 1 triggered 5 warm recompiles (`[21/0_1]`, `[6/1]`, `[7/1]`, `[8/1]`, `[22/0]`) and jumped MPS allocation to `8.65 GiB` (`+5.5 GiB`, other `1.59 GiB`, cap `9.83 GiB`), OOMing on a 256 B allocation at `bin/WffCompiler.py:205` (and 512 B in `BreakPacket._fold`). |
+| `3_parity_brick` (`mlx-brick`, trial `1958787893`, fresh `--out`) | 1 | 71 s | 2.35–2.49 | FAIL (strict) — `place_trace` exact (`0` place diffs); parameters still diverge in both bricks (Brick 1 peak `0.116038` in `orders.0.candidate_against`). |
+| `5_parity_sigma_steps` (`--audit-frames --sigma-order 1 --audit-sigma-steps 128`) | 1 | 69 s | 2.49–2.55 | **Root cause isolated**: `place_trace` matches bitwise (`0` diffs), but `mlx-brick` accumulates **`+45` extra `precommit.sigma.0.count` receipts in Brick 0 (`+65` in Brick 1)** (matching `46 - 1` / `66 - 1` ticks — consistent with `GraphPump.manifest:504-509` mutating `reader.located = None` once in eager `sequential` vs. re-appending `located` every tick inside compiled replay) **AND `+1` extra step** in `sigma.1..4.count`, `pi.0..3.count`, `sigma.1.cursor`, and `sigma.1.steps` (`[46, 16281, 2]` vs `[47, 16281, 2]` in Brick 0; `[66, 16281, 2]` vs `[67, 16281, 2]` in Brick 1), producing `sigma.1..4.x` `max_abs=1.0`, `pi.0..3.x` `max_abs=13.8155` (`ln(1e6)`), and Brick 0 `frame.0.x` `0.007730` → Brick 1 `0.1160` (`2,325` flips). |
+| `6_parity_first_diff` (`BASICMODEL_MLX_FIRST_DIFF=1`) | 1 | 49 s | 2.55–2.66 | `WhereEncoding` sine cleared; next differing op is `sin_3 (aten.sin.default)` (`ATen=0.000766990357`, `MLX=0.000766990299`, `max_abs=5.82e-11`, `inputs=(mul_70,)`). |
