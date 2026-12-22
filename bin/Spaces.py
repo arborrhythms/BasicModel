@@ -207,8 +207,7 @@ def registration_loss(pi_fold, sigma_fold, codes):
     mechanism that maintains the agreement (§8).
 
     ``codes``: ``[N, D]`` memberships (stored symbol extents).
-    ``sigma_fold`` / ``pi_fold``: same-width membership folds
-    (SigmaLayer2 / PiLayer2).
+    ``sigma_fold`` / ``pi_fold``: same-width membership folds.
     """
     s = sigma_fold.forward(codes)
     sps = sigma_fold.forward(pi_fold.forward(s))

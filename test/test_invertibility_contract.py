@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(__file__)), "bin
 import pytest
 import torch
 
-from Layers import InvertibleLinearLayer, MeronymicFoldAdapter, PiLayer, SigmaLayer
+from Layers import InvertibleLinearLayer, PiLayer, SigmaLayer
 from embed import _unorm_ste
 
 
@@ -90,19 +90,6 @@ def test_trained_butterfly_preserves_live_subspace(kind, nominal, actual):
                  butterfly=True, N=nominal).double()
     clone.load_state_dict(layer.state_dict(), strict=True)
     torch.testing.assert_close(clone(x), y)
-
-
-@pytest.mark.parametrize("kind", ["sigma", "pi"])
-def test_membership_field_roundtrip_does_not_require_one_summary_to_decode_it(kind):
-    layer = MeronymicFoldAdapter(kind, 3, 3, legacy_N=3, butterfly=True)
-    with torch.no_grad():
-        layer.raw_bfly_L.fill_(0.4)
-        layer.raw_bfly_U.fill_(0.3)
-        layer.raw_bfly_d.fill_(0.2)
-    # Independent activations (e.g. car and tire), retained together.
-    field = torch.tensor([[[0., 0.25, 1.]], [[0.8, 0.5, 0.1]]])
-    recovered = layer.reverse(layer(field))
-    torch.testing.assert_close(recovered, field, rtol=0., atol=2e-6)
 
 
 @pytest.mark.parametrize("kind", [SigmaLayer, PiLayer])

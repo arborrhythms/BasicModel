@@ -88,14 +88,6 @@ def test_15_down_a_word_found_raises_its_absent_object_through_both_columns():
     # the product on complements: 1 - (1 - 1/4)^2.
     assert float(value[2, 0, 0]) == pytest.approx(.5) and float(value[3, 0, 0]) == pytest.approx(.5)
     assert float(value[1, 0, 0]) == pytest.approx(1 - .75 ** 2)
-    # The exact way back returns the inputs as they were: the object, absent,
-    # receives nothing from it.
-    from Legacy import SigmaLayer3
-    sigma = SigmaLayer3(2, 2, scale=0.)
-    with torch.no_grad():
-        sigma.weight.copy_(torch.tensor([[.8, .1], [.8, -.3]]))
-    lanes = sigma.reverse(sigma(torch.tensor([1., 0.])))
-    assert lanes[..., 1].abs().sum() < 1e-5
     print(dict(raised=float(value[2, 0, 0]), object=float(value[1, 0, 0])))
 
 

@@ -110,13 +110,11 @@ def test_superseded_sigma_pi_classes_moved_to_legacy():
     import SigmaPi4
     import Legacy
 
-    moved_from_layers = ("PiLayer2", "SigmaLayer2", "PiLayer3", "SigmaLayer3")
-    # The fused legacy pair and its stack are removed outright.
-    assert not hasattr(Legacy, "SigmaPiLayer") and not hasattr(Layers, "SigmaPiLayer")
+    # The fused legacy pair and its stack are removed outright, and so are
+    # the membership folds and their signed successors.
+    for name in ("SigmaPiLayer", "PiLayer2", "SigmaLayer2", "PiLayer3", "SigmaLayer3"):
+        assert not hasattr(Legacy, name) and not hasattr(Layers, name)
     moved_from_sp4 = ("SequentialHouseholder", "GivensButterflyOrthogonal", "OrthogonalSVDLinear")
-    for name in moved_from_layers:
-        assert hasattr(Legacy, name)
-        assert not hasattr(Layers, name)
     for name in moved_from_sp4:
         assert hasattr(Legacy, name)
         assert not hasattr(SigmaPi4, name)

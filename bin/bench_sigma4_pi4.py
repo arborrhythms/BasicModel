@@ -4,8 +4,8 @@
 Measures eager and Inductor (MPS) forward+reverse+backward step latency,
 speedup over solve-bearing baselines, reverse accuracy vs naive reference,
 peak MPS memory, and compile time across:
-  - SigmaLayer / SigmaLayer3 vs Sigma4 (Householder / Givens / nonneg CGLS)
-  - PiLayer2 / PiLayer3 vs Pi4 (factor-only CGLS)
+  - SigmaLayer vs Sigma4 (Householder / Givens / nonneg CGLS)
+  - Pi4 (factor-only CGLS)
   - SelectedSigma (unit_solve) vs SparseSigma4 (CGLS)
   - SparsePiLDU (unit_solve) vs SparsePi4 (CGLS)
   - MeaningAction (naive=True solve_ex) vs MeaningAction (Householder PCG)
@@ -119,7 +119,6 @@ def _zero_grads(*params):
 def bench_dense_sigma(device: torch.device, compile_mode: bool) -> list[dict]:
     from Layers import SigmaLayer
     from SigmaPi4 import Sigma4
-    from Legacy import SigmaLayer3
 
     rows = []
     configs = [
@@ -142,15 +141,7 @@ def bench_dense_sigma(device: torch.device, compile_mode: bool) -> list[dict]:
             rx = sig1.reverse(y)
             return rx.sum() + y.sum()
 
-        # 2. SigmaLayer3 (torch.linalg.pinv)
-        sig3 = SigmaLayer3(n_in, n_out).to(device)
-        def run_sig3():
-            _zero_grads(x_signed, *sig3.parameters())
-            y = sig3(x_signed)
-            rx = sig3.reverse(y)
-            return rx.sum() + y.sum()
-
-        # 3. Sigma4 (Householder / Givens auto)
+        # 2. Sigma4 (Householder / Givens auto)
         sig4 = Sigma4(n_in, n_out, nonlinear=True, mode="auto", naive=False).to(device)
         sig4_ref = Sigma4(n_in, n_out, nonlinear=True, mode="auto", naive=True).to(device)
         sig4_ref.load_state_dict(sig4.state_dict())
@@ -167,7 +158,6 @@ def bench_dense_sigma(device: torch.device, compile_mode: bool) -> list[dict]:
 
         candidates = [
             ("SigmaLayer (solve_triangular)", run_sig1, float("nan")),
-            ("SigmaLayer3 (linalg.pinv)", run_sig3, float("nan")),
             ("Sigma4 (solve-free SVD)", run_sig4, rel_err),
         ]
         if n_in <= 400:
@@ -210,13 +200,11 @@ def bench_dense_sigma(device: torch.device, compile_mode: bool) -> list[dict]:
 
 def bench_dense_pi(device: torch.device, compile_mode: bool) -> list[dict]:
     from SigmaPi4 import Pi4
-    from Legacy import PiLayer3
 
     rows = []
     for n, batch, label in ((64, 16, "sq-64"), (256, 16, "sq-256"), (512, 8, "sq-512")):
         torch.manual_seed(1)
         m = (torch.rand(batch, 2, n, device=device) * 0.7 + 0.2).requires_grad_(True)
-        pi3 = PiLayer3(n, n, free=False, naive=False).to(device)
         pi4 = Pi4(n, n, lane_dim=-2, free=False, contractive=True, cgls_steps=12, naive=False).to(device)
         pi4_ref = Pi4(n, n, lane_dim=-2, free=False, contractive=True, naive=True).to(device)
         pi4_ref.load_state_dict(pi4.state_dict())
@@ -226,18 +214,12 @@ def bench_dense_pi(device: torch.device, compile_mode: bool) -> list[dict]:
             r_ref = pi4_ref.reverse(z)
             rel_err = float((r4 - r_ref).norm() / r_ref.norm().clamp_min(1e-8))
 
-        def run_pi3():
-            _zero_grads(m, *pi3.parameters())
-            z_ = pi3(m)
-            return pi3.reverse(z_).sum() + z_.sum()
-
         def run_pi4():
             _zero_grads(m, *pi4.parameters())
             z_ = pi4(m)
             return pi4.reverse(z_).sum() + z_.sum()
 
         for name, fn, err in (
-            ("PiLayer3 (solve_triangular)", run_pi3, None),
             ("Pi4 (CGLS-12 solve-free)", run_pi4, round(rel_err, 7)),
         ):
             try:

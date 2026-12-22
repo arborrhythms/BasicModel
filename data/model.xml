@@ -213,8 +213,7 @@
     <processSymbols>false</processSymbols>
 
     <!-- Meronomy (MeronomySpec, doc/plans/): "on" binds the meronymic
-         slots (PS.sigma / WS.pi) to the membership kernels
-         (SigmaLayer2 / PiLayer2 via the membership-native adapter), enables the
+         slots (PS.sigma / WS.pi) to the membership kernels, enables the
          interface factoring at the callosum, the reference-half
          pole-quotient lookup, and the word/object binding table.
          Stage 9 cutover flipped this default to "on" (2026-06-11);
