@@ -772,6 +772,13 @@ def contents(radix, amounts, raw, scope, asked, *, prepared_forms=None):
     return content(amounts, codes, spellings, form_codes), target, wanted
 
 
+#: The amount of noise at each place of an answer that was never painted
+#: (``BasicModel._output_target_cost``). A byte painted in full is one, so
+#: nothing painted is charged above a wrong answer of several times the
+#: wanted length, and any actual attempt improves on it.
+UNPAINTED_MASS = 10.
+
+
 def answer_charge(model, amounts, text, place=0):
     """The error of a text answer put back as graded bytes ``amounts`` ``[1,
     P, 256]``, charged as the input's reconstruction is (:func:`charge`):

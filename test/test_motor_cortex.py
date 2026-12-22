@@ -331,3 +331,25 @@ def test_the_sparse_motor_reader_is_read_once_for_each_projection(tmp_path, monk
 def test_invalid_motor_depth_is_rejected(depth):
     with pytest.raises(ValueError, match='motorLayers'):
         Legacy.motor_layers(depth)
+
+
+def test_an_untaught_drive_starts_with_variance_above_indifference(tmp_path, monkeypatch):
+    """Alec (2026-12-22): a drive of exactly zero paints nothing, so there
+    is no stroke to teach from. Each direct drive of a new motor network
+    has its own draw above zero and within ``Articulation.DRIVE_START``;
+    what a symbol does to its peers starts at nothing."""
+    from Articulation import DRIVE_START, SELECTION_SCALE
+
+    model = _small_model(tmp_path, monkeypatch)
+    try:
+        motor = model.outputSpace.motor_network
+        direct, peers = motor.selection.detach().unbind(-1)
+        for drive in (direct, motor.temporal_selection.detach()):
+            assert bool((drive >= 0).all()) and bool((drive <= DRIVE_START).all())
+            assert bool((drive > 0).any()) and float(drive.var()) > 0
+            # The stroke's power is ``tanh(score).relu()``: there is one.
+            assert bool(((drive / SELECTION_SCALE).tanh().relu() > 0).any())
+        assert not bool(peers.any())
+    finally:
+        model.End()
+        model.symbolSpace.soft_reset()

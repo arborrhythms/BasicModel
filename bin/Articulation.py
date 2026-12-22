@@ -7,9 +7,13 @@ import torch
 from torch.nn import functional as F
 
 
-# The readout starts at indifference. Express the two learned gains in
+# The readout starts near indifference. Express the two learned gains in
 # units of the small motor updates, independently of vocabulary size.
 SELECTION_SCALE = 5e-4
+# The spread of an untaught drive: up to a tenth of one such update. A
+# full update's worth turns the untaught menu toward reading letter by
+# letter; this much paints a stroke and leaves the menu as it was.
+DRIVE_START = .1 * SELECTION_SCALE
 
 
 class Articulation(NamedTuple):
