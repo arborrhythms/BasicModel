@@ -45,7 +45,7 @@ def test_reset_fires_every_ar_batch():
     gate, it always fires.
     """
     model = _model()
-    optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
+    optimizer = model.getOptimizer(lr=1e-4)
 
     counts = {}
     originals = []
@@ -85,7 +85,7 @@ def test_per_row_state_clears_between_batches():
     per-row state should be at its post-Reset baseline.
     """
     model = _model()
-    optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
+    optimizer = model.getOptimizer(lr=1e-4)
     model.runEpoch(optimizer=optimizer, batchSize=2, split="train")
 
     ss = model.symbolSpace
@@ -113,7 +113,7 @@ def test_end_of_stream_reset_to_false():
     must be False.
     """
     model = _model()
-    optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
+    optimizer = model.getOptimizer(lr=1e-4)
     # Pre-set to a non-default list[bool] so we observe the reset.
     model.inputSpace._end_of_stream = [True, True]
     model.runEpoch(optimizer=optimizer, batchSize=2, split="train")

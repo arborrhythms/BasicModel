@@ -100,7 +100,7 @@ def test_reset_fires_even_when_end_of_stream_is_all_false():
                     return _orig()
                 space.Reset = _spy
         try:
-            optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
+            optimizer = model.getOptimizer(lr=1e-4)
             # Pre-set _end_of_stream to a list[bool] of all-False —
             # the legacy gate's "no row reached EOS" signal.
             model.inputSpace._end_of_stream = [False, False]

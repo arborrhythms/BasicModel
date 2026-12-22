@@ -125,12 +125,14 @@ def test_a_failed_stream_is_not_committed_and_the_parameters_do_not_move(monkeyp
 
         monkeypatch.setattr(model, '_commit_sentence', failing)
         monkeypatch.setattr(model, '_sentence_observation', observed)
-        steps = []
-        monkeypatch.setattr(optimizer, 'step', lambda *a, **kw: steps.append(1))
+        # The local session publishes its proposals after the packet's
+        # checks; a brick that fails them publishes nothing.
+        before = {name: p.detach().clone() for name, p in model.named_parameters()}
         with pytest.raises(ValueError, match=r'injected \(streams \[1\]\)'):
             model.runEpoch(optimizer=optimizer, batchSize=2, split='train', max_batches=1)
         assert offered == [[True, False]]
-        assert not steps
+        moved = [name for name, p in model.named_parameters() if not torch.equal(p, before[name])]
+        assert not moved, moved
         assert model.environment.packet.reads == 1
     finally:
         model.End()
