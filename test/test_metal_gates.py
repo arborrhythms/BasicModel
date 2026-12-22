@@ -332,3 +332,24 @@ def test_full_trust_projection_matches_indexed_active_rows():
         w.copy_(before)
         ConceptTrust.project(trust, active=external)
         assert torch.equal(w, expected)
+
+
+def test_dynamic_focus_field_with_scalar_and_tensor_world_weight():
+    from ConceptGeometry import Geometry
+    from GraphPump import focus_field
+    from SensoryField import combine_top_down
+
+    def kernel(field, focus, live, b):
+        rows = torch.arange(field.size(0), device=field.device)
+        geometry = Geometry(rows, rows >= 0, None, (len(rows),))
+        return (*focus_field(field, focus, geometry, live, b),
+                combine_top_down(field, focus.transpose(0, 1), b, .25))
+
+    compiled = torch.compile(kernel, backend='aot_eager', dynamic=True, fullgraph=True)
+    for n in (5, 8):
+        field, focus = torch.rand(n, 3, 2), torch.rand(3, n, 2)
+        live = torch.tensor([True, False, True])
+        for world in (9., float('inf'), 0.):
+            expected = kernel(field, focus, live, world)
+            for b in (world, field.new_tensor(world)):
+                torch.testing.assert_close(compiled(field, focus, live, b), expected, atol=0, rtol=0)

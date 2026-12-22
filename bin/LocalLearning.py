@@ -199,6 +199,10 @@ def stroke_target(motor, encoded, code, feedback, submit, *, prediction=None):
     """Bind the committed stroke to its STM address. Silence has no target."""
     import torch.nn.functional as F
     query, place = motor._query(encoded) if prediction is None else prediction
+    # A saved receipt may come from a wide or compact journal. Give the
+    # reductions identical strides and offsets in either case.
+    query, place = query.contiguous(), place.contiguous()
+    code, feedback = code.contiguous(), feedback.contiguous()
     accepted = feedback[:, -1:] > 0
     target = F.pad(code.float(), (0, max(0, query.size(1)-code.size(1))))[:, :query.size(1)]
     err = (F.normalize(target, dim=1) - query) * accepted
@@ -209,8 +213,9 @@ def stroke_target(motor, encoded, code, feedback, submit, *, prediction=None):
     error = torch.cat((err, residual), 1)
     sparse = getattr(motor, 'sparse', None)
     if sparse is not None:
-        x = encoded.fields.to(sparse.pi).sigmoid()[:, sparse.field]
-        p = encoded.proprio.to(sparse.pi).clamp(0, 1)[:, sparse.seat]
+        fields = sparse.field_input(encoded.fields).contiguous()
+        x = fields.to(sparse.pi).sigmoid()[:, sparse.field]
+        p = encoded.proprio.contiguous().to(sparse.pi).clamp(0, 1)[:, sparse.seat]
         lack = 1 - torch.stack((x, p), -1)
         product = (1 - sparse.pi.sigmoid() * lack).prod(-1)
         corr = (error[..., None] * product / (1.e-6 + product.square().sum(-1, keepdim=True))).mean(0)
