@@ -153,9 +153,9 @@ def _tables(limit, revision, device):
             torch.tensor(orders, dtype=torch.long, device=device))
 
 
-# Dynamo installs a global for a constant tensor, but not for a tuple
-# of tensors. A tuple guard otherwise tries to resolve "tables" in
-# the caller's globals (e.g. GraphTree._attach_tree).
+# Compatibility accessors for callers without explicit contract inputs.
+# Even single tensors can generate guards in the wrong module. GraphTree
+# binds attachment_tables eagerly and never traces these accessors.
 @torch.compiler.assume_constant_result
 def _type_table(limit, revision, device):
     return _tables(limit, revision, device)[0]
