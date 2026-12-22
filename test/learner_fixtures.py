@@ -7,7 +7,7 @@ def optimizer_ids(optimizer):
 
 def local_ids(module):
     """The parameters of ``module``'s Sigma/Pi stages that learn locally:
-    under ``training.inverseSigmaPi`` ``getOptimizer`` starts an
+    ``getOptimizer`` starts an
     ``InverseSession``, which gives each stage an inverse receipt and takes
     its parameters out of autograd (``InverseSession.commit`` moves them)."""
     from SigmaPi4 import SigmaPi4Layer

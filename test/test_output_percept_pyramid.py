@@ -6,7 +6,6 @@ import torch.nn.functional as F
 
 from test_item17_echo import echo, echo_model
 from test_item17_places import nominate
-from test_item14_tree_operators import supplied
 
 #: The echo model's operators with the motor output: ``act`` takes the
 #: tree's oldest entry to the motor field and emits it.
@@ -24,93 +23,6 @@ def _variant_answer(template, text):
     amounts = (F.one_hot(raw, 256).to(template.byte_amounts.dtype) * grade[:, None])[None]
     surface = raw[None, None]
     return replace(template, actual=surface, surface=surface, byte_amounts=amounts, texts=(text,))
-
-
-def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch, eager_reading):
-    from Understanding import MotorCortex
-    model = echo_model(tmp_path, monkeypatch, rules=SPOKEN)
-    # The answer reaches order zero's Sigma by its gradient. Under
-    # ``training.inverseSigmaPi`` that Sigma is no optimizer's and learns
-    # only from the receipts the field's own way back records, which the
-    # answer's cost does not enter: the case reads it with that learning off.
-    assert not hasattr(model, '_inverse_session')
-    model.inverse_sigma_pi = model.sparse_graph = False
-    # The echo returns the words read: the loop forces no enqueue (572b84e38b)
-    # and speaks only by an act (a6802ab33b; Alec, 2026-12-07: "if act() is
-    # not voluntary chosen, no action happens"), so the test supplies the
-    # reading in source order, each unit's enqueue, then act
-    # (once the words are nominated).
-    from reading_fixtures import SourceOrder
-    monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
-    score = model._output_target_cost
-    comparisons = []
-    gradients = []
-    walk_gradients = []
-    records = []
-    import Proprioception
-    last_round = Proprioception.last_round
-
-    def read_state(rounds, **kwargs):
-        # Supplied readings bypass LookNetwork.look. Inspect the record
-        # Attention receives, before it is cast to the cognitive field dtype.
-        record = last_round(rounds, **kwargs)
-        place = Proprioception.rows(rounds.history.logits.shape[-1])
-        torch.testing.assert_close(record[:, place['now']],
-                                   model.present_code().expand(len(record), -1).to(record))
-        records.append(record)
-        return record
-
-    def scored(output, targets):
-        result = score(output, targets)
-        if output.texts == ('Felix.',):
-            untouched_motor = MotorCortex(
-                output.answer_field.concept_ids,
-                torch.zeros_like(output.answer_field.evidence),
-                torch.full_like(output.answer_field.where, -1),
-                torch.full_like(output.answer_field.when, -1),
-                None,
-                motor_activity=output.answer_field.motor_activity[:0],
-            )
-            variants = (
-                output,
-                _variant_answer(output, 'Fylix.'),
-                _variant_answer(output, '.Felix'),
-                _variant_answer(output, ' Felix.'),
-                _variant_answer(output, 'Felix'),
-                _variant_answer(output, '      '),
-                replace(output, answer_field=untouched_motor),
-            )
-            costs = [result[0]] + [score(variant, ['Felix.'])[0] for variant in variants[1:]]
-            comparisons.append([float(cost.detach()) for cost in costs])
-            if output.byte_amounts.requires_grad:
-                (gradient,) = torch.autograd.grad(costs[0], output.byte_amounts, retain_graph=True)
-                gradients.append(float(gradient.abs().sum()))
-                if output.concepts.requires_grad:
-                    (walk,) = torch.autograd.grad(costs[0], output.concepts, retain_graph=True, allow_unused=True)
-                    if walk is not None:
-                        walk_gradients.append(float(walk.abs().sum()))
-        return result
-
-    try:
-        nominate(model, ('Felix', '.', 'Felix.'))
-        from reading_fixtures import say_the_present_unit
-        say_the_present_unit(model)
-        supplied(model, monkeypatch, ['act'])
-        monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', True)
-        monkeypatch.setattr(model.inputSpace.data, 'text_answers', {'train': ['Felix.'], 'validation': []})
-        monkeypatch.setattr(model, '_output_target_cost', scored)
-        monkeypatch.setattr(Proprioception, 'last_round', read_state)
-        batch = echo(model, 0, 'Felix.', train=True, optimizer=model.getOptimizer())
-        assert bytes(batch.outputPred.detach().flatten().tolist()).rstrip(b'\0') == b'Felix.'
-        assert comparisons and all(correct < min(errors) for correct, *errors in comparisons)
-        assert all(spaces < untouched for *_, spaces, untouched in comparisons)
-        assert gradients and max(gradients) > 0
-        assert records
-        print('Felix. exact, substituted, reordered, shifted, missing mark, spaces, untouched:', comparisons[-1])
-        print('Gradient L1 at emitted bytes and walk leaves:',
-              max(gradients), max(walk_gradients, default=0.))
-    finally:
-        model.End()
 
 
 def test_returned_words_pay_for_a_transposition_with_the_same_byte_counts(tmp_path, monkeypatch, eager_reading):

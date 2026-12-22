@@ -637,10 +637,10 @@ class Page(TorchDispatchMode):
 
 def run(model, call):
     packet = model.environment.packet
-    if not (model.no_backprop and model.sparse_graph
+    if not (model.no_backprop
             and model.attention_network.sigma_pi_critic and getattr(model, '_packed_replay', None)
             and not packet.eager):
-        raise ValueError('compiled training requires sparseGraph, noBackprop, sigmaPiCostCritic and a sentence ring')
+        raise ValueError('compiled training requires noBackprop, sigmaPiCostCritic and a sentence ring')
     if getattr(model, '_mlx_runtime', None) is None:
         backend = os.getenv('MODEL_COMPILE', '').lower()
         if backend in ('inductor-round', 'inductor-brick', 'mlx-brick'):

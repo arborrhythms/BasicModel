@@ -15460,7 +15460,7 @@ class ConceptualSpace(Space):
     #: At each order, the most rows kept for promoted receptive fields.
     PROMOTED_ROWS = 8
 
-    def seat_full_rows(self, *, sparse=False):
+    def seat_full_rows(self):
         """Give dense receptive fields ordinary concept rows and principal symbols.
 
         No vocabulary or observation is involved. Addresses are fixed before
@@ -15490,18 +15490,17 @@ class ConceptualSpace(Space):
             if pi.n_candidates:
                 pi.seat_candidates(order, first)
                 pi.full_start = first - lo
-            if sparse:
-                from SparseGraph import reserve
-                start = first + count
-                # Reserve the address interval once, then open pages
-                # in the device admission mask at successful breaks.
-                pages = int(TheXMLConfig.get('architecture.promotionPages', default=1))
-                room = min(min(self.PROMOTED_ROWS, count) * pages, hi - start)
-                for i, cid in enumerate(self._new_concepts(room, context='promoted receptive fields')):
-                    self._declare_concept_row(order, cid, seat=start+i)
-                reserve(sigma, start-lo, room)
-                if pi.n_candidates:
-                    reserve(pi, start-lo, room)
+            from SparseGraph import reserve
+            start = first + count
+            # Reserve the address interval once, then open pages
+            # in the device admission mask at successful breaks.
+            pages = int(TheXMLConfig.get('architecture.promotionPages', default=1))
+            room = min(min(self.PROMOTED_ROWS, count) * pages, hi - start)
+            for i, cid in enumerate(self._new_concepts(room, context='promoted receptive fields')):
+                self._declare_concept_row(order, cid, seat=start+i)
+            reserve(sigma, start-lo, room)
+            if pi.n_candidates:
+                reserve(pi, start-lo, room)
 
     def install_order_zero(self):
         """Order zero after its Pi: the Sigma (``order_zero``) over the basic
@@ -16956,14 +16955,11 @@ class ConceptualSpace(Space):
                             proprio=None, return_pooled=False, partitioned=False, sensed=None):
         """One Sigma step over the given percept rows and their evidence
         lanes, and over proprioception's rows where ``proprio`` gives them."""
-        # The opt-in path gathers each stream's own row addresses from one
-        # Sigma layout. The other preserves the original accumulation
-        # order for shared LDU parameter gradients.
-        batched = getattr(getattr(self, '_model', None), 'project_on_demand', False)
         # Frozen inverse-trained Sigma weights do not accumulate an LDU
-        # parameter gradient. All streams can read this layout together.
-        if getattr(getattr(self, 'order_zero', None), '_inverse_local', False):
-            batched = True
+        # parameter gradient. All streams can read this layout together,
+        # each gathering its own row addresses. Otherwise the original
+        # accumulation order for shared LDU parameter gradients is kept.
+        batched = getattr(getattr(self, 'order_zero', None), '_inverse_local', False)
         if not partitioned and getattr(self, 'normalize_percepts', False):
             from SigmaPiOperator import divider
             values, _ = divider(values, bias=getattr(self, 'normalization_bias', False))

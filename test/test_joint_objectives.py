@@ -281,7 +281,7 @@ def test_answer_path_operators_are_independently_owned(monkeypatch, tmp_path):
         groups = model.objective_parameter_groups(optimizer)
         ids = {id(p) for p in policy}
         # The policy's Sigma/Pi stages that learn locally
-        # (training.inverseSigmaPi) are their own learners, in no group.
+        # are their own learners, in no group.
         from learner_fixtures import local_ids
         assert ids - local_ids(model) <= {id(p) for p in groups['output']}
         assert not ids & {id(p) for p in groups['reconstruction']}

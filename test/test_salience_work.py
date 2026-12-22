@@ -71,14 +71,6 @@ def test_joint_uncharted_readings_match_separate_forecasts(monkeypatch):
 @pytest.mark.parametrize('readings', [1, 2])
 def test_batched_forecast_queries_isolate_placement_and_coincidence(readings, monkeypatch):
     from PerceptField import PerceptField
-    # Place and coincidence enter the way down through the Pi over the
-    # percepts' codes, the dense graph's. The sparse graph's Pi (the default)
-    # reads concept activations, each reading by itself.
-    from util import TheXMLConfig
-    get = TheXMLConfig.get
-    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
-        False if key == 'architecture.sparseGraph' else get(key, *args, **kwargs)))
-
     model = student()
     try:
         owner = model._concept_owner()

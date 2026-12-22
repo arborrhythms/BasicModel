@@ -211,8 +211,7 @@ def test_6_attention_decides_on_the_rounds_encoding_alone_and_the_pump_asks_no_l
     tmp_path.mkdir(parents=True, exist_ok=True)
     use_eager_reading(monkeypatch)
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
-                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False},
-                                  training_overrides={'inverseSigmaPi': False})
+                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False})
     try:
         attention, reader, shared = model.attention_network, model.inputSpace.look_network, model.shared_encoding
         assert attention.encoding is shared
@@ -505,8 +504,7 @@ def test_shared_encoding_gradient_controls_which_losses_reach_the_tree_readout(m
 def test_each_network_steps_its_own_tree_weights(tmp_path, monkeypatch):
     tmp_path.mkdir(parents=True, exist_ok=True)
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
-                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False},
-                                  training_overrides={'inverseSigmaPi': False})
+                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False})
     try:
         optimizer = model.getOptimizer()
         groups = model.objective_parameter_groups(optimizer)
@@ -647,8 +645,7 @@ def test_a_checkpoint_saved_under_request_read_keys_loads_strictly_onto_look_net
     # The tiny model is built with the loader stubbed, so that it starts fresh.
     load_weights = Models.BaseModel.load_weights
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
-                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False},
-                                  training_overrides={'inverseSigmaPi': False})
+                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False})
     try:
         reader = model.inputSpace.look_network
         assert isinstance(reader, LookNetwork) and not hasattr(model, 'request_read')

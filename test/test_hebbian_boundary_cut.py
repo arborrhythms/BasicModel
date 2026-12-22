@@ -84,8 +84,8 @@ def test_mm_early_end_to_end_local_boundary_cut_zero_retained_graphs(tmp_path):
     )
     model, _ = BaseModel.from_config(str(cfg_path), data=Data())
     try:
-        # All four training choices are inherited from the canonical model.
-        assert model.inverse_sigma_pi and model.local_boundary_cut
+        # The training choices are inherited from the canonical model.
+        assert model.local_boundary_cut
         assert model.attention_network.viterbi_credit and model.attention_network.use_sigma_pi
         begin_echo_lesson(model, include_act=True)
         model.train()
@@ -104,6 +104,5 @@ def test_mm_early_end_to_end_local_boundary_cut_zero_retained_graphs(tmp_path):
     finally:
         TheXMLConfig.set('architecture.viterbiCredit', True)
         TheXMLConfig.set('architecture.sigmaPiPredictors', True)
-        TheXMLConfig.set('architecture.training.inverseSigmaPi', True)
         TheXMLConfig.set('architecture.training.localBoundaryCut', True)
         model.End()

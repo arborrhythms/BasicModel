@@ -192,8 +192,7 @@ def test_pruning_a_feature_preserves_the_other_tower_at_the_same_address():
     assert not order_zero_reads(cs)
 
 
-@pytest.mark.parametrize('local', [False, True], ids=['autograd', 'inverse_sigma_pi'])
-def test_member_record_keeps_frozen_rows_out_of_the_learned_columns(tmp_path, local):
+def test_member_record_keeps_frozen_rows_out_of_the_learned_columns(tmp_path):
     from test_grounded_xor import grounded_model
     model, _ = grounded_model(tmp_path)
     cs = model.conceptualSpaces[0]
@@ -202,20 +201,13 @@ def test_member_record_keeps_frozen_rows_out_of_the_learned_columns(tmp_path, lo
     basic_feature(cs, frozen, 'ws', 0, size=1.0, parts=(65,))
     basic_feature(cs, live, 'ws', 1, size=1.0, parts=(65,))
     cs.freeze_concept(100)
-    model.inverse_sigma_pi = local
     model.getOptimizer(lr=.001)
     assert {row for row, _ in order_zero_reads(cs)} == {frozen, live}
     # The members are the order-zero Sigma's entries, and a frozen
     # concept's entries receive no gradient.
     assert {row for row, _ in order_zero_reads(cs)} == {frozen, live}
     sigma = cs.order_zero
-    if not local:
-        sigma.weight.sum().backward()
-        rows = sigma.entry_row
-        assert float(sigma.value.grad[rows == frozen].abs().sum()) == 0
-        assert float(sigma.value.grad[rows == live].abs().sum()) > 0
-        return
-    # Under inverse Sigma/Pi the order-zero Sigma is no optimizer's: its
+    # The order-zero Sigma is no optimizer's: its
     # entries learn locally from the reconstruction error at their rows.
     # The same error at both members must move only the live one.
     trainer = next(t for t in model._inverse_session.sparse if t.cs is cs)

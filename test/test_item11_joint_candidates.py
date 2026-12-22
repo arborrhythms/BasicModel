@@ -15,13 +15,10 @@ def student():
     return model
 
 
-@pytest.mark.parametrize("inverse", [False, True])
-def test_each_full_row_is_a_concept_and_has_a_principal_at_its_own_order(tmp_path, inverse):
+def test_each_full_row_is_a_concept_and_has_a_principal_at_its_own_order():
     from CognitiveState import CognitiveState
     from Understanding import ConceptualField
-    config = tmp_path / 'candidate.xml'
-    xml = (Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml').read_text()
-    config.write_text(xml.replace('<training>', f'<training><inverseSigmaPi>{str(inverse).lower()}</inverseSigmaPi>'))
+    config = Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml'
     model, _ = BaseModel.from_config(str(config), data=Data())
     try:
         owner = model._concept_owner()
@@ -43,11 +40,11 @@ def test_each_full_row_is_a_concept_and_has_a_principal_at_its_own_order(tmp_pat
             for seat in seats.tolist():
                 identity = owner.concept_id_at_row(seat)
                 assert identity is not None and store.symbol_table.of(identity) == seat
-            assert (id(sigma.candidate_weight) in params) == (not inverse)
+            assert id(sigma.candidate_weight) not in params
             assert sigma.candidate_weight.shape == (len(seats), sigma.nInput)
             if pi.n_candidates:
                 assert torch.equal(pi.candidate_seats, seats)
-                assert (id(pi.candidate_weight) in params) == (not inverse)
+                assert id(pi.candidate_weight) not in params
                 assert pi.candidate_weight.shape == (len(seats), pi.nInput)
     finally:
         model.End()

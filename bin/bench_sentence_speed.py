@@ -516,8 +516,6 @@ def main():
     )
     ap.add_argument("--echo-menu", action="store_true",
                     help="Open the echo lesson operators, including voluntary act.")
-    ap.add_argument("--project-on-demand", action="store_true",
-                    help="Enable synchronous projection dispatch for the fixed schedule.")
     ap.add_argument("--fixed-schedule", action="store_true",
                     help="Exercise the accelerator round schedule on CPU, including masked rounds.")
     ap.add_argument("--isolate-profiles", action="store_true")
@@ -571,8 +569,6 @@ def main():
     if args.echo_menu:
         from Assessment import begin_echo_lesson
         begin_echo_lesson(model)
-    if args.project_on_demand:
-        model.project_on_demand = True
     _raw_bs = args.batch_size if args.batch_size is not None else model.cfg["architecture"]["training"]["batchSize"]
     if args.batch_size is not None:
         batch_size = int(args.batch_size)
@@ -732,7 +728,6 @@ def main():
             "sentences_per_brick": model.sentences_per_brick,
             "completed_per_lane": None if not completed else [int(c) for c in completed],
             "peak_rss_bytes": mem["rss_bytes"] * (1 if sys.platform == 'darwin' else 1024),
-            "project_on_demand": model.project_on_demand,
             "echo_menu": args.echo_menu,
             "rounds_per_sentence": None if not active_rounds else sum(int(r.sum()) for r in active_rounds) / max(1, sentences),
             "brick": idx,
@@ -877,7 +872,7 @@ def main():
     steady_throughput_lines = [entry["line"] for entry in throughput_lines if entry["phase"] == "steady"]
 
     schedule_flags = [flag for flag, enabled in (
-        ("--fixed-schedule", args.fixed_schedule), ("--project-on-demand", args.project_on_demand),
+        ("--fixed-schedule", args.fixed_schedule),
         ("--echo-menu", args.echo_menu)) if enabled]
     if args.mode == "all" and args.isolate_profiles:
         # Release parent MPS allocations before spawning isolated child subprocesses.

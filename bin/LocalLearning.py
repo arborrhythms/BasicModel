@@ -864,9 +864,11 @@ class LocalLearningSession(LocalTrainingStep):
         for parameter, constrain in self.constraints.items():
             if parameter in updates:
                 updates[parameter] = constrain(updates[parameter])
+        # A session over a lone stack has no conceptual graph to adopt.
+        graph = hasattr(self.model, '_concept_owner')
         if self.only is not None:
             updates = {p: v for p, v in updates.items() if p is self.only}
-        elif getattr(self.model, 'sparse_graph', False):
+        elif graph:
             if self.placement is not None:
                 self.placement.stage(updates)
                 self.placement = None
@@ -884,7 +886,7 @@ class LocalLearningSession(LocalTrainingStep):
         # The existing packet certifies empty promoted banks for the
         # next weight version. Never read a device predicate in a round.
         empty_banks = []
-        if packet is not None and packet.device is not None and self.only is None and getattr(self.model, 'sparse_graph', False):
+        if packet is not None and packet.device is not None and self.only is None and graph:
             for layer in store.field_pi:
                 weights = getattr(layer, 'rf_weights', None)
                 if weights in updates:

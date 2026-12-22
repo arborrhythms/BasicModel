@@ -342,7 +342,7 @@ def test_output_ignores_input_derivation_on_conceptual_slots(monkeypatch):
 
 def _local_generate_stages(m, generate):
     """The Sigma/Pi stages that hold the generate parameters no optimizer
-    owns (``training.inverseSigmaPi``), each with its inverse receipt."""
+    owns, each with its inverse receipt."""
     from SigmaPi4 import SigmaPi4Layer
     local = {id(p) for p in generate if not p.requires_grad}
     chooser = m.languageSpace.language_layer.operation_layer.chooser
@@ -370,8 +370,8 @@ def _policy_training_probe(m, opt, questions):
         force_absolute_reading(m)
         m._ownership_reading_forced = True
     generate=list(m.languageSpace.generate_parameters())
-    # An optimizer's generate parameters take the gradient. Under
-    # ``training.inverseSigmaPi`` a Sigma/Pi projection's are no optimizer's:
+    # An optimizer's generate parameters take the gradient.
+    # A Sigma/Pi projection's are no optimizer's:
     # its stages learn locally from the output error their receipts take.
     params=[p for p in generate if p.requires_grad]
     stages=_local_generate_stages(m, generate)
@@ -802,7 +802,7 @@ def test_generate_checkpoint_keeps_the_walks_rows_and_their_moments(tmp_path, ne
     language.generate_policy_logits(torch.ones(1, language._generate_policy_width),
                                     torch.ones(1, choices, 8)).square().mean().backward()
     opt.step()
-    # A Sigma/Pi projection is no optimizer's (``training.inverseSigmaPi``):
+    # A Sigma/Pi projection is no optimizer's:
     # its stages take the same backward's error and step locally, and it
     # has no moments.
     session = getattr(m, '_inverse_session', None)

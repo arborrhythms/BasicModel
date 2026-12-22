@@ -53,7 +53,7 @@ def test_flag_off_matches_implicit_default_exactly(tmp_path, monkeypatch):
     initial = torch.get_rng_state()
     implicit = run({})
     torch.set_rng_state(initial)
-    explicit = run(dict(sensoryField=False, projectOnDemand=False))
+    explicit = run(dict(sensoryField=False))
     torch.testing.assert_close(implicit, explicit, atol=0, rtol=0)
 
 

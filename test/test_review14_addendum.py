@@ -74,8 +74,7 @@ def test_small_inventory_pairs_words_without_allocating_letter_rows(config, capa
         fixed = order_reservations(TheGrammar)
         assert sum(fixed[1:]) == (len(alloc.formal_arguments) + len(alloc.operator_concepts))
         full = int(TheXMLConfig.get('architecture.candidateNodes', default=8))
-        if model.sparse_graph:
-            full += min(owner.PROMOTED_ROWS, full)
+        full += min(owner.PROMOTED_ROWS, full)
         assert seats == tuple(f + full for f in fixed)
         assert owner._order_caps()[0] == capacity + seats[0]
         taper = sum(max(1, capacity >> order) for order in range(1, max(owner._order_limit, len(seats) - 1) + 1))

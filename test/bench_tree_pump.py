@@ -128,7 +128,6 @@ def main(native=None, warming=False):
     parser.add_argument('--drain-first', action='store_true')
     parser.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument('--parallel-wff', action='store_true')
-    parser.add_argument('--sparse-graph', action='store_true', default=True, help=argparse.SUPPRESS)
     parser.add_argument('--sigma-pi-cost-critic', action='store_true')
     parser.add_argument('--no-backprop', action='store_true', default=True)
     parser.add_argument('--no-branch-on-choice', action='store_true',
@@ -153,7 +152,6 @@ def main(native=None, warming=False):
     parser.add_argument('--profile-rounds', action='store_true',
                         help='Synchronize at each round region and report exclusive times')
     parser.add_argument('--viterbi', action=argparse.BooleanOptionalAction, default=True)
-    parser.add_argument('--inverse', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--local', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--predictors', action=argparse.BooleanOptionalAction, default=True, help='Use Sigma/Pi prediction heads')
     parser.add_argument('--bind-target-critic', action='store_true')
@@ -163,7 +161,6 @@ def main(native=None, warming=False):
     parser.add_argument('--unexplained-mass', action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument('--attention-downward', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--activation-placement', action='store_true')
-    parser.add_argument('--project-on-demand', action='store_true')
     parser.add_argument('--sensory-field', action='store_true')
     parser.add_argument('--inverse-chain-weight', type=float, default=0.)
     parser.add_argument('--mlx-admit', choices=('fx', 'delegate'),
@@ -261,8 +258,6 @@ def run(args, parser, native, warming):
     groups = streams // args.batch_size
     if groups > 1 and (not (args.dynamic_batch_rounds or args.rounds_per_commit) or args.assess_every):
         parser.error('multiple groups require dynamic batching without held-out assessments')
-    if args.profile_occupancy and not args.sparse_graph:
-        parser.error('--profile-occupancy requires --sparse-graph for the aggregate reading')
     args.profile_graph |= args.profile_occupancy
     args.profile |= args.profile_rounds or args.profile_submit or args.profile_graph
     args.profile_rounds |= args.profile_submit
@@ -271,8 +266,7 @@ def run(args, parser, native, warming):
     clock = time.thread_time if args.profile_submit else time.perf_counter
     base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
     config = base.read_text()
-    flags = {'projectOnDemand':args.project_on_demand, 'sensoryField':args.sensory_field,
-             'twoWayPump':args.two_way_pump}
+    flags = {'sensoryField':args.sensory_field, 'twoWayPump':args.two_way_pump}
     for key, enabled in flags.items():
         if key == 'twoWayPump' and not enabled:
             config = config.replace('<architecture>', '<architecture><twoWayPump>false</twoWayPump>')
@@ -331,8 +325,6 @@ def run(args, parser, native, warming):
         config = config.replace('<architecture>', '<architecture><viterbiCredit>false</viterbiCredit>')
     if not args.predictors:
         config = config.replace('<architecture>', '<architecture><sigmaPiPredictors>false</sigmaPiPredictors>')
-    if not args.inverse:
-        config = config.replace('<training>', '<training><inverseSigmaPi>false</inverseSigmaPi>')
     if not args.local:
         config = config.replace('<training>', '<training><localBoundaryCut>false</localBoundaryCut>')
     with tempfile.TemporaryDirectory() as folder, pytest.MonkeyPatch.context() as patch:
@@ -384,19 +376,16 @@ def run(args, parser, native, warming):
                 model._mlx_runtime = admission
             assert model.no_backprop == args.no_backprop
             assert model.continuous_refill == args.continuous_refill
-            assert model.sparse_graph == args.sparse_graph
-            assert model.inverse_sigma_pi == args.inverse
             assert model.local_boundary_cut == args.local
             from AttentionNetwork import AttentionNetwork
             attention = next(m for m in model.modules() if isinstance(m, AttentionNetwork))
-            assert model.project_on_demand == args.project_on_demand
             assert model.sensory_field_enabled == args.sensory_field
             assert attention.sigma_pi_critic == args.sigma_pi_cost_critic
             assert attention.viterbi_credit == args.viterbi
             assert attention.use_sigma_pi == args.predictors
             print('CONFIG', type(attention.encoder if args.predictors else attention.first).__name__,
                   'viterbi', attention.viterbi_credit, 'noBackprop', model.no_backprop, 'critic', attention.sigma_pi_critic,
-                  'inverse', model.inverse_sigma_pi, 'cut', model.local_boundary_cut, flush=True)
+                  'cut', model.local_boundary_cut, flush=True)
             if args.batch_size > model._concept_owner().nStreams:
                 model.resize_streams(args.batch_size)
             model._batch_size_calibrated = True
@@ -467,33 +456,32 @@ def run(args, parser, native, warming):
                             stack[-1] += duration
                 return measure
             if args.profile:
-                if args.sparse_graph:
-                    from SparseGraph import Operator, Sigma
-                    # Matrix construction counts include cold predictor
-                    # caches. Count actual graph work independently.
-                    window = Sigma.window
-                    def count_window(bank, *a, **kw):
-                        if torch.compiler.is_compiling():
-                            return window(bank, *a, **kw)
-                        calls['window_reads'] += 1
-                        calls['window_columns'] += len(bank.ids)
-                        source = a[1]
-                        calls['window_readings'] += source.shape[2]
-                        calls['window_sources'] += source.shape[0]
-                        calls['window_products'] += source.numel() * len(bank.replace)
+                from SparseGraph import Operator, Sigma
+                # Matrix construction counts include cold predictor
+                # caches. Count actual graph work independently.
+                window = Sigma.window
+                def count_window(bank, *a, **kw):
+                    if torch.compiler.is_compiling():
                         return window(bank, *a, **kw)
-                    patch.setattr(Sigma, 'window', count_window)
-                    # Operator.__init__ is also instantiated in the captured
-                    # predictor. Count only the published graph banks.
-                    import SparseGraph
-                    prepare = timed(SparseGraph._bank)
-                    def matrix(*a, **kw):
-                        op = prepare(*a, **kw)
-                        calls['matrices'] += 1
-                        calls['narrow_rows'] += op.narrow
-                        calls['wide_rows'] += len(op.weight) - op.narrow
-                        return op
-                    patch.setattr(SparseGraph, '_bank', matrix)
+                    calls['window_reads'] += 1
+                    calls['window_columns'] += len(bank.ids)
+                    source = a[1]
+                    calls['window_readings'] += source.shape[2]
+                    calls['window_sources'] += source.shape[0]
+                    calls['window_products'] += source.numel() * len(bank.replace)
+                    return window(bank, *a, **kw)
+                patch.setattr(Sigma, 'window', count_window)
+                # Operator.__init__ is also instantiated in the captured
+                # predictor. Count only the published graph banks.
+                import SparseGraph
+                prepare = timed(SparseGraph._bank)
+                def matrix(*a, **kw):
+                    op = prepare(*a, **kw)
+                    calls['matrices'] += 1
+                    calls['narrow_rows'] += op.narrow
+                    calls['wide_rows'] += len(op.weight) - op.narrow
+                    return op
+                patch.setattr(SparseGraph, '_bank', matrix)
                 from LocalLearning import LocalLearningSession
                 from ViterbiCredit import CostTape
                 import GradientProjection
@@ -691,7 +679,6 @@ def run(args, parser, native, warming):
                 for name, counts_on_device in occupancy.items():
                     calls[name] = int(torch.stack(counts_on_device).sum())
                 report = dict(brick=len(results), words_s=words/wall, words=words,
-                    sparse_graph=owner.sparse_graph,
                     submit_every=int(os.getenv('BASICMODEL_MPS_SUBMIT_EVERY', '0')),
                     device=str(device), B=args.batch_size, S=args.sentences_per_brick,
                     graphs=graph_counts['stats']['unique_graphs'] - before_graphs,

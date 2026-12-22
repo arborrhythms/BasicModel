@@ -133,7 +133,7 @@ def test_unit_the_perceptual_inverse_paste_and_the_pyramid(tmp_path, monkeypatch
             held.setdefault('field', field)
             held.setdefault('wanted', wanted.detach())
             value = errors._value(errors._terms[name + '.pyramid'])
-            # Under ``training.inverseSigmaPi`` a Sigma/Pi weight is no
+            # A Sigma/Pi weight is no
             # optimizer's and takes no gradient (printed 'local').
             weights = dict(zip(('sigma', 'where_entries', 'grid'),
                                (sigma.value, basic.where_entries, registry.grid)))

@@ -47,7 +47,7 @@ def test_word_and_intensity_predict_their_partners_observed_fields(tmp_path, mon
         active = torch.ones(train_before.shape[1], dtype=torch.bool, device=train_before.device)
         assert predictor.word_predictor.use_sigma_pi is sigma_pi
         # A linear predictor is an optimizer's. A Sigma/Pi one is no
-        # optimizer's (``training.inverseSigmaPi``): the same backward
+        # optimizer's: the same backward
         # leaves its error on its stages' receipts, and the session's
         # commit applies it as the local update.
         session = model._inverse_session if sigma_pi else None
