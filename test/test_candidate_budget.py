@@ -56,14 +56,20 @@ def test_fresh_model_and_real_optimizer_enforce_both_budgets(tmp_path):
     try:
         owner = model._concept_owner()
         check_budget(owner)
-        optimizer = model.getOptimizer()
+        # The trainer is the local session (4011121613). The same step the
+        # gradient of ones asked of the former optimizer, a uniform decrease,
+        # is proposed to it and committed.
+        session = model.getOptimizer()
         store = owner._concept_allocator.layer(0)
         sigma, pi = store.orders[0], store.field_pi[0]
         unchanged = owner.order_zero.candidate_weight.detach().clone()
-        optimizer.zero_grad()
-        sigma.candidate_weight.grad = torch.ones_like(sigma.candidate_weight)
-        pi.candidate_weight.grad = torch.ones_like(pi.candidate_weight)
-        optimizer.step()
+        before = sigma.candidate_weight.detach().clone(), pi.candidate_weight.detach().clone()
+        session.clear()
+        session.reconstruct(sigma.candidate_weight, -torch.ones_like(sigma.candidate_weight))
+        session.reconstruct(pi.candidate_weight, -torch.ones_like(pi.candidate_weight))
+        session.commit()
+        assert not torch.equal(before[0], sigma.candidate_weight)
+        assert not torch.equal(before[1], pi.candidate_weight)
         check_budget(owner)
         assert torch.equal(unchanged, owner.order_zero.candidate_weight)
     finally:
