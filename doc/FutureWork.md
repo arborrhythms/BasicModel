@@ -2920,7 +2920,18 @@ The full four-valued Bayesian circuit proposal ([Bayesian Sigma/Pi](plans/2026-1
 5. *A rule that could be tested.* A forecast may be scored against what arrives, as surprise, but may not be read by a chooser or the motor reader and may not stand in for an observation. Each source of prediction would be declared in one list, and a test would assert that the list is complete and that no declared forecast reaches an action or a percept.
 6. *Where will actually sits.* The choosers (Attention, the operation layer) and the motor reader are trained by cost and by a supplied answer, not by expectation. They are what selects a future, so the concern applies to them at least as much as to the two forecasts. Making expectation reconstructive leaves that untouched.
 
-**Asked of Gemini.** Feedback on the single contract (1), on the joint over the delay as the balanced AR(1) (2 and 3), on the rule and its test (5), and on whether (6) changes what should be restricted.
+**Alec's replies (2026-12-21), numbered as above.**
+
+1. That percept expectation must supply a prior before the percept exists is why long-term statistics may help. At the least they bring in no bias from the last sentence to judge the next one.
+2. The prediction can be the edge mass; that may be as much expectation as is needed. The exponential decay of edge mass deserves tuning against human experiments on perceptual and conceptual habituation. Habituation is a different process from learning, and it is the biological fact being modeled here.
+3. Edge mass should already exist in both directions, since forwards and inverses are both used for Mind Error and World Error.
+4. Agreed. Alec keeps a list, "the Spiritual Problems of modern AI", that includes this issue and that he wants documented.
+5. Surprise registers as a discrepancy with edge mass, which should probably amplify the signal a little. Probabilistic differencing is a reasonable short-term expectation that helps the mind focus on differences. To overcome it the mind must make saccades, as humans do.
+6. This can probably be built into Sigma/Pi itself as an option. Consider turning it on everywhere, to match biology: whatever is responsible for the effect (the synaptic cleft or otherwise) is present in all neurons.
+
+**What this leaves, in Claude's reading (not Alec's words).** The three predictor networks would give way to one habituating term inside every Sigma/Pi: edge mass is the expectation, the response is the input differenced against it, and a separate, faster decay models habituation apart from learning. Not yet said: whether the percept prior of today (`recombine_percept`) is dropped or becomes that differencing; what the habituation decay is fitted to; and whether amplified surprise may reach the choosers, which is the question of the rule in (5).
+
+**Asked of Gemini.** Feedback on the single contract (1), on edge mass in both directions as the balanced one-step expectation (2 and 3), on habituation as a decay separate from learning and built into Sigma/Pi everywhere (Alec's 2, 5 and 6), on the rule and its test (5), and on whether (6) changes what should be restricted. **Also ask Alec about "the Spiritual Problems of modern AI"**: he has a list, which includes a mind creating the future it predicts, that he would like documented.
 
 ## Deferred Bugs and Test Hygiene from Items 1.0 and 0.5 (assigned to Claude, 2026-12-20)
 
