@@ -376,11 +376,10 @@ def test_old_twin_checkpoint_keys_are_dropped_and_named(tmp_path, monkeypatch):
 
 
 @pytest.mark.usefixtures('taught_models')
-@pytest.mark.parametrize('local, cut', ((False, False), (True, True), (True, False)),
-                         ids=('autograd', 'inverse_sigma_pi', 'inverse_sigma_pi-uncut'))
-def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_path, monkeypatch, local, cut):
-    """Autograd trains the motor network's weight and reaches the live
-    cognition it reads. Under ``training.inverseSigmaPi`` the network is no
+@pytest.mark.parametrize('cut', (True, False), ids=('inverse_sigma_pi', 'inverse_sigma_pi-uncut'))
+def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_path, monkeypatch, cut):
+    """The stroke's error reaches the live cognition the motor network
+    reads. The network is no
     optimizer's: its first stage takes the output error on its inverse
     receipt and steps locally after the optimizer's, cut at its input
     (``localBoundaryCut``) or not."""
@@ -403,7 +402,6 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
     # reads a detached field.
     model = _small_model(tmp_path, monkeypatch, rules="look done enqueue act")
     assert not hasattr(model, '_inverse_session')
-    model.inverse_sigma_pi = local
     model.local_boundary_cut = cut
     try:
         nominate(model, ("alpha", "beta"))
@@ -445,22 +443,20 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
             cost, construction, trace = output(*args, **kwargs)
             assert construction.trace[-1]['operation'] == 'output:single'
             assert bool(construction.answer_field.motor_activity.any())
-            # The weight's credit: its gradient, or under local learning the
-            # output error on the stage's receipt.
-            learner = first._inverse_receipt if local else weight
+            # The weight's credit: the output error on the stage's receipt.
+            learner = first._inverse_receipt
             read = [x for x in symbols if x.requires_grad]
             back = torch.autograd.grad(cost.sum(), (*read, learner), retain_graph=True, allow_unused=True)
             live = [g for g in back[:-1] if g is not None]
             assert live
             reached = back[-1]
             assert reached is not None
-            if local:
-                reached = reached[2 * first.pi.nInput:-1]
+            reached = reached[2 * first.pi.nInput:-1]
             gradients.append((*live, reached))
             return cost, construction, trace
         monkeypatch.setattr(SentencePath, 'output', capture_output)
         optimizer = model.getOptimizer(lr=.003)
-        assert weight.requires_grad is not local
+        assert not weight.requires_grad
         before = weight.detach().clone()
         model.runBatch(train=True, optimizer=optimizer, batchSize=1,
             questions=(What.supervised(0),),

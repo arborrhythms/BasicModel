@@ -219,7 +219,7 @@ def test_wait_lesson_trains_the_chooser_with_the_order_lesson_optimizer(tmp_path
         owned = {id(p) for p in groups['compose_lesson']}
         # The one chooser's rows of the generate walk's choices and their
         # features' projection are the walk's; the rest are the compose lesson's.
-        # Sigma/Pi stages that learn locally (training.inverseSigmaPi) are
+        # Sigma/Pi stages that learn locally are
         # in no optimizer group: they are their own learners.
         from learner_fixtures import local_ids
         local = local_ids(model)

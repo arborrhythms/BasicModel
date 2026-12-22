@@ -56,6 +56,8 @@ SOURCES = (
 SIGNATURES = (
     ('Spaces:ConceptualSpace.bind_streams', ('seed_payload',)),
     ('Spaces:ConceptualSpace.__init__', ('subsymbolic_widen_dim',)),
+    ('Spaces:ConceptualSpace.seat_full_rows', ('sparse',)),
+    ('Models:validate_activation_placement', ('sparseGraph', 'inverseSigmaPi')),
 )
 ARCHITECTURE_KEYS = ('nInput', 'nPercepts', 'nConcepts', 'nSymbols', 'nOutput',
     'inputDim', 'perceptDim', 'conceptDim', 'symbolDim', 'outputDim',
@@ -77,7 +79,7 @@ MODEL_ATTRIBUTES = (
     ('plain', 'wholeSpace', ('sigma', 'forwardSigma', 'reverseSigma', '_sigma_reverse',
         'insert_paired_word', 'mark_word_atom')),
     ('plain', 'outputSpace', ('_piLayer',)),
-    ('plain', '', ('_ws_cache', '_cs_cache')),
+    ('plain', '', ('_ws_cache', '_cs_cache', 'sparse_graph', 'inverse_sigma_pi', 'project_on_demand')),
     ('text', 'wholeSpace', ('insert_paired_word', 'mark_word_atom')),
     ('no_eos', 'inputSpace', ('batch_advances_sentence',)),
     ('xor', 'wholeSpace', ('use_stack_router', '_stack_route_forward')),

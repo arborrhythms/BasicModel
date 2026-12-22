@@ -97,7 +97,8 @@ def test_live_walk_commits_motor_output_before_one_sensory_descent(tmp_path, mon
         monkeypatch.setattr(model, '_attention_sentence_payload', forbidden)
         monkeypatch.setattr(type(model.inputSpace.look_network), 'look_intension', forbidden)
         monkeypatch.setattr(SentenceAttends, 'word_activity', forbidden)
-        monkeypatch.setattr(model.outputSpace.motor_network, 'propose', forbidden)
+        import Legacy
+        monkeypatch.setattr(Legacy, 'motor_propose', forbidden)
         monkeypatch.setattr(model.outputSpace.motor_network, 'express', forbidden)
         with torch.no_grad():
             model.outputSpace.motor_network.temporal_selection[:, 0].fill_(.01)
@@ -171,7 +172,7 @@ def test_local_learning_commits_once_after_the_step(tmp_path, monkeypatch, spars
         f'<architecture><singlePump>true</singlePump><sparseGraph>{str(sparse_graph).lower()}</sparseGraph>'
         '<viterbiCredit>true</viterbiCredit>'
         '<sigmaPiPredictors>true</sigmaPiPredictors>').replace('<training>',
-        '<training><inverseSigmaPi>true</inverseSigmaPi><localBoundaryCut>true</localBoundaryCut>'))
+        '<training><localBoundaryCut>true</localBoundaryCut>'))
     model, _ = BaseModel.from_config(str(config), data=Data())
     try:
         begin_echo_lesson(model, include_act=True)
@@ -207,12 +208,28 @@ def test_local_learning_commits_once_after_the_step(tmp_path, monkeypatch, spars
         monkeypatch.setattr(session, 'commit', checked)
         model.runEpoch(optimizer=opt, batchSize=1, split='train', max_batches=1)
         # Neither spelling of the retired switch can change execution.
-        assert model.sparse_graph is True
         assert not any(hasattr(m, "_graph_matrix") for m in model.modules())
         assert called == [True] and not session.receipts
         assert credits and all(t.isfinite().all() for group in credits for t in group)
     finally:
         model.End()
+
+
+def test_a_recipe_may_name_the_inverse_but_cannot_decline_it(tmp_path):
+    from pathlib import Path
+    from util import XMLConfig
+
+    base = (Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml').read_text()
+    config = tmp_path / 'recipe.xml'
+    switches = '<architecture><projectOnDemand>true</projectOnDemand>'
+    config.write_text(base.replace('<architecture>', switches).replace(
+        '<training>', '<training><inverseSigmaPi>true</inverseSigmaPi>'))
+    architecture = XMLConfig._parse_xml(str(config))['architecture']
+    assert 'projectOnDemand' not in architecture
+    assert 'inverseSigmaPi' not in architecture['training']
+    config.write_text(base.replace('<training>', '<training><inverseSigmaPi>false</inverseSigmaPi>'))
+    with pytest.raises(ValueError, match='inverseSigmaPi=false was removed'):
+        XMLConfig._parse_xml(str(config))
 
 
 def test_a_focus_preserves_unrelated_streams_and_lights_nothing_absent():

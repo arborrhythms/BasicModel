@@ -45,8 +45,10 @@ def test_local_regions_no_retained_backward(monkeypatch):
     with aot.patch(donated_buffer=True):
         BasicModel._enable_sentence_regions(SimpleNamespace(no_backprop=True), 'inductor', 'mps')
         assert aot.donated_buffer
-    for fn in (SentenceAttends.narrow, FieldReverse._reverse_core,
-               ChunkJournal.ChunkJournal._apply_core, bind_round, deposit):
+    # Narrow, the field reverse and the journal's apply stay native on Metal.
+    for fn in (SentenceAttends.narrow, FieldReverse._reverse_core, ChunkJournal.ChunkJournal._apply_core):
+        assert fn not in regions
+    for fn in (bind_round, deposit):
         assert regions[fn].keywords['metal'] == (24, 28)
 
 
@@ -87,7 +89,7 @@ def test_dynamic_wff_order_reductions_share_first_specialization(monkeypatch):
         return fn
 
     monkeypatch.setattr(util, 'compile', compile_region)
-    model = SimpleNamespace(no_backprop=True, sparse_graph=True,
+    model = SimpleNamespace(no_backprop=True,
                             parallel_wff=True, dynamic_batch_rounds=120)
     BasicModel._enable_sentence_regions(model, 'inductor', 'mps')
     kernels = model._compiled_sentence_regions

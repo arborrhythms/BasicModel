@@ -15,8 +15,6 @@
 <model xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
        xsi:noNamespaceSchemaLocation="model.xsd">
   <architecture>
-    <!-- Synchronous fixed schedules may skip unused sensory projections. -->
-    <projectOnDemand>false</projectOnDemand>
     <parallelWff>false</parallelWff>
     <wffAssignments>8</wffAssignments>
     <!-- At each local commit, the soft threshold (a share of each row's peak)
@@ -176,8 +174,6 @@
     <hetTolerance>1</hetTolerance>
     <!-- The width of the hidden layer of look's network and of act's. -->
     <requestReadWidth>64</requestReadWidth>
-    <!-- One or two fused Pi and Sigma stages in the motor network. -->
-    <motorLayers>1</motorLayers>
     <!-- Item 1.0 order policy. True requires strict ramification. -->
     <ramsifiedOrders>true</ramsifiedOrders>
     <!-- The request's start on every concept, as log-odds: small, so that
@@ -519,7 +515,6 @@
 
       <!-- Local Sigma/Pi updates stop upstream credit at each stack input.
            Throughput measured, effect on learning quality still unmeasured. -->
-      <inverseSigmaPi>true</inverseSigmaPi>
       <localBoundaryCut>true</localBoundaryCut>
       <!-- One shared native activation predictor, with local detached E. -->
       <sentenceExpectation>true</sentenceExpectation>

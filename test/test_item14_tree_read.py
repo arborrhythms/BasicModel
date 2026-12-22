@@ -157,25 +157,20 @@ def test_at_its_start_the_read_changes_no_score(built):
     assert chooser.prefix_projection.shape == (chooser.hidden, len(chooser.seat_match) + FLAGS)
     assert not chooser.prefix_projection.any() and not chooser.flag_weight.any()
     tree, other = grown(language), grown(language, rules=False)
-    attention = built.attention_network
-    h = torch.randn(2, attention.width)
     with torch.no_grad():
-        without = attention.scores(h)
-        with_read = attention.scores(h, tree)
-        if not chooser.use_sigma_pi:
-            assert torch.equal(without, with_read)
-            return
         # What the read gives the head is nothing, whatever stands in the tree.
         rows = node_rows(language, tree)
         assert not chooser.read_prefix(rows, layer._menu_seats).any()
+        if not chooser.use_sigma_pi:
+            assert not chooser.score_prefix(rows, layer._menu_seats).any()
+            return
         # A live Sigma/Pi head reads nothing as its two independent literal
         # lanes' difference (e81babb6e4), which is one value and not exactly
         # zero: every rule's score takes that one value, the same for every
         # tree, and no rule's score moves against another's.
         added = chooser.score_prefix(rows, layer._menu_seats)
         assert torch.equal(added, added[:1, :1].expand_as(added))
-        assert torch.equal(with_read, without + added.to(without))
-        assert torch.equal(with_read, attention.scores(h, other))
+        assert torch.equal(added, chooser.score_prefix(node_rows(language, other), layer._menu_seats))
 
 
 def test_once_taught_a_rules_score_reads_what_stands_in_the_tree(built):
@@ -198,10 +193,8 @@ def test_once_taught_a_rules_score_reads_what_stands_in_the_tree(built):
         # once with none. (An untaught model has no word on any seat, so two
         # trees that differ in their words alone are read alike.)
         first, second = grown(language), grown(language, rules=False)
-        # The same hidden state of Attention for both.
-        attention = built.attention_network
-        h = torch.randn(2, attention.width)
-        scores = [attention.scores(h, tree) for tree in (first, second)]
+        scores = [chooser.score_prefix(node_rows(language, tree), layer._menu_seats)
+                  for tree in (first, second)]
         part = names.index('part')
         change = float((scores[0][:, part] - scores[1][:, part]).abs().max())
         print('part score, the tree with its rules and without: differs by', change)
@@ -227,24 +220,6 @@ def test_once_taught_a_rules_score_reads_what_stands_in_the_tree(built):
     finally:
         chooser.load_state_dict(kept)
         chooser.zero_grad()
-
-
-def test_the_loops_round_gives_the_chooser_the_tree(built, monkeypatch):
-    """A round of the loop of looks reads the tree in prefix order."""
-    from test_item18_expect import read
-    seen = []
-    rows = TreeRead.node_rows
-
-    def recorded(language, tree):
-        out = rows(language, tree)
-        seen.append(int(out['valid'].sum()))
-        return out
-    monkeypatch.setattr(TreeRead, 'node_rows', recorded)
-    with torch.no_grad():
-        read(built, 'alpha gamma')
-    built.End()
-    print('nodes read at each round', seen)
-    assert seen
 
 
 def test_clause_reads_modified_verb_then_object_then_subject(clause_built):

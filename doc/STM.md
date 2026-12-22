@@ -235,8 +235,8 @@ weights of its own.
 
 **A leaf that holds a value alone is said as a known word.** Alec, 2026-12-08:
 "Raw values are allowed at intermediate notes, but not at leaf nodes, because
-we share the langauge corpus." `act` (`Attends._act`,
-`bin/SentenceAttends.py:754`) speaks the nodes `STMChunks.spoken`
+we share the langauge corpus." `act` (`GraphPump.act`; the older `Attends._act` is `attends_act` in
+`bin/Legacy.py`) speaks the nodes `STMChunks.spoken`
 (`bin/Memory.py:406`) gives under the acted root, in preorder, so the surface
 order is the tree's order. These are each node that holds percepts and each
 leaf that holds a value alone. `STMChunks.act` (:428) gives their percept

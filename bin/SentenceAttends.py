@@ -1153,56 +1153,6 @@ class Attends:
             articulation = articulation.with_reading(taken_words)
         return articulation
 
-    def _act(self, inputs, acting, painted, *, pool_tail=None, encoded=None, cur_live=None, propose=False):
-        """``act()``: its own network (:class:`MotorCortex.MotorNetwork`)
-        maps live ``CognitiveState`` (both base symbols and reserved
-        ``bind``/``dequeue`` tail seats), the round's shared ``encoded``
-        (:class:`LookNetwork.Encoded`) into one motor brush stroke, and
-        accumulates it onto the ``MotorCortex`` canvas ``painted``. Never
-        pops or requires STM entries, so details understood in live
-        cognition are spoken even when omitted from STM / saved WFFs. The
-        place of its own last stroke reaches it on proprioception's rows of
-        ``encoded``, and the places of what was read through the STM
-        nodes."""
-        from CognitiveState import CognitiveState
-
-        s = self._walk_state
-        owner = s.owner
-        if isinstance(inputs, CognitiveState):
-            cog = inputs
-        else:
-            tail_active = pool_tail is not None and s.bind_slots > 0
-            cog = inputs.cognitive_state(
-                tail_seats=pool_tail if tail_active else None,
-                bind_slots=s.bind_slots if tail_active else 0,
-            )
-            opening_before = inputs.opening_before
-            if opening_before is not None:
-                prev_sent = opening_before.to(cog.symbols)
-                tail_cols = int(cog.previous.shape[1]) - int(prev_sent.shape[1])
-                if tail_cols > 0:
-                    prev_sent = F.pad(prev_sent, (0, 0, 0, tail_cols))
-                cog = cog._replace(previous=prev_sent[:, :cog.previous.shape[1]])
-
-        # The motor network reads exactly the live state and the shared
-        # encoding. Only the canvas placement uses the cursor and grid.
-        articulation = self._articulation(inputs, cur_live)
-        if propose:
-            field, place, pressure = s.motor_network.propose(
-                owner, cog, encoded=encoded,
-                count=painted[3],
-                capacity=painted[0].size(1),
-                text_grid=s.motor_text_grid, active=acting > 0)
-            return field, (place, pressure), articulation
-        stroke_kw = {'articulation': articulation} if articulation is not None else {}
-        stroke = s.motor_network.stroke(
-            owner, cog, encoded=encoded, count=painted[3],
-            capacity=painted[0].shape[1],
-            acting=acting, text_grid=s.motor_text_grid,
-            **stroke_kw,
-        )
-        return paint_canvas(painted, stroke)
-
     def _way_back(self, readings):
         """What an entry holds, taken down to the basic percepts: the rows
         of every basic percept and the presence the model's way back gives
@@ -1973,12 +1923,6 @@ class Attends:
             failures = step_failed.long() + missed
             word_at = torch.where(pushing, word, word_at)
             names = self.model.languageSpace.TREE_OPERATORS
-            if acting_now is None and has_stroke and buffer.painted is not None and ('act' in enabled_tree):
-                acting = tree == names.index('act')
-                buffer = buffer._replace(
-                    painted=self._act(inputs, acting, buffer.painted,
-                                      pool_tail=_pool_tail_of(pool_carry), encoded=encoded, cur_live=cur_live)
-                )
             stm, lang, feedback = grammar[2]
             if stm is not None:
                 rooted = STMChunks.root(stm) >= 0

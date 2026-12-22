@@ -597,9 +597,9 @@ def test_sparse_pump_never_pools_conceptual_coordinates(tmp_path, monkeypatch):
     config = tmp_path / 'direct.xml'
     base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
     config.write_text(base.read_text().replace('<architecture>',
-        '<architecture><singlePump>true</singlePump><sparseGraph>true</sparseGraph>'
+        '<architecture><singlePump>true</singlePump>'
         '<NormalizePercepts>true</NormalizePercepts>').replace('<training>',
-        '<training><noBackprop>true</noBackprop><inverseSigmaPi>true</inverseSigmaPi>'
+        '<training><noBackprop>true</noBackprop>'
         '<localBoundaryCut>true</localBoundaryCut>'))
     data = Data()
     data.load('math_chain')

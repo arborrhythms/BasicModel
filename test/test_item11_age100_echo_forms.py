@@ -5,6 +5,8 @@ from types import SimpleNamespace as NS
 import pytest
 import torch
 
+from Legacy import motor_project_concepts
+
 
 @pytest.mark.usefixtures('eager_reading')
 def test_first_sight_unseen_word_waits_for_end_of_brick_and_upgrades_cleanly(tmp_path_factory):
@@ -84,9 +86,9 @@ def test_motor_pressure_distinguishes_exact_repeat_from_near_match():
     enc_rep = net.shared(repeat_state, None)
     enc_near = net.shared(near_state, None)
 
-    _, _, p_none = net.act.project_concepts(no_prior_state, encoded=enc_none, return_pressure=True)
-    _, _, p_rep = net.act.project_concepts(repeat_state, encoded=enc_rep, return_pressure=True)
-    _, _, p_near = net.act.project_concepts(near_state, encoded=enc_near, return_pressure=True)
+    _, _, p_none = motor_project_concepts(net.act, no_prior_state, encoded=enc_none, return_pressure=True)
+    _, _, p_rep = motor_project_concepts(net.act, repeat_state, encoded=enc_rep, return_pressure=True)
+    _, _, p_near = motor_project_concepts(net.act, near_state, encoded=enc_near, return_pressure=True)
     assert torch.allclose(p_none, torch.ones_like(p_none))
     assert torch.allclose(p_rep, torch.ones_like(p_rep))
     assert torch.allclose(p_near, torch.ones_like(p_near))
@@ -101,16 +103,16 @@ def test_motor_pressure_distinguishes_exact_repeat_from_near_match():
     # Driving pressure down on near-match silences near-match while keeping exact repeat at 1.0.
     with torch.no_grad():
         net.act.pressure.sub_(g_near / g_near.norm().clamp_min(1e-8) * 2.0)
-    _, _, p_rep_after = net.act.project_concepts(repeat_state, encoded=enc_rep, return_pressure=True)
-    _, _, p_near_after = net.act.project_concepts(near_state, encoded=enc_near, return_pressure=True)
-    _, _, p_none_after = net.act.project_concepts(no_prior_state, encoded=enc_none, return_pressure=True)
+    _, _, p_rep_after = motor_project_concepts(net.act, repeat_state, encoded=enc_rep, return_pressure=True)
+    _, _, p_near_after = motor_project_concepts(net.act, near_state, encoded=enc_near, return_pressure=True)
+    _, _, p_none_after = motor_project_concepts(net.act, no_prior_state, encoded=enc_none, return_pressure=True)
     assert torch.allclose(p_rep_after, torch.ones_like(p_rep_after))
     assert torch.allclose(p_none_after, torch.ones_like(p_none_after))
     assert float(p_near_after.detach().max()) < float(p_near.detach().min())
 
     # previous_band and current_band isolate exact repeats (band 0) from near-matches (bands 1+).
-    mc_rep, _ = net.act.project_concepts(repeat_state, encoded=enc_rep)
-    mc_near, _ = net.act.project_concepts(near_state, encoded=enc_near)
+    mc_rep, _ = motor_project_concepts(net.act, repeat_state, encoded=enc_rep)
+    mc_near, _ = motor_project_concepts(net.act, near_state, encoded=enc_near)
     gp_rep, gc_rep = torch.autograd.grad(mc_rep.sum(), (net.act.previous_band, net.act.current_band))
     gp_near, gc_near = torch.autograd.grad(mc_near.sum(), (net.act.previous_band, net.act.current_band))
     assert gp_rep[0].abs().sum() > 0 and not gp_rep[1:].any()
@@ -192,15 +194,10 @@ def test_order_zero_proprioception_candidates_start_silent_for_reverse(tmp_path_
 
 
 @pytest.mark.usefixtures('eager_reading')
-@pytest.mark.parametrize('inverse', [False, True], ids=['optimizer', 'inverse'])
-def test_unsupervised_order_zero_backward_bounds_gradients_and_keeps_unseen_gate_alive(tmp_path_factory, monkeypatch, inverse):
+def test_unsupervised_order_zero_backward_bounds_gradients_and_keeps_unseen_gate_alive(tmp_path_factory, monkeypatch):
     from Assessment import present_context
     from test_word_store import _build
-    from util import TheXMLConfig
 
-    get = TheXMLConfig.get
-    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
-        inverse if key == 'architecture.training.inverseSigmaPi' else get(key, *args, **kwargs)))
     model = _build(tmp_path_factory)
     try:
         owner = model._concept_owner()
@@ -213,17 +210,14 @@ def test_unsupervised_order_zero_backward_bounds_gradients_and_keeps_unseen_gate
         layer0 = None if alloc is None else alloc.layer(0)
         higher_sigmas = [s for s in getattr(layer0, 'orders', ()) if hasattr(s, 'bound_motor_gradients')]
         all_sigmas = [sigma, *higher_sigmas]
-        if inverse:
-            # Learning locally, the candidates are not autograd's: no
-            # gradient reaches them for bound_motor_gradients to bound, and
-            # the local learner bounds its own steps.
-            for cand_sigma in all_sigmas:
-                assert not cand_sigma.candidate_weight.requires_grad
-                assert cand_sigma.candidate_weight.grad is None
-                assert all(cand_sigma.candidate_weight is not p
-                           for group in opt.param_groups for p in group['params'])
-        else:
-            _assert_candidate_gradients_bounded(model, opt, all_sigmas)
+        # Learning locally, the candidates are not autograd's: no
+        # gradient reaches them for bound_motor_gradients to bound, and
+        # the local learner bounds its own steps.
+        for cand_sigma in all_sigmas:
+            assert not cand_sigma.candidate_weight.requires_grad
+            assert cand_sigma.candidate_weight.grad is None
+            assert all(cand_sigma.candidate_weight is not p
+                       for group in opt.param_groups for p in group['params'])
 
         # Multiple unsupervised presentations must not blind cross_weight_gate on unseen percept columns.
         opt.zero_grad()
@@ -238,38 +232,6 @@ def test_unsupervised_order_zero_backward_bounds_gradients_and_keeps_unseen_gate
         assert int((gate[:, unseen_col] > 0.5).sum()) > 0
     finally:
         model.End()
-
-
-def _assert_candidate_gradients_bounded(model, opt, all_sigmas):
-    """A synthetic extreme gradient on order zero's and the higher orders'
-    candidates is clamped even without supervised outputs."""
-    probe = sum(
-        s.candidate_weight.sum()
-        + (s.candidate_against.sum() if getattr(s, 'candidate_against', None) is not None else 0.0)
-        for s in all_sigmas
-    )
-    prev_state = (
-        getattr(model, '_sentence_backward', False),
-        getattr(model, '_sentence_optimizer', None),
-        getattr(model, '_sentence_cost_registry', None),
-        getattr(model, '_single_sentence_objectives', None),
-    )
-    try:
-        model._sentence_backward = True
-        model._sentence_optimizer = opt
-        model._sentence_cost_registry = model.errors
-        model._single_sentence_objectives = {'probe': probe * 1e6}
-        model._backward_training_loss(probe * 1e6, optimizer=opt)
-    finally:
-        (model._sentence_backward, model._sentence_optimizer,
-         model._sentence_cost_registry, model._single_sentence_objectives) = prev_state
-    for cand_sigma in all_sigmas:
-        limit = cand_sigma._candidate_init_scale()
-        assert cand_sigma.candidate_weight.grad is not None
-        assert float(cand_sigma.candidate_weight.grad.abs().max()) <= limit + 1e-9
-        if getattr(cand_sigma, 'candidate_against', None) is not None:
-            assert cand_sigma.candidate_against.grad is not None
-            assert float(cand_sigma.candidate_against.grad.abs().max()) <= limit + 1e-9
 
 
 def test_sparse_sigma4_back_rows_lanes_scale_invariant_at_small_init():
@@ -365,14 +327,7 @@ def test_unread_text_requires_push_and_allows_single_look_echo():
 @pytest.mark.usefixtures('eager_reading')
 def test_ephemeral_promotion_transfers_and_resets_recycled_order_zero_column(tmp_path_factory, monkeypatch):
     from test_word_store import _build
-    from util import TheXMLConfig
 
-    # The case moves the optimizer's moments of the order-zero candidates:
-    # they have moments only when the candidates learn by autograd
-    # (inverseSigmaPi false). Learning locally, they are not the optimizer's.
-    get = TheXMLConfig.get
-    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
-        False if key == 'architecture.training.inverseSigmaPi' else get(key, *args, **kwargs)))
     model = _build(tmp_path_factory)
     try:
         owner = model._concept_owner()
@@ -582,7 +537,7 @@ def test_motor_pressure_silenced_band_is_exact_zero_forward_with_recovery_gradie
             teacher = torch.optim.Adam(weights, lr=.01)
             for _ in range(1000):
                 teacher.zero_grad()
-                _, _, taught = mnet(cog, encoded=encoded, return_pressure=True)
+                _, _, taught = motor_project_concepts(mnet, cog, encoded=encoded, return_pressure=True)
                 if float(taught.detach().item()) == 0.0:
                     break
                 taught.sum().backward()
@@ -600,14 +555,14 @@ def test_motor_pressure_silenced_band_is_exact_zero_forward_with_recovery_gradie
             assert max(float(g.abs().max()) for g in grads) > 0.0
 
         mnet.eval()
-        _, _, pressure_eval = mnet(cog, encoded=encoded, return_pressure=True)
+        _, _, pressure_eval = motor_project_concepts(mnet, cog, encoded=encoded, return_pressure=True)
         assert float(pressure_eval.detach().item()) == 0.0
         pressure_eval.sum().backward()
         recovery()
 
         mnet.zero_grad()
         mnet.train()
-        _, _, pressure_train = mnet(cog, encoded=encoded, return_pressure=True)
+        _, _, pressure_train = motor_project_concepts(mnet, cog, encoded=encoded, return_pressure=True)
         assert float(pressure_train.detach().item()) == pytest.approx(1e-4)
         pressure_train.sum().backward()
         recovery()

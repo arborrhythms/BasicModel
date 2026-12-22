@@ -27,6 +27,8 @@ from AttentionNetwork import AttentionNetwork  # noqa: E402
 from CognitiveState import CognitiveState  # noqa: E402
 from Environment import Clock
 from Memory import ModelState, STMChunks, ShortTermMemory  # noqa: E402
+import Legacy  # noqa: E402
+from Legacy import motor_project_concepts  # noqa: E402
 from MotorCortex import MotorNetwork, empty_canvas  # noqa: E402
 from Proprioception import (  # noqa: E402
     SEATS, SPARE, adopt_checkpoint, adopt_inputs, last_round, last_stroke, rows as record_rows, seated,
@@ -122,7 +124,7 @@ def _took(rounds, action):
 
 
 def _stroke(net, state, encoded, canvas):
-    return net.act.project_concepts(state, encoded=encoded, count=canvas[3], capacity=canvas[0].shape[1])
+    return motor_project_concepts(net.act, state, encoded=encoded, count=canvas[3], capacity=canvas[0].shape[1])
 
 
 def _canvas():
@@ -209,8 +211,7 @@ def test_6_attention_decides_on_the_rounds_encoding_alone_and_the_pump_asks_no_l
     tmp_path.mkdir(parents=True, exist_ok=True)
     use_eager_reading(monkeypatch)
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
-                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False},
-                                  training_overrides={'inverseSigmaPi': False})
+                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False})
     try:
         attention, reader, shared = model.attention_network, model.inputSpace.look_network, model.shared_encoding
         assert attention.encoding is shared
@@ -287,7 +288,7 @@ def test_10_act_reads_its_last_stroke_only_on_proprioceptions_rows(monkeypatch):
     from SentenceAttends import Attends, LookInputs
     _settings(monkeypatch)
     net = _networks()
-    for method in (MotorNetwork.stroke, MotorNetwork.project_concepts):
+    for method in (Legacy.motor_stroke, Legacy.motor_project_concepts):
         assert not {'where', 'last'} & set(inspect.signature(method).parameters)
     # Each reads the shared encoding through these and nothing else: neither has an input of its own for a place.
     reads = lambda network: {name.split('.')[0] for name, _ in network.named_parameters() if name.endswith('_proj.weight')}
@@ -338,17 +339,17 @@ def test_10_act_reads_its_last_stroke_only_on_proprioceptions_rows(monkeypatch):
     # changes nothing.
     seen = []
 
-    def stroke(owner, cognitive_state, *, acting, **given):
+    def stroke(network, owner, cognitive_state, *, acting, **given):
         # The way back to the percepts is the owner's; the stroke here is
         # the network's concepts, strongest first.
         seen.append(given)
-        concepts, where = net.act.project_concepts(cognitive_state, **given)
+        concepts, where = motor_project_concepts(net.act, cognitive_state, **given)
         strength, percepts = concepts[..., 0].topk(3, -1)
         percepts = torch.where(acting[:, None], percepts, -1)
         return (percepts[:, None], torch.where(acting[:, None], strength, 0.)[:, None],
                 torch.where(acting[:, None], where, 0.)[:, None])
 
-    monkeypatch.setattr(net.act, 'stroke', stroke)
+    monkeypatch.setattr(Legacy, 'motor_stroke', stroke)
     # A stroke is painted at a place of text. Without the grid it would be
     # the bare learned offset, which the record (0 to 1) reads as no stroke
     # at all whenever no wire of it is above zero.
@@ -361,7 +362,7 @@ def test_10_act_reads_its_last_stroke_only_on_proprioceptions_rows(monkeypatch):
 
     def painted(where, canvas, encoded):
         inputs = LookInputs.of(None, memory, None, current, where, None, None, None)
-        return Attends._act(walker, inputs, acting, canvas, encoded=encoded)
+        return Legacy.attends_act(walker, inputs, acting, canvas, encoded=encoded)
 
     first = painted(here[:, None], _canvas(), one)
     for mine, yours in zip(first, painted(there[:, None], _canvas(), one)):
@@ -503,8 +504,7 @@ def test_shared_encoding_gradient_controls_which_losses_reach_the_tree_readout(m
 def test_each_network_steps_its_own_tree_weights(tmp_path, monkeypatch):
     tmp_path.mkdir(parents=True, exist_ok=True)
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
-                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False},
-                                  training_overrides={'inverseSigmaPi': False})
+                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False})
     try:
         optimizer = model.getOptimizer()
         groups = model.objective_parameter_groups(optimizer)
@@ -542,7 +542,7 @@ def test_each_network_steps_its_own_tree_weights(tmp_path, monkeypatch):
                 (attention.stm_proj.weight, lambda e: attention.scores(attention.units(e)).sum()),
                 (look.stm_proj.weight, lambda e: look.look(e).sum()),
                 # The motor has no weight on the tree: its products' are stepped.
-                (act.sparse.sigma, lambda e: act.project_concepts(state, encoded=e)[1].sum())):
+                (act.sparse.sigma, lambda e: motor_project_concepts(act, state, encoded=e)[1].sum())):
             stepping = [inner for inner in optimizer.optimizers
                         if any(p is weight for group in inner.param_groups for p in group['params'])]
             assert len(stepping) == 1
@@ -635,21 +635,6 @@ def test_11_no_source_configuration_or_schema_names_what_was_removed():
     assert not named
 
 
-def test_inference_tree_prefix_is_recomputed_without_version_counters(monkeypatch):
-    import TreeRead
-    net = _networks()
-    net.menu._rule_owner = SimpleNamespace()
-    net.menu._menu_seats = (0,)
-    net.menu.chooser = SimpleNamespace(prefix_projection=torch.ones(1, 1))
-    monkeypatch.setattr(TreeRead, 'node_rows', lambda language, stm: stm[STMChunks.DEPTH].clone())
-    with torch.inference_mode():
-        state = _tree()
-        first = net.attention._pending(state)
-        state[STMChunks.DEPTH].zero_()
-        second = net.attention._pending(state)
-    assert first.eq(1).all() and second.eq(0).all()
-
-
 def test_a_checkpoint_saved_under_request_read_keys_loads_strictly_onto_look_network(tmp_path, monkeypatch):
     """``look``'s network was saved as ``request_read`` before it was named
     ``LookNetwork``: a checkpoint whose keys carry the old prefix loads
@@ -660,8 +645,7 @@ def test_a_checkpoint_saved_under_request_read_keys_loads_strictly_onto_look_net
     # The tiny model is built with the loader stubbed, so that it starts fresh.
     load_weights = Models.BaseModel.load_weights
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
-                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False},
-                                  training_overrides={'inverseSigmaPi': False})
+                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False})
     try:
         reader = model.inputSpace.look_network
         assert isinstance(reader, LookNetwork) and not hasattr(model, 'request_read')

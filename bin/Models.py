@@ -1832,12 +1832,11 @@ class BaseModel(Mereology, nn.Module):
             if len(widths) != depth:
                 raise ValueError('orderAllocation requires one width per order')
             active = [widths[i] > 0 or (i < len(fixed) and bool(fixed[i])) for i in range(depth)]
-        if self.sparse_graph:
-            # The rows a full receptive field is promoted to are seats too,
-            # and take none of the configured vocabulary.
-            from Spaces import ConceptualSpace
-            pages = int(TheXMLConfig.get('architecture.promotionPages', default=1))
-            count += min(ConceptualSpace.PROMOTED_ROWS, count) * pages
+        # The rows a full receptive field is promoted to are seats too,
+        # and take none of the configured vocabulary.
+        from Spaces import ConceptualSpace
+        pages = int(TheXMLConfig.get('architecture.promotionPages', default=1))
+        count += min(ConceptualSpace.PROMOTED_ROWS, count) * pages
         return tuple((fixed[i] if i < len(fixed) else 0) + (count if active[i] else 0)
                      for i in range(depth))
 
@@ -2646,7 +2645,7 @@ class BaseModel(Mereology, nn.Module):
         # entire preallocated reserve. Future masked checkpoints overwrite it
         # with their persisted active prefix.
         self._configure_aligned_active_codebooks()
-        self._concept_owner().seat_full_rows(sparse=self.sparse_graph)
+        self._concept_owner().seat_full_rows()
         self.normalize_candidates = bool(TheXMLConfig.get('architecture.normalizeCandidates', default=False))
         if self.normalize_candidates:
             import CandidateBudget
@@ -5530,12 +5529,10 @@ class BaseModel(Mereology, nn.Module):
                 allOut[i].detach().cpu() for i in range(min(n, allOut.shape[0]))]
 
 
-def validate_activation_placement(enabled, *, singlePump, sparseGraph, inverseSigmaPi,
-                                  columnNormalizedSigmaPi, noBackprop):
+def validate_activation_placement(enabled, *, singlePump, columnNormalizedSigmaPi, noBackprop):
     if not enabled:
         return
-    requirements = (("singlePump", singlePump), ("sparseGraph", sparseGraph),
-                    ("inverseSigmaPi", inverseSigmaPi), ("noBackprop", noBackprop),
+    requirements = (("singlePump", singlePump), ("noBackprop", noBackprop),
                     ("columnNormalizedSigmaPi", columnNormalizedSigmaPi))
     missing = [name for name, active in requirements if not active]
     if missing:
@@ -6604,11 +6601,6 @@ class BasicModel(BaseModel):
         # The batch's backward and step have read its graph. What the model
         # keeps of the batch keeps its values and drops the graph; what
         # nothing reads after the batch is let go.
-        # The prefix is reusable only inside this sentence. Its key keeps
-        # the STM tensors alive, including their backward graph.
-        network = getattr(self, 'attention_network', None)
-        if network is not None:
-            network.__dict__.pop('_prefix_cache', None)
         from SentenceBoundary import released
         teacher = self.environment.teacher
         if teacher is not None:
@@ -8194,10 +8186,9 @@ class BasicModel(BaseModel):
         import SymbolField
         # Sparse single-pump traversal owns an exact seat list per brick.
         # Keep the orchestration native and compile its tensor kernels.
-        exact_pump = getattr(self, 'sparse_graph', False)
         native = (SentenceAttends.narrow, FieldReverse._reverse_core,
-                  ChunkJournal.ChunkJournal._apply_core) if exact_pump else ()
-        packed_wff = (exact_pump and _is_inductor and device_type == 'mps'
+                  ChunkJournal.ChunkJournal._apply_core)
+        packed_wff = (_is_inductor and device_type == 'mps'
                       and getattr(self, 'parallel_wff', False) and getattr(self, 'dynamic_batch_rounds', 0))
         if packed_wff:
             # Once per brick. Keep allocation and FIFO validation out of
@@ -8234,11 +8225,10 @@ class BasicModel(BaseModel):
             _cs._compiled_sparse_pi_down = _compile_region(SparseGraph._pi_eval_core)
             _cs._compiled_sparse_window = _compile_region(SparseGraph.window_tensors)
             import Salience
-            if exact_pump:
-                _cs._compiled_principal = _compile_region(
-                    SparseGraph.principal_window, dynamic=True if packed_wff else None)
-                _cs._compiled_inverse_logs = _compile_region(Salience.inverse_logs)
-                _cs._compiled_updated_lanes = _compile_region(Salience.updated_lanes)
+            _cs._compiled_principal = _compile_region(
+                SparseGraph.principal_window, dynamic=True if packed_wff else None)
+            _cs._compiled_inverse_logs = _compile_region(Salience.inverse_logs)
+            _cs._compiled_updated_lanes = _compile_region(Salience.updated_lanes)
     # Native widths are independent of profiling wrappers around narrow.
         self._compiled_narrow = SentenceAttends.narrow not in native
         self._compiled_sentence_regions = {
@@ -8260,33 +8250,31 @@ class BasicModel(BaseModel):
         import GraphPump
         import IdentityCredit
         self._compiled_sentence_regions.update(
-            pump_deposit=_compile_region(GraphPump.deposit, static=not exact_pump),
+            pump_deposit=_compile_region(GraphPump.deposit),
             bind_round=_compile_region(IdentityCredit.bind_round, static=True))
         critic = getattr(getattr(self, 'attention_network', None), 'critic', None)
-        if exact_pump:
-            import GraphTree, LocalLearning, TreeRead, ContinuousBrick
-            self._compiled_sentence_regions.update(
-                pump_start=_compile_region(ContinuousBrick.start, dynamic=True),
-                pump_end=_compile_region(ContinuousBrick.end, dynamic=True),
-                reset_stm=_compile_region(STMChunks.soft_reset_rows),
-                attach_tree=_compile_region(GraphTree._attach_tree),
-                # Across orders the same local reduction sees several
-                # candidate counts. Avoid first specializing each shape.
-                pi_updates=_compile_region(LocalLearning.pi_updates, dynamic=True if packed_wff else None),
-                pump_symbols=_compile_region(SentenceAttends.pump_symbols),
-                sigma_updates=_compile_region(LocalLearning.sigma_updates, dynamic=True if packed_wff else None),
-                round_masks=_compile_region(SentenceAttends.round_masks),
-                enqueue_read=_compile_region(GraphPump.responses))
-            network = getattr(self, 'attention_network', None)
-            if network is not None:
-                network._compiled_nodes = _compile_region(TreeRead.node_rows, static=True)
-                network._compiled_units = _compile_region(type(network).units, static=True)
-                if network.downward is not None:
-                    network._compiled_downward = _compile_region(type(network).downward_read, static=True)
-                    network._compiled_highlight = _compile_region(GraphPump.focus_field, static=False)
-                encoding = network.encoding
-                encoding._compiled_stm = _compile_region(type(encoding).stm, static=True)
-                encoding._compiled_roots = _compile_region(type(encoding).root_view, static=True)
+        import GraphTree, LocalLearning, ContinuousBrick
+        self._compiled_sentence_regions.update(
+            pump_start=_compile_region(ContinuousBrick.start, dynamic=True),
+            pump_end=_compile_region(ContinuousBrick.end, dynamic=True),
+            reset_stm=_compile_region(STMChunks.soft_reset_rows),
+            attach_tree=_compile_region(GraphTree._attach_tree),
+            # Across orders the same local reduction sees several
+            # candidate counts. Avoid first specializing each shape.
+            pi_updates=_compile_region(LocalLearning.pi_updates, dynamic=True if packed_wff else None),
+            pump_symbols=_compile_region(SentenceAttends.pump_symbols),
+            sigma_updates=_compile_region(LocalLearning.sigma_updates, dynamic=True if packed_wff else None),
+            round_masks=_compile_region(SentenceAttends.round_masks),
+            enqueue_read=_compile_region(GraphPump.responses))
+        network = getattr(self, 'attention_network', None)
+        if network is not None:
+            network._compiled_units = _compile_region(type(network).units, static=True)
+            if network.downward is not None:
+                network._compiled_downward = _compile_region(type(network).downward_read, static=True)
+                network._compiled_highlight = _compile_region(GraphPump.focus_field, static=False)
+            encoding = network.encoding
+            encoding._compiled_stm = _compile_region(type(encoding).stm, static=True)
+            encoding._compiled_roots = _compile_region(type(encoding).root_view, static=True)
         if critic is not None:
             critic._compiled_cost = _compile_region(type(critic).forward, static=True)
         _lang = getattr(self, "languageSpace", None)
@@ -17090,7 +17078,7 @@ class BasicModel(BaseModel):
             programmed or brick_sentences > 1 or getattr(self, "_pump_capture", None) is not None
             or os.getenv("MODEL_COMPILE", "").lower() in ("mlx","mlx-native","inductor-round","inductor-brick","mlx-brick"))
         ring_training = (multi and getattr(self, 'no_backprop', False)
-                         and self.sparse_graph and self.inputSpace.reads_text
+                         and self.inputSpace.reads_text
                          and not self.environment.packet.eager)
         if (training and split == 'train' and getattr(self, 'continuous_refill', False)
                 and (not ring_training or (brick_sentences < 2 and not programmed))):
@@ -17674,13 +17662,10 @@ class BasicModel(BaseModel):
         if not TheXMLConfig.training("sigmaPiCostCritic", True):
             raise ValueError("sigmaPiCostCritic=false is retired. Remove the setting to use the Sigma/Pi cost critic.")
         self.no_backprop = True
-        self.inverse_sigma_pi = TheXMLConfig.training("inverseSigmaPi", True)
         self.local_boundary_cut = TheXMLConfig.training("localBoundaryCut", True)
         self.sentences_per_brick = int(TheXMLConfig.get("architecture.training.sentencesPerBrick", default=1))
         import DebugTrace
         DebugTrace.configure(TheXMLConfig.get("architecture.debugTrace", default=None))
-        # QUESTION 2026-12-21: ``projectOnDemand`` ran only under the removed pipelined schedule and now selects nothing. Should the single pump skip unused projections too?
-        self.project_on_demand = TheXMLConfig.get("architecture.projectOnDemand", default=False)
         from SensoryField import permeability
         self.sensory_cortex = int(TheXMLConfig.get("architecture.sensoryCortex", default=64))
         if self.sensory_cortex < 1:
@@ -17697,11 +17682,9 @@ class BasicModel(BaseModel):
         self.wff_assignments = int(TheXMLConfig.get("architecture.wffAssignments", default=8))
         if not 1 <= self.wff_assignments <= 16:
             raise ValueError("wffAssignments must be in [1, 16]")
-        self.sparse_graph = True
         self.activation_placement = TheXMLConfig.get("architecture.activationPlacement", default=False)
         validate_activation_placement(
-            self.activation_placement, singlePump=True, sparseGraph=self.sparse_graph,
-            inverseSigmaPi=self.inverse_sigma_pi, noBackprop=self.no_backprop,
+            self.activation_placement, singlePump=True, noBackprop=self.no_backprop,
             columnNormalizedSigmaPi=TheXMLConfig.get("architecture.NormalizePercepts", default=True))
         self.inverse_chain_weight = float(TheXMLConfig.get("architecture.inverseChainWeight", default=0.))
         if not 0 <= self.inverse_chain_weight < float("inf"):

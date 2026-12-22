@@ -88,13 +88,14 @@ def test_action_respects_lane_rollover_opening_before(monkeypatch, sigma_pi):
             net.emit_bias.fill_(-2.0)
 
         seen_previous = []
-        original_stroke = net.stroke
+        import Legacy
+        original_stroke = Legacy.motor_stroke
 
-        def capture_stroke(owner_arg, cognitive_state, **kwargs):
+        def capture_stroke(network, owner_arg, cognitive_state, **kwargs):
             seen_previous.append(cognitive_state.previous[:, :V].detach().amax((-2, -1)).tolist())
-            return original_stroke(owner_arg, cognitive_state, **kwargs)
+            return original_stroke(network, owner_arg, cognitive_state, **kwargs)
 
-        net.stroke = capture_stroke
+        Legacy.motor_stroke = capture_stroke
         try:
             walker = object.__new__(Attends)
             walker._walk_state = SimpleNamespace(
@@ -118,13 +119,13 @@ def test_action_respects_lane_rollover_opening_before(monkeypatch, sigma_pi):
             acting = torch.ones(B, dtype=torch.bool)
             canvas = empty_canvas(B, 2, attended_capacity(), device=current.device, dtype=current.dtype)
 
-            base_painted = walker._act(inputs, acting, canvas, encoded=encoded)
+            base_painted = Legacy.attends_act(walker, inputs, acting, canvas, encoded=encoded)
             grad_base, = torch.autograd.grad(base_painted[1].sum(), prev, retain_graph=True)
 
             reset_inputs = Attends._reset_lane_inputs(inputs, torch.tensor([True, False]), None)
             assert reset_inputs.opening_before.abs().amax((-2, -1)).tolist() == [0.0, 0.5]
 
-            reset_painted = walker._act(reset_inputs, acting, canvas, encoded=encoded)
+            reset_painted = Legacy.attends_act(walker, reset_inputs, acting, canvas, encoded=encoded)
             grad_reset, = torch.autograd.grad(reset_painted[1].sum(), prev)
 
             assert seen_previous[-1] == [0.0, 0.5]
@@ -132,6 +133,6 @@ def test_action_respects_lane_rollover_opening_before(monkeypatch, sigma_pi):
             assert grad_base[1].abs().max().item() > 0
             torch.testing.assert_close(grad_reset[1], grad_base[1], atol=1e-6, rtol=1e-5)
         finally:
-            net.stroke = original_stroke
+            Legacy.motor_stroke = original_stroke
     finally:
         model.End()

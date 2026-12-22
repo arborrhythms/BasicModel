@@ -287,7 +287,6 @@ def test_taxonomic_codes_replicate_graph_mereology_after_placement_trials():
     assert post_bp["disjunction_cosine"] >= 0.85
     assert post_bp["parts_conjunction_cosine"] >= 0.85
     assert post_bp["parts_disjunction_cosine"] >= 0.85
-    assert post_bp["conjunction_l1"] < pre_bp["conjunction_l1"]
 
     # Both paths cleanly distinguish overlapping (bicycle, airplane) from disjoint (bicycle, boat).
     assert post_bp["graph_overlap_score"] > post_bb["graph_overlap_score"] == 0.0

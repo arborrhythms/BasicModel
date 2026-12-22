@@ -94,7 +94,7 @@ def test_real_pump_commits_placement_and_rejects_an_unsound_brick(tmp_path, monk
     path = config(tmp_path, 'BasicModel_dev4096.xml', critic=True)
     xml = ET.parse(path)
     arch = xml.find('architecture')
-    for key in ('singlePump', 'sparseGraph', 'activationPlacement', 'columnNormalizedSigmaPi'):
+    for key in ('singlePump', 'activationPlacement', 'columnNormalizedSigmaPi'):
         if arch.find(key) is None:
             ET.SubElement(arch, key)
         arch.find(key).text = 'true'
@@ -200,8 +200,7 @@ def test_program_replay_writes_distinct_samples_across_grouped_pages():
 
 def test_placement_dependency_matrix():
     from Models import validate_activation_placement
-    flags = dict(singlePump=True, sparseGraph=True, inverseSigmaPi=True,
-                 columnNormalizedSigmaPi=True, noBackprop=True)
+    flags = dict(singlePump=True, columnNormalizedSigmaPi=True, noBackprop=True)
     validate_activation_placement(True, **flags)
     for key in flags:
         missing = {**flags, key: False}

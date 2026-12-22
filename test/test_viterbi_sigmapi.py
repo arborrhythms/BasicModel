@@ -149,7 +149,7 @@ def test_basic_model_viterbi_and_sigmapi_xml_roundtrip(tmp_path):
         opt = model.getOptimizer()
         owners = model.objective_parameter_groups(opt)
         vh_params = tuple(model.attention_network.value_head.parameters())
-        # The sparse graph trains by the inverse (``inverseSigmaPi``): no
+        # The sparse graph trains by the inverse: no
         # optimizer group holds the critic, and the epoch still teaches it.
         assert 'chooser' in owners and not any(
             p is vp for group in owners.values() for p in group for vp in vh_params)
@@ -359,7 +359,7 @@ def test_local_bridge_cached_y_and_inverse_session_with_sigmapi_predictors(tmp_p
     assert receipt.grad[-1].item() == 4.0 and torch.isfinite(receipt.grad).all()
     assert x.grad is not None and torch.isfinite(x.grad).all()
 
-    # 2. End-to-end MM_early.xml with viterbiCredit + sigmaPiPredictors + inverseSigmaPi.
+    # 2. End-to-end MM_early.xml with viterbiCredit + sigmaPiPredictors.
     base_xml = (Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml').read_text()
     cfg_path = tmp_path / 'mm_all_local.xml'
     cfg_path.write_text(
@@ -370,10 +370,6 @@ def test_local_bridge_cached_y_and_inverse_session_with_sigmapi_predictors(tmp_p
             '<conceptLayers>3</conceptLayers>',
             '<viterbiCredit>true</viterbiCredit><sigmaPiPredictors>true</sigmaPiPredictors>'
             '<conceptLayers>3</conceptLayers>',
-        )
-        .replace(
-            '<sentenceExpectation>true</sentenceExpectation>',
-            '<inverseSigmaPi>true</inverseSigmaPi><sentenceExpectation>true</sentenceExpectation>',
         )
     )
     model, _ = BaseModel.from_config(str(cfg_path), data=Data())
@@ -414,7 +410,6 @@ def test_local_bridge_cached_y_and_inverse_session_with_sigmapi_predictors(tmp_p
         from util import TheXMLConfig
         TheXMLConfig.set('architecture.viterbiCredit', True)
         TheXMLConfig.set('architecture.sigmaPiPredictors', True)
-        TheXMLConfig.set('architecture.training.inverseSigmaPi', True)
         model.End()
 
 

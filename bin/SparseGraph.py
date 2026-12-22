@@ -935,11 +935,6 @@ def adopt(banks, shrink, *, updates=None):
 
 @contextmanager
 def prepared(model):
-    if model.sparse_graph and not model.inverse_sigma_pi:
-        raise ValueError('sparseGraph needs inverseSigmaPi')
-    if not model.inverse_sigma_pi:
-        yield
-        return
     owner = model._concept_owner()
     store = owner._concept_allocator.layer(0)
     installed = []
@@ -965,7 +960,7 @@ def prepared(model):
                     op.bounded_samples = True
                     op.sample_mass = op.sample_live = None
                 installed.append(layer)
-        if model.sparse_graph and not store.symbol_table.covered and all(
+        if not store.symbol_table.covered and all(
                 hasattr(s, '_graph_matrix') and not s.nnz and hasattr(s, 'source_range')
                 and s._observer is None and hasattr(store.field_pi[k-1], '_graph_matrix')
                 for k, s in zip(store._order_of_sigma, store.orders)):

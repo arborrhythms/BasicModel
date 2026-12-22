@@ -185,18 +185,14 @@ class MotorNetwork(nn.Module):
         self._codebook_ref = None if codebook is None else weakref.ref(codebook)
         self._inv_norm_cache = None
 
-        depth = TheXMLConfig.get('architecture.motorLayers', default=1)
-        if str(depth) not in ('1', '2'):
-            raise ValueError('architecture.motorLayers must be 1 or 2')
-        depth = int(depth)
         self.fields_width = encoding.fields_width
         self.query_width = self.concept_dim or max(1, self.rows)
         self.stages = nn.ModuleList()
-        inputs = self.fields_width + 8 + encoding.proprio_width + encoding.stm_width
         self.sparse = SparseMotor(self.fields_width, encoding.proprio_width, self.query_width + WHERE_WIRES)
 
         # Keep the extra input channels silent until the first update,
         # without zeroing a Pi membership (abs has zero derivative there).
+        # Only the dense reader read these (Legacy.motor_dense_query); kept registered for checkpoint keys.
         self.tail_scale = nn.Parameter(torch.zeros(8))
         self.proprio_scale = nn.Parameter(torch.zeros(encoding.proprio_width))
         self.stm_scale = nn.Parameter(torch.zeros(encoding.stm_width))
@@ -285,24 +281,7 @@ class MotorNetwork(nn.Module):
                 del state[key]
 
     def _query(self, encoded):
-        if self.sparse is not None:
-            return self.sparse(encoded.fields, encoded.proprio).split((self.query_width, WHERE_WIRES), -1)
-        if self._cut_observation:
-            encoded = encoded._replace(fields=encoded.fields.detach(), tail=encoded.tail.detach(),
-                                       proprio=encoded.proprio.detach(), stm=encoded.stm.detach())
-        stm = encoded.stm if self.shared_gradient else encoded.stm.detach()
-        features = torch.cat((encoded.fields.to(self.select_bias),
-                              encoded.tail.to(self.tail_scale) * self.tail_scale,
-                              encoded.proprio.to(self.proprio_scale) * self.proprio_scale,
-                              stm.to(self.stm_scale) * self.stm_scale), dim=-1)
-        # The signed summaries include log masses and unbounded STM
-        # projections. Map both polarities into the Pi membership domain.
-        lanes = torch.stack((features, -features), dim=-2).sigmoid()
-        for i, stage in enumerate(self.stages):
-            value = stage(lanes)
-            if i + 1 < len(self.stages):
-                lanes = value.clamp(0., 1.)
-        return value.split((self.query_width, WHERE_WIRES), dim=-1)
+        return self.sparse(encoded.fields, encoded.proprio).split((self.query_width, WHERE_WIRES), -1)
 
     def _cursor(self, displacement, grid, count, capacity, at=None):
         """The next stroke's ``.where``: the byte ``at`` where it is known,
@@ -374,149 +353,6 @@ class MotorNetwork(nn.Module):
         result = MotorJunctions(ids, power, where, pressure)
         return (result, code, query, displacement) if witness else result
 
-    def project_concepts(self, cognitive_state, *, encoded, count=None, capacity=1, text_grid=None,
-                         native_unit=None, return_pressure=False):
-        """Map live symbols into weighted concept activations ``[B, V, 2]``
-        and ``.where``. ``encoded``: the round's shared encoding
-        (:class:`LookNetwork.Encoded`), of which the fields' summaries, the
-        binding seats, proprioception's rows and the tree readout are
-        read. ``cognitive_state`` gives the symbols the stroke weighs.
-        With ``native_unit``, express proposed order-zero presence in the
-        learned Sigma coordinates, and emit novel upper proposals separately."""
-        if torch.is_tensor(cognitive_state):
-            symbols = cognitive_state
-            base = int(symbols.shape[1])
-        else:
-            symbols = cognitive_state.symbols
-            base = cognitive_state.effective_base
-
-        dev, net_dtype = self.select_bias.device, self.select_bias.dtype
-        sym_base = symbols[:, :base].to(self.select_bias)
-        B = int(sym_base.shape[0])
-        q, displacement = self._query(encoded)
-        grid = text_grid.to(dev) if text_grid is not None and text_grid.shape[0] else None
-
-        if self.concept_dim > 0:
-            W, inv_norm = self._codebook_weights_and_inv_norm(dev, net_dtype)
-            V = min(int(sym_base.shape[1]), int(W.shape[0]))
-            if not torch.compiler.is_compiling() and W.numel() > 4_000_000:
-                cb = self._codebook_ref()
-                logits = _CodebookNormalizedLinear.apply(q, cb, V, inv_norm[:V])
-            else:
-                logits = _normalized_linear(q, W[:V], inv_norm[:V])
-        else:
-            V = min(int(sym_base.shape[1]), max(1, self.rows))
-            logits = q[:, :V]
-
-        select_w = torch.sigmoid(logits + self.select_bias.to(logits))
-        emit_w = torch.sigmoid(logits + self.emit_bias.to(logits))
-        evidence = sym_base[:, :V].to(logits)
-        previous = getattr(cognitive_state, 'previous', None)
-        drive = F.normalize(q, dim=-1) * math.sqrt(self.query_width)
-        has_prior = None
-        profile = None
-        if previous is not None:
-            prior = previous[:, :V].to(logits)
-            has_prior = prior.ne(0).any(-1).any(-1, keepdim=True)
-            contrast_width = min(V, len(native_unit)) if (native_unit is not None and len(native_unit) > 0) else V
-            opened = getattr(cognitive_state, 'opened', None)
-            if opened is not None:
-                opened_c = opened[:, :contrast_width].to(logits)
-                has_opened = opened_c.ne(0).any(-1, keepdim=True).any(-2, keepdim=True)
-                now_c = torch.where(has_opened, opened_c, sym_base[:, :contrast_width].to(logits))
-            else:
-                now_c = sym_base[:, :contrast_width].to(logits)
-            prev_c = previous[:, :contrast_width].to(logits)
-            denom = torch.maximum(
-                now_c.flatten(1).norm(dim=-1, keepdim=True),
-                prev_c.flatten(1).norm(dim=-1, keepdim=True),
-            ).clamp_min(1e-8)
-            change = (now_c - prev_c).flatten(1).norm(dim=-1, keepdim=True) / denom
-            n_bands = 32 if self.use_sigma_pi else self.pressure.shape[0]
-            bands = torch.arange(n_bands, device=q.device, dtype=q.dtype)
-            location = (change * (0.5 * (len(bands) - 1))).clamp_max(len(bands) - 1)
-            profile = (1 - (location - bands).abs()).clamp_min(0)
-        if self.use_sigma_pi:
-            from LookNetwork import sigma_pi_read
-            prev_out = sigma_pi_read(self.previous_band_sp, drive).to(logits) * 4.0
-            prev_logit = prev_out[:, :1]
-            if profile is not None:
-                prev_logit = prev_logit + (profile * prev_out[:, 1:]).sum(-1, keepdim=True)
-        else:
-            prev_logit = F.linear(drive, self.previous_gain[None])
-            if profile is not None:
-                prev_logit = prev_logit + (profile * F.linear(drive, self.previous_band)).sum(-1, keepdim=True)
-        strength = torch.tanh(prev_logit).to(logits)
-        previous_gain = torch.where(strength >= 0, strength, -strength)
-        if previous is not None:
-            # A vivid current observation can obscure a faint retained one.
-            # The same cognitive state controls the two sources independently.
-            # A source gain measures strength, never a sign change of a
-            # two-lane symbol. Combine clamped sources smoothly via probabilistic
-            # union so a large current signal does not hit a hard clamp wall.
-            if self.use_sigma_pi:
-                from LookNetwork import sigma_pi_read
-                cur_out = sigma_pi_read(self.current_band_sp, drive).to(logits) * 4.0
-                cur_logit = cur_out[:, :1] + (profile * cur_out[:, 1:]).sum(-1, keepdim=True)
-            else:
-                cur_logit = (F.linear(drive, self.current_gain[None])
-                             + (profile * F.linear(drive, self.current_band)).sum(-1, keepdim=True))
-            shift = torch.tanh(cur_logit).to(logits)
-            current_gain = 1 + shift * has_prior
-            cur_ev = (current_gain[..., None] * evidence.clamp(0.0, 1.0)).clamp_max(1.0)
-            prev_ev = (previous_gain[..., None] * prior.clamp(0.0, 1.0)).clamp_max(1.0)
-            # Counting the same percept twice amplifies shared parts and
-            # can make a letter win over its whole. The existing first
-            # contrast band measures overlap. Other bands retain union.
-            repeat = profile[:, 0, None, None] * has_prior[..., None]
-            evidence = _combine_evidence(cur_ev, prev_ev, repeat)
-        sym_for, sym_against = evidence.clamp(0.0, 1.0).unbind(-1)
-        selected = torch.stack((sym_for * select_w, sym_against * select_w), dim=-1)
-        proposed = torch.stack((emit_w, torch.zeros_like(emit_w)), dim=-1)
-        if native_unit is None:
-            motor_concepts = (selected + proposed).clamp(0., 1.)
-        else:
-            # A unit of proposed percept presence is the Sigma's learned
-            # response to that presence. Treating a probability as a raw
-            # conceptual amplitude can invert a half-present word to hundreds.
-            K = min(V, len(native_unit))
-            proposed = torch.cat((native_unit[None, :K].to(selected) * emit_w[:, :K, None],
-                                  proposed[:, K:]), 1)
-            # Selection and emission at an observed concept are drives to
-            # the same reading. A newly proposed upper concept needs its own
-            # reading: its inverse constraint would otherwise retract lower
-            # evidence that it did not select.
-            upper = torch.arange(V, device=selected.device) >= K
-            new_upper = upper[None] & ~selected.ne(0).any(-1)
-            current = (selected + proposed.masked_fill(new_upper[..., None], 0.)).clamp(0., 1.)
-            novel = proposed.masked_fill(~new_upper[..., None], 0.)
-            motor_concepts = torch.stack((current, novel), dim=2)
-
-        stroke_where = self._cursor(displacement, grid, count, capacity)
-        pressure = q.new_ones(B, 1)
-        if profile is not None:
-            if self.use_sigma_pi:
-                from LookNetwork import sigma_pi_read
-                pres_out = sigma_pi_read(self.pressure_sp, drive).to(q) * 4.0
-                adjustment = 1.5 * torch.tanh((profile * pres_out).sum(-1, keepdim=True))
-            else:
-                adjustment = 1.5 * torch.tanh((profile * F.linear(drive, self.pressure)).sum(-1, keepdim=True))
-            raw_pressure = 1 + adjustment
-            # Keep a tiny 1e-4 floor during training so spelling_scores preserves the
-            # stroke's word direction (avoiding the uniform-1/P sign-flip trap at exact 0),
-            # while emitting exact 0.0 silence at eval when raw_pressure <= 0.
-            floor = 1e-4 if self.training else 0.0
-            clamped = raw_pressure.clamp_min(floor)
-            leaky = clamped + 0.05 * ((raw_pressure - clamped) - (raw_pressure - clamped).detach())
-            pressure = torch.where(has_prior, leaky, pressure)
-        if return_pressure:
-            return motor_concepts, stroke_where, pressure
-        return motor_concepts, stroke_where
-
-    def forward(self, cognitive_state, *, encoded, count=None, capacity=1, text_grid=None, native_unit=None, return_pressure=False):
-        return self.project_concepts(cognitive_state, encoded=encoded, count=count,
-                                     capacity=capacity, text_grid=text_grid, native_unit=native_unit, return_pressure=return_pressure)
-
     def _native_unit(self, owner, rows):
         """Reuse the unit response while its routes are unchanged.
 
@@ -541,55 +377,6 @@ class MotorNetwork(nn.Module):
         if key is not None:
             self._unit_cache = key, value
         return value
-
-    def stroke(self, owner, cognitive_state, *, encoded, count=None, capacity=1, acting=None,
-               text_grid=None, articulation=None):
-        """Render one motor brush stroke ``(percepts [B,1,A], activity
-        [B,1,A], where [B,1,W])``, for the rows ``acting`` and for no
-        other."""
-        proposal = self.propose(owner, cognitive_state, encoded=encoded, count=count,
-                                capacity=capacity, text_grid=text_grid)
-        from Salience import imagine
-        down, = imagine(owner, (proposal[0],), present_only=(True,))
-        return self.express(owner, down, proposal[1:], acting=acting, articulation=articulation)
-
-    def propose(self, owner, cognitive_state, *, encoded, count, capacity, text_grid, active=None):
-        rows = range(len(owner.basic_percepts.index))
-        native_unit = self._native_unit(owner, rows)
-        selected = None
-        from HostReads import free
-        if active is not None and free(active):
-            selected = active.nonzero().flatten()
-            if count is not None:
-                count = count.index_select(0, selected)
-            def take(x):
-                return None if x is None else x.index_select(0, selected)
-            cognitive_state = cognitive_state._replace(
-                symbols=take(cognitive_state.symbols), previous=take(cognitive_state.previous),
-                opened=take(cognitive_state.opened))
-            encoded = encoded._replace(fields=take(encoded.fields), proprio=take(encoded.proprio))
-        motor_concepts, stroke_where, pressure = self(
-            cognitive_state,
-            encoded=encoded,
-            count=count,
-            capacity=capacity,
-            text_grid=text_grid,
-            native_unit=native_unit, return_pressure=True,
-        )
-        n_vectors = int(owner.nVectors)
-        V = int(motor_concepts.shape[1])
-        if V < n_vectors:
-            motor_concepts = F.pad(motor_concepts, (0, 0, 0, 0, 0, n_vectors - V))
-        elif V > n_vectors:
-            motor_concepts = motor_concepts[:, :n_vectors]
-        if self.sparse is not None:
-            # One reading per lane on the synchronous field.
-            motor_concepts = motor_concepts.sum(2, keepdim=True).clamp(0, 1)
-        if selected is not None:
-            def expand(x):
-                return x.new_zeros(len(active), *x.shape[1:]).index_copy(0, selected, x)
-            motor_concepts, stroke_where, pressure = map(expand, (motor_concepts, stroke_where, pressure))
-        return motor_concepts.transpose(0, 1), stroke_where, pressure
 
     def express(self, owner, down, brush, *, acting=None, articulation=None):
         from Salience import visualize

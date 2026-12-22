@@ -37,8 +37,8 @@ def test_input_reconstruction_reaches_perception_and_not_the_grammar(tmp_path, m
         result = original(*args, **kwargs)
         errors = model._sentence_cost_registry
         owner = model._concept_owner()
-        # Under ``training.inverseSigmaPi`` order zero's Sigma and a Sigma/Pi
-        # generate projection are no optimizer's. Order zero then learns
+        # Order zero's Sigma and a Sigma/Pi
+        # generate projection are no optimizer's. Order zero learns
         # from the receipt the input reconstruction records on its way back;
         # a Sigma/Pi stage from the output error its inverse receipt takes.
         from SigmaPi4 import SigmaPi4Layer

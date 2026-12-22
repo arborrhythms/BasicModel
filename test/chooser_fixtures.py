@@ -73,8 +73,8 @@ def randomize_head(head, std=1.):
 
 def learned_credit(module, cost):
     """``{name: credit}``: how much of ``cost`` reaches each learner in
-    ``module``. An optimizer's parameter takes the gradient's norm. Under
-    ``training.inverseSigmaPi`` a Sigma/Pi stage is no optimizer's and
+    ``module``. An optimizer's parameter takes the gradient's norm.
+    A Sigma/Pi stage is no optimizer's and
     learns locally (``InverseLearning``): what reaches it is the output
     error its inverse receipt takes, which ``InverseSession.commit``
     applies. A module with no learner on the path gets zero."""

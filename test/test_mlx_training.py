@@ -364,7 +364,7 @@ def test_two_real_training_bricks_match_cpu_eager(tmp_path, budget):
 
     root = Path(__file__).resolve().parents[1]
     xml = (root / 'data/BasicModel_dev4096.xml').read_text()
-    xml = xml.replace('<architecture>', '<architecture><singlePump>true</singlePump><sparseGraph>true</sparseGraph>')
+    xml = xml.replace('<architecture>', '<architecture><singlePump>true</singlePump>')
     xml = xml.replace('<training>', '<training><noBackprop>true</noBackprop><sigmaPiCostCritic>true</sigmaPiCostCritic>')
     (tmp_path / 'model.xml').write_text(xml)
     for backend in ('none', 'mlx', 'indexed'):

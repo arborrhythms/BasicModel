@@ -133,7 +133,8 @@ def test_weight_law_holds_under_arbitrary_gates():
     gate (negative, zero, huge), the contractive clamp bounds the gated
     diagonal to [1, d_max], the product keeps memberships in (0, 1], and
     the gated forward/reverse round-trip is exact."""
-    from Layers import ContractiveInvertibleLinearLayer, meronomy_d_max_stable
+    from Layers import meronomy_d_max_stable
+    from Legacy import ContractiveInvertibleLinearLayer
     torch.manual_seed(23)
     layer = ContractiveInvertibleLinearLayer(_D, _D, hasBias=True, stable=True)
     d_max = float(meronomy_d_max_stable())

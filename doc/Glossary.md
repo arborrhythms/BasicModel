@@ -570,8 +570,9 @@ during one pump. `architecture.sensoryCortex` defaults to 64 seats per
 lane. Each selected occurrence carries its `.what`, both endpoints of
 `.where`, the source `.when` and the current attention `.state`.
 
-**Sparse graph defaults.** `architecture.sparseGraph` and
-`architecture.columnNormalizedSigmaPi` default to `true`, executing
+**Sparse graph defaults.** The sparse graph is the only path (the
+`sparseGraph` switch was removed) and
+`architecture.columnNormalizedSigmaPi` defaults to `true`, executing
 direct 8-input same-order `Pi` conjunctions and order-boundary
 normalized `Sigma` projections. `architecture.activationPlacement`
 (`PumpPlacement`, opt-in `false`) stages focused-activity concept

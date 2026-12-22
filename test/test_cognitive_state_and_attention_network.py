@@ -38,8 +38,7 @@ def _small_model(tmp_path, monkeypatch, *, batch_size=1):
         concept_rows=64,
         dimension=16,
         ltm_capacity=32,
-        architecture_overrides={'sigmaPiPredictors': False, 'viterbiCredit': False, 'sparseGraph': False},
-        training_overrides={'inverseSigmaPi': False},
+        architecture_overrides={'sigmaPiPredictors': False, 'viterbiCredit': False},
     )
 
 
@@ -220,8 +219,7 @@ def test_basic_model_xml_ownership_of_the_three_networks(tmp_path):
     from pathlib import Path
     config = tmp_path / 'BasicModel.xml'
     config.write_text(Path('data/BasicModel.xml').read_text().replace(
-        '<architecture>', '<architecture><sigmaPiPredictors>false</sigmaPiPredictors><sparseGraph>false</sparseGraph>').replace(
-        '<training>', '<training><inverseSigmaPi>false</inverseSigmaPi>'))
+        '<architecture>', '<architecture><sigmaPiPredictors>false</sigmaPiPredictors>'))
     model, _ = BaseModel.from_config(str(config), data=Data())
     try:
         assert isinstance(model.attention_network, AttentionNetwork)

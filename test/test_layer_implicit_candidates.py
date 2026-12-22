@@ -68,8 +68,7 @@ def test_layer_candidate_methods_inherited_uniformly():
     assert len(res) == 1 and len(res[0]) == 3 and res[0][0] == 0 and res[0][1] == 0
 
 
-@pytest.mark.parametrize("inverse", [False, True], ids=["optimizer", "inverse"])
-def test_runtime_retires_mtm_candidate_growth_and_trains_layer_candidates(tmp_path, monkeypatch, inverse):
+def test_runtime_retires_mtm_candidate_growth_and_trains_layer_candidates(tmp_path, monkeypatch):
     import ConceptSpread
 
     use_eager_reading(monkeypatch)
@@ -89,20 +88,15 @@ def test_runtime_retires_mtm_candidate_growth_and_trains_layer_candidates(tmp_pa
         cand_layers = model._active_candidate_layers(owner)
         assert cand_layers
 
-        model.inverse_sigma_pi = inverse
         opt = model.getOptimizer(lr=0.003)
         opt_ids = {id(p) for g in opt.param_groups for p in g["params"]}
         owners = model.objective_parameter_groups(opt)
-        recon_ids = {id(p) for p in owners["reconstruction"]}
         for cl in cand_layers:
-            if inverse:
-                # Learning locally, the candidates are no optimizer's and
-                # out of autograd.
-                assert id(cl.candidate_weight) not in opt_ids
-                assert not cl.candidate_weight.requires_grad
-            else:
-                assert id(cl.candidate_weight) in opt_ids
-                assert id(cl.candidate_weight) in recon_ids
+            # Learning locally, the candidates are no optimizer's and
+            # out of autograd.
+            assert id(cl.candidate_weight) not in opt_ids
+            assert not cl.candidate_weight.requires_grad
+            assert id(cl.candidate_weight) not in {id(p) for p in owners["reconstruction"]}
             assert id(cl.candidate_weight) not in {id(p) for p in owners["attention"]}
             assert id(cl.candidate_weight) not in {id(p) for p in owners["output"]}
             assert id(cl.candidate_weight) not in {id(p) for p in owners["expectation"]}
@@ -138,12 +132,9 @@ def test_runtime_retires_mtm_candidate_growth_and_trains_layer_candidates(tmp_pa
             model.runBatch(train=True, optimizer=opt, batchSize=1,
                            batch_override=(source, torch.empty(1, 0)))
             model.End()
-        if inverse:
-            # The local learner moves them, with no gradient.
-            assert not before_grads
-            assert any(not torch.equal(cl.candidate_weight, start) for cl, start in zip(cand_layers, starts))
-        else:
-            assert any(g > 0.0 for g in before_grads)
+        # The local learner moves them, with no gradient.
+        assert not before_grads
+        assert any(not torch.equal(cl.candidate_weight, start) for cl, start in zip(cand_layers, starts))
         assert owner.mtm.__dict__.get("_candidate_pairs") is None
         assert owner.mtm.__dict__.get("_candidate_relations") is None
 

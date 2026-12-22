@@ -4,8 +4,7 @@ import pytest
 import torch
 
 
-@pytest.mark.parametrize('inverse', [False, True], ids=['optimizer', 'inverse'])
-def test_idea_teacher_detaches_both_ends_and_only_steps_its_stack(tmp_path, monkeypatch, inverse):
+def test_idea_teacher_detaches_both_ends_and_only_steps_its_stack(tmp_path, monkeypatch):
     from test_item18_expect import lesson
     from IdeaRead import open_read, complete, expected_point
     from Layers import Error
@@ -13,9 +12,7 @@ def test_idea_teacher_detaches_both_ends_and_only_steps_its_stack(tmp_path, monk
     model = lesson(tmp_path, monkeypatch)
     try:
         owner = model._concept_owner()
-        # The learner is chosen when the optimizer is made: the stack's own
-        # (training.inverseSigmaPi) or the optimizer.
-        model.inverse_sigma_pi = inverse
+        # The learner is the stack's own, bound when the optimizer is made.
         optimizer = model.getOptimizer(lr=.003)
         model.train()
         width = owner._order_caps()[0]
@@ -27,24 +24,18 @@ def test_idea_teacher_detaches_both_ends_and_only_steps_its_stack(tmp_path, monk
         assert set(registry._terms) == {'expectation.idea'}
         groups = model.objective_parameter_groups(optimizer)
         own = tuple(owner.idea_stack.parameters())
-        if inverse:
-            assert {id(p) for p in own} <= local_ids(model)
-            assert not {id(p) for p in own} & {id(p) for p in groups['expectation']}
-        else:
-            assert set(own) <= set(groups['expectation'])
+        assert {id(p) for p in own} <= local_ids(model)
+        assert not {id(p) for p in own} & {id(p) for p in groups['expectation']}
         before = [p.detach().clone() for p in own]
         registry.total().backward()
         assert source.grad is None and target.grad is None
-        if not inverse:
-            assert any(p.grad is not None and bool(p.grad.any()) for p in own)
         others = [p for p in model.parameters() if id(p) not in {id(q) for q in own}]
         assert all(p.grad is None for p in others)
         optimizer.step()
-        if inverse:
-            # The stack's error is its receipt; runBatch commits the local
-            # learners after the optimizer's step.
-            assert all(stage._inverse_receipt.grad is not None for stage in owner.idea_stack.stages)
-            model._inverse_session.commit()
+        # The stack's error is its receipt; runBatch commits the local
+        # learners after the optimizer's step.
+        assert all(stage._inverse_receipt.grad is not None for stage in owner.idea_stack.stages)
+        model._inverse_session.commit()
         assert any(not torch.equal(a, b) for a, b in zip(before, own))
         assert expected_point(owner, streams=1).shape == (1, owner.outputShape[-1])
     finally:
