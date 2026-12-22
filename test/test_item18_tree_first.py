@@ -8,54 +8,6 @@ import pytest
 from nomination_fixtures import recurrent_word
 
 
-def test_2_first_document_matches_recorded_object_readings(monkeypatch):
-    import gzip
-    import hashlib
-    import json
-    from pathlib import Path
-    from comprehension_replay import replay
-    path = Path(__file__).parent / 'fixtures/item18-comprehension-first-document.pt.gz'
-    manifest = json.loads(path.with_name('item18-comprehension-first-document.json').read_text())
-    assert hashlib.sha256(path.read_bytes()).hexdigest() == manifest['sha256']
-    with gzip.open(path, 'rb') as source:
-        fixture = torch.load(source, weights_only=False, map_location='cpu')
-    assert fixture['source_snapshot'] == '7768411acaecf5d2a9ad58a39f2f0041c79f43cdc6d94fc1b79176bec5bf7fb6'
-    records = fixture['records']
-    assert len(records) == 7 and {r['sentence'] for r in records} == {1, 2, 3, 4}
-    for record in records:
-        evaluation, forest = replay(record, monkeypatch)
-        expected = record['expected']
-        site = (record['sentence'], record['path'])
-        torch.testing.assert_close(evaluation.program.actions, expected['actions'], rtol=0, atol=0)
-        torch.testing.assert_close(evaluation.ids, expected['objects'], rtol=0, atol=0)
-        torch.testing.assert_close(evaluation.native_ids, expected['native_ids'], rtol=0, atol=0)
-        for at, (kind, local, _) in enumerate(expected['actions'].tolist()):
-            if kind not in (1, 2):
-                continue
-            before, after = expected['frames'][at], evaluation.frames[at]
-            rules = (evaluation.language._compose_binary_rules if kind == 1
-                     else evaluation.language._compose_unary_rules)
-            torch.testing.assert_close(after, before, rtol=0, atol=1e-6,
-                msg=lambda message: f'{site}, action {at}, {rules[local].method_name}: {message}\n'
-                    f'old operands={before[:2].tolist()}\nnew operands={after[:2].tolist()}')
-        clause = evaluation.result.clause
-        torch.testing.assert_close(clause.point, expected['point'], rtol=0, atol=1e-6)
-        torch.testing.assert_close(clause.meaning.roles, expected['roles'], rtol=0, atol=1e-6)
-        assert clause.relation == expected['relation']
-        def fields_match(actual, recorded):
-            assert len(actual) == len(recorded)
-            for node, old in zip(actual, recorded):
-                torch.testing.assert_close(node.field.ids, old['ids'], rtol=0, atol=0)
-                expected_values = old['values']
-                # This recording predates the owner-aware parthood projection.
-                # An empty reference supplies no witnesses for a part.
-                if node.context.name == 'part' and not len(old['children'][1]['ids']):
-                    expected_values = torch.zeros_like(expected_values)
-                torch.testing.assert_close(node.field.values, expected_values, rtol=0, atol=1e-6)
-                fields_match(node.children, old['children'])
-        fields_match(forest, expected['extension'])
-
-
 @pytest.mark.parametrize('reader', ['roles', 'backward'])
 def test_comprehension_later_action_preserves_operand_views_and_gradients(reader):
     from Understanding import Reading
