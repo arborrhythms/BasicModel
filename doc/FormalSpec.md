@@ -268,29 +268,17 @@ If all outgoing mass is unused, $b_{\text{next}}=1$. If it is fully assigned, on
 
 ##### 3.2.3.3 Multiplicative product-to-unity and saturation bounds
 
-Multiplicative $\Pi$ normalization is the dual of additive $\Sigma$ normalization:
+Additive and multiplicative identities play distinct roles across $\Sigma$ and $\Pi$:
 
-- **$\Sigma$ (gathering / sum-to-unity):** $g + \sum_{i,p} a_i^p = 1$, anchored by the reversible dividing reference neuron ($b_{\text{in}} \ge 10^{-6}$).
-- **$\Pi$ (spreading / product-to-unity):** Over active seats $i \in \text{active}$ and a multiplicative reference neuron $g_\Pi$,
-
-$$
-g_\Pi \prod_{i\in\text{active}} x_i = 1
-\iff
-\log g_\Pi + \sum_{i\in\text{active}} \log x_i = 0.
-$$
-
-Silent seats ($x_i = 0$) are excluded so they cannot collapse the product. Active $\Pi$ outputs are normalized by their geometric mean $G$ (reversible on descent by multiplying back by $G$), living on a centered multiplicative ratio scale where $x_i > 1$ indicates positive support above baseline, $x_i < 1$ indicates suppression, and $x_i = 1$ is neutral. Downstream $\Sigma$ layers map $[0, \infty)$ back onto $[0, 1]$ through their divisive reference neuron.
-
-**Reversible saturation bound.** Alternating $\Sigma$ and $\Pi$ layers naturally tend to balance each other. To guarantee that sum-to-unity never diverges to $\pm\infty$ and product-to-unity never collapses to $0$ or blows up to $\infty$, apply a lightweight, monotone, invertible saturation in the log chart centered at $1$ and kicking in around $0.1\times$ and $10\times$ ($M = \ln 10 \approx 2.3026$):
+- **Additive identity (`0`) on weights and exponents:** On $\Sigma$ weights and $\Pi$ exponents, `0` means disconnected (since $x^0 = 1$).
+- **Multiplicative identity (`1`) on $\Pi$ factors, continuous `[0, 1]` activations:** Each $\Pi$ input and output lives continuously in $[0, 1]$ so inactive seats fade smoothly to `0` rather than jumping discontinuously from `0` to `0.1` or losing the `tanh` inverse at large float32 log magnitudes.
+- **Per-product L1 exponent budget on $\Pi$:** Every product row obeys
 
 $$
-\tilde{u} = M \tanh\!\left(\frac{u}{M}\right),
-\qquad
-u = M \operatorname{arctanh}\!\left(\frac{\tilde{u}}{M}\right),
-\qquad u = \log x.
+\sum_j |w_{ij}| \le 1,
 $$
 
-Near unity ($\|u\| \ll M$), $\tilde{u} \approx u$ preserves exact local linearity; at large magnitudes it smoothly bounds $x \in (0.1, 10)$ without clipping gradients or breaking reversibility.
+keeping each product on a bounded geometric-mean scale and preventing unbounded exponent growth from collapsing log-products under optimization. Paired with $\Sigma$'s column-simplex sum-to-unity ($\sum_i |W_{ij}| + u_j = 1$) and reversible dividing reference neuron ($b_{\text{in}} \ge 10^{-6}$), $\Pi$ and $\Sigma$ remain balanced without a hard `[0.1, 10]` clamp.
 
 #### 3.2.4 SVD Weights
 
