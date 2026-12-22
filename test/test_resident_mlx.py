@@ -1181,3 +1181,38 @@ def test_batched_catalog_bounds_preserve_runs_missing_caps_and_repeated_rows():
     rows = (run, second, first, run, second)
     for code, row in zip(basic._codes_for(rows), rows, strict=True):
         torch.testing.assert_close(code, basic.code(row), rtol=0, atol=0)
+
+
+def test_native_warm_admission_rebinds_values_and_invalidates_on_operation_change(monkeypatch):
+    from NativeScan import NativeRuntime
+    from ResidentMLX import Directory
+
+    class CPUScan(NativeRuntime):
+        def _run(self, key, build, args, live, width, count, start):
+            step, _ = self._method(key, build, args)
+            return step(*args)
+
+        def _compile(self, body, args):
+            return body
+
+    admissions = []
+    prune = Directory.prune
+
+    def counted(self, *args):
+        admissions.append(1)
+        return prune(self, *args)
+
+    monkeypatch.setattr(Directory, 'prune', counted)
+    monkeypatch.delenv('BASICMODEL_MLX_LAYOUTS', raising=False)
+    engine = CPUScan(capacity=2)
+    for op in (torch.add, torch.add, torch.sub, torch.sub):
+        x, w = torch.rand(8), torch.rand(8)
+
+        def forward(state):
+            _ = w.square()  # removable work must not affect rebinding
+            return (op(state[0], w),)
+
+        value, = Page(engine).repeat(forward, (x,), 1, None, standalone=True)
+        assert torch.equal(value, op(x, w))
+    assert len(admissions) == 2
+    assert len(engine.methods) == 2

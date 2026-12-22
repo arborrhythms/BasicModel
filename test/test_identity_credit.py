@@ -221,3 +221,47 @@ def test_bind_and_birth_config_in_training_brick(tmp_path, monkeypatch):
             assert torch.equal(value.to(saved_tensor.device), saved_tensor)
     finally:
         model.End()
+
+
+def test_forest_critic_prices_acquisition_and_join_separately_at_brick_break():
+    from ViterbiCredit import CostTape
+    # A single input feature block, only the number of available roots
+    # changes. No answer, parse, label or grammatical identity is an input.
+    names = ('intake', 'reduce', *(f'other{i}' for i in range(80)))
+    critic = OperatorCritic(names, 127, normalized=True, forest=True)
+    state = torch.zeros(4, critic.inputs)
+    state[:, -3:] = torch.tensor([[0., 1., 0.], [0., 1., 0.],
+                                 [1., 1., 1.], [1., 1., 1.]])
+    actions = torch.tensor([0, 1, 0, 1])
+    costs = torch.tensor([.25, .75, .75, .25])
+    tape = CostTape.empty(state, 1, 4, critic.inputs)
+    tape = tape.record(actions * 0, state, actions, costs, actions * 0, actions >= 0, -torch.ones_like(actions))
+    before = critic(state)
+    step = LocalTrainingStep(.0005)
+    step.cost_credit(SimpleNamespace(critic=critic), tape, tape.cost)
+    assert torch.equal(critic(state), before)
+    step.publish_offline()
+    after = critic(state)
+    assert after[0, 0] < after[0, 1]
+    assert after[2, 0] > after[2, 1]
+    assert torch.equal(after[:, 2:], before[:, 2:])
+    assert critic.cost_sigma.abs().sum(0).amax() <= 1
+
+
+def test_balance_applies_only_to_exploration_and_preserves_menu():
+    from Attention import stage_choices
+    # At a tie one push competes with three equally priced rules.
+    scores = torch.zeros(4, 6)
+    idle = torch.zeros(4, 3)
+    available = torch.ones(4, dtype=torch.bool)
+    legal = torch.ones_like(scores, dtype=torch.bool)
+    legal[:, :2] = False
+    args = (scores, legal, idle, available, available, available, 2, 5, 6, 6, 7)
+    result = stage_choices(*args, 1., cost_critic=True, balance_intake=True)
+    assert torch.all(result['action'] >= 2)
+    torch.testing.assert_close(result['proposal'], torch.where(result['push'], 2., 6.))
+    assert torch.equal(result['probability'], scores.new_full((4,), .25))
+    greedy = stage_choices(*args, 0., cost_critic=True, balance_intake=True)
+    reference = stage_choices(*args, 0., cost_critic=True)
+    assert torch.equal(greedy['action'], reference['action'])
+    assert torch.equal(greedy['logits'], reference['logits'])

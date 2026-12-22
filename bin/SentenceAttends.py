@@ -3192,6 +3192,13 @@ class Attends:
                 # The pump acquires a concept directly. The legacy unit
                 # buffer stays empty even while there is a pending peak.
                 phase = control_phase(live, state.accepted, words_left, concept_ready, buffer.painted)
+                if s.attention_network.critic.forest and held_stack is not None:
+                    # A silent reader has no canvas. Distinguish the empty,
+                    # single-root and reducible phases before choosing.
+                    depth = held_stack[STMChunks.DEPTH]
+                    phase = torch.stack((depth > 0, concept_ready, depth >= 2), -1)
+                    if done_open is not None:
+                        done_open = done_open & (depth <= 1)
                 attention = s.attention_network.decide(encoded, None, phase, *prepared)
             else:
                 attention = s.attention_network.decide(encoded, None, *prepared)
@@ -3240,6 +3247,8 @@ class Attends:
                     painted)
             act_idx = language.TREE_OPERATORS.index('act') if 'act' in language.TREE_OPERATORS else -1
             options['pipeline'] = (idle, act_idx, critic)
+            if critic and s.attention_network.critic.forest:
+                options['balance_intake'] = True
             if getattr(self.model, 'parallel_wff', False):
                 # A structurally open root can still take unary
                 # edits. Do not offer done before it is publishable.

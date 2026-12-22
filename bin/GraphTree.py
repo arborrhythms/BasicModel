@@ -59,7 +59,11 @@ def attach(model, chooser, rule, column, grammar, inputs):
     owner = model._concept_owner()
     regions = None if torch.compiler.is_compiling() else getattr(model, '_compiled_sentence_regions', None)
     kernel = (regions or {}).get('attach_tree', _attach_tree)
+    contracts = None
     if kernel is not _attach_tree:
+        if getattr(model.languageSpace, '_typed_orders', False):
+            from OrderContract import attachment_tables
+            contracts = attachment_tables(before[C.BLOCK_ENDS])
         for t in (before[C.PERCEPTS], before[C.PERCEPT_ACTIVITY]):
             torch._dynamo.maybe_mark_dynamic(t, 2)
         # The completed operation journal is as long as this brick's drain.
@@ -70,7 +74,7 @@ def attach(model, chooser, rule, column, grammar, inputs):
             if torch.is_tensor(item) and item.ndim > 1 and item.size(1) in widths:
                 torch._dynamo.maybe_mark_dynamic(item, 1)
     tree, columns, node, pair, swap, applied, modifier, source, restricted, missed = kernel(
-        model, chooser, rule, column, before, lang)
+        model, chooser, rule, column, before, lang, contracts)
     if field and field[1].size(1) >= 2:
         arrivals, window, parts = field
         merged = torch.maximum(window[:, :1], window[:, 1:2])
@@ -140,7 +144,7 @@ def observed(model, chooser, rule, round_, missed):
                                                       applied=took & (missed == 0), arrivals=arrivals)
 
 
-def _attach_tree(model, chooser, rule, column, before, lang):
+def _attach_tree(model, chooser, rule, column, before, lang, contracts):
     """Update STM and its grammar journal without capturing the sensory carry."""
     language = model.languageSpace
     owner = model._concept_owner()
@@ -196,7 +200,7 @@ def _attach_tree(model, chooser, rule, column, before, lang):
     choice = Attachment(kind, local, torch.zeros_like(rule), arity, attempted, ready,
                         action, op, row, target, head, value, contract)
     choice = language.clause_scope.check_sentence(lang[17], choice)
-    tree = C.apply_choice(before, choice)
+    tree = C.apply_choice(before, choice, contracts=contracts)
     root = C.at(tree)
     applied = choice.applied & (swap | (root != top))
     node = torch.where(applied, torch.where(swap, target, root), -1)

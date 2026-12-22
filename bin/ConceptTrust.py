@@ -142,8 +142,9 @@ class ConceptTrust(nn.Module):
     @torch.no_grad()
     def project(self, rows=None, *, active=None):
         bank = self.owner.similarity_codebook
-        if rows is None:
-            rows = torch.arange(len(self.allocated), device=self.allocated.device)
+        whole = rows is None
+        if whole:
+            rows = slice(0, len(self.allocated))
             active = self.allocated if active is None else self.allocated & active
         else:
             rows = torch.as_tensor(rows, device=bank.W.device, dtype=torch.long)
@@ -153,9 +154,11 @@ class ConceptTrust(nn.Module):
                 require_sentence_tensor(valid.all(), 'concept row is outside the constructed inventory', IndexError)
                 rows = rows.clamp_min(0)
                 active = valid if active is None else active & valid
-        if not len(rows):
+        if not whole and not len(rows):
             return
-        values = bank.W[rows].clone()
+        # Full-bank projection has contiguous destinations. Read those
+        # slices directly and leave untouched code coordinates in place.
+        values = bank.W[rows]
         derived = getattr(bank, 'mereology', None)
         start, width = (self.start, self.width) if self.tracked else (0, bank.W.shape[-1])
         if self.tracked and not isinstance(bank.W, nn.Parameter):
@@ -170,7 +173,17 @@ class ConceptTrust(nn.Module):
                 direction = torch.where(direction.norm(dim=-1, keepdim=True) > 0,
                                         direction, derived.placement[rows])
             direction = torch.nn.functional.normalize(direction, dim=-1)
-        values[:, start:start+width] = direction * self.lengths[rows, 0, None]
+        projected = direction * self.lengths[rows, 0, None]
+        if whole:
+            band = values[:, start:start+width]
+            band.copy_(torch.where(active[:, None], projected.to(band), band))
+            if derived is not None:
+                first = self.owner._order_caps()[0]
+                percept = values[first:, :derived.percept_event_width]
+                percept.masked_fill_(active[first:, None], 0.)
+            return
+        # Advanced indexing already returned private storage.
+        values[:, start:start+width] = projected
         if derived is not None:
             higher = rows >= self.owner._order_caps()[0]
             percept = values[:, :derived.percept_event_width]

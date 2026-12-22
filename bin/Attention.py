@@ -101,7 +101,7 @@ class StageHistory(NamedTuple):
 
 
 def stage_choices(scores, legal, idle, available, opened, push_open,
-                  looks, pushes, trees, reverses, act, temperature, cost_critic=False, parallel=False, parallel_close=None, *, replay_action=None):
+                  looks, pushes, trees, reverses, act, temperature, cost_critic=False, parallel=False, parallel_close=None, *, replay_action=None, balance_intake=False):
     """Draw the round's grammar action. Done cancels work."""
     width = scores.size(-1)
     col = torch.arange(width, device=scores.device)
@@ -118,6 +118,13 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
         sampling = logits
         if temperature > 0:
             sampling = logits / temperature
+            if balance_intake and not parallel and trees > pushes:
+                # Give intake and manipulation equal proposal mass at a tie.
+                # The cost critic still prices the actual sampled command.
+                others = valid.sum(-1, keepdim=True) - valid[:, pushes:pushes+1].long()
+                boost = others.clamp_min(1).float().log()
+                sampling = sampling + torch.where(
+                    torch.arange(width + 1, device=scores.device) == pushes, boost, 0.)
             noise = torch.empty_like(sampling).exponential_().clamp_min(torch.finfo(sampling.dtype).tiny).log()
             action = (sampling - noise).argmax(-1)
         else:

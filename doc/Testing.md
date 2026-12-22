@@ -14165,3 +14165,173 @@ Strict parity breakdown (`3_parity_brick`, `--out /tmp/int-arbor-codex-efe5/pari
 |---:|---|---:|---|
 | 0 | `0.69992936 / 0.69992721` | 18 | `8.7695e-6` (`conceptualSpaces.0.concept_parts_layer.orders.0.candidate_against`, `small_fp32_same_support=False`) |
 | 1 | `0.54494619 / 0.54498136` | 21 | `4.2974e-4` (`conceptualSpaces.0.concept_parts_layer.orders.0.candidate_against`, down from `0.2586` `what.W` / `0.0494` `candidate_weight` on `da4f19eef9`) |
+
+## Item 1.0 attachment, forest credit and resident replay (4548e0376b)
+
+CPU, one thread per worker, two workers maximum, sampled 7,700 MiB RSS
+limit per worker. No hardware speed or Metal parity claim.
+
+### Attachment and the first mixed product
+
+* The dynamic fullgraph caller in a different module captured three synthetic
+  globals for type, source and order. The CPU build did not raise the MPS
+  same-frame assertion. The regression checks the graph itself. With the
+  tables bound **before** the typed attachment kernel, the captured graph
+  has zero constant attributes and agrees with eager permits and derivation.
+* For trial 1958787893 the CPU bf16 stage replay failed in Brick 0. The
+  first incompatible product was `mm_28` in the focus idea centroid.
+  Products 28–32 combined fp32 slices (32, 128, 64, 16, 16) with bf16
+  bases of rank 6. Calling float() alone still admitted AMP recasting.
+  Now the five products share the fp32 chart of field_read. The CPU probe
+  tests exact recorded versus eager agreement. CPU replay cannot identify
+  the first physical Metal rounding difference. Check both bricks there,
+  including strokes, reconstruction, parameters and the exact place trace.
+  Do not classify the previous 8.77e-6 or 4.30e-4 as acceptable rounding.
+
+### What the silent reader learned
+
+For the instrumented bind pilot (trial 1478327375, B=4, inherited bias,
+normalization, single pump, 32 training and four evaluation documents),
+the starting policy spent 486/640 training decisions in phase (1,1,0)
+and 154/640 in (0,1,0). It enqueued 19 times, made three successful
+binary reductions and had three rejected pair attempts at depth ≥2.
+Mean immediate costs of enqueue versus part were 0.015625 and 0.265625.
+The respective suffix targets were 0.438719 and 0.446791. The largest
+Sigma column L1 was only 0.008354, far below the simplex limit of one.
+Projection clipping did not explain the collapse. With a zero initial
+readout, Pi initially receives no inverse shift. At learning rate 0.0005
+sparse samples, nearly identical targets and small shared non-phase powers
+then give the encoder very little leverage over prices.
+
+For normalized, learned-legality silent readers outside parallel WFF,
+encode root present, acquisition ready and pair present in the existing
+three slots. Price unsampled moves at one share, fit targets in those
+units with energy-normalized Sigma steps, and keep the simplex bound.
+Give intake and manipulation equal exploration mass at a tie, preserving
+the actual proposal probability. Charge immediate excess cost and unchanged
+phase locally within an episode. The latter is a proxy that can also
+charge useful unary edits. Stop automatic closure from stranding a pair.
+Greedy scoring receives no exploration bonus. Encoder, CostTape, shared
+brick weights and the publication boundary are unchanged.
+
+The first pilot repeated action 29 on 464/464 held-out turns. A depth-only
+diagnostic was invalidated by a changing instrumentation file. Balancing
+exploration reached 72 training joins but still repeated 29. With 64 train
+documents and rescaled fitting, 130 training joins still left 452 unary
+choices at evaluation. Adding the phase charge produced 118 held-out joins
+with early closure. With readiness-aware closure the pilot made 133 training
+joins (34 pair refusals at depth ≥2), 132 held-out pushes, 120 successful
+joins and 12 closes. All 16 graded mentions lacked an individual request.
+A tree does not itself supply a reference. The observer reads identity
+handles on leaves and bind or order-changing actions in the kept journal.
+
+Paired CPU trial 1927667236, drawn once and shared, at a43d649d15
+(before the host optimizations), 494 train / 52 held-out documents per arm.
+Both mechanism runs passed 40/40 (65.17 and 64.99 s). Both learning
+commands exited 1, peaks 5328.1 and 4620.6 MiB. Cells show resolved/correct.
+
+| Pump | Arm | Pronoun (32) | Determiner (8) | Conflict (4) | Same kind (8) | Held-out action column × count |
+|---|---|---|---|---|---|---|
+| One | cost | 0/0 | 0/0 | 0/0 | 0/0 | enqueue 1703, 36 × 1375, 35 × 164, done 164 |
+| One | bind | 0/0 | 0/0 | 0/0 | 0/0 | enqueue 2294, 37 × 1966, 33 × 161, done 161 |
+| Two | cost | 0/0 | 0/0 | 0/0 | 0/0 | enqueue 1772, 35 × 1444, 34 × 164, done 164 |
+| Two | bind | 0/0 | 0/0 | 0/0 | 0/0 | enqueue 1778, 36 × 1450, 22 × 164, done 164 |
+
+These are choices, including attempts. The single-pump bind arm had 193
+mentions without individual requests and three with unjoined roots. All
+196 lacked requests in each other arm. Keep twoWayPump opt-in.
+
+```bash
+for pump in no-two-way-pump two-way-pump; do
+  BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 PYTHONPATH=bin:test python test/stage5_learning.py --trial 1927667236 --out "$(mktemp -d)/$pump" --batch-size 4 --epochs 1 --bias inherited --normalize-concepts --"$pump"
+done
+```
+
+### Warm host work
+
+CPU reference scan (functionalized FX, no Metal), same pilot trial,
+B=4 S=2, prewarmed, 79 ticks and 28 words on brick 1. One profiled
+sample per checkout. Process peaks include tracing. Timing includes
+Python profiler and garbage collection variability.
+
+| Checkout | words/s | wall s | execute s | outside s | admission CPU s | scan_ports ms | trust projection ms (4 calls) | process peak MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4548e0376b | 4.6061 | 6.0789 | 4.5244 | 1.5545 | 0.3430 | 410.3 | 107.2 | 4755.1 |
+| 11c18d756f | 5.5330 | 5.0605 | 4.1484 | 0.9121 | 0.3005 | 0 calls | 25.0 | 5827.8 |
+
+Both reported zero warm graphs and rebuilds. The previous admission
+performed 38,888 resolve calls under pruning. Cache only the bounded
+port indices and padding recipe for an exact directory, binding and
+layout. Rebind current tensors on each call. Project the contiguous trust
+bands directly. Dispatch rose from 8192 to 8214 calls (264.6 to 235.4 ms).
+The larger measured process peak requires an independent Metal memory
+check. A CPU time difference cannot be subtracted from MPS wall time.
+
+```bash
+export BASICMODEL_DEVICE=cpu MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 PYTHONPATH=bin:test
+MODEL_COMPILE=mlx-native MLX_MAX_FUSE_DISTANCE=8 BASICMODEL_MLX_SUPERSTEP=4 BASICMODEL_MLX_EVAL_EVERY=16 BASICMODEL_MLX_LAYOUT_CAPACITY=64 python test/reference_scan.py --batch-size 4 --sentences-per-brick 2 --bricks 2 --host-profile "$(mktemp -d)/profile" --prewarm-native --require-warm --sigma-pi-cost-critic --seed 1478327375
+MODEL_COMPILE=none python test/check_ring_parity.py --engine stages-cpu --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --cpu-bf16 --out "$(mktemp -d)/parity"
+```
+
+### Where binding stops
+
+The full action histograms have **no column 32** (bind). Column 37
+(internalIdentity) is an ordinary binary comparison. Column 29 is swap.
+A second, independent gap remains even when selection is controlled.
+The following causal probe uses the same 64-document pilot and four eval
+documents, with no label input. Replay changes only eval choices. It is
+excluded from the learning scores.
+
+| Choice | Bind nodes | Fresh slots | Kept binds | Kept programs | Programs with positive result handles | Requested leaves |
+|---|---:|---:|---:|---:|---:|---:|
+| Voluntary | 0 | 0 | 0 | 12 | 0 | 0 |
+| Replay one legal bind per lane on tick two | 4 | 4 | 4 | 12 | 0 | 0 |
+| Replay after every eligible push | 130 | 32 | 64 | 6 | 0 | 0 |
+
+On the free path bind was offered after 132/132 pushes. In the one-bind
+intervention all four nodes had positive STM identities. No call to
+ChunkJournal.apply occurred. GraphTree copies the head with identity=None
+on Attachment, records the grammar action and advances scope. The parallel
+bind_round reservation updates the pool carry, not the kept operation's
+identity transaction. ChunkJournal.capture then has no positive result
+handle to translate. Also 0/92 retained lexical IDs were nonnegative in
+the free and one-bind runs. Preserve the originating leaf address.
+Repair the handoff to the transaction writer before relying on any learned
+benefit from binding. Do not count pool seats as resolved identities.
+The local phase cost currently also discourages a successful bind that
+does not change the number of roots. It needs a publication outcome.
+No known passing end-to-end ancestor was established for a Git bisect.
+
+```bash
+for mode in free first each; do
+  BASICMODEL_DEVICE=cpu BASIC_AUTOLOAD=0 MODEL_COMPILE=none MODEL_AMP=off OMP_NUM_THREADS=1 PYTHONPATH=bin:test python test/stage5_bind_probe.py --trial 1478327375 --mode "$mode"
+done
+```
+
+### CPU verification and Metal handoff
+
+Documentation links and covers passed 166/166 (18.97 s).
+112 passed across metal gates, Item 1.0 order contract, identity credit,
+identity corpus, Stage 5 boundary, symbol access, no-backprop everywhere
+and two-way pump (104.00 s, 5797.0 MiB). Resident MLX and MLX training
+passed 88/88 (195.91 s, 6310.0 MiB). The first new centroid test searched
+only for mm and failed to find the batched products (58 passed, one
+failed). The final test requires all five products and fp32 operands
+for both lowering forms. Final CPU bf16 staged replay matched exactly
+for both bricks, peak 5614.8 MiB.
+
+Additional checks outside the requested suites found two failures.
+The downward attention group with brick engine and the two learning
+suites passed 61/62. The focus fixture expects 0.5 and received 0.4506
+on both this branch and 4548e0376b. Tree evaluation with word trust
+passed 10/11. The taught sentence differed on 56/312 elements (max 1).
+The isolated parent run also differed on 56/312 elements (max 1).
+No change to those expectations. The initial intervention harness
+looked up a missing done key. The final probe tracks the push mask
+directly and writes no forced scores to the ordinary experiment output.
+
+Antigravity should run the [five commands](#arborstudio-recheck-for-antigravity)
+on this branch. Confirm the dynamic packed WFF guard across four bricks,
+zero resident warm rebuilds, driver headroom below 9.83 GiB, strict
+two-brick replay parity and >200 steady words/s on the ten-brick fuse=8
+run. Record admission and execution separately.

@@ -153,9 +153,9 @@ def _tables(limit, revision, device):
             torch.tensor(orders, dtype=torch.long, device=device))
 
 
-# Dynamo installs a global for a constant tensor, but not for a tuple
-# of tensors. A tuple guard otherwise tries to resolve "tables" in
-# the caller's globals (e.g. GraphTree._attach_tree).
+# Compatibility accessors for callers without explicit contract inputs.
+# Even single tensors can generate guards in the wrong module. GraphTree
+# binds attachment_tables eagerly and never traces these accessors.
 @torch.compiler.assume_constant_result
 def _type_table(limit, revision, device):
     return _tables(limit, revision, device)[0]
@@ -170,9 +170,15 @@ def tables(limit, revision, device):
     return _type_table(limit, revision, device), _order_table(limit, revision, device)
 
 
-def derive(rule_ids, left, right, limit):
+def attachment_tables(ends):
+    """Bind the complete contract outside the compiled attachment frame."""
+    revision = len(_contracts)
+    return (*_tables(ends.size(1), revision, ends.device), _sources(revision, ends.device))
+
+
+def derive(rule_ids, left, right, limit, *, contracts=None):
     """Parallel applications of already category-checked operands."""
-    table = _order_table(limit, len(_contracts), rule_ids.device)
+    table = contracts[1] if contracts is not None else _order_table(limit, len(_contracts), rule_ids.device)
     valid = ((rule_ids >= 0) & (rule_ids < len(_contracts)) &
              (left >= 0) & (left < limit) & (right >= -1) & (right < limit))
     out = table[rule_ids.clamp(0, len(_contracts)-1),
@@ -322,7 +328,7 @@ def _forest_orders(links, supplies, delta, literal, reach):
 
 
 def _by_path(choices, left_at, right_at, width, *, limit, bits, links, rules, constant,
-             with_reach=False, forest=None):
+             with_reach=False, forest=None, contracts=None):
     """The same fixed point with work logarithmic in the number of nodes.
 
     Each node's type is first proposed from the leaves that supply its order
@@ -335,7 +341,8 @@ def _by_path(choices, left_at, right_at, width, *, limit, bits, links, rules, co
     # Half precision cannot hold the range of these weights. bf16 can,
     # but leaves less room for the rounding of a sum.
     with torch.autocast(device_type=rules.device.type, enabled=False):
-        supply = sources(len(_contracts), rules.device)[rules]
+        source = contracts[2] if contracts is not None else sources(len(_contracts), rules.device)
+        supply = source[rules]
         inner = constant < 0
         supplies = (supply[..., :2] > 0) & inner[..., None]
         # A leaf carries its type, and a literal order is a leaf of its own.
@@ -370,7 +377,7 @@ def _by_path(choices, left_at, right_at, width, *, limit, bits, links, rules, co
         return (result, reach > 0) if with_reach else result
 
 
-def _resolve_tree_types(state, *, by_level=False, with_reach=False, forest=None):
+def _resolve_tree_types(state, *, by_level=False, with_reach=False, forest=None, contracts=None):
     """Least fixed point of operator signatures over ordered children.
 
     Resolve leaves first. A shared child is evaluated once per level.
@@ -398,7 +405,7 @@ def _resolve_tree_types(state, *, by_level=False, with_reach=False, forest=None)
     known = torch.where((rules == -1) & (links == -1).all(-1), seated, 0)
     primitive = (rules == -1) & (operators >= 0)
     valid_rule = primitive | ((rules >= 0) & (rules < len(_contracts)))
-    table = _type_table(limit, len(_contracts), rows.device)
+    table = contracts[0] if contracts is not None else _type_table(limit, len(_contracts), rows.device)
     left, right = links.unbind(-1)
     unary = right == -1
     N = rows.shape[1]
@@ -437,7 +444,8 @@ def _resolve_tree_types(state, *, by_level=False, with_reach=False, forest=None)
                                | (bound & (seated > 0)), seated, torch.where(valid, -1, known))
         known = _by_path(choices, left_at, right_at, width, limit=limit, bits=bits,
                          links=links if with_reach else torch.where(valid[..., None], links, -1),
-                         rules=torch.where(bound, _names['symbolize'], ids), constant=constant, with_reach=with_reach, forest=forest)
+                         rules=torch.where(bound, _names['symbolize'], ids), constant=constant, with_reach=with_reach,
+                         forest=forest, contracts=contracts)
         if with_reach:
             known, reach = known
     result = torch.where(known > 0, (known - 1) % limit, -1), torch.where(
@@ -490,18 +498,21 @@ def reverse_menu(state, rule_ids):
     valid = match & live[:, None, :, None] & live[:, None, None, :]
     return (rule_ids < 0) | valid.any((-1, -2))
 
-def permits(state, rules, first, second, binding):
+def permits(state, rules, first, second, binding, *, contracts=None):
     """Recheck externally supplied applications before reserving a node."""
     from Memory import STMChunks as C
     ends = state[C.BLOCK_ENDS]
     limit = _inventory_size(ends)
     if not limit:
         return rules == -1
-    order, category = C.types(state)
+    if contracts is not None and len(state) <= C.TYPES:
+        order, category = _resolve_tree_types(state, contracts=contracts)
+    else:
+        order, category = C.types(state)
     types = torch.where(order >= 0, order + 1 + (category - 1) * limit, 0)
     left = types.gather(1, first.clamp_min(0)[:, None])[:, 0]
     right = types.gather(1, second.clamp_min(0)[:, None])[:, 0]
-    table = _type_table(limit, len(_contracts), types.device)
+    table = contracts[0] if contracts is not None else _type_table(limit, len(_contracts), types.device)
     result = table[rules.clamp(0, len(_contracts)-1), left, torch.where(second >= 0, right, 0)]
     legal = (result > 0) & projected(result[:, None], ends)[:, 0]
     legal = legal & ((second < 0) | (right > 0))

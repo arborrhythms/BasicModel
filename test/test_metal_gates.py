@@ -223,6 +223,31 @@ def test_dynamic_attachment_contract_has_no_foreign_table_guard():
         torch.testing.assert_close(compiled(state, rule), expected, atol=0, rtol=0)
 
 
+def test_foreign_contract_graph_uses_only_explicit_tables():
+    import OrderContract as contract
+    from Memory import STMChunks as C
+    from test_item10_order_contract import tree
+
+    def kernel(state, rules, tables):
+        left, right = C.at(state, 1), C.at(state)
+        return (contract.permits(state, rules, left, right, rules < 0, contracts=tables),
+                contract.derive(rules, left, right, 3, contracts=tables))
+
+    def backend(graph, inputs):
+        # AOT eager alone accepts the broken graph on CPU. Inductor then
+        # guards the synthetic globals in the wrong module on Metal.
+        assert not [n.target for n in graph.graph.nodes if n.op == 'get_attr']
+        return graph.forward
+
+    compiled = torch.compile(kernel, backend=backend, dynamic=True, fullgraph=True)
+    for rows in ([4, 7], [7, 4]):
+        state = tree(rows)
+        rules = torch.tensor([contract.rule_id('part')])
+        tables = contract.attachment_tables(state[C.BLOCK_ENDS])
+        torch.testing.assert_close(compiled(state, rules, tables), kernel(state, rules, None),
+                                   atol=0, rtol=0)
+
+
 def test_new_percept_after_drain_is_independent_of_exploration_draws():
     from Layers import RadixLayer
     from check_ring_parity import parameter_errors
@@ -265,3 +290,45 @@ def test_native_journal_is_private_but_external_accumulators_remain_isolated():
     assert torch.equal(written, journal + 1)
     assert torch.equal(accumulator, before[0] + 1)
     assert torch.equal(expanded, before[1] + 1)
+
+
+def test_focus_idea_products_stay_in_the_same_float_chart_under_amp():
+    from GraphPump import idea_code
+    from torch.fx.experimental.proxy_tensor import make_fx
+
+    # Lane-major storage folds into mm on the recorded page. A contiguous
+    # focus may instead lower to a batched product.
+    focus = torch.rand(2, 2, 256).transpose(1, 2)
+    basis = tuple(torch.rand(n, 6) for n in (32, 128, 64, 16, 16))
+    expected = idea_code(focus, basis)
+    with torch.autocast(focus.device.type, dtype=torch.bfloat16):
+        graph = make_fx(idea_code)(focus, basis)
+    products = [n for n in graph.graph.nodes
+                if n.target in (torch.ops.aten.mm.default, torch.ops.aten.bmm.default)]
+    assert len(products) == len(basis)
+    for product in products:
+        assert all(arg.meta['val'].dtype == torch.float32 for arg in product.args)
+    torch.testing.assert_close(graph(focus, basis), expected, atol=0, rtol=0)
+
+
+def test_full_trust_projection_matches_indexed_active_rows():
+    from types import SimpleNamespace
+    from ConceptTrust import ConceptTrust
+    from MereologicalCodes import MereologicalCodes
+
+    for tracked in (False, True):
+        w = torch.randn(16, 12)
+        chart = SimpleNamespace(placement=torch.randn(16, 4),
+                                percept_event_width=4, meaning_pairs=4)
+        chart.positive_directions = lambda rows: MereologicalCodes.positive_directions(chart, rows)
+        bank = SimpleNamespace(W=w, mereology=chart if tracked else None)
+        owner = SimpleNamespace(similarity_codebook=bank, _order_caps=lambda: (8, 8))
+        trust = SimpleNamespace(owner=owner, allocated=torch.arange(16) % 3 != 0,
+                                tracked=tracked, start=4, width=4, lengths=torch.rand(16, 1))
+        before = w.clone()
+        external = torch.arange(16) % 2 == 0
+        ConceptTrust.project(trust, torch.arange(16), active=external & trust.allocated)
+        expected = w.clone()
+        w.copy_(before)
+        ConceptTrust.project(trust, active=external)
+        assert torch.equal(w, expected)

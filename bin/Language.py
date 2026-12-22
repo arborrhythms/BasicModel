@@ -7435,7 +7435,8 @@ class OperationSelectionLayer(nn.Module):
 
     def choose_look(self, menu, can_look, *, replay_action=None,
                     rules=None, done_open=None, push_open=None, tree_open=None,
-                    reverse_open=None, learned_legality=False, open_rows=None, draw=False, pipeline=None):
+                    reverse_open=None, learned_legality=False, open_rows=None, draw=False, pipeline=None,
+                    balance_intake=False):
         """The compose loop's operator at one round: ``look`` (action 0,
         one look), ``done`` (action 1, the sentence closes) or a fragment
         (action ``2 + k`` for :attr:`fragment_kinds` ``[k]``, one look whose
@@ -7560,7 +7561,8 @@ class OperationSelectionLayer(nn.Module):
             return stage_choices(scores, legal, idle, can_look, opened, push_open,
                                  looks, pushes, trees, reverses,
                                  trees + act if (act >= 0 and trees + act < reverses) else scores.shape[-1] + 1,
-                                 self.temperature if draw and self.training else 0., *register, replay_action=replay_action)
+                                 self.temperature if draw and self.training else 0., *register, replay_action=replay_action,
+                                 balance_intake=balance_intake)
         # With none legal, done closes the sentence.
         legal = torch.where(legal.any(-1, keepdim=True), legal, done_only)
         logits = scores.masked_fill(~legal, -torch.inf)
