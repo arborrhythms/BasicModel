@@ -2948,6 +2948,13 @@ The full four-valued Bayesian circuit proposal ([Bayesian Sigma/Pi](plans/2026-1
 
 **Asked of Gemini.** Feedback on the single contract (1), on edge mass in both directions as the balanced one-step expectation (2 and 3), on habituation as a decay separate from learning and built into Sigma/Pi everywhere (Alec's 2, 5 and 6), on the rule and its test (5), and on whether (6) changes what should be restricted. **Also ask Alec about "the Spiritual Problems of modern AI"**: he has a list, which includes a mind creating the future it predicts, that he would like documented.
 
+**Resolved rulings (Alec, 2026-12-21):**
+- *Spec & Spiritual Problems:* Added [Expectation, Edge Mass, Bias and Habituation](FormalSpec.md#expectation-edge-mass-bias-and-habituation) to `doc/FormalSpec.md` and documented Alec's six-point list in [SpiritualProblems.md](SpiritualProblems.md).
+- *Habituation scope:* Keep habituation **off on sensory and motor interfaces** (fast decay separate from slow learning; built as an option inside $\Sigma/\Pi$).
+- *`MeaningAction` retirement:* Approved for **Item 0.9** (replace the Householder PCG solver with a delayed-to-present $\Sigma/\Pi$ verb relation over $T-1 \to T_0$).
+- *Two held-back test decisions:* Retire `AttentionNetwork._pending` / `TreeRead.node_rows` test (`test_the_loops_round_gives_the_chooser_the_tree`); keep the directional/contract assertions of `test_graph_idea_homomorphism.py` (do not depend on raw unnormalized `conjunction_l1`).
+- *STM / MTM / LTM layout:* Keep STM as a small per-lane managed tree of 8 roots **outside the graph** and MTM as the cache on LTM. Verify `query()` over the MTM cache and train networks to recall LTM rather than relying only on weights.
+
 ## Deferred Bugs and Test Hygiene from Items 1.0 and 0.5 (assigned to Claude, 2026-12-20)
 
 Moved out of [todo](../todo.md) so Item 1.0 can close on engineering/performance deliverables and Item 0.5 can focus on curriculum & assessment. **Owner: Claude.**

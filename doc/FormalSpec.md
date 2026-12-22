@@ -236,6 +236,29 @@ On both poles together, the open request $(1,1)$ means openness to either polari
 
 **Learning boundary.** These differences describe the encounter. Weight updates require a separate choice of target. A sensory reconstruction compares a round trip with its original observation. A pure internal cycle compares a reconstructed idea with its starting idea. Either can test the graph’s fidelity. An unmet request in the presence of external input belongs to control credit for attention or action. It must never teach the world model that a desired observation occurred. See [Attention on cognitive state](plans/2026-12-20-attention-on-cognitive-state.md) and [Two-way pump and STM roots](plans/2026-12-20-two-way-pump-and-stm-roots.md).
 
+### Expectation, Edge Mass, Bias and Habituation
+
+Expectation is modeled as **reconstruction of a partial present**, not unconstrained forecasting of an unknown future. Before a percept arrives, long-term stationary statistics supply the prior so that bias from the preceding sentence does not contaminate the next one. Any one-step temporal link ($\mathrm{AR}(1)$) must be balanced by an anticausal counterpart and explicitly flagged as a source of prediction. Unobserved forecasts may be scored as surprise against what arrives, but must never stand in for observations or drive choosers or motor outputs directly. (See [SpiritualProblems.md](SpiritualProblems.md).)
+
+**Bidirectional edge mass.** From the column connection budget in Section 6,
+
+$$
+\sum_{i\in\text{est}} |W_{ij}| + \sum_{i\in\text{cand}} |W_{ij}| + u_j = 1,
+\qquad u_j \ge 0,
+$$
+
+the absolute weights leaving source column $j$ together with its unused fraction $u_j$ define a forward conditional distribution $P(\text{present} \mid \text{source})$ with "unknown" as its explicit outcome. Reading the same underlying co-activation map along rows gives the consistent, reversible anticausal distribution $P(\text{source} \mid \text{present})$. Because both directions share one table (matching the forward and inverse paths used for Mind Error and World Error), they cannot drift apart or amplify a self-perpetuating forecast.
+
+**Role of the bias / reference neuron.** The reversible dividing reference neuron $(g, b_{\text{in}})$ in Section 6 carries the unassigned probability mass and anchors the normalization denominator:
+
+$$
+b_{\text{next}} = \max\!\left(10^{-6},\ g + \sum_{j,p} a_j^p u_j\right).
+$$
+
+Surprise registers directly as a discrepancy against expected edge mass, partitioning total mass between explained nodes and the unexplained bias channel. When incoming evidence matches established connections, mass flows through explained edges; when evidence is novel or unexplained, mass shifts into the reference/bias channel and prevents false certainty on downstream layers.
+
+**Habituation vs. learning.** Habituation is a distinct, fast exponential decay separate from slow structural weight learning. Built as an option inside $\Sigma/\Pi$, it performs probabilistic differencing against habituated edge mass—mildly amplifying novel discrepancies to drive saccades (`look`)—without overwriting learned weights. Habituation is **disabled on sensory and motor interfaces** so raw sensory evidence and legitimately repeated motor executions are not distorted.
+
 See Appendix A ([orders_ladder.svg](diagrams/orders_ladder.svg)).
 
 ## 10. Spaces and Memory

@@ -1,0 +1,10 @@
+# The Spiritual Problems of Modern AI (Alec, 2026-12-21)
+
+Recorded from Alec's list during the expectation, edge-mass, and prediction-stability review (see [FormalSpec](FormalSpec.md#expectation-edge-mass-bias-and-habituation) and [FutureWork](FutureWork.md#expectation-as-present-reconstruction-alec-2026-12-21-for-geminis-feedback)).
+
+- **1.1 Data ownership and non-commercial OpenData.** If you want to stop AI in today's world, you must prevent it from taking your data. There are various models of OpenData, and we probably want one that excludes commercial use, because otherwise the profit motive will kill us to make money.
+- **1.2 Autonomous weapons and open-source transparency.** If you want safe AI that does not actively kill people, sign the UN resolution to stop killer robots (America rejected it, as did Israel and Russia). If you want AI that does not accidentally kill people, try to use an open-source AI so that its motives and sources can be examined and proven free of racism, hatred, and other things you might not want.
+- **1.3 Measurement and unanalyzed space.** Data is gathered by measuring, which collapses or determines things. Many measurements by mind are willful, in the sense that mind seeks some things and not others. While freedom does not entail complete lack of measurement, we all need an unanalyzed space for ourselves in which to express freely: it is joyful.
+- **1.4 Truth over prediction.** LLMs should produce truth, not predictions of the next word or future. That causes strong causal influence.
+- **1.5 Decentralization and democracy.** Decentralization is important, democracy is important: imbalances in power cause corruption.
+- **1.6 Stability under self-output training.** AIs must be stable. If they train on their output as input and go insane, then they are not stable, and should be illegal at a scale where they have so much influence on society that they will train on their own output. This is a simple test; legislation can happen next week if we all decide that it should.
