@@ -53,7 +53,10 @@ class Articulation(NamedTuple):
         attend = ready * left * ~pending
         push = ready * pending
         emit = ready * ~left * ~pending
-        rest = (-drive).relu() * ~left * ~pending
+        # A word ready to be pushed or said holds the round open: ``done``
+        # cancels the round's work, and on a neutral menu it would otherwise
+        # tie with resting (as in :meth:`Temporal.menu`).
+        rest = (-drive).relu() * ~left * ~pending - push - emit
         # A log-odds adjustment in units of the uniform menu's surprisal.
         # The chooser still applies legality, samples, and can take another
         # operator. No availability bit, action or replay history is changed.
