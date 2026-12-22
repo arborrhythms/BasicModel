@@ -776,6 +776,16 @@ class ResidentStages:
         return (*result[:-1], valid)
 
 
+def _pad_history(x):
+    n = x.size(0)
+    capacity = (n + 31) // 32 * 32
+    if capacity == n:
+        return x
+    padded = x.new_zeros((capacity, *x.shape[1:]))
+    padded[:n].copy_(x)
+    return padded
+
+
 def _history_ports(child, order, width, count, args, draws):
     """Bucket write-only leading clocks, never an axis read by a reduction.
 
@@ -790,12 +800,9 @@ def _history_ports(child, order, width, count, args, draws):
     # Pad after drawing so the RNG consumes exactly the logical prefix.
     padded, sizes = list(args), {}
     def pad(i):
-        n = args[i].size(0)
-        capacity = (n + 31) // 32 * 32
-        if capacity > n:
-            sizes[i] = n
-            padded[i] = args[i].new_zeros((capacity, *args[i].shape[1:]))
-            padded[i][:n].copy_(args[i])
+        padded[i] = _pad_history(args[i])
+        if padded[i] is not args[i]:
+            sizes[i] = args[i].size(0)
     for slot in draws:
         pad(order.index(slot))
     if not candidates:
@@ -906,6 +913,7 @@ class NativeRuntime:
             raise ValueError("positive native layout capacity required")
         self.capacity = capacity
         self.methods = {}
+        self._admissions = {}
         from pathlib import Path
         audit = os.getenv('BASICMODEL_MLX_LAYOUTS')
         if audit:
@@ -936,14 +944,32 @@ class NativeRuntime:
     def scan(self, directory, args, live):
         """Lower the recurrent subgraph on first contact with its tensor ABI."""
         start = time.perf_counter()
-        plan, args = directory.scan_ports(args)
-        child, order, draws, cursor, count, width = plan
-        args, sizes = _history_ports(child, order, width, count, args, draws)
-        # contiguous() may preserve arbitrary singleton strides. Give
-        # tracing and DLPack the same canonical layout used by the key.
+        # Repeated layouts need only the live input positions and padding
+        # recipe. Never cache a page, an input tensor or a Python closure.
+        raw, *binding = directory.rounds
+        admission = (raw.signature(), *binding,
+                     tuple((x.device, x.dtype, x.shape, x.stride()) for x in args))
+        cached = self._admissions.get(admission)
+        if cached is not None and cached[0] in self.methods and not getattr(self, 'audit_layouts', False):
+            key, positions, sizes = cached
+            count, width = binding[-2:]
+            args = tuple(_pad_history(args[j]) if i in sizes else args[j]
+                         for i, j in enumerate(positions))
+            build = None  # the method is resident
+        else:
+            plan, positions = directory.scan_ports(range(len(args)))
+            child, order, draws, cursor, count, width = plan
+            args = tuple(args[j] for j in positions)
+            args, sizes = _history_ports(child, order, width, count, args, draws)
+            key = (child.signature(), order, draws, cursor, width,
+                   tuple((x.device, x.dtype, x.shape, None if x.is_contiguous() else x.stride())
+                         for x in args))
+            if len(self._admissions) >= self.capacity:
+                del self._admissions[next(iter(self._admissions))]
+            self._admissions[admission] = key, positions, sizes
+            build = lambda: child.module(order, draws, cursor)
+        # Canonicalize arbitrary singleton strides for tracing and DLPack.
         args = tuple(x.view(-1).view(x.shape) if x.is_contiguous() else x for x in args)
-        key = (child.signature(), order, draws, cursor, width,
-               tuple((x.device, x.dtype, x.shape, x.stride()) for x in args))
         if getattr(self, 'audit_layouts', False):
             import hashlib
             import json
@@ -955,7 +981,7 @@ class NativeRuntime:
             self.audit_layouts.joinpath(f'{self._sequence:04}-{fingerprint}.json').write_text(
                 json.dumps(receipt, indent=2))
             self._sequence += 1
-        results = self._run(key, lambda: child.module(order, draws, cursor),
+        results = self._run(key, build,
                             args, live, width, count, start)
         return [x[:sizes[i]] if i in sizes else x for i, x in zip(live, results, strict=True)]
 

@@ -306,3 +306,26 @@ def test_focus_idea_products_stay_in_the_same_float_chart_under_amp():
     for product in products:
         assert all(arg.meta['val'].dtype == torch.float32 for arg in product.args)
     torch.testing.assert_close(graph(focus, basis), expected, atol=0, rtol=0)
+
+
+def test_full_trust_projection_matches_indexed_active_rows():
+    from types import SimpleNamespace
+    from ConceptTrust import ConceptTrust
+    from MereologicalCodes import MereologicalCodes
+
+    for tracked in (False, True):
+        w = torch.randn(16, 12)
+        chart = SimpleNamespace(placement=torch.randn(16, 4),
+                                percept_event_width=4, meaning_pairs=4)
+        chart.positive_directions = lambda rows: MereologicalCodes.positive_directions(chart, rows)
+        bank = SimpleNamespace(W=w, mereology=chart if tracked else None)
+        owner = SimpleNamespace(similarity_codebook=bank, _order_caps=lambda: (8, 8))
+        trust = SimpleNamespace(owner=owner, allocated=torch.arange(16) % 3 != 0,
+                                tracked=tracked, start=4, width=4, lengths=torch.rand(16, 1))
+        before = w.clone()
+        external = torch.arange(16) % 2 == 0
+        ConceptTrust.project(trust, torch.arange(16), active=external & trust.allocated)
+        expected = w.clone()
+        w.copy_(before)
+        ConceptTrust.project(trust, active=external)
+        assert torch.equal(w, expected)
