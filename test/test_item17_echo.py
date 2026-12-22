@@ -35,6 +35,10 @@ from test_item17_own_reading import COUNTING
 from test_item17_places import LESSON, model_for, nominate, words_of
 
 WORDS = words_of(LESSON) + COUNTING[:6]
+# The ages at which the measured chart (data/lessons/age-chart.json) asks
+# these two echoes of a student.
+ECHO_A_WORD_AGE = 1.0
+ECHO_TWO_WORDS_AGE = 1.75
 
 
 def echo_model(tmp_path, monkeypatch, *, architecture_overrides=None, rules=None):
@@ -167,13 +171,15 @@ def _read_once(model, index, word, *, answered, train, optimizer):
         model.dispatch_soft_reset()
 
 
-def cell(tmp_path, monkeypatch, *, mark, grammar, rules=None):
+def cell(tmp_path, monkeypatch, *, mark, grammar, rules=None, student=None):
     from reading_fixtures import use_eager_reading
     from test_item17_one_reconstruction import _grammar_free_text_model
     texts = tuple(w + mark for w in WORDS)
     print('cell: the word', 'with its mark' if mark else 'with no mark',
           '| grammar' if grammar else '| no grammar (read by the reconstruction)')
-    model = (echo_model(tmp_path, monkeypatch, rules=rules) if grammar else
+    # A student from Teacher arrives educated; the fixture ends it.
+    model = (student if student is not None else
+             echo_model(tmp_path, monkeypatch, rules=rules) if grammar else
              _grammar_free_text_model(tmp_path, monkeypatch))
     use_eager_reading(monkeypatch)
     try:
@@ -221,22 +227,25 @@ def cell(tmp_path, monkeypatch, *, mark, grammar, rules=None):
         model.End()
 
 
-def test_echo_a_word_with_its_own_look(tmp_path, monkeypatch):
-    cell(tmp_path, monkeypatch, mark='', grammar=True)
+def test_echo_a_word_with_its_own_look(tmp_path, monkeypatch, educated_student):
+    """The chart's row of age 1.00 by this name: asked of the student
+    Teacher educated to that age, not of a model taught here from nothing."""
+    cell(tmp_path, monkeypatch, mark='', grammar=True, student=educated_student(ECHO_A_WORD_AGE))
 
 
 def test_echo_a_word_and_its_mark_read_whole_by_a_model_that_reads(tmp_path, monkeypatch):
     cell(tmp_path, monkeypatch, mark='.', grammar=False)
 
 
-def test_echo_a_sentence_of_two_words(tmp_path, monkeypatch):
+def test_echo_a_sentence_of_two_words(tmp_path, monkeypatch, educated_student):
     """Item 11: each of the lesson's two-word sentences as the input and as
-    the supplied answer; the answer returned is read against the input."""
+    the supplied answer; the answer returned is read against the input. The
+    chart's row of age 1.75 by this name, asked of a student of that age."""
     from reading_fixtures import use_eager_reading
     from test_item17_places import minimal
     one, two, lesson = minimal()
     print('two-word sentences', two)
-    model = echo_model(tmp_path, monkeypatch)
+    model = educated_student(ECHO_TWO_WORDS_AGE)
     use_eager_reading(monkeypatch)
     try:
         nominate(model, one + two + lesson)

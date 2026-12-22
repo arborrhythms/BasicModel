@@ -70,6 +70,24 @@ def reduced_evidence(monkeypatch):
 
 
 @pytest.fixture
+def educated_student():
+    """``educated_student(age)``: a student ``Teacher`` educated to that age
+    of the measured chart, restored from its certified checkpoint. A course
+    that cannot reach the age fails the test first, naming the row where it
+    stalled and its score (``educated_student.py``)."""
+    from educated_student import student
+    models = []
+
+    def at(age, **options):
+        model = student(age, **options)
+        models.append(model)
+        return model
+    yield at
+    for model in models:
+        model.End()
+
+
+@pytest.fixture
 def taught_models():
     """Every model built from a configuration meanwhile reads with the cut
     taught by the lesson of words first (``taught_cut``): for a case whose
