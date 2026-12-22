@@ -301,6 +301,12 @@ def test_the_order_zero_sigma_is_wired_and_not_penalized(lesson):
     if hasattr(sigma, 'rf_weights'):
         expected_keys.update('order_zero.rf_' + name for name in
                              ('weights', 'indices', 'live', 'stability', 'previous'))
+    # Its candidate pool's frame, the three factors the local session
+    # steps it by (LocalLearning.LocalLearningSession, the trainer since
+    # 4011121613), once a session has bound the model.
+    if hasattr(sigma, '_local_s'):
+        assert getattr(sigma, '_factor_learning', False)
+        expected_keys.update('order_zero._local_' + name for name in 'usv')
     assert keys == expected_keys
     assert not hasattr(sigma, 'pivotless') and not hasattr(sigma, 'common') and bool((sigma.held < 0).all())
     for row in range(sigma.nOutput):
