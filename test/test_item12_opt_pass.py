@@ -194,8 +194,8 @@ def test_looks_narrow_without_recomputation_preserves_forward_and_gradients(tmp_
             model = _build_pair_model(sub, mp)
             chooser = model._stm_reducer()
             orig_menu = model.attention_network.scores
-            def biased_menu(h, stm=None):
-                scores = orig_menu(h, stm)
+            def biased_menu(h):
+                scores = orig_menu(h)
                 attend_col = chooser._look_menu_columns[0]
                 mask = torch.zeros(scores.shape[-1], device=scores.device, dtype=scores.dtype)
                 mask[attend_col] = 20.0
@@ -214,14 +214,17 @@ def test_looks_narrow_without_recomputation_preserves_forward_and_gradients(tmp_
             grads = {}
             try:
                 source = model.inputSpace.prepInput(["alpha gamma alpha gamma", "beta delta beta delta"])
+                # The trainer is the local session (4011121613): what the
+                # batch teaches is the proposals its one commit publishes.
                 optimizer = model.getOptimizer(lr=0.003)
-                orig_step = optimizer.step
+                orig_step = optimizer.commit
+                names = {p: name for name, p in model.named_parameters()}
                 def capture_step(*args, **kwargs):
-                    for name, p in model.named_parameters():
-                        if p.grad is not None:
-                            grads[name] = p.grad.detach().clone()
+                    for p, group in optimizer.changes.items():
+                        for objective, change in group.items():
+                            grads[f"{names.get(p, 'buffer')}.{objective}"] = change.detach().clone()
                     return orig_step(*args, **kwargs)
-                mp.setattr(optimizer, "step", capture_step)
+                mp.setattr(optimizer, "commit", capture_step)
                 model.runBatch(
                     train=True,
                     optimizer=optimizer,
@@ -241,6 +244,7 @@ def test_looks_narrow_without_recomputation_preserves_forward_and_gradients(tmp_
     assert calls_off == 0 and calls_on == 0
     torch.testing.assert_close(c_on, c_off, rtol=0, atol=0)
     assert set(g_on) == set(g_off) and len(g_on) > 0
+    assert any(change.ne(0).any() for change in g_on.values())
     for k in g_on:
         torch.testing.assert_close(g_on[k], g_off[k], rtol=1e-5, atol=1e-5, msg=f"look_network.{k}")
 
