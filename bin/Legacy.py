@@ -825,6 +825,7 @@ class OrthogonalSVDLinear(nn.Module):
             s = h[..., :self.rank] * sigma_inv
         else:
             s = F.pad(h * sigma_inv, (0, self.n_in - self.rank))
+        return self.q_in.reverse(s)
 
 
 # ---------------------------------------------------------------------------
