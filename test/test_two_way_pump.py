@@ -1,4 +1,4 @@
-"""Invariants for local credit and the staggered pump."""
+"""Invariants for local credit and the lag-one pump."""
 from types import SimpleNamespace as NS
 
 import torch
@@ -101,21 +101,34 @@ def test_stm_is_not_an_ascent_input_or_an_implicit_descent_seed(monkeypatch, tmp
         model.End()
 
 
-def test_stagger_preserves_issued_pages_with_one_drain_and_resets_by_lane():
-    from GraphPump import Pump, ReturnPath
-    def page():
-        return Pump(torch.rand(3, 2, 2), torch.rand(8, 2, 2), torch.rand(2, 4),
-                    region=torch.randint(10, (2, 2)))
-    idle = page()
-    state = idle._replace(pending=ReturnPath.capture(idle))
-    commands = [page() for _ in range(3)]
-    for prior, issued in zip([idle, *commands], [*commands, idle], strict=True):
-        state = state.stagger(issued)
-        for got, expected in zip(ReturnPath.capture(state), ReturnPath.capture(prior), strict=True):
-            assert torch.equal(got, expected)
-        reset = state.reset(torch.tensor([True, False]), idle)
-        assert torch.equal(reset.pending.expected[:, 0], idle.expected[:, 0])
-        assert torch.equal(reset.pending.expected[:, 1], issued.expected[:, 1])
+def test_direct_return_resets_only_departing_lanes():
+    from GraphPump import Pump
+    issued = Pump(torch.rand(3, 2, 2), torch.rand(8, 2, 2), torch.rand(2, 4),
+                  region=torch.randint(10, (2, 2)), request=torch.rand(2, 8, 2))
+    opening = issued._replace(expected=torch.ones_like(issued.expected),
+                              focus=torch.ones_like(issued.focus))
+    reset = issued.reset(torch.tensor([True, False]), opening)
+    for key in ('expected', 'focus'):
+        assert torch.equal(getattr(reset, key)[:, 0], getattr(opening, key)[:, 0])
+        assert torch.equal(getattr(reset, key)[:, 1], getattr(issued, key)[:, 1])
+    for key in ('region', 'feedback', 'request'):
+        assert not getattr(reset, key)[0].any()
+        assert torch.equal(getattr(reset, key)[1], getattr(issued, key)[1])
+
+
+def test_dyadic_contraction_and_opening_choice():
+    from GraphPump import opening_signals
+    from SensoryField import combine_top_down, blend_errors
+    x = torch.linspace(0., 1., 257)
+    z, mental, world = blend_errors(x, x, b=9.)
+    assert (z[1:-1] < x[1:-1]).all()
+    assert z[-1] == 1 and mental[-1] == world[-1] == 0
+    assert not combine_top_down(torch.zeros_like(x), x, b=9., alpha=0.).any()
+    for on in (False, True):
+        for flag in (False, True):
+            signals = opening_signals(NS(opening_everything=flag, two_way_pump=on),
+                NS(bank=NS(row_ids=torch.arange(3))), NS(current=torch.rand(2, 3, 2)), None)
+            assert all(torch.all(v == float(flag)) for v in signals)
 
 
 def test_will_cannot_create_observations_or_update_world_weights():
@@ -201,15 +214,15 @@ def test_two_way_real_ascent_uses_the_matching_held_orders(monkeypatch, tmp_path
         assert len(issued) == len(received) >= 3
         for sent, (held, _) in zip(issued, received, strict=True):
             assert held and all(x is y for x, y in zip(held, sent, strict=True))
-        for index, gate in enumerate(gates[2:], 2):
-            expected = received[index - 2][1]
-            # A rollover invalidates both pages of the outgoing episode.
-            for turn in (index - 1, index):
+        for index, gate in enumerate(gates[1:], 1):
+            expected = received[index - 1][1]
+            # A rollover invalidates the outgoing episode.
+            for turn in (index,):
                 if turn in resets:
                     mask, opening = resets[turn]
                     expected = torch.where(mask[None, :, None], opening, expected)
             # The fixed schedule still evaluates padding after the lane
-            # closes, but choose_each must freeze both carry pages there.
+            # closes, but choose_each must freeze the carry there.
             expected = torch.where(clocks[index - 1][None, :, None], expected, gates[index - 1])
             assert torch.equal(gate, expected.clamp(0, 1)), index
     finally:
@@ -244,16 +257,16 @@ def test_binding_interaction_needs_four_matched_prefixes():
     assert binding_interaction(contrasts(cells)) == {}
 
 
-def test_two_clock_field_credit_requires_a_live_unbroken_episode(monkeypatch):
+def test_one_clock_field_credit_requires_a_live_unbroken_episode(monkeypatch):
     import LocalLearning as learning
     from AttentionNetwork import OperatorCritic
     from ViterbiCredit import CostTape
     critic = OperatorCritic(('read',), 12, normalized=True)
-    network = NS(critic=critic, downward=object(), write=None, width=4, field_width=4, field_delay=2)
+    network = NS(critic=critic, downward=object(), write=None, width=4, field_width=4, field_delay=1)
     state = torch.rand(3, 3, 12)
     tape = CostTape.empty(state, 3, 3, 12)._replace(
         state=state, active=torch.tensor([[True]*3, [True, True, False], [True]*3]),
-        episode=torch.tensor([[0, 0, 0], [0, 1, 0], [0, 1, 0]]))
+        episode=torch.tensor([[0, 0, 0], [0, 0, 0], [0, 1, 0]]))
     dx = torch.zeros_like(state)
     dx[2, :, -7:-3] = .5
     monkeypatch.setattr(learning, 'cost_proposals', lambda *a: (torch.zeros_like(critic.coverage), dx))
@@ -261,8 +274,9 @@ def test_two_clock_field_credit_requires_a_live_unbroken_episode(monkeypatch):
     monkeypatch.setattr(learning, 'real_target', lambda _, x, change, submit: signals.append((x, change)))
     learning.LocalTrainingStep(.01).cost_credit(network, tape, tape.cost)
     (issued, correction), = signals
-    assert torch.equal(issued, state[0, :, :4])
-    assert torch.equal(correction, torch.tensor([[.5]*4, [0.]*4, [0.]*4]))
+    assert torch.equal(issued, state[:-1, :, :4].flatten(0, 1))
+    assert not correction[:3].any()
+    assert torch.equal(correction[3:], torch.tensor([[.5]*4, [0.]*4, [0.]*4]))
 
 
 def test_rational_corners_and_mirror_errors():
@@ -312,22 +326,19 @@ def test_pyramid_preserves_small_coarse_matches_in_single_precision():
 
 
 def test_returned_request_measures_only_its_own_ascent_and_clears_on_rollover():
-    from GraphPump import Pump, ReturnPath
+    from GraphPump import Pump
     x = torch.zeros(2, 3, 2)
     opening = Pump(x.transpose(0, 1), x.transpose(0, 1), torch.zeros(2, 4),
                    region=torch.zeros(2, 2), request=x)
-    first = opening._replace(pending=ReturnPath.capture(opening))
-    second = first.stagger(opening._replace(request=x + .75))
-    third = second.stagger(opening._replace(request=x + .125))
     live = torch.tensor([True, True, False])
-    for tick in (first, second):
-        assert not tick.mental_error(x, live).any()
+    assert not opening.mental_error(x, live).any()
+    returned = opening._replace(request=x + .75)
     seen = x + .5
     seen[:, 2] = 0
-    assert torch.equal(third.mental_error(seen, live), torch.full((2,), .25))
-    reset = third.reset(torch.tensor([True, False]), opening)
+    assert torch.equal(returned.mental_error(seen, live), torch.full((2,), .25))
+    reset = returned.reset(torch.tensor([True, False]), opening)
     assert torch.equal(reset.mental_error(seen, live), torch.tensor([0., .25]))
-    assert torch.equal(reset.stagger(opening).mental_error(x, live), torch.tensor([0., .125]))
+    assert torch.equal(reset.mental_error(x, live), torch.tensor([0., .75]))
 
 
 def test_beta_preserves_the_world_and_quiet_requests_stay_quiet():
@@ -362,3 +373,28 @@ def test_world_receipts_mask_only_the_changed_physical_rows():
     expected = error.clone()
     expected[0, 0] = 0
     assert torch.equal(sink[0][2][1], expected)
+
+
+def test_world_switch_never_changes_the_matched_inverse(monkeypatch):
+    import Salience
+    from GraphPump import Descent, WorldReceipts
+    from Language import LanguageSpace
+    from Spaces import ConceptualSpace
+    assert {'nothing', 'everything'} <= set(LanguageSpace.TREE_OPERATORS)
+    source = torch.rand(4, 2, 1, 2)
+    before = NS(observed=None, current=source.squeeze(2).transpose(0, 1))
+    session = NS(active=True, receipts=[])
+    model = NS(training=True, no_backprop=True, _inverse_session=session)
+    held = (torch.rand_like(source),)
+    def imagine(owner, requests, **kw):
+        assert isinstance(kw['learning'], WorldReceipts)
+        assert kw['held'] is held
+        return (requests[0] - held[0],)
+    monkeypatch.setattr(Salience, 'imagine', imagine)
+    for feedback in (False, True):
+        model.two_way_pump = feedback
+        tick = Descent(NS(model=model), before, before, None, None,
+                       torch.ones(2, dtype=torch.bool), None, (), None,
+                       source=source, held=held)
+        result = ConceptualSpace.descend(NS(), tick)
+        assert torch.equal(result.down, source - held[0])

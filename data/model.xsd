@@ -133,6 +133,7 @@
         </xs:restriction></xs:simpleType>
       </xs:element>
       <xs:element name="twoWayPump" type="xs:boolean" minOccurs="0" default="false"/>
+      <xs:element name="openingEverything" type="xs:boolean" minOccurs="0" default="true"/>
       <!-- Debug hooks: the one file that records what the model did. Absent or empty: off. -->
       <xs:element name="debugTrace" type="xs:string" minOccurs="0"/>
       <xs:element name="viterbiCredit" type="xs:boolean" minOccurs="0" default="true"/>

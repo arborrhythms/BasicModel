@@ -15295,3 +15295,29 @@ MODEL_COMPILE=none python -m pytest -q test/test_metal_gates.py
 MODEL_COMPILE=inductor python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 747447410 --sigma-pi-cost-critic --bricks 4 --dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm
 python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128 --out "$(mktemp -d)/receipts"
 ```
+
+### Lag-1 dyadic attention
+
+One fresh CPU trial (1401876676), 494 training documents and 52 held out,
+before the online critic conversion. Each cell gives resolved / correct.
+The two flags now switch world feedback at the same one-tick delay.
+Opening uses everything by default. The branch with feedback off still
+descends and trains reconstruction.
+
+| feedback / critic | pronoun | determiner | conflict | same kind | total | held-out actions by column |
+|---|---|---|---|---|---|---|
+| off / cost |0/0|0/0|0/0|0/0|0/0|57=1790 28=1462 39=164 1=164|
+| on / cost |0/0|0/0|0/0|4/2|4/2|57=164 32=6316|
+| off / bind |32/16|8/4|4/4|8/4|52/28|57=1324 35=996 39=164 32=164 1=164|
+| on / bind |32/16|8/4|4/4|8/4|52/28|57=1324 34=996 20=164 32=164 1=164|
+
+Both binding arms kept 196/196 requests. The controls requested none.
+Each schedule passed 49 mechanism checks. Worker peaks were 5656.9 and
+4860.9 MiB respectively. Pump and Metal gate suites passed 72 checks
+before the final dyadic test, then two-way alone passed 17/17.
+
+```sh
+for p in no-two-way-pump two-way-pump; do
+  BASICMODEL_DEVICE=cpu OMP_NUM_THREADS=1 PYTHONPATH=bin:test python test/stage5_learning.py --trial 1401876676 --out /tmp/dyad-$p --batch-size 4 --epochs 1 --bias inherited --normalize-concepts --$p
+done
+```

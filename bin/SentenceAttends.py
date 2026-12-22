@@ -1566,7 +1566,7 @@ class Attends:
         else:
             stream_carry = None
             init_cur_live = None
-        stagger = getattr(self.model, 'two_way_pump', False)
+        world_attention = getattr(self.model, 'two_way_pump', False)
         parallel = getattr(self.model, 'parallel_wff', False)
         WffRound = WffCompiler = None
         if parallel:
@@ -1588,11 +1588,10 @@ class Attends:
             opening = opening._replace(compilation=compilation)
         if stream_carry is not None and buffer.painted is not None and s.has_act:
             opening = opening._replace(completed=GraphPump.blank_segments(buffer.painted, stream_plan.max_packed))
-        if stagger:
+        if world_attention:
             width = (len(s.attention_network.encoding._geometry.rows)
                      if s.attention_network.downward is not None else 0)
             opening = opening._replace(request=inputs.current.new_zeros((B_init, width, 2)))
-            opening = opening._replace(pending=GraphPump.ReturnPath.capture(opening))
         rounds = (self._compose_rounds, opening)
         viterbi_enabled = bool(getattr(s.attention_network, 'viterbi_credit', False))
         critic = getattr(s.attention_network, 'sigma_pi_critic', False)
@@ -1759,9 +1758,8 @@ class Attends:
                 expected, focus = GraphPump.opening_signals(self.model, s, inputs, cur_live)
                 carry = carry._replace(expected=torch.where(opened, expected, carry.expected),
                                        focus=torch.where(opened, focus, carry.focus))
-                if stagger:
+                if world_attention:
                     carry = carry._replace(request=torch.where(opened.transpose(0, 1), 0., carry.request))
-                    carry = carry._replace(pending=carry.pending.reset(opened.flatten(), carry))
             import GraphTree
             place = torch.where(active & (carry.node >= 0), slots[0], -1)
             if s.bank.native_width is not None:
@@ -1798,7 +1796,7 @@ class Attends:
                 # Sample the current field now. Price the action only once
                 # the graph has checked its scope, type and available seats.
                 mental = None
-                if stagger and s.attention_network.downward is not None:
+                if world_attention and s.attention_network.downward is not None:
                     geo = s.attention_network.encoding._geometry
                     observed = geo.take(inputs.current.transpose(0, 1)).transpose(0, 1)
                     mental = immediate * carry.mental_error(observed, geo.live)
@@ -1818,8 +1816,7 @@ class Attends:
             # enqueue and grammar writes can replace its operands.
             issuing = active & ~rounds.closed
             motor_args = (self, committed_inputs, snapshot_tree, buffer, encoded, acting_now, cur_live, issuing)
-            if not stagger:
-                buffer, motor_feedback = GraphPump.act(*motor_args)
+            buffer, motor_feedback = GraphPump.act(*motor_args)
             # The push and rule masks select the writes on each stream.
             pushed = {}
             column = (rounds.turn - 1).expand_as(rule)
@@ -2084,12 +2081,6 @@ class Attends:
                 net = s.attention_network
                 command = GraphPump.highlight(command, scheduled[-1],
                                               net.encoding._geometry, issuing)
-            if stagger:
-                # Loop skew: issue the independent D(t+1) branch here,
-                # including the final drain. It owns A(t)'s held gains
-                # and pre-edit motor operands. Only D(t) feeds A(t+1).
-                painted, motor_feedback = GraphPump.act(*motor_args)
-                command = command._replace(buffer=buffer._replace(painted=painted.painted))
             inputs, buffer, expected, focus, latch = self.model.reverse(command, field=None)
             if not self.model.training and len(scheduled) > 11 and scheduled[11] is not None and 'visualize' in enabled_tree:
                 # Explicit replay inspects the committed entry with its
@@ -2111,11 +2102,11 @@ class Attends:
                                      sensed=torch.where(active[None, :, None],
                                                         ascent[5].values.detach().amax(2).to(carry.sensed),
                                                         carry.sensed))
-            if stagger:
+            if world_attention:
                 request = carry.request
                 if s.attention_network.downward is not None:
                     request = torch.where(issuing[:, None, None], scheduled[-1].detach(), 0.)
-                outgoing = carry.stagger(outgoing._replace(request=request))
+                outgoing = outgoing._replace(request=request)
             # The chooser, look and act have consumed this round's live
             # encoding. Keep the objective/history and brush-stroke graphs,
             # but do not chain a new round through the entire concept bank.

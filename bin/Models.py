@@ -17696,6 +17696,7 @@ class BasicModel(BaseModel):
         self.continuous_refill = (self.rounds_per_commit > 0 or self.refill_drain_first or self.refill_commit_every > 0
                                   or self.dynamic_batch_rounds > 0 or bool(
                                       TheXMLConfig.get("architecture.training.continuousRefill", default=False)))
+        self.opening_everything = TheXMLConfig.get("architecture.openingEverything", default=True)
         self.two_way_pump = TheXMLConfig.get("architecture.twoWayPump", default=False)
         self.parallel_wff = TheXMLConfig.get("architecture.parallelWff", default=False)
         self.wff_assignments = int(TheXMLConfig.get("architecture.wffAssignments", default=8))

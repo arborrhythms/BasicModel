@@ -385,14 +385,11 @@ class LocalTrainingStep:
         # Never send credit to the encoder or through a rollover.
         if getattr(network, 'downward', None) is not None:
             # The critic's paired field coordinates immediately precede phase.
-            lag = getattr(network, 'field_delay', 1)
-            linked = tape.active[lag:] & tape.active[:-lag] & (tape.episode[lag:] == tape.episode[:-lag])
-            if lag == 2:
-                linked = linked & tape.active[1:-1] & (tape.episode[1:-1] == tape.episode[:-2])
+            linked = tape.active[1:] & tape.active[:-1] & (tape.episode[1:] == tape.episode[:-1])
             width = network.field_width
-            change = dx[lag:, :, -width-3:-3]
+            change = dx[1:, :, -width-3:-3]
             correction = torch.where(linked[..., None], change, 0.).clamp(-1., 1.)
-            real_target(network.downward, tape.state[:-lag, :, :network.width].flatten(0, 1),
+            real_target(network.downward, tape.state[:-1, :, :network.width].flatten(0, 1),
                         correction.flatten(0, 1), self.q)
 
     @torch.no_grad()
@@ -445,7 +442,7 @@ class LocalTrainingStep:
 
         Only a completed single root publishes the whole description.
         A partial reservation spends a turn like another unary edit.
-        Failed reservations already paid, and staggered mental error
+        Failed reservations already paid, and lag-one mental error
         (at most one base cost) is not itself a failure.
         """
         chooser = network.operation_layer

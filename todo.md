@@ -34,7 +34,7 @@ handle still earns no coreference credit.
 
 The [paired CPU run](doc/Testing.md#paired-publication-and-antecedents)
 passed the family gate on both schedules with 196/196 retained requests,
-52/52 resolved and 28 correct, including all four conflicts. Repeat on
+52/52 resolved and 28 correct, including all four conflicts. The [lag-1 rerun](doc/Testing.md#lag-1-dyadic-attention) matched both arms. Repeat on
 Metal and check robustness across trials, especially the 16/32 pronouns.
 
 ### Assigned to Codex (Finish Item 1.0)

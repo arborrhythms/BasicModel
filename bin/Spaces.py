@@ -17847,7 +17847,7 @@ class ConceptualSpace(Space):
             torch.is_grad_enabled() or (getattr(reader.model, "no_backprop", False) and session.active and not torch.compiler.is_compiling()))
         learning = session.receipts if local else None
         higher = learning
-        if learning is not None and getattr(reader.model, 'two_way_pump', False):
+        if learning is not None:
             from GraphPump import WorldReceipts, altered_rows
             valid = tick.active & before.current.ne(0).any((1, 2))
             higher = WorldReceipts(learning, valid, altered_rows(tick))

@@ -5,30 +5,6 @@ from typing import NamedTuple
 import torch
 
 
-class ReturnPath(NamedTuple):
-    expected: torch.Tensor
-    focus: torch.Tensor
-    region: torch.Tensor
-    feedback: torch.Tensor
-    request: torch.Tensor
-
-    @classmethod
-    def capture(cls, pump):
-        request = pump.request
-        if request is None:
-            request = pump.focus.new_zeros((len(pump.feedback), 0, 2))
-        return cls(pump.expected, pump.focus, pump.region, pump.feedback, request)
-
-    def reset(self, mask, opening):
-        fresh = ReturnPath.capture(opening)
-        rows = mask[None, :, None]
-        return ReturnPath(torch.where(rows, fresh.expected, self.expected),
-                          torch.where(rows, fresh.focus, self.focus),
-                          torch.where(mask[:, None], fresh.region, self.region),
-                          torch.where(mask[:, None], fresh.feedback, self.feedback),
-                          torch.where(mask[:, None, None], 0., self.request))
-
-
 class Pump(NamedTuple):
     # Physical rows, streams, evidence lanes. These describe the *next* encounter.
     expected: torch.Tensor
@@ -41,17 +17,12 @@ class Pump(NamedTuple):
     compilation: object = None
     # What the last pump found of each physical row, both lanes.
     sensed: torch.Tensor | None = None
-    pending: ReturnPath | None = None
     request: torch.Tensor | None = None
 
     def mental_error(self, experience, live):
         """Experience already includes the returned gate. Zero requests owe nothing."""
         gap = (self.request - experience.detach()).relu()
         return (gap * live[None, :, None]).amax((1, 2)).clamp_max(1.)
-
-    def stagger(self, issued):
-        """Retire D(t) and stage D(t+1). The final stroke is already in its canvas."""
-        return issued._replace(**self.pending._asdict(), pending=ReturnPath.capture(issued))
 
     def reset(self, mask, opening):
         return Pump(self.expected if opening is None else torch.where(mask[None, :, None], opening.expected, self.expected),
@@ -63,7 +34,6 @@ class Pump(NamedTuple):
                     None if self.region is None else torch.where(mask[:, None], 0, self.region),
                     None if self.compilation is None else self.compilation.reset(mask),
                     None if self.sensed is None else torch.where(mask[None, :, None], 0., self.sensed),
-                    self.pending if self.pending is None or opening is None else self.pending.reset(mask, opening),
                     None if self.request is None else torch.where(mask[:, None, None], 0., self.request))
 
 
@@ -82,8 +52,11 @@ def opening_signals(model, walk, inputs, live):
             signed = torch.where(live[None], signed, 0.)
         expected = torch.stack((signed.relu().amax(2), (-signed).relu().amax(2)), -1).clamp_max(1.)
     focus = current.transpose(0, 1).detach().contiguous()
-    if prior is None and getattr(model, "two_way_pump", False):
-        focus = torch.ones_like(focus)
+    if prior is None:
+        fill = 1. if getattr(model, 'opening_everything', True) else 0.
+        focus = torch.full_like(focus, fill)
+        if not fill:
+            expected = torch.zeros_like(expected)
     return expected.to(current), focus
 
 
