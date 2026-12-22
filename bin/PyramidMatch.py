@@ -8,6 +8,16 @@ import torch.nn.functional as F
 
 
 def match(put: torch.Tensor, wanted: torch.Tensor, axes: list[int]) -> tuple[torch.Tensor, torch.Tensor]:
+    # Pad one lane tile at a time. The dyadic tree never crosses lanes.
+    if put.size(0) == wanted.size(0) and put.size(0) > 1 and 0 not in axes:
+        width = 1
+        for axis, (left, right) in enumerate(zip(put.shape[1:], wanted.shape[1:]), 1):
+            n = max(left, right)
+            width *= 1 << max(0, (n - 1).bit_length()) if axis in axes else n
+        tile = max(1, (1 << 22) // max(1, width))
+        if tile < put.size(0):
+            parts = [match(a, b, axes) for a, b in zip(put.split(tile), wanted.split(tile))]
+            return torch.cat([p[0] for p in parts]), torch.cat([p[1] for p in parts])
     put, wanted = put.clamp_min(0), wanted.clamp_min(0)
     for axis in axes:
         size = 1 << max(0, (max(put.shape[axis], wanted.shape[axis]) - 1).bit_length())
@@ -15,20 +25,20 @@ def match(put: torch.Tensor, wanted: torch.Tensor, axes: list[int]) -> tuple[tor
         put, wanted = F.pad(put, pads(put)), F.pad(wanted, pads(wanted))
     total = wanted.flatten(1).sum(-1)
     levels = max(put.shape[axis].bit_length() - 1 for axis in axes)
-    match = lambda: torch.minimum(put, wanted).flatten(1).sum(-1)
+    overlap = lambda: torch.minimum(put, wanted).flatten(1).sum(-1)
     if levels == 0:
-        return match(), total
+        return overlap(), total
     # Collect one scalar per lane per level. Fold coarse to fine so
     # the small dyadic corrections are combined before the largest term.
     # Dividing first keeps even a near-limit intersection representable.
-    intersections = [match()]
+    intersections = [overlap()]
     for level in range(levels - 1, -1, -1):
         for axis in axes:
             if put.shape[axis] > 1:
                 shape = list(put.shape)
                 shape[axis:axis + 1] = [shape[axis] // 2, 2]
                 put, wanted = put.reshape(shape).sum(axis + 1), wanted.reshape(shape).sum(axis + 1)
-        intersections.append(match())
+        intersections.append(overlap())
     K = intersections.pop()
     for finer in reversed(intersections):
         K = K * 0.5 + finer * 0.5

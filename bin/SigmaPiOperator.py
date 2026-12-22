@@ -764,7 +764,13 @@ class Operator:
             if self.sample_mass is None:
                 self.sample_mass = x.new_full((), self.sample_count if self.samples else 0,
                                               dtype=torch.float32)
-            self.sample_mass.add_(live)
+            # A captured scan returns its logical clocks as ordinary carry.
+            # Keep a boolean predicate out of mixed-dtype in-place addition.
+            mass = torch.where(live, self.sample_mass + 1., self.sample_mass)
+            if getattr(self, 'scan_clock', False):
+                self.sample_mass = mass
+            else:
+                self.sample_mass.copy_(mass)
             x = torch.where(live, x, 0.)
             y = torch.where(live, y, 0.)
         elif getattr(self, 'sample_mass', None) is not None:
@@ -994,3 +1000,33 @@ def cost_pi_inverse(powers):
     for _ in range(2):
         result = result @ (2 * eye - powers @ result)
     return result
+
+
+def counted_scan(page, banks, advance, initial, count, session, *, standalone):
+    """Carry logical sample counts explicitly across the native scan cut.
+
+    The first contact has already run. Some banks saw an opening sample
+    before that contact, so preserve each offset separately. Do not publish
+    the rehearsal's scalar writes alongside the returned recurrent state.
+    """
+    banks = tuple(op for op in banks if op.sample_mass is not None)
+    if not banks:
+        return page.repeat(advance, initial, count, session, standalone=standalone)
+    clocks = torch.stack([op.sample_mass for op in banks])
+
+    def step(state):
+        for bank, old in zip(banks, state[-1].unbind(), strict=True):
+            bank.sample_mass = old
+        updated = advance(state[:-1])
+        return (*updated, torch.stack([op.sample_mass for op in banks]))
+
+    for bank in banks:
+        bank.scan_clock = True
+    try:
+        result = page.repeat(step, (*initial, clocks), count, session, standalone=standalone)
+        clocks = result[-1]
+        return result[:-1]
+    finally:
+        for bank, mass in zip(banks, clocks.unbind(), strict=True):
+            bank.sample_mass = mass
+            bank.scan_clock = False

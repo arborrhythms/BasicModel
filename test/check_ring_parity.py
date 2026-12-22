@@ -242,7 +242,10 @@ def execute(args, sequential):
                     x = torch.where(live, x, 0.)
                 learning[journal + 'steps'].index_copy_(0, pos.clamp_max(args.audit_sigma_steps - 1),
                                                        x.unsqueeze(0))
-                pos.add_(1 if live is None else live)
+                if live is None:
+                    pos.add_(1)
+                else:
+                    pos.copy_(torch.where(live, pos + 1, pos))
             return record(op, x, y)
 
         Operator.record_sample = sample

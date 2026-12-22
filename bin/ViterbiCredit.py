@@ -346,6 +346,10 @@ class Decision(NamedTuple):
     issuer: torch.Tensor
     linked: torch.Tensor
     concurrent: torch.Tensor | None = None
+    logs: torch.Tensor | None = None
+    positive: torch.Tensor | None = None
+    negative: torch.Tensor | None = None
+    logits: torch.Tensor | None = None
 
     def rows(self, indices):
         return Decision(*(None if x is None else x.index_select(0, indices) for x in self))
@@ -378,12 +382,17 @@ class OnlineCredit(NamedTuple):
     chain: ClosedChain | None = None
 
     @classmethod
-    def empty(cls, like, lanes, width, control):
+    def empty(cls, like, lanes, width, control, *, critic=None):
         def zeros(*shape, dtype=torch.float32):
             return torch.zeros(lanes, *shape, dtype=dtype, device=like.device)
         idx = zeros(dtype=torch.long) - 1
+        cache = {}
+        if critic is not None:
+            n, h = critic.cost_pi.shape[:2]
+            cache = dict(logs=zeros(2, width), positive=zeros(n, h), negative=zeros(n, h),
+                         logits=zeros(n))
         return cls(Decision(zeros(width), idx, zeros(), idx.clone(), zeros(dtype=torch.bool),
-                            idx.clone(), idx.clone(), zeros(control), zeros(dtype=torch.bool)))
+                            idx.clone(), idx.clone(), zeros(control), zeros(dtype=torch.bool), **cache))
 
     def parallel(self, roots):
         return self._replace(pending=self.pending._replace(
@@ -405,7 +414,7 @@ class OnlineCredit(NamedTuple):
                             prior.target(torch.where(linked, best, 0.)))
 
     def record(self, turn, features, action, cost, episode, active, motor,
-               concurrent=None, nodes=None, *, write_if=None):
+               concurrent=None, nodes=None, *, write_if=None, receipt=None):
         slot = self.address(episode)
         old = self.pending
         if write_if is not None:
@@ -421,7 +430,7 @@ class OnlineCredit(NamedTuple):
             new = torch.where(mask, value.detach().to(bank), bank.index_select(0, slot))
             return bank.index_copy(0, slot, new)
         arrivals = Decision(features, action, cost, episode, active, motor, turn.expand_as(action),
-                            old.state[slot, :width], linked, concurrent)
+                            old.state[slot, :width], linked, concurrent, *(receipt or ()))
         return self._replace(pending=Decision(*map(put, old, arrivals)))
 
     def close(self, session, network, terminal, inverse_weight):

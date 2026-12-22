@@ -25,6 +25,7 @@
     <sensoryField>false</sensoryField>
     <sensoryPermeability>0.1</sensoryPermeability>
     <expectationBeta>0.1</expectationBeta>
+    <worldModelInversion>true</worldModelInversion>
     <twoWayPump>false</twoWayPump>
     <openingEverything>true</openingEverything>
     <viterbiCredit>true</viterbiCredit>
