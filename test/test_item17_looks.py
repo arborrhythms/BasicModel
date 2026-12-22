@@ -425,6 +425,52 @@ def test_38a_the_pump_reads_every_unit_whole_or_letter_by_letter(tmp_path, monke
         DebugTrace.close()
 
 
+def test_38c_a_word_is_read_by_its_letters_before_it_is_read_whole(tmp_path, monkeypatch):
+    """Letter reading comes first. A word the model has never met is read
+    one push a letter; only a word it has already read by its letters may
+    be taken whole, in one push. No word is named for the model here: what
+    it has of a word is what its own readings left. With each push supplied
+    (``push_where_offered``), read from the model's debug file."""
+    from collections import Counter
+    from test_item18_expect import lesson, read
+    from taught_cut import taught_cut, install
+    from reading_fixtures import push_where_offered
+    import DebugTrace
+    debug = tmp_path / 'debug.jsonl'
+    # The cut is taught (or read from its cache) before this model opens
+    # its debug file: teaching runs a model of its own.
+    cut = taught_cut()
+    model = lesson(tmp_path, monkeypatch, 'look enqueue symbolize interpret', {'debugTrace': str(debug)})
+    install(model, cut)
+    push_where_offered(model, monkeypatch)
+    pushes = {}
+    try:
+        # Each sentence brings at least one word not met before.
+        for text in ('alpha gamma', 'beta delta', 'gamma beta', 'alpha delta', 'epsilon alpha',
+                     'delta epsilon gamma'):
+            before = len(DebugTrace.read(debug))
+            read(model, text)
+            reading, = [event for event in DebugTrace.read(debug)[before:] if event['event'] == 'reading']
+            spans = [(int(start), int(end)) for start, end in
+                     model.perceptualSpace._forward_input['unit_spans'][0].tolist() if end > start]
+            taken = Counter(a for a in reading['actions'][0] if a >= 0)
+            assert sorted(taken) == list(range(len(spans))), (text, taken)
+            assert all(reading['accepted'][0][:len(spans)]), text
+            for unit, (start, end) in enumerate(spans):
+                word = text[start:end]
+                if len(word) > 1:
+                    pushes.setdefault(word, []).append(taken[unit])
+        print(pushes)
+        for word, counts in pushes.items():
+            # Met for the first time: by its letters.
+            assert counts[0] == len(word), (word, counts)
+            # Afterwards: by its letters or whole, and nothing between.
+            assert all(count in (1, len(word)) for count in counts), (word, counts)
+    finally:
+        model.End()
+        DebugTrace.close()
+
+
 def test_38b_the_reading_lesson_by_grades(tmp_path, monkeypatch):
     """Measure free reading order before and after ordinary training, minimal sentences first."""
     from SentenceAttends import Attends
