@@ -111,6 +111,7 @@ class Reading:
     # Structural fact from this reading's input inventory. Later admission
     # can add words to the model but cannot change the source inventory.
     empty_lexicon: bool = False
+    # Physical input positions survive even before a word has a durable ID.
     source_positions: Any = None
 
     @property
@@ -151,6 +152,8 @@ class Reading:
         check_indices(ids, lambda value: value != 0,
                       'program concept IDs must be native addresses or -1, aligned to leaves')
         object.__setattr__(self, 'concept_ids', ids)
+        check_indices(self.source_positions, lambda value: value >= 0,
+                      'source positions must be nonnegative and aligned to leaves')
         check_indices(self.word_ids, lambda value: (value > 0) | (value == -1),
                       'program word IDs must be positive identities or -1, aligned to leaves')
         if self.empty_lexicon and self.word_ids is not None:

@@ -408,6 +408,21 @@ class LocalTrainingStep:
             self.composers.add(layer.weight)
             self.reconstruct(layer.weight, update / live.sum().clamp_min(1))
 
+    @staticmethod
+    def forest_charge(network, state, base, penalty):
+        """Price edits at the learning boundary without changing raw execution failures.
+
+        A unary edit or swap spends a turn without joining roots or publishing
+        a mention. A bind gets that exemption only if it actually succeeded.
+        Rejected operations already paid their charge in the pump.
+        """
+        charge = (state.cost - base).clamp_min(0.)
+        chooser = network.operation_layer
+        edits = torch.nn.functional.pad(chooser._pair_rewrite_rules, (0, chooser.r_apply), value=True)
+        lookup = edits.new_zeros(len(network.critic.names)).scatter(0, chooser._rule_menu_columns, edits)
+        spent = state.active & lookup[state.action.clamp_min(0)]
+        return torch.where(spent, charge.clamp_min(penalty), charge)
+
     def attention(self, network, state, parts):
         if not getattr(network, 'sigma_pi_critic', False):
             raise ValueError('sigmaPiCostCritic=false is retired. Remove the setting to use the Sigma/Pi cost critic.')
@@ -422,7 +437,7 @@ class LocalTrainingStep:
         if network.critic.forest and state.concurrent is None:
             # Keep the executed action's charge local as well as in
             # the suffix return. No inference from future phase bits.
-            returns = returns + (state.cost - round_cost()).clamp_min(0.)
+            returns = returns + self.forest_charge(network, state, round_cost(), illegal_operator_cost())
         return self.cost_credit(network, state, returns)
 
     @torch.no_grad()

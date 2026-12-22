@@ -246,7 +246,7 @@ def native_observer(model, *, documents=None):
         doc_sid=current_doc_sid.get(b)
         if doc_sid is not None and doc_sid in captured and 0<=b<len(captured[doc_sid]):
             written=kwargs.get('written_rows') or {}
-            by_word=defaultdict(set)
+            by_word, by_position = defaultdict(set), defaultdict(set)
             def visit(node):
                 index=written.get(id(node))
                 # A sentence and its owned NP can share an order and head.
@@ -258,12 +258,19 @@ def native_observer(model, *, documents=None):
                            child.subject_word_id==node.subject_word_id)
                 if index is not None and node.reference_request and not owns_head:
                     from Occurrence import operand_name
-                    by_word[node.subject_word_id].add(operand_name(target.row_name(index))
-                        if isinstance(index, int) else index[1])
+                    address = operand_name(target.row_name(index)) if isinstance(index, int) else index[1]
+                    if node.subject_word_id is not None and node.subject_word_id > 0:
+                        by_word[node.subject_word_id].add(address)
+                    for leaf in node.reference_request.get('leaves', ()):
+                        position = source_leaves.get((doc_sid, b, leaf))
+                        if position is not None:
+                            by_position[position].add(address)
                 for child in (*node.children,*node.companions): visit(child)
             visit(clause)
-            for token in captured[doc_sid][b]['tokens'].values():
-                matches=by_word.get(token['word_id'],set())
+            for position, token in captured[doc_sid][b]['tokens'].items():
+                # An empty lexicon assigns -1 to every leaf. Never give
+                # unrelated mentions the same reference via that sentinel.
+                matches = by_position.get(position, by_word.get(token['word_id'], set()))
                 if (token['selected_reference']==-1 and token['requested']
                         and not valid_reference(token['reference'])):
                     if len(matches)==1:
