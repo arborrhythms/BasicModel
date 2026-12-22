@@ -14135,3 +14135,33 @@ The radix fix isolates a discrete mismatch. It does not settle the
 remaining numerical or stroke differences. No parity tolerances changed.
 Documentation links and covers passed 165/165, bringing the retained
 focused CPU suites to 417 passes.
+
+## ArborStudio re-verification (0c49f5c242)
+
+Merged `origin/codex/stage5-and-metal-finish` (`efe53ed425`) into `main` at
+`0c49f5c242` (`358 passed, 3 warnings in 356.18s` on local CPU across
+`test_metal_gates.py`, `test_item10_order_contract.py`,
+`test_identity_corpus.py`, `test_identity_credit.py`,
+`test_stage5_boundary.py`, `test_mlx_training.py`, `test_resident_mlx.py`,
+`test_no_backprop_everywhere.py`, `test_two_way_pump.py`,
+`test_doc_links.py`, and `test_document_covers.py`).
+
+Ran the five gates sequentially on `ArborStudio.local` (`MPS bf16`,
+`PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35`, `LOW=0.30`,
+`PYTHONPATH=/private/tmp/arbor-mx:bin:test`, logs in
+`/tmp/int-arbor-codex-efe5`):
+
+| Gate | Exit | Elapsed | Load avg | Result |
+|---|---:|---:|---|---|
+| `0_mps_metal_gates` | 0 | 9 s | 1.86–2.03 | PASS — `12 passed in 8.69s` |
+| `1_packed_wff` (`inductor`, `B=48 S=4`, 4 bricks) | 1 | 33 s | 2.03–2.54 | FAIL — still hits `GraphTree.py:72` Dynamo guard bug, now on split helper: `AssertionError: Guard failed on the same frame it was created ... Guard fail reason: 12/0: name '_type_table_490303450528_c16' is not defined` |
+| `2_mlx_brick_128` (`mlx-brick`, `128 MiB`, 4 bricks) | 0 | 254 s | 2.54–3.21 | PASS — rehearsal B0–B3 `23.41 / 16.36 / 14.81 / 14.06 w/s` (`drv=9,292.2–9,354.1 MiB`, `program_rebuilds=3`); warm B0–B3 `109.36 / 95.33 / 91.41 / 86.48 w/s`, steady B1–B3 `90.94 w/s`, `exec_med=4.833 s`, `peak_mib_max=7,606.8 MiB`, `drv=9,076.9–9,258.1 MiB` (below `9.83 GiB`), `0` warm rebuilds, `0` graphs |
+| `3_parity_brick` (`mlx-brick`, trial `1958787893`, fresh `--out`) | 1 | 70 s | 2.37–2.38 | FAIL (strict) — **all 101 `what.W` changes eliminated** and place traces agreed; only reconstruction, strokes and parameters differed (see below) |
+| `4_speed_fuse8` (`mlx-native`, `MLX_MAX_FUSE_DISTANCE=8`, `SUPERSTEP=4`, `EVAL_EVERY=16`, `LAYOUT_CAPACITY=64`, 10 bricks) | 0 | 189 s | 2.26–3.21 (warm B1–9: 2.27–2.38) | PASS — **`190.34 w/s` steady** (vs `196.25 w/s` on `da4f19eef9`, `-5.91 w/s`), B0 `220.41 w/s`, B1–9 `217.63 / 196.21 / 174.41 / 195.90 / 191.08 / 188.61 / 186.04 / 188.87 / 180.06 w/s`, rehearsal `104.10 s` (down from `115.38 s`), `0` warm rebuilds, `0` graphs, `exec_med=2.323 s`, `caller_med=1.361 s`, `out_med=1.897 s`, `mlx_pk_max=3,661.6 MiB`, `drv=8,125.6–8,140.9 MiB` |
+
+Strict parity breakdown (`3_parity_brick`, `--out /tmp/int-arbor-codex-efe5/parity_run`; initial launcher run exited in `0 s` because the empty output directory already existed):
+
+| Brick | Reconstruction sequential / replay | Parameter tensors differing | Peak `max_abs` (tensor) |
+|---:|---|---:|---|
+| 0 | `0.69992936 / 0.69992721` | 18 | `8.7695e-6` (`conceptualSpaces.0.concept_parts_layer.orders.0.candidate_against`, `small_fp32_same_support=False`) |
+| 1 | `0.54494619 / 0.54498136` | 21 | `4.2974e-4` (`conceptualSpaces.0.concept_parts_layer.orders.0.candidate_against`, down from `0.2586` `what.W` / `0.0494` `candidate_weight` on `da4f19eef9`) |
