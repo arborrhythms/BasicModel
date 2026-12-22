@@ -501,61 +501,6 @@ def test_shared_encoding_gradient_controls_which_losses_reach_the_tree_readout(m
     assert moved and moved <= own
 
 
-def test_each_network_steps_its_own_tree_weights(tmp_path, monkeypatch):
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
-                                  ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False})
-    try:
-        optimizer = model.getOptimizer()
-        groups = model.objective_parameter_groups(optimizer)
-        shared = list(model.shared_encoding.parameters())
-        assert not shared
-        held = {name: {id(p) for p in group} for name, group in groups.items()}
-        assert {id(p) for p in model.attention_network.parameters()} <= held['compose_lesson']
-        assert {id(p) for p in model.outputSpace.motor_network.parameters()} <= held['output']
-        assert {id(p) for p in model.inputSpace.look_network.parameters()} <= held['attention']
-        attention, look, act, encoding = (model.attention_network, model.inputSpace.look_network, model.outputSpace.motor_network,
-                                          model.shared_encoding)
-        assert look.shared_gradient and act.shared_gradient
-        with torch.no_grad():
-            for weight in (attention.stm_proj.weight, look.stm_proj.weight,
-                           attention.op_head, look.ask.weight, act.where_scale):
-                weight.normal_(std=.02)
-            # Keep the request in the responsive range of its sigmoid.
-            look.ask_bias.zero_()
-            attention.first.bias.fill_(1.)
-            look.first.bias.fill_(1.)
-        owner, stm = model._concept_owner(), model.conceptualSpace.stm
-        with torch.no_grad():
-            owner.similarity_codebook.W[:4].normal_()
-        look.clear_caches()
-        encoding.clear_caches()
-        rows = int(owner.nVectors)
-        device = attention.stm_proj.weight.device
-        state = CognitiveState.from_open(torch.rand(1, rows, 2, device=device),
-                                         primed=torch.rand(1, rows, 2, device=device))
-        tree = ShortTermMemory(batch=1, capacity=stm.capacity, concept_dim=stm.concept_dim).state
-        tree, _ = STMChunks.deposit(tree, torch.randn(1, stm.concept_dim), torch.ones(1, dtype=torch.bool),
-                                    order=torch.zeros(1, dtype=torch.long))
-        tree = tuple(part.to(device) if torch.is_tensor(part) else part for part in tree)
-        for weight, loss_of in (
-                (attention.stm_proj.weight, lambda e: attention.scores(attention.units(e)).sum()),
-                (look.stm_proj.weight, lambda e: look.look(e).sum()),
-                # The motor has no weight on the tree: its products' are stepped.
-                (act.sparse.sigma, lambda e: motor_project_concepts(act, state, encoded=e)[1].sum())):
-            stepping = [inner for inner in optimizer.optimizers
-                        if any(p is weight for group in inner.param_groups for p in group['params'])]
-            assert len(stepping) == 1
-            before = weight.detach().clone()
-            optimizer.zero_grad()
-            loss_of(encoding(state, tree)).backward()
-            assert weight.grad is not None and weight.grad.isfinite().all() and weight.grad.any(), stepping[0].objective_owner
-            optimizer.step()
-            assert not torch.equal(weight.detach(), before)
-    finally:
-        model.End()
-
-
 def test_a_checkpoint_from_before_the_fold_loads_onto_proprioceptions_rows(monkeypatch):
     """The place weights of ``look`` and ``act`` saved as inputs of their
     own become columns of their projections of proprioception's rows; a
@@ -663,12 +608,8 @@ def test_a_checkpoint_saved_under_request_read_keys_loads_strictly_onto_look_net
         for key in present:
             state['request_read.' + key[len('inputSpace.look_network.'):]] = state.pop(key)
         assert not any(key.startswith('inputSpace.look_network.') for key in state)
-        manifest = saved.get(Models.OPTIMIZER_PARAM_NAMES_KEY)
-        for leaf in (manifest or {}).get('leaves', ()):
-            for group in leaf['param_groups']:
-                for entry in group:
-                    if entry['name'].startswith('inputSpace.look_network.'):
-                        entry['name'] = 'request_read.' + entry['name'][len('inputSpace.look_network.'):]
+        # A local-learning checkpoint carries no optimizer manifest to rename.
+        assert 'optimizer_param_names' not in saved
         torch.save(saved, checkpoint)
         with torch.no_grad():
             for parameter in reader.parameters():

@@ -192,6 +192,9 @@ def test_a_composed_entry_is_split_by_its_modules_own_reverse(tmp_path, monkeypa
         state, value, op, rule, (a, b) = composed(model, 'surface')
         root = C.root(state)
         gate = torch.tensor([True, False])
+        # A built model is off the tape (local learning). The reverse's own
+        # derivative is taken on a tape of this test's.
+        op.requires_grad_(True)
         split = split_entry(language, state, gate, torch.full((2,), rule))
         # Row 0: two leaves stand where the composed node stood; row 1, gated
         # off, holds its composed node as it did.

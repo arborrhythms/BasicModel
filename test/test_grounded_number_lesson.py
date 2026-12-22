@@ -90,26 +90,42 @@ def test_review_migrates_the_legacy_aperture_once_without_tying_parameters(sigma
     assert not top(reader.ask_against).any() and top(reader.ask).all()
 
 
-def test_lexical_review_preserves_reader_momentum_and_releases_hook():
-    from Models import BaseModel
-    from Optimizer import Optimizer
+def test_lexical_review_preserves_the_reader_and_releases_its_scope():
+    """Vocabulary review publishes local proposals for the motor's selection
+    alone; the reader's proposals wait, and are published again afterwards."""
+    from LocalLearning import LocalLearningSession
     from SyntheticMath import lexical_practice
-    reader, selection = [torch.nn.Parameter(torch.ones(2)) for _ in range(2)]
-    model = SimpleNamespace(outputSpace=SimpleNamespace(motor_network=SimpleNamespace(selection=selection)),
-                            _optimizer_leaves=BaseModel._optimizer_leaves)
-    opt = Optimizer(torch.optim.Adam([reader, selection]))
+
+    class Motor(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.selection = torch.nn.Parameter(torch.ones(2))
+
+    class Model(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.reader = torch.nn.Parameter(torch.ones(2))
+            self.outputSpace = torch.nn.Module()
+            self.outputSpace.motor_network = Motor()
+
+    model = Model()
+    reader, selection = model.reader, model.outputSpace.motor_network.selection
+    session = LocalLearningSession(model, lr=.125)
 
     def step():
-        opt.zero_grad()
-        (reader + selection).sum().backward()
-        opt.step()
+        session.clear()
+        session.answer(reader, -torch.ones(2))
+        session.answer(selection, -torch.ones(2))
+        session.commit()
 
     step()
+    assert torch.equal(reader, selection) and (reader < 1).all()
     before = reader.detach().clone()
-    with lexical_practice(model, opt):
+    with lexical_practice(model, session):
+        assert session.only is selection
         step()
         assert torch.equal(reader, before)
         assert (selection < reader).all()
-        assert opt.state[reader]['step'] == 1
+    assert session.only is None
     step()
     assert (reader < before).all()

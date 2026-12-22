@@ -21,6 +21,9 @@ def test_numeric_rows_reach_candidates_without_creating_any_concepts():
         assert owner._percept_field.values.any()
         current, _ = owner._delay_state('percept')
         assert current[list(basic.promoted_rows)].amax(-1).all()
+        # A built model is off the tape (local learning): the read's own
+        # derivative is taken on a tape of this test's.
+        owner.order_zero.candidate_weight.requires_grad_(True)
         candidates = owner.order_zero_field(current[:len(basic.index)].unsqueeze(2),
                                              range(len(basic.index)), owner.order_zero.candidate_seats)
         assert candidates.abs().sum() > 0

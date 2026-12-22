@@ -595,26 +595,24 @@ def _packed_packet(monkeypatch, sentences, batch, config=None):
         model._optimizer = optimizer
         model.runEpoch(optimizer=optimizer, batchSize=batch, split='train', max_batches=1)
         packet = model.environment.packet
-        brick, read = packet.brick, packet.read
+        brick = packet.brick
         census = HostReads()
-
-        def transfer():
-            census.phase = 'packet'
-            try:
-                return read()
-            finally:
-                census.phase = 'after'
 
         @contextmanager
         def measured(*args, **kwargs):
             with accelerator_rules(), census, brick(*args, **kwargs):
                 yield packet
 
-        monkeypatch.setattr(packet, 'read', transfer)
         monkeypatch.setattr(packet, 'brick', measured)
+        enqueued, reads = packet.enqueued, packet.reads
         model.runEpoch(optimizer=optimizer, batchSize=batch, split='train', max_batches=1)
+        # A training brick queues its one packet (485b8d6e78, 38f1778f02): the
+        # producer reads nothing inside the brick, and the queued delivery is
+        # the one host read, made after the brick has closed.
         census.assert_boundary()
-        assert census.count('packet') == 1
+        assert not census.reads
+        assert packet.enqueued == enqueued + 1
+        assert packet.reads == reads + 1
     finally:
         model.End()
 

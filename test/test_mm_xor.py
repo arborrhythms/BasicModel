@@ -142,7 +142,12 @@ class TestMMXorConvergence(unittest.TestCase):
         m, _, data = _fresh_model(config_path)
         if grammar:
             self.assertTrue(m.useGrammar)
-        optimizer = torch.optim.Adam(m.parameters(), lr=0.01)
+        # The model's trainer is its local session (4011121613): each epoch
+        # reads the four cases, hands the session the answers and commits,
+        # the numeric fit's own step (``numeric_xor.fit``). The rate, the
+        # epoch budgets and the bars are those the Adam fit was held to.
+        m.train()
+        optimizer = m.getOptimizer(lr=0.01)
         criterion = torch.nn.MSELoss()
         best_loss = float("inf")
         try:
@@ -158,15 +163,17 @@ class TestMMXorConvergence(unittest.TestCase):
                     inp_items, out_items = next(iter(loader))
                     inp = m.inputSpace.prepInput(inp_items)
                     target = m.outputSpace.prepOutput(out_items)
-                    optimizer.zero_grad()
-                    _, _, output, _ = m.forward(inp)
-                    target = target.to(output.device)
-                    while target.dim() < output.dim():
-                        target = target.unsqueeze(-1)
-                    loss = criterion(output, target.expand_as(output))
-                    self.assertTrue(torch.isfinite(loss))
-                    loss.backward()
-                    optimizer.step()
+                    optimizer.clear()
+                    with torch.no_grad():
+                        _, _, output, _ = m.forward(inp)
+                        target = target.to(output.device)
+                        answers = target.reshape(-1)
+                        while target.dim() < output.dim():
+                            target = target.unsqueeze(-1)
+                        loss = criterion(output, target.expand_as(output))
+                        self.assertTrue(torch.isfinite(loss))
+                        optimizer.numeric_target(answers)
+                        optimizer.commit()
                     best_loss = min(best_loss, loss.item())
                     if best_loss < threshold:
                         break

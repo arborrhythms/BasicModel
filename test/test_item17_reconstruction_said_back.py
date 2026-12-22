@@ -176,8 +176,7 @@ def test_unit_the_perceptual_inverse_paste_and_the_pyramid(tmp_path, monkeypatch
 
 
 def test_open_reconstruction_is_independent_of_generate_rules(tmp_path, monkeypatch):
-    """The input cost reaches the opening inverse before any generate rule executes."""
-    import SentenceField
+    """The input's reconstruction teaches the opening inverse and no generate rule."""
     from reading_fixtures import use_eager_reading
     from test_item18_expect import read
     start = int.from_bytes(os.urandom(6), 'little')
@@ -189,31 +188,34 @@ def test_open_reconstruction_is_independent_of_generate_rules(tmp_path, monkeypa
     rules = [(rule.method_name, op) for rule, op in zip(
         (*language._generate_binary_rules, *language._generate_unary_rules),
         (*language._generate_binary_ops, *language._generate_unary_ops))]
-    reached, charge = {}, SentenceField.charge
-
-    def charged(model_, errors, name, carrier, field, active, **kw):
-        wanted = charge(model_, errors, name, carrier, field, active, **kw)
-        value = errors._value(errors._terms[name + '.pyramid'])
-        for rule, op in rules:
-            params = [p for p in (op.parameters() if isinstance(op, torch.nn.Module) else ()) if p.requires_grad]
-            if not params or not value.requires_grad:
-                continue
-            with torch.enable_grad():
-                grads = torch.autograd.grad(value.sum(), params, allow_unused=True, retain_graph=True)
-            norm = sum(float(g.norm()) for g in grads if g is not None)
-            entry = reached.setdefault(rule, dict(reads=0, reached=0))
-            entry['reads'] += 1
-            entry['reached'] += norm > 0
-        return wanted
+    held = {rule: [p for p in op.parameters()] for rule, op in rules if isinstance(op, torch.nn.Module)}
+    held = {rule: params for rule, params in held.items() if params}
+    reached, published = {}, []
 
     try:
         one, two, lesson = minimal()
         nominate(model, one + two + lesson)
-        monkeypatch.setattr(SentenceField, 'charge', charged)
         optimizer = model.getOptimizer(lr=0.)
+        commit = optimizer.commit
+
+        def observed(*args, **kwargs):
+            # The reconstruction's local proposals ('R') of this publication,
+            # by the parameter each would move.
+            proposed = {id(p) for p, group in optimizer.changes.items()
+                        if 'R' in group and bool(group['R'].ne(0).any())}
+            published.append(len(proposed))
+            for rule, params in held.items():
+                entry = reached.setdefault(rule, dict(reads=0, reached=0))
+                entry['reads'] += 1
+                entry['reached'] += any(id(p) in proposed for p in params)
+            return commit(*args, **kwargs)
+
+        monkeypatch.setattr(optimizer, 'commit', observed)
         for sentence in ('This.', 'Felix.', 'This is Felix.', 'Here is Ciao.'):
             read(model, sentence, training=True, optimizer=optimizer)
             model.End()
+        # The input cost did teach: some publication carried its proposals.
+        assert any(published), published
         assert reached and all(value['reached'] == 0 for value in reached.values()), reached
     finally:
         model.End()

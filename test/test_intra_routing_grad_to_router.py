@@ -16,14 +16,11 @@ Proof points (the deliverable):
   1. On a FULL-ROUTER grammar (``MM_xor_loopback.xml``, which fires
      ``LanguageLayer.compose``), a grad-enabled ``compose`` makes
      ``routing_state.rule_probs.requires_grad`` True with a live graph.
-  2. A loss through a non-uniform projection of ``rule_probs`` (the shape
-     of the predictor's ``routing_proj`` bias) backprops NON-ZERO grad
-     into the router's unary scorer anchors.
-  3. A bare router with no space_role mask (so the binary reduce path actually
+  2. A bare router with no space_role mask (so the binary reduce path actually
      carries mass) backprops NON-ZERO grad into BOTH the unary
      ``apply_anchor`` AND the binary ``reduce_anchor`` -- the complete
      unary+binary marginal -> rule_probs -> router-scorer path.
-  4. The default-only fast path (no router; ``_last_space_role_routings`` empty)
+  3. The default-only fast path (no router; ``_last_space_role_routings`` empty)
      still dispatches to the (detached) hard scatter without error.
 
 See: bin/Language.py ``SymbolSubSpace._synthesize_rule_probs`` /
@@ -97,61 +94,6 @@ class TestSoftRuleProbsGradReachesRouter(unittest.TestCase):
             rp.grad_fn, "soft rule_probs must carry a graph back to the router.")
         self.assertTrue(torch.isfinite(rp).all(), "rule_probs must be finite.")
 
-    def test_grad_reaches_the_chooser_via_projection(self):
-        """A loss through a NON-UNIFORM projection of ``rule_probs`` (the
-        predictor's routing_proj bias shape) backprops non-zero grad into
-        the router's unary scorer anchors.
-
-        Two test-setup controls make the proof unambiguous:
-          * ``rule_probs.sum()`` is degenerate -- each L1-normalized row
-            sums to a constant 1 -- so the bias is projected by a
-            non-uniform map, exactly as the real
-            a downstream rule-conditioned reader does.
-          * The unary action scorer is a straight-through softmax; with
-            random anchors it can SATURATE to one-hot, where
-            ``d(softmax)/d(logits) ~= 0`` and the (real, connected)
-            gradient is incidentally ~0. We zero the unary anchors so the
-            action posterior is non-degenerate and the gradient magnitude
-            is a clean, seed-robust non-zero -- the analogue of
-            ``test_bias_fires_on_real_model`` forcing a non-trivial
-            ``routing_proj``. The graph CONNECTIVITY (the deliverable) is
-            asserted unconditionally by
-            ``test_rule_probs_requires_grad_on_full_router``.
-        """
-        # The former not symbol is now a field operation. Declare a legal
-        # non and identity unaries for the same gradient proof. Two legal
-        # candidates keep the normalized rule distribution non-degenerate.
-        import tempfile
-        with open(_ROUTER_CONFIG) as source:
-            text=source.read().replace('S = not(S)', 'S = non(S)</rule><rule>S = null(S)')
-        with tempfile.NamedTemporaryFile(mode='w',suffix='.xml') as config:
-            config.write(text);config.flush()
-            model = _build_model(config.name)
-        ss = model.symbolSpace
-        ll = ss.languageLayer
-        # Space-role-free fold: the grammar collapses to a SINGLE reduction space_role
-        # (no hardcoded S/C/P). Resolve whichever key the unary layer was
-        # registered under -- there is exactly one -- and assert the
-        # router exposes the APPLY/COPY anchor scorers on it.
-        ul = ll.operation_layer
-        # The chooser of acts is the network; its weights are what the
-        # gradient of the rule probabilities reaches.
-        weights = chooser_reached(ul.chooser)
-        for p in weights:
-            p.grad = None
-        D = ll.feature_dim
-        x = torch.rand(2, 4, D, requires_grad=True)
-        ss.compose(x)
-        rp = ss.routing_state.rule_probs
-        self.assertTrue(rp.requires_grad and rp.grad_fn is not None)
-        # Mimic routing_proj: [n_rules] -> [concept_dim] non-uniform map.
-        proj = nn.Linear(int(rp.shape[1]), 5, bias=True)
-        loss = proj(rp).pow(2).sum()
-        loss.backward()
-        for p in weights:
-            self.assertIsNotNone(p.grad, "the chooser must receive grad from rule_probs.")
-            self.assertGreater(float(p.grad.abs().sum()), 0.0,
-                "gradient must reach the chooser's network through rule_probs.")
 
     def test_grad_reaches_the_chooser_bare_router(self):
         """On a bare router with NO space_role mask, both the unary

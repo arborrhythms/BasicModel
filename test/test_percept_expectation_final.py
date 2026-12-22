@@ -152,12 +152,12 @@ def test_completed_epoch_checkpoint_preserves_arrival_state_and_shared_optimizer
         bank=lambda:iter([(torch.tensor([3]),torch.full((1,1,owner.width),.25))])
         actual=torch.full((1,owner.width),.5);active=torch.tensor([True])
         native=torch.full((1,owner.moments.mean.numel()),.5)
-        losses=[]
+        # The arrivals adapt the expectation's own state as they are read;
+        # the shared local session holds no moments beside it.
         for _ in range(updates):
             owner.arrive(owner.forecast(bank,1),actual,active,native=native,training=True)
-            losses.append(owner.last_arrival['local_loss'])
-        if losses:
-            torch.stack(losses).sum().backward();optimizer.step();optimizer.zero_grad()
+            assert owner.last_arrival['local_loss'].isfinite().all()
+        assert int(owner.updates)==updates
         checkpoint=tmp_path/'completed.ckpt';first.save_weights(str(checkpoint))
         from test_one_backward import checkpoint_without_random_state
         saved=checkpoint_without_random_state(checkpoint)
@@ -165,9 +165,10 @@ def test_completed_epoch_checkpoint_preserves_arrival_state_and_shared_optimizer
         second=BaseModel.from_config('data/MM_corpus_orders.xml',data=TheData)[0];models.append(second)
         assert second.load_weights(str(checkpoint),require_match=True)
         restored=second.percept_expectation;resumed=second.getOptimizer(lr=.001)
-        for learner,opt in ((owner,optimizer),(restored,resumed)):
+        assert resumed.state_dict()==optimizer.state_dict()
+        for learner in (owner,restored):
             learner.arrive(learner.forecast(bank,1),actual,active,native=native,training=True)
-            learner.last_arrival['local_loss'].sum().backward();opt.step();opt.zero_grad()
+        torch.testing.assert_close(restored.last_arrival['local_loss'],owner.last_arrival['local_loss'],rtol=0,atol=0)
         for key,value in owner.state_dict().items():
             torch.testing.assert_close(value,restored.state_dict()[key],rtol=0,atol=0)
         saved['training_state']['percept_expectation']=dict(optimizer={'state':{}},learning_rate=.001)

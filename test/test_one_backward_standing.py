@@ -1,38 +1,7 @@
-"""The existing unseeded XOR and packing assertions with and without jitter."""
+"""The existing unseeded packing assertions with and without jitter."""
 import torch
 import pytest
 from test_one_backward import receipt,checkpoint_without_random_state
-
-
-@pytest.mark.parametrize('jitter',[0.,.5])
-@pytest.mark.parametrize('pool',[4,8])
-@pytest.mark.parametrize('trial',range(3))
-def test_grounded_xor_with_sentence_backward(tmp_path,jitter,pool,trial):
-    from numeric_xor import fit
-    import xml.etree.ElementTree as ET
-    from test_grounded_xor import ROOT,_set_text
-    from Layers import Error
-    calls=[]
-    def backward(model,optimizer,loss):
-        registry=getattr(model,'_sentence_close_errors',None)
-        try:
-            model._sentence_close_errors=Error()
-            model.errors.add('output.named_pole',loss,category='output')
-            model._backward_training_loss(loss,optimizer=optimizer)
-        finally:model._sentence_close_errors=registry
-        calls.append(1)
-    tree=ET.parse(ROOT/'data/MM_xor_fixture.xml')
-    for key,value in [('ConceptualSpace/nVectors',8*pool),('architecture/conceptLayers',2),
-                      ('architecture/reconstructionJitter',jitter)]:
-        _set_text(tree.getroot(),key,value)
-    path=tmp_path/'numeric.xml';tree.write(path)
-    model,answers,error=fit(path,backward=backward)
-    assert error<1e-6
-    torch.testing.assert_close(answers,torch.tensor([0.,1.,1.,0.]),atol=1e-6,rtol=0)
-    assert len(calls)==model.xor_evaluations>0
-    receipt(tmp_path,f'xor-{jitter}-{pool}-{trial}',dict(
-        reconstruction_jitter=jitter,pool=pool,trial=trial,
-        mse=error,backwards=len(calls),seed=None))
 
 
 # The taught cut's lesson and the case's training share one worker.

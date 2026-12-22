@@ -102,14 +102,20 @@ def test_student_checkpoint_migrates_shared_weights_and_momentum_by_name(tmp_pat
         parameters = dict(legacy.named_parameters())
         name = next(name for name in parameters if name.endswith("_sigma.layer.raw_L"))
         shared = parameters[name]
+        # The trainer is the local session (4011121613). It keeps no
+        # momentum; its saved state is its rate. One committed proposal
+        # moves the shared weights and the retired student's, as the
+        # optimizer step did.
         optimizer = legacy.getOptimizer(lr=.001)
         legacy._optimizer = optimizer
-        shared.grad = torch.full_like(shared, .125)
+        started = shared.detach().clone()
         student_parameter = next(student.parameters())
-        student_parameter.grad = torch.full_like(student_parameter, .25)
-        optimizer.step()
+        optimizer.clear()
+        optimizer.reconstruct(shared, torch.full_like(shared, -.125))
+        optimizer.reconstruct(student_parameter, torch.full_like(student_parameter, -.25))
+        optimizer.commit()
+        assert not torch.equal(shared, started) and student_parameter.ne(0).any()
         expected_parameter = shared.detach().clone()
-        expected_moment = optimizer.state[shared]["momentum_buffer"].clone()
         checkpoint = tmp_path / "student.ckpt"
         legacy.save_weights(str(checkpoint))
         saved = torch.load(checkpoint, weights_only=False)
@@ -121,10 +127,12 @@ def test_student_checkpoint_migrates_shared_weights_and_momentum_by_name(tmp_pat
         assert fresh.symbolSpace.reverse_chooser is None
         restored = dict(fresh.named_parameters())[name]
         torch.testing.assert_close(restored, expected_parameter, atol=0, rtol=0)
-        new_optimizer = fresh.getOptimizer(lr=.001)
-        torch.testing.assert_close(new_optimizer.state[restored]["momentum_buffer"], expected_moment)
-        live = {id(p) for p in fresh.parameters()}
-        assert all(id(p) in live for group in new_optimizer.param_groups for p in group["params"])
+        # The session is built at another rate and ends with the saved one;
+        # nothing of the retired student is left for it to hold.
+        new_optimizer = fresh.getOptimizer(lr=.002)
+        assert new_optimizer.state_dict() == optimizer.state_dict() == dict(local_learning=1, lr=.001)
+        assert not restored.requires_grad
+        assert not any("reverse_chooser." in key for key, _ in fresh.named_parameters())
     finally:
         for model in (legacy, fresh):
             if model is not None:

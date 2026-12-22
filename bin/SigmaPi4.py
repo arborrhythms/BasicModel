@@ -1548,7 +1548,8 @@ class SparseSigma4(SelectedSigma):
             scaled_residual = residual / level.reshape(-1, *([1] * (residual.ndim - 1)))
             if getattr(self, '_factor_learning', False):
                 if allowed.ndim == 1:
-                    delta = row_inverse(matrix * allowed) @ scaled_residual.flatten(1)
+                    # A target of one sample has no batch axis to flatten.
+                    delta = row_inverse(matrix * allowed) @ scaled_residual.reshape(len(scaled_residual), -1)
                 else:
                     masks = allowed.expand(*scaled_residual.shape[1:], matrix.size(1)).flatten(0, -2)
                     inv = torch.vmap(row_inverse)(matrix * masks[:, None])

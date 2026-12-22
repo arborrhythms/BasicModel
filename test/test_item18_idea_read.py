@@ -8,34 +8,33 @@ def test_idea_teacher_detaches_both_ends_and_only_steps_its_stack(tmp_path, monk
     from test_item18_expect import lesson
     from IdeaRead import open_read, complete, expected_point
     from Layers import Error
-    from learner_fixtures import local_ids
     model = lesson(tmp_path, monkeypatch)
     try:
         owner = model._concept_owner()
-        # The learner is the stack's own, bound when the optimizer is made.
-        optimizer = model.getOptimizer(lr=.003)
+        # The learner is the local session (4011121613), bound when it is
+        # made: it holds the stack out of autograd and steps it by the
+        # proposals a training read leaves with it.
+        session = model.getOptimizer(lr=.003)
         model.train()
         width = owner._order_caps()[0]
-        source = torch.linspace(.1, .9, 4 * width).reshape(2, width, 2).requires_grad_()
-        target = torch.full((2, owner.outputShape[-1]), .4, requires_grad=True)
-        open_read(model, source)
-        registry = Error()
-        complete(model, SimpleNamespace(meaning_root=target), torch.tensor([True, False]), registry)
+        source = torch.linspace(.1, .9, 4 * width).reshape(2, width, 2)
+        target = torch.full((2, owner.outputShape[-1]), .4)
+        held = source.clone(), target.clone()
+        session.clear()
+        with torch.no_grad():
+            open_read(model, source)
+            registry = Error()
+            complete(model, SimpleNamespace(meaning_root=target), torch.tensor([True, False]), registry)
         assert set(registry._terms) == {'expectation.idea'}
-        groups = model.objective_parameter_groups(optimizer)
+        assert torch.equal(source, held[0]) and torch.equal(target, held[1])
         own = tuple(owner.idea_stack.parameters())
-        assert {id(p) for p in own} <= local_ids(model)
-        assert not {id(p) for p in own} & {id(p) for p in groups['expectation']}
+        assert own and not any(p.requires_grad for p in own)
         before = [p.detach().clone() for p in own]
-        registry.total().backward()
-        assert source.grad is None and target.grad is None
-        others = [p for p in model.parameters() if id(p) not in {id(q) for q in own}]
-        assert all(p.grad is None for p in others)
-        optimizer.step()
-        # The stack's error is its receipt; runBatch commits the local
-        # learners after the optimizer's step.
-        assert all(stage._inverse_receipt.grad is not None for stage in owner.idea_stack.stages)
-        model._inverse_session.commit()
+        # The idea's error is proposed for the stack's own weights and for
+        # nothing else, and the commit moves them.
+        proposed = {id(p) for p in session.changes}
+        assert proposed and proposed <= {id(p) for p in own}
+        session.commit()
         assert any(not torch.equal(a, b) for a, b in zip(before, own))
         assert expected_point(owner, streams=1).shape == (1, owner.outputShape[-1])
     finally:

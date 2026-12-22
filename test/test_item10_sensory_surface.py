@@ -58,16 +58,12 @@ def test_flag_off_matches_implicit_default_exactly(tmp_path, monkeypatch):
 
 
 def _menu_rows(network):
-    """Attention's learned menu rows, the axis that runs over the menu and
-    the rows there to each entry: the dense head and bias, or a Sigma/Pi
-    head's last stage's output rows and offsets, two literals (for, against)
-    to an entry; and the progress preferences."""
-    if network.use_sigma_pi:
-        sigma = network.op_head.stages[-1].sigma
-        rows = (('op_head', sigma.weight, 0, 2), ('op_bias', sigma.bias, 0, 2))
-    else:
-        rows = (('op_head', network.op_head, 0, 1), ('op_bias', network.op_bias, 0, 1))
-    return (*rows, ('progress_menu', network.progress_menu, 1, 1))
+    """Attention's learned menu: the cost critic's rows, one to each named
+    operator and one to idle (``OperatorCritic``; the dense and Sigma/Pi
+    policy heads went with the Bellman chooser, d557574741)."""
+    critic = network.critic
+    return critic.names, tuple((name, getattr(critic, name))
+                               for name in ('cost_pi', 'cost_sigma', 'bias', 'coverage'))
 
 
 @pytest.mark.parametrize('sigma_pi', [False, True], ids=['linear', 'sigma_pi'])
@@ -77,21 +73,26 @@ def test_enabling_blink_preserves_checkpoint_menu_and_feedback(tmp_path, monkeyp
     old = lesson(tmp_path, monkeypatch, 'look enqueue imagine done', mode)
     try:
         with torch.no_grad():
-            for _, rows, _, _ in _menu_rows(old.attention_network):
+            for _, rows in _menu_rows(old.attention_network)[1]:
                 rows.normal_()
         new = lesson(tmp_path, monkeypatch, 'look enqueue imagine blink done', dict(sensoryField=True, **mode))
         try:
             assert new.languageSpace.rule_names == (*old.languageSpace.rule_names, 'blink')
             assert new.languageSpace.writes('blink') == new.languageSpace.writes('imagine') == {'activation'}
-            fresh = dict((name, rows.detach().clone()) for name, rows, _, _ in _menu_rows(new.attention_network))
+            old_names, old_rows = _menu_rows(old.attention_network)
+            names, _ = _menu_rows(new.attention_network)
+            # blink joins the named operators; idle stays the last row.
+            assert names == (*old_names[:-1], 'blink', 'idle')
+            fresh = dict((name, rows.detach().clone()) for name, rows in _menu_rows(new.attention_network)[1])
             new.load_state_dict(old.state_dict(), strict=True)
-            for (name, original, axis, each), (_, loaded, _, _) in zip(_menu_rows(old.attention_network),
-                                                                       _menu_rows(new.attention_network)):
-                assert loaded.size(axis) == original.size(axis) + each
-                assert torch.equal(original, loaded.narrow(axis, 0, original.size(axis)))
+            for (name, original), (_, loaded) in zip(old_rows, _menu_rows(new.attention_network)[1]):
+                assert loaded.size(0) == original.size(0) + 1
+                # Every row the checkpoint taught is restored to its operator.
+                for row, operator in enumerate(old_names):
+                    assert torch.equal(original[row], loaded[names.index(operator)]), (name, operator)
                 # blink's rows start as built.
-                assert torch.equal(loaded.narrow(axis, original.size(axis), each),
-                                   fresh[name].narrow(axis, original.size(axis), each))
+                at = names.index('blink')
+                assert torch.equal(loaded[at], fresh[name][at])
         finally:
             new.End()
     finally:

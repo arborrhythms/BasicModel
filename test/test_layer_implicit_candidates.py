@@ -111,29 +111,16 @@ def test_runtime_retires_mtm_candidate_growth_and_trains_layer_candidates(tmp_pa
             src = (_ROOT / rel).read_text(encoding="utf-8")
             assert "CandidateGrowth" not in src, rel
 
-        # Verify training step keeps MTM candidate pools unallocated while computing finite candidate grads
-        # and concentrated rows retain their physical identity.
-        before_grads = []
-        orig_step = opt.step
-
-        def capture_step(*args, **kwargs):
-            before_grads.extend(
-                float(cl.candidate_weight.grad.abs().sum())
-                for cl in cand_layers
-                if cl.candidate_weight.grad is not None
-            )
-            return orig_step(*args, **kwargs)
-
-        monkeypatch.setattr(opt, "step", capture_step)
+        # A training step keeps MTM candidate pools unallocated, and
+        # concentrated rows retain their physical identity.
         starts = [cl.candidate_weight.detach().clone() for cl in cand_layers]
-        # Check candidate gradients during repeated ordinary training.
         for _ in range(8):
             source = model.inputSpace.prepInput(["alpha beta"])
             model.runBatch(train=True, optimizer=opt, batchSize=1,
                            batch_override=(source, torch.empty(1, 0)))
             model.End()
         # The local learner moves them, with no gradient.
-        assert not before_grads
+        assert all(cl.candidate_weight.grad is None for cl in cand_layers)
         assert any(not torch.equal(cl.candidate_weight, start) for cl, start in zip(cand_layers, starts))
         assert owner.mtm.__dict__.get("_candidate_pairs") is None
         assert owner.mtm.__dict__.get("_candidate_relations") is None

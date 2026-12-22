@@ -149,6 +149,11 @@ def test_common_column_read_propagates_credit_across_orders_and_isolates_streams
         rows = torch.cat([layer.candidate_seats for layer in layers])
         caps = tuple(layer.n_candidates for layer in layers)
         x = torch.rand(5, 2, 1, 2, requires_grad=True)
+        # A built model is off the tape (local learning). The read's own
+        # derivative is taken here on a tape of this test's.
+        for layer in (*layers, *store.field_pi):
+            if layer.n_candidates:
+                layer.candidate_weight.requires_grad_(True)
         def read(v):
             zero = owner.order_zero_field(v, range(5), layers[0].candidate_seats)
             return owner._compose_at_rows(zero, caps, rows, packed=True)[0]

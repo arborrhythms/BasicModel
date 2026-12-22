@@ -40,7 +40,7 @@ def test_xor_runs_through_trial_cursor():
     TheData.load("xor")
 
     model, _ = BaseModel.from_config(config, data=TheData)
-    optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
+    optimizer = model.getOptimizer(lr=1e-4)
 
     reset_count = {"n": 0}
     originals = []

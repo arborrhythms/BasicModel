@@ -3,18 +3,16 @@ import pytest
 import torch
 
 
-@pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
-def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, taught_models, sigma_pi):
-    import util
+def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, taught_models):
     from SentenceAttends import Attends
     from reading_fixtures import SourceOrder
     from test_item18_expect import lesson, read
-    from chooser_fixtures import learned_credit
 
     # The reading operators, named as a unit: this model has learned no grammar.
     from test_item18_expect import READING
-    model = lesson(tmp_path, monkeypatch, READING, architecture_overrides={'sigmaPiPredictors': sigma_pi})
-    assert model.attention_network.use_sigma_pi is sigma_pi
+    model = lesson(tmp_path, monkeypatch, READING)
+    # The policy is the Sigma/Pi cost critic's: there is no linear chooser.
+    assert model.attention_network.use_sigma_pi
     model._attention_supplied_reading = SourceOrder()
     # The pump reads an unknown word by its letters.
     from nomination_fixtures import nominated_forms
@@ -25,31 +23,13 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
     # binary rule is taken where one is offered, and done closes the row.
     from reading_fixtures import take_binary_rules; take_binary_rules(model, monkeypatch)
     model.eval()
-    if sigma_pi:
-        # A Sigma/Pi stage keeps its inverse receipt only in training mode,
-        # its forward the same either way. Hold the policy's stages there
-        # through the evaluation read, so that what reaches them is seen.
-        from SigmaPi4 import SigmaPi4Layer
-        for stage in model.attention_network.modules():
-            if isinstance(stage, SigmaPi4Layer):
-                stage.training = True
-                monkeypatch.setattr(stage, 'train', lambda mode=True, stage=stage: stage, raising=False)
     original = Attends.run
     paths = []
 
     def capture(path, stack=None):
         # The sentence's one loop: its rounds run through done, eager or
         # compiled alike (a native while loop where compiled).
-        with monkeypatch.context():
-            with torch.enable_grad():
-                result = original(path, stack)
-                # This choice followed the first shift. Its policy must still
-                # receive credit after the remaining looks and the close.
-                # A Sigma/Pi policy is no optimizer's: what reaches it is the
-                # error its stages' inverse receipts take.
-                first = path.rounds[1]['scores'].sum()
-                credit = learned_credit(model.attention_network, first)
-                assert any(0 < value < float('inf') for value in credit.values()), credit
+        result = original(path, stack)
         paths.append(path)
         return result
 
@@ -65,6 +45,30 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
         assert issued[-1] == 1 and issued.count(1) == 1
         assert path.source_orders() == ([0, 2],)
         assert path._round_count == path._decision_count + 1
+        # The choice that followed the first shift must still receive credit
+        # after the remaining looks and the close. The policy learns locally:
+        # what reaches it is the return the sentence's cost tape gives each
+        # realized choice, which the session teaches the critic.
+        model.train()
+        session = model.getOptimizer(lr=.003)
+        credit, credited = session.cost_credit, []
+
+        def recorded(network, tape, targets):
+            credited.append((network, tape, targets.clone()))
+            return credit(network, tape, targets)
+        monkeypatch.setattr(session, 'cost_credit', recorded)
+        critic = model.attention_network.critic
+        weights = critic.cost_pi, critic.cost_sigma
+        before = [p.detach().clone() for p in weights]
+        read(model, 'cat dog', training=True, optimizer=session)
+        (network, tape, targets), = credited
+        assert network is model.attention_network
+        assert bool(tape.active[1, 0]) and int(tape.action[1, 0]) >= 0
+        assert 0 < float(targets[1, 0]) < float('inf')
+        # More than its own round's charge: the later rounds and the close.
+        assert float(targets[1, 0]) > float(tape.cost[1, 0])
+        assert all(torch.isfinite(p).all() for p in weights)
+        assert any(not torch.equal(p.detach(), q) for p, q in zip(weights, before))
     finally:
         model.End()
 
@@ -87,7 +91,7 @@ def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monke
     # item 1.2) need not look again. Each word is looked at and enqueued, a
     # binary rule is taken where one is offered, and done closes the row.
     from reading_fixtures import take_binary_rules; take_binary_rules(model, monkeypatch)
-    paths, placement_calls, brick_idx = [], [], [0]
+    paths, publications, brick_idx = [], [], [0]
     native = Attends._run_compose_loop
     run = Attends.run
     place = model._place_observations
@@ -103,7 +107,7 @@ def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monke
         owner = model._concept_owner()
         store = owner._concept_allocator.layer(0)
         before = _topology_snapshot(owner, store)
-        assert len(placement_calls) == brick_idx[0]
+        assert len(publications) == brick_idx[0]
         native(path)
         assert before == _topology_snapshot(owner, store)
         assert path._compose_rounds.closed.all()
@@ -114,23 +118,32 @@ def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monke
             patch.setattr(util, 'TheCompileBackend', 'eager')
             return run(path, **options)
 
-    def publish():
-        assert paths
-        assert model._single_sentence_steps > 0
-        res = place()
-        placement_calls.append(res)
-        return res
+    def placed():
+        # A placement step, where the opening gives one, follows the
+        # sentence's publication.
+        assert paths and len(publications) == brick_idx[0] + 1
+        return place()
 
     monkeypatch.setattr(Attends, 'run', capture)
     monkeypatch.setattr(Attends, '_run_compose_loop', watch)
-    monkeypatch.setattr(model, '_place_observations', publish)
+    monkeypatch.setattr(model, '_place_observations', placed)
     try:
         optimizer = model.getOptimizer(lr=.003)
+        # The sentence's local proposals are published once, at its close:
+        # after its loop, never inside it.
+        commit = optimizer.commit
+
+        def publish(*args, **kwargs):
+            assert len(paths) > brick_idx[0]
+            publications.append(len(paths))
+            return commit(*args, **kwargs)
+        monkeypatch.setattr(optimizer, 'commit', publish)
         for idx, sent in enumerate(('cat dog', 'dog cat')):
             brick_idx[0] = idx
             source = model.inputSpace.prepInput([sent])
             model.runBatch(train=True, optimizer=optimizer, batchSize=1,
                            batch_override=(source, torch.empty(1, 0)))
+            assert model._single_sentence_steps > 0
             if idx == 0:
                 model.flush_word_buffers()
                 model.dispatch_sentence_soft_reset([False])
@@ -139,7 +152,7 @@ def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monke
                 model.post_tick_compact()
         assert paths[0] == (0, ([0, 1],)) or paths[0] == (0, ([0, 2],))
         assert len(paths) >= 2 and all(len(order[0]) == 2 for _, order in paths)
-        assert len(placement_calls) == 2
+        assert len(publications) == 2
     finally:
         model.End()
 

@@ -20,7 +20,6 @@ import torch.nn as nn
 
 import Models
 from Layers import ConceptAllocator
-from Optimizer import Adam
 from Spaces import Codebook, ConceptualSpace
 from util import init_config
 
@@ -410,35 +409,6 @@ def test_manifestless_182_param_layout_restores_shared_stage_zero_only():
     assert remapped.diagnostics.dropped_saved_states == tuple(
         cs_w[stage] for stage in range(1, 4)
     )
-
-
-def test_loaded_adam_moments_prefix_copy_and_zero_new_rows():
-    old_n, new_n, dim = 3, 7, 2
-    parameter = nn.Parameter(torch.arange(new_n * dim).reshape(new_n, dim).float())
-    optimizer = Adam([parameter], lr=1e-2)
-    parameter.square().sum().backward()
-    optimizer.step()
-    optimizer.zero_grad(set_to_none=True)
-
-    state = optimizer.state[parameter]
-    exp_avg = state["exp_avg"][:old_n].clone()
-    exp_avg_sq = state["exp_avg_sq"][:old_n].clone()
-    state["exp_avg"] = exp_avg.clone()
-    state["exp_avg_sq"] = exp_avg_sq.clone()
-
-    model = Models.BaseModel()
-    model.name = "AdamCapacityTest"
-    assert model._normalize_optimizer_state_shapes(optimizer) == 2
-    assert any(parameter is p for g in optimizer.param_groups for p in g["params"])
-    torch.testing.assert_close(state["exp_avg"][:old_n], exp_avg)
-    torch.testing.assert_close(state["exp_avg_sq"][:old_n], exp_avg_sq)
-    assert torch.count_nonzero(state["exp_avg"][old_n:]).item() == 0
-    assert torch.count_nonzero(state["exp_avg_sq"][old_n:]).item() == 0
-
-    # The first step after resume must consume the padded moments normally.
-    parameter[-1].square().sum().backward()
-    optimizer.step()
-    assert torch.isfinite(parameter).all()
 
 
 def test_logical_growth_reveals_one_power_of_two_prefix_without_reallocation():

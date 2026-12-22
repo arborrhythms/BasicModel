@@ -188,29 +188,37 @@ def test_local_learning_commits_once_after_the_step(tmp_path, monkeypatch, spars
         monkeypatch.setattr(data, 'data_loader', lambda *a, **kw: SimpleNamespace(dataset=ds))
         opt = model.getOptimizer()
         session = model._inverse_session
-        import ViterbiCredit
-        backup = ViterbiCredit.bellman_trace_backup
+        # The Bellman backup went with the legacy chooser (d557574741): the
+        # cost critic is taught by the session's own cost credit.
         credits = []
-        def observe_backup(*args, **kwargs):
-            advantage, target, critic = backup(*args, **kwargs)
-            assert not advantage.requires_grad and not target.requires_grad
-            assert critic.requires_grad
-            credits.append((advantage, target, critic.detach()))
-            return advantage, target, critic
-        monkeypatch.setattr(ViterbiCredit, 'bellman_trace_backup', observe_backup)
-        called = []
-        commit = session.commit
-        def checked():
-            assert current() is None
-            assert sum(order == 0 for _,order,_ in session.receipts) > 1
+        credit = session.cost_credit
+        def observe_credit(network, tape, targets):
+            assert network is model.attention_network and not targets.requires_grad
+            credits.append(targets.detach().clone())
+            return credit(network, tape, targets)
+        monkeypatch.setattr(session, 'cost_credit', observe_credit)
+        # The session reduces each matched descent as it arrives and keeps
+        # no receipt of it, so the receipts of the step are counted as they
+        # arrive and the one commit is counted where the session makes it.
+        arrived, called = [], []
+        append, commit = session.append, session.commit
+        def arrive(receipt):
+            arrived.append(receipt[1])
+            return append(receipt)
+        def checked(*args, **kwargs):
+            # The commit is made inside the step's packet, which publishes it.
+            assert args and args[0] is current() and current() is not None
+            assert sum(order == 0 for order in arrived) > 1
+            assert session.changes
             called.append(True)
-            commit()
+            return commit(*args, **kwargs)
+        monkeypatch.setattr(session, 'append', arrive)
         monkeypatch.setattr(session, 'commit', checked)
         model.runEpoch(optimizer=opt, batchSize=1, split='train', max_batches=1)
         # Neither spelling of the retired switch can change execution.
         assert not any(hasattr(m, "_graph_matrix") for m in model.modules())
-        assert called == [True] and not session.receipts
-        assert credits and all(t.isfinite().all() for group in credits for t in group)
+        assert called == [True] and not session.changes and not session.active
+        assert credits and all(t.isfinite().all() for t in credits)
     finally:
         model.End()
 

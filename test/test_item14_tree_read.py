@@ -42,8 +42,12 @@ def clause_built(tmp_path_factory):
     # fixture alone so the test is independent of production comments.
     text = (Path(__file__).resolve().parents[1] / 'data' / 'complete.grammar').read_text()
     names = ('change', 'verb', 'modifier')
+    # ``modifier`` is declared by the complete grammar again; the fixture
+    # declares only the rules that grammar still leaves out.
+    absent = tuple(name for name in names if f'= {name}(' not in text)
+    assert absent == ('change', 'verb')
     for section, face in (('compose', 'O1 = {}(I1, I2)'), ('generate', 'I1, I2 = {}(O1)')):
-        rules = ''.join(f'<rule>{face.format(name)}</rule>' for name in names)
+        rules = ''.join(f'<rule>{face.format(name)}</rule>' for name in absent)
         text = text.replace(f'</{section}>', rules + f'</{section}>')
     assert all(text.count(f'= {name}(') == 2 for name in names)
     path = tmp_path_factory.mktemp('clause') / 'clause.grammar'
@@ -212,14 +216,8 @@ def test_once_taught_a_rules_score_reads_what_stands_in_the_tree(built):
         rows['is'][:, 4, seat] = 1.
         reads = chooser.read_prefix(rows, layer._menu_seats)
         assert not torch.equal(reads[:, part], reads[:, non])
-        # The score's gradient reaches the read's weights.
-        scores[0][:, part].sum().backward()
-        for name in ('prefix_projection', 'seat_match', 'flag_weight'):
-            grad = getattr(chooser, name).grad
-            assert grad is not None and float(grad.abs().sum()) > 0, name
     finally:
         chooser.load_state_dict(kept)
-        chooser.zero_grad()
 
 
 def test_clause_reads_modified_verb_then_object_then_subject(clause_built):

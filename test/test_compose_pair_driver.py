@@ -62,7 +62,7 @@ def _batch(m):
 @pytest.mark.usefixtures('eager_reading')
 def test_complete_paths_train_in_one_step_and_commit_once(monkeypatch):
     m = _build()
-    optimizer = torch.optim.SGD(m.parameters(), lr=0.0)
+    optimizer = m.getOptimizer(lr=0.0)
     batch = _batch(m)
     clock0 = m.present()
     steps0 = int(m.environment.training_step_count)
@@ -87,12 +87,13 @@ def test_complete_paths_train_in_one_step_and_commit_once(monkeypatch):
                          state[0][0].detach().clone(), float(result.parts.detach().sum())))
         return result
     monkeypatch.setattr(SentencePath, 'finish', capture)
-    backward = m._backward_training_loss
+    # The batch's one update is the local session's one publication.
+    publish = optimizer.commit
     updates = []
-    def update(total, *args, **kwargs):
-        updates.append(bool(m._sentence_backward))
-        return backward(total, *args, **kwargs)
-    monkeypatch.setattr(m, '_backward_training_loss', update)
+    def update(*args, **kwargs):
+        updates.append(bool(optimizer.active))
+        return publish(*args, **kwargs)
+    monkeypatch.setattr(optimizer, 'commit', update)
     import GraphPump
     pump_time = GraphPump.pump_time
     dated = []
@@ -151,8 +152,12 @@ def test_evaluation_repeats_the_same_program_in_one_read(monkeypatch):
         return original(*args, **kwargs)
     monkeypatch.setattr(m, '_run_batch_once', once)
     def forbidden(*args, **kwargs):
-        raise AssertionError('evaluation attempted a backward')
-    monkeypatch.setattr(m, '_backward_training_loss', forbidden)
+        raise AssertionError('evaluation attempted an update')
+    # Evaluation publishes no local proposal: neither the model's bound
+    # session nor any other may commit.
+    from LocalLearning import LocalLearningSession
+    monkeypatch.setattr(m.getOptimizer(), 'commit', forbidden)
+    monkeypatch.setattr(LocalLearningSession, 'commit', forbidden)
     # Let model time advance normally. Composition reads ages, so moving
     # the clock origin must not change this deterministic-choice probe.
     programs = []

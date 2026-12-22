@@ -66,9 +66,6 @@ def test_native_training_keeps_one_word_per_read(tmp_path,monkeypatch):
         nominated_forms(model,['red blue','blue red'])
         inputs = model.inputSpace.prepInput(['red blue','blue red'])
         optimizer = model.getOptimizer(lr=.01)
-        attention = next(o for o in optimizer.optimizers if getattr(o,'objective_owner',None)=='attention')
-        assert isinstance(attention.inner,torch.optim.Adam)
-        assert all(group['lr']==.01 for group in attention.param_groups)
         model.runBatch(train=True,optimizer=optimizer,batchSize=2,batch_override=(inputs,torch.empty(2,0)))
         field = model._last_sentence_field
         assert field['iterations'].tolist() == [2,2]

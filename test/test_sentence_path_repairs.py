@@ -240,9 +240,14 @@ def test_sentence_inverts_the_live_open_field_once_after_its_looks(tmp_path, mon
             costs = objectives(path, active, **kwargs)
             # The reconstruction goes down from the open field's values after
             # priming (ConceptualField.primed); its evidence is gathered from them.
-            grad, = torch.autograd.grad(costs['reconstruction'], opened[0].primed,
-                                        retain_graph=True)
-            assert torch.isfinite(grad).all() and grad.abs().sum() > 0
+            # The read is off the tape (local learning, 4011121613), so the
+            # dependence is shown by the inverse itself: the same field with
+            # nothing primed gives a different surface.
+            assert not costs['reconstruction'].requires_grad
+            field = opened[0]
+            emptied = reconstruct(model, field.with_changes(primed=torch.zeros_like(field.primed)))
+            assert bool(field.primed.abs().sum() > 0)
+            assert not torch.equal(emptied.materialize(), returned[0])
             torch.testing.assert_close(path.observation['input_reconstruction'].event, returned[0])
             events.append('cost')
             return costs

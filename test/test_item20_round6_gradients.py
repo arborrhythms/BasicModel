@@ -22,58 +22,43 @@ def test_input_reconstruction_reaches_perception_and_not_the_grammar(tmp_path, m
     model.inputSpace.data.has_supervised_outputs = False
     captured = []
     owner = model._concept_owner()
-    opened = []
-    read = owner.cs_read_bank
-    def memberships(*args, **kwargs):
-        field = read(*args, **kwargs)
-        # The order-zero concepts read their columns of the order-zero Sigma:
-        # its four routes when two channels are read (7a23c593db).
-        sigma = owner.order_zero
-        opened.append(sigma.value if sigma.four_routes is None else sigma.four_routes)
-        return field
-    monkeypatch.setattr(owner, 'cs_read_bank', memberships)
-    original = model._sentence_path_cost
+    optimizer = model.getOptimizer(lr=.003)
+    receipts, append = [], optimizer.append
+
+    def receive(receipt):
+        receipts.append((receipt[0], receipt[1]))
+        return append(receipt)
+    monkeypatch.setattr(optimizer, 'append', receive)
+    commit = optimizer.commit
+
     def capture(*args, **kwargs):
-        result = original(*args, **kwargs)
-        errors = model._sentence_cost_registry
-        owner = model._concept_owner()
-        # Order zero's Sigma and a Sigma/Pi
-        # generate projection are no optimizer's. Order zero learns
-        # from the receipt the input reconstruction records on its way back;
-        # a Sigma/Pi stage from the output error its inverse receipt takes.
-        from SigmaPi4 import SigmaPi4Layer
-        routes = opened[-1]
-        generate = tuple(model.languageSpace.generate_parameters())
+        # No optimizer owns a parameter: the input reconstruction teaches by
+        # the receipts it records on its way back, reduced at once to the
+        # session's reconstruction proposals ('R'), private until this
+        # publication.
+        names = {id(p): name for name, p in model.named_parameters()}
+        proposed = {id(p): names.get(id(p), '?') for p, group in optimizer.changes.items()
+                    if 'R' in group and bool(group['R'].ne(0).any())
+                    and bool(group['R'].isfinite().all())}
+        print(sorted(proposed.values()))
+        assert any(learner is owner and order == 0 for learner, order in receipts)
+        # It reaches perception: the first Pi's entries over the percepts.
+        perception = [bank.raw_values for bank in (getattr(owner.basic_percepts, name, None)
+                                                   for name in ('pi', 'value_pi')) if bank is not None]
+        assert perception and any(id(p) in proposed for p in perception)
+        # And not the grammar: no generate parameter, none of the chooser's.
         chooser = model.languageSpace.language_layer.operation_layer.chooser
-        local = {id(p) for p in generate if not p.requires_grad}
-        stages = [stage for stage in chooser.modules() if isinstance(stage, SigmaPi4Layer)
-                  and any(id(p) in local for p in stage.parameters())]
-        assert {id(p) for stage in stages for p in stage.parameters()} >= local
-        parameters = (*((routes,) if routes.requires_grad else ()),
-            model.wholeSpace.subspace.what.primitive_properties.members,
-            model.perceptualSpace.subspace.what.W,
-            *(p for p in generate if p.requires_grad),
-            *(stage._inverse_receipt for stage in stages))
-        terms = [errors._value(term).sum() for name, term in errors._terms.items()
-                 if name.startswith('reconstruction_order_zero.')]
-        gradients = torch.autograd.grad(sum(terms), parameters, retain_graph=True, allow_unused=True)
-        if not routes.requires_grad:
-            gradients = (None, *gradients)
-            session = model._inverse_session
-            assert any(learner is owner and order == 0 for learner, order, _ in session.receipts)
-        assert all(g is not None and torch.isfinite(g).all() for g in gradients[int(not routes.requires_grad):2]), [
-            None if g is None else (tuple(g.shape), bool(torch.isfinite(g).all())) for g in gradients[:3]]
-        assert gradients[2] is not None
-        assert all(g is None for g in gradients[3:])
+        grammar = (*model.languageSpace.generate_parameters(), *chooser.parameters())
+        assert grammar and not any(id(p) in proposed for p in grammar)
         captured.append(True)
-        return result
-    monkeypatch.setattr(model, '_sentence_path_cost', capture)
+        return commit(*args, **kwargs)
+    monkeypatch.setattr(optimizer, 'commit', capture)
     try:
         # The forms are words, nominated by MTM before this reading.
         from nomination_fixtures import nominated_forms
         nominated_forms(model, ['alpha beta'])
         source = model.inputSpace.prepInput(['alpha beta'])
-        model.runBatch(train=True, optimizer=model.getOptimizer(lr=.003), batchSize=1,
+        model.runBatch(train=True, optimizer=optimizer, batchSize=1,
                        batch_override=(source, torch.empty(1, 0)))
         assert captured
     finally:

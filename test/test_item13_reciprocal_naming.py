@@ -55,12 +55,15 @@ def test_two_names_survive_stream_reset_and_replay(tmp_path, monkeypatch, concep
         predictor = model.symbolSpace.expectation
         initial = model.sequence_replay_loss(batch_size=len(store.parts))
         assert initial is not None and float(initial.detach()) > 0.
-        optimizer = torch.optim.Adam(predictor.parameters(), lr=.015)
-        for _ in range(16):
-            optimizer.zero_grad()
-            loss = replay_transitions(predictor, store, len(store.parts))
-            loss.backward()
-            optimizer.step()
+        # Replay teaches the predictor by local proposals, as sleep's
+        # rehearsal does (``Sleep._rehearse_transitions``): no optimizer.
+        from LocalLearning import LocalTrainingStep
+        session = getattr(predictor.word_predictor, '_local_session', None)
+        with torch.no_grad():
+            for _ in range(16):
+                step = LocalTrainingStep(.015)
+                assert replay_transitions(predictor, store, len(store.parts), step=step) is not None
+                step.publish_offline(session)
         assert float(replay_transitions(predictor, store, len(store.parts)).detach()) < float(initial.detach())
         from AssessmentMath import number_modalities
         records = number_modalities(model, (2, 5))

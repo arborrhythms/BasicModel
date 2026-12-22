@@ -327,12 +327,14 @@ def test_native_admission_optimizer_ownership_and_checkpoint(tmp_path, monkeypat
         read = owner.similarity_codebook.lookup_rows(torch.tensor(owner._concept_row_of(identity)))
         torch.testing.assert_close(read[derived.percept_event_width:],
                                    columns.column_point(identity)[derived.percept_event_width:])
+        # The local session is the one trainer (4011121613). It keeps no
+        # optimizer groups, so no objective group holds the columns, and it
+        # takes their parameters out of autograd.
         optimizer = model.getOptimizer(lr=.01)
         owners = model.objective_parameter_groups(optimizer)
         ids = {id(p) for p in columns.parameters()}
-        assert ids <= {id(p) for p in owners['expectation']}
-        assert all(not ids.intersection(id(p) for p in params)
-                   for name, params in owners.items() if name != 'expectation')
+        assert ids and not any(p.requires_grad for p in columns.parameters())
+        assert all(not ids.intersection(id(p) for p in params) for params in owners.values())
         state = copy.deepcopy(columns.state_dict())
         from IndependentComponents import IndependentComponents
         restored = IndependentComponents(owner, weight=.1, prior_scale=.05, mint_threshold=.2)

@@ -78,17 +78,12 @@ def test_real_supplied_paths_cost_before_updates_and_reach_understanding(monkeyp
     def observed(owner, state, observation, sid, active, registry, **kwargs):
         value = score(owner, state, observation, sid, active, registry, **kwargs)
         assert observation['answer_field'] is observation['record'].understanding_field
-        error = value[0]
-        params = tuple(p for p in model.parameters() if p.requires_grad)
-        grads = torch.autograd.grad(error.mean(), params, retain_graph=True, allow_unused=True)
-        live = {id(p) for p, g in zip(params, grads) if g is not None and bool(g.abs().any())}
-        assert any(id(p) in live for p in model.outputSpace.parameters())
-        field = observation['answer_field'].evidence
-        gradient, = torch.autograd.grad(error.mean(), field, retain_graph=True)
-        assert gradient.abs().sum() > 0
+        # The whole read is off the tape (local learning, 4011121613): the
+        # cost carries no derivative, and no weight has moved when it is scored.
+        assert not value[0].requires_grad
         assert not hasattr(model, 'comparison_reader')
-        measured.append(live)
-        versions.append(tuple(p._version for p in params))
+        measured.append(value[0].detach().clone())
+        versions.append(tuple(p._version for p in model.parameters()))
         return value
     monkeypatch.setattr(SentencePath, 'output', observed)
     # Each sentence is read in source order and composed by a binary rule
@@ -100,7 +95,7 @@ def test_real_supplied_paths_cost_before_updates_and_reach_understanding(monkeyp
     try:
         batch = next(iter(data.data_loader(split='train', num_streams=4)))
         # Disjoint concepts may have an empty intersection. For this reader
-        # gradient, pair each of the same four words with itself: either
+        # credit, pair each of the same four words with itself: either
         # Boolean operator then leaves evidence. Keep the full grammar,
         # construction, four two-word sentences, and supplied labels.
         sentences = [model._bytes_to_text(row).replace('\0', ' ').split() for row in batch[0]]
@@ -110,8 +105,27 @@ def test_real_supplied_paths_cost_before_updates_and_reach_understanding(monkeyp
         # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
         from nomination_fixtures import nominated_forms
         nominated_forms(model, inputs)
-        model.runBatch(train=True, optimizer=model.getOptimizer(lr=.01), batchSize=4,
+        optimizer = model.getOptimizer(lr=.01)
+        # The answer's residual is proposed to the reader, and pulled through
+        # the field the reader read toward the understanding beneath it.
+        commit, target, proposed, pulled = optimizer.commit, optimizer.numeric_target, [], []
+        def targeted(*args, **kwargs):
+            pulled.append(target(*args, **kwargs))
+            return pulled[-1]
+        def committed(*args, **kwargs):
+            proposed.append({p: {k: v.clone() for k, v in group.items()} for p, group in optimizer.changes.items()})
+            return commit(*args, **kwargs)
+        monkeypatch.setattr(optimizer, 'numeric_target', targeted)
+        monkeypatch.setattr(optimizer, 'commit', committed)
+        reader = model.outputSpace.field_readout
+        before = reader.weight.detach().clone()
+        model.runBatch(train=True, optimizer=optimizer, batchSize=4,
             batch_override=(model.inputSpace.prepInput(inputs), model.outputSpace.prepOutput(batch[1])))
+        answers = [group['A'] for changes in proposed for p, group in changes.items()
+                   if p is reader.weight and 'A' in group]
+        assert answers and all(bool(change.abs().sum() > 0) for change in answers)
+        assert pulled and all(dx is not None and bool(dx.abs().sum() > 0) for dx in pulled)
+        assert not torch.equal(reader.weight, before)
         # The reading's output is scored, and every trial's with it, before
         # any parameter is updated.
         assert measured and len(set(versions)) == 1

@@ -72,7 +72,10 @@ class InverseSigmaPiConfig:
 # ---------------------------------------------------------------------------
 
 def audit_pi_sigma_coverage(model: nn.Module) -> dict[str, Any]:
-    """Classify every trainable parameter of ``model`` as Sigma/Pi vs non-Sigma/Pi."""
+    """Classify every parameter of ``model`` as Sigma/Pi vs non-Sigma/Pi.
+
+    Local learning writes the parameters; a model is built with autograd off
+    on all of them, so ``requires_grad`` does not say which ones learn."""
     sigma_pi_by_cls: dict[str, list[dict[str, Any]]] = {}
     non_sigma_pi_by_cls: dict[str, list[dict[str, Any]]] = {}
     non_sigma_pi_by_subsystem: dict[str, dict[str, Any]] = {}
@@ -80,13 +83,9 @@ def audit_pi_sigma_coverage(model: nn.Module) -> dict[str, Any]:
     total_elems = 0
     sigma_pi_elems = 0
     non_sigma_pi_elems = 0
-    frozen_elems = 0
 
     for name, param in model.named_parameters():
         numel = int(param.numel())
-        if not param.requires_grad:
-            frozen_elems += numel
-            continue
         total_elems += numel
         mod_name = name.rsplit(".", 1)[0] if "." in name else ""
         mod = model.get_submodule(mod_name) if mod_name else model
@@ -117,7 +116,6 @@ def audit_pi_sigma_coverage(model: nn.Module) -> dict[str, Any]:
 
     return {
         "total_trainable_elems": total_elems,
-        "frozen_elems": frozen_elems,
         "sigma_pi_elems": sigma_pi_elems,
         "non_sigma_pi_elems": non_sigma_pi_elems,
         "sigma_pi_fraction": sigma_pi_elems / max(1, total_elems),
