@@ -15115,3 +15115,26 @@ two `carry_down_trial` cases failed only in the sweep.
 Unchanged and waiting for a decision: the seven numbered points under
 [Where the spec needs a decision before code](#sigmapi-learner-audit-against-the-product-to-unity-spec).
 `Pi4.forward` still divides by the sum.
+
+## ArborStudio re-verification (8ad2e4223e)
+
+Merged `origin/codex/item10-fixes` (`9d60425080`) and
+`origin/claude/educated-student-and-bugs` (`0365eb79cb`) into `main` at
+`8ad2e4223e` (`333 passed` across 12 suites + `1 passed` on
+`test_captured_compose_graph_contains_the_complete_reading`, `0` failures).
+
+Ran the sequential gates on `ArborStudio.local` (`MPS bf16`,
+`PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35`, `LOW=0.30`,
+`PYTHONPATH=/private/tmp/arbor-mx:bin:test`, logs in
+`/tmp/int-arbor-item10-fixes`), plus `--audit-frames` and
+`BASICMODEL_MLX_FIRST_DIFF=1` after `4_speed_fuse8`:
+
+| Gate | Exit | Elapsed | Load avg | Result |
+|---|---:|---:|---|---|
+| `0_mps_metal_gates` | 1 | 13 s | 1.38–1.73 | FAIL — `19 passed, 2 failed in 12.12s`: `test_placement_direction_has_a_fixed_reduction_tree` calls `x.double()` directly on MPS (`test/test_metal_gates.py:444`); `test_motor_journal_packs_only_addressable_fields_and_matches_full_receipt` saw `3/224` at `max_abs=1.455e-11` (`rel=1.40e-7`) on `atol=0, rtol=0` |
+| `1_packed_wff` (`inductor`, `B=48 S=4`, 4 bricks) | 1 | 55 s | 1.73–2.34 | FAIL — **`Salience.py:348` `float64` CLEARED** (got past full `compose()` loop); now hits `InductorError: KeyError: torch.float64` inside `Models.py:22595` (`charge_reading` → `reconstruction_order_zero`) |
+| `2_mlx_brick_128` (`mlx-brick`, `128 MiB`, 4 bricks) | 0 | 253 s | 2.34–2.95 | **PASS** — rehearsal B0–B3 `24.46 / 16.48 / 14.62 / 13.97 w/s` (`reh_drv=8,268.6–9,354.4 MiB`); warm B0–B3 `108.14 / 94.52 / 91.05 / 85.95 w/s` (`90.38` steady B1–B3), **`warm_drv=8,053.4–8,210.2 MiB`** (~1 GiB lower than `6593cb4928`), `peak_mib_max=7,328.1 MiB`, `0` warm rebuilds, `0` graphs |
+| `3_parity_brick` (`mlx-brick`, trial `1958787893`, fresh `--out`) | 1 | 70 s | 2.50–2.95 | FAIL (strict) — zero `what.W` diffs; B0 `21` tensors (`0.69992936 / 0.69992721`), B1 `23` tensors (`0.54494619 / 0.54498875`, peak `0.1160` in `orders.0.candidate_against`) |
+| `4_speed_fuse8` (`mlx-native`, `MLX_MAX_FUSE_DISTANCE=8`, `SUPERSTEP=4`, `EVAL_EVERY=16`, `LAYOUT_CAPACITY=64`, 10 bricks) | 0 | 189 s | 2.27–2.63 | **PASS** — **`189.79 w/s` steady** (B0 `222.38`, B1 `203.06`), `exec_med=2.330 s`, `caller_med=1.374 s`, `out_med=1.863 s`, `admit_cpu_med=0.094 s`, `mlx_pk_max=3,653.1 MiB`, `warm_drv=8,133.2–8,148.6 MiB`, `0` warm rebuilds, `0` graphs |
+| `5_parity_audit_frames` (`--audit-frames`) | 1 | 71 s | 2.34–2.79 | **Origin is upstream of `narrow_pool`**: Brick 0 `precommit.frame.0.x` already differs by **`max_abs=0.007730`** (`110` changed, `0` flips); Brick 1 `frame.0.x` `0.1116` (`8` flips) → `proposed.against` **`13.8579`** (`46` flips) → `decoded.against` **`0.1160`** (`2,325` flips) |
+| `6_parity_first_diff` (`BASICMODEL_MLX_FIRST_DIFF=1`) | 1 | 48 s | 2.58–2.79 | **`aten.norm.ScalarOpt_dim` cleared**; next differing op is 1-ULP `aten.sin.default` (`ATen=0.0973614007`, `MLX=0.0973614082`, `max_abs=7.45e-9`, `inputs=(mul_66,)`) |
