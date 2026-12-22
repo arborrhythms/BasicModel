@@ -75,7 +75,7 @@ def test_recalled_birth_rebate_and_unused_cost_are_once_only():
     critic = OperatorCritic(('bind', 'remember'), 8, normalized=False)
     configure(store, critic, step)
     store.ltm_settled[:2] = False
-    store.ltm_choose_witness[:2].fill_(1.)
+    store.ltm_choose_witness.write((0, 1), torch.ones(2, critic.inputs))
     def settle(row, used):
         settle_birth(store, [row], used=used, cost=.05, rebate=.2)
         step.publish_offline()
@@ -397,3 +397,50 @@ def test_unnamed_competition_excludes_mentions_from_previous_documents_and_lanes
     assert ReferenceClose._discourse_menu(pool, menu, 0, 1) == {}
     assert list(ReferenceClose._discourse_menu(pool, menu, 0, 2)) == [3]
     assert list(ReferenceClose._discourse_menu(pool, menu, 0, 3)) == [1, 3]
+
+
+def test_birth_witness_storage_follows_births_through_cache_and_compaction():
+    from IdentityCredit import BirthRows
+    def table(capacity):
+        return BirthRows(SimpleNamespace(slots=torch.empty(0), capacity=capacity), 34730)
+    durable, resident = table(16384), table(4096)
+    assert sum(t.nbytes for bank in (durable, resident) for t in bank.buffers()) < 2**19
+    x = torch.randn(2, 34730).to(durable.values)
+    durable.write((16383, 0), x)
+    assert len(durable.values) == 3
+    rows = torch.tensor([0, 1, 2])
+    at = torch.tensor([0, 77, 16383])
+    resident.remap(durable, rows, at, reset=True)
+    resident.write((1,), x[:1])
+    durable.remap(resident, at, rows)
+    durable.remap(durable, rows, at, reset=True)
+    assert torch.equal(durable.index_select(0, rows), x[[1, 0, 0]])
+    assert len(durable.values) == 4
+    saved = durable.state_dict(prefix='birth.')
+    loaded = table(16384)
+    settled = durable.slots == 0
+    loaded.prepare(saved, 'birth', settled)
+    loaded.load_state_dict({k.removeprefix('birth.'): v for k, v in saved.items()})
+    assert torch.equal(loaded.index_select(0, rows), x[[1, 0, 0]])
+    legacy = {'birth': x}
+    small = table(2)
+    small.prepare(legacy, 'birth', torch.tensor([True, False]))
+    assert torch.equal(legacy['birth.values'][1:], x[1:])
+
+
+def test_ltm_birth_witness_survives_strict_reload_then_reset():
+    from IdentityCredit import configure
+    from Memory import LongTermMemory
+    def store():
+        obj = LongTermMemory(32, 16, percept_width=28, relation_capacity=32, episodic_concepts=2)
+        configure(obj, SimpleNamespace(names=('remember',), inputs=64), None)
+        return obj
+    a, b = store(), store()
+    a.append_idea(torch.randn(32), trust=.5)
+    a.ltm_choose_witness.write((0,), torch.randn(1, 64))
+    a.ltm_settled[0] = False
+    b.load_state_dict(a.state_dict(), strict=True)
+    assert not b.ltm_settled[0]
+    assert torch.equal(b.ltm_choose_witness.values, a.ltm_choose_witness.values)
+    b.reset()
+    assert b.ltm_settled.all() and len(b.ltm_choose_witness.values) == 1

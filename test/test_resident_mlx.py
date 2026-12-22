@@ -1048,6 +1048,7 @@ def test_native_superstep_matches_single_tick_and_catches_interior_failure(monke
         async_eval=lambda *a: None,
         eval=lambda *a: None,
         from_dlpack=lambda x: _FakeArray(x),
+        contiguous=lambda x: x,
         get_peak_memory=lambda: 0,
         clear_cache=lambda: None,
         set_cache_limit=lambda v: v,
@@ -1275,3 +1276,26 @@ def test_stage_sample_counts_and_cursor_include_opening_once_and_ignore_drain(mo
     assert eager[:2] == replay[:2] == ([3] + [4] * 8, 4)
     assert eager[2].shape == replay[2].shape == (4, 3, 2)
     assert torch.equal(eager[2], replay[2])
+
+
+def test_dlpack_contiguous_slice_still_has_offset(monkeypatch):
+    from types import SimpleNamespace
+    from NativeScan import _from_mlx, _torch_port
+
+    real = torch.from_dlpack
+    def strict(x):
+        if x.storage_offset():
+            raise ValueError("Expected zero byte_offset")
+        return real(x)
+    monkeypatch.setattr(torch, 'from_dlpack', strict)
+    mx = SimpleNamespace(contiguous=lambda x: x.contiguous(), arange=torch.arange,
+                         take=lambda x, ids, axis: x.index_select(axis, ids),
+                         eval=lambda *args: None)
+    x = torch.tensor([1., -0., 3., 4., 5.])[1:].reshape(2, 2)
+    assert x.is_contiguous() and x.storage_offset() != 0
+    for view in (x, x.T, x[1, 0]):
+        for port in (_torch_port(view), _from_mlx(mx, view)):
+            assert port.is_contiguous() and port.storage_offset() == 0
+            assert torch.equal(port.view(torch.int32), view.contiguous().view(torch.int32))
+    plain = x.clone()
+    assert _from_mlx(mx, plain).data_ptr() == plain.data_ptr()

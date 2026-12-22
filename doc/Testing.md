@@ -15775,3 +15775,99 @@ Ran all 5 sequential Metal gates on `ArborStudio.local` (`MPS bf16`,
 | `cost_pi_inverse` | `21.95 ms` (`1` call) | **`10.49 ms` (`2` calls)** | **`2.1×` faster** |
 | `commit` | `28.47 ms` (`1` call) | **`21.95 ms` (`1` call)** | **`1.3×` faster** |
 | Core 3 (`_choose_round + corrections + _online_credit`) | `2,491.45 ms` | **`723.81 ms`** | **`3.4×` faster (`-1.77 s`/brick)** |
+
+## Brick 0 witness storage and DLPack offsets
+
+CPU audit on 4caa4f657f plus the offset and storage changes, compared with
+detached worktrees at both reference commits. One thread, CPU, AMP and
+compilation off, autoload disabled, 7,700 MiB worker limit. All three runs
+used the Gate 2 command below with one brick, without `--require-warm`,
+under `HostReads.accelerator_rules()`. The census stopped on entry to the
+fifth WFF projection. A TorchDispatchMode tracked weak storage references
+for non-aliasing single-tensor results of at least 8 MiB, deduplicating
+storage addresses. These are live large allocations, not all tensors.
+RSS includes setup and allocator effects. All sizes are MiB.
+
+| CPU B48 S4 | 97a54ff98d | 87587e8c01 | revised |
+|---|---:|---:|---:|
+| durable + resident birth storage at startup | 4.96 | 1356.64 | 0.29 |
+| decision state + issuer + logs (old column shows CostTape state) | 12.09 | 203.40 | 114.37 |
+| live large storage at projection 1 | 3147.61 | 4640.57 | 3194.90 |
+| live large storage at projections 2–5 | 3291.39 | 5084.43 | 3448.08 |
+| peak process tree RSS through projection 5 | 6301.39 | 7642.81 | 5990.00 |
+
+The first projection saves 1445.67 MiB. Birth witnesses previously
+reserved 16,384 durable and 4,096 resident rows × 34,730 bf16 features.
+Each store now keeps a slot index and a zero sentinel plus one full row
+per recorded birth. Publication, cache refill, compaction and checkpoint
+migration preserve pending credit. Populated stores still pay for their
+actual witnesses. The pending decision cache keeps the issuer and state
+on all eight pages but retains log memberships only for the 48 live lanes.
+Terminal settlement derives them once from the stored states. Private
+packed updates now write the masked slots directly. Functional scans
+keep out-of-place updates. This avoids full-page index copies and a second
+set of full-page selections on private rounds. No change to chooser inputs,
+inverses, witness precision or candidate learning.
+
+At projection 5 the measured saving is 1636.35 MiB. WFF pinned values
+(394.50 MiB) and the idea cache (98.63 MiB) were present in both revisions.
+No individual large output in the census implicated the projection itself.
+The sparse credit path had lane-sized 12.72 MiB log tensors, with no
+full-domain expansion per WFF node. CPU did not reproduce an additional
+5.3 GiB of live tensors. The old 3147 MiB Metal reading was after the
+brick, whereas 8.44 GiB was an in-flight allocation failure. Their
+difference cannot be attributed to persistent state alone. Likewise the
+959.8 MiB MLX peak increase cannot be inferred from torch buffer sizes.
+Check both allocators on Metal before closing the gates.
+
+MLX export tries a contiguous view and handles a rejected byte offset
+with a fresh one-row gather, preserving bits including signed zero.
+Torch slices with offsets are packed before queue synchronization.
+CPU tests simulate a strict offset-rejecting consumer. MLX is unavailable
+locally. Large CPU pyramid sums now use the same single-lane reduction
+for a tile and its tail. The local run was single-threaded only.
+
+CPU verification covered attention RF, online credit, resident MLX, Metal
+gates, symbol access, identity credit, memory cache and deferred LTM writes.
+All 134 tests passed in 80.22 s (5,661.41 MiB peak RSS). The staged CPU
+bf16 replay of Gate 3 (`--engine stages-cpu --cpu-bf16`, same audit flags
+and trial) matched sequential execution exactly on both bricks including
+the audited samples. Reconstruction was 0.6927105188369751 and
+0.5424270629882812. Worker peak was 5,614.31 MiB.
+
+Full CPU Brick 0 without instrumentation or accelerator emulation
+(one brick, same packed flags, no warm gate) produced identical lane
+rounds and counts, 104 scheduled rounds, 544 words, 108 complete
+sentences, 78/78 WFF publications, one packet and input reconstruction
+0.6811903119087219 on both runs.
+
+| revision | peak RSS MiB | packed seconds | words/s |
+|---|---:|---:|---:|
+| 87587e8c01 | 5921.80 | 84.318 | 6.452 |
+| revised | 4918.22 | 82.547 | 6.590 |
+
+These are single cold CPU runs, unsuitable for steady speed claims.
+The doc link and document cover suites passed 170 tests.
+
+### Antigravity recheck
+
+Run sequentially on ArborStudio with the project virtual environment.
+Check exact motor parity, all four packed bricks with zero warm graphs,
+both parity bricks including sample counts, the B16 credit timings against
+723.81 ms combined, and the ten-brick native peak and warm rebuilds.
+
+```bash
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+export PYTHONPATH=/private/tmp/arbor-mx:bin:test
+# 1_metal_gates
+MODEL_COMPILE=none python -m pytest -q test/test_metal_gates.py
+# 2_packed_wff
+MODEL_COMPILE=inductor python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 747447410 --sigma-pi-cost-critic --bricks 4 --dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm
+# 3_parity_sigma_steps
+MODEL_COMPILE=none python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128 --out "$(mktemp -d)/receipts"
+# 4_profile_b16
+MODEL_COMPILE=inductor python test/bench_tree_pump.py --batch-size 16 --sentences-per-brick 4 --seed 1894309717 --sigma-pi-cost-critic --bricks 2 --profile-rounds
+# 5_speed_fuse8
+MODEL_COMPILE=mlx-native MLX_MAX_FUSE_DISTANCE=8 BASICMODEL_MLX_SUPERSTEP=4 BASICMODEL_MLX_EVAL_EVERY=16 BASICMODEL_MLX_LAYOUT_CAPACITY=64 python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 1 --sigma-pi-cost-critic --bricks 10 --prewarm-native --require-warm
+```

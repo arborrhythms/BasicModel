@@ -9,6 +9,29 @@ from contextlib import contextmanager
 import torch
 
 
+def _torch_port(x):
+    """DLPack layout for MLX. contiguous() alone can retain a slice offset."""
+    if x.storage_offset():
+        return x.clone(memory_format=torch.contiguous_format)
+    return x.contiguous()
+
+
+def _from_mlx(mx, x):
+    """Share packed arrays. A contiguous view can still start inside a buffer."""
+    packed = mx.contiguous(x)
+    try:
+        return torch.from_dlpack(packed)
+    except ValueError as exc:
+        if 'byte_offset' not in str(exc):
+            raise
+        # An identity gather produces fresh storage even for a contiguous
+        # slice. Unlike arithmetic copies it preserves signed zeros and NaNs.
+        flat = packed.reshape((1, -1))
+        copied = mx.take(flat, mx.arange(1), axis=0).reshape(packed.shape)
+        mx.eval(copied)
+        return torch.from_dlpack(copied)
+
+
 def _axis(x, dim, index):
     return (slice(None),) * (dim % x.ndim) + (index,)
 
@@ -471,9 +494,8 @@ def compile_step(step, inputs, *, loop=None, round_methods=None, allow_superstep
     def reference_input(x):
         if not isinstance(x, mx.array):
             return x
-        packed = mx.contiguous(x)
-        mx.eval(packed)
-        return torch.from_dlpack(packed).to(device)
+        mx.eval(x)
+        return _from_mlx(mx, x).to(device)
 
     class Trace(torch.fx.Interpreter):
         def run_node(self, node):
@@ -1080,6 +1102,7 @@ class NativeRuntime:
         from BreakPacket import current
         device = args[0].device
         fn, rebuild = self._method(key, build, args)
+        args = tuple(_torch_port(x) for x in args)
         # MPS and MLX submit to distinct command queues. DLPack shares
         # storage, not command order. Synchronize once at the handoff.
         if device.type == "mps":
@@ -1101,13 +1124,13 @@ class NativeRuntime:
         state, valid = _run_steps(mx, fn, state, fixed, count, valid)
         live_arrays = tuple(state[j] for j in live)
         mx.eval(*live_arrays, valid)
-        valid_t = torch.from_dlpack(valid)
+        valid_t = _from_mlx(mx, valid)
         if valid_t.device != device:
             valid_t = valid_t.to(device, non_blocking=True)
         current().require(valid_t, "MLX scan assertion or index overflow")
         outputs = []
         for a in live_arrays:
-            t = torch.from_dlpack(a)
+            t = _from_mlx(mx, a)
             outputs.append(t if t.device == device else t.to(device, non_blocking=True))
         elapsed = time.perf_counter() - bound
         self.last_call = {
@@ -1168,6 +1191,7 @@ def compile_page(graph, inputs, *, round_methods=None):
 
     def execute(*values, ticks=loop.count):
         with _allocator(mx, page=True) as keep:
+            values = tuple(_torch_port(x) for x in values)
             if any(x.device.type == 'mps' for x in values):
                 torch.mps.synchronize()
                 if not _keep_cache('MPS', keep):
@@ -1176,7 +1200,7 @@ def compile_page(graph, inputs, *, round_methods=None):
                 result = fn(tuple(mx.from_dlpack(x) for x in values), ticks,
                             os.getenv("BASICMODEL_PROFILE_STAGES") == "1")
                 execute.timings = fn.timings
-                return tuple(torch.from_dlpack(x) for x in result)
+                return tuple(_from_mlx(mx, x) for x in result)
             finally:
                 if not _keep_cache('MLX', keep):
                     mx.clear_cache()

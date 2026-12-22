@@ -36,6 +36,8 @@ _STATE = ('activity_config', 'ltm_window', '_has_trees', 'unresolved_trees')
 def _version(store):
     """What the columns of ``store`` hold, or ``None`` where no version is kept."""
     columns = [getattr(store, name) for name in store.columns]
+    if hasattr(store, 'ltm_settled'):
+        columns.extend(store.ltm_choose_witness.buffers())
     if any(column.is_inference() for column in columns):
         return None
     return (len(store), *((id(column), column._version) for column in columns))
@@ -63,7 +65,7 @@ class IdeaCache:
                 from IdentityCredit import configure
                 configure(store, durable._birth_critic, durable._birth_session)
             for name in store.columns:
-                if name in ('ltm_choose_witness', 'ltm_settled'):
+                if name == 'ltm_settled':
                     continue
                 column = getattr(durable, name)
                 setattr(store, name, column.new_empty((store.capacity, *column.shape[1:])))
@@ -208,6 +210,8 @@ class IdeaCache:
             at = durable.row_names.new_tensor(seats)
             for name in store.columns:
                 getattr(durable, name).index_copy_(0, at, getattr(store, name)[:len(names)])
+            if hasattr(store, 'ltm_settled'):
+                durable.ltm_choose_witness.remap(store.ltm_choose_witness, at, torch.arange(len(at), device=at.device))
             durable._write_count(end)
             durable._has_trees = store._has_trees
             durable.rebuild_after_publication()
@@ -283,6 +287,8 @@ class IdeaCache:
         at = durable.row_names.new_tensor(list(rows))
         for name in store.columns:
             getattr(store, name)[:len(at)].copy_(getattr(durable, name).index_select(0, at))
+        if hasattr(store, 'ltm_settled'):
+            store.ltm_choose_witness.remap(durable.ltm_choose_witness, torch.arange(len(at), device=at.device), at, reset=True)
         store._write_count(len(at))
         store.rebuild_after_publication()
         self._stamp = _version(durable)

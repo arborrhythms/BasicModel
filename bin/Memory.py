@@ -2545,9 +2545,8 @@ class Memory(MemoryStore, nn.Module):
                 written.append(row)
             seats = tuple(written[index] for index in roots)
             if witnesses is not None and hasattr(self, 'ltm_settled'):
-                for row, witness in zip(seats, witnesses, strict=True):
-                    self.ltm_choose_witness[row].copy_(witness)
-                    self.ltm_settled[row] = False
+                self.ltm_choose_witness.write(seats, witnesses)
+                self.ltm_settled[list(seats)] = False
             return dict(roots=seats)
 
         def operands_of(self, row):
@@ -2631,6 +2630,9 @@ class Memory(MemoryStore, nn.Module):
             temporal = self.__dict__.get('_temporal_owner')
             if temporal is not None and temporal() is not None and len(keep_sorted) < n_before:
                 temporal().forget_heads(self.row_names[keep], relations=False)
+            if hasattr(self, 'ltm_settled'):
+                births = self.ltm_choose_witness
+                births.remap(births, torch.arange(len(keep), device=keep.device), keep, reset=True)
             prev_names_cache = self.__dict__.get('_name_cache') if not torch.compiler.is_compiling() else None
             prev_ref_cache = self.__dict__.get('_referent_cache') if not torch.compiler.is_compiling() else None
             for name in self.columns:
@@ -5092,7 +5094,7 @@ class LongTermMemory(Memory, Memory.Ideas):
         from RowTime import name_row
         self.slots[row].copy_(point)
         if hasattr(self, 'ltm_settled'):
-            self.ltm_choose_witness[row].zero_()
+            self.ltm_choose_witness.slots[row] = 0
             self.ltm_settled[row] = True
         self._write_name(row, name_row(self))
 
@@ -5118,7 +5120,7 @@ class LongTermMemory(Memory, Memory.Ideas):
         if end > self.capacity:
             raise OverflowError('LTM0 construction capacity exhausted')
         if hasattr(self, 'ltm_settled'):
-            self.ltm_choose_witness[first:end].zero_()
+            self.ltm_choose_witness.slots[first:end].zero_()
             self.ltm_settled[first:end] = True
         names = torch.cat([names for _, _, names, _ in selections])
         referents = torch.cat([refs for _, _, _, refs in selections])
@@ -5220,8 +5222,10 @@ class LongTermMemory(Memory, Memory.Ideas):
         self._import_legacy_orders(state, prefix)
         if hasattr(self, 'ltm_settled') and prefix+'ltm_settled' not in state:
             state[prefix+'ltm_settled'] = torch.ones_like(self.ltm_settled)
-            state[prefix+'ltm_choose_witness'] = torch.zeros_like(self.ltm_choose_witness)
         allowed={*self.columns,*self.auxiliary}
+        if hasattr(self, 'ltm_settled'):
+            self.ltm_choose_witness.prepare(state, prefix+'ltm_choose_witness', state[prefix+'ltm_settled'])
+            allowed.update(('ltm_choose_witness.slots', 'ltm_choose_witness.values'))
         for key in tuple(state):
             if key.startswith(prefix) and key[len(prefix):] not in allowed:
                 state.pop(key)

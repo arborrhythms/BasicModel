@@ -1618,7 +1618,7 @@ class Attends:
             net = s.attention_network
             viterbi_carry = OnlineCredit.empty(inputs.current, B_init * segments,
                                               net.critic.inputs, net.width if net.downward is not None else 0,
-                                              critic=net.critic)
+                                              critic=net.critic, batch=B_init)
             session.begin_online(net, B_init * segments)
             if parallel:
                 viterbi_carry = viterbi_carry.parallel(STMChunks.entries(grammar[2][0]))

@@ -7,6 +7,15 @@ import torch
 import torch.nn.functional as F
 
 
+def _lane_sum(x):
+    flat = x.flatten(1)
+    # OpenMP changes the reduction tree when one lane is presented alone.
+    # Use that same single-lane kernel for large CPU reductions in tiles.
+    if x.device.type == 'cpu' and flat.size(1) >= 32768:
+        return torch.cat([row.sum(-1) for row in flat.split(1)])
+    return flat.sum(-1)
+
+
 def match(put: torch.Tensor, wanted: torch.Tensor, axes: list[int]) -> tuple[torch.Tensor, torch.Tensor]:
     # Pad one lane tile at a time. The dyadic tree never crosses lanes.
     if put.size(0) == wanted.size(0) and put.size(0) > 1 and 0 not in axes:
@@ -23,9 +32,9 @@ def match(put: torch.Tensor, wanted: torch.Tensor, axes: list[int]) -> tuple[tor
         size = 1 << max(0, (max(put.shape[axis], wanted.shape[axis]) - 1).bit_length())
         pads = lambda t: [0, 0] * (t.ndim - 1 - axis) + [0, size - t.shape[axis]]
         put, wanted = F.pad(put, pads(put)), F.pad(wanted, pads(wanted))
-    total = wanted.flatten(1).sum(-1)
+    total = _lane_sum(wanted)
     levels = max(put.shape[axis].bit_length() - 1 for axis in axes)
-    overlap = lambda: torch.minimum(put, wanted).flatten(1).sum(-1)
+    overlap = lambda: _lane_sum(torch.minimum(put, wanted))
     if levels == 0:
         return overlap(), total
     # Collect one scalar per lane per level. Fold coarse to fine so

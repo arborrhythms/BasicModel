@@ -68,6 +68,79 @@ def stage(owner, step, fn):
     fn()
 
 
+class BirthRows(torch.nn.Module):
+    """Full-width witnesses for recorded births only. Slot zero means absent.
+
+    Row movement and publication happen at the memory boundary. Reads during
+    settlement are ordinary indexed tensor reads, including for missing rows.
+    """
+    def __init__(self, store, width):
+        super().__init__()
+        self.register_buffer('slots', store.slots.new_zeros(store.capacity, dtype=torch.long))
+        self.register_buffer('values', store.slots.new_zeros((1, width), dtype=witness_dtype()))
+
+    @property
+    def shape(self):
+        return torch.Size((len(self.slots), self.values.size(1)))
+
+    def index_select(self, dim, rows):
+        return self.values.index_select(dim, self.slots.index_select(0, rows))
+
+    def write(self, seats, witnesses):
+        if len(seats) != len(witnesses):
+            raise ValueError('missing birth witness')
+        if seats:
+            rows = self.slots.new_tensor(seats)
+            self._replace(rows, rows, witnesses.detach().to(self.values), False)
+
+    def remap(self, source, rows, take, *, reset=False):
+        # Gather before recycling slots, including self-compaction.
+        if len(source.values) == 1:
+            if reset:
+                self.slots.zero_()
+                self.values = self.values.new_zeros(1, self.values.size(1))
+            else:
+                self.slots.index_fill_(0, rows, 0)
+            return
+        slots = source.slots.index_select(0, take)
+        live = slots.nonzero().flatten()
+        self._replace(rows, rows[live], source.values.index_select(0, slots[live]), reset)
+
+    def _replace(self, rows, written, values, reset):
+        if reset:
+            self.slots.zero_()
+        else:
+            self.slots.index_fill_(0, rows, 0)
+        keep = self.slots.nonzero().flatten()
+        self.values = torch.cat((self.values[:1], self.index_select(0, keep), values))
+        ids = torch.cat((keep, written))
+        self.slots.index_copy_(0, ids, torch.arange(1, len(ids)+1, device=ids.device))
+
+    def prepare(self, state, key, settled):
+        slots, values = key+'.slots', key+'.values'
+        if key in state:
+            dense = state.pop(key)
+            if dense.shape != self.shape:
+                raise ValueError('incompatible birth witness width')
+            rows = (~settled).nonzero().flatten()
+            state[slots] = torch.zeros_like(settled, dtype=torch.long)
+            state[slots][rows] = torch.arange(1, len(rows)+1, device=rows.device)
+            state[values] = torch.cat((dense.new_zeros(1, self.shape[1]), dense[rows]))
+        if slots not in state and values not in state and bool(settled.all()):
+            state[slots] = torch.zeros_like(self.slots)
+            state[values] = self.values.new_zeros(1, self.shape[1])
+        if slots not in state or values not in state:
+            raise ValueError('missing birth witness checkpoint')
+        s, v = state[slots], state[values]
+        if (s.shape != self.slots.shape or s.dtype != self.slots.dtype or
+                v.shape[1:] != self.values.shape[1:] or v.dtype != self.values.dtype or
+                not 1 <= len(v) <= len(s)+1 or not bool(torch.isfinite(v).all()) or
+                bool(v[0].any()) or bool(((s < 0) | (s >= len(v)) | ((s == 0) & ~settled)).any())):
+            raise ValueError('invalid birth witness checkpoint')
+        if self.values.shape != v.shape:
+            self.values = self.values.new_empty(v.shape)
+
+
 def configure(store, critic, session):
     if 'remember' not in critic.names:
         return
@@ -75,10 +148,9 @@ def configure(store, critic, session):
     object.__setattr__(store, '_birth_critic', critic)
     if hasattr(store, 'ltm_settled'):
         return
-    shape = (store.capacity, critic.inputs)
-    store.register_buffer('ltm_choose_witness', store.slots.new_zeros(shape, dtype=witness_dtype()))
+    store.ltm_choose_witness = BirthRows(store, critic.inputs)
     store.register_buffer('ltm_settled', store.slots.new_ones(store.capacity, dtype=torch.bool))
-    store.columns = (*store.columns, 'ltm_choose_witness', 'ltm_settled')
+    store.columns = (*store.columns, 'ltm_settled')
 
 
 @torch.no_grad()

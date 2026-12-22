@@ -380,19 +380,27 @@ class OnlineCredit(NamedTuple):
     """
     pending: Decision
     chain: ClosedChain | None = None
+    live_logs: torch.Tensor | None = None
 
     @classmethod
-    def empty(cls, like, lanes, width, control, *, critic=None):
+    def empty(cls, like, lanes, width, control, *, critic=None, batch=None):
         def zeros(*shape, dtype=torch.float32):
             return torch.zeros(lanes, *shape, dtype=dtype, device=like.device)
         idx = zeros(dtype=torch.long) - 1
+        live_logs = None
         cache = {}
         if critic is not None:
             n, h = critic.cost_pi.shape[:2]
-            cache = dict(logs=zeros(2, width), positive=zeros(n, h), negative=zeros(n, h),
+            # Only the current episode can bootstrap. Keep its exact logs
+            # hot and rematerialize terminal logs once from frozen states.
+            if batch is not None and batch < lanes:
+                live_logs = idx.new_zeros((batch, 2, width), dtype=torch.float32)
+            cache = dict(logs=zeros(2, width) if live_logs is None else None,
+                         positive=zeros(n, h), negative=zeros(n, h),
                          logits=zeros(n))
         return cls(Decision(zeros(width), idx, zeros(), idx.clone(), zeros(dtype=torch.bool),
-                            idx.clone(), idx.clone(), zeros(control), zeros(dtype=torch.bool), **cache))
+                            idx.clone(), idx.clone(), zeros(control), zeros(dtype=torch.bool), **cache),
+                   live_logs=live_logs)
 
     def parallel(self, roots):
         return self._replace(pending=self.pending._replace(
@@ -405,6 +413,8 @@ class OnlineCredit(NamedTuple):
 
     def bootstrap(self, session, network, turn, episode, active, q, legal):
         prior = self.pending.rows(self.address(episode))
+        if self.live_logs is not None:
+            prior = prior._replace(logs=self.live_logs)
         # A later decision replaces the pending slot. Settle a gap at its
         # actual step cost, without borrowing a non-adjacent successor.
         replace = active & legal.any(1) & prior.active & (prior.episode == episode)
@@ -428,13 +438,24 @@ class OnlineCredit(NamedTuple):
                 return None
             mask = active.view(-1, *([1] * (bank.ndim - 1)))
             new = torch.where(mask, value.detach().to(bank), bank.index_select(0, slot))
+            # Packed eager rounds own the page and already mask idle lanes.
+            # Traced scans and speculative rounds still need functional writes.
+            if write_if is not None:
+                return bank.index_copy_(0, slot, new)
             return bank.index_copy(0, slot, new)
         arrivals = Decision(features, action, cost, episode, active, motor, turn.expand_as(action),
                             old.state[slot, :width], linked, concurrent, *(receipt or ()))
-        return self._replace(pending=Decision(*map(put, old, arrivals)))
+        logs = self.live_logs
+        if logs is not None:
+            logs = torch.where(active[:, None, None], receipt[0].detach(), logs)
+        return self._replace(pending=Decision(*map(put, old, arrivals)), live_logs=logs)
 
     def close(self, session, network, terminal, inverse_weight):
         pending = self.pending
+        if self.live_logs is not None:
+            with torch.autocast(pending.state.device.type, enabled=False):
+                logs = network.critic.memberships(pending.state)
+            pending = pending._replace(logs=logs)
         end = pending.terminal(terminal)
         if self.chain is not None:
             end = end + inverse_weight * self.chain.loss(session, inverse_weight)
