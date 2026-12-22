@@ -1916,6 +1916,14 @@ class Attends:
                 buffer = buffer._replace(surface=surface)
             closing = (rule >= 0) & ~(cur_live & ~state.accepted).any(-1)
             if not parallel:
+                origin_scope = grammar[2][1][17]
+                if bind_scorer is not None and pool_carry is not None and state.chooser.r_reduce:
+                    from ChunkJournal import bind_available
+                    selected = ((rule >= 0) & (rule < state.chooser.r_reduce)
+                                & state.chooser._bind_rules[rule.clamp(0, state.chooser.r_reduce-1)].bool())
+                    refused = selected & ~bind_available(grammar[2][0], grammar[2][1][20], pool_carry[4])
+                    rule = rule.masked_fill(refused, -1)
+                    step_failed = step_failed + refused.long()
                 lesson = GraphTree.observe(self.model, state.chooser, rule, column, grammar,
                                            rounds_left=state.limit - column, closing=closing)
                 grammar, inputs, node, seed, missed = GraphTree.attach(
@@ -1933,8 +1941,19 @@ class Attends:
                 binding = ((node >= 0) & (rule >= 0) & (rule < state.chooser.r_reduce)
                            & state.chooser._bind_rules[rule.clamp(0, state.chooser.r_reduce-1)].bool())
                 order = (operand(STMChunks.ROWS)[:, None] >= tree_state[STMChunks.BLOCK_ENDS]).sum(1)
-                pool_carry = bind_round(pool_carry, bind_scorer, binding, operand(STMChunks.BUFFER),
+                from ChunkJournal import record_graph_bind
+                identity = STMChunks.gather(tree_state[STMChunks.IDENTITY], at)
+                reserved = pool_carry[4]
+                content = operand(STMChunks.BUFFER)
+                pool_carry = bind_round(pool_carry, bind_scorer, binding & (identity > 0), content,
                                         operand(STMChunks.WHERE), operand(STMChunks.TRUTH), order)
+                published = binding & (pool_carry[4] & ~reserved).any(1)
+                missed = missed + (binding & ~published).long()
+                _, lang, feedback = grammar[2]
+                records, values = record_graph_bind(lang[20], lang[19], column, origin_scope,
+                                                    identity, order, content, published)
+                lang = (*lang[:19], values, records, *lang[21:])
+                grammar = (*grammar[:2], (tree_state, lang, feedback), *grammar[3:])
             history = inputs.history
             # Keep the common history clock. No occurrence action
             # was sampled and there is no look policy to credit.
@@ -3159,6 +3178,12 @@ class Attends:
                     executable = torch.where(needs_pair[None], (depth >= 2)[:, None], (depth >= 1)[:, None])
                     swaps = torch.cat((chooser._pair_rewrite_rules, needs_pair.new_zeros(chooser.r_apply)))
                     executable = torch.where(swaps[None], STMChunks.binary_roots(held_stack).any(-1)[:, None], executable)
+                    if (pool_carry is not None and len(pool_carry) == 11 and chooser.r_reduce
+                            and not getattr(self.model, 'parallel_wff', False)):
+                        from ChunkJournal import bind_available
+                        available = bind_available(held_stack, grammar[2][1][20], pool_carry[4])
+                        bind_mask = F.pad(chooser._bind_rules.bool(), (0, chooser.r_apply))
+                        rules = rules & (~bind_mask[None] | available[:, None])
                     rule_exec = free[:, None] & executable
                     if not learned:
                         rules = rules & rule_exec

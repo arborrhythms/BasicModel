@@ -133,9 +133,15 @@ def focus_idea(emphasis, geometry, budget=FOCUS_BUDGET):
     if len(widths) > 1 and sum(widths[1:]):
         live = live & (torch.arange(score.size(1), device=score.device) >= widths[0])[None]
     score = torch.where(live, score, 0.)
+    if budget == 0:
+        return torch.zeros_like(emphasis)
     if budget < score.size(1):
-        top = score.topk(budget, 1).indices
-        named = torch.zeros_like(score, dtype=torch.bool).scatter(1, top, True) & (score > 0)
+        # topk's tie indices differ between ATen and MLX. Use only the
+        # cutoff value and give remaining seats to the earliest equal rows.
+        cutoff = score.topk(budget, 1).values[:, -1:]
+        above, tied = score > cutoff, score == cutoff
+        left = budget - above.sum(1, keepdim=True, dtype=torch.int32)
+        named = above | (tied & (cutoff > 0) & (tied.cumsum(1, dtype=torch.int32) <= left))
     else:
         named = score > 0
     return torch.where(named[..., None], emphasis, 0.)

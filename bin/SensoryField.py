@@ -19,8 +19,22 @@ def _rational(bottom_up, top_down, b, alpha):
     attachment (``alpha`` 0) it is ``I (b + O) / (b + 1)``: absent
     evidence stays exactly absent, and attention wide open on a lane
     leaves that lane exactly as it came."""
-    if math.isinf(b):
+    if torch.compiler.is_compiling() and not torch.is_tensor(b):
+        # Dynamo can specialize a symbolic float as finite even when a
+        # later call passes infinity. Keep that decision in the graph.
+        b = torch.scalar_tensor(b, device=bottom_up.device, dtype=torch.float32)
+    if torch.is_tensor(b):
+        # Avoid inf / inf, including in the unselected branch of where.
+        infinite = b == math.inf
+        finite = b.masked_fill(infinite, 0.)
+        result = _finite_rational(bottom_up, top_down, finite, alpha)
+        return torch.where(infinite, bottom_up, result)
+    if b == math.inf:
         return bottom_up * torch.ones_like(top_down)
+    return _finite_rational(bottom_up, top_down, b, alpha)
+
+
+def _finite_rational(bottom_up, top_down, b, alpha):
     if alpha == 0:
         # Factor the waking gain first so an open pole is exactly neutral.
         return bottom_up * ((b + top_down) / (b + 1.))
@@ -70,7 +84,11 @@ def combine_top_down(bottom_up, top_down, b=1.0, alpha=0.0, mode='rational'):
     takes: ``'multiplicative'`` (a gate, in which attention against a lane
     with nothing for it takes the lane away), ``'quadratic'`` and
     ``'linear'``."""
-    if not (b >= 0 and 0 <= alpha < float('inf')):
+    if torch.is_tensor(b):
+        torch._assert_async((b >= 0).all(), 'world weight must be nonnegative')
+    elif not b >= 0:
+        raise ValueError('blend weights must be nonnegative with finite alpha')
+    if not 0 <= alpha < math.inf:
         raise ValueError('blend weights must be nonnegative with finite alpha')
     if mode != 'rational' and alpha > 1:
         raise ValueError('comparison modes require alpha in [0, 1]')

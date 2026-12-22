@@ -72,6 +72,8 @@ def probe(trial, mode):
         if previous is not None:
             counts['programs'] += 1
             counts['requested_leaves'] += len(result)
+            counts['source_positions'] += int((program.source_positions >= 0).sum())
+            counts['lexical_ids'] += int((program.word_ids >= 0).sum())
             counts['kept_binds'] += sum(kind == 1 and
                 language._compose_binary_rules[op].method_name == 'bind'
                 for kind, op, _ in program.actions.tolist())

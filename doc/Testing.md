@@ -14441,3 +14441,197 @@ Strict parity breakdown (`3_parity_brick`, `/tmp/int-arbor-merged/parity_run`):
 |---:|---|---:|---|
 | 0 | `0.69992936 / 0.69992721` | 21 | `4.2096e-6` (`conceptualSpaces.0.concept_parts_layer.orders.0.candidate_weight`, `small_fp32_same_support=False`) |
 | 1 | `0.54494619 / 0.54498875` | 23 | `0.11603826` (`conceptualSpaces.0.concept_parts_layer.orders.0.candidate_against`; `orders.0.candidate_weight` `0.08199058`, zero `what.W` diffs) |
+
+## Item 1.0 CPU checks after the 353908b898 Metal run
+
+Base `a6fb041ea0`, branch `codex/item10-finish`. CPU only, one thread per
+worker, two workers maximum, automatic termination at 7,700 MiB process-tree
+RSS. These results do not certify the [Metal gates](#arborstudio-re-verification-353908b898).
+
+### Packed WFF and motor receipts
+
+The new dynamic fullgraph test reproduced Dynamo rejecting the Python
+boolean from `math.isinf`. A plain scalar equality check also produced
+NaNs when a previously finite weight became infinite. The compiled path
+now lifts a scalar weight onto the field device, substitutes a finite
+operand before division and selects the identity on infinite lanes.
+The test exercises both `focus_field` and `combine_top_down` at two sizes
+with scalar and tensor weights (zero, nine and infinity).
+
+The full journal previously evaluated sigmoid over all 23,470 fields
+while the packed journal used only the motor's addressable prefix.
+The two also had different row strides for the saved column slices.
+Both now enter the same arithmetic with contiguous columns and the
+same field width. CPU matched before and after. Only Metal can establish
+whether this resolves the 15/224 discrepancies at 1.455e-11. The original
+zero-tolerance check remains in force.
+
+### Resident parity and speed
+
+CPU bf16 `stages-cpu` matched the sequential run exactly on both bricks
+of trial 1958787893 with unexplained mass and place auditing, before
+and after the replay changes (4,255.0 and 5,653.8 MiB process peaks).
+The Metal first divergence remains unlocated. In particular, the final
+candidate deltas do not identify the first failing operation. The focus
+budget previously depended on backend-specific top-k tie indices. It
+now uses the cutoff value and gives equal rows the remaining seats in
+address order. A strict lead continues to win.
+
+The native FX pass removes identity views, redundant whole-slice
+overwrites and dead expressions before unrolling. The CPU reference
+uses the same pass. B=48 S=4 first captured round, CPU metadata only,
+trial 1478327375, same prewarm settings as the [host profile](#warm-host-work).
+
+| Metric | Base | 2492311c2e |
+|---|---:|---:|
+| FX nodes | 8,837 | 8,416 |
+| Alias / slice / select | 248 / 565 / 266 | 0 / 434 / 229 |
+| mm / bmm bytes | 6,067,552 / 67,621,632 | 6,067,552 / 67,621,632 |
+| cat / stack bytes | 94,311,477 / 26,868,288 | 94,311,477 / 26,868,288 |
+| slice_scatter bytes | 124,654,656 | 124,654,656 |
+| Process peak MiB | 5,634.8 | 5,081.0 |
+
+The text drain reuses private no-grad distance tiles in axis order
+and writes masked probabilities directly to the output. Native scan
+delivery requests nonblocking device copies after MLX evaluation.
+One profiled CPU reference run per checkout, B=4 S=2, 79 measured ticks,
+28 words, zero warm graphs or rebuilds. Both measured reconstruction
+values were 0.6278401613235474. Profile timing includes allocator and
+host-load variability, including a concurrent lesson on the branch.
+
+| Revision | words/s | wall s | execute s | outside s | admission CPU s | peak MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| a6fb041ea0 | 4.5419 | 6.1649 | 5.0968 | 1.0681 | 0.3318 | 4,710.6 |
+| 2492311c2e | 5.9803 | 4.6820 | 3.8194 | 0.8627 | 0.2831 | 5,476.9 |
+
+The profiled process peak increased. Use the [five ArborStudio commands](#arborstudio-recheck-for-antigravity)
+with a fresh output directory. Require exact motor receipts, four packed
+bricks with no warm graphs, cache-128 driver headroom against the prior
+9,250.2 MiB high, exact replay and at least 200 steady words/s with fuse=8.
+If replay differs, run this extra diagnostic outside the timing gate.
+
+```bash
+BASICMODEL_MLX_FIRST_DIFF=1 python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --out "$(mktemp -d)/first-diff"
+```
+
+It evaluates the lowered operations individually against ATen on matching
+operands, stopping on the first unequal checked output. It excludes
+mutations, uninitialized allocations and storage-dependent views. It
+disables fusion and synchronizes frequently. A clean result there still
+leaves fused arithmetic and differences in incoming port values to check.
+
+### Stage 5 transaction and learning checks
+
+A graph bind reserves an own mention and journals its positive result
+handle, operand values and source metadata. The handle of a new mention
+cannot be its own antecedent. Repeated or capacity-refused binds cannot
+replace earlier transactions. Physical source positions are separate from
+word identities, which remain -1 in an empty lexicon. A private slot
+never counts as a resolved answer.
+
+The first 64-document diagnostic produced 212 attempts, 32 reservations
+and zero requested leaves. Refusing repeated heads exposed an unwritten
+self-reference during close. Separating the result from its antecedent
+fixed that error. An early edit surcharge on the raw execution receipt
+failed the independent pricing check (41/42 prerequisites) and both
+jobs were stopped. On 91554a8b90, removing the unchanged-phase proxy
+without pricing non-reducing edits passed 42/42 per arm but scored
+0 resolved and 0 correct in every family. Each arm pushed 164 times and
+repeated one other column 6,316 times (off cost 52, off bind 40,
+on cost 44, on bind 44), with zero requests on graded mentions.
+
+On 2492311c2e the learner prices swaps and unary edits separately from
+the raw failure receipt. A rejected bind pays its actual failure charge.
+The controlled `test/stage5_bind_probe.py --mode first --trial 1478327375`
+pilot used 64 training and four evaluation documents. Four replay choices
+and 28 voluntary binds yielded 32 attachments, 32 fresh slots, 32 kept
+binds, four of 12 programs with handles and 32 requested leaves. All
+92 leaves had physical addresses, zero had durable word IDs. The direct
+graph writer does not invoke the legacy ChunkJournal.apply. This pilot
+is excluded from held-out scores.
+
+The separate voluntary probe (`--mode free`, same pilot trial) also
+kept 32/32 voluntary binds and produced 32 requests in four of 12
+programs, with 92/92 source positions and no lexical IDs. Peak RSS was
+4,894.7 MiB free and 4,250.3 MiB controlled.
+
+Fresh trial 2079723375, repeated across the pricing revisions. Run each
+pump setting with its own output directory and both critic arms. The
+same brick weights serve all streams until publication.
+
+```bash
+export BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 PYTHONPATH=bin:test
+for pump in no-two-way-pump two-way-pump; do
+  python test/stage5_learning.py --trial 2079723375 --batch-size 4 --epochs 1 --bias inherited --normalize-concepts --"$pump" --out "$(mktemp -d)/stage5"
+done
+```
+
+2492311c2e trained all 494 documents per arm, evaluated all 52 and
+failed both gates. Each prerequisite run passed 44/44. Peaks were
+5,647.2 MiB off and 5,700.0 MiB on. Counts are resolved / correct.
+
+| Family | Cases | Off cost | Off bind | On cost | On bind |
+|---|---:|---:|---:|---:|---:|
+| Pronoun | 32 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Determiner | 8 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Determiner conflict | 4 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Same kind | 8 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+| Pump and critic | Held-out actions (column × count) | Graded mentions with source position | Graded requests |
+|---|---|---:|---:|
+| Off cost | 32 × 6,316, 57 × 164 | 6/196 | 0 |
+| Off bind | 1 × 161, 22 × 1,866, 33 × 161, 57 × 2,194 | 193/196 | 0 |
+| On cost | 1 × 164, 34 × 164, 35 × 996, 57 × 1,324 | 196/196 | 0 |
+| On bind | 1 × 164, 21 × 164, 35 × 1,117, 57 × 1,445 | 196/196 | 0 |
+
+The off cost arm repeatedly chose column 32 without a binding critic.
+Both bind arms retained most or all mention addresses but never chose
+column 32 in the full evaluation. Three off-bind mentions had unjoined
+roots. The other 193 and all 196 on-bind mentions lacked an individual
+request. Keep twoWayPump opt-in.
+
+### Stage 5 prefix bisection
+
+Same trial, model and 52 held-out documents. Only the number of public
+training documents changed. The first 64 are singletons. Documents
+65–128 are factorial support. On a four-document diagnostic, the off
+bind arm selected column 32 twelve times at 84 and 88, zero at 92, 100
+and 108. Re-evaluating all 52 confirmed the transition between 88 and 92.
+
+| Documents | Pump | Held-out actions (column × count) | Requested mentions | Resolved | Correct | Peak MiB |
+|---|---|---|---:|---:|---:|---:|
+| 64 | off | 1 × 159, 22 × 1,677, 27 × 163, 32 × 163, 57 × 2,005 | 195 | 19 | 12 | 3,350.6 |
+| 64 | on | same as off | 195 | 19 | 12 | 3,183.0 |
+| 88 | off | 1 × 157, 27 × 163, 32 × 163, 39 × 1,845, 57 × 2,173 | 195 | 19 | 12 | 4,244.4 |
+| 92 | off | 1 × 161, 27 × 161, 39 × 1,940, 57 × 2,268 | 0 | 0 | 0 | 4,222.9 |
+| 128 | off | 1 × 164, 20 × 2,166, 57 × 2,330 | 0 | 0 | 0 | 4,382.2 |
+| 256 | off | 1 × 164, 35 × 1,578, 36 × 164, 57 × 1,906 | 0 | 0 | 0 | 4,378.5 |
+
+At both 64 and 88 the resolved/correct breakdown was pronoun 0/0,
+determiner 7/4, conflict 4/4 and same kind 8/4. At 64 all 32 pronouns
+had complete, distinct candidate references but selected a third address.
+The journal can publish a mention's own handle. Its soft hub links do
+not supply a discrete antecedent to the clause writer. Do not report
+an own mention as coreference. The next loss is separate. Documents
+89–92 are “a small dog” followed by runs, sleeps, waits and moves.
+Inspect the chooser update on this batch before attributing the loss
+to one word or changing the pump default. These are diagnostic training
+lengths. The 494-document gate remains binding.
+
+```bash
+for n in 88 92; do
+  python test/identity_measurement.py --stage5 bind --out "$(mktemp -d)/bind" --train-limit "$n" --epochs 1 --batch-size 4 --normalize-concepts --unexplained-mass --seed 2079723375 --no-two-way-pump
+done
+```
+
+### Focused CPU suites
+
+On 2492311c2e, 156 passed with two warnings in 126.36 s (4,937.9 MiB)
+across Metal gates, order contract, identity credit, identity corpus,
+Stage 5 boundary, symbol access, no-backprop everywhere, two-way pump,
+sensory field and paired host. Resident MLX, MLX training and brick
+engine passed 91 with one warning in 204.39 s (6,288.7 MiB). The separate
+axis-sharing and gap softmax check passed in 5.29 s (521.1 MiB).
+The 84/108 diagnostic launches briefly overlapped the end of the
+256-document run by five seconds. Each worker stayed below its cap.
+Document links and covers passed 168/168 in 30.98 s (561.5 MiB).

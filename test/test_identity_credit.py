@@ -265,3 +265,49 @@ def test_balance_applies_only_to_exploration_and_preserves_menu():
     reference = stage_choices(*args, 0., cost_critic=True)
     assert torch.equal(greedy['action'], reference['action'])
     assert torch.equal(greedy['logits'], reference['logits'])
+
+
+def test_graph_bind_retains_shift_and_never_selects_its_own_slot():
+    import ChunkJournal as journal
+    from Memory import STMChunks as C
+
+    identity = torch.tensor([17, 17, 21])
+    reserved = torch.tensor([[True, False], [True, True], [False, False]])
+    state = {C.IDENTITY: identity[:, None], C.DEPTH: torch.tensor([1, 1, 0]),
+             C.ROOTS: torch.zeros(3, 1, dtype=torch.long)}
+    records = torch.zeros(3, 4, journal.RECORD_WIDTH, dtype=torch.long)
+    values = torch.zeros(3, 4, 4 * 8 + 3)
+    column = torch.tensor([2, 2, 2])
+    accepted = journal.bind_available(state, records, reserved)
+    assert accepted.tolist() == [True, False, False]
+    scope = torch.zeros(3, 1, journal.SCOPE_WIDTH, dtype=torch.long)
+    scope[:, 0, journal.IDENTITY] = identity
+    scope[:, 0, journal.SOURCE] = -6
+    scope[:, 0, journal.WORD] = -1
+    scope[:, 0, journal.RESOLVED] = 1
+    contents = torch.rand(3, 8)
+    records, values = journal.record_graph_bind(records, values, column, scope,
+        identity, torch.zeros_like(identity), contents, accepted)
+    assert not journal.bind_available(state, records, reserved).any()
+    assert not records[1:].any() and not values[1:].any()
+    row = records[0, 2]
+    assert row[2:7].tolist() == [17, -1, -1, -1, -1]
+    assert torch.equal(values[0, 2, :8], contents[0])
+    origins, leaves = journal.identity_origins(identity[:1], torch.zeros(1, 3, dtype=torch.long),
+        row[12:36].reshape(2, -1), row[None], accepted[:1], torch.tensor([2, 5]))
+    assert origins.tolist() == [[4, 5, 1]]
+    assert leaves.tolist() == [0, 1]
+
+
+def test_local_forest_charge_exempts_kept_binds_and_does_not_double_charge_failures():
+    # Local rule 0 reduces, 1 swaps, 2 binds, 3 is unary. The critic
+    # columns are deliberately permuted relative to these local indices.
+    chooser = SimpleNamespace(_pair_rewrite_rules=torch.tensor([False, True, False]),
+                              r_apply=1, _rule_menu_columns=torch.tensor([3, 2, 0, 1]))
+    network = SimpleNamespace(operation_layer=chooser, critic=SimpleNamespace(names=range(6)))
+    actions = torch.tensor([[0, 0, 3, 2, 1, 4, -1]])
+    raw = torch.tensor([[1., 5., 1., 1., 5., 1., 0.]])
+    state = SimpleNamespace(action=actions, active=actions >= 0, cost=raw.clone())
+    charges = LocalTrainingStep.forest_charge(network, state, 1., 4.)
+    assert charges.tolist() == [[0., 4., 0., 4., 4., 0., 0.]]
+    assert torch.equal(raw, state.cost)

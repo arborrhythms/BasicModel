@@ -332,3 +332,70 @@ def test_full_trust_projection_matches_indexed_active_rows():
         w.copy_(before)
         ConceptTrust.project(trust, active=external)
         assert torch.equal(w, expected)
+
+
+def test_dynamic_focus_field_with_scalar_and_tensor_world_weight():
+    from ConceptGeometry import Geometry
+    from GraphPump import focus_field
+    from SensoryField import combine_top_down
+
+    def kernel(field, focus, live, b):
+        rows = torch.arange(field.size(0), device=field.device)
+        geometry = Geometry(rows, rows >= 0, None, (len(rows),))
+        return (*focus_field(field, focus, geometry, live, b),
+                combine_top_down(field, focus.transpose(0, 1), b, .25))
+
+    compiled = torch.compile(kernel, backend='aot_eager', dynamic=True, fullgraph=True)
+    for n in (5, 8):
+        field, focus = torch.rand(n, 3, 2), torch.rand(3, n, 2)
+        live = torch.tensor([True, False, True])
+        for world in (9., float('inf'), 0.):
+            expected = kernel(field, focus, live, world)
+            for b in (world, field.new_tensor(world)):
+                torch.testing.assert_close(compiled(field, focus, live, b), expected, atol=0, rtol=0)
+
+
+def test_focus_budget_uses_address_order_only_on_exact_ties():
+    from types import SimpleNamespace
+    from GraphPump import focus_idea
+    geometry = SimpleNamespace(live=torch.ones(6, dtype=torch.bool), order_widths=(1, 5))
+    values = torch.full((2, 6, 2), .25)
+    values[0, 5, 0] += torch.finfo(values.dtype).eps
+    values[1] = 0
+    expected = torch.zeros_like(values)
+    expected[0, [1, 5]] = values[0, [1, 5]]
+    assert torch.equal(focus_idea(values, geometry, budget=2), expected)
+    assert not focus_idea(values, geometry, budget=0).any()
+
+
+def test_lowering_audit_stops_at_the_first_unequal_value():
+    import pytest
+    from torch.fx.experimental.proxy_tensor import make_fx
+    from NativeScan import _check_lowering
+    x = torch.ones(2)
+    graph = make_fx(torch.neg)(x)
+    node = next(n for n in graph.graph.nodes if n.op == 'call_function')
+    _check_lowering(node, (x,), {}, -x, lambda v: v)
+    changed = -x
+    changed[1] += torch.finfo(x.dtype).eps
+    with pytest.raises(RuntimeError, match=r'neg.*flat\[1\]'):
+        _check_lowering(node, (x,), {}, changed, lambda v: v)
+
+
+def test_full_slice_elision_preserves_partial_writes_and_checks():
+    from torch.fx.experimental.proxy_tensor import make_fx
+    from NativeScan import _prune_overwrites
+
+    def body(x, y):
+        torch._assert_async((x >= 0).all(), 'negative input')
+        z = torch.slice_scatter(x, y, 0, 0, len(x))
+        return torch.slice_scatter(z, x[:1], 0, 1, 2)
+
+    x, y = torch.rand(4, 5), torch.rand(4, 5)
+    graph = make_fx(body)(x, y)
+    _prune_overwrites(graph)
+    graph.recompile()
+    targets = [n.target for n in graph.graph.nodes]
+    assert targets.count(torch.ops.aten.slice_scatter.default) == 1
+    assert torch.ops.aten._assert_async.msg in targets
+    assert torch.equal(graph(x, y), body(x, y))
