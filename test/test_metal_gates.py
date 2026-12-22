@@ -221,3 +221,47 @@ def test_dynamic_attachment_contract_has_no_foreign_table_guard():
         expected = attach(state, rule)
         assert expected[C.DEPTH].item() == 1
         torch.testing.assert_close(compiled(state, rule), expected, atol=0, rtol=0)
+
+
+def test_new_percept_after_drain_is_independent_of_exploration_draws():
+    from Layers import RadixLayer
+    from check_ring_parity import parameter_errors
+
+    a, b = (RadixLayer(128, initial_cap=4) for _ in range(2))
+    for store in (a, b):
+        store.insert(b'a')
+    a.insert(b'b')
+    torch.empty(8, 32, device=b._basis.W.device).exponential_()
+    b.insert(b'b')
+    left, right = a._basis.W[:2].detach().cpu(), b._basis.W[:2].detach().cpu()
+    assert torch.equal(left, right)
+    assert not torch.equal(left[0], left[1])
+    key = 'perceptualSpace._owned_bases.what.W'
+    changed = right.clone()
+    changed[1] = 0
+    error = parameter_errors({key: left}, {key: changed}, [key])[key]
+    assert error['first_rows'] == [1] and error['peak_row'] == 1
+    assert error['support_changes'] == int(torch.count_nonzero(left[1]))
+
+
+def test_native_journal_is_private_but_external_accumulators_remain_isolated():
+    from MLXTraining import Page
+    from types import SimpleNamespace
+
+    carry = torch.rand(4)
+    journal = torch.rand(16, 4)
+    accumulator = torch.rand(4)
+    expanded = torch.rand(1, 4).expand(2, -1)
+    before = accumulator.clone(), expanded.clone()
+    def scan(graph, inputs, live):
+        assert inputs[1].data_ptr() == journal.data_ptr()
+        assert inputs[2].data_ptr() != accumulator.data_ptr()
+        return [x + 1 for x in inputs]
+
+    page = Page(SimpleNamespace(backend='mlx-native', scan=scan))
+    ports = carry, journal, accumulator, expanded
+    (result,), written = page._execute_scan(None, ports, ports, 1, journal)
+    assert torch.equal(result, carry + 1)
+    assert torch.equal(written, journal + 1)
+    assert torch.equal(accumulator, before[0] + 1)
+    assert torch.equal(expanded, before[1] + 1)
