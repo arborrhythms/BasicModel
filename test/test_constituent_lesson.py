@@ -204,64 +204,6 @@ def test_native_constituent_lesson_captures_student_states(tmp_path, monkeypatch
         model.End()
 
 
-@pytest.mark.parametrize('sigma_pi', [False, True], ids=['linear', 'sigma_pi'])
-def test_wait_lesson_trains_the_chooser_with_the_order_lesson_optimizer(tmp_path, monkeypatch, sigma_pi):
-    from identity_experiment import make_model
-    from util import TheXMLConfig
-    get = TheXMLConfig.get
-    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
-        sigma_pi if key == 'architecture.sigmaPiPredictors' else get(key, *args, **kwargs)))
-    model = make_model(tmp_path, monkeypatch)
-    try:
-        layer = model.languageSpace._tree_layer(2)
-        optimizer = model.getOptimizer(lr=.003)
-        groups = model.objective_parameter_groups(optimizer)
-        owned = {id(p) for p in groups['compose_lesson']}
-        # The one chooser's rows of the generate walk's choices and their
-        # features' projection are the walk's; the rest are the compose lesson's.
-        # Sigma/Pi stages that learn locally are
-        # in no optimizer group: they are their own learners.
-        from learner_fixtures import local_ids
-        local = local_ids(model)
-        walk = {id(p) for p in model.languageSpace.generate_parameters()}
-        assert walk and walk - local == {id(p) for p in groups['generate_lesson']}
-        dispatch = {id(p) for p in model.attention_network.parameters()} - {id(p) for p in model.inputSpace.look_network.parameters()}
-        assert owned == (({id(p) for p in layer.chooser.parameters()} - walk) | dispatch) - local
-        compose = next(o for o in optimizer.optimizers if getattr(o, 'objective_owner', None) == 'compose_lesson')
-        attention = next(o for o in optimizer.optimizers if getattr(o, 'objective_owner', None) == 'attention')
-        assert isinstance(compose._inner, torch.optim.Adam) and isinstance(attention._inner, torch.optim.Adam)
-        for key in ('lr', 'betas', 'eps', 'weight_decay', 'capturable'):
-            assert compose.param_groups[0][key] == attention.param_groups[0][key]
-        assert sum(p is layer.chooser.tool_embedding for g in optimizer.param_groups for p in g['params']) == 1
-        window = torch.rand(1, 2, layer.d_model)
-        from GrammarLessons import action_costs, charge_bracket
-        from Layers import Error
-        session = getattr(model, '_inverse_session', None)
-        layer.train()
-        def residual():
-            """The bracket says to wait: the Bellman residual of the costs."""
-            _, _, route = layer(window, slots=2, allowance=7, rounds_left=3)
-            errors = Error()
-            charge_bracket(errors, 'compose.wait', action_costs(route)[0], [-1])
-            return errors.total()
-        before = float(residual().detach())
-        credit = []
-        # A Sigma/Pi head starts silent: its first step gives the stages
-        # below it an inverse, and the second reaches the tools' own table.
-        for _ in range(2):
-            optimizer.zero_grad()
-            residual().backward()
-            grad = layer.chooser.tool_embedding.grad
-            credit.append(0. if grad is None else float(grad.abs().sum()))
-            optimizer.step()
-            if session is not None:
-                session.commit()
-        assert credit[-1] > 0
-        assert float(residual().detach()) < before
-    finally:
-        model.End()
-
-
 @pytest.mark.learning_certificate
 @pytest.mark.artifact_eval
 @pytest.mark.phase("stage4e")

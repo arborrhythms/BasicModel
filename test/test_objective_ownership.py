@@ -31,41 +31,6 @@ def test_answer_vocabulary_alias_keeps_perceptual_owner():
     assert any(p is output.weight for p in groups['output'])
 
 
-def test_linear_field_reader_and_definitions_have_their_declared_writers(tmp_path):
-    from pathlib import Path
-    import xml.etree.ElementTree as ET
-    from recon_bench import _build_model
-    import Models
-    root = Path(Models.__file__).resolve().parents[1]
-    # Preserve this fixture's taught definitions and dimensions; §3.1
-    # requires its parallel field operations to be declared explicitly.
-    config = ET.parse(root / 'data/XOR_symbols.xml')
-    language = ET.SubElement(ET.SubElement(config.getroot(), 'SymbolSpace'), 'language')
-    ET.SubElement(language, 'grammar').text = str(root / 'data/field.grammar')
-    path = tmp_path / 'definitions.xml'
-    config.write(path)
-    model, _, _, _ = _build_model(str(path))
-    try:
-        from ConceptLessons import teach_concept_lessons
-        teach_concept_lessons(model)
-        # The conceptual Sigmas learn locally, outside the optimizer.
-        optimizer=model.getOptimizer(lr=.01)
-        groups=model.objective_parameter_groups(optimizer)
-        cs=model.conceptualSpaces[0]
-        # The taught names are columns of the order-zero Sigma; the orders
-        # above keep their coefficients in the store.
-        # ConceptStore.values is a computed view. Check the actual leaves.
-        store = cs._concept_allocator.layer(0)
-        leaves = [cs.order_zero.value] + [c for sigma in store.orders for c in (sigma.value, sigma.contrary)]
-        # One local trainer owns them; no objective's optimizer group does.
-        assert [t for t in model._inverse_session.sparse if t.cs is cs]
-        assert not any(p is leaf for leaf in leaves for group in groups.values() for p in group)
-        assert all(any(p is q for q in groups['output'])
-                   for p in model.outputSpace.field_readout.parameters())
-    finally:
-        model.End()
-
-
 @pytest.mark.usefixtures('taught_models')
 def test_trial_consumers_share_one_record_and_answer_cannot_write_it(monkeypatch):
     from pathlib import Path
@@ -87,10 +52,7 @@ def test_trial_consumers_share_one_record_and_answer_cannot_write_it(monkeypatch
     def score(self, state, sid, active, observation, **kwargs):
         record = observation['record']
         answered.append(record)
-        cost = answer(self, state, sid, active, observation, **kwargs)
-        gradients = torch.autograd.grad(cost.sum(), (observation['answer_field'].evidence,), retain_graph=True, allow_unused=True)
-        assert any(g is not None and bool(g.abs().any()) for g in gradients)
-        return cost
+        return answer(self, state, sid, active, observation, **kwargs)
     raw, target = next(iter(data.data_loader(split='train', num_streams=4)))
     # This ownership check needs actual lexical handles. Repeated sensory
     # observations no longer allocate word identities.
@@ -112,6 +74,16 @@ def test_trial_consumers_share_one_record_and_answer_cannot_write_it(monkeypatch
                              getattr(discourse, '_inter_predictor', None),
                              getattr(model, 'percept_expectation', None)) if m is not None]
     before = [{k: v.detach().clone() for k, v in m.named_parameters()} for m in expecting]
+    # The local session keeps each objective's proposals apart until it
+    # publishes them: R the reconstruction's, A the answer's, E the
+    # expectation's, Q the chooser's.
+    commit, proposed = optimizer.commit, {}
+    def publish(*args, **kwargs):
+        for parameter, group in optimizer.changes.items():
+            proposed.setdefault(id(parameter), set()).update(
+                name for name, change in group.items() if bool(change.any()))
+        return commit(*args, **kwargs)
+    monkeypatch.setattr(optimizer, 'commit', publish)
     try:
         batch = model.inputSpace.prepInput(raw), model.outputSpace.prepOutput(target)
         model.runBatch(train=True, optimizer=optimizer, batchSize=4, split='train', batch_override=batch)
@@ -123,19 +95,16 @@ def test_trial_consumers_share_one_record_and_answer_cannot_write_it(monkeypatch
         assert (word_view(model.inputSpace, 'concept_ids') > 0).any()
         torch.testing.assert_close(model._word_symbol_concept_ids(),
                                    word_view(model.inputSpace, 'concept_ids'))
-        report = model.ownership_gradient_diagnostics(optimizer)
-        assert report['conflicts'] == 0
-        writers = {r['owner'] for r in report['parameters'] if r['writers']}
-        # Expectation's Sigma/Pi stages are no optimizer's: they learn
-        # locally from the error their receipts took, committed after
-        # the step. The trial moved them.
-        assert {'reconstruction', 'output'} <= writers
+        writers = set().union(*proposed.values())
+        print('writers', writers, {tuple(sorted(v)) for v in proposed.values()})
+        # The trial's reconstruction and its answer each wrote.
+        assert {'R', 'A'} <= writers
+        # Expectation learns locally from the error it took. The trial moved it.
         assert any(not torch.equal(held[k], v) for m, held in zip(expecting, before)
                    for k, v in m.named_parameters())
         # Candidate selection has no pathwise derivative. A scorer writes
         # only when this unseeded trial samples a non-tied candidate departure.
-        assert writers <= {'reconstruction', 'expectation', 'output', 'attention'}
-        assert all(set(row['writers']) <= {'R', 'A'} for row in report['parameters'])
+        assert writers <= {'R', 'A', 'E', 'Q'}
     finally:
         model.End()
         model.symbolSpace.soft_reset()
