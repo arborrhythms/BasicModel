@@ -15620,3 +15620,117 @@ Ruling: ten is acceptable and belongs in the model's parameters. It is
 `bin/SentenceField.py`. `test_item14_silence_cost.py` reads the default and
 shows that a smaller setting charges less. `test_item14_silence_cost.py`,
 `test_model_defaults.py`, `test_sentence_path.py`: 23 passed.
+
+### Sparse Attention and brick inverses
+
+Base `a563ea7c94`. CPU only, one thread per worker, two workers maximum,
+7,700 MiB process-tree cutoff. Metal sign-off remains with Antigravity.
+
+The production critic and emphasis head now hold eight established ports per
+row plus up to four candidate seats per layer. A candidate reads the full
+input to that layer. Only the Pi inputs extend all the way back to
+SharedEncoding. Sigma reads the products. The critic keeps the three phase
+coordinates in its initial Pi wiring. At a successful break, candidateShrink
+removes the tail and two observations of the same narrow support admit the
+row. Each candidate then starts at another address. Checkpointed topology
+and weights go together. Dense chooser checkpoints require retraining.
+
+At brick entry the frozen control map covers just the field coordinates.
+The second inverse composes it with the downward Sigma map. The pump reuses
+the issued bid's logs, two product lanes and score. Simultaneous actions
+share a lane's logs. No slot has a time dimension. The full-width persistent
+LTM birth witnesses remain a separate memory cost. The default
+`architecture.worldModelInversion=true` retains the cognitive descent.
+With false the pump advances the same delay with an open gate and no
+top-down prediction. This switch does not disable the chooser's local fits.
+
+The motor comparison uses an explicit reduction tree for target length and
+stroke means. The pyramid tiles the batch before padding when the estimated
+padded rectangle exceeds four million elements. The native scan carries a
+vector of logical sample counts, including each bank's own opening offset,
+separately from the host's physical trace length. The CPU staged replay on
+the parent already agreed on counts, so CPU agreement alone cannot
+establish which native lowering caused the discrepancy.
+
+Matched diagnostic trial 1894309717, `test/bench_tree_pump.py --batch-size 4
+--sentences-per-brick 4 --sigma-pi-cost-critic --bricks 2 --profile-rounds`.
+The measured brick had 156 rounds. Times are exclusive milliseconds.
+RSS covers the worker tree. Single runs include contention from other work.
+
+| CPU fp32 | words/s | peak MiB | corrections | online credit | inverse calls / ms | commit |
+|---|---:|---:|---:|---:|---:|---:|
+| Parent | 4.090 | 5405.86 | 1217.49 | 1140.42 | 1 / 95.37 | 75.33 |
+| Sparse prototype | 7.394 | 5035.44 | 145.93 | 274.11 | 2 / 1.46 | 27.29 |
+| Sparse with silent start | 6.126 | 4677.03 | 123.27 | 330.85 | 2 / 1.43 | 30.06 |
+
+The inverse count above measures `cost_pi_inverse`, not the discarded dense
+stage-zero inverse. The sparse path calls it once for each frozen map before
+the first decision. A B=16 regression forbids inversions or membership
+recomputation from the first bootstrap through terminal settlement.
+
+Fresh MM_early Teacher gate, two epochs allowed with the cost critic,
+passed age 1.00 in 62.61 s at 3803.02 MiB. One word 8/8, forms 8/8,
+echo 19/19, Felix 10/11. Initial Stage 5 runs recorded 52/52 resolved and
+28/52 correct on both arms but failed the source-integrity check after
+edits during training. They are excluded from verification.
+
+CPU packed WFF, B=4 S=4, 120 dynamic rounds, pack-drain, Dynamo eager
+backend, retention audit, historical trial 747447410. Four bricks yielded
+29/0/0/0 graphs, 5.301 steady words/s and 4,847.08 MiB peak RSS.
+Live MiB before and after collection were identical at each break
+(2635.29, 2638.03, 2640.58, 2651.29). The four reconstruction values
+0.7022526, 0.7534239, 0.7332931, 0.7473978 match the recorded parent.
+The first large tile test exposed a local name shadowing the tiled entry
+point. The corrected test passes against independent lane reductions.
+
+The first CPU bf16 staged replay on trial 1958787893 matched counts but
+differed on Brick 1 downward Pi (peak 0.0401077 on established weights).
+The composed inverse multiply still ran under autocast outside the fp32
+factor region. Keeping that multiply fp32 gave exact sequential tick parity
+on both bricks with the place, frame and Sigma order 1 step audits.
+Order 1 shapes were [46, 16281, 2] and [66, 16281, 2]. Reconstruction was
+0.6927105188 and 0.5424270630. This is staged ATen execution on CPU.
+
+Targeted CPU pytest groups, 373 passes total, no skips or expected failures.
+
+| Group | Passed | Peak MiB |
+|---|---:|---:|
+| Attention RF, downward, online credit, Metal gates on CPU, symbol access, doc links and document covers | 213 | 3860.38 |
+| No backprop everywhere, identity credit, two-way pump | 71 | 6722.08 |
+| Resident MLX and MLX training adapter on CPU | 89 | 7467.00 |
+
+The first local-learning run caught an unguarded publication on standalone
+learners and an initially active downward head. The model-only publication
+and zero initial downward Sigma passed the affected tests on rerun.
+
+Stage 5 rerun on isolated `c0875b13ed` with AMP off, fresh shared trial
+196265403, B=4, 494 training documents, one epoch, 52 held out,
+normalized concepts, unexplained mass and the binding critic. Both source
+and corpus integrity checks passed. The subsequent fp32 autocast guard
+affects AMP only.
+
+| Pump | Resolved / correct | Pronoun | Determiner | Conflict | Same kind | Peak MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| One-way | 52 / 28 | 32 / 16 | 8 / 4 | 4 / 4 | 8 / 4 | 4571.97 |
+| Two-way | 52 / 28 | 32 / 16 | 8 / 4 | 4 / 4 | 8 / 4 | 6641.63 |
+
+Held-out action column counts were `21=3832 28=996 32=164 36=164 57=1324`
+one-way and `22=164 27=996 32=164 36=3832 57=1324` two-way. Both still
+used 6480 actions. Equal binding scores do not imply identical policies.
+
+#### Antigravity handoff for sparse Attention
+
+Use a fresh model. Check motor journal equality at zero tolerance, four
+packed bricks without a retention audit or warm compilation, then the
+native sample counts and audit cursor. Compare B=16 steady round times
+on the same machine. The CPU timings do not certify Metal memory or speed.
+
+```bash
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+export PYTHONPATH=/private/tmp/arbor-mx:bin:test
+MODEL_COMPILE=none python -m pytest -q test/test_metal_gates.py
+MODEL_COMPILE=inductor python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 747447410 --sigma-pi-cost-critic --bricks 4 --dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm
+python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128 --out "$(mktemp -d)/receipts"
+MODEL_COMPILE=inductor python test/bench_tree_pump.py --batch-size 16 --sentences-per-brick 4 --seed 1894309717 --sigma-pi-cost-critic --bricks 2 --profile-rounds
+```

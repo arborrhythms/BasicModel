@@ -508,7 +508,10 @@ class LocalTrainingStep:
                 real_target(network.downward, decision.issuer, correction, submit)
             else:
                 delta = direction * linked.index_select(0, lane)[:, None]
-                moved = td.transfer.index_select(0, actions.clamp_min(0)) @ delta.unsqueeze(-1)
+                # Functional page replay runs with AMP disabled. Keep this
+                # small composed inverse in the same chart as its factors.
+                with torch.autocast(delta.device.type, enabled=False):
+                    moved = td.transfer.index_select(0, choice) @ delta.float().unsqueeze(-1)
                 lifted = moved.new_zeros(len(features), moved.size(1)).index_add_(0, lane, moved.squeeze(-1))
                 network.downward.teach(decision.issuer, correction, lifted, submit)
 

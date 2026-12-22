@@ -138,3 +138,29 @@ def test_native_bank_clocks_survive_repeat_without_mutating_opening():
     end, = counted_scan(NS(repeat=repeat), banks, tick, first, 6, None, standalone=False)
     assert int(end) == 7
     assert [int(op.sample_mass) for op in banks] == [3, 4]
+
+
+def test_prior_issuer_map_matches_fp32_under_cpu_autocast():
+    critic = SparseCritic(('read', 'write'), 267, 8, field_width=8, forest=False)
+    critic.normalized = True
+    head = Downward(256, 8)
+    for p in (critic.cost_sigma, critic.sigma.candidate_weight, head.stages[0].sigma.weight):
+        p.uniform_(.01, .1)
+    network = NS(critic=critic, downward=head, field_width=8)
+    x = torch.rand(4, critic.inputs)
+    zero = torch.zeros(len(x), dtype=torch.long)
+    active = zero == 0
+    q, *receipt = critic.evaluate(x)
+    book = OnlineCredit.empty(x, 4, critic.inputs, 256, critic=critic)
+    for clock in (zero, zero + 1):
+        book = book.record(clock, x, zero, x[:, 0], zero, active, zero + 1, receipt=receipt)
+
+    def update(amp):
+        step = LocalTrainingStep(.01)
+        with torch.autocast('cpu', dtype=torch.bfloat16, enabled=amp):
+            step.begin_online(network)
+            book.close(step, network, x[:, 1], 0.)
+        return step.changes[head.stages[0].pi.weight]['Q']
+    plain = update(False)
+    assert plain.ne(0).any()
+    torch.testing.assert_close(plain, update(True), rtol=0, atol=0)
