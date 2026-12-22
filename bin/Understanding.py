@@ -111,6 +111,7 @@ class Reading:
     # Structural fact from this reading's input inventory. Later admission
     # can add words to the model but cannot change the source inventory.
     empty_lexicon: bool = False
+    source_positions: Any = None
 
     @property
     def _tensor_fields(self):
@@ -123,7 +124,7 @@ class Reading:
                                              "form_wholes", "form_whole_counts", "form_whole_presence",
                                              "form_whole_counts_raw", "operation_orders", "operation_resolved",
                                              "staged_object_ids", "staged_object_rows", "held_refresh", "held_bind",
-                                             "held_writes", "held_round_reads", "parse_pairs", "parse_roots", "parse_words", "parse_order")
+                                             "held_writes", "held_round_reads", "parse_pairs", "parse_roots", "parse_words", "parse_order", "source_positions")
                             if getattr(self, name) is not None)
 
     def __post_init__(self) -> None:

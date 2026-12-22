@@ -60,6 +60,39 @@ def publication_value(kind, operands, result, prior):
     return torch.where(kind == 5, torch.maximum(operands[..., 0, :], operands[..., 1, :]), value)
 
 
+def bind_available(tree, records, reserved):
+    """A repeated head or exhausted pool cannot start another transaction."""
+    top = chunks.at(tree)
+    identity = chunks.gather(tree[chunks.IDENTITY], top.clamp_min(0))
+    prior = (records[..., 2] == identity[:, None]) & (records[..., REFERENCE_WITNESS-1] == 3)
+    return (top >= 0) & (identity > 0) & ~prior.any(1) & ~reserved.all(1)
+
+
+def record_graph_bind(records, values, column, scope, identity, order, content, accepted):
+    """Journal a pump bind after its slot reservation, without applying the tree twice.
+
+    The shifted identity belongs to the original occurrence. Its negative
+    SOURCE must survive even when the new node replaces that leaf. The
+    pool slot is private and must never be used as a discourse address.
+    """
+    meta = scope[:, 0, 2:]
+    empty = torch.full_like(identity, -1)
+    zero = torch.zeros_like(identity)
+    # As in _apply_core, a unary bind reads its head twice. No asserted
+    # subject, object or verb. Keep the operand's actual timeline.
+    # An own mention is a result, never its own antecedent.
+    event = torch.stack((identity, empty, empty, empty, empty, zero,
+                         order, scope[:, 0, TIMELINE], zero, zero), 1)
+    refs = scope[:, 0, WORD:WORD+1].expand(-1, 2)
+    row = chunks.gather(records, column)
+    transaction = torch.cat((refs, event, meta, meta, torch.full_like(identity[:, None], 3),
+                             row[:, REFERENCE_WITNESS:]), 1)
+    frame = torch.cat((content, content, content, torch.zeros_like(content),
+                       content.new_zeros(len(content), 3)), 1)
+    return (chunks.write(records, column, transaction, accepted),
+            chunks.write(values, column, frame.to(values), accepted))
+
+
 def record_refresh(records, column, witness, active):
     """The round/closing read also occurs on a STOP, before any operation."""
     old = chunks.gather(records, column[:, None])[:, 0]

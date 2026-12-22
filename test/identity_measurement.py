@@ -213,7 +213,10 @@ def native_observer(model, *, documents=None):
                         source, isp._unit_span_fn(text), strict=True)
                         if text[start:end].strip()]
                 requests=journal_requests(model.languageSpace,program)
-                for leaf,position in enumerate(positions[b].tolist()):
+                addresses = getattr(program, 'source_positions', None)
+                if addresses is None:
+                    addresses = positions[b]
+                for leaf,position in enumerate(addresses.tolist()):
                     if position<0 or leaf>=len(program.word_rows) or position not in source:
                         continue
                     word=source.index(position)
@@ -225,7 +228,7 @@ def native_observer(model, *, documents=None):
                               'no_individual_request')
                     tokens[word]=dict(reference=reference if valid_reference(reference) else None,
                         selected_reference=reference, missing_reason=reason,
-                        word_id=int(program.word_ids[leaf]),
+                        word_id=int(program.word_ids[leaf]), source_position=position,
                         requested=leaf in requests,
                         source='selected' if valid_reference(reference) else 'unresolved')
             slot_records[b] = dict(tokens=tokens)

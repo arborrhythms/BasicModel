@@ -14025,7 +14025,7 @@ class BasicModel(BaseModel):
                 activations=activations[b].index_select(0, pos.to(activations.device)),
                 leaves=leaf_slab[b].index_select(0, pos.to(leaf_slab.device)),
                 actions=acts[:L], action_index=action_index, targets=targets[b], end_state=end_state[b],
-                word_ids=selected_lexical_ids,
+                word_ids=selected_lexical_ids, source_positions=pos,
                 empty_lexicon=getattr(getattr(self, 'inputSpace', None), '_ar_empty_lexicon', False),
                 parse_pairs=(None if parse_roots is None else self._reconstruction_stack()._parse_pairs[b]),
                 parse_roots=None if parse_roots is None else parse_roots[b],

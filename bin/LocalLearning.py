@@ -420,14 +420,9 @@ class LocalTrainingStep:
             max_step += (state.concurrent.size(-1) + 2) * round_cost()
         returns = state.returns(parts.float().sum(-1), horizon, max_step, inverse_weight=weight, learning=self)
         if network.critic.forest and state.concurrent is None:
-            # A failed action's own charge should not be diluted over
-            # the entire horizon. Also price repeated phase stalls locally,
-            # never comparing the final state with padding or a new episode.
-            phase = state.state[..., -3:]
-            linked = state.active[1:] & state.active[:-1] & (state.episode[1:] == state.episode[:-1])
-            stalled = (phase[:-1] == phase[1:]).all(-1) & linked
-            returns = (returns + (state.cost - round_cost()).clamp_min(0.)
-                       + torch.nn.functional.pad(stalled, (0, 0, 0, 1)).float() * illegal_operator_cost())
+            # Keep the executed action's charge local as well as in
+            # the suffix return. No inference from future phase bits.
+            returns = returns + (state.cost - round_cost()).clamp_min(0.)
         return self.cost_credit(network, state, returns)
 
     @torch.no_grad()

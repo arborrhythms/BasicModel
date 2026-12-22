@@ -20,7 +20,7 @@ class Attachment(NamedTuple):
     head_role: torch.Tensor
     candidate: torch.Tensor
     rule_id: torch.Tensor | None
-    identity: None = None
+    identity: torch.Tensor | None = None
     chunk: None = None
 
 
@@ -199,6 +199,10 @@ def _attach_tree(model, chooser, rule, column, before, lang, contracts):
     action = torch.where(binary, local, (before[C.BUFFER].size(1)-1) * chooser.r_reduce + local)
     choice = Attachment(kind, local, torch.zeros_like(rule), arity, attempted, ready,
                         action, op, row, target, head, value, contract)
+    # A bind keeps the identity chosen at intake, independently of the
+    # semantic row that the next ascent will write into its new node.
+    if not getattr(model, 'parallel_wff', False):
+        choice = choice._replace(identity=C.gather(before[C.IDENTITY], top.clamp_min(0)))
     choice = language.clause_scope.check_sentence(lang[17], choice)
     tree = C.apply_choice(before, choice, contracts=contracts)
     root = C.at(tree)
