@@ -8188,13 +8188,14 @@ class BasicModel(BaseModel):
         # Keep the orchestration native and compile its tensor kernels.
         native = (SentenceAttends.narrow, FieldReverse._reverse_core,
                   ChunkJournal.ChunkJournal._apply_core)
-        packed_wff = (_is_inductor and device_type == 'mps'
+        packed_wff = (device_type in ('cpu', 'mps')
                       and getattr(self, 'parallel_wff', False) and getattr(self, 'dynamic_batch_rounds', 0))
         if packed_wff:
             # Once per brick. Keep allocation and FIFO validation out of
             # the Metal compiler cache, especially as drain lengths vary.
             import ContinuousBrick
-            native += (ContinuousBrick.start, ContinuousBrick.end)
+            native += (ContinuousBrick.start, ContinuousBrick.end, SentenceField.charge_measure,
+                       SentenceField.open_field)
         first_region = True
         def _compile_region(fn, *, static=False, dynamic=None):
             nonlocal first_region
@@ -8213,9 +8214,12 @@ class BasicModel(BaseModel):
             if _alloc is not None:
                 _tbl = _alloc.symbol_table()
                 _tbl.pi.to(device_type)
-            _cs._compiled_cs_read_bank = _compile_region(type(_cs)._cs_read_bank_impl)
+            # First use of the admitted bank can be a later refill.
+            bank = type(_cs)._cs_read_bank_impl
+            _cs._compiled_cs_read_bank = bank if packed_wff else _compile_region(bank)
             import Symbols
             import SparseGraph
+            _cs._packed_window = bool(packed_wff)
             _cs._compiled_field_pool_up = _compile_region(Symbols._field_pool_core)
             _cs._compiled_field_pool_down = _compile_region(Symbols._field_pool_core)
             # The packed reader changes source and inventory widths even

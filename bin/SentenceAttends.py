@@ -1580,7 +1580,7 @@ class Attends:
                                      sensed=sensed)
         else:
             opening = GraphPump.opening(self.model, s, inputs, init_cur_live)
-        GraphPump.locate(self)
+        located = GraphPump.locate(self)
         if parallel:
             segments = stream_plan.max_packed if stream_plan is not None else 1
             compilation = WffCompiler.start(grammar[2][0], segments,
@@ -1677,13 +1677,13 @@ class Attends:
                                    (s.owner.order_zero, *store.orders, *store.field_pi)
                                    if hasattr(layer, '_graph_matrix') and layer._graph_matrix.op.samples is not None)
 
-            def body(*tensors, write_if=None, pending=None):
+            def body(*tensors, write_if=None, pending=None, first=None):
                 step = unpack(tensors)
                 if sample_ops:
                     live_tick = _pending_mask(step).any() if pending is None else pending
                     for op in sample_ops:
                         op.sample_live = live_tick
-                return pack(_body_step(step, write_if=write_if))
+                return pack(_body_step(step, write_if=write_if, first=first))
 
         def _write_receipt(turn, column, value):
             # Under autocast an arrival may hand a half-width value to a
@@ -1739,7 +1739,7 @@ class Attends:
                                 lane_active_hist, lane_seg_hist, next_sent_rounds)
             return rounds, inputs, grammar, slots, buffer, stream_carry, next_cur_live
 
-        def _body_step(loop_state, *, write_if=None, has_stroke=True):
+        def _body_step(loop_state, *, write_if=None, has_stroke=True, first=None):
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry, viterbi_carry, stream_carry = loop_state
             cur_live = (
                 current_live(stream_carry[0])
@@ -2055,7 +2055,7 @@ class Attends:
             slots = (word_at, closed + closing.long(), failed_ops)
             command = GraphPump.Descent(self, inputs, committed_inputs, previous_stm, buffer,
                                         issuing, tree, enabled_tree, ascent[5], held=ascent[8] if len(ascent) > 8 else (),
-                                        sensed=carry.sensed)
+                                        sensed=carry.sensed, located=first)
             if parallel:
                 swapped = (rule >= 0) & state.chooser._pair_rewrite_rules[rule.clamp_min(0)]
                 grammar = WffRound.refresh(grammar)
@@ -2163,16 +2163,16 @@ class Attends:
             result = _carries_with_grad(pack(initial)) if capturing else pack(initial)
             page = getattr(self.model.environment.packet, 'mlx_scan', None) if not capturing else None
             # The ring owns turnover and drain. Only one engine repeats the tick.
-            def advance(carry):
+            def advance(carry, first=None):
                 active = condition(*carry)
-                return choose_each(active, body(*carry, pending=active), carry)
+                return choose_each(active, body(*carry, pending=active, first=first), carry)
 
             if programs and page is None:
                 import ContinuousBrick
-                result = ContinuousBrick.run(advance, result, budget)
+                result = ContinuousBrick.run(advance, advance(result, located), budget - 1)
             elif page is not None and budget > 1:
                 # First contact reserves local destinations and lazy table reads.
-                result = page.repeat(advance, advance(result), budget - 1,
+                result = page.repeat(advance, advance(result, located), budget - 1,
                                      self.model._inverse_session, standalone=page is not getattr(
                                          self.model.environment.packet, "mlx_page", None))
             elif capturing and getattr(self, '_hop_safe', True):
@@ -2192,7 +2192,8 @@ class Attends:
                         torch.mps.event.Event().record()
                     active = condition(*result)
                     private = parallel and not capturing and page is None and self.model.no_backprop
-                    stepped = body(*result, write_if=active if private else None, pending=active)
+                    stepped = body(*result, write_if=active if private else None, pending=active,
+                                   first=located if tick == 0 else None)
                     result = choose_each(active, stepped, result)
                     del stepped
             for op in sample_ops:
@@ -2203,11 +2204,11 @@ class Attends:
             # CPU eager has Python operators with different domains and
             # side effects. Schedule only nonempty CPU work queues. Do
             # not compact device tensors or specialize captured graphs.
-            for _ in range(budget):
+            for tick in range(budget):
                 scheduled, _, reading, *_ = loop_out
                 if not (self.present & ~scheduled[0].closed).any():
                     break
-                loop_out = _body_step(loop_out, has_stroke=s.has_act)
+                loop_out = _body_step(loop_out, has_stroke=s.has_act, first=located if tick == 0 else None)
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_viterbi_carry, final_stream_carry = loop_out
         # Each pump took one tick of the clock.
         self.model.set_present(self.model.when_time + scheduled[0].turn.to(self.model.when_time), host=False)

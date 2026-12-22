@@ -15248,3 +15248,50 @@ Ran the sequential Metal gates on `ArborStudio.local` (`MPS bf16`,
 | `3_parity_brick` (`mlx-brick`, trial `1958787893`, fresh `--out`) | 1 | 71 s | 2.35–2.49 | FAIL (strict) — `place_trace` exact (`0` place diffs); parameters still diverge in both bricks (Brick 1 peak `0.116038` in `orders.0.candidate_against`). |
 | `5_parity_sigma_steps` (`--audit-frames --sigma-order 1 --audit-sigma-steps 128`) | 1 | 69 s | 2.49–2.55 | **Root cause isolated**: `place_trace` matches bitwise (`0` diffs), but `mlx-brick` accumulates **`+45` extra `precommit.sigma.0.count` receipts in Brick 0 (`+65` in Brick 1)** (matching `46 - 1` / `66 - 1` ticks — consistent with `GraphPump.manifest:504-509` mutating `reader.located = None` once in eager `sequential` vs. re-appending `located` every tick inside compiled replay) **AND `+1` extra step** in `sigma.1..4.count`, `pi.0..3.count`, `sigma.1.cursor`, and `sigma.1.steps` (`[46, 16281, 2]` vs `[47, 16281, 2]` in Brick 0; `[66, 16281, 2]` vs `[67, 16281, 2]` in Brick 1), producing `sigma.1..4.x` `max_abs=1.0`, `pi.0..3.x` `max_abs=13.8155` (`ln(1e6)`), and Brick 0 `frame.0.x` `0.007730` → Brick 1 `0.1160` (`2,325` flips). |
 | `6_parity_first_diff` (`BASICMODEL_MLX_FIRST_DIFF=1`) | 1 | 49 s | 2.55–2.66 | `WhereEncoding` sine cleared; next differing op is `sin_3 (aten.sin.default)` (`ATen=0.000766990357`, `MLX=0.000766990299`, `max_abs=5.82e-11`, `inputs=(mul_70,)`). |
+
+## Packed capture and receipt accounting after a24d8188b8
+
+One CPU thread per worker, 7,700 MiB limit. The resident replay and
+Metal algebra suites passed 84 tests. The audit now compares detached
+CPU tensors even under DeviceContext, reports signed count witnesses
+and examines the common journal prefix even on a length mismatch.
+
+At B4 S4, 120 dynamic rounds, trial 747447410, parallel WFF with drain
+packing and retention census, Dynamo's eager backend gave these results.
+The active window remains compiled. Opening and reconstruction have
+variable strides, reading widths and capture signatures. First admission
+can also delay the bank and field readers until the second brick. Keep
+these boundary calls native. The intermediate window change gave 32/2/0/0
+graphs before removing the two late admissions from Dynamo.
+
+| CPU | graphs B0/B1/B2/B3 | live MiB before and after collection | peak RSS MiB |
+|---|---|---|---|
+| base | 44/6/1/0 | 1316.93 / 1319.67 / 1322.22 / 1332.92 | 4426.33 |
+| packed policy | 30/0/0/0 | 1316.93 / 1319.67 / 1322.22 / 1332.92 | 5999.70 |
+
+Reconstruction rounded to seven decimals changed from 0.7534240 to
+0.7534239 and 0.7332937 to 0.7332931 on B1/B2. CPU did not reproduce
+a multi-GiB live-storage jump. RSS increased, so recheck Metal allocation
+without the census before attributing the original OOM to recompilation.
+
+Located learning now travels only on the first explicit descent. It
+contributes local corrections. The separately counted Oja samples arise
+in Operator.record_sample on ascent. On CPU even before the opening
+change, sequential and resident stages matched exactly on trial 1958787893.
+B0/B1 Sigma 0 counts were 45/65. Sigma 1–4 and Pi 0–3 counts and the
+Sigma 1 cursor were 46/66, with 16281 × 2 entries per sample. The earlier
+absolute differences alone do not establish which side had more samples.
+Native Metal count parity remains unverified.
+
+After the opening split the same two bricks passed strict staged CPU
+replay (5,734.53 MiB peak), including the new per-bank counters and
+sample shapes. Run the following on ArborStudio with MLX available.
+
+```sh
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+export PYTHONPATH=/private/tmp/arbor-mx:bin:test
+MODEL_COMPILE=none python -m pytest -q test/test_metal_gates.py
+MODEL_COMPILE=inductor python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 747447410 --sigma-pi-cost-critic --bricks 4 --dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm
+python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128 --out "$(mktemp -d)/receipts"
+```

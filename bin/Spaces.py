@@ -17373,6 +17373,11 @@ class ConceptualSpace(Space):
                 if rows.ndim == 1:
                     rows = rows[:, None].expand(-1, source.size(1))
                 layer = store.field_pi[target_order - 1]
+                # Compile only the one-reading pump. Opening and reconstruction
+                # change both the number of readings and the capture ABI.
+                if getattr(self, '_packed_window', False) and (held is None or source.size(2) != 1):
+                    return matrix.window(store, source, rows, delayed, layer._graph_matrix,
+                                         seats, held=held, incoming_bias=incoming_bias)
                 principal = getattr(self, '_compiled_principal', None)
                 products = getattr(self, '_compiled_activation_products', None)
                 if products is not None and source.size(2) >= 2:

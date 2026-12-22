@@ -56,7 +56,7 @@ and a `+5.5 GiB` allocation jump (`8.65 GiB`, OOM at `WffCompiler.py:205`).
 
 - [ ] Run the graduation command and the [MLX flag matrix](test/sweep_mlx_flags.py) on ArborStudio. Require zero replay rebuilds, including the first measured brick (fixed `200 w/s` gate dropped by Alec, 2026-12-22; `192.16 w/s` steady accepted with throughput still tracked). Compare resident execution and publication at 128, 1024 and 0 MiB. Require exact place parity and verify the [ordered placement reduction](doc/Testing.md#dynamic-descent-and-opening-placement) on Metal. Use the frame audit to locate any surviving Brick 1 amplification. The first norm difference alone did not reproduce it on CPU.
 - [ ] Confirm both dynamic drain policies preserve occurrence selection, support, credit and publication. Check sample 5 lane 1 on the historical trial, then compare idle work, throughput and WFF completions on matched streams.
-- [ ] Pass four packed Inductor bricks at 0.35 without retention auditing, fewer than 44 cold graphs, zero warm graphs and bounded live storage (verify the tensor-only sentence charge on MPS).
+- [ ] Pass four packed Inductor bricks at 0.35 without retention auditing, fewer than 44 cold graphs, zero warm graphs and bounded live storage (verify [packed capture and receipt counts](doc/Testing.md#packed-capture-and-receipt-accounting-after-a24d8188b8) on MPS).
 - [ ] Confirm Stage 5 held-out scores, fresh age 1.00 reload, hub stress, placement, combined stages and the eight supported learning cells. Keep the historical autograd comparison separate. Resolve any failed gate before moving this checklist to Done.
 
 ### Assigned to Claude (Testing, Assessment & Deferred Test Hygiene)

@@ -253,6 +253,7 @@ class Descent(NamedTuple):
     sensed: torch.Tensor | None = None
     # The focus idea of this pump as proprioception keeps it.
     idea: torch.Tensor | None = None
+    located: tuple | None = None
 
 
 def highlight(tick, emphasis, geometry, issuing):
@@ -453,9 +454,10 @@ def locate(reader):
     if readings is None:
         return
     owner = reader._walk_state.owner
-    reader.located = _located(owner, *readings)
-    reader.prediction = readings[1].restore_presence(reader.located[1])
+    located = _located(owner, *readings)
+    reader.prediction = readings[1].restore_presence(located[1])
     reader.readings = None
+    return located
 
 
 def manifest(tick):
@@ -463,12 +465,11 @@ def manifest(tick):
     import Salience
     from SentenceAttends import strongest
     (reader, inputs, before, _, buffer, active, tree, enabled, observed,
-     source, seed, down, learning, _, highlight, sensed, _) = tick
+     source, seed, down, learning, _, highlight, sensed, _, located) = tick
     s = reader._walk_state
     owner = s.owner
     names = reader.model.languageSpace.TREE_OPERATORS
     rows = s.bank.row_ids
-    located = getattr(reader, 'located', None)
     known = Salience.past(owner, down[..., 0], held=None if sensed is None else (rows, sensed))
     bottom = Salience.rows_asked_lanes(owner.order_zero, rows, down, charted=True,
                                        known=known).squeeze(2)
@@ -506,7 +507,6 @@ def manifest(tick):
             # observations in the same projection. Keep both residuals,
             # once: the first descent that learns takes them.
             planes, projected, locations, all_rows = located
-            reader.located = None
             keep = active_receipt[None, :, None, None]
             points = locations.row_tensor
             if points is None:
