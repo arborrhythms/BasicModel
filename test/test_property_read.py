@@ -6,6 +6,9 @@ from test_wholespace_property_migration import _small_property_model
 def test_property_diagnostic_releases_its_graph_at_tick_end(tmp_path):
     model = _small_property_model(tmp_path)
     owner = model.wholeSpace
+    # A built model is off the tape (local learning). A graph is held only
+    # where a caller puts the property weights on a tape of its own.
+    owner.requires_grad_(True)
     owner._stage0_carrier(torch.tensor([[97, 98]]), None)
     assert owner._stage0_property_membership.grad_fn is not None
     model.post_tick_compact()

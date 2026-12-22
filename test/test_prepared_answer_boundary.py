@@ -187,6 +187,9 @@ def test_prepared_concept_handoff_cuts_answer_state_gradient(tmp_path, monkeypat
     monkeypatch.setattr(Models, "_GRAD_ANCHORS", {})
     model = _native_answer_model(tmp_path, output_loop)
     model.eval()
+    # A built model is off the tape (local learning). What the answer's
+    # percepts depend on is read here on a tape of this test's.
+    model.requires_grad_(True)
     if output_loop:
         _stop(model)
     try:
@@ -211,14 +214,14 @@ def test_prepared_concept_handoff_cuts_answer_state_gradient(tmp_path, monkeypat
         parameters = tuple(p for p in model.parameters() if p.requires_grad)
         gradients = torch.autograd.grad(loss, parameters, allow_unused=True)
         assert any(g is not None and bool(g.abs().any()) for g in gradients), (
-            "given state must still train generation's parameters")
+            "a given state's answer must still depend on generation's parameters")
     finally:
         model.End()
         model.symbolSpace.soft_reset()
         torch._dynamo.reset()
 
 
-def test_percept_answer_keeps_live_meaning_and_respects_owned_credit(tmp_path, monkeypatch, eager_reading):
+def test_percept_answer_keeps_live_meaning_and_reaches_its_operator(tmp_path, monkeypatch, eager_reading):
     from dataclasses import replace
 
     model = _native_answer_model(tmp_path, True)
@@ -259,6 +262,9 @@ def test_percept_answer_keeps_live_meaning_and_respects_owned_credit(tmp_path, m
             state = torch.zeros_like(held.conceptual_answer)
             state[:, 0] = parent
         state.requires_grad_()
+        # A built model is off the tape (local learning): the operator's
+        # weights are put on a tape of this test's.
+        operator.requires_grad_(True)
 
         def one_split(top, features=None):
             # A tensor-only fixed policy exercises the real shared inverse.
@@ -274,10 +280,7 @@ def test_percept_answer_keeps_live_meaning_and_respects_owned_credit(tmp_path, m
         assert (construction.concepts.abs().amax(-1) > 0).sum(-1).tolist() == [2, 2]
         loss = construction.percepts.sum()
         parameters = tuple(operator.parameters())
-        optimizer = model.getOptimizer(lr=.001)
-        owners = model.objective_parameter_groups(optimizer)
-        owned = {id(p) for p in owners['reconstruction']}
-        assert parameters and all(id(p) in owned for p in parameters)
+        assert parameters
         gradients = torch.autograd.grad(loss, (state, *parameters), allow_unused=True, retain_graph=True)
         assert gradients[0] is not None, 'the common decoder retains the answer amplitude'
         assert any(g is not None and bool(g.abs().any()) for g in gradients[1:])
