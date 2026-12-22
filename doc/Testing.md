@@ -14793,8 +14793,14 @@ Fresh CPU students from `data/MM_early.xml`, one run each unless said.
 **The earliest stall is the row `Felix` at age 1.50, scored 10 of 11.** The
 ten single words are echoed. The one case missed is the question: input
 `This is Felix.`, prompt `What is this?`, expected `Felix`, returned the
-empty string, in every reading. Practice does not move it. I did not trace
-why the answer comes back empty. The open todo item on grounded presentation
+empty string, in every reading. Practice does not move it. Read on the
+certified age-1.00 student, with the model's own `_resolve_answer` and
+`reverseOutput` observed and nothing changed: the sentence `This is Felix.`
+leaves no sentence state (`sentence_states` is `[None]`), the answer is
+resolved by `identity` with no answer symbol and zero meanings, and the
+output emits `''`. So the question has nothing to read from: the stall is
+in reading the three-word sentence into a state, before any answering. I
+did not trace why no state is kept. The open todo item on grounded presentation
 (pairing `This is Felix.` and `What is this?` with a real intensity object,
 no disembodied `this`) is about this same case.
 
