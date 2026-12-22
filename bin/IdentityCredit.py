@@ -71,10 +71,65 @@ def configure(store, critic, session):
     object.__setattr__(store, '_birth_critic', critic)
     if hasattr(store, 'ltm_settled'):
         return
-    shape = (store.capacity, critic.inputs)
-    store.register_buffer('ltm_choose_witness', store.slots.new_zeros(shape, dtype=witness_dtype()))
+    # A witness is as wide as the critic's whole input, and is wanted only
+    # until its birth settles. The pool holds the pending ones; each row
+    # names its place there, one more than the pool's row (zero: none).
+    store.register_buffer('ltm_choose_witness', store.slots.new_zeros((0, critic.inputs), dtype=witness_dtype()))
+    store.register_buffer('ltm_witness_slot', store.slots.new_zeros(store.capacity, dtype=torch.long))
     store.register_buffer('ltm_settled', store.slots.new_ones(store.capacity, dtype=torch.bool))
-    store.columns = (*store.columns, 'ltm_choose_witness', 'ltm_settled')
+    store.columns = (*store.columns, 'ltm_witness_slot', 'ltm_settled')
+    store.auxiliary = {**getattr(store, 'auxiliary', {}), 'ltm_choose_witness': 'witnesses of pending births'}
+
+
+@torch.no_grad()
+def hold_witnesses(store, rows, witnesses):
+    """Hold ``witnesses`` ``[n, inputs]`` for the births at ``rows`` until
+    each settles. A settled row's place in the pool is free again."""
+    rows = torch.as_tensor(rows, device=store.ltm_settled.device, dtype=torch.long).reshape(-1)
+    if not rows.numel():
+        return
+    if not torch.is_tensor(witnesses):
+        witnesses = torch.stack(tuple(witnesses))
+    if len(witnesses) != len(rows):
+        raise ValueError('one witness is held for each birth')
+    store.ltm_settled.index_fill_(0, rows, True)
+    pool = store.ltm_choose_witness
+    free = torch.ones(len(pool), dtype=torch.bool, device=pool.device)
+    free[store.ltm_witness_slot[~store.ltm_settled] - 1] = False
+    at = free.nonzero().flatten()[:len(rows)]
+    short = len(rows) - len(at)
+    if short:
+        grown = max(short, len(pool), 64)
+        at = torch.cat((at, torch.arange(len(pool), len(pool) + short, device=pool.device)))
+        store.ltm_choose_witness = pool = torch.cat((pool, pool.new_zeros(grown, pool.shape[1])))
+    pool.index_copy_(0, at, witnesses.to(pool))
+    store.ltm_witness_slot.index_copy_(0, rows, at + 1)
+    store.ltm_settled.index_fill_(0, rows, False)
+
+
+def held_witnesses(store, rows):
+    """The witnesses of the pending births at ``rows`` ``[n, inputs]``: zero
+    for a row that has settled."""
+    pending = ~store.ltm_settled.index_select(0, rows)
+    pool = store.ltm_choose_witness
+    out = pool.new_zeros(len(rows), pool.shape[1])
+    if pending.any():
+        at = store.ltm_witness_slot.index_select(0, rows[pending]) - 1
+        out[pending] = pool.index_select(0, at)
+    return out
+
+
+@torch.no_grad()
+def carry_witnesses(source, rows, target, seats):
+    """Rows copied from ``source`` to ``target`` take their pending
+    witnesses with them: each store has a pool of its own."""
+    if not hasattr(source, 'ltm_settled'):
+        return
+    pending = ~source.ltm_settled.index_select(0, rows)
+    target.ltm_settled.index_fill_(0, seats, True)
+    target.ltm_settled.index_copy_(0, seats[~pending], source.ltm_settled.index_select(0, rows[~pending]))
+    if pending.any():
+        hold_witnesses(target, seats[pending], held_witnesses(source, rows[pending]))
 
 
 @torch.no_grad()
@@ -94,7 +149,7 @@ def settle_birth(store, rows, *, used, cost=None, rebate=None):
     critic = store._birth_critic
     def settle():
         active = ~store.ltm_settled.index_select(0, rows)
-        state = store.ltm_choose_witness.index_select(0, rows)
+        state = held_witnesses(store, rows)
         target = state.new_full(active.shape, cost - rebate if used else cost, dtype=torch.float32)
         step = session if session.active else LocalTrainingStep(session.lr)
         teach(step, critic, critic.names.index('remember'), state, target, active)

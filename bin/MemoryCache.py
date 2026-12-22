@@ -63,7 +63,7 @@ class IdeaCache:
                 from IdentityCredit import configure
                 configure(store, durable._birth_critic, durable._birth_session)
             for name in store.columns:
-                if name in ('ltm_choose_witness', 'ltm_settled'):
+                if name in ('ltm_witness_slot', 'ltm_settled'):
                     continue
                 column = getattr(durable, name)
                 setattr(store, name, column.new_empty((store.capacity, *column.shape[1:])))
@@ -208,6 +208,8 @@ class IdeaCache:
             at = durable.row_names.new_tensor(seats)
             for name in store.columns:
                 getattr(durable, name).index_copy_(0, at, getattr(store, name)[:len(names)])
+            from IdentityCredit import carry_witnesses
+            carry_witnesses(store, torch.arange(len(names), device=at.device), durable, at)
             durable._write_count(end)
             durable._has_trees = store._has_trees
             durable.rebuild_after_publication()
@@ -283,6 +285,8 @@ class IdeaCache:
         at = durable.row_names.new_tensor(list(rows))
         for name in store.columns:
             getattr(store, name)[:len(at)].copy_(getattr(durable, name).index_select(0, at))
+        from IdentityCredit import carry_witnesses
+        carry_witnesses(durable, at, store, torch.arange(len(at), device=at.device))
         store._write_count(len(at))
         store.rebuild_after_publication()
         self._stamp = _version(durable)

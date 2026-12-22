@@ -74,8 +74,12 @@ def test_recalled_birth_rebate_and_unused_cost_are_once_only():
     step = LocalTrainingStep(1.)
     critic = OperatorCritic(('bind', 'remember'), 8, normalized=False)
     configure(store, critic, step)
-    store.ltm_settled[:2] = False
-    store.ltm_choose_witness[:2].fill_(1.)
+    from IdentityCredit import hold_witnesses, held_witnesses
+    hold_witnesses(store, [0, 1], torch.ones(2, critic.inputs))
+    assert not store.ltm_settled[:2].any() and store.ltm_settled[2]
+    # A witness is held for a pending birth only, not for every row.
+    assert torch.equal(held_witnesses(store, torch.arange(3)).float(),
+                       torch.tensor([1., 1., 0.])[:, None].expand(3, critic.inputs))
     def settle(row, used):
         settle_birth(store, [row], used=used, cost=.05, rebate=.2)
         step.publish_offline()
@@ -91,6 +95,17 @@ def test_recalled_birth_rebate_and_unused_cost_are_once_only():
     assert torch.equal(critic.bias, first)
     settle(1, False)
     assert critic.bias[1, 0] > first[1, 0] and store.ltm_settled.all()
+    # A settled birth's place is taken by the next one: the pool is as long
+    # as the births pending at once, whatever the store's capacity.
+    held = len(store.ltm_choose_witness)
+    for _ in range(3 * held):
+        hold_witnesses(store, [0, 1, 2], torch.rand(3, critic.inputs))
+        store.ltm_settled.fill_(True)
+    assert len(store.ltm_choose_witness) == held
+    rows = torch.rand(3, critic.inputs)
+    hold_witnesses(store, [2, 0], rows[:2])
+    hold_witnesses(store, [1], rows[2:])
+    torch.testing.assert_close(held_witnesses(store, torch.tensor([2, 0, 1])).float(), rows, atol=1e-2, rtol=0)
 
 
 def test_head_restriction_and_phase():
@@ -181,7 +196,8 @@ def test_bind_and_birth_config_in_training_brick(tmp_path, monkeypatch):
         _install_space_cut(monkeypatch, model)
         session = model.getOptimizer()
         assert model._concept_owner().components.reference_close.bind_target is not None
-        assert model.ltm.ltm_choose_witness.shape == (model.ltm.capacity, model.attention_network.critic.inputs)
+        assert model.ltm.ltm_choose_witness.shape[1] == model.attention_network.critic.inputs
+        assert model.ltm.ltm_witness_slot.shape == (model.ltm.capacity,)
         # Match each price to its actual attachment verdict, including
         # refusals after the initial arity check. No forced choices.
         import GraphTree

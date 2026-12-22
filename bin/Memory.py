@@ -2545,9 +2545,8 @@ class Memory(MemoryStore, nn.Module):
                 written.append(row)
             seats = tuple(written[index] for index in roots)
             if witnesses is not None and hasattr(self, 'ltm_settled'):
-                for row, witness in zip(seats, witnesses, strict=True):
-                    self.ltm_choose_witness[row].copy_(witness)
-                    self.ltm_settled[row] = False
+                from IdentityCredit import hold_witnesses
+                hold_witnesses(self, seats, witnesses)
             return dict(roots=seats)
 
         def operands_of(self, row):
@@ -5092,7 +5091,6 @@ class LongTermMemory(Memory, Memory.Ideas):
         from RowTime import name_row
         self.slots[row].copy_(point)
         if hasattr(self, 'ltm_settled'):
-            self.ltm_choose_witness[row].zero_()
             self.ltm_settled[row] = True
         self._write_name(row, name_row(self))
 
@@ -5118,7 +5116,6 @@ class LongTermMemory(Memory, Memory.Ideas):
         if end > self.capacity:
             raise OverflowError('LTM0 construction capacity exhausted')
         if hasattr(self, 'ltm_settled'):
-            self.ltm_choose_witness[first:end].zero_()
             self.ltm_settled[first:end] = True
         names = torch.cat([names for _, _, names, _ in selections])
         referents = torch.cat([refs for _, _, _, refs in selections])
@@ -5218,9 +5215,16 @@ class LongTermMemory(Memory, Memory.Ideas):
         elif int(state[prefix+'tree_schema']) != int(self.tree_schema):
             raise ValueError('unsupported durable tree schema')
         self._import_legacy_orders(state, prefix)
-        if hasattr(self, 'ltm_settled') and prefix+'ltm_settled' not in state:
-            state[prefix+'ltm_settled'] = torch.ones_like(self.ltm_settled)
-            state[prefix+'ltm_choose_witness'] = torch.zeros_like(self.ltm_choose_witness)
+        if hasattr(self, 'ltm_settled'):
+            if prefix+'ltm_settled' not in state:
+                state[prefix+'ltm_settled'] = torch.ones_like(self.ltm_settled)
+                state[prefix+'ltm_witness_slot'] = torch.zeros_like(self.ltm_witness_slot)
+                state[prefix+'ltm_choose_witness'] = self.ltm_choose_witness[:0].clone()
+            # The pool is as long as the births pending when it was saved.
+            held = state[prefix+'ltm_choose_witness']
+            if held.shape[1:] != self.ltm_choose_witness.shape[1:]:
+                raise ValueError('LTM0 checkpoint witnesses differ from the critic input')
+            self.ltm_choose_witness = held.new_zeros(held.shape).to(self.ltm_choose_witness)
         allowed={*self.columns,*self.auxiliary}
         for key in tuple(state):
             if key.startswith(prefix) and key[len(prefix):] not in allowed:

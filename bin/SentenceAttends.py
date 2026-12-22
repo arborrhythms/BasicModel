@@ -1600,7 +1600,10 @@ class Attends:
              inputs.current.new_zeros((budget + 1, B_init)))
             if viterbi_enabled and not critic else None
         )
-        local_costs = critic and self.model.training
+        # Online credit is taught round by round, so it needs the learner: a
+        # model read in training mode with no session open (a probe, a speed
+        # measurement) is read without it.
+        local_costs = critic and self.model.training and session is not None
         if local_costs and getattr(getattr(self.model, '_inverse_session', None), 'only', None) is not None:
             # The lesson supplies a direct response label, no policy credit.
             local_costs = False
