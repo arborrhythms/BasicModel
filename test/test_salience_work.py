@@ -235,6 +235,13 @@ def test_vertical_return_shares_gate_and_gradients(monkeypatch):
         value = torch.rand(owner.nVectors, 1, 1, 2, requires_grad=True)
         error = torch.randn_like(value)
         params = [value] + [p for s in layers for p in (s.candidate_weight, s.candidate_against)]
+        # The model comes with its parameters out of autograd, the local
+        # session's rule (4011121613). The two descents are compared in
+        # their derivatives as well as their values, so the candidate
+        # weights are recorded here for this measurement alone.
+        assert not any(p.requires_grad for p in params[1:])
+        for p in params[1:]:
+            p.requires_grad_(True)
 
         def read(reuse):
             for layer in layers:
@@ -249,6 +256,7 @@ def test_vertical_return_shares_gate_and_gradients(monkeypatch):
         actual, gradients, after = read(False)
         assert after == 2 * before and before == len(layers)
         assert torch.equal(actual, baseline)
+        assert all(g.ne(0).any() for g in expected)
         torch.testing.assert_close(gradients, expected)
     finally:
         model.End()
