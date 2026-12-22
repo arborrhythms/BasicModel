@@ -178,7 +178,7 @@ At the choice boundary, `CognitiveState.for_attention()` clears the base rows of
 
 ## `act`
 
-`act` is the motor network. `MotorNetwork.stroke` weighs the symbols of the live cognitive state into concept activations and projects these to percepts on the motor canvas. Its Sigma–Pi stages use the shared encoding with trainable scales for the tail, STM and proprioceptive coordinates. The motor cursor places the stroke.
+`act` is the motor network. `GraphPump.act` calls `MotorNetwork.junctions`, which reads the tree's native addresses under the acted root and places them on the motor canvas with the motor cursor. The older dense path (`stroke`, `propose`, `project_concepts`) has no live caller and is kept in [bin/Legacy.py](../bin/Legacy.py) as `motor_stroke`, `motor_propose` and `motor_project_concepts`.
 
 [Articulation](../bin/Articulation.py) supplies a second source of evidence for seated words. Each word learns a gain for its own response and a gain for other words in its context. The strongest remaining drive changes the log odds of looking, pushing, acting or finishing according to the unread words and pending unit. These adjustments start at zero. The ordinary chooser still selects the action. A text stroke needs a push of the corresponding word to use this projection. A single intensity can supply the same coordinates through an unambiguous reciprocal definition. A stroke spends evidence at the addresses it painted. The output objective grades these gains after rendering, including on trials where the chooser made no stroke.
 
@@ -194,7 +194,6 @@ The output and the reconstruction have separate targets and separate places. For
 
 | Parameter | Meaning |
 | --- | --- |
-| `architecture.projectOnDemand` | Selects nothing since the pipelined schedule was removed. Open question: should the single pump skip the projections a pump does not use? |
 | `architecture.sensoryField` | Keep observed and imagined records and enable blink. Default false. |
 | `architecture.sensoryPermeability` | Read-time weight of the mean image, above zero and at most one. Default 0.1. |
 | `architecture.attentionWidth` | Width of Attention's hidden state. |

@@ -261,7 +261,8 @@ pullback from its recorded forward input; earlier sentence graphs stay cut.
 
 ## Inverse credit across a Sigma/Pi stack
 
-With `training.inverseSigmaPi` a Sigma/Pi stack has no autograd tape inside.
+A Sigma/Pi stack has no autograd tape inside (the `inverseSigmaPi` switch
+was removed; this is the only path).
 Its backward (`_LocalBridge`) takes the gradient on the output as a change
 asked of it, and each stage passes the change on to what it read
 (`SigmaPi4Layer.reverse_change`, `LocalLearning.stage_target`). With

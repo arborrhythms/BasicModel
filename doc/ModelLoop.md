@@ -5,7 +5,6 @@ Normative contract for one BasicModel cognitive step, its attention/control poli
 | Switch | Default | Role |
 | --- | --- | --- |
 | `architecture.singlePump` | `true` | One matched ascent + descent pump per cognitive tick ([plan](plans/2026-12-16-single-pump-cognition.md)). |
-| `architecture.sparseGraph` | `true` | Direct `concept[k] → Pi[k] → symbol[k] → Sigma[k] → concept[k+1]`, `K=8` established fan-in, no coordinate pooling. |
 | `architecture.columnNormalizedSigmaPi` | `true` | Per-column L1 edge budget (`op.unknown` remainder) and order-boundary activation cap. |
 | `architecture.sensoryCortex` | `64` | Bounded located occurrences presented by value per lane per text pump. |
 | `architecture.activationPlacement` | `false` | Opt-in focused placement (`PumpPlacement`) and overlapping higher-order `Sigma` edges. |

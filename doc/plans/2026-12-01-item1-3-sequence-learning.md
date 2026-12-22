@@ -43,9 +43,10 @@ exchange their delayed order-one activations on entry to A, keeping A and the
 remaining inputs fixed. A corresponding exchange of the predicted exits would
 show that the learned state carries the relevant history. This experiment leaves
 the network free to learn a distributed unit. The
-[order-one exchange test](../../test/test_item13_sequence_exchange.py) checks both
-the intact exit preferences and their reversal. It is a strict expected failure
-for that behavioral criterion. It currently exchanges the opening buffer. Once opening
+order-one exchange test (`test_item13_sequence_exchange.py`) checked both
+the intact exit preferences and their reversal. It ran only with
+`inverseSigmaPi=false` and was deleted with that setting on 2026-12-22, so the
+experiment has no test now. It exchanged the opening buffer. Once opening
 attention is independent of delay, identical B observations can give identical opening
 buffers even when recurrent thought distinguishes the histories. The experiment must
 capture and exchange the post-cognition field to test that distinction.

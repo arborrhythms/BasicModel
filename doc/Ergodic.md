@@ -122,7 +122,7 @@ effective factors. No SVD path is used.
 ### Derived and composite layers
 
 `NonNegativeLinearLayer` derives from `LinearLayer`; `NonNegativeInvertibleLinearLayer`,
-`ContractiveInvertibleLinearLayer` and `MapppingLayer` derive from
+`ContractiveInvertibleLinearLayer` (uncalled, now in `bin/Legacy.py`) and `MapppingLayer` derive from
 `InvertibleLinearLayer`, and `LDUReadout` from `ErgodicLayer` directly, so all
 inherit the same ergodic behavior. Composite layers forward `set_sigma()`,
 `observe_sigma()`, `sigma_to_ergodic()` and `paramUpdate()` to the child layers
