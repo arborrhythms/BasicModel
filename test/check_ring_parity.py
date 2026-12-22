@@ -56,6 +56,16 @@ def parameter_errors(reference, actual, names):
     if key + 'steps' in reference and key + 'steps' in actual:
         left = reference[key + 'steps'].double()
         right = actual[key + 'steps'].detach().cpu().double()
+        if left.shape == right.shape and key + 'steps' in errors:
+            # The largest accumulated row can hide an earlier branch change
+            # on another input. Preserve the first differing sample and the
+            # first support flip independently, including cancellations.
+            for label, mask in (('first_change', left != right),
+                                ('first_flip', (left == 0) ^ (right == 0))):
+                if mask.any():
+                    index = tuple(mask.nonzero()[0].tolist())
+                    errors[key + 'steps'][label] = dict(index=index, sequential=float(left[index]),
+                                                        replay=float(right[index]))
         if left.shape == right.shape and key + 'x' in errors:
             # Follow the exact row and evidence lane of the precommit outlier.
             sums = actual[key + 'x'].detach().cpu().double() - reference[key + 'x'].double()
@@ -537,8 +547,8 @@ def main():
         if args.audit_sigma_steps < 1:
             p.error('positive Sigma journal capacity required')
         args.audit_learning = True
-    if args.audit_learning and args.engine not in ('scan-cpu', 'mlx-native'):
-        p.error('--audit-learning requires a standalone scan')
+    if args.audit_learning and args.engine not in ('scan-cpu', 'mlx-native', 'stages-cpu', 'mlx-brick'):
+        p.error('--audit-learning requires a native scan or resident brick')
     if args.dynamic_cutoff and not (args.dynamic or args.compare_admission):
         p.error('a dynamic execution is required for --dynamic-cutoff')
     if args.compare_drain and args.compare_admission:

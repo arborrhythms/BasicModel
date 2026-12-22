@@ -4,17 +4,23 @@ from functools import lru_cache
 import torch
 
 
+def outside_page():
+    """Materialize input-only tensors before admitting them to the MLX page."""
+    from contextlib import nullcontext
+    if torch.compiler.is_compiling():
+        return nullcontext()
+    from torch.utils._python_dispatch import _get_current_dispatch_mode, _pop_mode_temporarily
+    mode = _get_current_dispatch_mode()
+    return _pop_mode_temporarily() if getattr(mode, 'records_page', False) else nullcontext()
+
+
 @lru_cache(maxsize=128)
 def _range(start, stop, device):
     # An evaluation cache entry can later be saved for backward.
     # A recording Page returns unmaterialized placeholders. Caching one
     # both leaks it into later bricks and changes arange to an input port
     # on replay. Materialize once outside that recorder, even on a cold miss.
-    from contextlib import nullcontext
-    from torch.utils._python_dispatch import _get_current_dispatch_mode, _pop_mode_temporarily
-    mode = _get_current_dispatch_mode()
-    outside = _pop_mode_temporarily if getattr(mode, 'records_page', False) else nullcontext
-    with outside(), torch.inference_mode(False):
+    with outside_page(), torch.inference_mode(False):
         return torch.arange(start, stop, device=device)
 
 
@@ -34,11 +40,7 @@ def as_index(value, device):
 def _indices(values, device, dtype):
     # Immutable Python data. No recorded uninitialized tensor may escape
     # into a later page, even on the first (cold) admission.
-    from contextlib import nullcontext
-    from torch.utils._python_dispatch import _get_current_dispatch_mode, _pop_mode_temporarily
-    mode = _get_current_dispatch_mode()
-    outside = _pop_mode_temporarily if getattr(mode, 'records_page', False) else nullcontext
-    with outside(), torch.inference_mode(False):
+    with outside_page(), torch.inference_mode(False):
         return torch.tensor(values, dtype=dtype, device='cpu').to(device, non_blocking=True)
 
 

@@ -1212,6 +1212,24 @@ class ReferenceClose(nn.Module):
                     result.add(name)
         return tuple(sorted(result))
 
+    @staticmethod
+    def _discourse_menu(pool, menu, stream, position):
+        """Only earlier mentions in this lane's current document can compete.
+
+        The ledger horizon can span several short documents. Its clock
+        advances once per kept sentence, while source positions are one-based.
+        """
+        if position is None or stream is None:
+            return menu
+        end = pool.closes.get(stream, 0)
+        start = end - position + 1
+        def current(candidate):
+            entry = pool.entries.get(candidate.get('token'))
+            return entry is not None and any(
+                lane == stream and start < tick <= end
+                for lane, tick in entry.refinement.get('mentions', {}).values())
+        return {key: value for key, value in menu.items() if current(value)}
+
     from MemoryActivity import read_stream as _read_stream
     @_read_stream('stream')
     def preview(self, clause, chunks, *, document=None, position=None, stream=None, reading=None,
@@ -1256,8 +1274,11 @@ class ReferenceClose(nn.Module):
             # competition between surviving individuals once, at the point
             # where their durable addresses are available.
             resolve = (self.bind_target is not None and mode == 'bind'
-                       and request.get('compose_bind') == -1 and concept is None and len(menu) > 1
+                       and request.get('compose_bind') == -1 and concept is None
                        and not request.get('determined'))
+            if resolve:
+                menu = self._discourse_menu(self.components.owner.mtm, menu, stream, position)
+                resolve = len(menu) > 1
             if (mode != 'mint' and 'compose_bind' in request and not resolve) or request.get('sign_leaf') or request.get('no_op_leaf'):
                 # A compose bind carries its own chooser decision. The
                 # close consumes that handle without scoring a second menu.

@@ -15138,3 +15138,92 @@ Ran the sequential gates on `ArborStudio.local` (`MPS bf16`,
 | `4_speed_fuse8` (`mlx-native`, `MLX_MAX_FUSE_DISTANCE=8`, `SUPERSTEP=4`, `EVAL_EVERY=16`, `LAYOUT_CAPACITY=64`, 10 bricks) | 0 | 189 s | 2.27–2.63 | **PASS** — **`189.79 w/s` steady** (B0 `222.38`, B1 `203.06`), `exec_med=2.330 s`, `caller_med=1.374 s`, `out_med=1.863 s`, `admit_cpu_med=0.094 s`, `mlx_pk_max=3,653.1 MiB`, `warm_drv=8,133.2–8,148.6 MiB`, `0` warm rebuilds, `0` graphs |
 | `5_parity_audit_frames` (`--audit-frames`) | 1 | 71 s | 2.34–2.79 | **Origin is upstream of `narrow_pool`**: Brick 0 `precommit.frame.0.x` already differs by **`max_abs=0.007730`** (`110` changed, `0` flips); Brick 1 `frame.0.x` `0.1116` (`8` flips) → `proposed.against` **`13.8579`** (`46` flips) → `decoded.against` **`0.1160`** (`2,325` flips) |
 | `6_parity_first_diff` (`BASICMODEL_MLX_FIRST_DIFF=1`) | 1 | 48 s | 2.58–2.79 | **`aten.norm.ScalarOpt_dim` cleared**; next differing op is 1-ULP `aten.sin.default` (`ATen=0.0973614007`, `MLX=0.0973614082`, `max_abs=7.45e-9`, `inputs=(mul_66,)`) |
+
+## Sentence charge, resident coordinates and Stage 5 publication
+
+CPU on base `611fb5f8cf`, one thread per worker, 7,700 MiB limit.
+The focused CPU run passed 153 tests in 68.99 s (5,843.39 MiB peak)
+covering Metal gates, identity credit and corpus, resident MLX, chunk
+journal origins, Stage 5 boundaries, symbol access, steady guards and
+clause acceptance. Document links and covers passed 168 tests in 21.51 s.
+No Metal measurements here. The [previous ArborStudio run](#arborstudio-re-verification-8ad2e4223e)
+remains the hardware baseline.
+
+### Charge and motor receipts
+
+Dynamic capture lifted the Python reconstruction weight into a scalar
+`torch.float64` input, followed by `item` and a double `scalar_tensor`
+store. The compiled region now returns the desired field, pyramid match and
+total. The caller registers the same weighted error outside that region.
+The dynamic fullgraph test inspects tensor metadata and compares eager and
+captured charges exactly. The double placement reference runs on CPU.
+
+The two 224-element sparse updates each cover 28 outputs, four products and
+two members or poles. Both journal layouts now use explicit products, a
+fixed pairwise energy sum and a fixed batch reduction tree. The MPS report
+did not identify which parameter differed. CPU did not reproduce those
+three unequal elements, so the precise Metal cause is unconfirmed. The
+zero-tolerance check now names the parameter and field width on failure.
+
+### Resident coordinate audit
+
+CPU page recording traced the first sine to the lower position phase in
+`WhereEncoding.encode_positions`, called by `_what_grammar_context`.
+The reported values 0.09736140072345734 and 0.09736140817403793 both round
+to 0.5486807227134705 after unsigned fp32 encoding. That element alone
+cannot explain a 0.00773 frame discrepancy. Encode delivered question
+coordinates and pressure once with ATen on their source device and pass
+them into the page. Keep the model-dependent summaries in the graph.
+
+Trial 1958787893, B2, depth 2, 32 rounds, `stages-cpu --cpu-bf16` with
+unexplained mass, places, frames and 128 Sigma sample slots matched both
+bricks exactly (5,733.39 MiB peak). Order 1 recorded 46 and 66 samples.
+The largest within-path fp32 accumulation errors against double sums were
+1.155e-6 and 3.815e-6. The resident comparison now reports the first changed
+sample and first zero-support flip independently of the final aggregate.
+CPU replay cannot establish MLX parity or locate the first Metal support flip.
+
+### Paired publication and antecedents
+
+A kept mint below a non-head operator could lose its point or be treated
+as a provisional leaf. Preserve the reserved frame once when the critic
+is enabled, including when no parent requests its handle. In the earlier
+conflict trace `441fd5832d24be640c38`, occurrences 3657, 3661 and 3665 all
+reused token -3623 from before the document. Restrict anonymous competition
+to prior mentions on this lane in the current document, using one-based
+positions and the ledger close clock. This assumes contiguous kept
+sentences. Own mentions still receive no coreference credit.
+
+Fresh trial 3917111802, one epoch, inherited bias, normalized concepts,
+B4, 494 training and 52 held-out documents, shared brick weights.
+Both schedules passed the 49 mechanism tests and the family gate.
+Process-tree peaks were 5,063.03 MiB off and 5,395.72 MiB on.
+Cells are resolved / correct. Histograms give held-out action ID × count.
+
+| Pump | Critic | Pronoun (32) | Determiner (8) | Conflict (4) | Same kind (8) | Total (52) | Actions |
+|---|---|---|---|---|---|---|---|
+| off | cost | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 | 1×161, 22×1930, 39×161, 57×2258 |
+| off | bind | 32/16 | 8/4 | 4/4 | 8/4 | 52/28 | 1×164, 32×164, 37×164, 39×1475, 57×1803 |
+| on | cost | 0/0 | 2/1 | 1/1 | 1/1 | 4/3 | 32×6316, 57×164 |
+| on | bind | 32/16 | 8/4 | 4/4 | 8/4 | 52/28 | 1×164, 27×996, 32×164, 33×164, 57×1324 |
+
+Both bind arms retained 196/196 requests. Full coverage still left 24
+incorrect selections. This is one fresh comparison, not a replication
+of the previous trial's exact 79 missing mints. Keep two-way opt-in.
+
+### Antigravity handoff
+
+Repeat the strict Metal gates and B48 S4 dynamic packed WFF for four
+bricks at watermark 0.35. Check zero warm graphs, cold graphs below 44,
+and both motor layouts. Repeat the uninstrumented brick comparison,
+then capture the first sample discrepancy with the following command.
+Run FIRST_DIFF separately in a fresh directory if differences remain.
+
+```sh
+BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 \
+PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 \
+PYTHONPATH=/private/tmp/arbor-mx:bin:test python test/check_ring_parity.py \
+  --engine mlx-brick --trial 1958787893 --batch-size 2 --depth 2 --rounds 32 \
+  --unexplained-mass --audit-places --audit-frames --sigma-order 1 \
+  --audit-sigma-steps 128 --out "/tmp/close-steps-$$"
+```

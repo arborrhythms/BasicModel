@@ -8237,7 +8237,7 @@ class BasicModel(BaseModel):
             'look_forecast_observe': _compile_region(LookForecast._look_observe_core),
             'occurrence_credit_observe': _compile_region(LookForecast._occurrence_observe_core),
             'field_reverse': _compile_region(FieldReverse._reverse_core),
-            'sentence_charge': _compile_region(SentenceField.charge),
+            'sentence_charge': _compile_region(SentenceField.charge_measure),
             'sentence_reconstruct': _compile_region(SentenceField._reconstruct_core),
             'sentence_open_field': _compile_region(SentenceField.open_field),
             'symbol_field_anticipate': _compile_region(SymbolField._anticipate_core),
@@ -11308,19 +11308,34 @@ class BasicModel(BaseModel):
             output_summary = self._what_representation_summary(
                 context["output_representations"], device=device, dtype=dtype)
             summaries.append(torch.cat((input_summary, output_summary)))
-        # Keep positions integral. Upload the two real-valued features together.
-        addresses = torch.tensor(positions, dtype=torch.long, device=device)
-        features = torch.tensor([(*r, *p) for r, p in zip(relations_batch, pressures, strict=True)],
-                                dtype=torch.float64 if dtype == torch.float64 else torch.float32, device=device)
-        pressure = features[:, -1:].float()
-        if all(e is encoders[0] for e in encoders):
-            codes = torch.cat((encoder.encode_positions(addresses), encoder.encode(pressure)), 1).flatten(1)
-        else:
-            codes = torch.stack([torch.cat((e.encode_positions(a), e.encode(p))).flatten()
-                                 for e, a, p in zip(encoders, addresses, pressure, strict=True)])
+        features, codes = self._question_coordinates(positions, pressures, relations_batch,
+                                                     encoders, device, dtype)
         tensor = torch.cat((features[:, :-1].to(dtype),
                             codes.to(dtype=dtype), torch.stack(summaries)), 1)
         return tensor, tuple(detailed)
+
+    @staticmethod
+    def _question_coordinates(positions, pressures, relations_batch, encoders, device, dtype):
+        """Encode the delivered question once on its source device.
+
+        These are input metadata, independent of the recorded graph. Give
+        replay the same ATen phase pairs as sequential execution. Recording
+        sin/cos here instead would re-evaluate the codec in MLX.
+        """
+        from RoundTensors import outside_page
+        with outside_page():
+            # Keep positions integral. Upload the two real-valued features together.
+            addresses = torch.tensor(positions, dtype=torch.long, device=device)
+            features = torch.tensor([(*r, *p) for r, p in zip(relations_batch, pressures, strict=True)],
+                                    dtype=torch.float64 if dtype == torch.float64 else torch.float32, device=device)
+            pressure = features[:, -1:].float()
+            encoder = encoders[0]
+            if all(e is encoder for e in encoders):
+                codes = torch.cat((encoder.encode_positions(addresses), encoder.encode(pressure)), 1).flatten(1)
+            else:
+                codes = torch.stack([torch.cat((e.encode_positions(a), e.encode(p))).flatten()
+                                     for e, a, p in zip(encoders, addresses, pressure, strict=True)])
+            return features, codes
 
     def choose_what_slot(self, question, *, conceptual_input,
                          conceptual_output, produced, iteration=0,
@@ -22561,10 +22576,10 @@ class BasicModel(BaseModel):
                 text_width = (surface.shape[1] if text_only and surface is not None
                               and native.get('unit_spans') is not None else None)
                 regions = getattr(self, '_compiled_sentence_regions', None)
-                charge_fn = (regions['sentence_charge']
-                             if regions and not torch.compiler.is_compiling() else charge)
-                if charge_fn is charge:
-                    self._sentence_target = charge_fn(self, self._opening_errors, 'reconstruction_order_zero',
+                measure = (regions['sentence_charge']
+                           if regions and not torch.compiler.is_compiling() else None)
+                if measure is None:
+                    self._sentence_target = charge(self, self._opening_errors, 'reconstruction_order_zero',
                         self._sentence_order_zero_reverse, opened, present, hidden=False, text_width=text_width)
                 else:
                     from SentenceField import prepare_charge_forms
@@ -22592,9 +22607,9 @@ class BasicModel(BaseModel):
                     for form in (_rows_of, _spellings, _found):
                         _md(form, 0)
                     _md(_cover, 1, 2)
-                    self._sentence_target = charge_fn(self, self._opening_errors, 'reconstruction_order_zero',
+                    self._sentence_target = charge(self, self._opening_errors, 'reconstruction_order_zero',
                         _carrier, opened, present, hidden=False,
-                        prepared_forms=_prepared_forms,
+                        measure=measure, prepared_forms=_prepared_forms,
                         prepared_targets={'raw': _raw, 'bytes': _hidden})
                 # A row's image is put back from the field and charged beside it.
                 from ImagePercepts import charge as charge_image

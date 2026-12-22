@@ -645,7 +645,7 @@ def _charge_scope(field, raw, targets, hidden):
 
 
 def charge(model, errors, name, carrier, field, active, *, silent=None, hidden=True, text_width=None,
-           prepared_forms=None, prepared_targets=None):
+           prepared_forms=None, prepared_targets=None, measure=None):
     """A reconstruction's error (:meth:`Layers.Error.pyramid`, the spatial
     pyramid match) on the content of the bytes put back against that of the
     input's bytes in its readings, the hidden ones left out where
@@ -656,6 +656,20 @@ def charge(model, errors, name, carrier, field, active, *, silent=None, hidden=T
     bytes there; the forms are those present in the input's bytes
     (:func:`FieldReverse.forms_in`). Returns the input's bytes' ``.what``
     at each place of its readings, hidden bytes included."""
+    # Dynamic Dynamo lifts a configurable Python float to a double when
+    # storing the term metadata. Keep that bookkeeping outside the region.
+    measure = charge_measure if measure is None else measure
+    wanted, match, total = measure(model, carrier, field, silent=silent, hidden=hidden,
+        text_width=text_width, prepared_forms=prepared_forms, prepared_targets=prepared_targets)
+    errors.error(name + '.pyramid', total - match, total, mask=active,
+                 weight=model.loss.reconstruction_scale, category='reconstruction')
+    return wanted
+
+
+def charge_measure(model, carrier, field, *, silent=None, hidden=True, text_width=None,
+                   prepared_forms=None, prepared_targets=None):
+    """Tensor-only portion of the order-zero reconstruction charge."""
+    from Layers import Error
     from Omission import target as omission_target
     targets = omission_target(model) if prepared_targets is None else prepared_targets
     raw = (model._staged_concepts_in if targets is None else targets['raw'])[:, 0].long()
@@ -687,9 +701,8 @@ def charge(model, errors, name, carrier, field, active, *, silent=None, hidden=T
         padding = (0, 0, 0, full_width - raw.shape[1])
         target = F.pad(target, padding)
         wanted = F.pad(wanted, padding)
-    errors.pyramid(name + '.pyramid', put, target, mask=active,
-                   weight=model.loss.reconstruction_scale, category='reconstruction')
-    return wanted
+    match, total = Error.pyramid_match(put, target)
+    return wanted, match, total
 
 
 @torch.no_grad()

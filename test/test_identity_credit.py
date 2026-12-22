@@ -385,3 +385,15 @@ def test_pump_shift_owns_trial_address_independent_of_concept_order():
     assert journal.bind_available(shifted, records, torch.zeros(3, 2, dtype=torch.bool)).tolist() == gate.tolist()
     assert torch.equal(tree[C.ROWS], shifted[C.ROWS])
     assert torch.equal(tree[C.BUFFER], shifted[C.BUFFER])
+
+
+def test_unnamed_competition_excludes_mentions_from_previous_documents_and_lanes():
+    from ReferenceClose import ReferenceClose
+    stamps = [(0, 8), (0, 9), (1, 10), (0, 10)]
+    pool = SimpleNamespace(closes={0: 10}, entries={
+        i: SimpleNamespace(refinement={'mentions': {i: pair}})
+        for i, pair in enumerate(stamps)})
+    menu = {i: {'token': i} for i in pool.entries}
+    assert ReferenceClose._discourse_menu(pool, menu, 0, 1) == {}
+    assert list(ReferenceClose._discourse_menu(pool, menu, 0, 2)) == [3]
+    assert list(ReferenceClose._discourse_menu(pool, menu, 0, 3)) == [1, 3]
