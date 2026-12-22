@@ -19,7 +19,7 @@ Modern AI systems suffer from structural and ethical defects that this architect
 
 <a id="the-removal-of-obscurations"></a>
 
-### 0.2 The Removal of Obscurations and Bidirectional Attention
+### 0.2 Mutual attention is what we need
 
 Our approximation of what obscurations are is something that interferes with truth; a small inconsistency that reduces our luminosity over the set of all truth. So maybe we believe in lots of good things, but there is some evil fact that we don't see the truth of. This will probably manifest as a reduction in the luminosity as measured by the simultaneous projection of all memories into cognitive space: in other words, can they all be true at once, or do they interfere with one another?
 
