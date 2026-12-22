@@ -428,6 +428,36 @@ class WorldReceipts:
                                          cols, torch.where(keep, logs, 0.), saved, pools)))
 
 
+def _located(owner, readings, locations):
+    from SentenceField import field_concepts
+    import Salience
+    planes = field_concepts(owner, readings)[:owner.order_zero.nOutput]
+    all_rows = torch.arange(len(owner.basic_percepts.index), device=planes.device)
+    if locations.concept_gains:
+        from SigmaPiOperator import restore_concepts
+        planes = restore_concepts(planes, locations.concept_gains[0])
+    projected = Salience.rows_asked(
+        owner.order_zero, all_rows, planes, charted=True,
+        known=Salience.past(owner, planes[..., 0], present_only=True))
+    return planes, projected, locations, all_rows
+
+
+def locate(reader):
+    """Before the loop of pumps: the prediction at the sentence's located
+    readings. A pooled, clipped attention gate cannot reconstruct an
+    occurrence, so each located reading is decoded in the order-zero chart
+    in which the way up observed it. It depends on nothing a pump changes,
+    and is made here so that no pump writes to the reader: the loop of
+    pumps stays one captured ``while_loop``."""
+    readings = getattr(reader, 'readings', None)
+    if readings is None:
+        return
+    owner = reader._walk_state.owner
+    reader.located = _located(owner, *readings)
+    reader.prediction = readings[1].restore_presence(reader.located[1])
+    reader.readings = None
+
+
 def manifest(tick):
     """PS returns the sensory prediction at the observed addresses."""
     import Salience
@@ -438,26 +468,10 @@ def manifest(tick):
     owner = s.owner
     names = reader.model.languageSpace.TREE_OPERATORS
     rows = s.bank.row_ids
-    readings = getattr(reader, 'readings', None)
+    located = getattr(reader, 'located', None)
     known = Salience.past(owner, down[..., 0], held=None if sensed is None else (rows, sensed))
     bottom = Salience.rows_asked_lanes(owner.order_zero, rows, down, charted=True,
                                        known=known).squeeze(2)
-    if readings is not None:
-        # A pooled, clipped attention gate cannot reconstruct an occurrence.
-        # Keep its two poles for the next tick. Decode each located reading
-        # in the same order-zero chart in which the ascent observed it.
-        from SentenceField import field_concepts
-        readings, locations = readings
-        planes = field_concepts(owner, readings)[:owner.order_zero.nOutput]
-        all_rows = torch.arange(len(owner.basic_percepts.index), device=down.device)
-        if locations.concept_gains:
-            from SigmaPiOperator import restore_concepts
-            planes = restore_concepts(planes, locations.concept_gains[0])
-        projected = Salience.rows_asked(
-            owner.order_zero, all_rows, planes, charted=True,
-            known=Salience.past(owner, planes[..., 0], present_only=True))
-        reader.prediction = locations.restore_presence(projected)
-        reader.readings = None
     expected = bottom
     latch = None
     if getattr(owner, 'proprioceptive_rows', 0):
@@ -487,9 +501,12 @@ def manifest(tick):
             learning.coordinates(owner.basic_percepts, s.bank, observed,
                                  raw[..., 0, 0] - decoded[..., 0], active_receipt)
         learning.append((owner, 0, (ids, raw, ids, decoded, receipt)))
-        if readings is not None:
+        if located is not None:
             # The pooled request and the located readings are distinct
-            # observations in the same projection. Keep both residuals.
+            # observations in the same projection. Keep both residuals,
+            # once: the first descent that learns takes them.
+            planes, projected, locations, all_rows = located
+            reader.located = None
             keep = active_receipt[None, :, None, None]
             points = locations.row_tensor
             if points is None:

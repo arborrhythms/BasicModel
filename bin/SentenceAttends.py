@@ -1580,6 +1580,7 @@ class Attends:
                                      sensed=sensed)
         else:
             opening = GraphPump.opening(self.model, s, inputs, init_cur_live)
+        GraphPump.locate(self)
         if parallel:
             segments = stream_plan.max_packed if stream_plan is not None else 1
             compilation = WffCompiler.start(grammar[2][0], segments,
