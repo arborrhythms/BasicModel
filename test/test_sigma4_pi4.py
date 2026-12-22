@@ -338,3 +338,44 @@ def test_sigma4_pi4_mps_inductor_fullgraph():
     (out_s.sum() + out_p.sum()).backward()
     assert torch.isfinite(x_s.grad).all() and torch.isfinite(x_p.grad).all()
     torch.compiler.reset()
+
+
+def test_free_pi4_holds_each_products_exponents_to_an_l1_budget_of_one():
+    """FormalSpec 3.2.3.3: every product row of a free Pi obeys
+    ``sum_j |w_ij| <= 1``, on both the direct read and the frame a local
+    session publishes. A row within the budget is not rescaled, a
+    disconnected exponent stays zero, and each product stays in ``[0, 1]``."""
+    from LocalLearning import LocalLearningSession
+
+    stage = SigmaPi4Layer(3, 5, 2)
+    pi = stage.pi
+    with torch.no_grad():
+        pi.raw.copy_(torch.rand_like(pi.raw) * 4. - 2.)
+        pi.raw[0, :, 0] = torch.tensor([.25, 0., -.25, 0., 0., .125])
+        pi.raw[0, 2, 1] = 0.
+    stored = pi.raw[0].T.detach().abs()
+    assert stored.sum(-1)[1:].min() > 1.
+
+    def check(w, exact=True):
+        assert w.min() >= 0.
+        assert w.sum(-1).max() <= 1. + 1e-6
+        torch.testing.assert_close(w[0], stored[0], atol=1e-6, rtol=0)
+        # A frame rebuilds a zero from its factors, to rounding.
+        assert w[1, 2] == 0. if exact else w[1, 2] < 1e-6
+        over = stored.sum(-1) > 1.
+        torch.testing.assert_close(w[over], stored[over] / stored[over].sum(-1, keepdim=True),
+                                   atol=1e-6, rtol=0)
+
+    check(pi.coefficients().detach())
+    with torch.no_grad():
+        check(pi.operator().weight)
+        x = torch.rand(7, 2, 3)
+        out = pi(x)
+        assert out.min() >= 0. and out.max() <= 1.
+
+    LocalLearningSession(stage, .1)
+    assert getattr(pi, '_factor_learning', False)
+    with torch.no_grad():
+        check(pi.operator().weight.to(stored), exact=False)
+        out = pi(x)
+        assert out.min() >= 0. and out.max() <= 1.

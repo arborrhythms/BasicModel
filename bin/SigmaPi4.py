@@ -380,6 +380,8 @@ def _published(layer, parameter, chart):
             if noise is not None and layer.training:
                 w = w + (noise.offset[0].T if chart == 'pi' else noise.offset)
             nonneg = getattr(layer, 'nonneg', False)
+            if chart == 'pi' and nonneg and getattr(layer, 'free', False):
+                w = exponent_budget(w.abs())
             op = Operator(w.abs() if nonneg else w, chart=chart, nonneg=True, frame=frame,
                           literal=chart == 'pi', projected=nonneg or (noise is not None and layer.training))
             op.local_frame = True
@@ -412,6 +414,14 @@ def _published(layer, parameter, chart):
 def _magnitude(b):
     """``|b|`` with a slope at zero, so that an offset can leave its start."""
     return torch.where(b < 0, -b, b)
+
+
+def exponent_budget(w):
+    """Each product's exponents, held to an L1 mass of at most one.
+
+    A row within the budget is returned as it is. A row beyond it keeps
+    its proportions. Zero stays zero: a disconnected exponent."""
+    return w / w.sum(-1, keepdim=True).clamp_min(1.)
 
 
 def magnitude_step(b, change):
@@ -469,7 +479,7 @@ class Pi4(Layer):
     def coefficients(self):
         if self.free:
             raw = self.noise(self.raw) if hasattr(self, 'noise') else self.raw
-            return _magnitude(raw[0].T)
+            return exponent_budget(_magnitude(raw[0].T))
         diagonal = self.d.diagonal()
         scale = diagonal.clamp_min(0.) if self.normalized else F.softplus(diagonal)
         if self.contractive:
