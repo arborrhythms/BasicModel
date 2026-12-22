@@ -28,6 +28,9 @@ def parameter_errors(reference, actual, names):
         difference = (left.double() - right.double()).abs()
         errors[name] = dict(max_abs=difference.max().item() if difference.numel() else 0.,
                             changed=int((left != right).sum()), dtypes=[str(left.dtype), str(right.dtype)])
+        if name.startswith('precommit.frame.') and left.is_floating_point():
+            errors[name]['support_flips'] = int((left.ne(0) != right.ne(0)).sum())
+            errors[name]['pole_changes'] = int((left.sign() != right.sign()).sum())
         if name.endswith('_owned_bases.what.W') and left.ndim == 2:
             rows = (left != right).any(-1).nonzero().flatten()
             error = errors[name]
@@ -283,6 +286,34 @@ def execute(args, sequential):
             Temporal.illuminate = lit
             BasicPercepts.consume = consumed
 
+    if args.audit_frames:
+        import SparseGraph
+        stage_pool = SparseGraph.stage_pool
+        watched = None
+
+        def trace_frame(layer, updates, samples=None):
+            if layer is not watched:
+                return stage_pool(layer, updates, samples)
+
+            def save(key, value):
+                # Before narrow_pool changes support, retain the page output,
+                # not a reference to a mutable destination.
+                learning['frame.' + key] = value.detach().clone()
+
+            if samples is not None:
+                save('0.x', samples[0])
+                save('0.y', samples[1])
+            poles = (layer.candidate_weight, layer.candidate_against)
+            for key, param in zip(('weight', 'against'), poles):
+                save('1.proposed.' + key, updates.get(param, param))
+            result = stage_pool(layer, updates, samples)
+            save('2.gain', updates[layer._local_s])
+            for key, param in zip(('weight', 'against'), poles):
+                save('3.decoded.' + key, updates[param])
+            return result
+
+        SparseGraph.stage_pool = trace_frame
+
     if args.audit_learning:
         from LocalLearning import LocalLearningSession
         commit = LocalLearningSession.commit
@@ -320,7 +351,9 @@ def execute(args, sequential):
         raise RuntimeError('compiled replay fell back to sequential ticks')
 
     def capture(self, *a, **kw):
-        nonlocal first_order
+        nonlocal first_order, watched
+        if args.audit_frames:
+            watched = self._concept_owner()._concept_allocator.layer(0).orders[0]
         if args.audit_sigma_steps:
             owner = self._concept_owner()
             first_order = owner.order_zero if args.sigma_order == 0 else owner._concept_allocator.layer(0).orders[0]
@@ -389,7 +422,9 @@ def execute(args, sequential):
             trace.clear()
             values.update(ports)
             record['parameters'].update((k, digest(x)) for k, x in ports.items())
-        if args.audit_learning:
+        if args.audit_frames and 'frame.2.gain' not in learning:
+            raise RuntimeError('orders.0 did not stage a frame')
+        if args.audit_learning or args.audit_frames:
             if not learning:
                 raise RuntimeError('no local learning receipts captured')
             values.update({'precommit.' + k: v for k, v in learning.items()})
@@ -485,6 +520,8 @@ def main():
         'recorded', 'reference', 'reference-brick', 'resident-cpu', 'stages-cpu', 'scan-cpu', 'mlx-native', 'mlx-brick', 'inductor-round', 'inductor-brick'))
     p.add_argument('--audit-coverage', action='store_true',
                    help='journal per-lane illumination and overlap decisions alongside order-zero samples')
+    p.add_argument('--audit-frames', action='store_true',
+                   help='compare orders.0 samples, proposals, gains and signed banks before support selection')
     p.add_argument('--audit-learning', action='store_true',
                    help='also compare pre-adoption sample sums, counts, unused mass and Q proposals')
     p.add_argument('--audit-places', action='store_true',

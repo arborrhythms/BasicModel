@@ -311,3 +311,77 @@ def test_local_forest_charge_exempts_kept_binds_and_does_not_double_charge_failu
     charges = LocalTrainingStep.forest_charge(network, state, 1., 4.)
     assert charges.tolist() == [[0., 4., 0., 4., 4., 0., 0.]]
     assert torch.equal(raw, state.cost)
+
+
+def test_explicit_antecedent_survives_soft_mention_publication():
+    from MemoryLink import Occurrence, link
+
+    first, second, mention = [('ltm', 'name-v1', i) for i in (1, 2, 3)]
+    entries = {key: SimpleNamespace(pending=False, symbol=None, occurrences=(key,),
+                                    refinement={'member_order': 0}) for key in (first, second)}
+    records = []
+    pool = SimpleNamespace(entries=entries, token_of=lambda key: key,
+        value_of=lambda entry, **kw: torch.ones(4),
+        bind=lambda target, address, **kw: target, record_reading=lambda *args: None,
+        reference_ledger=SimpleNamespace(_record_key=lambda *args, **kw: records.append(args)))
+    resolver = SimpleNamespace(bind_target=BindTargetCritic())
+    owner = SimpleNamespace(mtm=pool, components=SimpleNamespace(reference_close=resolver))
+    for target in (first, second):
+        site = Occurrence(mention, selected=target, order=0)
+        assert link(owner, site, {}, value=torch.rand(4), where=None, when=0, stream=0) == target
+        assert records[-1] == (target, mention, 0)
+
+
+def test_binding_credit_only_rebates_a_complete_successful_root():
+    chooser = SimpleNamespace(_bind_rules=torch.tensor([False, True]),
+                              r_apply=1, _rule_menu_columns=torch.tensor([3, 2, 0]))
+    network = SimpleNamespace(operation_layer=chooser, critic=SimpleNamespace(names=range(4)))
+    actions = torch.tensor([[2, 2, 2, 2, 2, 3, -1]])
+    phase = torch.tensor([[[1,0,0], [1,1,0], [1,0,1], [1,0,0], [1,0,0], [1,0,0], [1,0,0]]])
+    state = SimpleNamespace(action=actions, active=actions >= 0, state=phase,
+                            cost=torch.tensor([[1., 1., 1., 5., 2., 1., 0.]]))
+    charge = LocalTrainingStep.binding_charge(network, state, 1., 4.)
+    assert charge.tolist() == [[-4., 4., 4., 0., -4., 0., 0.]]
+
+
+def test_reserved_mention_teaches_isolated_cost_only_at_the_break():
+    critic = OperatorCritic(('bind', 'other'), 16, normalized=True, forest=True)
+    x = torch.zeros(2, 4, 16)
+    x[..., -3:] = 1
+    tape = SimpleNamespace(state=x)
+    closing = x[0].clone()
+    closing[:, -2:] = 0
+    before = critic(closing)
+    for successful in (False, True):
+        step = LocalTrainingStep(.0005)
+        step.simplex.add(critic.cost_sigma)
+        step.reservation_credit(critic, tape, torch.full((2, 4), .25 if successful else 0.), 1/64)
+        assert torch.equal(critic(closing), before)
+        step.publish_offline()
+        after = critic(closing)
+        if successful:
+            assert (after[:, 0] < before[:, 0]).all()
+        else:
+            assert torch.equal(after, before)
+        assert torch.equal(after[:, 1:], before[:, 1:])
+        assert (x[..., -3:] == 1).all()
+
+
+def test_pump_shift_owns_trial_address_independent_of_concept_order():
+    import ChunkJournal as journal
+    from Memory import STMChunks as C
+
+    tree = C.empty(3, 4, 8, percepts=1, order_caps=(4, 4))
+    gate = torch.tensor([True, True, False])
+    tree, _ = C.deposit(tree, torch.rand(3, 8), gate, row=torch.tensor([0, 4, 0]))
+    scope = torch.zeros(3, 4, journal.SCOPE_WIDTH, dtype=torch.long)
+    records = torch.zeros(3, 4, journal.RECORD_WIDTH, dtype=torch.long)
+    options = dict(word=torch.full((3,), -1), index=torch.tensor([1, 2, 3]),
+                   resolved=gate, free_ids=torch.tensor([17, 18]), records=records)
+    original, _ = journal.push(tree, scope, gate, **options)
+    shifted, stamp = journal.push(tree, scope, gate, graph_mention=True, **options)
+    assert original[C.IDENTITY][0, 0] == -1
+    assert stamp[:, 0, journal.SOURCE].tolist() == [-2, -3, 0]
+    assert journal.bind_available(shifted, records, torch.zeros(3, 2, dtype=torch.bool)).tolist() == gate.tolist()
+    assert torch.equal(tree[C.ROWS], shifted[C.ROWS])
+    assert torch.equal(tree[C.BUFFER], shifted[C.BUFFER])

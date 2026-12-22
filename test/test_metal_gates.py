@@ -399,3 +399,46 @@ def test_full_slice_elision_preserves_partial_writes_and_checks():
     assert targets.count(torch.ops.aten.slice_scatter.default) == 1
     assert torch.ops.aten._assert_async.msg in targets
     assert torch.equal(graph(x, y), body(x, y))
+
+
+def test_dynamic_descent_log_regions_have_no_double_inputs():
+    from Salience import inverse_logs, updated_lanes
+    captures = []
+
+    def inspect(graph, examples):
+        captures.append(graph)
+        for value in [*examples, *(n.meta.get('example_value') for n in graph.graph.nodes)]:
+            if isinstance(value, torch.Tensor):
+                assert value.dtype != torch.float64
+        assert not any(n.target == 'item' for n in graph.graph.nodes)
+        return graph.forward
+
+    logs, update = (torch.compile(fn, dynamic=True, fullgraph=True, backend=inspect)
+                    for fn in (inverse_logs, updated_lanes))
+    for dtype in (torch.float32, torch.bfloat16):
+        with torch.autocast('cpu', enabled=dtype == torch.bfloat16):
+            for size in (3, 5):
+                x = torch.rand(size, 4, 7, 2, dtype=dtype)
+                delta, valid = x.flip(2), x > .5
+                x[:, :, 0] = 0
+                expected = inverse_logs(x, delta, valid, torch.float32, 1e-8)
+                routed = logs(x, delta, valid, torch.float32, None)
+                assert torch.equal(routed, expected)
+                assert torch.equal(update(x, routed, torch.float32, None, delta),
+                                   updated_lanes(x, expected, torch.float32, 1e-8, delta))
+    assert captures
+
+
+def test_placement_direction_has_a_fixed_reduction_tree():
+    from MereologicalCodes import _placement_direction
+    from torch.fx.experimental.proxy_tensor import make_fx
+
+    for width in (7, 448):
+        x = torch.rand(8, width)
+        x[0].zero_()
+        graph = make_fx(_placement_direction)(x)
+        assert not any('norm' in str(n.target) or 'aten.sum' in str(n.target)
+                       for n in graph.graph.nodes)
+        actual = graph(x)
+        assert torch.equal(actual, torch.cat([_placement_direction(row[None]) for row in x]))
+        torch.testing.assert_close(actual, torch.nn.functional.normalize(x.double()).float())

@@ -26,22 +26,24 @@ Current countdown milestone: **Item 1.0** (engineering, speed, local-learning gr
 
 ### Stage 5 — learn to reduce the forest before binding
 
-The [CPU follow-up](doc/Testing.md#stage-5-transaction-and-learning-checks)
-retained 32/32 voluntary binds as journal requests and all 92 source
-positions in the short pilot. Keep twoWayPump opt-in. Both full bind
-arms still chose zero binds and scored 0/52. The [prefix bisection](doc/Testing.md#stage-5-prefix-bisection)
-isolates a loss at documents 89–92 (163 binds to zero, 12/52 correct to
-zero). Inspect this chooser update and why the pronoun gets its own
-address even when both candidates survive.
-The pump-off control also repeats bind without a target critic. Require
-nonzero resolved and correct counts in each family, with no regression
-against controls. Keep private reservations separate from answers.
+The [prefix bisection](doc/Testing.md#stage-5-prefix-bisection) exposed
+an unavailable bind at 92 documents despite a winning score. Direct
+pump shifts with the binding critic now keep trial addresses at every
+order. An explicit antecedent survives publication. A mention's own
+handle still earns no coreference credit.
+
+The [full comparison](doc/Testing.md#full-epoch-with-trial-addresses)
+recovered voluntary binds in both arms. With the pump on, 26/52 resolved
+and 11 were correct, including 6/32 resolved and 3 correct pronouns.
+Conflict was 0/4 correct. With the pump off, none of the 79 requested
+mints survived writing. Require nonzero resolution and correct answers
+in each family against the cost-only control before graduating.
 
 ### Assigned to Codex (Finish Item 1.0)
 
 **Item 1.0 sign-off** · [Local-only training and ArborStudio verification](doc/Testing.md#item-10-local-only-training-and-resident-replay).
-Local learning is the default. Keep twoWayPump opt-in. The CPU Stage 5 binding
-arm resolved 0/52 held-out cases with inherited bias and normalization.
+Local learning is the default. Keep twoWayPump opt-in. The CPU Stage 5 comparison
+still fails with inherited bias and normalization.
 Require a passing paired comparison before changing the pump default.
 Keep parallel WFF and dynamic refill opt-in until the following checks pass.
 The [ArborStudio re-verification (`6593cb4928`)](doc/Testing.md#arborstudio-re-verification-6593cb4928) cleared
@@ -52,10 +54,10 @@ The [ArborStudio re-verification (`6593cb4928`)](doc/Testing.md#arborstudio-re-v
 warm rebuilds), and isolated the first `3_parity_brick` Metal divergence to
 `aten.norm.ScalarOpt_dim` (`max_abs=2.38e-7`, 2 fp32 ULPs) in `open_stage`.
 
-- [ ] Run the graduation command and the [MLX flag matrix](test/sweep_mlx_flags.py) on ArborStudio. Require zero replay rebuilds, including the first measured brick (fixed `200 w/s` gate dropped by Alec, 2026-12-22; `192.16 w/s` steady accepted with throughput still tracked). Compare resident execution and publication at 128, 1024 and 0 MiB. Require exact place parity and resolve the 2-ULP `aten.norm.ScalarOpt_dim` amplification (`0.1160` in Brick 1).
+- [ ] Run the graduation command and the [MLX flag matrix](test/sweep_mlx_flags.py) on ArborStudio. Require zero replay rebuilds, including the first measured brick (fixed `200 w/s` gate dropped by Alec, 2026-12-22; `192.16 w/s` steady accepted with throughput still tracked). Compare resident execution and publication at 128, 1024 and 0 MiB. Require exact place parity and verify the [ordered placement reduction](doc/Testing.md#dynamic-descent-and-opening-placement) on Metal. Use the frame audit to locate any surviving Brick 1 amplification. The first norm difference alone did not reproduce it on CPU.
 - [ ] Confirm both dynamic drain policies preserve occurrence selection, support, credit and publication. Check sample 5 lane 1 on the historical trial, then compare idle work, throughput and WFF completions on matched streams.
-- [ ] Pass four packed Inductor bricks at 0.35 without retention auditing, fewer than 44 cold graphs, zero warm graphs and bounded live storage (fix `float64` in `Salience.py:348` `logs_fn`).
-- [ ] Fix Stage 5 docs `89–92` bind collapse (`163 → 0`) and pronoun antecedent selection (`pronoun 0/0`), then confirm Stage 5 held-out scores, fresh age 1.00 reload, hub stress, placement, combined stages and the eight supported learning cells. Keep the historical autograd comparison separate. Resolve any failed gate before moving this checklist to Done.
+- [ ] Pass four packed Inductor bricks at 0.35 without retention auditing, fewer than 44 cold graphs, zero warm graphs and bounded live storage (verify the local log floor on MPS after the CPU dynamic capture passed).
+- [ ] Close the remaining Stage 5 publication and antecedent errors above, then confirm Stage 5 held-out scores, fresh age 1.00 reload, hub stress, placement, combined stages and the eight supported learning cells. Keep the historical autograd comparison separate. Resolve any failed gate before moving this checklist to Done.
 
 ### Assigned to Claude (Testing, Assessment & Deferred Test Hygiene)
 

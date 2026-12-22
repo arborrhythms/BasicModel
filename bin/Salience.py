@@ -91,7 +91,9 @@ def _lower_rows(values, lo, capacity=512):
     return torch.where(active[:, None, None, None], lower, 0.), ids
 
 
-def inverse_logs(held, delta, valid, log_dtype, tiny):
+def inverse_logs(held, delta, valid, log_dtype, tiny=None):
+    if tiny is None:
+        tiny = 1e-8
     given = (held + delta).to(log_dtype).clamp_min(0.)
     have = held.to(log_dtype) > tiny
     # A missing factor has no log ratio. Route the absolute
@@ -102,10 +104,12 @@ def inverse_logs(held, delta, valid, log_dtype, tiny):
     target = torch.where(direct, given.clamp(tiny, 1.).log(), 0.)
     return torch.cat((relative, target, direct.to(log_dtype)), 2)
 
-def updated_lanes(own, routed, log_dtype, tiny, ceiling=None):
+def updated_lanes(own, routed, log_dtype, tiny=None, ceiling=None):
     """Each factor moved by its share of the log ratio, up to ``ceiling``
     (one without it). A product read near zero has a ratio without bound.
     Its factors rise no further than the greatest product asked for."""
+    if tiny is None:
+        tiny = 1e-8
     shift, absolute, present = routed.to(log_dtype).chunk(3, 2)
     relative = (own.to(log_dtype).clamp_min(tiny).log() + shift).clamp(-88., 0. if ceiling is None else 12.).exp()
     if ceiling is not None:
@@ -194,7 +198,9 @@ def descend_orders(owner, concepts, *, charted=False, previous=None, return_dela
     # Log-domain floor strictly below low-request Order-0 activations (~3.6e-7)
     # so clamp_min never severs gradients on active Order-0 reads, while
     # remaining safe in fp32 (and using EPS_LOG for upper-order differences).
-    tiny = 1e-8
+    # Dynamic Dynamo lifts a Python float at a region boundary to a
+    # float64 scalar input. Keep the log floor local to each kernel.
+    tiny = None
     compiling = torch.compiler.is_compiling()
     delayed_trace = values.new_zeros(N + 1, *values.shape[1:]) if return_delayed else None
     has_field_pi = hasattr(store, 'field_pi') and hasattr(owner, '_field_pi_columns')
