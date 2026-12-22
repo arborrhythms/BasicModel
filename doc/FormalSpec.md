@@ -78,13 +78,13 @@ WholeSpace starts from one and divides the field into maximal runs that share a 
 
 #### 2.1.2 `.where`, `.when`, and `.state` — Space, Time, and Possibility
 
-Place and time use sine–cosine pairs scaled into $[0,1]$. The modal coordinate records the interaction between world-highlight $I$ and attention-highlight $O$ via $s(I, O) = (z(I, O),\ e_{\text{mental}})$ ([§3.1.1](#modal-state-equation), [stateEquation.md](stateEquation.md)), mapped onto $[0,1]^2$ as $\big(z,\ \tfrac{1 + e_{\text{mental}}}{2}\big)$. The wire counts below describe how the five dimensions are encoded.
+Place and time use sine–cosine pairs scaled into $[0,1]$. The modal coordinate records the interaction between world-highlight $I$ and attention-highlight $O$ via $s(I, O) = (z(I, O),\ e_{\text{mind}})$ ([§3.1.1](#modal-state-equation), [stateEquation.md](stateEquation.md)), mapped onto $[0,1]^2$ as $\big(z,\ \tfrac{1 + e_{\text{mind}}}{2}\big)$. The wire counts below describe how the five dimensions are encoded.
 
 | Band | Wires | Meaning |
 | --- | ---: | --- |
 | `.where` | 24 | Start and end of a region. Each endpoint uses four wires on each of three axes $(x,y,z)$. |
 | `.when` | 4 | The onset of the occurrence. |
-| `.state` | 2 | Realized encounter $z(I, O)$ and shifted Mental Error $\tfrac{1 + e_{\text{mental}}}{2}$, stamped when the occurrence is read. |
+| `.state` | 2 | Realized encounter $z(I, O)$ and shifted Mind Error $\tfrac{1 + e_{\text{mind}}}{2}$, stamped when the occurrence is read. |
 
 #### 2.1.3 Muxed Percepts and Common Sense
 
@@ -171,25 +171,25 @@ Delayed edges supply prior-tick activations inside the same graph to capture rel
 
 ### 3.1 Learning (World and Mind Errors)
 
-#### 3.1.1 Dependent co-origination, Mental Error and World Error
+#### 3.1.1 Dependent co-origination, Mind Error and World Error
 
 The standard sensory gate uses $I[(1-\beta)+\beta O]$. With the optional two-way pump, the default merge at sensory and conceptual reads is rational. For each pole independently, $I$ is bottom-up evidence, $O$ is top-down emphasis, and $z$ is experienced evidence. Both inputs lie in $[0,1]$.
 
 $$
-z(I, O) = \frac{b\, I + O I + \alpha\, O}{b + 1 + \alpha} \in [0, 1],
+z(I, O) = \frac{\alpha_{\text{world}}\, I + O I + \alpha_{\text{mind}}\, O}{\alpha_{\text{world}} + 1 + \alpha_{\text{mind}}} \in [0, 1],
 $$
 
-Here $b$ weights world salience, $OI$ expresses dependent co-origination and $\alpha$ weights the organism’s attachment. Both coefficients are nonnegative. The denominator is the sum of the three weights, so the blend stays bounded without clipping. With the default $b=1$ and $\alpha=0$, an unrequested pole passes at half strength and a fully attended pole passes unchanged. No request can create evidence at a silent input. With positive attachment, the term $\alpha O/(b+1+\alpha)$ can contribute even in silence.
+Here $\alpha_{\text{world}}$ weights world salience, $OI$ expresses dependent co-origination and $\alpha_{\text{mind}}$ weights the organism’s attachment (currently spelled `b = world_weight(beta)` and `alpha` in code; code/XML rename deferred). Both coefficients are nonnegative. The denominator is the sum of the three weights, so the blend stays bounded without clipping. With the default $\alpha_{\text{world}}=1$ and $\alpha_{\text{mind}}=0$, an unrequested pole passes at half strength and a fully attended pole passes unchanged. No request can create evidence at a silent input. With positive attachment, the term $\alpha_{\text{mind}} O/(\alpha_{\text{world}}+1+\alpha_{\text{mind}})$ can contribute even in silence.
 
-**Mental Error** compares experience with the request. **World Error** compares it with observation. Exchanging $(I,b)$ and $(O,\alpha)$ exchanges the two errors.
+**Mind Error** compares experience with the request. **World Error** compares it with observation. Exchanging $(I,\alpha_{\text{world}})$ and $(O,\alpha_{\text{mind}})$ exchanges the two errors.
 
 $$
-e_{\text{mental}} = z - O = \frac{b(I - O) + O(I - 1)}{b + 1 + \alpha},
+e_{\text{mind}} = z - O = \frac{\alpha_{\text{world}}(I - O) + O(I - 1)}{\alpha_{\text{world}} + 1 + \alpha_{\text{mind}}},
 \qquad
-e_{\text{world}} = z - I = \frac{\alpha(O - I) + I(O - 1)}{b + 1 + \alpha}.
+e_{\text{world}} = z - I = \frac{\alpha_{\text{mind}}(O - I) + I(O - 1)}{\alpha_{\text{world}} + 1 + \alpha_{\text{mind}}}.
 $$
 
-| Encounter at $b=1$, $\alpha=0$ | Experience $z$ | Mental Error | World Error |
+| Encounter at $\alpha_{\text{world}}=1$, $\alpha_{\text{mind}}=0$ | Experience $z$ | Mind Error | World Error |
 | --- | --- | --- | --- |
 | Wide-open awareness, $O=1$ | $I$ | $I-1$ | $0$ |
 | Missing expected signal, $I=0$, $O=1$ | $0$ | $-1$ | $0$ |
@@ -202,18 +202,18 @@ On both poles together, the open request $(1,1)$ means openness to either polari
 **Modal state equation (`.state`).** Rather than storing raw attention $O$ or bare $OI$ alone — which conflate fulfilled, frustrated, unsought, and absent encounters — `.state` records the pair
 
 $$
-s(I, O) = \big(z(I, O),\; e_{\text{mental}}(I, O)\big),
+s(I, O) = \big(z(I, O),\; e_{\text{mind}}(I, O)\big),
 $$
 
-encoded onto the two `.state` wires as $\big(z,\ \tfrac{1 + e_{\text{mental}}}{2}\big) \in [0, 1]^2$. For any $b > 0$, this map is bijective with $(I, O)$ and preserves our own known will $(O, \alpha)$ and world openness $b$:
+encoded onto the two `.state` wires as $\big(z,\ \tfrac{1 + e_{\text{mind}}}{2}\big) \in [0, 1]^2$. For any $\alpha_{\text{world}} > 0$, this map is bijective with $(I, O)$ and preserves our own known will $(O, \alpha_{\text{mind}})$ and world openness $\alpha_{\text{world}}$:
 
 $$
-O = z - e_{\text{mental}},
+O = z - e_{\text{mind}},
 \qquad
-I = \frac{(b + 1 + \alpha)\,z - \alpha\,O}{b + O}.
+I = \frac{(\alpha_{\text{world}} + 1 + \alpha_{\text{mind}})\,z - \alpha_{\text{mind}}\,O}{\alpha_{\text{world}} + O}.
 $$
 
-During waking perception, `.state` stays deterministic (no random noise is injected into memory coordinates); unobserved external deviations shift mass into the unexplained-mass channel $u_j$ ([§3.1.2](#expectation-edge-mass-bias-and-habituation)), while the reversible dividing neuron over $z(I, O)$ ([§3.2.3.2](#normalization-and-regularization)) normalizes globally across competing interpretations. Bounded ergodic sampling of plausible external responses $\tilde{I}$ within the $(b, \alpha)$ and $u_j$ envelope is reserved for boundary-free `imagine()` when no live $I$ arrives. This classical two-boundary structure is grounded in the non-deterministic boundary-constrained reading of [Local Freedom under Global Constraint](background/lfgc.pdf) (DOI `10.5281/zenodo.18644302`), without complex phase interference or hidden random variables; see [stateEquation.md](stateEquation.md) for the worked example, scope limits, and safety rationale.
+During waking perception, `.state` stays deterministic (no random noise is injected into memory coordinates); unobserved external deviations shift mass into the unexplained-mass channel $u_j$ ([§3.1.2](#expectation-edge-mass-bias-and-habituation)), while the reversible dividing neuron over $z(I, O)$ ([§3.2.3.2](#normalization-and-regularization)) normalizes globally across competing interpretations. Bounded ergodic sampling of plausible external responses $\tilde{I}$ within the $(\alpha_{\text{world}}, \alpha_{\text{mind}})$ and $u_j$ envelope is reserved for boundary-free `imagine()` when no live $I$ arrives. This classical two-boundary structure is grounded in the non-deterministic boundary-constrained reading of [Local Freedom under Global Constraint](background/lfgc.pdf) (DOI `10.5281/zenodo.18644302`), without complex phase interference or hidden random variables; see [stateEquation.md](stateEquation.md) for the worked example, scope limits, and safety rationale.
 
 **Learning boundary.** These differences describe the encounter. Weight updates require a separate choice of target. A sensory reconstruction compares a round trip with its original observation. A pure internal cycle compares a reconstructed idea with its starting idea. Either can test the graph’s fidelity. An unmet request in the presence of external input belongs to control credit for attention or action. It must never teach the world model that a desired observation occurred. See [Attention on cognitive state](plans/2026-12-20-attention-on-cognitive-state.md) and [Two-way pump and STM roots](plans/2026-12-20-two-way-pump-and-stm-roots.md).
 
@@ -221,7 +221,7 @@ During waking perception, `.state` stays deterministic (no random noise is injec
 
 ##### 3.1.1.1 Dyadic Mutual Attention (Two Models Looking at One Another)
 
-Inside the rational blend $z(I, O) = \frac{b\,I + OI + \alpha\,O}{b + 1 + \alpha}$, the two inputs correspond to distinct attentional directions: **world-highlight** ($I$, bottom-up perceptual attention delivered by the environment) and **attention-highlight** ($O$, top-down self-attention issued by the model).
+Inside the rational blend $z(I, O) = \frac{\alpha_{\text{world}}\,I + OI + \alpha_{\text{mind}}\,O}{\alpha_{\text{world}} + 1 + \alpha_{\text{mind}}}$, the two inputs correspond to distinct attentional directions: **world-highlight** ($I$, bottom-up perceptual attention delivered by the environment) and **attention-highlight** ($O$, top-down self-attention issued by the model).
 
 When two models $A$ and $B$ face one another across bounded shared channels $T_{B\to A}, T_{A\to B} : [0,1]^d \to [0,1]^d$, each model's top-down self-attention serves as the other's bottom-up world-attention:
 
@@ -231,22 +231,22 @@ I_A = T_{B\to A}(O_B),
 I_B = T_{A\to B}(O_A).
 $$
 
-**Symmetry.** On shared features ($T_{B\to A} = T_{A\to B} = \mathrm{id}$), the co-origination term $O_A I_A = O_A O_B = I_B O_B$ is symmetric between $A$ and $B$, and Mental Error and World Error exchange symmetrically under $(I, b) \leftrightarrow (O, \alpha)$.
+**Symmetry.** On shared features ($T_{B\to A} = T_{A\to B} = \mathrm{id}$), the co-origination term $O_A I_A = O_A O_B = I_B O_B$ is symmetric between $A$ and $B$, and Mind Error and World Error exchange symmetrically under $(I, \alpha_{\text{world}}) \leftrightarrow (O, \alpha_{\text{mind}})$.
 
-**Why asymmetric models break.** Ungrounded self-feeding or autoregressive loops suffer model collapse ([SpiritualProblems.md](SpiritualProblems.md), §1.6). In asymmetric top-down architectures — where attachment dominates ($\alpha \gg b$) or world weights are updated on unmasked self-highlights $O$ — one model overwrites the other's signal, treats its own projection as observation, and amplifies hallucination rather than coexisting with its partner.
+**Why asymmetric models break.** Ungrounded self-feeding or autoregressive loops suffer model collapse ([SpiritualProblems.md](SpiritualProblems.md), §1.6). In asymmetric top-down architectures — where attachment dominates ($\alpha_{\text{mind}} \gg \alpha_{\text{world}}$) or world weights are updated on unmasked self-highlights $O$ — one model overwrites the other's signal, treats its own projection as observation, and amplifies hallucination rather than coexisting with its partner.
 
 **Three coexistence conditions in BasicModel.**
 
-1. **Boundedness and strict mirror contraction.** For $b > 0$, $\alpha \ge 0$, and any partial shared value $x \in (0, 1)$,
+1. **Boundedness and strict mirror contraction.** For $\alpha_{\text{world}} > 0$, $\alpha_{\text{mind}} \ge 0$, and any partial shared value $x \in (0, 1)$,
    $$
-   z(x, x) = \frac{(b + \alpha)x + x^2}{b + 1 + \alpha} < x
+   z(x, x) = \frac{(\alpha_{\text{world}} + \alpha_{\text{mind}})x + x^2}{\alpha_{\text{world}} + 1 + \alpha_{\text{mind}}} < x
    $$
-   because $x^2 < x$. Ungrounded mutual echoes therefore contract strictly toward $0$ without exploding or oscillating, while full shared presence $I = O = 1$ is an exact zero-error fixed point ($z(1, 1) = 1$, $e_{\text{mental}} = e_{\text{world}} = 0$).
+   because $x^2 < x$. Ungrounded mutual echoes therefore contract strictly toward $0$ without exploding or oscillating, while full shared presence $I = O = 1$ is an exact zero-error fixed point ($z(1, 1) = 1$, $e_{\text{mind}} = e_{\text{world}} = 0$).
 2. **Non-expansive coupling and zero-attachment non-hallucination.** The world-sensitivity derivative satisfies
    $$
-   \frac{\partial z_A}{\partial I_A} = \frac{b_A + O_A}{b_A + 1 + \alpha_A} \le 1,
+   \frac{\partial z_A}{\partial I_A} = \frac{\alpha_{\text{world},A} + O_A}{\alpha_{\text{world},A} + 1 + \alpha_{\text{mind},A}} \le 1,
    $$
-   strictly $< 1$ whenever $\alpha_A > 0$ or $O_A < 1$. At zero attachment ($\alpha_A = 0$), silence stays silent ($I_A = 0 \Rightarrow z_A = 0$) regardless of $O_A$.
+   strictly $< 1$ whenever $\alpha_{\text{mind},A} > 0$ or $O_A < 1$. At zero attachment ($\alpha_{\text{mind},A} = 0$), silence stays silent ($I_A = 0 \Rightarrow z_A = 0$) regardless of $O_A$.
 3. **Learning-boundary isolation (`WorldReceipts` / `altered_rows`).** Each model updates its world-model $\Sigma/\Pi$ weights only from world-highlight observations ($I_A = T_{B\to A}(O_B)$), masking its own `attention-highlight` edits ($O_A$), which instead route to control and action credit. Consequently $A$ learns $B$ without absorbing its own self-echo into its world weights.
 
 <a id="expectation-edge-mass-bias-and-habituation"></a>

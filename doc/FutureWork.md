@@ -59,17 +59,19 @@ stay where they are.
   without collapsing into false objectivity or nihilism. Concrete deliverables:
   1. **Interaction-based `.state` equation:** Replace raw top-down attention
      on `.state` with the realized encounter and signed boundary discrepancy
-     $s(I, O) = (z(I, O),\ e_{\text{mental}})$, where
-     $z(I, O) = \frac{bI + OI + \alpha O}{b + 1 + \alpha}$ and
-     $e_{\text{mental}} = z - O$. This incorporates our known $(O, \alpha, b)$
+     $s(I, O) = (z(I, O),\ e_{\text{mind}})$, where
+     $z(I, O) = \frac{\alpha_{\text{world}} I + OI + \alpha_{\text{mind}} O}{\alpha_{\text{world}} + 1 + \alpha_{\text{mind}}}$ and
+     $e_{\text{mind}} = z - O$. This incorporates our known $(O, \alpha_{\text{mind}}, \alpha_{\text{world}})$
      and cleanly separates fulfillment, frustrated will, unsought arrival, and
      quiet absence while keeping waking `.state` deterministic (routing
      unobserved external cause into the unexplained-mass channel $u_j$).
+     *(Deferred code/XML rename: align `b = world_weight(beta)` and `alpha`
+     in `SensoryField.py` / `model.xml` after Codex's active branch lands.)*
   2. **Ergodicity in imagination (`imagine()`):** When live external input
      $I$ is absent during mental simulation, model unobserved external
      will/determination with a bounded ergodic random process drawing
-     $\tilde{I}$ within the $(b, \alpha)$ / unexplained-mass envelope,
-     evaluating $s_{\text{imag}} = (z(\tilde{I}, O),\ e_{\text{mental}}(\tilde{I}, O))$
+     $\tilde{I}$ within the $(\alpha_{\text{world}}, \alpha_{\text{mind}})$ / unexplained-mass envelope,
+     evaluating $s_{\text{imag}} = (z(\tilde{I}, O),\ e_{\text{mind}}(\tilde{I}, O))$
      so counterfactual simulation tests plans across plausible external wills
      rather than a single deterministic echo.
   3. **`.state` parsimony pressure (anti-relativism guard):** Prevent
