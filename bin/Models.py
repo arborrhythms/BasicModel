@@ -6604,11 +6604,6 @@ class BasicModel(BaseModel):
         # The batch's backward and step have read its graph. What the model
         # keeps of the batch keeps its values and drops the graph; what
         # nothing reads after the batch is let go.
-        # The prefix is reusable only inside this sentence. Its key keeps
-        # the STM tensors alive, including their backward graph.
-        network = getattr(self, 'attention_network', None)
-        if network is not None:
-            network.__dict__.pop('_prefix_cache', None)
         from SentenceBoundary import released
         teacher = self.environment.teacher
         if teacher is not None:
@@ -8279,7 +8274,6 @@ class BasicModel(BaseModel):
                 enqueue_read=_compile_region(GraphPump.responses))
             network = getattr(self, 'attention_network', None)
             if network is not None:
-                network._compiled_nodes = _compile_region(TreeRead.node_rows, static=True)
                 network._compiled_units = _compile_region(type(network).units, static=True)
                 if network.downward is not None:
                     network._compiled_downward = _compile_region(type(network).downward_read, static=True)

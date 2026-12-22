@@ -536,7 +536,7 @@ def run(args, parser, native, warming):
                                '_reset_lane_grammar')),
                     (GraphTree, ('attach', 'finish')),
                     (ComposeRounds, ('choose',)),
-                    (AttentionNetwork, ('decide', '_read_pending', '_pending', 'percepts')),
+                    (AttentionNetwork, ('decide', 'percepts')),
                     (GraphPump, ('manifest', 'act', 'enqueue', 'cognize', 'register')),
                     (BasicPercepts, ('read_bank',)),
                     (ConceptEvidence, ('simultaneous', 'mux')),
@@ -579,7 +579,7 @@ def run(args, parser, native, warming):
                 for cls, names in (
                     (Attends, ('_pump_up', '_choose_round', '_round_view', '_act', '_field_step')),
                     (SharedEncoding, ('stm', 'given')),
-                    (AttentionNetwork, ('units', 'scores', '_pending', 'percepts', 'predict_value')),
+                    (AttentionNetwork, ('units', 'scores', 'percepts', 'predict_value')),
                     (ComposeRounds, ('choose',)),
                     (SparseGraph.Pi, ('evaluate', 'adjust')),
                     (SparseGraph.Sigma, ('forward', 'window')),

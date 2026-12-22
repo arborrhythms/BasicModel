@@ -635,21 +635,6 @@ def test_11_no_source_configuration_or_schema_names_what_was_removed():
     assert not named
 
 
-def test_inference_tree_prefix_is_recomputed_without_version_counters(monkeypatch):
-    import TreeRead
-    net = _networks()
-    net.menu._rule_owner = SimpleNamespace()
-    net.menu._menu_seats = (0,)
-    net.menu.chooser = SimpleNamespace(prefix_projection=torch.ones(1, 1))
-    monkeypatch.setattr(TreeRead, 'node_rows', lambda language, stm: stm[STMChunks.DEPTH].clone())
-    with torch.inference_mode():
-        state = _tree()
-        first = net.attention._pending(state)
-        state[STMChunks.DEPTH].zero_()
-        second = net.attention._pending(state)
-    assert first.eq(1).all() and second.eq(0).all()
-
-
 def test_a_checkpoint_saved_under_request_read_keys_loads_strictly_onto_look_network(tmp_path, monkeypatch):
     """``look``'s network was saved as ``request_read`` before it was named
     ``LookNetwork``: a checkpoint whose keys carry the old prefix loads

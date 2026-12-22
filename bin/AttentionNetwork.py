@@ -277,7 +277,6 @@ class AttentionNetwork(nn.Module):
         from util import TheXMLConfig
         self.__dict__['_encoding_ref'] = weakref.ref(encoding)
         self.__dict__['_operation_layer_ref'] = weakref.ref(operation_layer)
-        self.__dict__['_prefix_cache'] = None
         #: Whether the first layer and the heads are Sigma/Pi stacks
         #: (``architecture.sigmaPiPredictors``).
         if not TheXMLConfig.training('sigmaPiCostCritic', True):
@@ -426,7 +425,6 @@ class AttentionNetwork(nn.Module):
         for name in ('has_stm', 'sigma_pi_critic', 'field_width', 'field_rank'):
             if name in self.__dict__:
                 result.__dict__[name] = self.__dict__[name]
-        result.__dict__['_prefix_cache'] = None
         for p_name, p in self._parameters.items():
             result._parameters[p_name] = copy.deepcopy(p, memo)
         for m_name, m in self._modules.items():
@@ -605,52 +603,8 @@ class AttentionNetwork(nn.Module):
                         - torch.sigmoid(start)).relu()
             return strength / strength.sum((1, 2), keepdim=True).clamp_min(1.)
 
-    def _pending(self, stm):
-        """Each operator's own read of the pending structure: the tree's
-        rows in prefix order (:func:`TreeRead.node_rows`), or ``None`` where
-        there is no tree or the menu has no seats."""
-        op_layer = self.operation_layer
-        language = getattr(op_layer, '_rule_owner', None)
-        chooser = getattr(op_layer, 'chooser', None)
-        if (stm is None or language is None or chooser is None
-                or getattr(op_layer, '_menu_seats', None) is None
-                or chooser.prefix_projection.shape[1] == 0):
-            return None
-        from Memory import STMChunks
-        from TreeRead import node_rows
-        if torch.compiler.is_compiling():
-            return node_rows(language, stm)
-        arguments = getattr(getattr(language, 'parts_of_speech', None), '_value_arguments', None)
-        fields = (0, STMChunks.CHILDREN, STMChunks.OPERATOR, STMChunks.ROOTS, STMChunks.DEPTH)
-        if (any(stm[field].is_inference() for field in fields)
-                or (torch.is_tensor(arguments) and arguments.is_inference())):
-            return node_rows(language, stm)
-        def identity(t):
-            # The loop repacks views. Track their underlying storage and
-            # logical extent, retaining the tree below to prevent id reuse.
-            if self.sigma_pi_critic and t._base is not None:
-                return (id(t._base), t.storage_offset(), t.size(), t.stride(), t.dtype, t._version)
-            return id(t), t._version
-
-        key = (id(language), *(identity(stm[field]) for field in fields),
-               id(arguments), None if arguments is None else getattr(arguments, '_version', None))
-        cached = self.__dict__.get('_prefix_cache')
-        if cached is not None and cached[0] == key:
-            return cached[3]
-        kernel = getattr(self, '_compiled_nodes', None)
-        if kernel is None:
-            rows = node_rows(language, stm)
-        else:
-            from TreeRead import seat_tables
-            like = stm[STMChunks.BUFFER]
-            rows = kernel(language, stm, seat_tables(language, device=like.device, dtype=like.dtype))
-        # The tree is held with its rows, so that no other tensor takes its place.
-        self.__dict__['_prefix_cache'] = (key, stm, arguments, rows)
-        return rows
-
-    def scores(self, h, stm=None):
-        """``[B, R]``: every operator of the menu scored from ``h``, with
-        each operator's read of the pending structure of ``stm``."""
+    def scores(self, h):
+        """``[B, R]``: every operator of the menu scored from ``h``."""
         op_layer = self.operation_layer
         R = int(op_layer._menu_rows.shape[0])
         if R == 0:
@@ -660,7 +614,7 @@ class AttentionNetwork(nn.Module):
             scores = sigma_pi_read(self.op_head, h).to(h.dtype) * self.SIGMA_PI_LOGIT_SCALE
             head_rows = scores.shape[1]
             scores = scores[:, :R] if R <= head_rows else F.pad(scores, (0, R - head_rows))
-            return self._read_pending(scores, stm)
+            return scores
         head_rows = self.op_head.shape[0]
         if R == head_rows:
             head_w, head_b = self.op_head, self.op_bias
@@ -670,19 +624,6 @@ class AttentionNetwork(nn.Module):
             head_w = F.pad(self.op_head, (0, 0, 0, R - head_rows))
             head_b = F.pad(self.op_bias, (0, R - head_rows))
         scores = F.linear(h, head_w.to(h), head_b.to(h))
-        return self._read_pending(scores, stm)
-
-    def _read_pending(self, scores, stm):
-        """``scores`` with each operator's read of the pending structure of
-        ``stm`` added."""
-        op_layer = self.operation_layer
-        if stm is None:  # pump already supplied the ordered roots in the encoding
-            return scores
-        prefix = self._pending(stm)
-        chooser = op_layer.chooser
-        if prefix is not None and prefix['is'].shape[-1] == chooser.seat_match.shape[0]:
-            scores = scores + chooser.score_prefix(prefix, op_layer._menu_seats).to(
-                device=scores.device, dtype=scores.dtype)
         return scores
 
     def forward(self, cognitive_state, stm=None):
@@ -715,11 +656,11 @@ class AttentionNetwork(nn.Module):
             cost = None if torch.compiler.is_compiling() else getattr(self.critic, '_compiled_cost', None)
             q = self.critic(state) if cost is None else cost(self.critic, state)
             logits = -self.SIGMA_PI_LOGIT_SCALE * q
-            scores = self._read_pending(logits[:, :-1], stm)
+            scores = logits[:, :-1]
             return AttentionRound(scores, encoded,
                                   logits[:, -1:].expand(-1, 3), (state, q))
         idle = None if self.idle_head is None else F.linear(h, self.idle_head, self.idle_bias)
-        scores = self.scores(h, stm)
+        scores = self.scores(h)
         return AttentionRound(scores, encoded, idle, self.predict_value(h))
 
 
