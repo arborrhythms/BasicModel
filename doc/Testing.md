@@ -14720,3 +14720,196 @@ Ran the five gates sequentially on `ArborStudio.local` (`MPS bf16`,
 | `3_parity_brick` (`mlx-brick`, trial `1958787893`, fresh `--out`) | 1 | 70 s | 2.77–2.90 | FAIL (strict) — zero `what.W` diffs; B0 `21` tensors (`0.69992936 / 0.69992721`, peak `4.21e-6` in `orders.0.candidate_weight`), B1 `22` tensors (`0.54494619 / 0.54498875`, peak `0.1160` in `orders.0.candidate_against`) |
 | `4_speed_fuse8` (`mlx-native`, `MLX_MAX_FUSE_DISTANCE=8`, `SUPERSTEP=4`, `EVAL_EVERY=16`, `LAYOUT_CAPACITY=64`, 10 bricks) | 0 | 190 s | 2.50–2.77 (warm B1–9: 2.50–2.72) | **PASS** — **`192.16 w/s` steady** (`+1.96 w/s` vs `353908b898`), B0 `221.32 w/s`, B1–9 `202.26 / 195.38 / 175.76 / 195.72 / 192.94 / 189.15 / 185.62 / 203.38 / 192.00 w/s`, rehearsal `105.48 s`, `0` warm rebuilds, `0` graphs, `exec_med=2.327 s`, `caller_med=1.379 s`, `out_med=1.850 s`, `admit_cpu_med=0.094 s`, `mlx_pk_max=3,652.7 MiB`, `warm_drv=8,149.5–8,164.5 MiB` |
 | `5_parity_first_diff` (`BASICMODEL_MLX_FIRST_DIFF=1`) | 1 | 48 s | 2.57–2.58 | **First differing op located** in `open_stage`: `norm (aten.norm.ScalarOpt_dim)` `output 0 flat[1] ATen=0.9788472652435303 MLX=0.978847324848175 max_abs=2.384185791015625e-07 inputs=(clamp_2, 2.0, [-1], True)` |
+
+## Item 1.0 descent, placement and binding follow-up
+
+Base `ce5b609607`, CPU, one thread per worker, two workers maximum,
+7,700 MiB RSS limit per process tree. No Metal counts below are inferred
+from CPU. The [last hardware receipt](#arborstudio-re-verification-6593cb4928)
+stands for performance. There is no fixed words/s gate.
+
+### Dynamic descent and opening placement
+
+A dynamic fullgraph capture of the old `inverse_logs` with explicit
+`tiny=1e-8` produced a zero-dimensional **float64** example input
+`L_tiny_` and an `item` node even with fp32 log arithmetic. Both log
+regions now materialize their floor inside the kernel. The regression
+inspects Dynamo inputs and node metadata at two batch sizes with fp32
+and bf16 activations, checks for scalar extraction and compares to the
+original eager formula exactly.
+
+On CPU trial 1958787893 the staged page and sequential ticks already
+matched on both bricks before editing. The opening FX trace identifies
+`clamp_2(index_13, 0, 1)` as the [8140, 448] placement matrix read by
+`MereologicalCodes.positive_directions`. Its length has shape [8140, 1].
+ATen dispatched a vector norm on CPU and a legacy norm on Metal.
+NativeScan lowers the latter to the square root of a sum of squares,
+which leaves the summation order to the backend. The placement reader now
+adds corresponding halves explicitly, retaining odd tails and the
+original zero-vector floor. This changes the reduction tree for both
+readers without altering other norm operations or parity criteria.
+
+### Stage 5 publication and antecedent selection
+
+In the [prefix trial](#stage-5-prefix-bisection) (2079723375), documents
+89–92 provided two bind targets averaging 0.4367647 and one done target
+of 0.4003676. The lower cost wins. On 176 frozen critic inputs from
+the preceding brick with the single-root closing phase substituted,
+mean bind cost rose from 0.003519555 to 0.003521605 and done stayed at
+0.003578402. Those means do **not** demonstrate a direct bind/done
+ranking reversal. The old local objective exempted accepted binds from
+the unary edit penalty but did not distinguish a partial reservation
+from a completed root. The binding arm now prices a partial reservation
+as an edit and credits an accepted single root with no pending input
+by the same amount. Failed choices retain their original charge.
+
+An exploratory four-case run that credited every reservation selected
+32 binds but retained only eight requested mentions and scored 0/4.
+Crediting the completed phase alone preserved 12 binds and all 16
+requests at both 88 and 92 documents, still 0/4. At the third close
+two accessible individuals survived. A negative compose handle skipped
+the antecedent menu. Restoring the menu alone still produced no candidates
+because a bare reference had to contain or be contained by a full
+description. Using overlap as a feature for competing unnamed binds
+retained the exclusion check and let the critic select occurrence 211
+over 215. The soft linker then discarded 211 and opened occurrence 219
+as its own identity. Honoring explicit selections at publication, with
+the phase charge above, yielded 12 binds, 16 requests and 4/4 resolved,
+2/4 correct in the 92-document pilot. The grader was unchanged.
+
+### First full comparison and the masked action
+
+Trial 1727071924, fresh for this comparison, inherited bias, normalization
+on, B=4, one epoch, 494 training documents and 52 held out. Training
+uses the same model weights throughout a brick. The observer never
+supplies the candidate list, gold label or a forced action. On
+`5ebe85f813` both mechanism suites passed 46/46. Both binding arms
+still failed all four families, with zero journal requests. The cost-only
+control had one same-kind hit off, no other hits. The four runs used
+at most 5,693.74 MiB per worker.
+
+| Pump | Critic | Held-out action columns × counts |
+|---|---|---|
+| off | cost | 57 × 164, 32 × 6316 |
+| on | cost | 57 × 1324, 37 × 1160, 1 × 164 |
+| off | bind | 57 × 2027, 27 × 1699, 34 × 160, 1 × 160 |
+| on | bind | 57 × 1451, 37 × 1123, 22 × 164, 1 × 164 |
+
+The next experiment fitted the same cost critic to one successful
+reservation per lane, isolating its unary operand from pending intake
+and siblings. The target is one round of work. No trial sees a new
+action at evaluation. Retesting just the binding arms on the same
+trial still yielded **0/52** in each arm, with no requests. Off
+selected 57 × 1877, 36 × 1549, 33 × 164, 1 × 164 (4593.05 MiB).
+On selected 57 × 1818, 21 × 1490, 22 × 164, 1 × 164 (4466.08 MiB).
+
+The decisive distinction was observable on the first held-out document
+after 92 training documents. On tick 26, bind scored -0.001068 versus
+done -0.013276, yet its legal bit was false. All eight reservation slots
+were free and the entire STM identity column was -1. The pump used the
+winning concept's order to decide whether the occurrence even had an
+address. Only Order 1 or a pending name received one. Direct shifts
+with the binding critic now allocate the existing **trial** address
+independently of the concept order. This does not admit a word or
+change the operand order. Tick 26 then selected bind, tick 27 excluded
+a repeated bind and selected done. The four-document pilot yielded 12
+binds, 16 requests and 4 resolved / 2 correct. The controller's compact
+column 32 maps to permanent critic row 12 in this model.
+
+### CPU replay and Metal handoff
+
+On trial 1958787893 with CPU bf16 autocast, B=2, depth 2, rounds 32,
+unexplained mass and place audit, staged replay matched both sequential
+bricks exactly (5614.33 MiB). A separate sensitivity run used two
+sequential executions and advanced the first [8140,448] norm by two
+fp32 representable steps toward positive infinity in one execution
+(maximum change 2.384185791015625e-7). Both bricks still matched
+(5710.07 MiB). This does not reproduce the signed Metal error pattern
+or establish that the norm caused the 0.1160 second-brick divergence.
+
+The standalone scan's step audit does not support a resident brick.
+The new `--audit-frames` diagnostic instead compares the samples and
+signed proposals entering `SparseGraph.stage_pool`, the updated gain
+and both decoded banks before `narrow_pool` chooses support. The same
+CPU staged replay also passed exactly with that audit (5741.65 MiB).
+Compare the first differing frame port to the final parameters. A change
+only after decoding implicates support selection or adoption. A change
+already present in the samples or proposals originates earlier. The
+diagnostic counts sign and support changes without changing the verdict.
+
+Antigravity should repeat `1_packed_wff` with dynamic Inductor, B=48,
+S=4, four bricks at the 0.35 high watermark. Check both log kernels for
+lifted doubles. Repeat strict `3_parity_brick` with a fresh output path,
+then run the following diagnostic if it differs. Set
+`BASICMODEL_MLX_FIRST_DIFF=1` in a separate run with another fresh path
+to identify the next unequal primitive. Confirm zero place differences
+and compare both bricks, including reconstruction, strokes and parameters.
+
+```sh
+BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 \
+PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 \
+PYTHONPATH=/private/tmp/arbor-mx:bin:test python test/check_ring_parity.py \
+  --engine mlx-brick --trial 1958787893 --batch-size 2 --depth 2 --rounds 32 \
+  --unexplained-mass --audit-places --audit-frames --out "/tmp/bind-frames-$$"
+```
+
+### Full epoch with trial addresses
+
+At `032cd3c695` the paired `stage5_learning.py` runs repeated trial
+1727071924 with B=4, inherited bias, normalization, one epoch and
+494/52 documents. Each passed the 48/48 prerequisites. The entries
+below give **resolved / correct** using the unchanged evaluator.
+Neither command passed the full gate. Peak process-tree RSS was
+4940.63 MiB off and 5001.90 MiB on.
+
+| Pump | Critic | Pronoun (32) | Determiner (8) | Conflict (4) | Same kind (8) | Total (52) |
+|---|---|---|---|---|---|---|
+| off | cost | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 |
+| on | cost | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 |
+| off | bind | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 |
+| on | bind | 6/3 | 8/4 | 4/0 | 8/4 | 26/11 |
+
+| Pump | Critic | Held-out action columns × counts | Requests |
+|---|---|---|---|
+| off | cost | 57 × 1745, 28 × 1581, 1 × 164 | 0 |
+| on | cost | 57 × 1324, 38 × 996, 20 × 164, 1 × 164 | 0 |
+| off | bind | 57 × 2279, 32 × 416, 28 × 1951, 21 × 159, 1 × 159 | 79 |
+| on | bind | 57 × 1683, 20 × 1355, 37 × 164, 32 × 164, 1 × 164 | 196 |
+
+With the pump off, 112 observed positions had no individual request,
+79 requested mints were absent from the written clause and five had
+unjoined roots. With it on, all 196 had requests but only six pronouns
+ended at a surviving candidate. The grader does not accept a mention's
+own address. Even unchanged controls changed action counts across runs
+with the same trial, so this is a paired observation, not a reproducibility
+claim. Both pumps now exercise bind after a full epoch. Choosing it
+does not guarantee retention or correct disambiguation.
+
+### Focused CPU checks
+
+The metal gates, salience work, identity credit, identity corpus, Stage 5
+boundary, symbol access, two-way pump and two chunk journal parity tests
+passed **84/84** (65.15 s, peak 5947.94 MiB). The initial derivative
+check failed on the base too because local learning freezes the banks.
+The mathematical comparison now explicitly enables gradients on the
+two banks under test. The production training mode is unchanged.
+
+Additional reference close, mereology and resident MLX tests reported
+85 passes and four automatic skips for the missing
+`mtm_reidentification` lesson. Running the four parameter cases directly
+without that fixture produced four assertion failures on both
+`ce5b609607` and the task branch. They remain unresolved. No skip,
+expected failure or tolerance change was introduced.
+
+A separate binding-only diagnostic repeated both epochs with the
+critic's pending bit held high whenever input remained, including gaps
+between peaks. The off arm chose 57 × 2458, 32 × 164, 33 × 2133,
+34 × 161, 1 × 160. Only 11 mints were requested, none survived and
+every family remained at 0/0 (4462.46 MiB). The on arm chose
+57 × 1648, 20 × 986, 35 × 164, 32 × 164, 1 × 164, 22 × 334.
+It retained 196 requests and reproduced the same 26/11 family
+breakdown (4527.71 MiB). The change did not fix publication and was
+excluded. Trace the reserved head through subsequent reductions and
+the individual written by the clause before changing any more phase bits.
+
+Document links and covers passed 168/168 in 16.77 s (559.82 MiB).
