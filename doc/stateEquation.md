@@ -27,6 +27,39 @@ z(I, O) = \frac{b\,I + OI + \alpha\,O}{b + 1 + \alpha} \in [0, 1],
 e_{\text{mental}}(I, O) = z(I, O) - O \in [-1, 1].
 $$
 
+### Reduction from the quadratic will interaction (unknown world will)
+
+Start from the symmetric quadratic will interaction between an external world will $w_I > 0$ and the mind's will $w_O > 0$, with share $\lambda = \frac{w_O}{w_I + w_O} \in (0, 1)$:
+
+$$
+z_{\text{quad}}(I, O) = (1 - \lambda)^2 I + 2\lambda(1 - \lambda)\,OI + \lambda^2 O
+= \frac{w_I^2\,I + 2 w_I w_O\,OI + w_O^2\,O}{(w_I + w_O)^2}.
+$$
+
+Dividing numerator and denominator by the interaction coefficient $2 w_I w_O$ yields:
+
+$$
+z_{\text{quad}}(I, O)
+= \frac{\left(\dfrac{w_I}{2 w_O}\right) I + OI + \left(\dfrac{w_O}{2 w_I}\right) O}{\left(\dfrac{w_I}{2 w_O}\right) + 1 + \left(\dfrac{w_O}{2 w_I}\right)}
+= \frac{b\,I + OI + \alpha\,O}{b + 1 + \alpha},
+$$
+
+which matches BasicModel's rational blend identically along the one-parameter curve
+
+$$
+b = \frac{w_I}{2 w_O} = \frac{1 - \lambda}{2\lambda},
+\qquad
+\alpha = \frac{w_O}{2 w_I} = \frac{\lambda}{2(1 - \lambda)},
+\qquad
+b\,\alpha = \frac{1}{4}.
+$$
+
+When **the world's internal will $w_I$ is unknown**:
+
+- The ratio $\lambda$ is not fixed by the environment, and enforcing the strict quadratic constraint $b\alpha = \tfrac{1}{4}$ would force $\alpha \to 0 \Rightarrow b \to \infty$, driving the co-origination term $2\lambda(1 - \lambda)\,OI \to 0$ and collapsing the encounter to passive $z = I$ with no interaction.
+- Relaxing $b\alpha = \tfrac{1}{4}$ to independent $(b, \alpha)$ decouples our chosen openness to the world ($b$) from our own known attachment ($\alpha$), keeping the quadratic co-origination term $OI$ active even at waking zero attachment ($\alpha = 0$, $z = \frac{bI + OI}{b + 1}$).
+- Pairing $z(I, O)$ with $e_{\text{mental}} = z - O$ in $s(I, O) = (z(I, O),\ e_{\text{mental}})$ then recovers both our known $O$ and the world's observable imprint $I$ without ever needing $w_I$, while unmodeled surprises from the unknown external will flow into the unexplained-mass channel $u_j$.
+
 ### Two-wire encoding
 
 Mapping $e_{\text{mental}} \in [-1, 1]$ linearly into $[0, 1]$ places the state directly on the two `.state` wires of [FormalSpec §2.1.2–2.1.3](FormalSpec.md#where-when-and-state):
