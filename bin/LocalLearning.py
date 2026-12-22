@@ -195,6 +195,17 @@ def fixation_target(look, encoded, desired, submit):
 
 
 @torch.no_grad()
+def _stroke_mean(values):
+    """Fix the lane reduction tree independently of the journal stride."""
+    count = values.size(0)
+    while values.size(0) > 1:
+        n = values.size(0) // 2
+        sums = values[:n] + values[n:2*n]
+        values = torch.cat((sums, values[-1:])) if values.size(0) % 2 else sums
+    return values[0] / count
+
+
+@torch.no_grad()
 def stroke_target(motor, encoded, code, feedback, submit, *, prediction=None):
     """Bind the committed stroke to its STM address. Silence has no target."""
     import torch.nn.functional as F
@@ -217,11 +228,16 @@ def stroke_target(motor, encoded, code, feedback, submit, *, prediction=None):
         x = fields.to(sparse.pi).sigmoid()[:, sparse.field]
         p = encoded.proprio.contiguous().to(sparse.pi).clamp(0, 1)[:, sparse.seat]
         lack = 1 - torch.stack((x, p), -1)
-        product = (1 - sparse.pi.sigmoid() * lack).prod(-1)
-        corr = (error[..., None] * product / (1.e-6 + product.square().sum(-1, keepdim=True))).mean(0)
+        a, b = (1 - sparse.pi.sigmoid() * lack).unbind(-1)
+        product = a * b
+        # SparseMotor has four products per pole. Match the same pair
+        # ordering even when the journal begins at a different offset.
+        q0, q1, q2, q3 = product.square().unbind(-1)
+        energy = ((q0 + q1) + (q2 + q3))[..., None]
+        corr = _stroke_mean(error[..., None] * product / (1.e-6 + energy))
         submit(sparse.sigma, torch.stack((corr, -corr), -1) * .5)
         signed = sparse.sigma[..., 0] - sparse.sigma[..., 1]
-        submit(sparse.pi, -(error[..., None, None] * signed[..., None] * lack).mean(0))
+        submit(sparse.pi, -_stroke_mean(error[..., None, None] * signed[..., None] * lack))
         submit(sparse.tonic, error.mean(0))
     else:
         scales = (motor.tail_scale, motor.proprio_scale, motor.stm_scale)

@@ -431,6 +431,13 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
                 cue=request.get('cue', frame[0]),
                 compose_bind=identity_actions[action][4],
                 record=frame[1])
+            # A successful pump reservation owns its recorded point even
+            # if a later relative operator leaves no point at the root.
+            from util import TheXMLConfig
+            if (identity_actions[action][0] > 0 and request['compose_bind'] == -1
+                    and TheXMLConfig.get('architecture.bindTargetCritic', default=False)):
+                request['reserved_mention'] = True
+                request.pop('leaf', None)
             parent['close_request'] = request
         if program.identity_actions is not None:
             handle, subject, _, _, selected, _ = parent['identity_event']
@@ -714,7 +721,8 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
         excluded = False
         def close_member(item, *, referent=True):
             own_request = item.get('close_request', {})
-            if not item['has_point'] and not (own_request.get('introduction') or own_request.get('addressed_introduction')
+            if not item['has_point'] and not (own_request.get('reserved_mention')
+                    or own_request.get('introduction') or own_request.get('addressed_introduction')
                     or 'compose_bind' in own_request and (
                         own_request['compose_bind'] > 0 or own_request.get('determined'))):
                 # A dummy bind over a relative field preserves that field.
@@ -1110,10 +1118,13 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
         extra = []
         for node in ordered:
             handle, request = node.get('identity_handle', 0), node.get('close_request', {})
-            if (handle in required and handle not in owners and request
-                    and request.get('compose_bind', 0) <= 0
-                    and (request.get('addressed_introduction') or
-                         ((node['order'] == 1 or 'compose_bind' in request) and id(composition(node)) in noun_terms))):
+            # A kept bind can be below a non-head operand. Its own frame,
+            # rather than the enclosing proposition, owns that mention.
+            if (handle not in owners and request and request.get('compose_bind', 0) <= 0
+                    and (request.get('reserved_mention') or handle in required and (
+                        request.get('addressed_introduction') or
+                        ((node['order'] == 1 or 'compose_bind' in request)
+                         and id(composition(node)) in noun_terms)))):
                 ended = recover(node)
                 if ended.reference_request is not None:
                     extra.append(ended)

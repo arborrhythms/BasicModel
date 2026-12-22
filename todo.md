@@ -32,34 +32,24 @@ pump shifts with the binding critic now keep trial addresses at every
 order. An explicit antecedent survives publication. A mention's own
 handle still earns no coreference credit.
 
-The [full comparison](doc/Testing.md#full-epoch-with-trial-addresses)
-recovered voluntary binds in both arms. With the pump on, 26/52 resolved
-and 11 were correct, including 6/32 resolved and 3 correct pronouns.
-Conflict was 0/4 correct. With the pump off, none of the 79 requested
-mints survived writing. Require nonzero resolution and correct answers
-in each family against the cost-only control before graduating.
+The [paired CPU run](doc/Testing.md#paired-publication-and-antecedents)
+passed the family gate on both schedules with 196/196 retained requests,
+52/52 resolved and 28 correct, including all four conflicts. Repeat on
+Metal and check robustness across trials, especially the 16/32 pronouns.
 
 ### Assigned to Codex (Finish Item 1.0)
 
-**Item 1.0 sign-off** · [Local-only training and ArborStudio verification](doc/Testing.md#item-10-local-only-training-and-resident-replay).
-Local learning is the default. Keep twoWayPump opt-in. The CPU Stage 5 comparison
-still fails with inherited bias and normalization.
-Require a passing paired comparison before changing the pump default.
-Keep parallel WFF and dynamic refill opt-in until the following checks pass.
-The [ArborStudio re-verification (`8ad2e4223e`)](doc/Testing.md#arborstudio-re-verification-8ad2e4223e) cleared
-`Salience.py:348` `float64` in `1_packed_wff` (now hitting `KeyError: torch.float64`
-inside `Models.py:22595` `charge_reading`), dropped `2_mlx_brick_128` warm driver
-memory ~1 GiB (`8,053.4–8,210.2 MiB`), cleared `aten.norm.ScalarOpt_dim` in
-`FIRST_DIFF` (next op: 1-ULP `aten.sin.default`, `7.45e-9`), and traced `3_parity_brick`
-via `--audit-frames` to `precommit.frame.0.x` (`0.00773` in Brick 0 → `0.1116`
-in Brick 1 → `13.86` proposed → `0.1160` decoded). `0_mps_metal_gates` was
-`19/21` (`x.double()` on MPS at `test_metal_gates.py:444` and `3/224` at `1.455e-11`
-in `test_motor_journal_*`); `4_speed_fuse8` passed at `189.79 w/s` steady (`0` warm rebuilds).
+**Item 1.0 sign-off** · [Local-only training and ArborStudio verification](doc/Testing.md#item-10-local-only-training-and-resident-replay)
+Local learning is the default. Keep twoWayPump, parallel WFF and dynamic
+refill opt-in pending hardware verification. Follow the
+[charge and resident replay handoff](doc/Testing.md#antigravity-handoff)
+to check the motor updates, dynamic reconstruction and the first changed
+Sigma sample. The reported sine scalar rounded away before the frame.
 
 - [ ] Run the graduation command and the [MLX flag matrix](test/sweep_mlx_flags.py) on ArborStudio. Require zero replay rebuilds, including the first measured brick (fixed `200 w/s` gate dropped by Alec, 2026-12-22; `192.16 w/s` steady accepted with throughput still tracked). Compare resident execution and publication at 128, 1024 and 0 MiB. Require exact place parity and verify the [ordered placement reduction](doc/Testing.md#dynamic-descent-and-opening-placement) on Metal. Use the frame audit to locate any surviving Brick 1 amplification. The first norm difference alone did not reproduce it on CPU.
 - [ ] Confirm both dynamic drain policies preserve occurrence selection, support, credit and publication. Check sample 5 lane 1 on the historical trial, then compare idle work, throughput and WFF completions on matched streams.
-- [ ] Pass four packed Inductor bricks at 0.35 without retention auditing, fewer than 44 cold graphs, zero warm graphs and bounded live storage (verify the local log floor on MPS after the CPU dynamic capture passed).
-- [ ] Close the remaining Stage 5 publication and antecedent errors above, then confirm Stage 5 held-out scores, fresh age 1.00 reload, hub stress, placement, combined stages and the eight supported learning cells. Keep the historical autograd comparison separate. Resolve any failed gate before moving this checklist to Done.
+- [ ] Pass four packed Inductor bricks at 0.35 without retention auditing, fewer than 44 cold graphs, zero warm graphs and bounded live storage (verify the tensor-only sentence charge on MPS).
+- [ ] Confirm Stage 5 held-out scores, fresh age 1.00 reload, hub stress, placement, combined stages and the eight supported learning cells. Keep the historical autograd comparison separate. Resolve any failed gate before moving this checklist to Done.
 
 ### Assigned to Claude (Testing, Assessment & Deferred Test Hygiene)
 

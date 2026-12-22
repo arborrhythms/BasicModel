@@ -122,8 +122,10 @@ def test_motor_journal_packs_only_addressable_fields_and_matches_full_receipt():
         assert session.strokes.size(-1) < 1024
         expected = reference.resolve()
         session.commit()
+        names = {id(p): name for name, p in motor.named_parameters()}
         for param, value in expected.items():
-            torch.testing.assert_close(param, value, atol=0, rtol=0)
+            torch.testing.assert_close(param, value, atol=0, rtol=0,
+                msg=lambda detail: f"{names[id(param)]} at field width {width} — {detail}")
 
 
 def test_native_scan_donates_private_carry_only():
@@ -441,4 +443,80 @@ def test_placement_direction_has_a_fixed_reduction_tree():
                        for n in graph.graph.nodes)
         actual = graph(x)
         assert torch.equal(actual, torch.cat([_placement_direction(row[None]) for row in x]))
-        torch.testing.assert_close(actual, torch.nn.functional.normalize(x.double()).float())
+        torch.testing.assert_close(actual.cpu(), torch.nn.functional.normalize(x.cpu().double()).float())
+
+
+def test_dynamic_sentence_charge_keeps_scale_out_of_tensor_graph():
+    from types import SimpleNamespace
+    from Layers import Error
+    from SentenceField import charge, charge_measure
+
+    class Basis:
+        def __init__(self):
+            self.data = torch.rand(272, 8)
+
+        def lookup_rows(self, rows):
+            return self.data[rows]
+
+    graphs = []
+
+    def inspect(graph, examples):
+        graphs.append(graph)
+        for value in [*examples, *(node.meta.get('example_value') for node in graph.graph.nodes)]:
+            if torch.is_tensor(value):
+                assert value.dtype != torch.float64
+        assert not any(node.target == 'item' for node in graph.graph.nodes)
+        return graph.forward
+
+    measure = torch.compile(charge_measure, dynamic=True, fullgraph=True, backend=inspect)
+    space = SimpleNamespace(percept_store=SimpleNamespace(_basis=Basis()))
+    model = SimpleNamespace(perceptualSpace=space, loss=SimpleNamespace())
+    for batch, width, scale in [(3, 9, .5), (5, 13, 0.)]:
+        model.loss.reconstruction_scale = scale
+        active = torch.ones(batch, dtype=torch.bool)
+        forms = (torch.arange(256), (torch.arange(256, 260), torch.randint(0, 256, (4, 2)),
+                 torch.ones(4, dtype=torch.bool), torch.rand(batch, width, 4)), True)
+        targets = {'raw': torch.randint(0, 256, (batch, 1, width)),
+                   'bytes': torch.zeros(batch, width, dtype=torch.bool)}
+        carrier = SimpleNamespace(_radix_activity=SimpleNamespace(amounts=torch.rand(
+            batch, width, 256, dtype=torch.float32 if scale else torch.bfloat16)))
+        field = SimpleNamespace(where=torch.tensor([0, width]).expand(batch, 1, 2))
+        results = []
+        for fn in (None, measure):
+            errors = Error(row_mask=active)
+            wanted = charge(model, errors, 'reconstruction_order_zero', carrier, field, active,
+                            hidden=False, prepared_forms=forms, prepared_targets=targets, measure=fn)
+            term = errors._terms['reconstruction_order_zero.pyramid']
+            assert term['weight'] == scale
+            results.append((wanted, errors._value(term)))
+        torch.testing.assert_close(*results, rtol=0, atol=0)
+    assert graphs
+
+
+def test_question_phase_is_an_input_not_a_replayed_transcendental():
+    from Models import BasicModel
+    from MLXTraining import Page
+    from Spaces import WhereEncoding
+    encoder = WhereEncoding(maxP=128)
+    args = ([(0, 2, 3, 0, 0, 0), (1, 4, 5, 0, 0, 0)],
+            [(.25,), (.5,)], [(1,), (0,)], [encoder, encoder], torch.device('cpu'), torch.float32)
+    expected = BasicModel._question_coordinates(*args)
+    with Page(None, resident=True) as page:
+        actual = BasicModel._question_coordinates(*args)
+        for tensor in actual:
+            page.node(tensor)
+    assert all(slot is None for slot in page.graph.slots)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+
+
+def test_sigma_sample_audit_finds_a_cancelled_change_before_a_flip():
+    from check_ring_parity import parameter_errors
+    key = 'precommit.sigma.1.steps'
+    data = torch.ones(4, 4, 2)
+    other = data.clone()
+    other[0, 1, 0] += .25
+    other[1, 1, 0] -= .25
+    other[2, 0, 1] = 0
+    diff = parameter_errors({key: data}, {key: other}, [key])[key]
+    assert diff['first_change']['index'] == (0, 1, 0)
+    assert diff['first_flip']['index'] == (2, 0, 1)
