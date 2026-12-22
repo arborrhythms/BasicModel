@@ -13927,3 +13927,211 @@ parity. Compare native B=48 S=4, superstep 4, evaluation every 16, layout
 capacity 64, default fusion and fuse 8 over ten warm bricks. Record the
 active motor menu alongside throughput. Require >200 steady words/s and
 zero warm rebuilds before sign-off.
+
+## Stage 5 and Metal follow-up (d557574741)
+
+Local checks used CPU, AMP off, one thread per worker, autoload off and a
+7,700 MiB process-tree limit. No Metal throughput is inferred from CPU FX.
+
+### Packed WFF and placement
+
+The dynamic attachment reproducer failed during guard installation because
+Dynamo tried to look up a tuple named `tables` in a different module.
+Registering each constant tensor separately avoids that lookup. Deriving
+the finite width from the inventory also avoids a dynamic shape attribute
+on a constant. The regression exercises typed `STMChunks.apply_choice`
+with an actual `GraphTree.Attachment` under dynamic fullgraph AOT eager.
+It does not exercise Metal code generation.
+
+Before changing admission, trial 2661383889 matched sequential execution
+exactly for two B=2 S=2 bricks with `stages-cpu --unexplained-mass
+--audit-places` (5,712.67 MiB peak). A newly admitted random radix row
+previously consumed the global stream after exploration. An unrelated draw
+could therefore replace a whole row while the spelling stayed identical.
+Initialize such rows from the run seed and radix seat, independent of idle
+draws. Supplied vectors still take precedence. This changes random
+initialization and the global RNG cursor relative to older revisions.
+The strict parity report now identifies the peak row, affected row count,
+support changes, spelling and whether the seat is new. A new-seat mismatch
+is a hypothesis for the 101 changes on ArborStudio. Check the reported
+row before attributing an existing-seat update to that cause. The closure
+experiment also passed both CPU bricks (3,766.22 MiB peak in the close-mask experiment).
+
+### B=48 S=4 recurrent capture
+
+CPU reference scan with `NativeScan.lowering_counts`, the same fresh trial,
+and the same menus on both revisions. Each operation cell gives count /
+logical output bytes per tick. The second capture explicitly enables act.
+
+| Menu | Nodes before → after | mm | bmm | cat | stack |
+|---|---:|---:|---:|---:|---:|
+| Stock | 8,822 → 8,821 | 69 / 6,067,552 | 35 / 67,621,632 | 107 / 94,287,093 | 60 / 26,868,288 |
+| Act | 9,103 → 9,102 | 69 / 6,067,552 | 36 / 67,626,816 | 111 / 95,601,909 | 60 / 26,868,288 |
+
+Counts and bytes in the four operation columns are unchanged. Peak CPU
+process-tree RSS during capture was 4,915.78 → 4,173.84 MiB stock and
+5,005.59 → 5,606.55 MiB with act. The discarded close-mask experiment
+matched baseline counts and peaked at 4,047.84 and 4,244.30 MiB. Capture stops before execution.
+Native publication can now consume the private stroke journal directly,
+avoiding a clone and copy back of 160 × 48 × 6,714 float32 values each.
+The stock CPU menu has no journal. Other writable accumulators remain
+isolated. Ordinary publication avoids redundant full slices and native
+pointwise recording avoids a redundant metadata allocation. Check both
+menus on Metal against 196.25 steady words/s and zero warm rebuilds.
+
+Keep the frozen encoder for now. At 48 lanes × 4 sentences × 65 slots,
+replacing just 64 hidden coordinates with 21,060 field + 256 proprioception
++ 8 tail coordinates adds 1,012 MiB of float32 CostTape state before STM,
+critic parameters, inverse workspaces or padded scan copies. That would
+consume most of the measured driver headroom. A smaller sparse observation
+interface needs a separate memory and learning comparison.
+
+### ArborStudio recheck for Antigravity
+
+Use a fresh output directory and run sequentially. Preserve the recorded
+divergence trial for replay only. Check the four packed bricks for the
+attachment guard, zero warm graphs and memory, resident B0–B3 for rebuilds
+and peak driver use, both parity bricks for exact digests and native steady
+throughput for the full ten bricks.
+
+```bash
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 PYTHONPATH=bin:test
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+out=$(mktemp -d)
+bench=(test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 1 --sigma-pi-cost-critic)
+MODEL_COMPILE=none python -m pytest -q test/test_metal_gates.py
+MODEL_COMPILE=inductor python "${bench[@]}" --bricks 4 --dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm
+MODEL_COMPILE=mlx-brick BASICMODEL_MLX_CACHE_LIMIT_MIB=128 BASICMODEL_PROFILE_STAGES=1 BASICMODEL_MLX_AUDIT=1 python "${bench[@]}" --bricks 4 --prewarm-native --require-warm
+python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --out "$out/parity"
+MODEL_COMPILE=mlx-native MLX_MAX_FUSE_DISTANCE=8 BASICMODEL_MLX_SUPERSTEP=4 BASICMODEL_MLX_EVAL_EVERY=16 BASICMODEL_MLX_LAYOUT_CAPACITY=64 python "${bench[@]}" --bricks 10 --prewarm-native --require-warm
+```
+
+### Stage 5 held-out resolution
+
+Fresh paired trial 2661383889, CPU B=4, one epoch, inherited bias, normalized
+concepts. Each full arm trained on 494 public documents and graded all 52
+held-out documents. The retired linear critic cannot be selected on this
+base. The comparison now uses the default Sigma/Pi critic with and without
+the bind target critic. The gate still requires positive correct counts in
+every family and no regression from the baseline. No identities, parses,
+or gold targets were supplied.
+
+First, converting one-based occurrence addresses and excluding space
+separator leaves from word offsets fixed the observer. Both cost-only
+controls still failed 0/52 (591.81 and 591.99 seconds). The preliminary
+jobs were stopped after those controls, before repeating the bind arms.
+The first document began with “a cat saw a bird .” and the trace showed
+11 unit arrivals, eight live roots and no admitted tree. In a short
+training diagnostic, attention attempted grammar actions with no operands
+and received arity failures. In another 16-document smoke check, action
+40 occupied all 464 held-out turns and left all 16 mentions unread.
+
+Next, the critic saw the pending concept peak and the full execution
+penalty, including rejected attachments. Both mechanism suites passed
+40/40. Every arm still scored zero resolved and correct in every family.
+All 196 graded mentions in each arm were on unjoined trees with rejected
+depth −1. Intake and closure were the only held-out choices, so there was
+no mint or bind decision to evaluate.
+
+| Pump | Critic | Enqueue choices | Done choices | Grammar choices |
+|---|---|---:|---:|---:|
+| Off | Cost | 1,985 | 164 | 0 |
+| Off | Bind | 1,803 | 164 | 0 |
+| On | Cost | 1,324 | 164 | 0 |
+| On | Bind | 1,893 | 164 | 0 |
+
+The default menu disables voluntary done. Exhausting input nevertheless
+offered implicit done on an unreduced forest. A separate full trial on the same split withheld implicit closure while
+two or more roots remained. Each of the four arms chose enqueue on **all
+6,480** held-out turns, never joined a pair and exhausted the budget.
+Both mechanism runs passed 40/40 again. Reverted that experiment because
+it replaced early stopping with repeated failed intake.
+
+Resolved / correct below for the retained revision. The discarded
+close-mask trial produced the same family scores.
+
+| Pump | Critic | Pronoun (32) | Determiner (8) | Conflict (4) | Same kind (8) | Seconds |
+|---|---|---:|---:|---:|---:|---:|
+| Off | Cost | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 587.21 |
+| Off | Bind | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 594.28 |
+| On | Cost | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 584.17 |
+| On | Bind | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 595.31 |
+
+All four full Stage 5 invocations across the two comparisons exited 1
+on the learning gate. Keep both pump and binding options off by default.
+The Item 0.9 design on main (75138ced53)
+removes the encoder and replaces full returns with one-step TD. These are
+independent interventions. One-step backups can slow propagation of
+terminal credit. Test them separately before attributing non-resolution
+to compression.
+
+### Encoder intervention before Item 0.9
+
+On the same split and trial, train the bind critic on the first 16
+documents and evaluate the first four, B=4. Keep the downward path,
+terminal returns, critic size and training protocol fixed. In the second
+arm only, replace the critic's 64 hidden inputs with 16 adaptive max
+pools each over fields, tail, proprioception and STM. This diagnostic
+ran outside production. One setup attempt passed hidden twice and failed
+before training. The corrected runs trained all 16 documents.
+
+| Critic feature | Max coordinate SD | Max cost change on rotating just these rows by one | Action 40 | Empty mentions |
+|---|---:|---:|---:|---:|
+| Frozen stack | 4.2923e−8 | 7.2760e−12 | 464/464 | 16/16 |
+| Direct pools | 0.158895 | 2.1258e−7 | 464/464 | 16/16 |
+
+In both runs the largest within-batch STM coordinate SD was 0.028023.
+The phase was always (1, 1, 0) at evaluation. Contact alone changed
+prices by at most 3.19e−9 under the same rotation. The encoder loses
+contrast, but restoring variation alone did not change any decision.
+This does not test lossless input, a learned encoder or online TD.
+Setting requires_grad alone supplies no update in local-only training.
+Separate the state representation and credit horizon checks in Item 0.9.
+
+The retained revision matched both CPU replay bricks exactly (5,733.61 MiB
+peak). Focused tests passed 63/63 for the Metal guards, identity credit and
+corpus, order contract and both radix suites, and 45/45 for loop rules,
+parallel WFF, two-way pump and symbol access.
+An additional 90/90 passed for resident MLX, MLX training and the Stage 5
+boundary (one ExecuTorch warning), and 54/54 for local-only training,
+local compilation and admission. These are focused suites.
+
+### M2 Metal measurement
+
+ArborBook, Apple M2, 24 GiB, MPS bf16 and MLX GPU. The 0.35 high
+watermark here is 6.22 GiB. Sequential parity and native B=48, 24 and
+12 all failed during model initialization at 6.27 GiB. Repeated with a
+bounded 0.55 high watermark (9.77 GiB) and 0.30 low, using the parity and
+native commands above. Keep 0.35 on ArborStudio. The branch ran first.
+CPU checks overlapped part of its rehearsal, neither measured replay.
+Cold compilation times are not comparable.
+
+| Revision | B0 words/s | B1–9 words/s | Median execute / caller / outside (s) | Driver / MLX peak MiB | Warm rebuilds / graphs |
+|---|---:|---:|---|---|---|
+| d557574741 | 66.08 | 46.52 | 10.405 / 3.246 / 6.877 | 7563 / 3594 | 0 / 0 |
+| Branch | 67.60 | 45.65 | 10.718 / 3.429 / 6.984 | 8131 / 3590 | 0 / 0 |
+
+Both measured 7,241 steady words over nine bricks. This pair was 1.9%
+slower. The runs repeated their respective rehearsal reconstruction
+values to four decimals, but changed initialization means different
+trajectories across revisions (B9 input reconstruction 0.69257 vs
+0.30681). No speedup or 200 words/s claim. Verify separately on ArborStudio.
+
+Strict mlx-brick parity, trial 1958787893 with unexplained mass and place
+audit, failed on both revisions. Only reconstruction, strokes and parameters
+differed on both bricks. Place traces agreed.
+
+| Revision | Brick | Reconstruction sequential / replay | Parameter tensors differing | Max absolute parameter difference |
+|---|---:|---|---:|---:|
+| d557574741 | 0 | 0.70057738 / 0.70034152 | 19 | 9.9630e−7 |
+| d557574741 | 1 | 0.72726238 / 0.72879690 | 22 | 0.25857660 |
+| Branch | 0 | 0.69971967 / 0.69990802 | 19 | 9.2471e−6 |
+| Branch | 1 | 0.54594541 / 0.54458666 | 21 | 0.00043517 |
+
+The M2 reproduced all 101 changed what.W elements on the base and none
+on the branch. The B1 order-zero candidate_weight peak fell from
+0.04930403 to 0.00043517. B0's peak increased, now in candidate_against.
+The radix fix isolates a discrete mismatch. It does not settle the
+remaining numerical or stroke differences. No parity tolerances changed.
+Documentation links and covers passed 165/165, bringing the retained
+focused CPU suites to 417 passes.

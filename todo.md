@@ -24,18 +24,16 @@ Current countdown milestone: **Item 1.0** (engineering, speed, local-learning gr
 - **Delegation (Alec, 2026-12-20):** Codex owns active implementation and Item 1.0 engineering; Claude is reserved for testing, assessment, and deferred test hygiene (with Claude's in-flight `claude/attention-stage-a` regression fixes tracked until resolved).
 - **Standing constraints:** No fixed random seeds, no skipped or `xfail` tests, no loosened tolerances, zero new `_concept_row_of(` calls outside `CONCEPTUAL` ([test_item135_symbol_access.py](test/test_item135_symbol_access.py)), and **never stage or delete** untracked iCloud duplicate `* 2.*` files (`bin/Spaces 2.py`, `doc/Glossary 2.md`, `test/test_item135_sigma_lanes 2.py`).
 
-### Gemini request — fix Stage 5 resolution in both pump schedules
+### Stage 5 — learn to reduce the forest before binding
 
-Please trace and fix the common Stage 5 failure on `70ab0a8281`. The
-[paired CPU comparison](doc/Testing.md#paired-stage-5-and-metal-gates)
-resolved 0/52 for local, cost and bind with either pump. Check eligibility,
-actual reading and candidate availability, binding, publication and scoring
-for the first unresolved held-out example. Distinguish no candidate from
-an incorrect choice. Check that training proposals survive publication and
-that assessment sees the trained state. Preserve one shared weight snapshot
-per brick across all lanes and rollovers. Keep the default one-way, use
-fresh paired trials, and report resolved and correct counts per family for
-both schedules. Coordinate changes to the pump with Codex.
+The [paired follow-up](doc/Testing.md#stage-5-and-metal-follow-up-d557574741)
+fixed mention indexing and critic feedback. Both pumps passed 40/40 mechanism
+checks, but the cost and bind arms still resolved 0/52 each. No grammar
+action was chosen on held-out documents. Suppressing implicit done merely
+repeated enqueue. Compare control-state contrast, action costs and actual
+tree joins before interpreting binding accuracy. Require nonzero resolution
+and correct counts by family with shared weights across lanes and rollovers.
+Keep twoWayPump opt-in.
 
 ### Assigned to Codex (Finish Item 1.0)
 
@@ -44,6 +42,10 @@ Local learning is the default. Keep twoWayPump opt-in. The CPU Stage 5 binding
 arm resolved 0/52 held-out cases with inherited bias and normalization.
 Require a passing paired comparison before changing the pump default.
 Keep parallel WFF and dynamic refill opt-in until the following checks pass.
+The [M2 comparison](doc/Testing.md#m2-metal-measurement) eliminated the
+101-element what.W mismatch. Trace the first remaining B0 reconstruction
+and stroke differences before accepting parity. The branch measured
+45.65 vs 46.52 words/s on M2. ArborStudio throughput is still unverified.
 
 - [ ] Run the graduation command and the [MLX flag matrix](test/sweep_mlx_flags.py) on ArborStudio. Require >200 steady words/s at B=48 S=4 and no replay rebuilds, including the first measured brick. Compare resident execution and publication at 128, 1024 and 0 MiB. Require exact place parity and review all numerical deltas.
 - [ ] Confirm both dynamic drain policies preserve occurrence selection, support, credit and publication. Check sample 5 lane 1 on the historical trial, then compare idle work, throughput and WFF completions on matched streams.
@@ -101,7 +103,7 @@ Standing rules:
 ### Active Items
 
 - **1.0.** [Graduation checklist](#assigned-to-codex-finish-item-10). Move to Done after CPU and ArborStudio sign-off.
-  - [Paired B=4 and scan receipts](doc/Testing.md#dynamic-window-scan-storage-and-paired-stage-5-d5b16ab356). Investigate shared Stage 5 non-resolution (0/52 across all six arms). Recheck the dynamic inherited-bias window, motor journal, resident page growth and parity on ArborStudio. The [last Metal run](doc/Testing.md#arborstudio-re-verification-1ab7a00d71-and-3ce2ea52e1) cleared the occurrence tie and reached 195.87 w/s with fuse 8.
+  - [Paired B=4 and scan receipts](doc/Testing.md#dynamic-window-scan-storage-and-paired-stage-5-d5b16ab356). See the [current four-arm results](doc/Testing.md#stage-5-and-metal-follow-up-d557574741) after retirement of the local arm. Recheck the dynamic inherited-bias window, motor journal, resident page growth and parity on ArborStudio. The [last Metal run](doc/Testing.md#arborstudio-re-verification-1ab7a00d71-and-3ce2ea52e1) cleared the occurrence tie and reached 195.87 w/s with fuse 8.
   - *Resolved on `1ab7a00d71`:* `native_observer` multi-sentence overwrite ([identity_measurement.py](test/identity_measurement.py)) and `compose.silence` zero-word loophole ([Models.py](bin/Models.py)). *Resolved on `3ce2ea52e1`:* `twoWayPump` delayed reconstruction error (`ReturnPath.request`), `world_weight(beta)` gating, `focus_idea` amplitude preservation, row-level `WorldReceipts` masking (keep `twoWayPump=false` opt-in until paired Stage 5 at `--batch-size 4` passes).
   - Pre-`close-item10` MLX/Metal facts kept in scope: `BASICMODEL_MLX_CACHE_LIMIT_MIB` (`128` vs `1024` vs `0`), `BASICMODEL_MLX_WIRED_LIMIT_MIB` (re-test standalone without `KEEP_CACHES=1`), `BASICMODEL_MPS_KEEP_CACHE=1 BASICMODEL_MLX_KEEP_CACHE=0` default (`4adbb3fdb3`), `SUPERSTEP=4, EVAL_EVERY=16, LAYOUT_CAPACITY=64` defaults (`96df00d439`), `profile.log` host callers (`WhereRegistry.py:155:point_band`, `WordSurfaces.py:107:spelling_sources`, `BasicPercepts.py:2087:_codes_for`, `BasicPercepts.py:2036:subspace_bounds`, `_spelling_geometry`, `QueryWork.__init__`), and ExecuTorch 1.6.0 `mlx` delegate check ([evidence](doc/Testing.md#executorch-160-mlx-delegate-interpretation-not-mxcompile)).
   - Open bugs & test hygiene moved to [FutureWork (Claude)](doc/FutureWork.md#deferred-bugs-and-test-hygiene-from-items-10-and-05-assigned-to-claude-2026-12-20).
