@@ -237,7 +237,7 @@ def test_hidden_word_changes_only_loss_targets_through_the_close(tmp_path, monke
         monkeypatch.setattr(model, '_attention_supplied_reading', UnitOrder(), raising=False)
         take_no_rule(model, monkeypatch)
         # Compare the forward and its writes before learning from distinct targets.
-        monkeypatch.setattr(model, '_sentence_train_step', lambda loss: None)
+        monkeypatch.setattr(model, '_sentence_train_step', lambda: None)
         record = {}
         import SentencePath
         finish = SentencePath.finish
@@ -378,10 +378,10 @@ def test_old_twin_checkpoint_keys_are_dropped_and_named(tmp_path, monkeypatch):
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('cut', (True, False), ids=('inverse_sigma_pi', 'inverse_sigma_pi-uncut'))
 def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_path, monkeypatch, cut):
-    """The stroke's error reaches the live cognition the motor network
-    reads. The network is no
-    optimizer's: its first stage takes the output error on its inverse
-    receipt and steps locally after the optimizer's, cut at its input
+    """A kept stroke teaches the motor network. The network is no
+    optimizer's: the session journals the stroke with what the network read
+    of cognition as it was issued (``record_stroke``) and proposes the
+    network's change from it at publication, cut at its input
     (``localBoundaryCut``) or not."""
     import SentencePath
     from What import What, WhatAnswer
@@ -389,24 +389,13 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
     from test_motor_cortex import _small_model
     from test_item17_places import nominate
 
-    # Under ``viterbiCredit`` the ascent's cognition is detached and takes
-    # one-step Bellman credit instead: the stroke's error reaches the
-    # cognition it reads only with that credit off.
-    import test_motor_cortex as motor_cortex
-    tiny = motor_cortex._tiny_canonical_model
-    def without_viterbi(*args, **kwargs):
-        kwargs['architecture_overrides'] = dict(kwargs.get('architecture_overrides') or {}, viterbiCredit=False)
-        return tiny(*args, **kwargs)
-    monkeypatch.setattr(motor_cortex, '_tiny_canonical_model', without_viterbi)
-    # The dense motor stages read live cognition; singlePump's SparseMotor
-    # reads a detached field.
     model = _small_model(tmp_path, monkeypatch, rules="look done enqueue act")
     assert not hasattr(model, '_inverse_session')
     model.local_boundary_cut = cut
     try:
         nominate(model, ("alpha", "beta"))
         # Start with a visible stroke so the supervised step exercises paint
-        # and its derivative rather than the empty-canvas noise penalty.
+        # rather than the empty-canvas noise penalty.
         with torch.no_grad():
             model.outputSpace.motor_network.emit_bias.zero_()
         monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', True)
@@ -427,43 +416,42 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
             return choose(key, can_look, **options)
         monkeypatch.setattr(chooser, 'choose_look', read_and_speak)
 
-        # What the stroke reads of the field: the symbols it weighs and
-        # the shared encoding's summaries of them.
-        symbols = []
-        project = model.outputSpace.motor_network.project_concepts
-        def capture_symbols(cognitive_state, *, encoded, **given):
-            symbols.extend((cognitive_state.symbols, encoded.fields))
-            return project(cognitive_state, encoded=encoded, **given)
-        monkeypatch.setattr(model.outputSpace.motor_network, 'project_concepts', capture_symbols)
+        motor = model.outputSpace.motor_network
         output = SentencePath.output
-        first = model.outputSpace.motor_network.stages[0]
-        weight = first.pi.raw
-        gradients = []
+        outputs = []
         def capture_output(*args, **kwargs):
             cost, construction, trace = output(*args, **kwargs)
             assert construction.trace[-1]['operation'] == 'output:single'
             assert bool(construction.answer_field.motor_activity.any())
-            # The weight's credit: the output error on the stage's receipt.
-            learner = first._inverse_receipt
-            read = [x for x in symbols if x.requires_grad]
-            back = torch.autograd.grad(cost.sum(), (*read, learner), retain_graph=True, allow_unused=True)
-            live = [g for g in back[:-1] if g is not None]
-            assert live
-            reached = back[-1]
-            assert reached is not None
-            reached = reached[2 * first.pi.nInput:-1]
-            gradients.append((*live, reached))
+            outputs.append(True)
             return cost, construction, trace
         monkeypatch.setattr(SentencePath, 'output', capture_output)
         optimizer = model.getOptimizer(lr=.003)
-        assert not weight.requires_grad
-        before = weight.detach().clone()
+        assert not any(p.requires_grad for p in motor.parameters())
+        # What the stroke read of the field, as the session journals it.
+        journal, record = [], optimizer.record_stroke
+        def recorded(network, encoded, code, feedback, query, displacement):
+            assert network is motor
+            journal.append(encoded.fields.detach().clone())
+            return record(network, encoded, code, feedback, query, displacement)
+        monkeypatch.setattr(optimizer, 'record_stroke', recorded)
+        # The products the stroke's error teaches (``stroke_target``).
+        weights = (motor.sparse.sigma, motor.sparse.pi)
+        proposed, commit = [], optimizer.commit
+        def published(*args, **kwargs):
+            optimizer.flush_strokes()
+            proposed.extend(optimizer.changes[p]['A'].clone() for p in weights
+                            if 'A' in optimizer.changes.get(p, {}))
+            return commit(*args, **kwargs)
+        monkeypatch.setattr(optimizer, 'commit', published)
+        before = [p.detach().clone() for p in weights]
         model.runBatch(train=True, optimizer=optimizer, batchSize=1,
             questions=(What.supervised(0),),
             batch_override=(model.inputSpace.prepInput(['alpha']), torch.empty(1, 0)))
-        assert strokes and gradients
-        assert all(bool(g.isfinite().all() & g.ne(0).any()) for pair in gradients for g in pair)
-        assert not torch.equal(before, weight)
+        assert strokes and outputs and journal
+        assert all(bool(fields.isfinite().all()) for fields in journal)
+        assert proposed and all(bool(change.isfinite().all() & change.ne(0).any()) for change in proposed)
+        assert any(not torch.equal(old, new) for old, new in zip(before, weights))
     finally:
         model.End()
         model.symbolSpace.soft_reset()
