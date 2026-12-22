@@ -97,7 +97,8 @@ def test_live_walk_commits_motor_output_before_one_sensory_descent(tmp_path, mon
         monkeypatch.setattr(model, '_attention_sentence_payload', forbidden)
         monkeypatch.setattr(type(model.inputSpace.look_network), 'look_intension', forbidden)
         monkeypatch.setattr(SentenceAttends, 'word_activity', forbidden)
-        monkeypatch.setattr(model.outputSpace.motor_network, 'propose', forbidden)
+        import Legacy
+        monkeypatch.setattr(Legacy, 'motor_propose', forbidden)
         monkeypatch.setattr(model.outputSpace.motor_network, 'express', forbidden)
         with torch.no_grad():
             model.outputSpace.motor_network.temporal_selection[:, 0].fill_(.01)
