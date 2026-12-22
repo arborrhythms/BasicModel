@@ -201,7 +201,10 @@ def test_extension_attachment_keeps_reference_plans_on_the_scored_clause(tmp_pat
         model.End(); model.symbolSpace.soft_reset()
 
 
-def test_sentence_inverts_the_live_open_field_once_before_its_looks(tmp_path, monkeypatch, eager_reading):
+def test_sentence_inverts_the_live_open_field_once_after_its_looks(tmp_path, monkeypatch, eager_reading):
+    """The sentence's reconstruction is the pump's own prediction, rendered
+    once from the live open field when its looks are done (23087a81f7), and
+    scored after that; no inverse runs ahead of the looks."""
     import SentenceField
     import SentencePath
     from SentenceAttends import Attends
@@ -218,6 +221,7 @@ def test_sentence_inverts_the_live_open_field_once_before_its_looks(tmp_path, mo
         opened, events, returned = [], [], []
 
         def inverted(owner, field, **kwargs):
+            assert any(live is field for live in owner._sentence_open_fields.values())
             surface = reconstruct(owner, field, **kwargs)
             opened.append(field)
             returned.append(surface.materialize().detach().clone())
@@ -225,9 +229,12 @@ def test_sentence_inverts_the_live_open_field_once_before_its_looks(tmp_path, mo
             return surface
 
         def observed(path, **kwargs):
-            assert path.model._sentence_open_fields[path.sid] is opened[0]
+            # Nothing is inverted ahead of the looks, nor within them.
+            assert not opened
             events.append('look')
-            return look(path, **kwargs)
+            read = look(path, **kwargs)
+            assert not opened
+            return read
 
         def measured(path, active, **kwargs):
             costs = objectives(path, active, **kwargs)
@@ -245,6 +252,6 @@ def test_sentence_inverts_the_live_open_field_once_before_its_looks(tmp_path, mo
         monkeypatch.setattr(SentencePath, 'objectives', measured)
         echo(model, 0, 'This is Felix.', train=True, optimizer=model.getOptimizer())
         assert events.count('inverse') == 1 and 'look' in events
-        assert events[0] == 'inverse' and events[-1] == 'cost'
+        assert events[0] == 'look' and events[-2:] == ['inverse', 'cost']
     finally:
         model.End()

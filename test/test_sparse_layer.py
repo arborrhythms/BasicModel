@@ -149,8 +149,10 @@ def test_conceptual_attention_layer_is_square_and_forbids_self_edges():
 
 
 def test_conceptual_attention_union_uses_presence_chart():
-    # The store is a sparse Sigma: a concept reads tanh of its weighted
-    # options (here one entry at .5 on a symbol at .75 for).
+    # The store is a sparse Sigma: a concept reads its weighted options
+    # (here one entry at .5 on a symbol at .75 for), held within 0 to 1. A
+    # column-normalized Sigma is linear (``NormalizeConcepts``, default true
+    # since 208fc64bae), not tanh.
     from symbol_fixtures import store_columns, write_entry
     # A concept reads a concept of an order below its own: rows 0 and 1 of
     # order one, rows 2 and 3 of order two.
@@ -161,7 +163,8 @@ def test_conceptual_attention_union_uses_presence_chart():
     u[column, 0, 0] = .75
     from Layers import NotLayer
     out = ly(NotLayer.difference(u))
-    torch.testing.assert_close(out[2], torch.tanh(torch.tensor([.5 * .75])))
+    assert ly.negation.column_normalized
+    torch.testing.assert_close(out[2], torch.tensor([.5 * .75]))
     assert not out[:2].any()
 
 

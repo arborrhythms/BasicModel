@@ -48,7 +48,6 @@ if _BIN not in sys.path:
 import Models
 import Language
 from Layers import SigmaLayer, PiLayer
-from Layers import MeronymicFoldAdapter
 from util import init_config
 
 _DATA_DIR = os.path.join(_PROJECT, "data")

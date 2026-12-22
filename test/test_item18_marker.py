@@ -26,7 +26,10 @@ def test_86_marker_preserves_form_and_has_an_exact_selected_inverse(paired):
                 final = sigma.d if sigma.nonneg else sigma.svd.raw_sigma
             else:
                 final = sigma.weight
-            final.fill_(.2)
+            # The literal lanes are unsigned (e81babb6e4): equal weights on
+            # both lanes of an output cancel, so only its first lane is read.
+            final.zero_()
+            final[0::2].fill_(.2)
         actual = candidate.compose_from_grammar_context((value,), context=context)
         assert torch.equal(actual[..., :4], value[..., :4])
         assert not torch.equal(actual[..., 4:], value[..., 4:])
@@ -64,7 +67,9 @@ def test_86_compose_and_generate_choose_each_kernel(tmp_path, monkeypatch):
                 final = sigma.d if sigma.nonneg else sigma.svd.raw_sigma
             else:
                 final = sigma.weight
-            final.fill_(.05 * (index + 1))
+            # As above: each output's first lane alone, the lanes being unsigned.
+            final.zero_()
+            final[0::2].fill_(.05 * (index + 1))
     parents = torch.cat([op.compose(values[i:i+1]) for i,op in enumerate(compose)])
     assert not torch.equal(parents, values)
     selected, active = torch.arange(8), torch.ones(8, dtype=torch.bool)

@@ -60,9 +60,9 @@ def test_model_taxonomy_entries_skip_global_vector_proposal_setup(monkeypatch, t
         from test_thought_model_fixture import trusted_premises
         trusted_premises(cs, a, b)
         cs.add_whole(a[1], b)
-        def forbidden(*args, **kwargs):
-            raise AssertionError("taxonomy query must not build/read the vector proposal route")
-        monkeypatch.setattr(model, "_reasoning_spaces", forbidden)
+        # The vector proposal route is gone (``_reasoning_spaces``, removed
+        # in 094e60edb8): a taxonomy query has none to build or read.
+        assert not hasattr(model, "_reasoning_spaces")
         assert not hasattr(model, "_legacy_bridge_components")
         q = QuerySpec.from_surface("isPart", a, b)
         from Layers import Ops

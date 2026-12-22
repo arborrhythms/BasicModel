@@ -38,10 +38,9 @@ from test_compiled_word_chunk import _tiny_canonical_model  # noqa: E402
 
 B, V, D, CAPACITY, MENU = 2, 6, 5, 4, 7
 
-# The serial loop: a ``look`` and an ``act`` are choices of the menu, and
-# the motor is the dense ``MotorNetwork`` with a weight on each part of the
-# shared encoding. The single pump replaces all three, so a test of their
-# own parts names the loop it is about.
+# The single pump: the motor is ``MotorCortex.SparseMotor``, a sparse
+# Sigma over products of one field summary and one row of proprioception
+# each. It reads no other part of the shared encoding.
 
 
 def _settings(monkeypatch, **held):
@@ -64,7 +63,8 @@ def _networks():
     """The three networks over one shared encoding, each off its silent
     start, with a menu of ``MENU`` operators and no grammar."""
     book = _Held(W=torch.randn(V, D))
-    # These probes perturb individual dense heads and load their legacy keys.
+    # These probes perturb the linear heads of Attention and ``look`` and
+    # load their legacy keys.
     shape = dict(stack=(CAPACITY, D), concept_dim=D, codebook=book, sigma_pi=False)
     shared = SharedEncoding(V, **shape)
     menu = _Held(_menu_rows=torch.arange(MENU), chooser=None, _rule_owner=None)
@@ -74,7 +74,7 @@ def _networks():
     with torch.no_grad():
         for weight in (attention.op_head, attention.op_bias, attention.stm_proj.weight, attention.proprio_proj.weight,
                        look.stm_proj.weight, look.proprio_proj.weight, look.ask_against.weight,
-                       look.ask.weight, act.stm_scale, act.proprio_scale, act.where_scale):
+                       look.ask.weight, act.where_scale):
             weight.normal_()
         for module in (attention.first, look.first):
             module.bias.fill_(1.)          # keep the units off the rectifier's floor
@@ -199,62 +199,57 @@ def test_5_two_rounds_of_act_in_a_row_give_attention_different_inputs_on_the_sec
     assert not torch.equal(second.scores, first.scores)
 
 
-def test_6_attention_is_called_with_its_state_alone_and_look_for_the_rows_that_look(tmp_path, monkeypatch):
-    """In a sentence's own loop Attention is called with the cognitive state
-    and the STM state alone (check 1), writes nothing beside its choice, and
-    the round's ``look`` reads the encoding Attention read. The request is
-    formed for the rows the round's choice gave to ``look`` (check 8)."""
+def test_6_attention_decides_on_the_rounds_encoding_alone_and_the_pump_asks_no_look(tmp_path, monkeypatch):
+    """In a sentence's own pump Attention decides each round on the shared
+    encoding of the cognitive state and the STM tree alone (check 1), and
+    writes nothing beside its choice. Its units read the very encoding the
+    round carries. The pump has read its own percept window by then: the
+    percepts' seats of that encoding are empty, and ``look``'s network
+    forms no request."""
     tmp_path.mkdir(parents=True, exist_ok=True)
     use_eager_reading(monkeypatch)
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
                                   ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False},
                                   training_overrides={'inverseSigmaPi': False})
     try:
-        attention, reader = model.attention_network, model.inputSpace.look_network
-        with torch.no_grad():
-            # Exercise the look path even if the untrained menu would spend
-            # every round on tree operations. The chooser still gates look.
-            attention.op_bias[model._stm_reducer()._look_menu_columns[0]] = 20.
-        calls, unit_inputs = [], []
-        forward, units, look = attention.forward, attention.units, reader.look
+        attention, reader, shared = model.attention_network, model.inputSpace.look_network, model.shared_encoding
+        assert attention.encoding is shared
+        encodings, decisions, unit_inputs, looks = [], [], [], []
+        encode, decide, units, look = shared.forward, attention.decide, attention.units, reader.look
+
+        def spied_encode(*args, **kwargs):
+            out = encode(*args, **kwargs)
+            encodings.append((args, kwargs, out))
+            return out
+
+        def spied_decide(encoded, *args, **kwargs):
+            out = decide(encoded, *args, **kwargs)
+            decisions.append((encoded, out))
+            return out
 
         def spied_units(encoded):
             unit_inputs.append(encoded)
             return units(encoded)
 
-        def spied_forward(*args, **kwargs):
-            out = forward(*args, **kwargs)
-            calls.append(('attention', args, kwargs, out))
-            return out
-
         def spied_look(encoded, rows=None):
-            out = look(encoded, rows)
-            calls.append(('look', encoded, rows, out))
-            return out
+            looks.append(rows)
+            return look(encoded, rows)
 
-        monkeypatch.setattr(attention, 'forward', spied_forward)
+        monkeypatch.setattr(shared, 'forward', spied_encode)
+        monkeypatch.setattr(attention, 'decide', spied_decide)
         monkeypatch.setattr(attention, 'units', spied_units)
         monkeypatch.setattr(reader, 'look', spied_look)
         model.understand(model.inputSpace.prepInput(["alpha beta"]))
-        rounds = [call[-1] for call in calls if call[0] == 'attention']
-        assert len(unit_inputs) == len(rounds)
-        assert all(encoded is result.encoded for encoded, result in zip(unit_inputs, rounds, strict=True))
-        encoded_last, looks = None, 0
-        for call in calls:
-            if call[0] == 'attention':
-                _, args, kwargs, out = call
-                assert not kwargs and len(args) == 1
-                state, = args
-                assert isinstance(state, CognitiveState) and state.tree is not None
-                assert not hasattr(out, 'percepts')
-                encoded_last = out.encoded
-            else:
-                _, encoded, rows, request = call
-                assert torch.equal(encoded.proprio, encoded_last.proprio)
-                assert rows is not None and rows.dtype == torch.bool
-                assert not bool(request[:, ~rows].any())
-                looks += 1
-        assert looks > 0
+        assert decisions and len(encodings) == len(unit_inputs) == len(decisions)
+        for (args, kwargs, made), read, (encoded, out) in zip(encodings, unit_inputs, decisions, strict=True):
+            # The encoding is of the cognitive state and the tree, without the percepts.
+            state, tree = args
+            assert isinstance(state, CognitiveState) and tree is not None
+            assert kwargs['include_percepts'] is False and set(kwargs) == {'include_percepts', 'leaf'}
+            assert made is encoded and read is encoded and out.encoded is encoded
+            assert not bool(encoded.percepts.any())
+            assert not hasattr(out, 'percepts')
+        assert not looks
     finally:
         model.End()
 
@@ -282,32 +277,13 @@ def test_8_the_request_is_formed_only_for_the_rows_that_look():
     torch.testing.assert_close(again, request, rtol=0, atol=0)
 
 
-def test_9_acts_stroke_reads_stm_once_its_projection_is_not_zero(monkeypatch):
-    _settings(monkeypatch)
-    net = _networks()
-    state, canvas = _state(), _canvas()
-    held = net.act.stm_scale.detach().clone()
-    one, two = (net.shared(state, tree) for tree in (_tree(1), _tree(2)))
-    assert not torch.equal(one.stm, two.stm)
-    with torch.no_grad():
-        net.act.stm_scale.zero_()                        # as it starts
-    assert not bool(MotorNetwork(V, 8, encoding=net.shared, concept_dim=D,
-                                 codebook=net.book).stm_scale.any())
-    for first, second in zip(_stroke(net, state, one, canvas), _stroke(net, state, two, canvas)):
-        torch.testing.assert_close(first, second, rtol=0, atol=0)
-    with torch.no_grad():
-        net.act.stm_scale.copy_(held)
-    concepts, where = _stroke(net, state, one, canvas)
-    moved_concepts, moved_where = _stroke(net, state, two, canvas)
-    assert not torch.equal(concepts, moved_concepts) and not torch.equal(where, moved_where)
-
-
 def test_10_act_reads_its_last_stroke_only_on_proprioceptions_rows(monkeypatch):
     """``act`` reads the place of its own last stroke on proprioception's
     rows and by no other way: equal records give equal strokes; a record
-    that differs on the ``stroke`` rows alone changes the stroke once
-    ``act``'s projection of the rows is not zero, and cannot at its zero
-    start. The place the path attended is no row of the record."""
+    that differs on the ``stroke`` rows alone changes the stroke through
+    the products seated on those rows, and cannot once their memberships
+    of the rows are closed. The place the path attended is no row of the
+    record."""
     from SentenceAttends import Attends, LookInputs
     _settings(monkeypatch)
     net = _networks()
@@ -316,8 +292,12 @@ def test_10_act_reads_its_last_stroke_only_on_proprioceptions_rows(monkeypatch):
     # Each reads the shared encoding through these and nothing else: neither has an input of its own for a place.
     reads = lambda network: {name.split('.')[0] for name, _ in network.named_parameters() if name.endswith('_proj.weight')}
     assert not reads(net.act)
-    assert net.act.stages[0].pi.raw.shape[1] == (
-        net.shared.fields_width + 8 + net.shared.proprio_width + net.shared.stm_width)
+    # Each of the motor's products has one field summary and one row of
+    # proprioception, and there is no dense stage beside them.
+    motor = net.act.sparse
+    assert not len(net.act.stages) and motor.field.shape == motor.seat.shape == motor.pi.shape[:2]
+    assert 0 <= int(motor.field.min()) and int(motor.field.max()) < net.shared.fields_width
+    assert 0 <= int(motor.seat.min()) and int(motor.seat.max()) < net.shared.proprio_width
     assert reads(net.look) == {'tail_proj', 'proprio_proj', 'stm_proj', 'percept_proj'}
     current, memory = torch.rand(B, V, 2), torch.rand(B, V, 2)
     state = CognitiveState.from_open(current, primed=memory)
@@ -340,19 +320,18 @@ def test_10_act_reads_its_last_stroke_only_on_proprioceptions_rows(monkeypatch):
     for first, again in zip(_stroke(net, state, one, canvas),
                             _stroke(net, state, handed(stroke=strokes[0])[1], canvas)):
         assert torch.equal(first, again)
-    # The projection is off zero here: the place moves the stroke.
-    assert bool(net.act.proprio_scale[place['stroke']].any())
+    # Products are seated on the ``stroke`` rows: the place moves the stroke.
+    on_stroke = (motor.seat >= place['stroke'].start) & (motor.seat < place['stroke'].stop)
+    assert bool(on_stroke.any()) and bool(differs[motor.seat[on_stroke]].any())
     assert not torch.equal(_stroke(net, state, one, canvas)[0], _stroke(net, state, other, canvas)[0])
-    # At its zero start it cannot.
-    held = net.act.proprio_scale.detach().clone()
+    # With those products' memberships of their rows closed it cannot.
+    held = motor.pi.detach().clone()
     with torch.no_grad():
-        net.act.proprio_scale.zero_()
-    assert not bool(MotorNetwork(V, 8, encoding=net.shared, concept_dim=D,
-                                 codebook=net.book).proprio_scale.any())
+        motor.pi[..., 1].masked_fill_(on_stroke, -torch.inf)
     for first, second in zip(_stroke(net, state, one, canvas), _stroke(net, state, other, canvas)):
         assert torch.equal(first, second)
     with torch.no_grad():
-        net.act.proprio_scale.copy_(held)
+        motor.pi.copy_(held)
 
     # The loop's ``act`` hands the network the round's encoding and no
     # place beside it: with one encoding, the place the path carries
@@ -447,16 +426,16 @@ def test_the_record_holds_the_carried_state_on_rows_of_its_own():
 
 
 def test_the_three_networks_read_one_encoding_and_look_alone_reads_the_percepts(monkeypatch):
-    """R3: ``act`` has no encoder of its own; Attention and ``act`` read
-    the fields, the binding seats, proprioception and STM; the percepts'
-    rows move ``look`` alone; and a state with more occurrences than the
-    encoding seats is refused, not cut short."""
+    """R3: ``act`` has no encoder of its own; Attention and ``look`` read
+    the fields, the binding seats, proprioception and STM, and ``act`` the
+    fields and proprioception alone; the percepts' rows move ``look``
+    alone; and a state with more occurrences than the encoding seats is
+    refused, not cut short."""
     _settings(monkeypatch)
     net = _networks()
     assert net.act.fields_width == net.shared.fields_width == net.look.first.in_features
     with torch.no_grad():
-        for weight in (net.look.percept_proj.weight, net.act.tail_scale, net.attention.tail_proj.weight,
-                       net.look.tail_proj.weight):
+        for weight in (net.look.percept_proj.weight, net.attention.tail_proj.weight, net.look.tail_proj.weight):
             weight.normal_()
     state, tree, canvas = _state(), _tree(), _canvas()
     encoded = net.shared(state, tree)
@@ -468,8 +447,9 @@ def test_the_three_networks_read_one_encoding_and_look_alone_reads_the_percepts(
     scores, request, stroke = outputs(encoded)
     for part in ('fields', 'tail', 'proprio', 'stm'):
         moved = outputs(encoded._replace(**{part: torch.rand_like(getattr(encoded, part)) + 1.}))
-        for before, after in zip((scores, request, stroke), moved):
+        for before, after in zip((scores, request), moved):
             assert not torch.equal(before, after), part
+        assert torch.equal(stroke, moved[2]) == (part in ('tail', 'stm')), part
     moved = outputs(encoded._replace(percepts=torch.rand_like(encoded.percepts) + 1.))
     assert torch.equal(moved[0], scores) and torch.equal(moved[2], stroke)
     assert not torch.equal(moved[1], request)
@@ -500,11 +480,12 @@ def _stm_gradients(net):
 
 
 def test_shared_encoding_gradient_controls_which_losses_reach_the_tree_readout(monkeypatch):
-    """``architecture.sharedEncodingGradient``: true, Attention's loss,
-    ``look``'s and ``act``'s all reach the tree readout; false,
-    ``look`` and ``act`` read it detached and Attention's alone does."""
+    """``architecture.sharedEncodingGradient``: true, Attention's loss
+    and ``look``'s reach the tree readout; false, ``look`` reads it
+    detached and Attention's alone does. ``act``'s sparse motor does not
+    read the tree readout, and its loss reaches it under neither."""
     _settings(monkeypatch)
-    assert _stm_gradients(_networks()) == dict(attention=True, look=True, act=True)
+    assert _stm_gradients(_networks()) == dict(attention=True, look=True, act=False)
     _settings(monkeypatch, sharedEncodingGradient=False)
     net = _networks()
     assert _stm_gradients(net) == dict(attention=True, look=False, act=False)
@@ -537,7 +518,7 @@ def test_each_network_steps_its_own_tree_weights(tmp_path, monkeypatch):
                                           model.shared_encoding)
         assert look.shared_gradient and act.shared_gradient
         with torch.no_grad():
-            for weight in (attention.stm_proj.weight, look.stm_proj.weight, act.stm_scale,
+            for weight in (attention.stm_proj.weight, look.stm_proj.weight,
                            attention.op_head, look.ask.weight, act.where_scale):
                 weight.normal_(std=.02)
             # Keep the request in the responsive range of its sigmoid.
@@ -560,7 +541,8 @@ def test_each_network_steps_its_own_tree_weights(tmp_path, monkeypatch):
         for weight, loss_of in (
                 (attention.stm_proj.weight, lambda e: attention.scores(attention.units(e)).sum()),
                 (look.stm_proj.weight, lambda e: look.look(e).sum()),
-                (act.stm_scale, lambda e: act.project_concepts(state, encoded=e)[1].sum())):
+                # The motor has no weight on the tree: its products' are stepped.
+                (act.sparse.sigma, lambda e: act.project_concepts(state, encoded=e)[1].sum())):
             stepping = [inner for inner in optimizer.optimizers
                         if any(p is weight for group in inner.param_groups for p in group['params'])]
             assert len(stepping) == 1
@@ -609,16 +591,19 @@ def test_a_checkpoint_from_before_the_fold_loads_onto_proprioceptions_rows(monke
         + saved['inputSpace.look_network.state_weight'][:, WHERE_WIRES:])
     torch.testing.assert_close(state['outputSpace.motor_network.proprio_proj.weight'][:, place['stroke']],
                                saved['outputSpace.motor_network.stroke_proj.weight'])
-    # Conversion of the old record predates Sigma-Pi. The old trunk
-    # has no equivalent memberships, so loading must leave those intact.
-    first = net.act.stages[0].pi.raw.detach().clone()
+    # Conversion of the old record predates the sparse motor. The old
+    # trunk has no equivalent products, so loading must leave those intact.
+    first = {name: value.detach().clone() for name, value in net.act.sparse.state_dict().items()}
+    assert set(first) == {'pi', 'sigma', 'tonic'}
     net.act.adopt_checkpoint(state, 'outputSpace.motor_network.')
     assert not any(key.startswith('outputSpace.motor_network.') for key in state)
     net.look.load_state_dict({key.split('.', 2)[2]: value for key, value in state.items()
                               if key.startswith('inputSpace.look_network.')}, strict=False)
     net.act.load_state_dict({key.split('.', 2)[2]: value for key, value in state.items()
                              if key.startswith('outputSpace.motor_network.')}, strict=False)
-    assert torch.equal(net.look.proprio_proj.weight, look) and torch.equal(net.act.stages[0].pi.raw, first)
+    assert torch.equal(net.look.proprio_proj.weight, look)
+    for name, value in net.act.sparse.state_dict().items():
+        assert torch.equal(value, first[name]), name
     # The order-zero Sigma has an input for each seat, after the percepts': one saved with 128 seats
     # keeps the record's inputs, moves Attention's own with the last seats, and a read of a not-value
     # (stored past the inputs' count) moves with its input.
@@ -715,81 +700,6 @@ def test_a_checkpoint_saved_under_request_read_keys_loads_strictly_onto_look_net
         assert not any(key.startswith('request_read.') for key in model.state_dict())
     finally:
         model.End()
-
-
-def test_16_a_look_that_lands_on_a_delimiter_returns_its_percepts_and_changes_the_field(monkeypatch):
-    """Check 16. In one batch the first look of two rows is placed on the
-    delimiter between the words and that of two on a word; both are live
-    occurrences of the look. The delimiter's look does what the word's
-    does: it takes its unit, returns percepts with activity, leaves them
-    and the unit in the sensory buffer the next round reads, and changes
-    the field."""
-    import Attention
-    import Models
-    from SentenceAttends import Attends
-    from nomination_fixtures import nominated_forms
-    from reading_fixtures import push_where_offered
-    from taught_cut import install, taught_cut
-    from test_mm_xor import _fresh_model
-    use_eager_reading(monkeypatch)
-    _settings(monkeypatch)
-    model, _, _ = _fresh_model(str(Path(Models.__file__).resolve().parents[1] / 'data/XOR_grammar.xml'))
-    try:
-        install(model, taught_cut())
-        push_where_offered(model, monkeypatch)
-        texts = ['hello world', 'hello there', 'loving world', 'loving there']
-        wanted = torch.tensor([1, 1, 0, 0])            # the delimiter, the delimiter, a word, a word
-        looks, buffers = [], []
-        select = Attention.select_occurrence
-
-        def placed(probabilities, *, sample, replay=None):
-            if not looks:
-                # The first look of the sentence: each row's occurrence is
-                # one the look could take of itself.
-                assert bool(probabilities.gather(1, wanted[:, None]).gt(0).all())
-                replay = wanted
-            return select(probabilities, sample=sample, replay=replay)
-
-        read_round, enqueue = Attends._read_round, Attends._enqueue
-
-        def observed_round(self, state, rounds, inputs, *args, **kwargs):
-            out = read_round(self, state, rounds, inputs, *args, **kwargs)
-            after, (_, _, _, unit, _, percepts, kept, rows, index, _) = out[1], out[2]
-            looks.append(dict(delimiters=state.delimiters.clone(), rows=rows.clone(), index=index.clone(),
-                              unit=unit.clone(), percepts=percepts.clone(), activity=kept.clone(),
-                              before=inputs.current.detach().clone(), after=after.current.detach().clone()))
-            return out
-
-        def observed_enqueue(self, state, inputs, buffer, *args, **kwargs):
-            buffers.append((len(looks), buffer.unit.clone(), buffer.percepts.clone(), buffer.activity.clone()))
-            return enqueue(self, state, inputs, buffer, *args, **kwargs)
-
-        monkeypatch.setattr(Attention, 'select_occurrence', placed)
-        monkeypatch.setattr(Attends, '_read_round', observed_round)
-        monkeypatch.setattr(Attends, '_enqueue', observed_enqueue)
-        nominated_forms(model, texts)
-        with torch.no_grad():
-            model(model.inputSpace.prepInput(texts))
-        first = looks[0]
-        assert bool(first['rows'].all()) and first['index'].tolist() == wanted.tolist()
-        on_delimiter = first['delimiters'].gather(1, first['index'][:, None])[:, 0]
-        assert on_delimiter.tolist() == [True, True, False, False]
-        # The look takes the delimiter as it takes a word.
-        assert bool(first['unit'].all())
-        # It returns percepts: rows of the first Pi, lit.
-        assert bool((first['activity'] > 0).any(-1).all())
-        assert bool(((first['percepts'] >= 0) & (first['activity'] > 0)).any(-1).all())
-        # It changes the field, in every row.
-        changed = (first['after'] - first['before']).abs().flatten(1).sum(-1)
-        assert bool((changed > 0).all()), changed
-        # The sensory buffer the next round's enqueue reads holds the unit
-        # and the percepts the look returned.
-        held = next(buffer for at, *buffer in buffers if at == 1)
-        assert held[0].tolist() == wanted.tolist()
-        assert torch.equal(held[1], first['percepts']) and torch.equal(held[2], first['activity'])
-    finally:
-        model.End()
-        model.symbolSpace.soft_reset()
 
 
 def test_a_critic_saved_with_attentions_percepts_drops_their_columns():

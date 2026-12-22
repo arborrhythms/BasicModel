@@ -27,6 +27,7 @@ def test_independent_log_inverse_caches_map_and_retracts_nulls():
         z = pi.reverse(pi(x))
         torch.testing.assert_close(z[..., :2], x[..., :2])
         assert not z[..., 2].any()
+        # The literal map is unsigned, so its one inverse serves both lanes.
         cached = pi.operator().M
         pi.reverse(pi(x))
         assert pi.operator().M is cached

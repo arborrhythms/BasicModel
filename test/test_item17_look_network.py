@@ -37,6 +37,7 @@ def test_endpoint_request_separates_same_start_parts_and_has_a_live_gradient(sig
     from types import SimpleNamespace
     from BasicPercepts import WHERE_WIRES, WHEN_WIRES
     from LookNetwork import LookNetwork, spatial_match
+    from SigmaPi4 import magnitude_step
     from WhereRegistry import WhereRegistry
     spans = torch.tensor([[[0, 1], [0, 5], [0, 5], [5, 6], [0, 0]]])
     bank = SimpleNamespace(span=spans, where=spans[:, [1, 3]], registry=WhereRegistry([('text', 6)]),
@@ -63,7 +64,10 @@ def test_endpoint_request_separates_same_start_parts_and_has_a_live_gradient(sig
     with torch.no_grad():
         for p in head_parameters(reader.ask):
             if p.grad is not None:
-                p.add_(p.grad)
+                # A stack's weights are magnitudes, each literal lane its
+                # own (e81babb6e4): the step that follows the gradient is
+                # the magnitude's, which does not lower a weight at zero.
+                p.add_(magnitude_step(p, p.grad) if sigma_pi else p.grad)
     score = scores()
     assert score[1] > score[0] and score[1] == score[2]
 
@@ -121,11 +125,16 @@ def test_the_request_starts_small_on_every_concept_and_is_taught_from_its_read(s
     # read's top and, once the top is not nothing, the units below it.
     request[3, 0, 0].backward()
     if sigma_pi:
-        # The start is the head's own bias; its stack's last stage starts
-        # at zero, so it is the top that is reached and not the encoder.
+        # The start is the head's own bias. Both poles' last stages start
+        # as the same weak partial isometry (1eb5a72f2d): the request stays
+        # at its start, as asserted above, and the cost has a route to the
+        # encoder before the head has learned anything.
+        for head in (read.ask, read.ask_against):
+            start = head.stages[-1].sigma.weight.diagonal()
+            assert torch.equal(start, torch.full_like(start, 1 / 64))
         assert read.ask_bias.grad[3] > 0
         assert sum(float(p.grad.abs().sum()) for p in head_parameters(read.ask) if p.grad is not None) > 0
-        assert all(p.grad is None or not p.grad.any() for p in read.encoder.parameters())
+        assert any(p.grad is not None and p.grad.any() for p in read.encoder.parameters())
     else:
         assert read.ask.bias.grad[3] > 0 and read.ask.weight.grad[3].abs().sum() > 0
         assert read.first.weight.grad is None or not read.first.weight.grad.any()

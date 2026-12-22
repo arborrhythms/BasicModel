@@ -20,8 +20,6 @@ if _BIN not in sys.path:
 if _TEST not in sys.path:
     sys.path.insert(0, _TEST)
 
-from Legacy import SigmaLayer2
-
 D = 4
 CAP = 8
 
@@ -85,25 +83,6 @@ def test_split_replaces_whole_with_parts():
     assert torch.equal(ss.constituent_peek(0, 0), left), (
         "left-to-right analysis: left is newest")
     assert torch.equal(ss.constituent_peek(0, 1), right)
-
-
-def test_serial_reduce_chain_matches_parallel_sigma_extent():
-    # §10.11: for associative content the serial reduce chain's extent
-    # matches the parallel σ extent to tolerance. At near-identity init
-    # the σ2 kernel is the probabilistic-sum family, whose parallel
-    # n-ary extent is 1 − Π(1 − m_i).
-    torch.manual_seed(4)
-    sig = SigmaLayer2(2 * D, D, blocks=2)
-    A = torch.rand(1, D) * 0.3 + 0.2
-    B = torch.rand(1, D) * 0.3 + 0.2
-    C = torch.rand(1, D) * 0.3 + 0.2
-    chain = sig.compose(sig.compose(A, B), C)          # serial reduces
-    parallel = 1.0 - (1 - A) * (1 - B) * (1 - C)        # parallel extent
-    assert torch.allclose(chain, parallel, atol=0.08), (
-        f"reduce chain {chain.tolist()} vs parallel {parallel.tolist()}")
-    # And the chain is associative to tolerance (the content is).
-    chain2 = sig.compose(sig.compose(A, C), B)
-    assert torch.allclose(chain, chain2, atol=0.08)
 
 
 def test_parallel_mode_leaves_serial_stacks_untouched():

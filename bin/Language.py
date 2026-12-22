@@ -3676,10 +3676,10 @@ class ModifierLayer(ChangeLayer):
         kwargs.setdefault("force_modifier_eig_edit", True)
         super().__init__(*args, **kwargs)
 
-    def compose(self, left, right, gate=None):
+    def compose(self, left, right):
         # Element-wise product is the alternative to the gain.
         # return left * right
-        return self.forward(left, right, gate=gate)
+        return self.forward(left, right)
 
     def forward(self, left, right, gate=None):
         if self.meaning_layout is not None and left.shape[-1] == self.meaning_layout[1]:
@@ -14581,8 +14581,11 @@ class LanguageSpace(nn.Module):
                           else op.forward_with_context(older, newer, w)
                           if hasattr(op, "forward_with_context")
                           else op(older, newer))
+                # Both branches of a traced cond return the same layout: an
+                # operator may hand its parent back in a transposed one.
                 return torch.where(
-                    row_mask.reshape(B, 1), parent.reshape(B, D), previous).clone()
+                    row_mask.reshape(B, 1), parent.reshape(B, D), previous).clone(
+                        memory_format=torch.contiguous_format)
 
             if compiling:
                 result = torch.cond(

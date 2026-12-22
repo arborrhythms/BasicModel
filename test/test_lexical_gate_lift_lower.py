@@ -15,11 +15,9 @@ Pinned here:
   * the projection trains END-TO-END with the composition losses (no
     separate mask objective);
   * the §10.10 weight law holds under ARBITRARY gates on the
-    membership kernels: the contractive clamp bounds the gated
-    diagonal to [1, d_max], memberships stay in (0, 1], and the gated
-    round-trip stays exact;
-  * the gate flows through the MeronymicFoldAdapter unchanged on the
-    membership path.
+    contractive log-membership kernel: the contractive clamp bounds the
+    gated diagonal to [1, d_max], memberships stay in (0, 1], and the
+    gated round-trip stays exact.
 """
 
 import os
@@ -131,14 +129,13 @@ def test_projection_trains_end_to_end_with_composition_loss(cls_name):
 
 
 def test_weight_law_holds_under_arbitrary_gates():
-    """§10.10 on the membership kernels: for ANY gate (negative, zero,
-    huge), the contractive clamp bounds the gated diagonal to
-    [1, d_max], pi keeps memberships in (0, 1], and the gated
-    forward/reverse round-trip is exact."""
-    from Layers import meronomy_d_max_stable
-    from Legacy import PiLayer2
+    """§10.10 on the contractive kernel over log-memberships: for ANY
+    gate (negative, zero, huge), the contractive clamp bounds the gated
+    diagonal to [1, d_max], the product keeps memberships in (0, 1], and
+    the gated forward/reverse round-trip is exact."""
+    from Layers import ContractiveInvertibleLinearLayer, meronomy_d_max_stable
     torch.manual_seed(23)
-    pi = PiLayer2(_D, _D)
+    layer = ContractiveInvertibleLinearLayer(_D, _D, hasBias=True, stable=True)
     d_max = float(meronomy_d_max_stable())
     m = torch.rand(3, _D) * 0.8 + 0.1            # memberships in (0, 1)
     gates = [
@@ -148,17 +145,17 @@ def test_weight_law_holds_under_arbitrary_gates():
         torch.full((_D,), 100.0),
     ]
     for g in gates:
-        pi.layer._current_gate = g
+        layer._current_gate = g
         try:
-            d_eff = pi.layer._d_effective()
+            d_eff = layer._d_effective()
         finally:
-            pi.layer._current_gate = None
+            layer._current_gate = None
         assert torch.all(d_eff >= 1.0) and torch.all(d_eff <= d_max), (
             g, d_eff)
-        z = pi.forward(m, gate=g)
+        z = torch.exp(layer.forward(torch.log(m), gate=g))
         assert torch.all(z > 0) and torch.all(z <= 1.0), (
             "membership weight law violated under gate", g)
-        back = pi.reverse(z, gate=g)
+        back = torch.exp(layer.reverse(torch.log(z), gate=g))
         assert torch.allclose(back, m, atol=1e-5), (
             "gated round-trip broke", g)
 
@@ -177,22 +174,3 @@ def test_signed_kernel_gated_roundtrip(cls_name):
         y2 = op.forward(l, r, gate=g)
     assert torch.allclose(y, y2, atol=1e-4), cls_name
 
-
-def test_gate_flows_through_meronymic_adapter():
-    """The gate flows through the MeronymicFoldAdapter unchanged on the
-    membership path: an amplifying gate (escaping the [1, d_max] clamp
-    floor) changes the fold, and the gated reverse round-trips."""
-    from Layers import MeronymicFoldAdapter
-    torch.manual_seed(31)
-    x = torch.rand(2, _D) * 0.8 + 0.1
-    g = torch.full((_D,), 2.0)                   # amplifying: visible slice
-    for kind in ("pi", "sigma"):
-        ad = MeronymicFoldAdapter(kind, _D, _D)
-        with torch.no_grad():
-            out_gated = ad.forward(x, gate=g)
-            out_plain = ad.forward(x)
-            back = ad.reverse(out_gated, gate=g)
-        assert not torch.allclose(out_gated, out_plain, atol=1e-7), (
-            f"{kind}: gate had no effect through the adapter")
-        assert torch.allclose(back, x, atol=1e-4), (
-            f"{kind}: gated adapter round-trip broke")

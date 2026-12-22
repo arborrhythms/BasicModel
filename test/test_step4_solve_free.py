@@ -272,11 +272,9 @@ def test_unit_triangular_inverse_and_invertible_linear_layer(monkeypatch):
                 assert p.grad is not None and torch.isfinite(p.grad).all()
 
 
-def test_layers_language_ic_pe_spaces_extend_solve_free(monkeypatch):
-    from ExtendPrototype import RoleSubspaces
+def test_layers_language_ic_pe_spaces_solve_free(monkeypatch):
     from IndependentComponents import SparseDictionary
     from Language import SurfaceLayer, SynthesizeLayer
-    from Legacy import SigmaLayer3
     import PositiveEvidence
     from Spaces import Codebook
 
@@ -295,13 +293,7 @@ def test_layers_language_ic_pe_spaces_extend_solve_free(monkeypatch):
 
     _forbid_all_linalg_solves(monkeypatch)
 
-    # 2. SigmaLayer3 reverse
-    sigma = SigmaLayer3(6, 9).double()
-    x_s = torch.tensor([[0.4, -0.3, 0.0, 0.7, -0.5, 0.2], [-0.6, 0.2, 0.5, -0.1, 0.0, 0.8]], dtype=torch.float64)
-    back_s = sigma.reverse(sigma(x_s))
-    torch.testing.assert_close(back_s[:, 0] - back_s[:, 1], x_s, rtol=1e-10, atol=1e-10)
-
-    # 3. SurfaceLayer generate & reconstruct
+    # 2. SurfaceLayer generate & reconstruct
     surf = SurfaceLayer(8, 8).double()
     with torch.no_grad():
         surf.marker_map.weight.copy_(torch.eye(8, dtype=torch.float64) + 0.1 * torch.randn(8, 8, dtype=torch.float64))
@@ -314,7 +306,7 @@ def test_layers_language_ic_pe_spaces_extend_solve_free(monkeypatch):
     (marker.square().sum() + m_rec.square().sum()).backward()
     assert parent.grad is not None and torch.isfinite(parent.grad).all()
 
-    # 4. SynthesizeLayer OMP peel
+    # 3. SynthesizeLayer OMP peel
     cb_rows = torch.eye(8, dtype=torch.float64)[:4]
     cb_rows = cb_rows + 0.15 * torch.roll(cb_rows, 1, dims=-1)
     target = 0.7 * cb_rows[0] - 0.4 * cb_rows[2]
@@ -323,13 +315,13 @@ def test_layers_language_ic_pe_spaces_extend_solve_free(monkeypatch):
     assert dict(found)[2] == pytest.approx(-0.4, abs=1e-6)
     assert float(resid.norm()) < 1e-10
 
-    # 5. ColumnDictionary / SparseDictionary encode (batched & 1D)
+    # 4. ColumnDictionary / SparseDictionary encode (batched & 1D)
     enc_solve_free = cols_ref.encode(obs)
     torch.testing.assert_close(enc_solve_free.codes, enc_ref.codes, rtol=1e-5, atol=1e-5)
     enc_1d = cols_ref.encode(obs[0])
     torch.testing.assert_close(enc_1d.codes, enc_ref.codes[0], rtol=1e-5, atol=1e-5)
 
-    # 6. PositiveEvidence transfer
+    # 5. PositiveEvidence transfer
     lanes = torch.stack((
         torch.tensor([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 1.0]], dtype=torch.float64),
         torch.tensor([[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [1.0, 1.0, 0.0]], dtype=torch.float64),
@@ -343,7 +335,7 @@ def test_layers_language_ic_pe_spaces_extend_solve_free(monkeypatch):
     )
     assert all(c.fit < 1e-12 for c in report)
 
-    # 7. Codebook.svdOrthogonalize (square, wide, tall)
+    # 6. Codebook.svdOrthogonalize (square, wide, tall)
     for rows, cols in ((8, 8), (6, 10), (10, 6)):
         cb = Codebook.__new__(Codebook)
         torch.nn.Module.__init__(cb)
@@ -355,16 +347,6 @@ def test_layers_language_ic_pe_spaces_extend_solve_free(monkeypatch):
             torch.testing.assert_close(W_orth @ W_orth.T, torch.eye(rows), rtol=1e-4, atol=1e-4)
         else:
             torch.testing.assert_close(W_orth.T @ W_orth, torch.eye(cols), rtol=1e-4, atol=1e-4)
-
-    # 8. RoleSubspaces
-    rs = RoleSubspaces(6)
-    Q = torch.cat([rs.r_agent, rs.r_patient], dim=0)
-    torch.testing.assert_close(Q @ Q.T, torch.eye(12), rtol=1e-5, atol=1e-5)
-    a = torch.full((2, 6), 0.3)
-    p = torch.full((2, 6), 0.7)
-    a_rec, p_rec = rs.unbind(rs.bind(a, p))
-    torch.testing.assert_close(a_rec, a, rtol=1e-4, atol=1e-4)
-    torch.testing.assert_close(p_rec, p, rtol=1e-4, atol=1e-4)
 
 
 def test_pi4_and_sigma4_exact_triangular_ldu_inverse(monkeypatch):
@@ -389,6 +371,10 @@ def test_pi4_and_sigma4_exact_triangular_ldu_inverse(monkeypatch):
                     p.add_(torch.randn_like(p) * 0.2)
             pi_ref = Pi4(7, 7, lane_dim=-2, free=False, contractive=True, cross_lanes=cross_lanes, naive=True).to(dtype)
             pi_ref.load_state_dict(pi.state_dict())
+            # The claim is of the triangular map itself. Column normalization
+            # (the default since ca71a1bfbf) divides by what else is lit and
+            # has no exact way back.
+            pi.normalized = pi_ref.normalized = False
 
             m = torch.rand(4, 2, 7, dtype=dtype) * 0.7 + 0.15
             z = pi(m)
@@ -433,50 +419,12 @@ def test_pi4_and_sigma4_exact_triangular_ldu_inverse(monkeypatch):
         assert x_req.grad is not None and torch.isfinite(x_req.grad).all()
 
 
-def test_pi_layer_family_and_projection_basis_solve_free(monkeypatch):
-    from Legacy import PiLayer2, PiLayer3, SigmaLayer2
+def test_projection_basis_solve_free(monkeypatch):
     from Spaces import ProjectionBasis
 
     torch.manual_seed(47)
 
-    # 1. Square contractive PiLayer3, PiLayer2, SigmaLayer2
-    pi3_ldu = PiLayer3(6, 6, free=False, naive=False).double()
-    with torch.no_grad():
-        for layer in pi3_ldu.lane_layers:
-            for p in (layer.raw_L, layer.raw_U, layer.d, layer.biasWeight):
-                p.add_(torch.randn_like(p) * 0.2)
-    pi3_ldu_ref = PiLayer3(6, 6, free=False, naive=True).double()
-    pi3_ldu_ref.load_state_dict(pi3_ldu.state_dict())
-    m_sq = torch.rand(4, 2, 6, dtype=torch.float64) * 0.7 + 0.15
-    z_sq = pi3_ldu(m_sq)
-    rec_ldu_ref = pi3_ldu_ref.reverse(z_sq)
-
-    pi2 = PiLayer2(6, 6, naive=False).double()
-    with torch.no_grad():
-        for p in pi2.parameters():
-            p.add_(torch.randn_like(p) * 0.2)
-    pi2_ref = PiLayer2(6, 6, naive=True).double()
-    pi2_ref.load_state_dict(pi2.state_dict())
-    m2 = torch.rand(4, 6, dtype=torch.float64) * 0.7 + 0.15
-    rec_pi2_ref = pi2_ref.reverse(pi2(m2))
-    sig2 = SigmaLayer2(kernel=pi2).double()
-    sig2_ref = SigmaLayer2(kernel=pi2_ref).double()
-    rec_sig2_ref = sig2_ref.reverse(sig2(m2))
-
-    # 2. Free PiLayer3 (square, overdetermined, underdetermined)
-    free_cases = []
-    for n_in, n_out in ((6, 6), (5, 8), (8, 5)):
-        pi_free = PiLayer3(n_in, n_out, free=True, naive=False).double()
-        with torch.no_grad():
-            pi_free.raw.copy_(torch.rand_like(pi_free.raw) * 0.3 + (torch.eye(n_in, n_out, dtype=torch.float64) if n_in == n_out else 0.0))
-        pi_free_ref = PiLayer3(n_in, n_out, free=True, naive=True).double()
-        pi_free_ref.load_state_dict(pi_free.state_dict())
-        mf = torch.rand(3, 2, n_in, dtype=torch.float64) * 0.7 + 0.15
-        zf = pi_free(mf)
-        ref_f = pi_free_ref.reverse(zf)
-        free_cases.append((n_in, n_out, pi_free, mf, zf, ref_f))
-
-    # 3. ProjectionBasis (default naive=False unless XML config sets architecture.naive=true)
+    # ProjectionBasis (default naive=False unless XML config sets architecture.naive=true)
     pb_sq = ProjectionBasis().create(8, 8, 8)
     assert pb_sq.layer.naive is False
     with torch.no_grad():
@@ -502,20 +450,6 @@ def test_pi_layer_family_and_projection_basis_solve_free(monkeypatch):
     inv_rect_ref = pb_rect_ref._apply_inverse(yr)
 
     _forbid_all_linalg_solves(monkeypatch)
-
-    torch.testing.assert_close(pi3_ldu.reverse(z_sq), rec_ldu_ref, rtol=1e-11, atol=1e-11)
-    torch.testing.assert_close(pi2.reverse(pi2(m2)), rec_pi2_ref, rtol=1e-11, atol=1e-11)
-    torch.testing.assert_close(sig2.reverse(sig2(m2)), rec_sig2_ref, rtol=1e-11, atol=1e-11)
-
-    for n_in, n_out, pi_free, mf, zf, ref_f in free_cases:
-        mf_req = mf.detach().clone().requires_grad_(True)
-        rec = pi_free.reverse(pi_free(mf_req))
-        torch.testing.assert_close(rec, ref_f, rtol=1e-8, atol=1e-8)
-        if n_out >= n_in:
-            torch.testing.assert_close(rec, mf, rtol=1e-8, atol=1e-8)
-        rec.sum().backward()
-        assert mf_req.grad is not None and torch.isfinite(mf_req.grad).all()
-        assert pi_free.raw.grad is not None and torch.isfinite(pi_free.raw.grad).all()
 
     inv_pb = pb_sq._apply_inverse(y_pb)
     torch.testing.assert_close(inv_pb, inv_pb_ref, rtol=1e-5, atol=1e-5)

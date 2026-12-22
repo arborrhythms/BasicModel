@@ -34,7 +34,9 @@ ATTRIBUTES = (
     ('Layers:GrammarLayer', ('emit', 'bind_marker', 'canonical_marker', 'bound_markers')),
     ('space_carrier:SpaceCarrierMixin', ('mark_codebook_parameters_changed', 'mark_codebook_structure_changed')),
     ('Layers:', ('RelativeTruthStore', 'relu_chart', 'relu_inject',
-        'membership_inject', 'inject_membership', 'to_membership_relu')),
+        'membership_inject', 'inject_membership', 'to_membership_relu',
+        'MeronymicFoldAdapter', 'PiLayer2', 'SigmaLayer2', 'PiLayer3', 'SigmaLayer3')),
+    ('Legacy:', ('PiLayer2', 'SigmaLayer2', 'PiLayer3', 'SigmaLayer3')),
     ('Layers:Ops', ('relu_chart', 'relu_inject', 'membership_inject',
         'inject_membership', 'to_membership_relu')),
 )
@@ -145,16 +147,7 @@ def test_retired_names_remain_absent():
         for name in names:
             assert not hasattr(owner, name), (type(owner).__name__, name)
     assert hasattr(instances[-1][0], 'merges')
-    import Legacy
-    for cls in (Legacy.PiLayer2, Legacy.SigmaLayer2):
-        instance = cls(4, 4)
-        for name in ('_to_mult', '_from_mult'):
-            assert name not in cls.__dict__
-            assert not hasattr(instance, name)
-        for method in ('forward', 'reverse', 'compose'):
-            source = inspect.getsource(getattr(cls, method))
-            for name in ('_to_mult', '_from_mult', 'atanh', 'tanh'):
-                assert name not in source, (cls.__name__, method, name)
+    assert not (ROOT / 'bin/ExtendPrototype.py').exists()
     lift = Layers.ChangeLayer(wholeSpace=None, perceptualSpace=None)
     assert getattr(lift, 'raw_gate', None) is None
     assert 'raw_gate' not in dict(lift.named_parameters())

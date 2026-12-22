@@ -651,7 +651,7 @@ def past(owner, like, *, present_only=False, held=None):
                               capacity + index_range(capacity, device=like.device))
     if held is not None and getattr(owner, 'percept_delay', False):
         rows, sensed = held
-        previous = sensed.new_zeros((int(owner.basic_percepts.capacity), sensed.shape[1]))
+        previous = sensed.new_zeros((owner.basic_percepts.capacity, sensed.shape[1]))
         previous = previous.index_copy(0, rows, sensed[..., 0])
     else:
         state = owner._delay_state('percept') if getattr(owner, 'percept_delay', False) else None

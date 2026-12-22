@@ -717,9 +717,18 @@ def test_cuda_selects_region_compile_for_a_sentence_composing_model(
     assert not model._brick_compiled
     assert model._brick_cuda_graph_mode is None
     regions = model._compiled_sentence_regions
-    assert regions and len(compile_calls) == len(regions) + len(tables)
+    # Each conceptual space compiles its bank read and, since the sparse
+    # graph (32c46e61ed, c9491be138), its two field pools, its activation
+    # products, its Pi's way down and its window.
+    per_space = ("_compiled_cs_read_bank", "_compiled_field_pool_up", "_compiled_field_pool_down",
+                 "_compiled_activation_products", "_compiled_sparse_pi_down", "_compiled_sparse_window")
+    spaces = list(model.conceptualSpaces)
+    assert len(spaces) == len(tables)
+    assert regions and len(compile_calls) == len(regions) + len(per_space) * len(spaces)
     assert all(kwargs["fullgraph"] for _, kwargs in compile_calls)
-    assert set(map(id, regions.values())) <= {id(source) for source, _ in compile_calls}
+    sources = {id(source) for source, _ in compile_calls}
+    assert set(map(id, regions.values())) <= sources
+    assert all(id(getattr(space, name)) in sources for space in spaces for name in per_space)
 
 
 def test_cuda_selects_lazy_fullgraph_word_loop_and_cudagraph_policy_at_order_zero(

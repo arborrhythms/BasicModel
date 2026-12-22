@@ -53,6 +53,9 @@ def test_02_admitted_word_and_basic_percept_are_positive_before_teaching(eager_r
     from postmerge_word_lanes import native_provenance
     model=word_model()
     try:
+        # The percept field's values as read, not divided by their reading's
+        # sum (the default since ca71a1bfbf): a row's value at its own word.
+        model._concept_owner().normalize_percepts=False
         nominated_forms(model,['This.'])
         captured=[]
         with native_provenance(captured.append):record=read_sentence(model,'This.')

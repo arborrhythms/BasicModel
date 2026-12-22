@@ -16,7 +16,6 @@ import pytest
 import torch
 
 from Layers import EPS_LOG, SelectedSigma
-from Legacy import PiLayer3
 from symbol_fixtures import write_place
 from OrderZero import SparsePositivePi, read_word
 
@@ -27,20 +26,15 @@ def _drawn(count):
 
 # The first Pi.
 
-def test_the_first_pi_is_pi_layer3_on_its_rows():
+def test_the_first_pi_gives_the_product_of_a_rows_members():
     """A row over two members gives the product of their memberships on its
-    own lane, as a PiLayer3 row with weight one on the two members."""
+    own lane, as a dense product with weight one on the two members."""
     pi = SparsePositivePi(4, 16)
     pi.append([('ps', (1,)), ('ws', 7)])
     pi.append([('ps', (2,))])
     m = torch.tensor([[.9, .2], [.8, .5], [.3, 0.]])  # three keys, two lanes
     keys = [('ps', (1,)), ('ws', 7), ('ps', (2,))]
     got = pi(m, (0, 1), keys)
-    dense = PiLayer3(3, 3)
-    with torch.no_grad():
-        for layer in dense.lane_layers:
-            for p in layer.parameters():
-                p.zero_()
     lanes = m.t()  # [lane, key]
     logs = torch.log(lanes.clamp(EPS_LOG, 1.))
     weights = torch.tensor([[1., 0., 0.], [1., 0., 0.], [0., 1., 0.]])  # members of row 0 and row 1

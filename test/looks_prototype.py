@@ -38,7 +38,7 @@ import re
 
 import torch
 
-EPS = 1e-6          # the membership floor of PiLayer2 (Layers.EPS_LOG)
+EPS = 1e-6          # the membership floor (Layers.EPS_LOG)
 GAIN = 3.           # the Sigma's weight on a row at full presence
 
 LESSON = (
@@ -160,7 +160,7 @@ class FirstLayer:
         m = TokenMax.apply(a, flat, K * V)
         # Activities are at most one, so a membership is too. Only the floor
         # is clamped: the framework passes no gradient through a ceiling
-        # reached exactly (PiLayer2 at full presence, torch 2.15), which is
+        # reached exactly (a membership at full presence, torch 2.15), which is
         # where a word that is wholly present stands.
         clamped = m.clamp_min(EPS)
         L = clamped.log().reshape(K, V)

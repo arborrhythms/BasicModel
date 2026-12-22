@@ -44,8 +44,6 @@ SIGMA_PI_MODULE_CLASSES: frozenset[str] = frozenset({
     "IntuitionLayer",
     "PiLayer",
     "SigmaLayer",
-    "PiLayer3",
-    "SigmaLayer3",
     "LinearLayer",
 })
 

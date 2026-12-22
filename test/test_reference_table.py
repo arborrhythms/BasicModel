@@ -24,7 +24,6 @@ if _BIN not in sys.path:
 
 from References import symbol_code
 from Layers import Ops
-from Legacy import PiLayer2, SigmaLayer2
 
 D = 4
 

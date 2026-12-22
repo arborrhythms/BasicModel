@@ -21,8 +21,13 @@ def _cs(nS=64, order=3, word_brackets=False):
         nInput=nP, nPercepts=nP, nConcepts=nS, nSymbols=nS,
         nWords=nS, nOutput=nS, nWhere=0, nWhen=0,
     )
+    # These tests assert each Sigma's literal sum over the weights as
+    # written, with no column normalization (the default since ca71a1bfbf).
+    from util import TheXMLConfig
+    TheXMLConfig.data['architecture']['NormalizeConcepts'] = False
     cs = Spaces.ConceptualSpace([nP, _D], [nS, _D], [nS, _D], order_limit=order)
     object.__setattr__(cs, "_symbolic_order", order)
+    cs.normalize_percepts = False
     from definition_fixtures import with_definitions
     return with_definitions(cs)
 

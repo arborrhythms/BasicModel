@@ -7,12 +7,20 @@ from Memory import STMChunks as Tree
 from SymbolField import SymbolField
 
 
-def test_activation_predictor_reads_stm_and_field_context():
+def test_activation_predictor_reads_stm_and_field_context(monkeypatch):
     from test_basicmodel import _populate_test_config
+    from util import TheXMLConfig
     _populate_test_config()
+    # The plain MLP predictor (``sigmaPiPredictors`` false) is an
+    # optimizer's, and Adam fits it here. A Sigma/Pi predictor is no
+    # optimizer's: its stages take the local inverse update.
+    get = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
+        False if key == 'architecture.sigmaPiPredictors' else get(key, *args, **kwargs)))
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(38)
         owner = SymbolExpectation(8, 8, 8, hidden_dim=24)
+    assert not owner.word_predictor.use_sigma_pi
     bank = torch.eye(8)
     owner.set_symbol_bank(bank)
     field = SymbolField(owner, strength=1., epsilon=1e-6, saturation='clip')

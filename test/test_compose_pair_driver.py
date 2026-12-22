@@ -93,6 +93,13 @@ def test_complete_paths_train_in_one_step_and_commit_once(monkeypatch):
         updates.append(bool(m._sentence_backward))
         return backward(total, *args, **kwargs)
     monkeypatch.setattr(m, '_backward_training_loss', update)
+    import GraphPump
+    pump_time = GraphPump.pump_time
+    dated = []
+    def date(model, step):
+        dated.append(int(step.max()))
+        return pump_time(model, step)
+    monkeypatch.setattr(GraphPump, 'pump_time', date)
     try:
         with warnings.catch_warnings():
             warnings.filterwarnings('ignore')
@@ -100,11 +107,14 @@ def test_complete_paths_train_in_one_step_and_commit_once(monkeypatch):
         assert [row[0] for row in observed] == [False]
         assert updates == [True]
         assert all(torch.isfinite(torch.tensor(row[3])) for row in observed)
-        # The path takes one input tick. This numeric reader
-        # produces no verbal sentence and no accepted thought deposit.
+        # The path takes one input tick, and the clock counts its pumps
+        # (0a0ed5424f): each pump is dated one tick past the one before.
+        # This numeric reader produces no verbal sentence and no accepted
+        # thought deposit.
         assert not m.answer_synthesis
         assert m._sentence_ticks == {0: clock0 + 1}
-        assert m.present() - clock0 == 1
+        assert dated and sorted(set(dated)) == list(range(max(dated) + 1))
+        assert m.present() - clock0 == 1 + max(dated)
         assert m.environment.training_step_count - steps0 == 1
         assert len(commits) == 1
         chosen = observed[0][2]

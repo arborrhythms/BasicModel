@@ -34,6 +34,9 @@ _BANDED = ("InputSpace", "PartSpace", "ModalSpace", "WholeSpace")
 # no event: the form layout replaces the input's width, and the part space's
 # input reshape divides it (144 * 8192 = 2304 * 512).
 _BUFFER = {("InputSpace", "nDim", 512), ("PartSpace", "nInputDim", 512)}
+# XOR_exact.xml keeps its two-place field compact (eaeb6facd7): sixteen
+# percepts where it declared 256. Each entry is the count it declares now.
+_RECOUNTED = {("XOR_exact.xml", "PartSpace", "nVectors"): 16}
 
 
 def _before():
@@ -125,13 +128,16 @@ def test_g1_the_width():
             for key, old in values.items():
                 embraces = key in _WIDTHS and old > 0 and (section, key, old) not in _BUFFER and (
                     section in _EMBRACING or (section == "OutputSpace" and key == "nInputDim"))
-                assert now[section][key] == old + (20 if embraces else 0), (name, section, key)
+                expected = _RECOUNTED.get((name, section, key), old + (20 if embraces else 0))
+                assert now[section][key] == expected, (name, section, key)
                 grown += embraces
             if section in _BANDED and values.get("nDim", 0) > 0 and (section, "nDim", values["nDim"]) not in _BUFFER:
                 # The .what of a banded space: its event less the band.
                 assert now[section]["nDim"] - sum(canonical_shape(section)) == values["nDim"] - 8
+    assert all(before["declared"][name][section][key] != count
+               for (name, section, key), count in _RECOUNTED.items())
     print(f"G1 {len(configs)} configurations; {grown} declared widths grew by 20, "
-          "every .what, vector count and place count as before")
+          f"every .what, vector count and place count as before but {sorted(_RECOUNTED)}")
 
 
 @pytest.mark.parametrize("name", ["MM_xor.xml", "MM_image.xml"])
