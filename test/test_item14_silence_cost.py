@@ -108,7 +108,9 @@ def test_the_reported_numbers_vary_the_text_wanted(model):
 
 def test_untouched_motor_cortex_costs_more_than_emitted_silence(model):
     """Alec (2026-12-08): right answer < emitted silence (spaces) < untouched
-    motor cortex (noise), both when text is wanted and when silence is wanted."""
+    motor cortex (noise), both when text is wanted and when silence is wanted.
+    Alec (2026-12-22): an act that paints nothing is charged as the untouched
+    canvas is where a text is wanted, and both cost more than a wrong answer."""
     from dataclasses import replace
     from SentenceField import answer_charge
     from Understanding import MotorCortex
@@ -125,9 +127,28 @@ def test_untouched_motor_cortex_costs_more_than_emitted_silence(model):
     untouched = replace(single(SILENCE), answer_field=empty_motor)
     muted = replace(untouched, answer_field=replace(empty_motor, when=torch.zeros_like(empty_motor.when)))
     assert cost(model, muted, '') == cost(model, single(SILENCE), '') < cost(model, untouched, '')
-    assert cost(model, muted, WANTED) == 1.
     emitted_spaces = single(spoken(' ' * len(WANTED)))
     exact = single(spoken(WANTED))
+    # Alec (2026-12-22): painting nothing where a text is wanted is a large
+    # error, above any actual attempt, whether no act was made or an act
+    # painted with no pressure. A wrong answer of the wanted length, or of
+    # four times it, costs less than either.
+    wrong = cost(model, single(spoken('z' * len(WANTED))), WANTED)
+    long_wrong = cost(model, single(spoken('z' * 4 * len(WANTED))), WANTED)
+    assert 1. < wrong < long_wrong
+    for nothing in (untouched, muted):
+        assert cost(model, nothing, WANTED) > long_wrong
+    # The charge is the model's setting (``training.unpaintedCharge``):
+    # with less noise an unpainted answer costs less.
+    from util import TheXMLConfig
+    assert float(TheXMLConfig.training('unpaintedCharge')) == 10.
+    full = cost(model, untouched, WANTED)
+    training = TheXMLConfig.training
+    try:
+        TheXMLConfig.training = lambda key, *rest: 1. if key == 'unpaintedCharge' else training(key, *rest)
+        assert cost(model, untouched, WANTED) < full
+    finally:
+        del TheXMLConfig.training
 
     c_right = cost(model, exact, WANTED)
     c_spaces = cost(model, emitted_spaces, WANTED)

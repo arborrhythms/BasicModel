@@ -10804,16 +10804,20 @@ class BasicModel(BaseModel):
                 field = construction.answer_field
                 if isinstance(field, MotorCortex):
                     ma = field.motor_activity
-                    # A deliberate zero-pressure act still has an occupied
-                    # time slot. An untouched buffer has no such slot.
+                    # An act that paints nothing where a text is wanted is
+                    # charged as the untouched canvas is, above any actual
+                    # attempt (Alec, 2026-12-22). Where silence is wanted, a
+                    # deliberate zero-pressure act is that silence: it has
+                    # an occupied time slot, which an untouched buffer lacks.
                     painted = ma is not None and ma.shape[1] > row and bool(
-                        ma[:, row].any() | (field.when[row, :, 0] >= 0).any())
+                        ma[:, row].any() | (not value and (field.when[row, :, 0] >= 0).any()))
                 else:
                     painted = True
                 if not painted:
                     width = max(len(value.encode('utf8')), 1)
                     raw = torch.rand((1, width, 256), device=actual.device, dtype=torch.get_default_dtype())
-                    noise = raw / raw.sum(-1, keepdim=True).clamp_min(1e-6) * 2.5
+                    mass = float(TheXMLConfig.training("unpaintedCharge"))
+                    noise = raw / raw.sum(-1, keepdim=True).clamp_min(1e-6) * mass
                     costs.append(answer_charge(self, noise, value, place=getattr(value, 'place', 0)).squeeze(0))
                 else:
                     costs.append(answer_charge(self, construction.byte_amounts[row:row+1], value,

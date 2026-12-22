@@ -30,8 +30,10 @@ def test_dnf_and_independent_refutation():
         stage.sigma.weight.copy_(torch.tensor([[1., 0., 0.], [0., 1., 1.]]))
     x = torch.rand(32, 2, 2)
     a, b = x.unbind(-1)
-    p = torch.stack((a[:, 0]*b[:, 0], a[:, 1], b[:, 1]), -1)
-    p = p / p.sum(-1, keepdim=True).clamp_min(1)
+    # The conjunction's two unit exponents are twice a product's budget of
+    # one (FormalSpec 3.2.3.3), so each is read as a half: the geometric
+    # mean of the two literals. The products' sum is not capped.
+    p = torch.stack(((a[:, 0]*b[:, 0]).sqrt(), a[:, 1], b[:, 1]), -1)
     y = torch.stack((p[:, 0], p[:, 1]+p[:, 2]), 1)
     torch.testing.assert_close(stage(x).squeeze(-1), y / (1 + y.sum(-1, True)))
     fish = Sigma4(1, 1, zero=True)

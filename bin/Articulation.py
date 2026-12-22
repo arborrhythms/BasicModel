@@ -7,9 +7,13 @@ import torch
 from torch.nn import functional as F
 
 
-# The readout starts at indifference. Express the two learned gains in
+# The readout starts near indifference. Express the two learned gains in
 # units of the small motor updates, independently of vocabulary size.
 SELECTION_SCALE = 5e-4
+# The spread of an untaught drive: up to a tenth of one such update. A
+# full update's worth turns the untaught menu toward reading letter by
+# letter; this much paints a stroke and leaves the menu as it was.
+DRIVE_START = .1 * SELECTION_SCALE
 
 
 class Articulation(NamedTuple):
@@ -49,7 +53,10 @@ class Articulation(NamedTuple):
         attend = ready * left * ~pending
         push = ready * pending
         emit = ready * ~left * ~pending
-        rest = (-drive).relu() * ~left * ~pending
+        # A word ready to be pushed or said holds the round open: ``done``
+        # cancels the round's work, and on a neutral menu it would otherwise
+        # tie with resting (as in :meth:`Temporal.menu`).
+        rest = (-drive).relu() * ~left * ~pending - push - emit
         # A log-odds adjustment in units of the uniform menu's surprisal.
         # The chooser still applies legality, samples, and can take another
         # operator. No availability bit, action or replay history is changed.

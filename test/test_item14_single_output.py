@@ -359,11 +359,13 @@ def test_f_the_wide_look_and_one_look_as_the_input_grows(tmp_path, monkeypatch, 
 
 def forced_looks(monkeypatch):
     """Attends forced from outside, for a measurement only: while the dict
-    returned holds ``looks``, ``look`` is taken until that many looks are
-    made, each unit a look takes is pushed at the round after it (where
-    ``enqueue`` runs; no unit is, while it holds ``enqueue`` false), and ``done``
-    is taken after; while it holds ``order``,
-    the n-th look is on word ``order[n]``. Empty, the model chooses."""
+    returned holds ``looks``, that many units are taken and ``done`` is
+    taken after. A unit is pushed at a round ``enqueue`` is offered (where
+    ``enqueue`` runs; none is, while it holds ``push`` false), and ``look``
+    is taken at a round it is not. The pump offers ``enqueue`` at every
+    round a leaf is proposed, so the units pushed are counted as the looks
+    are. While it holds ``order``, the n-th look is on word ``order[n]``.
+    Empty, the model chooses."""
     from Attention import ComposeRounds
     from SentenceAttends import Attends
     from reading_fixtures import push_action, pushing
@@ -375,9 +377,12 @@ def forced_looks(monkeypatch):
             # The looks made are counted from the rounds' own record, a
             # tensor: the loop's rounds are not counted on the host.
             made = (self.history.action == 0).sum(0)
-            push = pushing(chooser, given, left) & bool(forcing.get('push', True))
+            pushed = self.history.push.sum(0)
+            push = (pushing(chooser, given, left) & bool(forcing.get('push', True))
+                    & (pushed < forcing['looks']))
+            taken = torch.maximum(made, pushed)
             given['replay_action'] = torch.where(
-                push, push_action(chooser, given), torch.where(made < forcing['looks'], 0, 1))
+                push, push_action(chooser, given), torch.where(taken < forcing['looks'], 0, 1))
         return choose(self, chooser, key, left, **given)
 
     def forced_word(self, state):

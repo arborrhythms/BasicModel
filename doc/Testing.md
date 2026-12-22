@@ -15390,3 +15390,233 @@ storage, reconstruction and graph counts, 2.67 steady CPU words/s and
 4699.80 MiB peak. Two-brick CPU replay was again exact (6825.67 MiB).
 
 Final online credit, add/train/drop, documentation links, covers and symbol access passed 175/175 (4163.38 MiB peak).
+
+## Pi budget, articulation start and two stale failures from 611fb5f8cf (claude/pi-budget-and-articulation, 2026-12-22)
+
+Branch off `611fb5f8cf`. CPU, one thread
+(`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test .venv/bin/python -m pytest -q -p no:cacheprovider …`).
+No whole-suite sweep was run for this branch.
+
+### Pi4 per-product exponent budget (`bb300dcd1a`)
+
+[FormalSpec 3.2.3.3](FormalSpec.md#multiplicative-product-to-unity-and-saturation-bounds):
+`exponent_budget` in [bin/SigmaPi4.py](../bin/SigmaPi4.py) divides a free
+`Pi4` row by its L1 mass where that exceeds one, and leaves a row within the
+budget as it is. It is applied where the exponents are read: in
+`Pi4.coefficients()` and on the frame a local session publishes
+(`_published`). No `tanh` clamp and no `0.1` floor were added; the
+activations are `[0, 1]` as before. The stored parameter is not projected.
+`test_sigma4_pi4.py::test_free_pi4_holds_each_products_exponents_to_an_l1_budget_of_one`
+fails without the change.
+
+| Set | Before (`611fb5f8cf`) | After |
+|---|---|---|
+| Group A: `test_stage2a_expectation.py` and `test_item13_sequence_learning.py` (19 cases) | 10 passed, 9 failed | 14 passed, 5 failed |
+| Seven dense files: `test_sigma4_pi4.py`, `test_sigmapi.py`, `test_inverse_sigma_pi.py`, `test_sigma_pi_everywhere.py`, `test_sigma_pi_offsets.py`, `test_sigmapi_tail.py`, `test_sigma4.py` | 65 passed, 0 failed | 66 passed, 0 failed (the new test) |
+| Two-stage XOR, `test_inverse_sigma_pi.py::test_sigmapi4_stack_inverse_trains_xor_without_autograd` | passed | passed |
+| Other XOR files: `test_grounded_xor.py`, `test_item14_full_matrices.py`, `test_item16_values.py`, `test_item16_alphabet.py`, the order-zero basic-level XOR (31 cases) | 23 passed, 8 failed | 23 passed, 8 failed |
+
+Group A was identical in three runs after the change (its tests seed their
+own predictors). Cured: the stage2a parity test, `path2`, `path3`, `path5`,
+`test_consolidated_order_zero_context…` and `test_long_recursive_sequences…`.
+Still failing: `path1`, `path4` and `test_two_recalled_sequences…`. Newly
+failing: `path0` and `test_consecutive_ltm_openings…`. The five are soft
+forecasts: `0.79` where `1` is wanted and `0.12` where `0` is, against a
+tolerance of `0.15`. The seven dense files are not the set of the
+[earlier audit](#sigmapi-learner-audit-against-the-product-to-unity-spec),
+whose list was not kept.
+
+The eight failures in the other XOR files are the same count but not the
+same cases: `test_item14_full_matrices.py::test_3` and
+`test_item16_values.py::test_v5` both fail and pass by the draw on the
+unchanged code (three runs each: `test_3` failed 2 of 3 before and 3 of 3
+after; `test_v5` failed 3 of 3 both times). The six `test_grounded_xor.py`
+cases and `test_a5_xor` fail before and after.
+
+Two variants were measured and not kept:
+
+- Projecting the stored `raw` onto the budget instead of dividing at the
+  read: Group A 8 passed, 11 failed.
+- The budget with the Pi sum cap (`divider` in `Pi4.forward`) switched off:
+  Group A 18 passed, 1 failed (`path4`). The cap divides every product by
+  their sum once the sum passes one, and a bounded row keeps more products
+  large. The spec does not name the cap, so it is left in. This is a
+  question for Alec.
+
+The wider users of a free `Pi4` (`test_motor_cortex.py`,
+`test_attention_look_act.py`, `test_single_pump.py`,
+`test_item14_tree_read.py`, `test_item135_sentence_loop.py`,
+`test_sentence_path.py`, `test_item18_expect.py`, the one-word echo): 81
+passed, 4 failed, the four that failed before it.
+
+### Articulation: a start with variance and the charge for painting nothing (`b119a1d5aa`)
+
+- **Start.** `MotorNetwork.selection[:, 0]` and `temporal_selection` start
+  at `rand * DRIVE_START` instead of zero
+  ([bin/MotorCortex.py](../bin/MotorCortex.py),
+  [bin/Articulation.py](../bin/Articulation.py)); `DRIVE_START` is a tenth
+  of `SELECTION_SCALE`. The draw is positive, not signed: a negative score
+  means a learned choice to stay unsaid (`Temporal.declined`), which an
+  untaught model has not made. What a symbol does to its peers
+  (`selection[:, 1]`) still starts at zero. It applies to every model, not
+  only where `architecture.ergodic` is set. A start of one whole
+  `SELECTION_SCALE` was measured first: it made
+  `test_captured_compose_graph_contains_the_complete_reading` read letter by
+  letter in 3 of 3 runs (1 of 3 before), through the menu; at a tenth it
+  failed 2 of 4, the draw as before.
+- **Charge.** In `BasicModel._output_target_cost` an act that paints nothing
+  where a text is wanted is charged as the untouched canvas is. Where
+  silence is wanted a zero-pressure act is still that silence. The noise
+  charged for an unpainted answer is raised from `2.5` to `UNPAINTED_MASS`
+  `10` a place ([bin/SentenceField.py](../bin/SentenceField.py)). Measured
+  against `Felix.`: right `0`, misspelt `0.67`, silence `1.0`, a wrong
+  answer of the same length `1.08`, of four times the length `1.31`;
+  unpainted `1.16` at `2.5` and `1.64` at `10`. At `2.5` the unpainted
+  canvas cost about what a long wrong answer does.
+  `test_item14_silence_cost.py::test_untouched_motor_cortex_costs_more_than_emitted_silence`
+  now asserts both unpainted cases above the long wrong answer; its line
+  that a zero-pressure act costs exactly `1` against a wanted text is
+  replaced by that.
+
+`test_sentence_path.py::test_kept_verbal_output_trains_the_motor_network_from_live_cognition`:
+both cases passed in 6 of 6 runs (failed every time before). Age 1.00 on a
+freshly educated student: `test_item17_echo.py::test_echo_a_word_with_its_own_look`
+passes, 19 of 19. New:
+`test_motor_cortex.py::test_an_untaught_drive_starts_with_variance_above_indifference`.
+`test_motor_cortex.py`, `test_item11_articulation.py`,
+`test_item14_silence_cost.py`, `test_attention_look_act.py`,
+`test_single_pump.py`: 66 passed.
+`test_output_percept_pyramid.py::test_returned_words_pay_for_a_transposition_with_the_same_byte_counts`
+fails 3 of 3 before and after.
+
+### The two failures reported as main regressions (`0f97352d2b`)
+
+They are not regressions from main's commits after `a6fb041ea0`. Both fail
+at `a6fb041ea0`, `816f1e3fb8`, `996732cd89` and `ce5b609607` run alone, and
+in the stored sweeps of `a6fb041ea0`, `354382cb6d` and `93d90eb41c`. They
+passed once, in the sweep of `996732cd89`, which is what the
+[last comparison](#educated-students-and-concrete-bugs-from-ce5b609607-claudeeducated-student-and-bugs-2026-12-22)
+was made against. Why that one run passed was not found.
+
+- **`test_item14_meta_concept.py::test_b_alternation_makes_the_word_and_the_intensity_read_each_other`.**
+  First bad commit `a43d649d15` (bisected from `d557574741`, 46 commits).
+  The word and the intensity do come to read each other; the intensity
+  alone is answered with the empty string. The articulation for `two` is
+  live with a score of `2.36` and raises `act` to `8.66`, but
+  `Articulation.menu` left `done` on the neutral menu, where it stood at
+  `-0.0107` against resting at `-0.0133`. `done` was taken and cancels the
+  round's stroke (`stage_choices`). A word ready to be pushed or said now
+  lowers `done` by the same amount, as `Temporal.menu` already does. The
+  file passes, 3 of 3 runs.
+- **`test_item14_unmuxed_read.py::test_4_a_look_slot_holds_rows_of_the_first_pi_on_one_lane`**
+  (and `test_5_the_field_at_done_reads_no_table_of_the_bank`, the same
+  cause). First bad commit `7495dcdb5e`, which removed the pipelined
+  schedule; its parent `ed485ef0a2` passes. A stale test helper: the pump
+  offers `enqueue` at every round a leaf is proposed, so
+  `forced_looks(looks=1)` pushed a unit every round and seven were held.
+  The helper now counts the units pushed as it counts the looks.
+  `test_item14_single_output.py` and `test_item14_unmuxed_read.py`: 9
+  passed, 3 skipped (2 failed before; the skips are the file's own).
+
+After both: `test_sentence_path.py`, `test_item17_echo.py`,
+`test_item17_reading_memory.py`, `test_item14_single_output.py`,
+`test_item14_unmuxed_read.py` 42 passed, 2 failed
+(`test_echo_a_word_and_its_mark_read_whole_by_a_model_that_reads`, failing
+before; the two-word echo, which stops at the `Felix` row as intended);
+`test_motor_cortex.py`, `test_item11_articulation.py`,
+`test_item14_silence_cost.py`, `test_attention_look_act.py`,
+`test_single_pump.py`, `test_item16_naming.py`,
+`test_item16_scene_field.py` 76 passed.
+
+### Moving the two word-reading tests onto the student: not done
+
+Both were tried on `educated_student(1.00)` and put back unchanged.
+
+- `test_item17_reading_memory.py::test_looks_extend_one_head_and_commit_it_once`
+  watches `Relations.append_occurrence`, the head a look-only reader builds
+  from its look history (`ReadingMemory`). The student pushes its units
+  with `enqueue` and never calls it: four leaves arrived with none recorded.
+- `test_item135_sentence_loop.py::test_native_training_keeps_one_topology_until_sentence_close`,
+  with the lesson's own words (`Felix is`, `is Felix`): under the test's
+  supplied rounds the student's sentence does not close in its rounds; left
+  to choose, it closes and `source_orders()` is empty, for the same reason.
+
+Each asserts on the look record of an untaught, look-only model. On the
+student they would have to assert on the units pushed instead, which is a
+different statement. The operators' running flags are never lowered
+(`make_available`), so the student cannot be made look-only.
+
+### Pi sum cap removed from the free Pi4 (Alec, 2026-12-22)
+
+Ruling: the cap comes off now that the budget bounds each product. A free
+`Pi4` no longer divides its products by their sum (`Pi4.capped`,
+[bin/SigmaPi4.py](../bin/SigmaPi4.py)); the gain it returns is one. The
+local learner's shared-divisor correction for the Pi follows the same flag
+([bin/LocalLearning.py](../bin/LocalLearning.py)). A `Pi4` that is not free
+has no budget and keeps its cap.
+
+| Set | `611fb5f8cf` | Budget, cap on | Budget, cap off |
+|---|---|---|---|
+| Group A (19 cases) | 10 passed, 9 failed | 14 passed, 5 failed | 18 passed, 1 failed |
+| The 20 test files that build a `Pi4`, `SigmaPi4Layer` or stack directly | 226 passed, 0 failed | not run | 227 passed, 0 failed |
+| Two-stage XOR | passed | passed | passed |
+| Other XOR files (31 cases) | 23 passed, 8 failed | 23 passed, 8 failed | 22 passed, 9 failed |
+
+Group A's one failure is `test_recalled_sequence_runs_from_the_first_symbol[path4-signs4]`.
+The other XOR files differ by `test_item14_full_matrices.py::test_3` and
+`test_item16_values.py::test_v5`, which fail and pass by the draw on the
+unchanged code (above); the six `test_grounded_xor.py` cases and
+`test_a5_xor` fail throughout.
+
+Four tests stated the removed cap or an exponent above the budget and were
+rewritten to the spec; the last two were broken by the budget commit and
+were missed then, because their files were not among the seven:
+
+- `test_sigma_pi_offsets.py::test_a_free_pi_starts_with_no_offset_and_never_leaves_the_unit_interval`
+  and `test_pre_gpu_lock.py::test_linear_plus_minus` asserted the products'
+  sum at most one. They assert each product in `[0, 1]`.
+- `test_independent_lanes.py::test_dnf_and_independent_refutation` writes a
+  conjunction with two unit exponents. That is twice the budget, so it is
+  read as the geometric mean of its two literals, `sqrt(a b)`, not `a b`.
+- `test_item11_ergodic.py::test_wide_zero_exponents_have_consistent_descent_at_motor_rate`
+  asserted that descent enlarges every exponent. That holds for a product
+  within its budget. At the budget a product of equal inputs is that input
+  whatever the weights, and its gradient is zero; the test asserts both
+  cases and that both occur.
+
+Wider users after the change: `test_motor_cortex.py`,
+`test_attention_look_act.py`, `test_single_pump.py`,
+`test_item14_tree_read.py`, `test_item14_meta_concept.py`,
+`test_item14_unmuxed_read.py`, `test_item14_silence_cost.py` 73 passed;
+`test_item135_sentence_loop.py`, `test_sentence_path.py`, the one-word echo
+(19 of 19) and `test_item18_expect.py` 23 passed, 2 failed
+(`test_native_training_keeps_one_topology_until_sentence_close` and
+`test_81`, failing before). No whole-suite sweep was run.
+
+### Rulings of 2026-12-22 not yet implemented
+
+- **The drive's start** stays the small random positive draw (Alec, later
+  the same day). Considered first: the identity of its equation. The one score is read by three equations with different
+  identities: the stroke's power multiplies (identity one), the menu's
+  log-odds add (identity zero), and the output objective reads it as a
+  logit.
+- **Where silence is wanted the model produces silence by acting**; a
+  missing action is not relied on for it. The code agrees as far as it
+  goes: an untouched canvas is charged when silence is wanted, and a
+  zero-pressure act is not.
+- **Silence is produced by outputting zeros**, not by a global power
+  setting. Whether the motor can paint zeros at positive power, as distinct
+  from an act of no power, has not been checked.
+- **Tests are on behaviour.** The two word-reading tests are not to be
+  rewritten to look at the units a student pushes. What behaviour would
+  tell a word read whole from a word read by its letters is open.
+
+### The unpainted charge is a model setting (Alec, 2026-12-22)
+
+Ruling: ten is acceptable and belongs in the model's parameters. It is
+`architecture.training.unpaintedCharge`, default `10` in
+[data/model.xml](../data/model.xml) and declared in
+[data/model.xsd](../data/model.xsd); `UNPAINTED_MASS` is gone from
+`bin/SentenceField.py`. `test_item14_silence_cost.py` reads the default and
+shows that a smaller setting charges less. `test_item14_silence_cost.py`,
+`test_model_defaults.py`, `test_sentence_path.py`: 23 passed.

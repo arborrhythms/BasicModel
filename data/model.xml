@@ -513,6 +513,11 @@
       <profile>false</profile>
       <!-- Per-neuron certainty tracking in ergodic layers. -->
       <certainty>false</certainty>
+      <!-- Charged at each place of a wanted answer that was never painted,
+           as noise of this amount (a byte painted in full is one). At 10,
+           painting nothing costs more than a wrong answer of four times
+           the wanted length, so any actual attempt improves on it. -->
+      <unpaintedCharge>10</unpaintedCharge>
 
       <!-- Local Sigma/Pi updates stop upstream credit at each stack input.
            Throughput measured, effect on learning quality still unmeasured. -->

@@ -196,8 +196,16 @@ class MotorNetwork(nn.Module):
         self.tail_scale = nn.Parameter(torch.zeros(8))
         self.proprio_scale = nn.Parameter(torch.zeros(encoding.proprio_width))
         self.stm_scale = nn.Parameter(torch.zeros(encoding.stm_width))
-        self.selection = nn.Parameter(torch.zeros(self.rows, 2))
-        self.temporal_selection = nn.Parameter(torch.zeros(8, 2))
+        # A drive of exactly zero paints nothing, and an act that paints
+        # nothing leaves no stroke to teach from. Each direct drive starts
+        # with its own draw, above indifference, so an untaught act makes a
+        # weak attempt. What a symbol does to its peers is still learned
+        # from nothing.
+        from Articulation import DRIVE_START
+        selection = torch.zeros(self.rows, 2)
+        selection[:, 0] = torch.rand(self.rows) * DRIVE_START
+        self.selection = nn.Parameter(selection)
+        self.temporal_selection = nn.Parameter(torch.rand(8, 2) * DRIVE_START)
         self.select_bias = nn.Parameter(torch.full((1,), 3.0))
         self.emit_bias = nn.Parameter(torch.full((1,), -10.0))
         # Temporal contrast across opening/delayed frames on unit-normalized coordinates.

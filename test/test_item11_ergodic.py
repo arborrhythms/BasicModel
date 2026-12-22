@@ -59,24 +59,35 @@ def test_compiled_draw_is_reusable_without_retracing(enabled):
 def test_wide_zero_exponents_have_consistent_descent_at_motor_rate():
     layer = SigmaPi4Layer(128, 32, 16, ergodic=True, nonneg_sigma=True, zero=True)
     pi = layer.pi
-    # Each product's own slope: 32 products near one always share one unit of
-    # mass, and the mean of those shares cannot change.
-    pi.normalized = False
     with torch.no_grad():
         pi.raw.zero_()
     optimizer = torch.optim.Adam(layer.parameters(), lr=5e-4)
     x = torch.full((2, 2, 128), .9)
+    seen = [False, False]
     for _ in range(10):
         optimizer.zero_grad()
         loss = pi(x).mean() - layer.sigma.coefficients().mean()
         loss.backward()
         # Weights are drawn on both sides of zero and act by their size.
         # Descent enlarges each one on the side it was drawn.
-        for weight, noise in ((pi.raw, pi.noise), (layer.sigma.weight, layer.sigma.noise)):
-            grad = weight.grad * noise(weight).detach().sign()
-            assert grad.max() <= 0 and grad.min() < 0
+        grad = layer.sigma.weight.grad * layer.sigma.noise(layer.sigma.weight).detach().sign()
+        assert grad.max() <= 0 and grad.min() < 0
+        # The same for a product within its exponent budget of one
+        # (FormalSpec 3.2.3.3). A product at its budget is the weighted
+        # geometric mean of what it reads: of equal inputs that is the
+        # input, whatever the weights, and descent moves none of them.
+        drawn = pi.noise(pi.raw).detach()
+        grad = (pi.raw.grad * drawn.sign())[0]
+        within = drawn[0].abs().sum(0) <= 1.
+        if within.any():
+            assert grad[:, within].max() <= 0 and grad[:, within].min() < 0
+        if not within.all():
+            assert grad[:, ~within].abs().max() < 1e-6
+        seen[0] |= bool(within.any()); seen[1] |= bool((~within).any())
         optimizer.step()
         layer.paramUpdate()
+    # The products began within the budget and descended to it.
+    assert all(seen)
     layer.eval()
     assert pi(x).mean() < 1
     # Without exploration the weights began at exactly zero.
