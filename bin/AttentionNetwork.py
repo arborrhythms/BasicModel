@@ -78,7 +78,7 @@ def saved_percepts(state, prefix='attention_network.'):
 class OperatorCritic(nn.Module):
     """Independent operator rows, including the final explicit idle command."""
 
-    def __init__(self, names, inputs, hidden=8, *, normalized=None):
+    def __init__(self, names, inputs, hidden=8, *, normalized=None, forest=False):
         super().__init__()
         from SigmaPiOperator import normalized_enabled
         self.normalized = normalized_enabled() if normalized is None else normalized
@@ -95,8 +95,17 @@ class OperatorCritic(nn.Module):
         phase = torch.arange(hidden)[:, None] // torch.tensor([4, 2, 1])
         # Unequal powers break the linear symmetry of complementary pairs.
         powers[:, :, -3:] = ((phase % 2).float() * 2 - 1) * torch.empty(hidden, 3).uniform_(.5, 1.5)
+        # One equal share of the destination budget per operator, rounded
+        # down to a power of two. A never-sampled operator must not quote a
+        # zero price while every successful move has a positive cost.
+        self.forest = forest and self.normalized
+        self.shares = 1 << (n - 1).bit_length() if self.forest else 1
+        if self.forest:
+            powers[:, :, -3:] = powers[:, :, -3:].sign()
         self.cost_pi = nn.Parameter(powers, requires_grad=False)
         self.cost_sigma = nn.Parameter(torch.zeros(n, 1, hidden), requires_grad=False)
+        if self.forest:
+            self.cost_sigma.fill_(1. / self.shares)
         self.bias = nn.Parameter(torch.zeros(n, 2), requires_grad=False)
         self.register_buffer('coverage', torch.zeros(n))
         # Tensor-only checkpoints use a name table alongside the batched rows.
@@ -145,11 +154,18 @@ class OperatorCritic(nn.Module):
         scale = ((pos + neg).sum(-1, keepdim=True) * (1. + 4 * torch.finfo(pos.dtype).eps)).clamp_min(1.)
         return pos / scale, neg / scale
 
-    def forward(self, state):
+    def memberships(self, state):
         from SigmaPi4 import smooth_lanes
+        if self.forest:
+            # Boolean phases use both poles of the sigmoid rather than
+            # encoding false as an undecided literal with membership 1/2.
+            state = torch.cat((state[..., :-3], 8 * state[..., -3:].float() - 4), -1)
+        return smooth_lanes(state.float()).clamp_min(1.e-12).log()
+
+    def forward(self, state):
         from SigmaPiOperator import cost_pi_product
         with torch.autocast(state.device.type, enabled=False):
-            logs = smooth_lanes(state.float()).clamp_min(1.e-12).log()
+            logs = self.memberships(state)
             pos, neg = cost_pi_product(logs, self.cost_pi, menu=True)
             if self.normalized:
                 pos, neg = self._partition(pos, neg)
@@ -174,11 +190,10 @@ class OperatorCritic(nn.Module):
         """
         if input_role not in ('fit', 'control'):
             raise ValueError('unknown critic input role')
-        from SigmaPi4 import smooth_lanes
         from SigmaPiOperator import cost_pi_inverse, cost_pi_product
         with torch.autocast(state.device.type, enabled=False):
             x = torch.where(active[:, None], state.float(), 0.)
-            logs = smooth_lanes(x).clamp_min(1.e-12).log()
+            logs = self.memberships(x)
             if op_inverse is None:
                 # Fixed-size inverse cache. Padding aliases an executed row
                 # rather than factoring unused operators. One entry per name.
@@ -207,7 +222,7 @@ class OperatorCritic(nn.Module):
                 # A zero column is free to take mass on its first encounter.
                 features = torch.where(sigma < 0, -neg, pos)
                 z = (sigma * features).sum(-1)
-                desired = target.clamp(-1., 1.)  # deferred recall can earn a signed rebate
+                desired = target.clamp(-1., 1.) / self.shares  # deferred recall can earn a signed rebate
             else:
                 features = pos - neg
                 z = (features * sigma).sum(-1) + bias[:, 0] - bias[:, 1]
@@ -215,6 +230,10 @@ class OperatorCritic(nn.Module):
                 desired = .5 * ((1 + wanted).log() - (1 - wanted).log())
             error = torch.where(active, desired - z, 0.)
             step = error if self.normalized else error / features.square().sum(1).clamp_min(1.e-4)
+            if self.forest:
+                # NLMS in per-operator shares. The outer learner still
+                # controls publication and applies its learning rate once.
+                step = error * (4 * self.shares) / features.square().sum(1).clamp_min(1.e-4)
             ds = features * step[:, None]
             db = torch.zeros_like(bias) if self.normalized else torch.stack((error, -error), -1) * .5
             norm = sigma.square().sum(1, keepdim=True)
@@ -347,7 +366,10 @@ class AttentionNetwork(nn.Module):
             # The critic reads the encoding (the focus idea of the last
             # pump among proprioception's rows), the field and the phase.
             self.critic = OperatorCritic(names, self.width + self.field_width + 3,
-                int(TheXMLConfig.training('sigmaPiCostHidden', 8)))
+                int(TheXMLConfig.training('sigmaPiCostHidden', 8)),
+                forest=(getattr(operation_layer._rule_owner, 'learned_legality', False)
+                        and not TheXMLConfig.get('architecture.parallelWff', default=False)
+                        and not operation_layer._rule_owner.motor_output_enabled()))
         # The neutral logit of the downward head (:meth:`emphasis`).
         self.register_buffer('write_start', torch.tensor(
             float(TheXMLConfig.get('architecture.requestReadStart'))), persistent=False)
