@@ -250,7 +250,7 @@ def test_attention_network_reads_reserved_tail_uniformly_and_owns_params_cleanly
     (``encoded.tail``) and its weights have one writer, the model's local
     session. The model's attention network is the Sigma/Pi cost critic
     whatever ``architecture.sigmaPiPredictors`` says (d557574741), so the
-    tail is one slice of the live Sigma/Pi ``encoder``'s input; the linear
+    tail is one slice of the live Sigma/Pi downward input; the linear
     ``tail_proj`` reader is no longer built for a model."""
     from LocalLearning import LocalLearningSession
     model = _small_model(
@@ -270,7 +270,8 @@ def test_attention_network_reads_reserved_tail_uniformly_and_owns_params_cleanly
         assert isinstance(session, LocalLearningSession)
         groups = {name: {id(p) for p in group}
                   for name, group in model.objective_parameter_groups(session).items()}
-        reader = att_net.encoder
+        assert not hasattr(att_net, 'encoder')
+        reader = att_net.downward
         reader_ids = {id(p) for p in reader.parameters()}
         assert reader_ids
         for stage in reader.stages:

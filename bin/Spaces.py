@@ -17373,6 +17373,11 @@ class ConceptualSpace(Space):
                 if rows.ndim == 1:
                     rows = rows[:, None].expand(-1, source.size(1))
                 layer = store.field_pi[target_order - 1]
+                # Compile only the one-reading pump. Opening and reconstruction
+                # change both the number of readings and the capture ABI.
+                if getattr(self, '_packed_window', False) and (held is None or source.size(2) != 1):
+                    return matrix.window(store, source, rows, delayed, layer._graph_matrix,
+                                         seats, held=held, incoming_bias=incoming_bias)
                 principal = getattr(self, '_compiled_principal', None)
                 products = getattr(self, '_compiled_activation_products', None)
                 if products is not None and source.size(2) >= 2:
@@ -17842,7 +17847,7 @@ class ConceptualSpace(Space):
             torch.is_grad_enabled() or (getattr(reader.model, "no_backprop", False) and session.active and not torch.compiler.is_compiling()))
         learning = session.receipts if local else None
         higher = learning
-        if learning is not None and getattr(reader.model, 'two_way_pump', False):
+        if learning is not None:
             from GraphPump import WorldReceipts, altered_rows
             valid = tick.active & before.current.ne(0).any((1, 2))
             higher = WorldReceipts(learning, valid, altered_rows(tick))

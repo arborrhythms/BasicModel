@@ -15248,3 +15248,145 @@ Ran the sequential Metal gates on `ArborStudio.local` (`MPS bf16`,
 | `3_parity_brick` (`mlx-brick`, trial `1958787893`, fresh `--out`) | 1 | 71 s | 2.35–2.49 | FAIL (strict) — `place_trace` exact (`0` place diffs); parameters still diverge in both bricks (Brick 1 peak `0.116038` in `orders.0.candidate_against`). |
 | `5_parity_sigma_steps` (`--audit-frames --sigma-order 1 --audit-sigma-steps 128`) | 1 | 69 s | 2.49–2.55 | **Root cause isolated**: `place_trace` matches bitwise (`0` diffs), but `mlx-brick` accumulates **`+45` extra `precommit.sigma.0.count` receipts in Brick 0 (`+65` in Brick 1)** (matching `46 - 1` / `66 - 1` ticks — consistent with `GraphPump.manifest:504-509` mutating `reader.located = None` once in eager `sequential` vs. re-appending `located` every tick inside compiled replay) **AND `+1` extra step** in `sigma.1..4.count`, `pi.0..3.count`, `sigma.1.cursor`, and `sigma.1.steps` (`[46, 16281, 2]` vs `[47, 16281, 2]` in Brick 0; `[66, 16281, 2]` vs `[67, 16281, 2]` in Brick 1), producing `sigma.1..4.x` `max_abs=1.0`, `pi.0..3.x` `max_abs=13.8155` (`ln(1e6)`), and Brick 0 `frame.0.x` `0.007730` → Brick 1 `0.1160` (`2,325` flips). |
 | `6_parity_first_diff` (`BASICMODEL_MLX_FIRST_DIFF=1`) | 1 | 49 s | 2.55–2.66 | `WhereEncoding` sine cleared; next differing op is `sin_3 (aten.sin.default)` (`ATen=0.000766990357`, `MLX=0.000766990299`, `max_abs=5.82e-11`, `inputs=(mul_70,)`). |
+
+## Packed capture and receipt accounting after a24d8188b8
+
+One CPU thread per worker, 7,700 MiB limit. The resident replay and
+Metal algebra suites passed 84 tests. The audit now compares detached
+CPU tensors even under DeviceContext, reports signed count witnesses
+and examines the common journal prefix even on a length mismatch.
+
+At B4 S4, 120 dynamic rounds, trial 747447410, parallel WFF with drain
+packing and retention census, Dynamo's eager backend gave these results.
+The active window remains compiled. Opening and reconstruction have
+variable strides, reading widths and capture signatures. First admission
+can also delay the bank and field readers until the second brick. Keep
+these boundary calls native. The intermediate window change gave 32/2/0/0
+graphs before removing the two late admissions from Dynamo.
+
+| CPU | graphs B0/B1/B2/B3 | live MiB before and after collection | peak RSS MiB |
+|---|---|---|---|
+| base | 44/6/1/0 | 1316.93 / 1319.67 / 1322.22 / 1332.92 | 4426.33 |
+| packed policy | 30/0/0/0 | 1316.93 / 1319.67 / 1322.22 / 1332.92 | 5999.70 |
+
+Reconstruction rounded to seven decimals changed from 0.7534240 to
+0.7534239 and 0.7332937 to 0.7332931 on B1/B2. CPU did not reproduce
+a multi-GiB live-storage jump. RSS increased, so recheck Metal allocation
+without the census before attributing the original OOM to recompilation.
+
+Located learning now travels only on the first explicit descent. It
+contributes local corrections. The separately counted Oja samples arise
+in Operator.record_sample on ascent. On CPU even before the opening
+change, sequential and resident stages matched exactly on trial 1958787893.
+B0/B1 Sigma 0 counts were 45/65. Sigma 1–4 and Pi 0–3 counts and the
+Sigma 1 cursor were 46/66, with 16281 × 2 entries per sample. The earlier
+absolute differences alone do not establish which side had more samples.
+Native Metal count parity remains unverified.
+
+After the opening split the same two bricks passed strict staged CPU
+replay (5,734.53 MiB peak), including the new per-bank counters and
+sample shapes. Run the following on ArborStudio with MLX available.
+
+```sh
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+export PYTHONPATH=/private/tmp/arbor-mx:bin:test
+MODEL_COMPILE=none python -m pytest -q test/test_metal_gates.py
+MODEL_COMPILE=inductor python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 747447410 --sigma-pi-cost-critic --bricks 4 --dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm
+python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128 --out "$(mktemp -d)/receipts"
+```
+
+### Lag-1 dyadic attention
+
+One fresh CPU trial (1401876676), 494 training documents and 52 held out,
+before the online critic conversion. Each cell gives resolved / correct.
+The two flags now switch world feedback at the same one-tick delay.
+Opening uses everything by default. The branch with feedback off still
+descends and trains reconstruction.
+
+| feedback / critic | pronoun | determiner | conflict | same kind | total | held-out actions by column |
+|---|---|---|---|---|---|---|
+| off / cost |0/0|0/0|0/0|0/0|0/0|57=1790 28=1462 39=164 1=164|
+| on / cost |0/0|0/0|0/0|4/2|4/2|57=164 32=6316|
+| off / bind |32/16|8/4|4/4|8/4|52/28|57=1324 35=996 39=164 32=164 1=164|
+| on / bind |32/16|8/4|4/4|8/4|52/28|57=1324 34=996 20=164 32=164 1=164|
+
+Both binding arms kept 196/196 requests. The controls requested none.
+Each schedule passed 49 mechanism checks. Worker peaks were 5656.9 and
+4860.9 MiB respectively. Pump and Metal gate suites passed 72 checks
+before the final dyadic test, then two-way alone passed 17/17.
+
+```sh
+for p in no-two-way-pump two-way-pump; do
+  BASICMODEL_DEVICE=cpu OMP_NUM_THREADS=1 PYTHONPATH=bin:test python test/stage5_learning.py --trial 1401876676 --out /tmp/dyad-$p --batch-size 4 --epochs 1 --bias inherited --normalize-concepts --$p
+done
+```
+
+### Online critic on CPU
+
+The production chooser reads SharedEncoding directly. Its per-sentence
+slot holds only the current decision and the preceding emphasis issuer.
+TD(0) uses the best legal successor in that episode. At the break each
+terminal slot receives its own score, including optional selected-edge
+inverse loss. Executed grammar, concurrent edits and motor commands
+receive separate updates. The offline structural exercise and supplied
+ring examples still support suffix comparisons. Old compressed chooser
+checkpoints require retraining.
+
+With the same packed CPU topology and trial as the opening split, Dynamo
+(eager backend) produced **29/0/0/0** graphs and no warm rebuilds. Live
+tensor storage before and after collection was 2776.16, 2778.90,
+2781.45 and 2792.16 MiB. Peak RSS was 5847.91 MiB. Reconstruction was
+0.7022526, 0.7534239, 0.7332931 and 0.7473978. Steady CPU throughput
+fell from 5.67 to 2.92 words/s in these runs with another worker active.
+Eliminating history did not reduce persistent storage. Full width
+means 34,730 critic columns, including 99.6 MiB of powers and 1085.3 MiB
+of bf16 remember witnesses for 16,384 LTM seats. Measure those separately
+from activation growth on hardware. The first benchmark stopped at a
+stale encoder diagnostic, fixed before this run.
+
+Staged CPU bf16 replay matched sequential execution exactly on both bricks
+of trial 1958787893 (6197.27 MiB peak). Fresh MM_early Teacher passed age
+1.00 in 44.18 s (3993.28 MiB peak), delayed word 8/8, forms 8/8, echo
+19/19, Felix 10/11. An initial combined pytest worker was terminated by
+the RSS guard (8055.70 MiB sampled). Separate bounded workers passed
+32 online/downward/identity/lock, 38 local learning, 32 single-pump,
+17 two-way, 54 brick/WFF/parthood/pump, 14 cognition/MTM/symbol-access
+and 84 resident/Metal-gate CPU checks. After preserving first-reservation
+credit per sentence the online, identity and two-way suites passed 36
+checks together (6744.91 MiB peak).
+
+```sh
+export BASICMODEL_DEVICE=cpu BASIC_AUTOLOAD=0 MODEL_AMP=off OMP_NUM_THREADS=1 PYTHONPATH=bin:test
+MODEL_COMPILE=eager TORCH_LOGS=recompiles python test/bench_tree_pump.py --seed 747447410 --batch-size 4 --sentences-per-brick 4 --sigma-pi-cost-critic --bricks 4 --dynamic-batch-rounds 120 --parallel-wff --pack-drain --audit-retention
+MODEL_COMPILE=none python bin/Teacher.py --model data/MM_early.xml --output "$(mktemp -d)/age" --gate --min-age 1.00 --epochs 2 --sigma-pi-cost-critic
+```
+
+#### Online Stage 5 repeat
+
+Fresh trial 4022152768, binding arms only, 494 train and 52 held out.
+Both kept 196/196 requests and scored the same 52 resolved, 28 correct.
+Total action counts rose from 2812 in the earlier trial to 6480 on each
+schedule. The trial changed too, so this is a control-efficiency warning,
+not an isolated estimate of the effect of TD(0).
+
+| feedback | pronoun | determiner | conflict | same kind | held-out actions by column | peak MiB |
+|---|---|---|---|---|---|---|
+| off |32/16|8/4|4/4|8/4|57=1866 39=4286 21=164 32=164|4593.58|
+| on |32/16|8/4|4/4|8/4|57=1636 27=1308 37=164 32=164 21=3208|5870.91|
+
+For Antigravity, rerun the three commands in
+[packed capture](#packed-capture-and-receipt-accounting-after-a24d8188b8)
+and compare the two schedules on Metal with the same held-out split.
+
+```sh
+for p in no-two-way-pump two-way-pump; do
+  BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 MODEL_COMPILE=none OMP_NUM_THREADS=1 PYTHONPATH=bin:test python test/identity_measurement.py --out "$(mktemp -d)/$p" --stage5 bind --seed 4022152768 --epochs 1 --batch-size 4 --normalize-concepts --$p --unexplained-mass
+done
+```
+
+Final repeat after the reservation change gave identical four-brick live
+storage, reconstruction and graph counts, 2.67 steady CPU words/s and
+4699.80 MiB peak. Two-brick CPU replay was again exact (6825.67 MiB).
+
+Final online credit, add/train/drop, documentation links, covers and symbol access passed 175/175 (4163.38 MiB peak).

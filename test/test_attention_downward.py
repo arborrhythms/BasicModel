@@ -146,11 +146,11 @@ def test_field_credit_stops_at_rollover(monkeypatch):
     import LocalLearning as learning
     from AttentionNetwork import OperatorCritic
     from LookNetwork import sigma_pi_stack
-    from ViterbiCredit import CostTape
+    from credit_reference import Trajectory
     critic = OperatorCritic(('a',), 12, normalized=True)
     network = NS(critic=critic, downward=sigma_pi_stack(4, 4, 4), write=None, width=4, field_width=4)
     state = torch.rand(3, 2, 12)
-    tape = CostTape.empty(state, 3, 2, 12)._replace(
+    tape = Trajectory.empty(state, 3, 2, 12)._replace(
         state=state, active=torch.tensor([[True, True], [True, True], [False, True]]),
         episode=torch.tensor([[0, 0], [0, 1], [0, 1]]))
     dx = torch.zeros_like(state)
@@ -174,7 +174,7 @@ def test_field_credit_stops_at_rollover(monkeypatch):
 def test_chunked_cost_proposals_matches_full():
     import LocalLearning as learning
     from AttentionNetwork import OperatorCritic
-    from ViterbiCredit import CostTape
+    from credit_reference import Trajectory
     gen = torch.Generator().manual_seed(7)
     critic = OperatorCritic(('a', 'b', 'c'), 12, hidden=8, normalized=True)
     T, B = 6, 3
@@ -184,7 +184,7 @@ def test_chunked_cost_proposals_matches_full():
     cost = torch.randn(T, B, generator=gen) * 0.2
     episode = torch.zeros(T, B, dtype=torch.long)
     episode[3:, 1] = 1
-    tape = CostTape.empty(state, T, B, 12)._replace(
+    tape = Trajectory.empty(state, T, B, 12)._replace(
         state=state, action=action, active=active, episode=episode, cost=cost)
     targets = cost * 0.5
     full_bufs = [torch.zeros_like(p) for p in (critic.cost_pi, critic.cost_sigma, critic.bias)]
@@ -210,14 +210,14 @@ def test_chunked_critic_power_gather_has_bounded_workspace():
     from torch.utils._python_dispatch import TorchDispatchMode
     from AttentionNetwork import OperatorCritic
     from LocalLearning import cost_proposals
-    from ViterbiCredit import CostTape
+    from credit_reference import Trajectory
 
     # The projected coordinates stay bounded even when the vocabulary grows.
     # Two witness ports share each lane and the chunk boundary is a whole tick.
     width = 64 + 64 + 24 + 64 + 3
     critic = OperatorCritic(('read', 'combine'), width, normalized=True)
     state = torch.randn(24, 48, width)
-    tape = CostTape.empty(state, 24, 48, width)
+    tape = Trajectory.empty(state, 24, 48, width)
     tape.state.copy_(state)
     tape.action.zero_()
     tape.active.fill_(True)

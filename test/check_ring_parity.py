@@ -21,13 +21,15 @@ def parameter_errors(reference, actual, names):
         if name not in reference or name not in actual:
             errors[name] = {'missing': 'reference' if name not in reference else 'replay'}
             continue
-        left, right = reference[name], actual[name].detach().cpu()
+        left, right = reference[name].detach().cpu(), actual[name].detach().cpu()
         if left.shape != right.shape:
             errors[name] = {'shapes': [list(left.shape), list(right.shape)]}
             continue
         difference = (left.double() - right.double()).abs()
         errors[name] = dict(max_abs=difference.max().item() if difference.numel() else 0.,
                             changed=int((left != right).sum()), dtypes=[str(left.dtype), str(right.dtype)])
+        if left.numel() == 1:
+            errors[name].update(sequential=left.item(), replay=right.item())
         if name.startswith('precommit.frame.') and left.is_floating_point():
             errors[name]['support_flips'] = int((left.ne(0) != right.ne(0)).sum())
             errors[name]['pole_changes'] = int((left.sign() != right.sign()).sum())
@@ -49,26 +51,30 @@ def parameter_errors(reference, actual, names):
     # for every differing operation, including upstream address selection.
     for name, error in errors.items():
         if name.startswith('place_trace.') and error.get('changed'):
-            a, b = reference[name], actual[name].detach().cpu()
+            a, b = reference[name].detach().cpu(), actual[name].detach().cpu()
             index = tuple((a != b).nonzero()[0].tolist())
             error.update(index=index, sequential=a[index].item(), replay=b[index].item())
     key = 'precommit.sigma.0.' if 'precommit.sigma.0.steps' in reference else 'precommit.sigma.1.'
     if key + 'steps' in reference and key + 'steps' in actual:
-        left = reference[key + 'steps'].double()
+        left = reference[key + 'steps'].detach().cpu().double()
         right = actual[key + 'steps'].detach().cpu().double()
-        if left.shape == right.shape and key + 'steps' in errors:
+        if left.shape[1:] == right.shape[1:] and key + 'steps' in errors:
+            # Even an extra live tick must not hide the first difference
+            # within the common prefix. Keep the strict shape error above.
+            overlap = min(len(left), len(right))
+            left_prefix, right_prefix = left[:overlap], right[:overlap]
             # The largest accumulated row can hide an earlier branch change
             # on another input. Preserve the first differing sample and the
             # first support flip independently, including cancellations.
-            for label, mask in (('first_change', left != right),
-                                ('first_flip', (left == 0) ^ (right == 0))):
+            for label, mask in (('first_change', left_prefix != right_prefix),
+                                ('first_flip', (left_prefix == 0) ^ (right_prefix == 0))):
                 if mask.any():
                     index = tuple(mask.nonzero()[0].tolist())
                     errors[key + 'steps'][label] = dict(index=index, sequential=float(left[index]),
                                                         replay=float(right[index]))
         if left.shape == right.shape and key + 'x' in errors:
             # Follow the exact row and evidence lane of the precommit outlier.
-            sums = actual[key + 'x'].detach().cpu().double() - reference[key + 'x'].double()
+            sums = actual[key + 'x'].detach().cpu().double() - reference[key + 'x'].detach().cpu().double()
             row, pole = divmod(int(sums.abs().argmax()), 2)
             a, b = left[:, row, pole], right[:, row, pole]
             trace = b - a
@@ -95,7 +101,7 @@ def parameter_errors(reference, actual, names):
     for gate in ('illuminate', 'consume'):
         name = key + gate
         if name in errors and errors[name].get('changed'):
-            a, b = reference[name], actual[name].detach().cpu()
+            a, b = reference[name].detach().cpu(), actual[name].detach().cpu()
             tick, lane, column = (a != b).nonzero()[0].tolist()
             errors[name].update(sample=tick, lane=lane, column=column,
                                 sequential=a[tick, lane].tolist(), replay=b[tick, lane].tolist())
@@ -396,7 +402,10 @@ def execute(args, sequential):
             count = int(learning[journal + 'cursor'].item())
             if not 0 < count <= args.audit_sigma_steps or count != int(learning[journal + 'count'].item()):
                 raise RuntimeError(f'incomplete {journal} journal ({count} vs {learning[journal + "count"]})')
+            record['receipts'] = {k: int(v.item()) for k, v in learning.items()
+                                  if k.endswith(('.count', '.cursor'))}
             steps = learning[journal + 'steps'][:count]
+            record['sample_shape'] = list(steps.shape)
             learning[journal + 'steps'] = steps
             if args.audit_coverage:
                 gates = {name: learning[journal + name][:count].cpu().tolist()

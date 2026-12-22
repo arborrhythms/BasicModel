@@ -1216,3 +1216,62 @@ def test_native_warm_admission_rebinds_values_and_invalidates_on_operation_chang
         assert torch.equal(value, op(x, w))
     assert len(admissions) == 2
     assert len(engine.methods) == 2
+
+
+def test_stage_sample_counts_and_cursor_include_opening_once_and_ignore_drain(monkeypatch):
+    from reference_scan import staged_page
+    from SigmaPiOperator import Operator
+
+    monkeypatch.setattr('NativeScan.compile_page', staged_page)
+    values = torch.rand(6, 3, 2)
+    # Five Sigma and four Pi banks. Only upper orders see the opening.
+    def run(captured):
+        banks = [Operator(torch.eye(3), lazy=True, record=True) for _ in range(9)]
+        for op in banks:
+            op.bounded_samples = True
+            op.sample_live = op.sample_mass = None
+        cursor = torch.zeros(1, dtype=torch.long)
+        steps = torch.zeros_like(values)
+        def tick(state):
+            t, = state
+            x = values.index_select(0, t)[0]
+            live = (t < 4).all()
+            for op in banks:
+                op.sample_live = live
+                op.record_sample(x, x)
+            steps.index_copy_(0, cursor, torch.where(live, x, 0.)[None])
+            cursor.add_(live)
+            return (t + 1,)
+
+        def execute(page):
+            for op in banks[1:]:
+                op.record_sample(values[0], values[0])
+            steps[0].copy_(values[0])
+            cursor.add_(1)
+            state = tick((cursor.clone(),))
+            if page is None:
+                for _ in range(4):
+                    state = tick(state)
+            else:
+                page.repeat(tick, state, 4, None)
+
+        if captured:
+            packet = BreakPacket()
+            with packet.training_brick(1, 'cpu', queued=True):
+                with Page(Engine('mlx-brick')) as page:
+                    packet.mlx_page = page
+                    try:
+                        execute(page)
+                        packet.require((cursor == 4).all(), 'sample cursor')
+                        packet.before_step()
+                        page.flush(packet, {})
+                    finally:
+                        packet.mlx_page = None
+        else:
+            execute(None)
+        return [int(op.sample_mass) for op in banks], int(cursor), steps[:int(cursor)]
+
+    eager, replay = run(False), run(True)
+    assert eager[:2] == replay[:2] == ([3] + [4] * 8, 4)
+    assert eager[2].shape == replay[2].shape == (4, 3, 2)
+    assert torch.equal(eager[2], replay[2])

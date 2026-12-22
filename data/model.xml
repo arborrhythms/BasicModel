@@ -26,6 +26,7 @@
     <sensoryPermeability>0.1</sensoryPermeability>
     <expectationBeta>0.1</expectationBeta>
     <twoWayPump>false</twoWayPump>
+    <openingEverything>true</openingEverything>
     <viterbiCredit>true</viterbiCredit>
     <sigmaPiPredictors>true</sigmaPiPredictors>
     <!-- The file the debug hooks write, one JSON line an event; empty turns

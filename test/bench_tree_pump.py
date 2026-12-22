@@ -383,7 +383,7 @@ def run(args, parser, native, warming):
             assert attention.sigma_pi_critic == args.sigma_pi_cost_critic
             assert attention.viterbi_credit == args.viterbi
             assert attention.use_sigma_pi == args.predictors
-            print('CONFIG', type(attention.encoder if args.predictors else attention.first).__name__,
+            print('CONFIG', type(attention.critic if attention.sigma_pi_critic else attention.encoder if args.predictors else attention.first).__name__,
                   'viterbi', attention.viterbi_credit, 'noBackprop', model.no_backprop, 'critic', attention.sigma_pi_critic,
                   'cut', model.local_boundary_cut, flush=True)
             if args.batch_size > model._concept_owner().nStreams:
@@ -483,12 +483,12 @@ def run(args, parser, native, warming):
                     return op
                 patch.setattr(SparseGraph, '_bank', matrix)
                 from LocalLearning import LocalLearningSession
-                from ViterbiCredit import CostTape
+                from ViterbiCredit import OnlineCredit
                 import GradientProjection
                 import SentenceTraining
                 from InverseLearning import InverseSession, InverseConceptualOrderTrainer
                 for cls, names in [(GradientProjection, ('_gradients', '_disjoint_writers', 'backward')),
-                    (CostTape, ('returns',)), (LocalLearningSession, ('attention', 'cost_credit', 'commit')), (InverseSession, ('commit',)), (InverseConceptualOrderTrainer, ('apply_brick',)),
+                    (OnlineCredit, ('bootstrap', 'close')), (LocalLearningSession, ('attention', 'cost_credit', 'commit')), (InverseSession, ('commit',)), (InverseConceptualOrderTrainer, ('apply_brick',)),
                     (SentenceTraining, ('measure',)), (BasicModel, ('_run_sentence_word_bricks', '_sentence_path_cost',
                     '_commit_sentence', '_sentence_observation', '_sentence_reference_bank',
                     '_run_tensor_peer_word_pipeline', '_forward_per_stage', '_sentence_train_step', '_backward_training_loss', '_stage_host_surface', '_prime_sentence_symbols')),

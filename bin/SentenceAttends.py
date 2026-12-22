@@ -1566,7 +1566,7 @@ class Attends:
         else:
             stream_carry = None
             init_cur_live = None
-        stagger = getattr(self.model, 'two_way_pump', False)
+        world_attention = getattr(self.model, 'two_way_pump', False)
         parallel = getattr(self.model, 'parallel_wff', False)
         WffRound = WffCompiler = None
         if parallel:
@@ -1580,7 +1580,7 @@ class Attends:
                                      sensed=sensed)
         else:
             opening = GraphPump.opening(self.model, s, inputs, init_cur_live)
-        GraphPump.locate(self)
+        located = GraphPump.locate(self)
         if parallel:
             segments = stream_plan.max_packed if stream_plan is not None else 1
             compilation = WffCompiler.start(grammar[2][0], segments,
@@ -1588,11 +1588,10 @@ class Attends:
             opening = opening._replace(compilation=compilation)
         if stream_carry is not None and buffer.painted is not None and s.has_act:
             opening = opening._replace(completed=GraphPump.blank_segments(buffer.painted, stream_plan.max_packed))
-        if stagger:
+        if world_attention:
             width = (len(s.attention_network.encoding._geometry.rows)
                      if s.attention_network.downward is not None else 0)
             opening = opening._replace(request=inputs.current.new_zeros((B_init, width, 2)))
-            opening = opening._replace(pending=GraphPump.ReturnPath.capture(opening))
         rounds = (self._compose_rounds, opening)
         viterbi_enabled = bool(getattr(s.attention_network, 'viterbi_credit', False))
         critic = getattr(s.attention_network, 'sigma_pi_critic', False)
@@ -1609,14 +1608,15 @@ class Attends:
         self._local_decisions = None
         if local_costs:
             from Language import round_cost
-            from ViterbiCredit import CostTape
+            from ViterbiCredit import OnlineCredit
             immediate = round_cost()
             segments = stream_plan.max_packed if stream_plan is not None else 1
-            # One bounded page per sentence. Closed pages retain their
-            # terminal slot until score() returns the labels together.
+            # Only the compact selected-edge chain needs a horizon.
             cap = max(1, self.model.attention_budget) + 1
-            viterbi_carry = CostTape.empty(inputs.current, cap, B_init * segments,
-                                           s.attention_network.critic.inputs)
+            net = s.attention_network
+            viterbi_carry = OnlineCredit.empty(inputs.current, B_init * segments,
+                                              net.critic.inputs, net.width if net.downward is not None else 0)
+            session.begin_online(net, B_init * segments)
             if parallel:
                 viterbi_carry = viterbi_carry.parallel(STMChunks.entries(grammar[2][0]))
             if getattr(self.model, 'inverse_chain_weight', 0.):
@@ -1677,13 +1677,13 @@ class Attends:
                                    (s.owner.order_zero, *store.orders, *store.field_pi)
                                    if hasattr(layer, '_graph_matrix') and layer._graph_matrix.op.samples is not None)
 
-            def body(*tensors, write_if=None, pending=None):
+            def body(*tensors, write_if=None, pending=None, first=None):
                 step = unpack(tensors)
                 if sample_ops:
                     live_tick = _pending_mask(step).any() if pending is None else pending
                     for op in sample_ops:
                         op.sample_live = live_tick
-                return pack(_body_step(step, write_if=write_if))
+                return pack(_body_step(step, write_if=write_if, first=first))
 
         def _write_receipt(turn, column, value):
             # Under autocast an arrival may hand a half-width value to a
@@ -1739,7 +1739,7 @@ class Attends:
                                 lane_active_hist, lane_seg_hist, next_sent_rounds)
             return rounds, inputs, grammar, slots, buffer, stream_carry, next_cur_live
 
-        def _body_step(loop_state, *, write_if=None, has_stroke=True):
+        def _body_step(loop_state, *, write_if=None, has_stroke=True, first=None):
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry, viterbi_carry, stream_carry = loop_state
             cur_live = (
                 current_live(stream_carry[0])
@@ -1759,9 +1759,8 @@ class Attends:
                 expected, focus = GraphPump.opening_signals(self.model, s, inputs, cur_live)
                 carry = carry._replace(expected=torch.where(opened, expected, carry.expected),
                                        focus=torch.where(opened, focus, carry.focus))
-                if stagger:
+                if world_attention:
                     carry = carry._replace(request=torch.where(opened.transpose(0, 1), 0., carry.request))
-                    carry = carry._replace(pending=carry.pending.reset(opened.flatten(), carry))
             import GraphTree
             place = torch.where(active & (carry.node >= 0), slots[0], -1)
             if s.bank.native_width is not None:
@@ -1798,11 +1797,12 @@ class Attends:
                 # Sample the current field now. Price the action only once
                 # the graph has checked its scope, type and available seats.
                 mental = None
-                if stagger and s.attention_network.downward is not None:
+                if world_attention and s.attention_network.downward is not None:
                     geo = s.attention_network.encoding._geometry
                     observed = geo.take(inputs.current.transpose(0, 1)).transpose(0, 1)
                     mental = immediate * carry.mental_error(observed, geo.live)
                 cursor = stream_carry[-1] if stream_carry is not None else turn
+                viterbi_carry.bootstrap(session, s.attention_network, cursor, episode, active, q, legal)
             elif viterbi_carry is not None:
                 v_values, v_costs = viterbi_carry
                 if rounds.value is not None:
@@ -1818,8 +1818,7 @@ class Attends:
             # enqueue and grammar writes can replace its operands.
             issuing = active & ~rounds.closed
             motor_args = (self, committed_inputs, snapshot_tree, buffer, encoded, acting_now, cur_live, issuing)
-            if not stagger:
-                buffer, motor_feedback = GraphPump.act(*motor_args)
+            buffer, motor_feedback = GraphPump.act(*motor_args)
             # The push and rule masks select the writes on each stream.
             pushed = {}
             column = (rounds.turn - 1).expand_as(rule)
@@ -2055,7 +2054,7 @@ class Attends:
             slots = (word_at, closed + closing.long(), failed_ops)
             command = GraphPump.Descent(self, inputs, committed_inputs, previous_stm, buffer,
                                         issuing, tree, enabled_tree, ascent[5], held=ascent[8] if len(ascent) > 8 else (),
-                                        sensed=carry.sensed)
+                                        sensed=carry.sensed, located=first)
             if parallel:
                 swapped = (rule >= 0) & state.chooser._pair_rewrite_rules[rule.clamp_min(0)]
                 grammar = WffRound.refresh(grammar)
@@ -2084,12 +2083,6 @@ class Attends:
                 net = s.attention_network
                 command = GraphPump.highlight(command, scheduled[-1],
                                               net.encoding._geometry, issuing)
-            if stagger:
-                # Loop skew: issue the independent D(t+1) branch here,
-                # including the final drain. It owns A(t)'s held gains
-                # and pre-edit motor operands. Only D(t) feeds A(t+1).
-                painted, motor_feedback = GraphPump.act(*motor_args)
-                command = command._replace(buffer=buffer._replace(painted=painted.painted))
             inputs, buffer, expected, focus, latch = self.model.reverse(command, field=None)
             if not self.model.training and len(scheduled) > 11 and scheduled[11] is not None and 'visualize' in enabled_tree:
                 # Explicit replay inspects the committed entry with its
@@ -2111,11 +2104,11 @@ class Attends:
                                      sensed=torch.where(active[None, :, None],
                                                         ascent[5].values.detach().amax(2).to(carry.sensed),
                                                         carry.sensed))
-            if stagger:
+            if world_attention:
                 request = carry.request
                 if s.attention_network.downward is not None:
                     request = torch.where(issuing[:, None, None], scheduled[-1].detach(), 0.)
-                outgoing = carry.stagger(outgoing._replace(request=request))
+                outgoing = outgoing._replace(request=request)
             # The chooser, look and act have consumed this round's live
             # encoding. Keep the objective/history and brush-stroke graphs,
             # but do not chain a new round through the entire concept bank.
@@ -2163,16 +2156,16 @@ class Attends:
             result = _carries_with_grad(pack(initial)) if capturing else pack(initial)
             page = getattr(self.model.environment.packet, 'mlx_scan', None) if not capturing else None
             # The ring owns turnover and drain. Only one engine repeats the tick.
-            def advance(carry):
+            def advance(carry, first=None):
                 active = condition(*carry)
-                return choose_each(active, body(*carry, pending=active), carry)
+                return choose_each(active, body(*carry, pending=active, first=first), carry)
 
             if programs and page is None:
                 import ContinuousBrick
-                result = ContinuousBrick.run(advance, result, budget)
+                result = ContinuousBrick.run(advance, advance(result, located), budget - 1)
             elif page is not None and budget > 1:
                 # First contact reserves local destinations and lazy table reads.
-                result = page.repeat(advance, advance(result), budget - 1,
+                result = page.repeat(advance, advance(result, located), budget - 1,
                                      self.model._inverse_session, standalone=page is not getattr(
                                          self.model.environment.packet, "mlx_page", None))
             elif capturing and getattr(self, '_hop_safe', True):
@@ -2192,7 +2185,8 @@ class Attends:
                         torch.mps.event.Event().record()
                     active = condition(*result)
                     private = parallel and not capturing and page is None and self.model.no_backprop
-                    stepped = body(*result, write_if=active if private else None, pending=active)
+                    stepped = body(*result, write_if=active if private else None, pending=active,
+                                   first=located if tick == 0 else None)
                     result = choose_each(active, stepped, result)
                     del stepped
             for op in sample_ops:
@@ -2203,11 +2197,11 @@ class Attends:
             # CPU eager has Python operators with different domains and
             # side effects. Schedule only nonempty CPU work queues. Do
             # not compact device tensors or specialize captured graphs.
-            for _ in range(budget):
+            for tick in range(budget):
                 scheduled, _, reading, *_ = loop_out
                 if not (self.present & ~scheduled[0].closed).any():
                     break
-                loop_out = _body_step(loop_out, has_stroke=s.has_act)
+                loop_out = _body_step(loop_out, has_stroke=s.has_act, first=located if tick == 0 else None)
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_viterbi_carry, final_stream_carry = loop_out
         # Each pump took one tick of the clock.
         self.model.set_present(self.model.when_time + scheduled[0].turn.to(self.model.when_time), host=False)

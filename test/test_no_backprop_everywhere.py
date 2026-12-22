@@ -114,7 +114,8 @@ def test_math_chain_local_brick(monkeypatch, tmp_path):
         assert network.sigma_pi_critic
         assert not any(hasattr(network, k) for k in (
             'local_cost', 'action_coverage', 'progress_menu', 'progress_idle', 'pending_gain', 'idle_head', 'idle_bias', 'op_head'))
-        encoder = {k: v.clone() for k, v in network.encoder.named_parameters()}
+        assert not hasattr(network, 'encoder')
+        assert network.critic.inputs == network.width + network.field_width + 3
         head = network.critic.cost_sigma if network.critic.normalized else network.critic.bias
         counts = network.critic.coverage
         before = head.clone()
@@ -122,7 +123,7 @@ def test_math_chain_local_brick(monkeypatch, tmp_path):
             model.runEpoch(optimizer=opt, batchSize=2, max_batches=1)
         assert not torch.equal(before, head)
         assert counts.sum() > 0
-        assert all(torch.equal(v, encoder[k]) for k, v in network.encoder.named_parameters())
+        assert not any(k.startswith("encoder.") for k in network.state_dict())
         import pytest
         from Meaning import require_sentence_tensor
         original = model._commit_sentence
@@ -700,7 +701,7 @@ if __name__ == '__main__':
 def test_cost_critic_add_train_drop_not(monkeypatch):
     from AttentionNetwork import OperatorCritic
     from LocalLearning import LocalTrainingStep
-    from ViterbiCredit import CostTape
+    from ViterbiCredit import OnlineCredit
     from types import SimpleNamespace
     forbid(monkeypatch)
     state = torch.randn(7, 131)
@@ -720,13 +721,14 @@ def test_cost_critic_add_train_drop_not(monkeypatch):
         assert torch.equal(model(state)[:, rows], expected)
 
     unchanged(expanded)
-    tape = CostTape.empty(state, 2, len(state), state.size(1))
+    tape = OnlineCredit.empty(state, len(state), state.size(1), 0)
     action = torch.ones(len(state), dtype=torch.long)
-    tape = tape.record(torch.tensor([0]), state, action, state[:, 0], action-1, action.bool(), -action)
+    tape = tape.record(torch.tensor([0]), state, action, torch.zeros_like(state[:, 0]), action-1, action.bool(), -action)
     learner = LocalTrainingStep(.04)
-    network = SimpleNamespace(critic=expanded, write=None)
+    network = SimpleNamespace(critic=expanded, field_width=0, downward=None)
     for _ in range(2):
-        learner.cost_credit(network, tape, torch.full_like(tape.cost, .3))
+        learner.begin_online(network)
+        tape.close(learner, network, torch.full_like(tape.pending.cost, .3), 0.)
         learner.publish_offline()
         unchanged(expanded)
     assert expanded.coverage[1] == 2 * len(state)
@@ -757,12 +759,12 @@ def test_cost_critic_phase_xor():
 
 
 def test_cost_critic_first_encounter_and_packed_cut():
-    from ViterbiCredit import CostTape
+    from credit_reference import Trajectory
     from AttentionNetwork import OperatorCritic
     from LocalLearning import LocalTrainingStep
     from types import SimpleNamespace
     x = torch.rand(2, 9)
-    tape = CostTape.empty(x, 5, 4, 9)
+    tape = Trajectory.empty(x, 5, 4, 9)
     for t in range(4):
         tape = tape.record(torch.tensor([t, t % 2]), x, torch.tensor([t, 0]), torch.zeros(2),
                            torch.tensor([0, t // 2]), torch.ones(2, dtype=torch.bool), torch.tensor([-1, -1]))
@@ -788,7 +790,7 @@ def test_cost_critic_fullgraph_and_mlx():
     from AttentionNetwork import OperatorCritic
 
     from LocalLearning import cost_proposals
-    from ViterbiCredit import CostTape
+    from credit_reference import Trajectory
 
     class Flush(torch.nn.Module):
         def __init__(self):
@@ -798,7 +800,7 @@ def test_cost_critic_fullgraph_and_mlx():
 
         def forward(self, state, action, goal, active):
             q = self.head(state)
-            tape = CostTape(state[:, None], action[:, None], goal[:, None],
+            tape = Trajectory(state[:, None], action[:, None], goal[:, None],
                             torch.zeros_like(action[:, None]), active[:, None],
                             torch.full_like(action[:, None], -1))
             target = tape.returns(goal[:1], 4, .25)
