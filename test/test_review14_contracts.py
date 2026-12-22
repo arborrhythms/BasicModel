@@ -92,26 +92,25 @@ def test_byte_scorer_bank_is_constant_leaf_is_live():
     assert a.norm()>0 and b is None
 
 
-def test_sentence_reverse_reaches_native_prototypes_and_evidence(monkeypatch, eager_reading):
+def test_sentence_reverse_reaches_basic_percepts_and_evidence(monkeypatch, eager_reading):
     import Models
     from test_mm_xor import _fresh_model
     model, _, data = _fresh_model('data/XOR_grammar.xml')
-    original = Models.BaseModel._backward_training_loss
     observations = []
-    def backward(self,total,*args,**kwargs):
-        if getattr(self, '_sentence_backward', False):
-            # The native prototypes, and the order-zero Sigma that reads the
-            # basic percepts (rule 8b; the feature table is no longer read).
-            parameters = [self.perceptualSpace.subspace.what.W]
-            # Its four routes hold the weights when two channels are read (7a23c593db).
-            sigma = self._concept_owner().order_zero
-            parameters += [sigma.value if sigma.four_routes is None else sigma.four_routes]
-            parameters = list({id(p):p for p in parameters if torch.is_tensor(p) and p.requires_grad}.values())
-            grads = torch.autograd.grad(total, parameters, retain_graph=True, allow_unused=True)
-            observations.append([0. if g is None else float(g.detach().abs().max()) for g in grads])
-        return original(self,total,*args,**kwargs)
-    monkeypatch.setattr(Models.BaseModel,'_backward_training_loss',backward)
     optimizer = model.getOptimizer(lr=.01)
+    commit = optimizer.commit
+    def publish(*args,**kwargs):
+        # The basic percepts' products, and the order-zero Sigma that reads
+        # them (rule 8b; the feature table is no longer read). The local
+        # reconstruction writes the Sigma's candidate rows, for and against.
+        owner = model._concept_owner()
+        sigma = owner.order_zero
+        parameters = [owner.basic_percepts.pi.raw_values, sigma.candidate_weight, sigma.candidate_against]
+        # The reconstruction's local proposal for each, before it is published.
+        proposals = [optimizer.changes.get(p, {}).get('R') for p in parameters]
+        observations.append([0. if g is None else float(g.abs().max()) for g in proposals])
+        return commit(*args,**kwargs)
+    monkeypatch.setattr(optimizer,'commit',publish)
     try:
         raw,target = next(iter(data.data_loader(split='train',num_streams=4)))
         batch = model.inputSpace.prepInput(raw), model.outputSpace.prepOutput(target)

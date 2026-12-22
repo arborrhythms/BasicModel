@@ -105,18 +105,24 @@ def test_motor_network_reads_live_symbols_and_credits_the_symbols_and_its_sparse
         torch.testing.assert_close(painted[2][0, 0], grid[0], rtol=0, atol=0)
 
         loss = activity.sum() + stroke_where.sum()
-        from chooser_fixtures import learned_credit
-        credit = learned_credit(mnet, loss)
         loss.backward()
         # The query weighs the live symbols, which take its credit.
         assert sym_leaf.grad is not None and bool(sym_leaf.grad.ne(0).any())
         # The sparse reader (products of a field row and a proprioceptive
-        # row) emits the query and the displacement: each of its weights
-        # takes credit. It reads no pooled tail.
+        # row) emits the query and the displacement. It reads no pooled tail.
         assert tail.grad is None or not bool(tail.grad.any())
-        for name in ('sparse.pi', 'sparse.sigma', 'sparse.tonic'):
-            assert credit[name] > 0, name
-        assert mnet.where_scale.grad is not None and bool(mnet.where_scale.grad.ne(0).any())
+        # It learns locally: an accepted stroke's code and place give each
+        # of its weights, and the displacement's scale, a proposal.
+        from LocalLearning import LocalTrainingStep, stroke_target
+        step = LocalTrainingStep(.1)
+        with torch.no_grad():
+            stroke_target(mnet, model.shared_encoding(cog), torch.rand(1, mnet.query_width),
+                          torch.ones(1, WHERE_WIRES + 2), step.answer)
+            updates = step.resolve()
+        for name in ('pi', 'sigma', 'tonic'):
+            weight = getattr(mnet.sparse, name)
+            assert not torch.equal(updates[weight], weight), name
+        assert not torch.equal(updates[mnet.where_scale], mnet.where_scale)
 
         # The same nonzero learned displacement scales with the grid.
         with torch.no_grad():
@@ -298,11 +304,18 @@ def test_the_sparse_motor_reader_is_read_once_for_each_projection(tmp_path, monk
         assert calls == [motor.sparse]
         assert values.shape == state.symbols.shape
         assert where.shape[0] == len(state.symbols)
-        cost = values[:, known[0], 0].sum()
-        from chooser_fixtures import learned_credit
-        credit = learned_credit(motor, cost)
-        for name in ('sparse.pi', 'sparse.sigma', 'sparse.tonic'):
-            assert credit[name] > 0, name
+        # The one reader learns locally from an accepted stroke: each of
+        # its weights takes a proposal.
+        from LocalLearning import LocalTrainingStep, stroke_target
+        from MotorCortex import WHERE_WIRES
+        step = LocalTrainingStep(.1)
+        with torch.no_grad():
+            stroke_target(motor, encoded, torch.rand(2, motor.query_width),
+                          torch.ones(2, WHERE_WIRES + 2), step.answer)
+            updates = step.resolve()
+        for name in ('pi', 'sigma', 'tonic'):
+            weight = getattr(motor.sparse, name)
+            assert not torch.equal(updates[weight], weight), name
 
         def project(symbols):
             live = state.with_symbols(symbols)
