@@ -236,6 +236,11 @@ def test_vertical_return_shares_gate_and_gradients(monkeypatch):
         error = torch.randn_like(value)
         params = [value] + [p for s in layers for p in (s.candidate_weight, s.candidate_against)]
 
+        # Local training freezes parameters. This independent derivative
+        # comparison explicitly differentiates the two candidate banks.
+        for parameter in params[1:]:
+            parameter.requires_grad_(True)
+
         def read(reuse):
             for layer in layers:
                 if not reuse:

@@ -33,6 +33,22 @@ def placement_step(q, context, weights, *, rate=.1):
     return torch.where(gradient.any(), moved, q)
 
 
+def _placement_direction(x):
+    """Normalize the same way in the opening pass and resident replay.
+
+    ATen and MLX choose different reduction trees for a 448-coordinate
+    placement. Pair the two halves explicitly, carrying an odd tail.
+    Only the coordinate dimension participates, never the row batch.
+    """
+    total = x * x
+    while total.size(-1) > 1:
+        half = total.size(-1) // 2
+        pairs = total[..., :half] + total[..., half:2 * half]
+        total = (torch.cat((pairs, total[..., -1:]), -1)
+                 if total.size(-1) % 2 else pairs)
+    return x / total.sqrt().clamp_min(1e-12)
+
+
 class MereologicalCodes(nn.Module):
     def __init__(self, owner, initial, *, percept_width,
                  percept_event_width, identity_width=None, property_width=0):
@@ -545,7 +561,7 @@ class MereologicalCodes(nn.Module):
     @torch.no_grad()
     def positive_directions(self, rows):
         """Unit direction for the trust-scaled similarity cache W (radius = trust.lengths)."""
-        return F.normalize(self.placement[rows].clamp(0., 1.), dim=-1)
+        return _placement_direction(self.placement[rows].clamp(0., 1.))
 
     def positive_codes(self, rows):
         """The for-lane cache is derived from placement and its trusted radius."""

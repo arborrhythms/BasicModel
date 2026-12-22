@@ -203,7 +203,10 @@ def link(owner, occurrence, candidates, *, value, where, when, stream):
     pool, resolver = owner.mtm, owner.components.reference_close
     site = occurrence if isinstance(occurrence, Occurrence) else Occurrence(occurrence)
     order = member_order(owner, site, stream=stream)
-    soft = site.kind == 'reference' and getattr(resolver, 'bind_target', None) is not None
+    # A concrete close decision already has an antecedent. Reopening it
+    # as an unassigned mention would discard the selected timeline.
+    soft = (site.kind == 'reference' and getattr(resolver, 'bind_target', None) is not None
+            and (site.selected is None or site.selected is Ellipsis))
     if soft:
         # A fresh ledger handle identifies this mention. Referent sharing
         # lives on the graph instead of destructively merging two tokens.

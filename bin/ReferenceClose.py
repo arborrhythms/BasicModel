@@ -664,7 +664,7 @@ class ReferenceClose(nn.Module):
             (site.get('source_node', node),), preview=True)
         return closing.occurrence_order(target, context=prepared)
 
-    def score(self, content, predicate, cue, role, individuals, *, stream=None, asserted=(), where=None, when=None, percept=False, member_order=None, percept_collections=()):
+    def score(self, content, predicate, cue, role, individuals, *, stream=None, asserted=(), where=None, when=None, percept=False, member_order=None, percept_collections=(), anaphoric=False):
         """Meet content and form, native expectation, then recency and roles."""
         if member_order is None and individuals:
             owner = self.components.owner
@@ -679,7 +679,7 @@ class ReferenceClose(nn.Module):
                 groups.setdefault(order, {})[identity] = candidate
             scored = [self.score_order(content,predicate,cue,role,group,stream=stream,
                 asserted=asserted,where=where,when=when,percept=percept,
-                member_order=order,percept_collections=percept_collections)
+                member_order=order,percept_collections=percept_collections,anaphoric=anaphoric)
                 for order,group in groups.items()]
             return (tuple(choice for choices,_,_ in scored for choice in choices),
                     torch.cat([features for _,features,_ in scored]),
@@ -692,10 +692,10 @@ class ReferenceClose(nn.Module):
                     order=-1 if percept_collections else member_order, stream=stream, allow_promotion=False)}
         return self.score_order(content,predicate,cue,role,individuals,stream=stream,
             asserted=asserted,where=where,when=when,percept=percept,
-            member_order=member_order,percept_collections=percept_collections)
+            member_order=member_order,percept_collections=percept_collections,anaphoric=anaphoric)
 
     def score_order(self, content, predicate, cue, role, individuals, *, member_order,
-                    stream=None, asserted=(), where=None, when=None, percept=False, percept_collections=(), matched=None):
+                    stream=None, asserted=(), where=None, when=None, percept=False, percept_collections=(), matched=None, anaphoric=False):
         """Score an already eligible pool in its one declared geometry."""
         from IdentityRows import form_region
         raw_content = content
@@ -724,7 +724,9 @@ class ReferenceClose(nn.Module):
             else:
                 candidate_coverage,request_coverage = match(raw_content.detach().to(content),
                     candidate['content'].detach().to(content), codebook=codebook)
-            if matched is None and not bool((candidate_coverage == 1) | (request_coverage == 1)):
+            # A bare reference has no descriptive restriction. Its content
+            # overlap is a feature, not a claim of geometric containment.
+            if not anaphoric and matched is None and not bool((candidate_coverage == 1) | (request_coverage == 1)):
                 continue
             form = (content.sum()*0 if region is None else match(region.to(value),
                 candidate['content'].detach().to(value), codebook=codebook)[0])
@@ -1250,14 +1252,20 @@ class ReferenceClose(nn.Module):
                 menu = {key: record for key, record in individuals.items()
                         if key not in introductions or not self._term_depends_on(
                             introductions[key], node.composition, local_bindings)}
-            if (mode != 'mint' and 'compose_bind' in request) or request.get('sign_leaf') or request.get('no_op_leaf'):
+            # A graph bind reserves a new mention, not a referent. Resolve
+            # competition between surviving individuals once, at the point
+            # where their durable addresses are available.
+            resolve = (self.bind_target is not None and mode == 'bind'
+                       and request.get('compose_bind') == -1 and concept is None and len(menu) > 1
+                       and not request.get('determined'))
+            if (mode != 'mint' and 'compose_bind' in request and not resolve) or request.get('sign_leaf') or request.get('no_op_leaf'):
                 # A compose bind carries its own chooser decision. The
                 # close consumes that handle without scoring a second menu.
                 choices, phi = (), self.policy.new_empty((0, FEATURES))
                 logits = self.policy.new_empty(0)
             else:
                 choices, phi, logits = self.score(content, predicate, cue, role, menu,
-                    stream=stream, asserted=site['asserted'], member_order=order)
+                    stream=stream, asserted=site['asserted'], member_order=order, anaphoric=resolve)
             selected, probabilities = None, None
             if mode == 'mint':
                 # A trial-local handle is not a durable identity. It allows
@@ -1274,7 +1282,7 @@ class ReferenceClose(nn.Module):
                 # a determiner word to either operation.
                 if choices:
                     cost = cost + phi[:, 1].amax().clamp(0, 1)
-            elif 'compose_bind' in request:
+            elif 'compose_bind' in request and not resolve:
                 handle = request['compose_bind']
                 if handle <= 0 and node.identity is not None:
                     # Dummy preserves an already determined own object; the
@@ -1347,8 +1355,8 @@ class ReferenceClose(nn.Module):
                 features=phi if choices else None, cue=cue,
                 probabilities=probabilities, leaves=request['leaves'], anonymous=anonymous,
                 own_object=own_object, member_order=selected_order,
-                compose_dummy='compose_bind' in request and request['compose_bind'] <= 0))
-            if 'record' in request and selected is not None and not own_object:
+                compose_dummy=not resolve and 'compose_bind' in request and request['compose_bind'] <= 0))
+            if not resolve and 'record' in request and selected is not None and not own_object:
                 items[-1]['record'] = dict(value=request['record'])
         plan['cost'] = cost
         plan['individuals'] = individuals

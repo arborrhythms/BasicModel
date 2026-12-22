@@ -311,3 +311,34 @@ def test_local_forest_charge_exempts_kept_binds_and_does_not_double_charge_failu
     charges = LocalTrainingStep.forest_charge(network, state, 1., 4.)
     assert charges.tolist() == [[0., 4., 0., 4., 4., 0., 0.]]
     assert torch.equal(raw, state.cost)
+
+
+def test_explicit_antecedent_survives_soft_mention_publication():
+    from MemoryLink import Occurrence, link
+
+    first, second, mention = [('ltm', 'name-v1', i) for i in (1, 2, 3)]
+    entries = {key: SimpleNamespace(pending=False, symbol=None, occurrences=(key,),
+                                    refinement={'member_order': 0}) for key in (first, second)}
+    records = []
+    pool = SimpleNamespace(entries=entries, token_of=lambda key: key,
+        value_of=lambda entry, **kw: torch.ones(4),
+        bind=lambda target, address, **kw: target, record_reading=lambda *args: None,
+        reference_ledger=SimpleNamespace(_record_key=lambda *args, **kw: records.append(args)))
+    resolver = SimpleNamespace(bind_target=BindTargetCritic())
+    owner = SimpleNamespace(mtm=pool, components=SimpleNamespace(reference_close=resolver))
+    for target in (first, second):
+        site = Occurrence(mention, selected=target, order=0)
+        assert link(owner, site, {}, value=torch.rand(4), where=None, when=0, stream=0) == target
+        assert records[-1] == (target, mention, 0)
+
+
+def test_binding_credit_only_rebates_a_complete_successful_root():
+    chooser = SimpleNamespace(_bind_rules=torch.tensor([False, True]),
+                              r_apply=1, _rule_menu_columns=torch.tensor([3, 2, 0]))
+    network = SimpleNamespace(operation_layer=chooser, critic=SimpleNamespace(names=range(4)))
+    actions = torch.tensor([[2, 2, 2, 2, 2, 3, -1]])
+    phase = torch.tensor([[[1,0,0], [1,1,0], [1,0,1], [1,0,0], [1,0,0], [1,0,0], [1,0,0]]])
+    state = SimpleNamespace(action=actions, active=actions >= 0, state=phase,
+                            cost=torch.tensor([[1., 1., 1., 5., 2., 1., 0.]]))
+    charge = LocalTrainingStep.binding_charge(network, state, 1., 4.)
+    assert charge.tolist() == [[-4., 4., 4., 0., -4., 0., 0.]]

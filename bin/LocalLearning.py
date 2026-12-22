@@ -423,6 +423,23 @@ class LocalTrainingStep:
         spent = state.active & lookup[state.action.clamp_min(0)]
         return torch.where(spent, charge.clamp_min(penalty), charge)
 
+    @staticmethod
+    def binding_charge(network, state, base, penalty):
+        """Price a successful reservation in the phase that issued it.
+
+        Only a completed single root publishes the whole description.
+        A partial reservation spends a turn like another unary edit.
+        Failed reservations already paid, and staggered mental error
+        (at most one base cost) is not itself a failure.
+        """
+        chooser = network.operation_layer
+        binds = torch.nn.functional.pad(chooser._bind_rules, (0, chooser.r_apply))
+        lookup = binds.new_zeros(len(network.critic.names)).scatter(0, chooser._rule_menu_columns, binds)
+        kept = state.active & lookup[state.action.clamp_min(0)] & (state.cost < base + penalty)
+        root, pending, pair = state.state[..., -3:].bool().unbind(-1)
+        closed = root & ~pending & ~pair
+        return kept.float() * (1 - 2 * closed.float()) * penalty
+
     def attention(self, network, state, parts):
         if not getattr(network, 'sigma_pi_critic', False):
             raise ValueError('sigmaPiCostCritic=false is retired. Remove the setting to use the Sigma/Pi cost critic.')
@@ -438,6 +455,8 @@ class LocalTrainingStep:
             # Keep the executed action's charge local as well as in
             # the suffix return. No inference from future phase bits.
             returns = returns + self.forest_charge(network, state, round_cost(), illegal_operator_cost())
+            if TheXMLConfig.get('architecture.bindTargetCritic', default=False):
+                returns = returns + self.binding_charge(network, state, round_cost(), illegal_operator_cost())
         return self.cost_credit(network, state, returns)
 
     @torch.no_grad()
