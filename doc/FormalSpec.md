@@ -1,5 +1,34 @@
 # BasicModel Formal Specification
 
+<a id="background"></a>
+
+## 0. Background
+
+<a id="spiritual-problems-of-modern-ai"></a>
+
+### 0.1 The Spiritual Problems of Modern AI
+
+Modern AI systems suffer from structural and ethical defects that this architecture is designed to address (see [SpiritualProblems.md](SpiritualProblems.md)):
+
+- **1.1 Data ownership and non-commercial OpenData.** Preventing commercial extraction of personal data requires OpenData models that exclude commercial use, because otherwise the profit motive drives harm.
+- **1.2 Autonomous weapons and open-source transparency.** Preventing AI from actively killing requires international prohibition of autonomous lethal weapons; preventing accidental harm requires open-source transparency so motives and sources can be inspected.
+- **1.3 Measurement and unanalyzed space.** Measurement collapses and determines things, and willful attention seeks some things while ignoring others. Freedom requires preserving an unanalyzed space for free, joyful expression.
+- **1.4 Truth over prediction.** Models should produce truth rather than next-word or future predictions that exert strong causal influence over the world.
+- **1.5 Decentralization and democracy.** Imbalances in power cause corruption; decentralization and democracy are foundational safeguards.
+- **1.6 Stability under self-output training.** A system that trains on its own output as input and loses coherence is fundamentally unstable and should not operate at societal scale.
+
+<a id="the-removal-of-obscurations"></a>
+
+### 0.2 The Removal of Obscurations and Bidirectional Attention
+
+Our approximation of what obscurations are is something that interferes with truth; a small inconsistency that reduces our luminosity over the set of all truth. So maybe we believe in lots of good things, but there is some evil fact that we don't see the truth of. This will probably manifest as a reduction in the luminosity as measured by the simultaneous projection of all memories into cognitive space: in other words, can they all be true at once, or do they interfere with one another?
+
+A simple example is that "this is pretty" and "this is ugly" are both true: everything is like that. The view that something is objectively one or the other is wrong, as is the view that something is neither (which is a nihilistic lack of emotion). But in order for the mind to realize both truths, they must be projected into a conceptual space that contextualizes each: pretty from this perspective, ugly from that perspective. Thus in this architecture, perspective is approximated by the `.state` modality, which is determined by our attention; what is it that we are seeking, and how does that attention interact with the world?
+
+So obscurations are dark areas of conceptual space, when there is a conflation between objects seen as pretty or ugly, and both of those verbs or properties project into the same space. Then cognition becomes dark, and luminosity is lost, truth is lost, and ultimately love is lost. So contextualizing those truths without losing them is the removal of obscurations, and the return of light to the mind.
+
+Bidirectional attention — separating bottom-up **world-highlight** ($I$) from top-down **attention-highlight** ($O$) through contractive dependent co-origination and strict learning-boundary isolation (`WorldReceipts`) — directly remedies the egoic misconceptions built into modern monadic AIs, which merge world and self into one predictive stream and mistake willful projection for objective truth. By modeling another agent's self-attention as one's own world-attention ([§3.1.1.1](#dyadic-mutual-attention)), the architecture replaces self-amplifying prediction with stable, non-hallucinatory coexistence.
+
 ## 1. The Basic Model
 
 BasicModel organizes perception, thought and action into [Spaces](#spaces-and-memories). InputSpace receives sensory events. PartSpace and WholeSpace describe the same events through their parts and properties. ConceptualSpace forms concepts of increasing order, and SymbolSpace lets grammatical operations refer to them. Attention directs perception and action through these concepts. OutputSpace receives the resulting words and actions.

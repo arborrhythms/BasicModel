@@ -43,6 +43,14 @@ stay where they are.
   and removes the frozen `AttentionNetwork.encoder` trunk while preserving full
   `SharedEncoding` bandwidth (Option A). **Scheduled with Item 0.9 in
   [todo.md](../todo.md).**
+- <a id="the-removal-of-obscurations"></a>**The removal of obscurations (Alec, 2026-12-22).**
+  See [FormalSpec §0.2](FormalSpec.md#the-removal-of-obscurations). Measure
+  global luminosity under the simultaneous projection of all memories into
+  cognitive space to detect dark, interfering regions where conflicting
+  properties or verbs conflate onto the same conceptual coordinates. Use
+  attention-driven `.state` perspective contextualization to separate and
+  preserve both truths simultaneously without collapsing into false objectivity
+  or nihilism.
 
 ## Learned identity components: the gates still owed
 
