@@ -150,8 +150,8 @@ def test_actual_serial_code_uses_two_form_subspaces_and_a_separate_bipolar_conte
     # A placement is published after a training step (f192590f64), not by a
     # bare forward; a zero rate keeps the weights as they were.
     batch = model.inputSpace.prepInput(texts)
-    model.runBatch(batch_override=(batch, batch), batchSize=len(texts),
-                   optimizer=torch.optim.SGD(model.parameters(), lr=0.0), train=True)
+    optimizer = model.getOptimizer(lr=0.0)
+    model.runBatch(batch_override=(batch, batch), batchSize=len(texts), optimizer=optimizer, train=True)
     # The words are read again over the codes the step published.
     with torch.no_grad():
         model.forward(model.inputSpace.prepInput(texts))
@@ -172,10 +172,10 @@ def test_actual_serial_code_uses_two_form_subspaces_and_a_separate_bipolar_conte
     torch.testing.assert_close(atoms[rows>=0][..., :128], cb.lookup_rows(words)[..., :128])
     assert cb.lookup_rows(words)[...,136:].any()
     assert bool(cb.mereology.placement_witnesses[words].gt(0).all())
-    groups = model.objective_parameter_groups(model.getOptimizer(lr=.01))
+    # No optimizer group holds the percept codes: learning is local (4011121613).
     parameter = model.perceptualSpace.subspace.what.W
-    assert any(p is parameter for p in groups['reconstruction'])
-    assert all(p is not parameter for p in groups['output']+groups['expectation'])
+    assert not parameter.requires_grad
+    assert all(p is not parameter for group in optimizer.param_groups for p in group['params'])
 
 
 def test_readback_uses_perceptual_cosine_without_context_or_scale():

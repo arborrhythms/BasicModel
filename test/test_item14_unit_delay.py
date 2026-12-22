@@ -477,7 +477,7 @@ def _looks_recorded(monkeypatch, model):
     paths = []
     from LookNetwork import SharedEncoding
     run, look, given = SentenceAttends.Attends.run, SentenceAttends.mapped_look, SharedEncoding.given
-    interpret = SentenceAttends.Attends._look_and_spread
+    interpret, pump = SentenceAttends.Attends._look_and_spread, SharedEncoding.pump_fields
 
     def kept(name):
         held = getattr(owner, name, None)
@@ -516,6 +516,13 @@ def _looks_recorded(monkeypatch, model):
             paths[-1]['last_given'] = memory.detach().clone()
         return given(self, symbols, memory)
 
+    def recorded_pump(self, symbols, memory):
+        # The pump's rounds read the fields by their paired lanes
+        # (``pump_fields``, 9bb5e13eae), given the same trace.
+        if paths:
+            paths[-1]['last_given'] = memory.detach().clone()
+        return pump(self, symbols, memory)
+
     def recorded_interpret(self, model_, owner_, bank, state, observation, look_field, inventory_rows, extent,
                            words, rows, index, *args, **kwargs):
         from Salience import concepts_asked
@@ -530,6 +537,7 @@ def _looks_recorded(monkeypatch, model):
     monkeypatch.setattr(SentenceAttends.Attends, 'run', recorded_run)
     monkeypatch.setattr(SentenceAttends, 'mapped_look', recorded_look)
     monkeypatch.setattr(SharedEncoding, 'given', recorded_given)
+    monkeypatch.setattr(SharedEncoding, 'pump_fields', recorded_pump)
     monkeypatch.setattr(SentenceAttends.Attends, '_look_and_spread', recorded_interpret)
     return paths
 

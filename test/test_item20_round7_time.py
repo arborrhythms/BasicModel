@@ -118,8 +118,10 @@ def test_trained_numeric_answers_do_not_move_at_nine_clock_offsets(tmp_path):
     """One ordinary fit; replay its weights without selecting a random draw.
     Each offset replays the same state: the weights and what the unit delay
     kept one step back, which a learned where weight makes depend on the
-    weights it was read under."""
-    from test_mm_xor import TestMMXorConvergence, _CONFIG
+    weights it was read under. The fit is the model's local one (the
+    autograd trainer is retired, 4011121613), held to the same bar."""
+    from numeric_xor import fit
+    from test_mm_xor import _CONFIG
     rows = []
     def inspect(model, source, target):
         reference = None
@@ -140,7 +142,14 @@ def test_trained_numeric_answers_do_not_move_at_nine_clock_offsets(tmp_path):
                                  maximum_change=float((answers-reference).abs().max())))
         for name, value in model.named_parameters():
             torch.testing.assert_close(value, parameters[name], rtol=0, atol=0)
-    TestMMXorConvergence()._fit_xor(_CONFIG, epochs=200, threshold=.20, after_fit=inspect)
+    model, _, error = fit(_CONFIG)
+    try:
+        assert error < .20
+        source, target = next(iter(model.inputSpace.data.data_loader(split='train', num_streams=4)))
+        inspect(model, model.inputSpace.prepInput(source), model.outputSpace.prepOutput(target))
+    finally:
+        model.End()
+        model.symbolSpace.soft_reset()
     import json
     (tmp_path/'trained-clock-answers.json').write_text(json.dumps(rows, indent=2)+'\n')
 
