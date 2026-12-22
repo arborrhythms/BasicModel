@@ -189,11 +189,9 @@ def test_bind_and_birth_config_in_training_brick(tmp_path, monkeypatch):
         from SentenceAttends import Attends
         from ViterbiCredit import CostTape
         choose, attach, record = Attends._choose_round, GraphTree.attach, CostTape.record
-        pending, prices, checks = [], [], []
+        pending, prices = [], []
         def watch_choice(reader, *args, **kwargs):
             result = choose(reader, *args, **kwargs)
-            depth = args[3][STMChunks.DEPTH]
-            checks.append(close_masks.pop() & (depth > 1))
             pending.append((kwargs['concept_ready'], result[7]))
             return result
         def watch_attachment(*args, **kwargs):
@@ -201,14 +199,6 @@ def test_bind_and_birth_config_in_training_brick(tmp_path, monkeypatch):
             ready, failed = pending.pop()
             prices.append((ready, failed + result[-1]))
             return result
-        from Attention import ComposeRounds
-        from Memory import STMChunks
-        draw = ComposeRounds.choose
-        close_masks = []
-        def watch_draw(rounds, chooser, scores, left, **kwargs):
-            close_masks.append(kwargs['done_open'])
-            return draw(rounds, chooser, scores, left, **kwargs)
-        monkeypatch.setattr(ComposeRounds, 'choose', watch_draw)
         compared = []
         def watch_record(tape, turn, features, action, cost, *args, **kwargs):
             ready, failures = prices.pop()
@@ -221,7 +211,6 @@ def test_bind_and_birth_config_in_training_brick(tmp_path, monkeypatch):
         with accelerator_rules(), torch.no_grad():
             model.runEpoch(optimizer=session, batchSize=2, max_batches=1)
         assert compared and not pending and not prices
-        assert not torch.stack(checks).any()
         for feature, ready, actual, expected in compared:
             assert torch.equal(feature, ready)
             assert torch.equal(actual, expected)

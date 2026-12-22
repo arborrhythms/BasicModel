@@ -3139,10 +3139,7 @@ class Attends:
             depth = None if held_stack is None else held_stack[STMChunks.DEPTH]
             if self._rule_columns(chooser):
                 rules = self._static_rule_availability(language, left.device)[None].expand(len(open_rows), -1)
-                # Exhaustion permits implicit closure only after reduction.
-                # An explicitly enabled done remains a voluntary early exit.
-                pair = depth >= 2 if depth is not None else None
-                done_open = ~words_left if pair is None else ~(words_left | pair)
+                done_open = ~words_left
                 if depth is not None:
                     word_at, closed, *_ = slots
                     free = torch.where(
@@ -3157,7 +3154,7 @@ class Attends:
                             chooser.__dict__['_learned_needs_pair_cache'] = (left.device, needs_pair)
                     else:
                         needs_pair = needs_pair_cache[1]
-                    executable = torch.where(needs_pair[None], pair[:, None], (depth >= 1)[:, None])
+                    executable = torch.where(needs_pair[None], (depth >= 2)[:, None], (depth >= 1)[:, None])
                     swaps = torch.cat((chooser._pair_rewrite_rules, needs_pair.new_zeros(chooser.r_apply)))
                     executable = torch.where(swaps[None], STMChunks.binary_roots(held_stack).any(-1)[:, None], executable)
                     rule_exec = free[:, None] & executable
