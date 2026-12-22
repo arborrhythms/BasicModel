@@ -296,12 +296,15 @@ def test_focus_idea_products_stay_in_the_same_float_chart_under_amp():
     from GraphPump import idea_code
     from torch.fx.experimental.proxy_tensor import make_fx
 
-    focus = torch.rand(2, 256, 2)
+    # Lane-major storage folds into mm on the recorded page. A contiguous
+    # focus may instead lower to a batched product.
+    focus = torch.rand(2, 2, 256).transpose(1, 2)
     basis = tuple(torch.rand(n, 6) for n in (32, 128, 64, 16, 16))
     expected = idea_code(focus, basis)
     with torch.autocast(focus.device.type, dtype=torch.bfloat16):
         graph = make_fx(idea_code)(focus, basis)
-    products = [n for n in graph.graph.nodes if n.target == torch.ops.aten.mm.default]
+    products = [n for n in graph.graph.nodes
+                if n.target in (torch.ops.aten.mm.default, torch.ops.aten.bmm.default)]
     assert len(products) == len(basis)
     for product in products:
         assert all(arg.meta['val'].dtype == torch.float32 for arg in product.args)

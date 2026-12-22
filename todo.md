@@ -26,14 +26,15 @@ Current countdown milestone: **Item 1.0** (engineering, speed, local-learning gr
 
 ### Stage 5 — learn to reduce the forest before binding
 
-The [paired follow-up](doc/Testing.md#stage-5-and-metal-follow-up-d557574741)
-fixed mention indexing and critic feedback. Both pumps passed 40/40 mechanism
-checks, but the cost and bind arms still resolved 0/52 each. No grammar
-action was chosen on held-out documents. Suppressing implicit done merely
-repeated enqueue. Compare control-state contrast, action costs and actual
-tree joins before interpreting binding accuracy. Require nonzero resolution
-and correct counts by family with shared weights across lanes and rollovers.
-Keep twoWayPump opt-in.
+The [paired run and bind intervention](doc/Testing.md#item-10-attachment-forest-credit-and-resident-replay-4548e0376b)
+restored held-out grammar attempts in all four arms. All still scored 0/52.
+Bind was legal after 132/132 pilot pushes and never chosen. Replaying four
+legal binds retained four nodes and four pool reservations but produced
+zero journal requests. Connect the selected identity to its kept transaction
+and leaf, then teach the realized reference outcome without charging a
+successful bind as an idle phase. Require nonzero resolution and correct
+counts by family under voluntary choices, shared brick weights and both
+pump settings. Keep twoWayPump opt-in.
 
 ### Assigned to Codex (Finish Item 1.0)
 
@@ -46,8 +47,10 @@ The [M2 comparison](doc/Testing.md#m2-metal-measurement) and [ArborStudio re-ver
 101-element `what.W` mismatch (Brick 1 peak dropped from `0.2586` to `4.30e-4`).
 Trace the remaining B0/B1 reconstruction and stroke differences before accepting
 parity. `4_speed_fuse8` measured `190.34 w/s` steady on ArborStudio (vs `196.25 w/s`
-on `da4f19eef9`, `0` warm rebuilds), and `1_packed_wff` still hits the Dynamo
-foreign-frame guard bug at `GraphTree.py:72` (`_type_table_*`).
+on `da4f19eef9`, `0` warm rebuilds), and
+`1_packed_wff` needs Metal confirmation of explicit attachment tables.
+CPU bf16 staged replay now matches both bricks exactly. Check the Metal
+centroid products, warm admission, trust projection and driver peak.
 
 - [ ] Run the graduation command and the [MLX flag matrix](test/sweep_mlx_flags.py) on ArborStudio. Require >200 steady words/s at B=48 S=4 and no replay rebuilds, including the first measured brick. Compare resident execution and publication at 128, 1024 and 0 MiB. Require exact place parity and review all numerical deltas.
 - [ ] Confirm both dynamic drain policies preserve occurrence selection, support, credit and publication. Check sample 5 lane 1 on the historical trial, then compare idle work, throughput and WFF completions on matched streams.
@@ -105,7 +108,7 @@ Standing rules:
 ### Active Items
 
 - **1.0.** [Graduation checklist](#assigned-to-codex-finish-item-10). Move to Done after CPU and ArborStudio sign-off.
-  - Latest status (`0c49f5c242`, [ArborStudio receipt](doc/Testing.md#arborstudio-re-verification-0c49f5c242)): `0_mps_metal_gates` **PASS** (`12/12`), `2_mlx_brick_128` **PASS** (`exit=0`, warm `109.36/95.33/91.41/86.48 w/s`, `drv=9,076.9–9,258.1 MiB`), `4_speed_fuse8` **`190.34 w/s` steady** (down `5.91 w/s` from `196.25` on `da4f19eef9`, `0` warm rebuilds, `reh=104.10 s`), `3_parity_brick` eliminated all 101 `what.W` diffs (remaining fp32 peak `8.77e-6` B0 / `4.30e-4` B1 in `orders.0.candidate_against`), and `1_packed_wff` still hits Dynamo guard `name '_type_table_*' is not defined` at `GraphTree.py:72`. Stage 5 four-arm results remain `0/52` with `0` held-out grammar choices ([follow-up](doc/Testing.md#stage-5-and-metal-follow-up-d557574741)).
+  - Latest status (`0c49f5c242`, [ArborStudio receipt](doc/Testing.md#arborstudio-re-verification-0c49f5c242)): `0_mps_metal_gates` **PASS** (`12/12`), `2_mlx_brick_128` **PASS** (`exit=0`, warm `109.36/95.33/91.41/86.48 w/s`, `drv=9,076.9–9,258.1 MiB`), `4_speed_fuse8` **`190.34 w/s` steady** (down `5.91 w/s` from `196.25` on `da4f19eef9`, `0` warm rebuilds, `reh=104.10 s`), `3_parity_brick` eliminated all 101 `what.W` diffs (remaining fp32 peak `8.77e-6` B0 / `4.30e-4` B1 in `orders.0.candidate_against`), and `1_packed_wff` still hits Dynamo guard `name '_type_table_*' is not defined` at `GraphTree.py:72`. [CPU follow-up](doc/Testing.md#item-10-attachment-forest-credit-and-resident-replay-4548e0376b) restored grammar choices but leaves Stage 5 binding open.
   - *Resolved on `1ab7a00d71`:* `native_observer` multi-sentence overwrite ([identity_measurement.py](test/identity_measurement.py)) and `compose.silence` zero-word loophole ([Models.py](bin/Models.py)). *Resolved on `3ce2ea52e1`:* `twoWayPump` delayed reconstruction error (`ReturnPath.request`), `world_weight(beta)` gating, `focus_idea` amplitude preservation, row-level `WorldReceipts` masking (keep `twoWayPump=false` opt-in until paired Stage 5 at `--batch-size 4` passes).
   - Pre-`close-item10` MLX/Metal facts kept in scope: `BASICMODEL_MLX_CACHE_LIMIT_MIB` (`128` vs `1024` vs `0`), `BASICMODEL_MLX_WIRED_LIMIT_MIB` (re-test standalone without `KEEP_CACHES=1`), `BASICMODEL_MPS_KEEP_CACHE=1 BASICMODEL_MLX_KEEP_CACHE=0` default (`4adbb3fdb3`), `SUPERSTEP=4, EVAL_EVERY=16, LAYOUT_CAPACITY=64` defaults (`96df00d439`), `profile.log` host callers (`WhereRegistry.py:155:point_band`, `WordSurfaces.py:107:spelling_sources`, `BasicPercepts.py:2087:_codes_for`, `BasicPercepts.py:2036:subspace_bounds`, `_spelling_geometry`, `QueryWork.__init__`), and ExecuTorch 1.6.0 `mlx` delegate check ([evidence](doc/Testing.md#executorch-160-mlx-delegate-interpretation-not-mxcompile)).
   - Open bugs & test hygiene moved to [FutureWork (Claude)](doc/FutureWork.md#deferred-bugs-and-test-hygiene-from-items-10-and-05-assigned-to-claude-2026-12-20).
