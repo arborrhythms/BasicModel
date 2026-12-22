@@ -226,13 +226,15 @@ def fresh_identity(state, records, free_ids, *, trial_base=None, trial_limit=Non
 
 def _push_core(state, scope, gate, word, index, resolved, free_ids, records,
                pending_ids, has_pending, trial_base, trial_limit, lexical_word, has_lexical,
-               id_cursor, free_count, has_cursor):
+               id_cursor, free_count, has_cursor, graph_mention=False):
     """Pure-tensor core of ChunkJournal.push for whole-region compilation."""
     physical = chunks.at(state)
     order = chunks.gather(chunks.orders(state), physical.clamp_min(0)[:, None])[:, 0]
     pending = (torch.zeros_like(word, dtype=torch.bool) if not has_pending else
                (word[:, None] == pending_ids[None]).any(-1) & word.ge(0))
-    named = gate.reshape(-1).bool() & ((order == 1) | pending)
+    # A direct pump shift owns a trial occurrence independently of
+    # the winning concept's order. This address is not a referent.
+    named = gate.reshape(-1).bool() & ((order == 1) | pending | graph_mention)
     identity = fresh_identity(
         state, records, free_ids, trial_base=trial_base, trial_limit=trial_limit,
         cursor=id_cursor if has_cursor else None, free_count=free_count if has_cursor else None)
@@ -259,7 +261,7 @@ def _push_core(state, scope, gate, word, index, resolved, free_ids, records,
 
 
 def push(state, scope, gate, *, word, index, resolved, free_ids, records, trial_base=None, trial_limit=None,
-         pending_ids=None, lexical_word=None, id_cursor=None, free_count=None, _regions=None):
+         pending_ids=None, lexical_word=None, id_cursor=None, free_count=None, graph_mention=False, _regions=None):
     """Give a shifted individual a trial identity without admitting a concept."""
     has_pending = pending_ids is not None
     pending_t = word.new_full((0,), -1) if pending_ids is None else pending_ids
@@ -277,7 +279,7 @@ def push(state, scope, gate, *, word, index, resolved, free_ids, records, trial_
             torch._dynamo.maybe_mark_dynamic(state[slot], 2)
     out = fn(state, scope, gate, word, index.reshape(-1) if torch.is_tensor(index) else torch.full_like(word, int(index)),
              resolved, free_ids, records, pending_t, has_pending, trial_base, trial_limit, lexical_t, has_lexical,
-             cursor_t, count_v, has_cursor)
+             cursor_t, count_v, has_cursor, graph_mention)
     return out if has_cursor else out[:2]
 
 

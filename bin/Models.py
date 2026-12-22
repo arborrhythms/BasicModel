@@ -23699,7 +23699,9 @@ class BasicModel(BaseModel):
 
         import STMParse
 
-        def register_leaf(resolved, current_cs_lang, index, commit, word_ids, object_gate, lexical_word):
+        graph_mentions = bool(TheXMLConfig.get('architecture.bindTargetCritic', default=False))
+
+        def register_leaf(resolved, current_cs_lang, index, commit, word_ids, object_gate, lexical_word, *, direct=False):
             """Keep the same parse, scope and reference journals for both leaf sources."""
             from Memory import STMChunks
             clause_state = scope.push(current_cs_lang[17], commit.reshape(B), word_ids)
@@ -23712,7 +23714,7 @@ class BasicModel(BaseModel):
                 pending_ids=language.chunk_journal.pending_ids,
                 lexical_word=lexical_word,
                 id_cursor=id_cursor, free_count=getattr(language, '_free_transient_count', None),
-                _regions=_compiled_regions)
+                graph_mention=graph_mentions and direct, _regions=_compiled_regions)
             final_stm = STMParse.push(resolved, index.clamp(0, width - 1), commit.reshape(B))
             word_events = STMParse.record_arrival(
                 current_cs_lang[28], index.reshape(-1).expand(B).clamp(0, width - 1),
@@ -23757,7 +23759,7 @@ class BasicModel(BaseModel):
                                  None, percepts, activity, stamp)
             committed = slot >= 0
             tree, lang, clause = register_leaf(
-                tree, lang, index, committed, peak.identity, committed & (peak.identity >= 0), None)
+                tree, lang, index, committed, peak.identity, committed & (peak.identity >= 0), None, direct=True)
             columns = list(lang)
             columns[0] = STMChunks.write(lang[0], index, peak.evidence.to(lang[0]), committed)
             columns[7] = ShortTermMemory.functional_wholes_push(

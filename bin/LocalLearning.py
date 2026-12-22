@@ -440,6 +440,25 @@ class LocalTrainingStep:
         closed = root & ~pending & ~pair
         return kept.float() * (1 - 2 * closed.float()) * penalty
 
+    def reservation_credit(self, critic, state, charge, base):
+        """Teach the local cost of a bind on its single operand.
+
+        Most successful reservations occur inside a larger forest. The
+        rollout return includes the remaining work of that forest, which
+        is not a cost of the reservation itself. Also fit the same critic
+        on the isolated operand (one root, no siblings or pending intake).
+        Keep one actual successful witness per lane and no failed examples.
+        """
+        from IdentityCredit import teach
+        kept = charge.ne(0)
+        at = kept.long().argmax(0)
+        lane = torch.arange(len(at), device=at.device)
+        example = state.state[at, lane]
+        root = torch.ones_like(example[:, -3:-2])
+        isolated = torch.cat((example[:, :-3], root, torch.zeros_like(example[:, -2:])), 1)
+        teach(self, critic, critic.names.index('bind'), isolated,
+              torch.full_like(charge[0], base), kept.any(0))
+
     def attention(self, network, state, parts):
         if not getattr(network, 'sigma_pi_critic', False):
             raise ValueError('sigmaPiCostCritic=false is retired. Remove the setting to use the Sigma/Pi cost critic.')
@@ -456,7 +475,9 @@ class LocalTrainingStep:
             # the suffix return. No inference from future phase bits.
             returns = returns + self.forest_charge(network, state, round_cost(), illegal_operator_cost())
             if TheXMLConfig.get('architecture.bindTargetCritic', default=False):
-                returns = returns + self.binding_charge(network, state, round_cost(), illegal_operator_cost())
+                charge = self.binding_charge(network, state, round_cost(), illegal_operator_cost())
+                self.reservation_credit(network.critic, state, charge, round_cost())
+                returns = returns + charge
         return self.cost_credit(network, state, returns)
 
     @torch.no_grad()
