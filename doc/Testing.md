@@ -14410,3 +14410,34 @@ on this branch. Confirm the dynamic packed WFF guard across four bricks,
 zero resident warm rebuilds, driver headroom below 9.83 GiB, strict
 two-brick replay parity and >200 steady words/s on the ten-brick fuse=8
 run. Record admission and execution separately.
+
+## ArborStudio re-verification (353908b898)
+
+Merged `origin/codex/item10-bugfixes` (`392488c8d2`), `origin/claude/clean-make-test`
+(`f7e09bf9a7`), and the Expectation/Edge-Mass/Bias spec + `SpiritualProblems.md`
+updates into `main` at `353908b898` (`382 passed, 4 warnings in 326.15s` on local
+CPU across 14 suites including `test_metal_gates.py`,
+`test_item10_order_contract.py`, `test_identity_corpus.py`,
+`test_identity_credit.py`, `test_stage5_boundary.py`, `test_mlx_training.py`,
+`test_resident_mlx.py`, `test_no_backprop_everywhere.py`, `test_two_way_pump.py`,
+`test_sigma4_pi4.py`, `test_retired_names.py`, `test_sigma_pi_everywhere.py`,
+`test_doc_links.py`, and `test_document_covers.py`).
+
+Ran the five gates sequentially on `ArborStudio.local` (`MPS bf16`,
+`PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35`, `LOW=0.30`,
+`PYTHONPATH=/private/tmp/arbor-mx:bin:test`, logs in `/tmp/int-arbor-merged`):
+
+| Gate | Exit | Elapsed | Load avg | Result |
+|---|---:|---:|---|---|
+| `0_mps_metal_gates` | 1 | 11 s | 1.63–1.98 | FAIL — `14 passed, 1 failed in 9.99s`: `test_motor_journal_packs_only_addressable_fields_and_matches_full_receipt` saw `max_abs=1.455e-11` (`rel=2.33e-7`, 15/224 elements) on MPS `atol=0, rtol=0` |
+| `1_packed_wff` (`inductor`, `B=48 S=4`, 4 bricks) | 1 | 31 s | 1.98–2.32 | FAIL — **`GraphTree.py:72` Dynamo foreign-frame guard CLEARED**; now hits `SensoryField.py:22` (`_rational`): `if math.isinf(b):` → `Unsupported: torch.* op returned non-Tensor ... target: <built-in function isinf>` (called from `GraphPump.py:264`) |
+| `2_mlx_brick_128` (`mlx-brick`, `128 MiB`, 4 bricks) | 0 | 254 s | 2.32–3.16 | PASS — rehearsal B0–B3 `23.68 / 16.40 / 14.93 / 13.83 w/s` (`reh_drv=8,267.9–8,330.0 MiB`, ~1 GiB lower than `0c49f5c242`); warm B0–B3 `108.54 / 94.81 / 91.03 / 86.09 w/s`, steady B1–B3 `90.51 w/s`, `exec_med=4.858 s`, `peak_mib_max=7,606.7 MiB`, `warm_drv=9,085.3–9,250.2 MiB` (under `9.83 GiB`), `0` warm rebuilds, `0` graphs |
+| `3_parity_brick` (`mlx-brick`, trial `1958787893`, fresh `--out`) | 1 | 70 s | 2.88–2.94 | FAIL (strict) — zero `what.W` diffs; reconstruction, strokes and parameters still differed (Brick 0 peak `4.21e-6`, Brick 1 peak `0.1160` in `orders.0.candidate_against`) |
+| `4_speed_fuse8` (`mlx-native`, `MLX_MAX_FUSE_DISTANCE=8`, `SUPERSTEP=4`, `EVAL_EVERY=16`, `LAYOUT_CAPACITY=64`, 10 bricks) | 0 | 187 s | 2.18–2.94 (warm B1–9: 2.18–2.68) | PASS — **`190.20 w/s` steady** (vs `190.34 w/s` on `0c49f5c242`), B0 `223.18 w/s`, B1–9 `203.61 / 195.57 / 176.27 / 197.47 / 193.04 / 190.82 / 187.39 / 190.53 / 180.03 w/s`, rehearsal `103.75 s`, `0` warm rebuilds, `0` graphs, `exec_med=2.326 s`, `caller_med=1.370 s`, `out_med=1.850 s` (`-0.047 s`), `admit_cpu_med=0.094 s`, `mlx_pk_max=3,652.1 MiB`, `warm_drv=8,141.5–8,157.0 MiB` |
+
+Strict parity breakdown (`3_parity_brick`, `/tmp/int-arbor-merged/parity_run`):
+
+| Brick | Reconstruction sequential / replay | Parameter tensors differing | Peak `max_abs` (tensor) |
+|---:|---|---:|---|
+| 0 | `0.69992936 / 0.69992721` | 21 | `4.2096e-6` (`conceptualSpaces.0.concept_parts_layer.orders.0.candidate_weight`, `small_fp32_same_support=False`) |
+| 1 | `0.54494619 / 0.54498875` | 23 | `0.11603826` (`conceptualSpaces.0.concept_parts_layer.orders.0.candidate_against`; `orders.0.candidate_weight` `0.08199058`, zero `what.W` diffs) |
