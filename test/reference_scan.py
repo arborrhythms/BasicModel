@@ -11,6 +11,8 @@ class CPUScan(NativeScan.NativeRuntime):
         body = make_fx(torch.func.functionalize(body),
                        tracing_mode='fake', _allow_non_fake_inputs=True)(*args)
 
+        NativeScan._prune_overwrites(body)
+        body.recompile()
         NativeScan.audit_lowering(body)
         return body
 
@@ -36,6 +38,7 @@ def staged_page(graph, inputs, **kwargs):
     def trace(fn, xs):
         body = make_fx(torch.func.functionalize(fn), tracing_mode='fake',
                        _allow_non_fake_inputs=True)(*xs)
+        NativeScan._prune_overwrites(body)
         # Like MLX, return new arrays rather than mutating the input ports.
         for n in body.graph.nodes:
             if n.target == torch.ops.aten.copy_.default:

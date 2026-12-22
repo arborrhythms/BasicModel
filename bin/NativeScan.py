@@ -393,6 +393,55 @@ def _run_steps(mx, fn, state, fixed, count, valid):
     return state, valid
 
 
+def _prune_overwrites(body):
+    """Elide complete, same-dtype slice updates in a functional MLX graph."""
+    for node in list(body.graph.nodes):
+        if node.target is torch.ops.aten.slice_scatter.default:
+            dst, src = node.args[:2]
+            x, y = dst.meta.get('val'), src.meta.get('val')
+            if (torch.is_tensor(x) and torch.is_tensor(y) and x.shape == y.shape
+                    and x.dtype == y.dtype and y.stride() == node.meta['val'].stride()):
+                node.replace_all_uses_with(src)
+        elif node.target in (torch.ops.aten.slice.Tensor, torch.ops.aten.alias.default):
+            src = node.args[0]
+            x, y = src.meta.get('val'), node.meta.get('val')
+            if (torch.is_tensor(x) and torch.is_tensor(y)
+                    and x.shape == y.shape and x.stride() == y.stride()
+                    and x.storage_offset() == y.storage_offset()):
+                node.replace_all_uses_with(src)
+    def keep(node):
+        return node.is_impure() or str(node.target).startswith(("aten._assert", "basicmodel.native_rounds"))
+    body.graph.eliminate_dead_code(is_impure_node=keep)
+
+
+def _check_lowering(node, args, kwargs, result, convert):
+    """Debug one functional op on identical inputs, stopping at the first bit of drift."""
+    target = node.target
+    if target._schema.is_mutable or target._schema.name.split("::")[1] in (
+            "empty", "new_empty", "empty_like", "empty_strided", "view", "_unsafe_view"):
+        # An uninitialized destination has no numerical contract. MLX arrays
+        # imported for the check may also have lost their original strides.
+        return
+    from torch.utils._pytree import tree_map, tree_leaves
+    operands, options = tree_map(convert, (args, kwargs))
+    expected = target(*operands, **options)
+    for i, (x, y) in enumerate(zip(tree_leaves(expected), tree_leaves(result), strict=True)):
+        if not torch.is_tensor(x):
+            continue
+        y = convert(y)
+        where = f"{node.name} ({target}) output {i}"
+        if x.shape != y.shape or x.dtype != y.dtype:
+            raise RuntimeError(f"{where} ATen {x.shape} {x.dtype}, MLX {y.shape} {y.dtype}")
+        if x.device != y.device:
+            y = y.to(x.device)
+        if not torch.equal(x, y):
+            x, y = x.cpu().reshape(-1), y.cpu().reshape(-1)
+            first = int((x != y).int().argmax())
+            peak = (x.double() - y.double()).abs().amax().item()
+            raise RuntimeError(f"{where} flat[{first}] ATen={x[first].item()} "
+                               f"MLX={y[first].item()} max_abs={peak} inputs={node.args}")
+
+
 def compile_step(step, inputs, *, loop=None, round_methods=None, allow_superstep=True):
     import mlx.core as mx
     from torch.fx.experimental.proxy_tensor import make_fx
@@ -403,6 +452,10 @@ def compile_step(step, inputs, *, loop=None, round_methods=None, allow_superstep
             *inputs
         )
 
+    # Remove dead view writebacks before unrolling. FX preserves mutations
+    # and assertions. A whole-axis slice_scatter is just its source when
+    # both dtype and shape agree, irrespective of the layout of the base.
+    _prune_overwrites(body)
     audit_lowering(body)
     if loop is not None:
         marker, = [node for node in body.graph.nodes
@@ -411,6 +464,16 @@ def compile_step(step, inputs, *, loop=None, round_methods=None, allow_superstep
         examples = tuple(torch.empty_strided(x.shape, x.stride(), device=x.device, dtype=x.dtype)
                          for x in specs)
         advance = compiled_round(loop.step, examples, round_methods)
+
+    audit = os.getenv('BASICMODEL_MLX_FIRST_DIFF') == '1'
+    device = inputs[0].device
+
+    def reference_input(x):
+        if not isinstance(x, mx.array):
+            return x
+        packed = mx.contiguous(x)
+        mx.eval(packed)
+        return torch.from_dlpack(packed).to(device)
 
     class Trace(torch.fx.Interpreter):
         def run_node(self, node):
@@ -428,6 +491,7 @@ def compile_step(step, inputs, *, loop=None, round_methods=None, allow_superstep
                 if single
                 else None
             )
+            original = args
             work = dtype
             if (
                 single
@@ -452,7 +516,12 @@ def compile_step(step, inputs, *, loop=None, round_methods=None, allow_superstep
             out = _lower(mx, op, args, kwargs, work, tuple(value.shape) if single else None)
             if single and out.shape != tuple(value.shape):
                 raise ValueError(f"{op} produced {out.shape}, expected {tuple(value.shape)}")
-            return out.astype(dtype) if single and out.dtype != dtype else out
+            result = out.astype(dtype) if single and out.dtype != dtype else out
+            if audit:
+                # The FX graph already includes its AMP casts.
+                with torch.no_grad(), torch.autocast(device.type, enabled=False):
+                    _check_lowering(node, original, kwargs, result, reference_input)
+            return result
 
     def _superstep():
         raw = os.getenv("BASICMODEL_MLX_SUPERSTEP", "4")
@@ -475,6 +544,10 @@ def compile_step(step, inputs, *, loop=None, round_methods=None, allow_superstep
             for ok in trace.bounds.values():
                 trace.valid = trace.valid & mx.all(ok)
             return (*result, trace.valid)
+        if audit:
+            # Force one op at a time only in the diagnostic. Evaluating
+            # intermediate arrays inside mx.compile would leak tracers.
+            return run
         step_1 = mx.compile(run)
         k = _superstep() if allow_superstep else 1
         if k <= 1:
@@ -1030,12 +1103,12 @@ class NativeRuntime:
         mx.eval(*live_arrays, valid)
         valid_t = torch.from_dlpack(valid)
         if valid_t.device != device:
-            valid_t = valid_t.to(device)
+            valid_t = valid_t.to(device, non_blocking=True)
         current().require(valid_t, "MLX scan assertion or index overflow")
         outputs = []
         for a in live_arrays:
             t = torch.from_dlpack(a)
-            outputs.append(t if t.device == device else t.to(device))
+            outputs.append(t if t.device == device else t.to(device, non_blocking=True))
         elapsed = time.perf_counter() - bound
         self.last_call = {
             "rebuilt": rebuild,

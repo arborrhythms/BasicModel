@@ -502,7 +502,13 @@ def where_match(wires, grid, axes, sharpness, *, tiled=False, tile_elements=None
             for lo, hi, axis, inverse in compact:
                 d = (rows[..., None, lo:hi] - axis).norm(dim=-1)
                 term = d if inverse is None else d.index_select(-1, inverse)
-                total = term if total is None else total + term
+                # These norm pages belong only to this no-grad tile. Consume
+                # the axes in order without allocating another full sum.
+                if total is None:
+                    total = term
+                else:
+                    total.add_(term)
+                del term, d
             return total
         return sum((rows[..., None, lo:hi] - points[:, lo:hi]).norm(dim=-1) for lo, hi in axes)
 
@@ -547,10 +553,17 @@ def _where_tiles(wires, grid, distances, sharpness, elements=1 << 21, *, text_ra
     result = grid.new_empty(len(rows), hi - lo, dtype=torch.promote_types(wires.dtype, grid.dtype))
     for offset in range(0, len(rows), step):
         tile = rows[offset:offset+step]
-        probabilities = torch.softmax(-sharpness * distances(tile, grid), -1)
+        reuse = not torch.is_grad_enabled() and text_range is not None
+        delta = distances(tile, grid)
+        probabilities = torch.softmax(delta.mul_(-sharpness) if reuse else -sharpness * delta, -1)
+        del delta
         if text_range is not None:
             nearest = probabilities.argmax(-1)
             keep = tile.ne(0).any(-1) & (nearest >= lo) & (nearest < hi)
+            if reuse:
+                torch.mul(probabilities[:, lo:hi], keep[:, None], out=result[offset:offset+step])
+                del probabilities
+                continue
             probabilities = probabilities[:, lo:hi] * keep[:, None]
         result[offset:offset+step].copy_(probabilities)
         del probabilities
