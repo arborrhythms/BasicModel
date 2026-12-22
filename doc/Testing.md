@@ -15734,3 +15734,44 @@ MODEL_COMPILE=inductor python test/bench_tree_pump.py --batch-size 48 --sentence
 python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128 --out "$(mktemp -d)/receipts"
 MODEL_COMPILE=inductor python test/bench_tree_pump.py --batch-size 16 --sentences-per-brick 4 --seed 1894309717 --sigma-pi-cost-critic --bricks 2 --profile-rounds
 ```
+
+## ArborStudio re-verification (87587e8c01)
+
+Merged `origin/codex/chooser-deferred-inverses-and-metal-oom` (`3d45c345ee`:
+`K=8` sparse Attention `Ports` in `bin/AttentionRF.py` with 4 wide-RF
+candidate seats per layer, brick-frozen composed control inverses,
+`worldModelInversion`, tiled `PyramidMatch.match`, and native sample
+clocks) cleanly into `main` at `87587e8c01`.
+
+**CPU verification:** `207` focused tests green across
+`test_attention_rf.py`, `test_online_credit.py`, `test_metal_gates.py`,
+`test_item135_symbol_access.py`, `test_doc_links.py`, and
+`test_document_covers.py` (`206 passed, 1 failed` without
+`OMP_NUM_THREADS=1`; `test_tiled_pyramid_preserves_lane_reduction` hit a
+1-ULP OpenMP reduction difference between `B=4` and `B=1` on CPU, and
+`test_attention_rf.py` passed `7 passed` with `OMP_NUM_THREADS=1`).
+
+Ran all 5 sequential Metal gates on `ArborStudio.local` (`MPS bf16`,
+`OMP_NUM_THREADS=1`, `PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35`, `LOW=0.30`,
+`PYTHONPATH=/private/tmp/arbor-mx:bin:test`, logs in
+`/tmp/int-arbor-sparse-attn/`, host load avg `4.78–5.92`):
+
+| Gate | Exit | Elapsed | Load avg | Result |
+|---|---:|---:|---|---|
+| `1_metal_gates` (`MODEL_COMPILE=none`) | 0 | 19 s | 4.78–4.97 | **PASS** — **`24 passed in 17.18s`** (all MPS Metal gates including `test_motor_journal_packs_only_addressable_fields_and_matches_full_receipt` at `atol=0, rtol=0`). |
+| `2_packed_wff` (`inductor`, `B=48 S=4`, 4 bricks, seed `747447410`) | 1 | 21 s | 4.97–5.19 | FAIL — Brick 0 OOM (`8.44 GiB` allocated + `1.54 GiB` other > `9.83 GiB` limit): 256 B request at `bin/WffCompiler.py:205` and 512 B request in `bin/BreakPacket.py:263` (`BreakPacket._fold`). |
+| `3_parity_sigma_steps` (`mlx-brick`, trial `1958787893`, `--audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128`) | 1 | 64 s | 5.19–5.37 | FAIL — `bin/NativeScan.py:1179` (`execute`) raised `ValueError: Expected zero byte_offset` during `torch.from_dlpack(x)` on a returned MLX array before parameter comparison ran. |
+| `4_profile_b16` (`inductor`, `B=16 S=4`, 2 bricks, seed `1894309717`, `--profile-rounds`) | 0 | 38 s | 5.37–5.39 | **PASS** — `0` warm graphs at `0.35` watermark (prior baseline ran at `0.60`). Brick 1 **`35.57 w/s`** / **`7.09 sent/s`** (`7.478 s`, `input_reconstruction=0.635260`, `alloc=2,782.6 MiB`, `driver=8,628.0 MiB`) vs prior `a563ea7c94` `31.20 w/s` / `6.22 sent/s` (`8.526 s`). |
+| `5_speed_fuse8` (`mlx-native`, `MLX_MAX_FUSE_DISTANCE=8`, `SUPERSTEP=4`, `EVAL_EVERY=16`, `LAYOUT_CAPACITY=64`, `B=48 S=4`, 10 bricks, `--prewarm-native --require-warm`) | 0 | 174 s | 5.39–5.92 | **PASS** — `0` warm graphs, **`0` warm rebuilds** across all 10 warm bricks (`B0 184.52 w/s`, **`160.15 w/s` steady B1–B9**, range `147.91–168.60 w/s`, `alloc=4,078.4–4,241.3 MiB`, `driver=9,008.4–9,134.0 MiB`, `mlx_pk=4,612.9 MiB`, ~`+960 MiB` above `8ad2e4223e`'s `3,653.1 MiB` peak at load `2.27–2.63`). |
+
+### Brick 1 profile comparison (`4_profile_b16`, `B=16 S=4`, `156` rounds)
+
+| Metric | Prior `a563ea7c94` (`0.60` cap) | `87587e8c01` (`0.35` cap) | Change |
+|---|---:|---:|---|
+| Brick 1 throughput | `31.20 w/s` / `6.22 sent/s` (`8.526 s`) | **`35.57 w/s` / `7.09 sent/s` (`7.478 s`)** | **`+14.0%`** (`-1.048 s`) |
+| `OperatorCritic.corrections` | `883.89 ms` (`312` calls) | **`162.22 ms` (`156` calls)** | **`5.4×` faster** |
+| `LocalTrainingStep._online_credit` (excl.) | `529.53 ms` (`156` calls) | **`179.18 ms` (`156` calls)** | **`3.0×` faster** |
+| `_choose_round` (excl.) | `1,078.03 ms` (`156` calls) | **`382.41 ms` (`156` calls)** | **`2.8×` faster** |
+| `cost_pi_inverse` | `21.95 ms` (`1` call) | **`10.49 ms` (`2` calls)** | **`2.1×` faster** |
+| `commit` | `28.47 ms` (`1` call) | **`21.95 ms` (`1` call)** | **`1.3×` faster** |
+| Core 3 (`_choose_round + corrections + _online_credit`) | `2,491.45 ms` | **`723.81 ms`** | **`3.4×` faster (`-1.77 s`/brick)** |

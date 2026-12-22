@@ -42,14 +42,15 @@ Metal and check robustness across trials, especially the 16/32 pronouns.
 **Item 1.0 sign-off** · [Local-only training and ArborStudio verification](doc/Testing.md#item-10-local-only-training-and-resident-replay).
 Local learning is the default. Keep twoWayPump, parallel WFF and dynamic
 refill opt-in pending hardware verification. In the
-[ArborStudio re-verification (`cadd8a61eb`)](doc/Testing.md#arborstudio-re-verification-cadd8a61eb),
-both prior `test_metal_gates.py` MPS failures **passed** (`23/24`),
-`Models.py:22595` `KeyError: torch.float64` **cleared** (Brick 0 passed with
-`42` cold graphs), and Stage 5 passed on CPU (`52/52` resolved, `28/52`
-correct, `4/4` conflict on both schedules). Recheck the CPU-first audit cast, per-bank
-sample counts and warm graph stability on Metal after the opening split.
-Repeat with [sparse Attention](doc/Testing.md#sparse-attention-and-brick-inverses)
-and check the larger persistent LTM witness allocation at deployment capacity.
+[ArborStudio re-verification (`87587e8c01`)](doc/Testing.md#arborstudio-re-verification-87587e8c01),
+`1_metal_gates` **passed** (`24/24` MPS Metal gates at `atol=0, rtol=0`),
+`4_profile_b16` **passed** (`35.57 w/s`, `3.4×` faster core credit+choose
+pole at `0.35` watermark, `0` warm graphs), and `5_speed_fuse8` **passed**
+(`160.15 w/s` steady B1–B9, `0` warm rebuilds, `mlx_pk=4,612.9 MiB` under
+load `5.4–5.9`). Two Metal blockers remain: `bin/NativeScan.py:1179` raises
+`ValueError: Expected zero byte_offset` in `torch.from_dlpack(x)` during
+`3_parity_sigma_steps`, and `2_packed_wff` still OOMs in Brick 0 (`8.44 +
+1.54 GiB > 9.83 GiB` at `WffCompiler.py:205` / `BreakPacket._fold`).
 
 - [ ] Run the graduation command and the [MLX flag matrix](test/sweep_mlx_flags.py) on ArborStudio. Require zero replay rebuilds, including the first measured brick (fixed `200 w/s` gate dropped by Alec, 2026-12-22; `192.16 w/s` steady accepted with throughput still tracked). Compare resident execution and publication at 128, 1024 and 0 MiB. Require exact place parity and verify the [ordered placement reduction](doc/Testing.md#dynamic-descent-and-opening-placement) on Metal. Use the frame audit to locate any surviving Brick 1 amplification. The first norm difference alone did not reproduce it on CPU.
 - [ ] Confirm both dynamic drain policies preserve occurrence selection, support, credit and publication. Check sample 5 lane 1 on the historical trial, then compare idle work, throughput and WFF completions on matched streams.
@@ -131,7 +132,7 @@ Standing rules:
 ### Active Items
 
 - **1.0.** [Graduation checklist](#assigned-to-codex-finish-item-10). Move to Done after CPU and ArborStudio sign-off.
-  - Latest status (`cadd8a61eb`, [ArborStudio receipt](doc/Testing.md#arborstudio-re-verification-cadd8a61eb)): `0_mps_metal_gates` `23/24` (both prior MPS failures passed; only new `check_ring_parity.py:28` `left.double()` fails), `1_packed_wff` **cleared** `Models.py:22595` `float64` (Brick 0 passed at `graphs: 42`, `3.15 GiB`; Brick 1 hit 5 warm recompiles and `+5.5 GiB` jump to `8.65 GiB`, OOM at `WffCompiler.py:205`), `5_parity_sigma_steps` isolated **`+45/+65` extra `sigma.0` receipts + `+1` extra step** (`[47]` vs `[46]`, `[67]` vs `[66]`) between `sequential` and `mlx-brick`, `6_parity_first_diff` cleared `WhereEncoding` sine (next op: `sin_3` `5.82e-11`). Earlier `8ad2e4223e` receipt kept `2_mlx_brick_128` PASS (`warm_drv=8,053.4–8,210.2 MiB`) and `4_speed_fuse8` PASS (`189.79 w/s` steady). Stage 5 paired CPU run (`0dbec83583`, [receipt](doc/Testing.md#paired-publication-and-antecedents)) **passed** both schedules at **`52/52` resolved / `28/52` correct / `4/4` conflict** (`196/196` retained requests).
+  - Latest status (`87587e8c01`, [ArborStudio receipt](doc/Testing.md#arborstudio-re-verification-87587e8c01)): `1_metal_gates` **PASS** (`24/24` MPS gates, `atol=0, rtol=0`), `4_profile_b16` **PASS** (`35.57 w/s` / `7.09 sent/s`, `7.478 s`, `0` warm graphs at `0.35` cap; `corrections` `883.89 → 162.22 ms` [`5.4×`], `_online_credit` `529.53 → 179.18 ms` [`3.0×`], `_choose_round` `1,078.03 → 382.41 ms` [`2.8×`]), `5_speed_fuse8` **PASS** (`B0 184.52 w/s`, **`160.15 w/s` steady B1–B9**, `0` warm rebuilds, `mlx_pk=4,612.9 MiB` under load `5.4–5.9`). Two Metal blockers remain: `3_parity_sigma_steps` hits `bin/NativeScan.py:1179` `ValueError: Expected zero byte_offset` in `torch.from_dlpack(x)`, and `2_packed_wff` Brick 0 OOMs (`8.44 + 1.54 GiB > 9.83 GiB`, `bin/WffCompiler.py:205` / `BreakPacket._fold`). Prior `cadd8a61eb` receipt kept at [Testing](doc/Testing.md#arborstudio-re-verification-cadd8a61eb); Stage 5 paired CPU run (`0dbec83583`, [receipt](doc/Testing.md#paired-publication-and-antecedents)) passed both schedules at `52/52` resolved / `28/52` correct / `4/4` conflict.
   - *Resolved on `1ab7a00d71`:* `native_observer` multi-sentence overwrite ([identity_measurement.py](test/identity_measurement.py)) and `compose.silence` zero-word loophole ([Models.py](bin/Models.py)). *Resolved on `3ce2ea52e1`:* `twoWayPump` delayed reconstruction error (`ReturnPath.request`), `world_weight(beta)` gating, `focus_idea` amplitude preservation, row-level `WorldReceipts` masking (keep `twoWayPump=false` opt-in until paired Stage 5 at `--batch-size 4` passes).
   - Pre-`close-item10` MLX/Metal facts kept in scope: `BASICMODEL_MLX_CACHE_LIMIT_MIB` (`128` vs `1024` vs `0`), `BASICMODEL_MLX_WIRED_LIMIT_MIB` (re-test standalone without `KEEP_CACHES=1`), `BASICMODEL_MPS_KEEP_CACHE=1 BASICMODEL_MLX_KEEP_CACHE=0` default (`4adbb3fdb3`), `SUPERSTEP=4, EVAL_EVERY=16, LAYOUT_CAPACITY=64` defaults (`96df00d439`), `profile.log` host callers (`WhereRegistry.py:155:point_band`, `WordSurfaces.py:107:spelling_sources`, `BasicPercepts.py:2087:_codes_for`, `BasicPercepts.py:2036:subspace_bounds`, `_spelling_geometry`, `QueryWork.__init__`), and ExecuTorch 1.6.0 `mlx` delegate check ([evidence](doc/Testing.md#executorch-160-mlx-delegate-interpretation-not-mxcompile)).
   - Open bugs & test hygiene moved to [FutureWork (Claude)](doc/FutureWork.md#deferred-bugs-and-test-hygiene-from-items-10-and-05-assigned-to-claude-2026-12-20).
