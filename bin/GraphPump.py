@@ -149,8 +149,11 @@ def idea_code(focus, basis):
     engaged. Where and when it looks is inside that content."""
     named = (focus > 0).any(-1).sum(1, keepdim=True)
     widths = [len(w) for w in basis]
-    centroid = torch.cat([(x.float().transpose(1, 2) @ w.float()).flatten(1)
-                          for x, w in zip(focus.split(widths, 1), basis, strict=True)], 1)
+    # Keep the same chart as AttentionNetwork.field_read. Explicit float()
+    # alone still lets AMP cast the matrix product during page recording.
+    with torch.autocast(focus.device.type, enabled=False):
+        centroid = torch.cat([(x.float().transpose(1, 2) @ w.float()).flatten(1)
+                              for x, w in zip(focus.split(widths, 1), basis, strict=True)], 1)
     code = (.5 + .5 * centroid / named.clamp_min(1)).clamp(0., 1.)
     return torch.where(named > 0, code, 0.).detach()
 
