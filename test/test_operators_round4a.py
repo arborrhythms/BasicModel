@@ -43,7 +43,8 @@ def test_one_presentation_updates_detached_context_at_the_close(eager_reading, m
         # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
         from nomination_fixtures import nominated_forms
         nominated_forms(model, texts)
-        opt = torch.optim.SGD(model.parameters(), lr=0.0)
+        # The model's own learner, at a zero rate: the close still publishes.
+        opt = model.getOptimizer(lr=0.0)
         batch = model.inputSpace.prepInput(texts)
         for _ in range(2):
             model.runBatch(batch_override=(batch, batch), batchSize=len(texts), optimizer=opt, train=True)

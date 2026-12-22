@@ -157,14 +157,17 @@ def test_checkpoint_restores_optimizer_counters_and_rng(
     Language.TheGrammar._configured = False
     restored, _ = Models.BasicModel.from_config(str(cfg), data=Models.TheData)
     assert restored.load_weights(str(path), require_match=True)
-    opt = restored.getOptimizer(lr=1e-4)
+    opt = restored.getOptimizer(lr=5e-5)
     assert restored.environment.training_step_count == model.environment.training_step_count
     assert restored.environment.train_batches_seen == 7
     assert restored.environment.epoch_batches_seen == 1
     assert restored.environment.resume_batches_to_skip == 1
     assert restored.environment.checkpoint_batch_size == 2
     assert torch.equal(torch.get_rng_state(), saved_rng)
-    assert opt.state_dict()["state"]
+    # The trainer is the local session (4011121613): its saved state is its
+    # rate, restored from the checkpoint over the one it was built with.
+    assert saved["optimizer_state"] == dict(local_learning=1, lr=1e-4)
+    assert opt.state_dict() == saved["optimizer_state"]
     with pytest.raises(ValueError, match="different batch size"):
         restored.runEpoch(optimizer=opt, batchSize=1,
                           split="train", max_batches=1)

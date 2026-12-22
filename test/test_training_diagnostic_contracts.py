@@ -36,43 +36,6 @@ def test_unused_operator_sample_preserves_opposition():
 
 
 
-def _xor_model(monkeypatch):
-    import Models
-    from data import TheData
-    from util import init_config, init_device
-    monkeypatch.setenv("MODEL_COMPILE", "none")
-    init_device("cpu")
-    config = str(ROOT / "data/MM_text.xml")
-    init_config(path=config, defaults_path=str(ROOT / "data/model.xml"))
-    TheData.load("xor")
-    return Models.BaseModel.from_config(config, data=TheData)[0]
-
-
-
-
-def test_diagnostic_failure_does_not_abort_real_training(monkeypatch):
-    model = _xor_model(monkeypatch)
-    model.branch_diagnostics_every = 1
-    model.loss.reconstruction_scale = .25
-    optimizer = model.getOptimizer(lr=1e-4)
-    calls = []
-    original = optimizer.step
-    def step(*a, **kw):
-        calls.append(None)
-        return original(*a, **kw)
-    optimizer.step = step
-    def unavailable(*a, **kw):
-        raise FloatingPointError("diagnostic probe failure")
-    monkeypatch.setattr(model, "ownership_gradient_diagnostics", unavailable)
-    inputs, outputs = next(iter(model.inputSpace.data.data_loader(split="train", num_streams=2)))
-    batch = (model.inputSpace.prepInput(inputs), model.outputSpace.prepOutput(outputs))
-    with pytest.warns(RuntimeWarning, match="diagnostic probe failure"):
-        result, _ = model.runBatch(train=True, batchSize=2, split="train", optimizer=optimizer,
-                                   batch_override=batch)
-    assert result is not None and calls == [None]  # This model has no serial compose.
-    model.End()
-
-
 def test_query_signatures_use_only_checked_subsystems():
     from AccessibleMind import Subsystem, check_access
     from Queries import BUILTIN_QUERIES

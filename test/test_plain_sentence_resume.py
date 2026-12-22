@@ -1,7 +1,9 @@
 """A checkpoint records completed sentences, even when a lane rewinds."""
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
+import torch
 
 from data import SentenceStreamDataset
 from test_item10_sentence_bricks import _install_space_cut
@@ -13,6 +15,7 @@ def test_plain_sentence_resume(tmp_path, monkeypatch, width):
     texts = list('abcdefghijklmnop')
     seen = []
     batches = []
+    rings = []
 
     def create():
         model = student()
@@ -29,8 +32,17 @@ def test_plain_sentence_resume(tmp_path, monkeypatch, width):
             rows = kw['source_rows']
             seen.append(rows)
             batches.append(kw["batchNum"])
-            if width > 1:
-                model._last_stream_completed = [len(rows[0]), 1]
+            replay = getattr(model, '_packed_replay', None)
+            if replay is not None:
+                # A multi-sentence brick is read from the sentence ring,
+                # which a brick leaves only by its stream receipt: the
+                # pump's count of the sentences each lane completed,
+                # delivered with the brick's packet.
+                rings.append(replay)
+                packet = model.environment.packet
+                completed = torch.tensor([len(lane) for lane in rows])
+                with packet.brick(len(rows), completed.device):
+                    replay.propose(completed, packet, partial(setattr, model, '_last_stream_completed'))
             return None, None
 
         monkeypatch.setattr(model, 'runBatch', consume)
@@ -40,7 +52,13 @@ def test_plain_sentence_resume(tmp_path, monkeypatch, width):
     model = create()
     try:
         model.runEpoch(optimizer=object(), batchSize=2, max_batches=1)
-        assert seen == [[list(range(width)), list(range(8, 8 + width))]]
+        # Each lane opens at its own start with whole sentences in order,
+        # as many as the brick's schedule admits, at most its width.
+        first, = seen
+        assert [lane[0] for lane in first] == [0, 8]
+        assert all(lane == list(range(lane[0], lane[0] + len(lane))) and 1 <= len(lane) <= width
+                   for lane in first)
+        assert bool(rings) == (width > 1)
         model.save_weights(path)
         model.runEpoch(optimizer=object(), batchSize=2, max_batches=1)
         uninterrupted = seen.pop()
@@ -52,7 +70,10 @@ def test_plain_sentence_resume(tmp_path, monkeypatch, width):
         assert model.load_weights(path, require_match=True)
         model.runEpoch(optimizer=object(), batchSize=2, max_batches=1)
         assert (seen[1], batches[1]) == (uninterrupted, next_batch)
-        assert seen[1] == [list(range(width, 2 * width)), list(range(9, 9 + width))]
+        # The reloaded cursor resumes each lane at the sentence after its
+        # last completed one.
+        assert [lane[0] for lane in seen[1]] == [lane[-1] + 1 for lane in first]
+        assert all(lane == list(range(lane[0], lane[0] + len(lane))) for lane in seen[1])
     finally:
         model.End()
 

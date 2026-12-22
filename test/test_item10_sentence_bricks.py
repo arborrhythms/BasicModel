@@ -88,10 +88,16 @@ def test_one_slot_preserves_forward_and_gradients():
         model = student()
         try:
             model.train()
-            out = model.understand(model.inputSpace.prepInput(batch[0]))
+            # What the read teaches is what it proposes to the local session
+            # (4011121613), gathered and not yet committed.
+            session = model.getOptimizer()
+            session.clear()
+            with torch.no_grad():
+                out = model.understand(model.inputSpace.prepInput(batch[0]))
             loss = out.input_reconstruction.sentence_costs
-            loss.sum().backward()
-            grads = {name: p.grad.detach().clone() for name, p in model.named_parameters() if p.grad is not None}
+            names = {p: name for name, p in model.named_parameters()}
+            grads = {names[p]: {objective: change.detach().clone() for objective, change in group.items()}
+                     for p, group in session.changes.items()}
             return loss.detach(), grads
         finally:
             model.End()
@@ -103,6 +109,7 @@ def test_one_slot_preserves_forward_and_gradients():
     first, grads = read(original)
     second, actual = read(packed[0][:3])
     assert grads and torch.equal(first, second)
+    assert any(change.ne(0).any() for group in grads.values() for change in group.values())
     torch.testing.assert_close(actual, grads, atol=0, rtol=0)
 
 
@@ -261,13 +268,18 @@ def test_multi_sentence_brick_streams_lanes_and_skips_ltm(monkeypatch):
         if store is not None:
             from reading_fixtures import wrap_ltm_method
             wrap_ltm_method(store, 'write_wff', lambda write, target: lambda *a, **kw: writes.append(1), monkeypatch)
+        # The trainer is the local session (4011121613): one commit closes
+        # the brick, and what it publishes is the proposals it gathered.
         steps = []
+        commit = opt.commit
+        names = {p: name for name, p in model.named_parameters()}
 
         def capture_step(*a, **kw):
-            steps.append({n: p.grad.detach().clone() for n, p in model.named_parameters() if p.grad is not None})
-            return None
+            steps.append({names.get(p, 'buffer'): sum(group.values()).detach().clone()
+                          for p, group in opt.changes.items()})
+            return commit(*a, **kw)
 
-        monkeypatch.setattr(opt, 'step', capture_step)
+        monkeypatch.setattr(opt, 'commit', capture_step)
         monkeypatch.setattr(model, 'getOptimizer', lambda *a, **kw: opt)
         monkeypatch.setattr(model, '_place_observations', lambda *a, **kw: None)
         monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', False)
@@ -475,16 +487,21 @@ def test_stream_brick_per_sentence_budget_forces_rollover(monkeypatch, tmp_path)
 
         monkeypatch.setattr(StreamBrick, 'build_lane_stream_plan', spy_build)
         seen_completed = []
-        orig_rewind = ds.rewind_stream_brick
+        # The local trainer reads its bricks through a producer on a private
+        # cursor (c088199a9a): the receipt it publishes, not a rewind of the
+        # dataset, carries what each lane completed.
+        import InputWorkers
+        orig_publish = InputWorkers.SentenceProducer.publish
 
-        def spy_rewind(brick, completed_counts):
+        def spy_publish(producer, cursor, brick, completed=None):
+            assert producer.dataset is ds
             assert len(built_plans) == 1
             limit0 = stream_sentence_limit(16, built_plans[0], torch.zeros(2, dtype=torch.long))
             assert limit0.tolist() == [12, 12]
-            seen_completed.append(list(completed_counts))
-            return orig_rewind(brick, completed_counts)
+            seen_completed.append(list(completed))
+            return orig_publish(producer, cursor, brick, completed)
 
-        monkeypatch.setattr(ds, 'rewind_stream_brick', spy_rewind)
+        monkeypatch.setattr(InputWorkers.SentenceProducer, 'publish', spy_publish)
         model.runEpoch(optimizer=opt, batchSize=2, split='train', max_batches=1)
         assert seen_completed == [[2, 2]]
         assert ds._stream_steps == [2, 2]

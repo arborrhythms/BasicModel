@@ -82,8 +82,6 @@ def test_free_trial_uses_no_reference_or_offsets_and_keeps_identity_audit(monkey
             assert 'output.clause_score_function' in terms
         audit = model.ownership_gradient_diagnostics(optimizer)
         assert audit['conflicts'] == 0 and audit['mode'] == 'projection'
-        from SentenceTraining import gradient_receipt
-        assert gradient_receipt(model)['projection']
     finally:
         model.End()
 

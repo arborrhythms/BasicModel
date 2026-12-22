@@ -52,7 +52,7 @@ def test_frozen_lookup_does_not_admit_symbol_concept_pairs():
 
 
 @pytest.mark.usefixtures('taught_models')
-def test_actual_serial_leaf_pairs_forms_and_meanings_and_perception_owns_forms(eager_reading, monkeypatch):
+def test_actual_serial_leaf_pairs_forms_and_meanings(eager_reading, monkeypatch):
     from test_mm_xor import _fresh_model
     model, _, _ = _fresh_model('data/XOR_grammar.xml')
     model.train()
@@ -98,12 +98,8 @@ def test_actual_serial_leaf_pairs_forms_and_meanings_and_perception_owns_forms(e
     # bare forward; a zero rate keeps the weights as they were.
     batch = model.inputSpace.prepInput(texts)
     model.runBatch(batch_override=(batch, batch), batchSize=len(texts),
-                   optimizer=torch.optim.SGD(model.parameters(), lr=0.0), train=True)
+                   optimizer=model.getOptimizer(lr=0.0), train=True)
     assert cb.mereology.placement_witnesses[words[rows>=0]].gt(0).all()
-    opt = model.getOptimizer(lr=.01)
-    groups = model.objective_parameter_groups(opt)
-    assert any(p is model.perceptualSpace.subspace.what.W for p in groups['reconstruction'])
-    assert all(p is not model.perceptualSpace.subspace.what.W for p in groups['output'])
 
 
 def test_readback_audit_distinguishes_code_priming_and_ties():

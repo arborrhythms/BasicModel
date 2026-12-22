@@ -207,18 +207,6 @@ def test_think_constructs_the_root_answer_through_output(loop_model):
 
 
 
-def test_branch_gradient_diagnostics_read_without_update(loop_model):
-    m = loop_model
-    optimizer = m.getOptimizer(lr=.001)
-    m.runBatch(train=True, optimizer=optimizer, batchSize=2, batch_override=_loop_batch(m))
-    before = [p.detach().clone() for p in m.parameters()]
-    report = m.ownership_gradient_diagnostics(optimizer)
-    assert report['conflicts'] == 0 and report['parameters']
-    assert all(set(row['writers']) <= {'R', 'A'} for row in report['parameters'])
-    assert all(torch.equal(p, old) for p, old in zip(m.parameters(), before))
-
-
-
 def _prime_discourse(m, batch, sentences=2):
     # Explicit external meanings for temporal API tests. These fixtures do
     # not manufacture observations as a side effect of non-bracket forward.
@@ -312,19 +300,21 @@ def test_retired_synthesis_operators_are_absent_and_checkpoint_keys_are_reported
 
 
 
-def test_answer_path_modules_join_the_live_optimizer_and_move(loop_model):
+def test_answer_path_modules_join_the_live_session_and_move(loop_model):
     m = loop_model
-    optimizer = m.getOptimizer(lr=.001)
-    m.runBatch(train=True, optimizer=optimizer, batchSize=2, batch_override=_loop_batch(m))
-    ids = [id(p) for group in optimizer.param_groups for p in group['params']]
-    from learner_fixtures import local_ids
-    # Each policy parameter has one learner: the optimizer, once, or (under
-    # the inverse session) its own Sigma/Pi stage.
-    local = local_ids(m)
+    session = m.getOptimizer(lr=.001)
+    m.runBatch(train=True, optimizer=session, batchSize=2, batch_override=_loop_batch(m))
+    # Each policy parameter has one learner, the local session that trains
+    # the model: it holds the chooser that owns them, answer readers built
+    # during the batch included, and no parameter is left on autograd or in
+    # an optimizer's group.
     policy = tuple(m.languageSpace.generate_parameters())
-    assert all(ids.count(id(p)) == 1 or (id(p) in local and id(p) not in ids) for p in policy)
-    groups = m.objective_parameter_groups(optimizer)
-    assert {id(p) for p in policy} - local <= {id(p) for p in groups['output']}
+    chooser = m.languageSpace.language_layer.operation_layer.chooser
+    assert policy and m._inverse_session is session
+    assert chooser._local_session is session
+    owned = {id(p) for p in chooser.parameters()}
+    assert all(id(p) in owned and not p.requires_grad for p in policy)
+    assert not [p for group in session.param_groups for p in group['params']]
     m.to(dtype=torch.float64)
     assert all(p.dtype == torch.float64 for p in policy)
 

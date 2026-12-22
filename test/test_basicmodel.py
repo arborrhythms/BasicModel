@@ -2101,11 +2101,12 @@ class TestVocabSaveRestore(unittest.TestCase):
             self.assertNotEqual(len(emb2.inverse_table), len(vocab_before))
 
             parameter = emb2._basis.W
-            optimizer = m2.getOptimizer(lr=1e-3)
+            # A local session is bound before the load, as a resumed run
+            # binds one; it holds no parameter groups to keep in step.
+            m2.getOptimizer(lr=1e-3)
             # Single-artifact load preserves the declared physical owner.
             self.assertTrue(m2.load_weights(ckpt_path))
             self.assertIs(emb2._basis.W, parameter)
-            self.assertTrue(any(p is parameter for g in optimizer.param_groups for p in g['params']))
             emb2 = m2.perceptualSpace.vocabulary
             self.assertEqual(list(emb2.inverse_table), vocab_before)
             # Embedding shapes / values must match.

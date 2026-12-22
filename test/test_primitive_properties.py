@@ -103,27 +103,33 @@ def test_property_reverse_distributes_only_to_its_primitive_members():
     assert int(torch.count_nonzero(reverse)) == 2
 
 
-def test_word_read_trains_definitions_and_preserves_ordered_witness(tmp_path):
+def test_word_read_reads_definitions_and_preserves_ordered_witness(tmp_path):
     from test_wholespace_property_migration import _small_property_model
     model = _small_property_model(tmp_path)
     ws = model.wholeSpace
     counts = ws.stage_word_primitives([['Ab', '7']], torch.ones(1, 2, dtype=torch.bool))
-    event = ws.compute_word_property_event(counts[:, 0])
-    event.square().sum().backward()
     primitive = ws.subspace.what.primitive_properties
-    assert primitive.members.grad is not None
-    assert primitive.members.grad[:, [65, 98]].abs().sum() > 0
+    # The definitions are taught, not descended (no parameter is under
+    # autograd): the word's event is a function of the definitions of its own
+    # bytes, and of no other byte's.
+    with torch.no_grad():
+        event = ws.compute_word_property_event(counts[:, 0]).clone()
+        kept = primitive.members.detach().clone()
+        primitive.members[:, [120, 121]] += .25
+        torch.testing.assert_close(ws.compute_word_property_event(counts[:, 0]), event, rtol=0, atol=0)
+        primitive.members.copy_(kept)
+        primitive.members[:, [65, 98]] += .25
+        assert not torch.equal(ws.compute_word_property_event(counts[:, 0]), event)
+        primitive.members.copy_(kept)
     assert counts[0, 0].sum() == 2
     assert counts[0, 1, :, 55].sum() == 1
     assert ws._staged_word_property_spans[0, 0, 0].tolist() == [0, 1]
 
 
-def test_property_definition_has_one_optimizer_and_checkpoint_owner(tmp_path):
+def test_property_definition_has_one_checkpoint_owner(tmp_path):
     from test_wholespace_property_migration import _small_property_model
     model = _small_property_model(tmp_path)
     primitive = model.wholeSpace.subspace.what.primitive_properties
-    optimizer = model.getOptimizer(lr=.001)
-    assert sum(p is primitive.members for g in optimizer.param_groups for p in g['params']) == 1
     keys = [k for k, v in model.state_dict().items() if v.data_ptr() == primitive.members.data_ptr()]
     assert len(keys) == 1
     with torch.no_grad():
@@ -201,7 +207,7 @@ def test_grounded_read_has_one_owner_and_checkpoint_keeps_native_events(tmp_path
     parameter = cs.order_zero.value
     held = sum(p is parameter for g in optimizer.param_groups for p in g['params'])
     assert held == 0
-    assert len([t for t in model._inverse_session.sparse if t.cs is cs]) == 1
+    assert model._inverse_session is optimizer and not parameter.requires_grad
     members = order_zero_reads(cs)
     assert members
     evidence = carrier._concept_activations.clone()

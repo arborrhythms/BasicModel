@@ -42,7 +42,9 @@ def test_seconds_against_an_mlp_layer(device, lesson):
     stack = lesson['intuit_map']
     width, hidden = stack.inputs, stack.hidden
     import copy
-    pair = copy.deepcopy(stack).to(device)
+    # A built model's stack is off the tape (local learning): the copy is
+    # timed through a backward of its own, as the MLP beside it is.
+    pair = copy.deepcopy(stack).to(device).requires_grad_(True)
     # The same weights: the Pi's two lanes by the hidden width, then the Sigma.
     mlp = torch.nn.Sequential(torch.nn.Flatten(-2), torch.nn.Linear(2*width, hidden),
                               torch.nn.ReLU(), torch.nn.Linear(hidden, width)).to(device)

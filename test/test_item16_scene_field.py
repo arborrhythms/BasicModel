@@ -349,8 +349,10 @@ def test_c5_charged(model, monkeypatch):
 
     def gradient(model_, errors, field, record):
         """Inside a training opening: the image's term with the image
-        taken as empty, and its gradient at the Sigma of order zero."""
-        if record['back'] is None or not torch.is_grad_enabled():
+        taken as empty. No gradient is taken of it: the local session
+        teaches the Sigma of order zero (4011121613), and what a training
+        read of the image moves there is read after the read."""
+        if record['back'] is None or not model_.training:
             return
         saved = model_.inputSpace._scenes
         model_.inputSpace._scenes = [() for _ in saved]
@@ -360,11 +362,7 @@ def test_c5_charged(model, monkeypatch):
         finally:
             model_.inputSpace._scenes = saved
         term = empty._value(empty._terms['reconstruction_order_zero.image'])
-        sigma = owner.order_zero
-        weights = sigma.value if sigma.four_routes is None else sigma.four_routes
-        grad = (torch.autograd.grad(term, weights, retain_graph=True, allow_unused=True)[0]
-                if term.requires_grad else None)
-        reached.append((float(term.detach()), None if grad is None else float(grad.abs().sum())))
+        reached.append(float(term.detach()))
 
     observed = Opening(monkeypatch, during=gradient)
     present(model, [row])
@@ -375,7 +373,10 @@ def test_c5_charged(model, monkeypatch):
     # read again, so that once known the image is put back.
     from symbol_fixtures import brought_at_one
     brought_at_one(owner)
+    held = {name: value.detach().clone() for name, value in owner.order_zero.state_dict().items()}
     present(model, [row])
+    moved = sorted(name for name, value in owner.order_zero.state_dict().items()
+                   if not torch.equal(value, held[name]))
     after = observed.last
     present(model, [dict(text=rows[0]['text'], scene=None)], train=False)
     none = observed.last
@@ -401,18 +402,22 @@ def test_c5_charged(model, monkeypatch):
     print(f"C5 {row!r}: the image's term at first sight {float(first['errors'][term]):.4f}, "
           f"once known {float(after['errors'][term]):.4f}; with a row with no image, by row: "
           f"numerators {numerators}, entries {entries}; a batch with no image has the term "
-          f"{term in none['errors']}; the image taken as empty, term and |gradient| at the Sigma "
-          f"of order zero, last {reached[-1] if reached else None}")
+          f"{term in none['errors']}; the image taken as empty, its term last "
+          f"{reached[-1] if reached else None}; a training read of the image alone moved "
+          f"order zero's {moved}")
     # An intensity is put back whole at any recognized degree (0388e3957a),
     # and a first sight is recognized by the anonymous candidates
     # (b6ee83f84e): the image is given back before any concept holds it.
     # What is charged is a difference: the same image taken as empty.
     assert torch.equal(first['back'][0], first_felt) and float(first['errors'][term]) == 0
-    assert reached[0][0] > 0
+    assert reached[0] > 0
     assert float(after['errors'][term]) == 0
     assert entries[0] > 0 and entries[1] == 0 and numerators[1] == 0
     assert term not in none['errors']
-    assert reached and reached[-1][0] > 0 and reached[-1][1] is not None and reached[-1][1] > 0
+    # The image taken as empty is charged, and a training read of the image
+    # alone moves the Sigma of order zero's own weights.
+    assert reached and reached[-1] > 0
+    assert any(name.startswith('candidate_') or name in ('value', 'four_routes', 'rf_weights') for name in moved)
 
 
 def test_pixel_and_word_share_one_nonempty_opening_interval(model, monkeypatch):

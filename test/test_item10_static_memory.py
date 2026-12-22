@@ -103,58 +103,6 @@ def test_order_field_pi_sparse_parity_and_empty_fastpath(dtype, empty):
     torch.testing.assert_close(comp_ds, act_ds, rtol=0, atol=0)
 
 
-def test_checkpointed_narrow_gradient_parity(monkeypatch):
-    from test_item11_joint_candidates import student
-
-    rng_state = torch.get_rng_state()
-    has_mps = torch.backends.mps.is_available() and hasattr(torch, 'mps')
-    mps_rng_state = torch.mps.get_rng_state() if has_mps else None
-    results = {}
-    for mode in ('0', '1'):
-        torch.set_rng_state(rng_state)
-        if has_mps:
-            torch.mps.set_rng_state(mps_rng_state)
-        model = student()
-        try:
-            model.zero_grad(set_to_none=True)
-            model.train()
-            inputs = model.inputSpace.prepInput(['one plus one is two.'])
-            with monkeypatch.context() as env:
-                env.setenv('BASICMODEL_CHECKPOINT_NARROW', mode)
-                # A sampled immediate done never enters narrow, so the
-                # comparison would only measure incidental allocation reuse.
-                # Supply a single opening look and sample the rest normally.
-                chooser = model._stm_reducer()
-                choose = chooser.choose_look
-                def opening(key, can_look, **options):
-                    env.setattr(chooser, 'choose_look', choose)
-                    assert can_look.all()
-                    options['replay_action'] = torch.zeros_like(can_look, dtype=torch.long)
-                    return choose(key, can_look, **options)
-                env.setattr(chooser, 'choose_look', opening)
-                saved = {}
-                def _pack(t):
-                    saved[t.untyped_storage().data_ptr()] = t.untyped_storage().nbytes()
-                    return t
-                with torch.autograd.graph.saved_tensors_hooks(_pack, lambda t: t):
-                    out = model.understand(inputs)
-                    loss = out.input_reconstruction.sentence_costs.sum()
-                loss.backward()
-            grads = {name: p.grad.detach().clone() for name, p in model.named_parameters() if p.grad is not None}
-            assert grads
-            results[mode] = (float(loss.detach()), sum(saved.values()), grads)
-        finally:
-            model.End()
-
-    loss0, bytes0, grads0 = results['0']
-    loss1, bytes1, grads1 = results['1']
-    assert abs(loss0 - loss1) <= 1e-6
-    assert bytes1 < bytes0
-    assert set(grads0) == set(grads1)
-    for name in grads0:
-        torch.testing.assert_close(grads1[name], grads0[name], rtol=1e-4, atol=1e-5)
-
-
 def test_gradient_projection_disables_outer_autocast_in_backward():
     import torch.nn.functional as F
     from GradientProjection import _gradients

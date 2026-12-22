@@ -21,7 +21,7 @@ if str(_BIN) not in sys.path:
     sys.path.insert(0, str(_BIN))
 
 from Models import BaseModel, BasicModel, TheXMLConfig  # noqa: E402
-from Optimizer import MultiOptimizer, RowLocalAdam, RowLocalSGD  # noqa: E402
+from Optimizer import RowLocalAdam, RowLocalSGD  # noqa: E402
 from Spaces import Codebook, ConceptualSpace  # noqa: E402
 from test_basicmodel import _populate_test_config  # noqa: E402
 from util import TheDevice, init_device  # noqa: E402
@@ -99,7 +99,7 @@ def test_row_local_adam_matches_sparse_adam_on_touched_rows():
         local_state["exp_avg_sq"], ref_state["exp_avg_sq"][:n])
 
 
-def test_compact_moments_roundtrip_and_normalizer_preserves_prefix():
+def test_compact_moments_roundtrip_preserves_prefix():
     source = nn.Parameter(torch.randn(64, 4))
     source_opt = RowLocalAdam(
         [source], lr=1e-2, moment_dtype=torch.bfloat16)
@@ -107,15 +107,12 @@ def test_compact_moments_roundtrip_and_normalizer_preserves_prefix():
     source_opt.step()
     saved = copy.deepcopy(source_opt.state_dict())
 
-    # A larger physical capacity must not cause checkpoint normalization to
-    # zero-pad compact row-local moments to the complete parameter.
+    # A larger physical capacity must not zero-pad the loaded compact
+    # row-local moments to the complete parameter.
     restored = nn.Parameter(torch.randn(512, 4))
     restored_opt = RowLocalAdam(
         [restored], lr=1e-2, moment_dtype=torch.bfloat16)
     restored_opt.load_state_dict(saved)
-    model = BaseModel()
-    model.name = "RowLocalCheckpointTest"
-    assert model._normalize_optimizer_state_shapes(restored_opt) == 0
     state = restored_opt.state[restored]
     assert state["step"] == 1
     assert tuple(state["exp_avg"].shape) == (16, 4)
@@ -196,36 +193,6 @@ def test_bfloat16_moment_storage_uses_fp32_math_close_to_sparse_adam(device):
         init_device(previous)
         if device == "mps":
             torch.mps.empty_cache()
-
-
-def test_get_optimizer_routes_only_sparse_shared_cs_parameter_row_locally():
-    cb = Codebook()
-    cb.W = nn.Parameter(torch.randn(128, 6))
-    cb.sparse_lookup_grad = True
-    dense = nn.Parameter(torch.randn(6, 6))
-    fake_space = types.SimpleNamespace(
-        getParameters=lambda: [cb.W, dense])
-
-    model = BaseModel()
-    model.spaces = [fake_space]
-    model.conceptualSpaces = [
-        types.SimpleNamespace(similarity_codebook=cb)]
-    optimizer = model.getOptimizer(lr=1e-3)
-
-    assert isinstance(optimizer, MultiOptimizer)
-    assert len(optimizer.optimizers) == 3
-    row_local_leaves = [
-        leaf for leaf in optimizer.optimizers if leaf.row_local_state]
-    assert len(row_local_leaves) == 1
-    assert row_local_leaves[0].param_groups[0]["params"] == [cb.W]
-    assert isinstance(row_local_leaves[0].inner, type(RowLocalSGD([cb.W], lr=1e-3).inner))
-    assert row_local_leaves[0].param_groups[0]['momentum'] == .9
-    dense_leaves = [
-        leaf for leaf in optimizer.optimizers if not leaf.row_local_state]
-    assert len(dense_leaves) == 2
-    assert any(dense is param
-               for leaf in dense_leaves for group in leaf.param_groups
-               for param in group["params"])
 
 
 def test_sparse_decoder_leaves_shared_codebook_gradient_sparse():

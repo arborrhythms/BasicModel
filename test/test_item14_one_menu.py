@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
-from chooser_fixtures import head_weight, step_reached, trunk_weight
+from chooser_fixtures import trunk_weight
 
 import Language
 from Language import (NEED_BINARY_NODE, NEED_END, NEED_NOTHING, NEED_PAIR, NEED_TREE, NEED_WORD, NEEDS,
@@ -149,20 +149,42 @@ def test_the_generate_walks_choices_are_rows_of_the_one_chooser(built):
     assert all(id(p) in params for p in language.generate_parameters())
     top = torch.randn(3, language._generate_policy_width)
     features = torch.randn(3, choices, Language.GENERATE_FEATURES)
-    ops.zero_grad(set_to_none=True)
     logits = language.generate_policy_logits(top, features)
     assert logits.shape == (3, choices)
-    logits.sum().backward()
-    if chooser.use_sigma_pi:
-        # The Sigma/Pi stacks' last stages start at zero: the first cost
-        # reaches those tops alone. One step on what it reached, and the
-        # next cost reaches the generate rows and the trunk.
-        head = head_weight(chooser)
-        assert head.grad is not None and bool(head.grad.ne(0).any())
-        step_reached(ops)
-        language.generate_policy_logits(top, features).sum().backward()
-    assert chooser.generate_embedding.grad is not None and chooser.generate_embedding.grad.abs().sum() > 0
-    assert trunk_weight(chooser).grad is not None
+    # A witnessed choice of the walk teaches the one chooser where it is
+    # scored, by local proposals (``LocalLearning.choice_target``, as
+    # ``GrammarLessons`` does): the rows it proposes for are the chooser's.
+    from LocalLearning import LocalTrainingStep, choice_target
+    assert chooser.use_sigma_pi
+    kept = {name: value.clone() for name, value in chooser.state_dict().items()}
+    target = torch.arange(3) % choices
+
+    def proposals():
+        scores = language.generate_policy_logits(top)
+        residual = torch.zeros_like(scores).scatter(1, target[:, None], 1.) - scores.softmax(-1)
+        step = LocalTrainingStep(1.)
+        choice_target(chooser, top, ops._generate_rows, residual, step.q, generation=True)
+        return step
+
+    try:
+        with torch.no_grad():
+            step = proposals()
+            assert all(id(p) in params for p in step.changes)
+            # The Sigma/Pi stacks' last stages start at zero: the first
+            # witness reaches those tops alone. One publication of what it
+            # reached, and the next reaches the generate rows and the trunk.
+            reached = {id(p) for p, change in step.changes.items()
+                       if any(bool(c.ne(0).any()) for c in change.values())}
+            assert reached
+            for p, value in step.resolve().items():
+                p.copy_(value)
+            step = proposals()
+            moved = {id(p): any(bool(c.ne(0).any()) for c in change.values())
+                     for p, change in step.changes.items()}
+            assert moved.get(id(chooser.generate_embedding))
+            assert moved.get(id(trunk_weight(chooser)))
+    finally:
+        chooser.load_state_dict(kept)
 
 
 def test_rules_act_at_the_end_of_the_vine_and_swap_needs_a_binary_node(monkeypatch):

@@ -40,18 +40,6 @@ def test_reconstruction_lookup_trains_selected_codes_without_projection(device):
     assert not torch.allclose(cb.W[selected].norm(dim=-1), torch.ones(2, device=device))
 
 
-def test_dictionary_is_included_once_in_optimizer_groups():
-    cb = _codebook('cpu')
-    dense = nn.Parameter(torch.randn(4, 4))
-    model = BaseModel()
-    model.spaces = [SimpleNamespace(getParameters=lambda: [cb.W, dense])]
-    model.conceptualSpaces = [SimpleNamespace(similarity_codebook=cb)]
-    optimizer = model.getOptimizer(lr=1e-3)
-    params = [p for group in optimizer.param_groups for p in group['params']]
-    assert sum(p is dense for p in params) == 1
-    assert sum(p is cb.W for p in params) == 1
-
-
 def test_parameter_preserves_frozen_capacity_and_state_dict_storage():
     cb = _codebook('cpu')
     cb.freeze_capacity('reconstruction-test')

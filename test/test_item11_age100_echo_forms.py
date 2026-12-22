@@ -521,6 +521,9 @@ def test_motor_pressure_silenced_band_is_exact_zero_forward_with_recovery_gradie
         owner = model._concept_owner()
         V = int(owner.nVectors)
         mnet = model.outputSpace.motor_network
+        # A built model's parameters are off the tape (local learning). The
+        # legacy projection's pressure band is read here on a tape of its own.
+        mnet.requires_grad_(True)
         mnet.zero_grad()
         sym = torch.zeros(1, V, 2)
         sym[0, 0, 0] = 0.9

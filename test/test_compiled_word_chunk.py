@@ -605,8 +605,22 @@ def test_tensor_peer_ws_stages_distinct_word_local_property_views(
     presence = model.inputSpace._ar_whole_reference_presence
     assert float(presence.max()) > .5
     assert counts[..., :8].count_nonzero() == 0
-    presence.clamp_min(0).sum().backward()
-    assert model.wholeSpace.subspace.what.primitive_properties.members.grad is not None
+    # The read is the property rows' own: nothing trains them through
+    # autograd any more (4011121613), and with the rows emptied the same
+    # words stage no presence.
+    members = model.wholeSpace.subspace.what.primitive_properties.members
+    assert not members.requires_grad
+    held = presence.detach().clone()
+    with torch.no_grad():
+        kept = members.clone()
+        members.zero_()
+    _stage_fullgraph_tensor_peer(model, samples)
+    emptied = model.inputSpace._ar_whole_reference_presence
+    assert not emptied.clamp_min(0).any()
+    with torch.no_grad():
+        members.copy_(kept)
+    _stage_fullgraph_tensor_peer(model, samples)
+    torch.testing.assert_close(model.inputSpace._ar_whole_reference_presence, held, rtol=0, atol=0)
     model._tensor_peer_while_eager = True
     assert model._tensor_peer_while_ready(int(active.shape[1]))
 
@@ -719,16 +733,38 @@ def test_cuda_selects_region_compile_for_a_sentence_composing_model(
     regions = model._compiled_sentence_regions
     # Each conceptual space compiles its bank read and, since the sparse
     # graph (32c46e61ed, c9491be138), its two field pools, its activation
-    # products, its Pi's way down and its window.
+    # products, its Pi's way down and its window; since 0c936c264f and
+    # 941865af1b its principal window and the two reductions of its descent.
     per_space = ("_compiled_cs_read_bank", "_compiled_field_pool_up", "_compiled_field_pool_down",
-                 "_compiled_activation_products", "_compiled_sparse_pi_down", "_compiled_sparse_window")
+                 "_compiled_activation_products", "_compiled_sparse_pi_down", "_compiled_sparse_window",
+                 "_compiled_principal", "_compiled_inverse_logs", "_compiled_updated_lanes")
     spaces = list(model.conceptualSpaces)
     assert len(spaces) == len(tables)
-    assert regions and len(compile_calls) == len(regions) + len(per_space) * len(spaces)
+    # The sparse traversal keeps three regions native: they are held as
+    # written, not compiled.
+    import ChunkJournal
+    import FieldReverse
+    import SentenceAttends
+    native = {name: source for name, source in (
+        ("narrow", SentenceAttends.narrow), ("field_reverse", FieldReverse._reverse_core),
+        ("chunk_journal_apply", ChunkJournal.ChunkJournal._apply_core))}
+    assert all(regions[name] == source for name, source in native.items())
+    # Attention compiles its units, its downward read and the focus it
+    # issues (396c309a43), and its encoding's two reads; the cost critic,
+    # the default chooser since d557574741, compiles its forward.
+    network = model.attention_network
+    assert network.downward is not None and network.critic is not None
+    attention = (network._compiled_units, network._compiled_downward, network._compiled_highlight,
+                 network.encoding._compiled_stm, network.encoding._compiled_roots,
+                 network.critic._compiled_cost)
+    assert regions and len(compile_calls) == (
+        len(regions) - len(native) + len(per_space) * len(spaces) + len(attention))
     assert all(kwargs["fullgraph"] for _, kwargs in compile_calls)
     sources = {id(source) for source, _ in compile_calls}
-    assert set(map(id, regions.values())) <= sources
+    assert {id(source) for name, source in regions.items() if name not in native} <= sources
+    assert not any(called == source for called, _ in compile_calls for source in native.values())
     assert all(id(getattr(space, name)) in sources for space in spaces for name in per_space)
+    assert all(id(source) in sources for source in attention)
 
 
 def test_cuda_selects_lazy_fullgraph_word_loop_and_cudagraph_policy_at_order_zero(

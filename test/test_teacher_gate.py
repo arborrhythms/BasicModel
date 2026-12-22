@@ -103,7 +103,12 @@ def test_gate_requires_clean_reload_and_keeps_training_disjoint(tmp_path, monkey
     monkeypatch.setattr(Teacher, 'assess_age', staticmethod(assess))
     monkeypatch.setattr(Teacher, 'teach', staticmethod(teach))
     monkeypatch.setattr(Teacher, 'begin_echo_lesson', staticmethod(lambda *a, **kw: None))
-    monkeypatch.setattr(Teacher, 'prepare_early', staticmethod(lambda *a: events.append('prepare')))
+    def prepare(*args, **options):
+        # The gate's one-word lesson follows with every delayed question.
+        assert options == {'recall_follows': True}
+        events.append('prepare')
+
+    monkeypatch.setattr(Teacher, 'prepare_early', staticmethod(prepare))
     monkeypatch.setattr(Teacher, 'practice_recall', staticmethod(lambda *a: events.append('practice')))
     monkeypatch.setattr(module, 'measure_speed', lambda student: dict(sentences_per_second=2.))
     monkeypatch.setattr(Teacher, 'load_speech', staticmethod(lambda root: ['speech']))

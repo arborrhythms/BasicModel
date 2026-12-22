@@ -175,33 +175,6 @@ def test_detached_reconstruction_leaves_output_head_trainable():
     torch.testing.assert_close(head.grad, torch.tensor(24.))
 
 
-def test_model_parameter_ownership_and_backward_dispatch():
-    from Models import BaseModel
-    from Layers import Error
-    p, w, c, excluded, head = [torch.nn.Parameter(torch.tensor([1., 1.])) for _ in range(5)]
-    reader = torch.nn.Module()
-    reader.register_parameter('weight', head)
-    owner = torch.nn.Module()
-    reader.motor_network = None
-    owner.inputSpace = SimpleNamespace(look_network=None)
-    owner.outputSpace, owner.synthesis_parameters, owner.errors = reader, lambda: (), Error()
-    owner.conceptualSpaces = []
-    owner._concept_owner = lambda: None
-    owner.objective_parameter_groups = lambda opt: BaseModel.objective_parameter_groups(owner, opt)
-    optimizer = torch.optim.SGD([p, w, c, head], lr=.1)
-    selected = owner.objective_parameter_groups(optimizer)['reconstruction']
-    assert {id(item) for item in selected} == {id(p), id(w), id(c)}
-    r = sum(2. * param[0] for param in (p, w, c))
-    o = sum(-3. * param[0] + 4. * param[1] for param in (p, w, c)) + head.sum()
-    owner.errors.add('reconstruction.probe', r, objective='reconstruction')
-    owner.errors.add('output.probe', o, objective='output')
-    BaseModel._backward_training_loss(owner, r + o, optimizer=optimizer)
-    for param in (p, w, c):
-        torch.testing.assert_close(param.grad, torch.tensor([2., 4.]))
-    torch.testing.assert_close(head.grad, torch.ones(2))
-    assert excluded.grad is None
-
-
 def test_truth_modulation_scales_objectives_without_state_feedback():
     from Language import SymbolSubSpace
 
@@ -227,10 +200,10 @@ def test_truth_modulation_scales_objectives_without_state_feedback():
 
 @pytest.mark.usefixtures('eager_reading')
 @pytest.mark.parametrize('config_name, expected', [
-    ('MM_text.xml', ['single']),
-    ('MM_xor_loopback.xml', ['single']),
+    ('MM_text.xml', ['batch']),
+    ('MM_xor_loopback.xml', ['batch']),
 ])
-def test_real_runbatch_steps_sentence_trials_then_batch_only_objectives(monkeypatch, config_name, expected):
+def test_real_runbatch_publishes_local_proposals_once_after_answer_supervision(monkeypatch, config_name, expected):
     import Models
     from data import TheData
     from util import init_config
@@ -244,22 +217,17 @@ def test_real_runbatch_steps_sentence_trials_then_batch_only_objectives(monkeypa
     model.train()
     model.loss.reconstruction_scale = 0.25
     optimizer = model.getOptimizer(lr=1e-5)
-    original_backward = model._backward_training_loss
-    original_step = optimizer.step
-    calls = []
+    original_commit = optimizer.commit
     steps = []
 
-    def inspect_backward(total, *args, **kwargs):
-        assert total.requires_grad
-        calls.append('single' if getattr(model, '_sentence_backward', False) else 'batch')
-        return original_backward(total, *args, **kwargs)
-
-    def inspect_step(*args, **kwargs):
+    def inspect_commit(*args, **kwargs):
+        # The local session publishes its proposals once for the brick. A
+        # batch whose answers are supervised publishes after those targets
+        # arrive (``_sentence_train_step``), not at the sentence's end.
         steps.append('single' if model._single_sentence_objectives is not None else 'batch')
-        return original_step(*args, **kwargs)
+        return original_commit(*args, **kwargs)
 
-    monkeypatch.setattr(model, "_backward_training_loss", inspect_backward)
-    monkeypatch.setattr(optimizer, "step", inspect_step)
+    monkeypatch.setattr(optimizer, "commit", inspect_commit)
     for _ in range(2):
         model.begin_presentation()
         loader = model.inputSpace.data.data_loader(split="train", num_streams=2)
@@ -269,25 +237,7 @@ def test_real_runbatch_steps_sentence_trials_then_batch_only_objectives(monkeypa
             train=True, batchSize=2, split="train", optimizer=optimizer,
             batch_override=batch)
         assert result is not None
-    assert calls == steps == expected * 2
-
-
-def test_answer_path_operators_are_independently_owned(monkeypatch, tmp_path):
-    from test_native_attention_field import _model
-    model = _model(tmp_path, monkeypatch)
-    try:
-        optimizer = model.getOptimizer(lr=.001)
-        policy = model.languageSpace.generate_parameters()
-        groups = model.objective_parameter_groups(optimizer)
-        ids = {id(p) for p in policy}
-        # The policy's Sigma/Pi stages that learn locally
-        # are their own learners, in no group.
-        from learner_fixtures import local_ids
-        assert ids - local_ids(model) <= {id(p) for p in groups['output']}
-        assert not ids & {id(p) for p in groups['reconstruction']}
-    finally:
-        model.End(); model.symbolSpace.soft_reset()
-
+    assert steps == expected * 2
 
 
 def test_real_sentence_roots_and_final_ends_have_same_canonical_roles(tmp_path, eager_reading, monkeypatch):

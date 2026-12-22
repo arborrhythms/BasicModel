@@ -52,7 +52,7 @@ def test_meaning_width_zero_disables_bootstrap_without_changing_form(monkeypatch
         # by a bare forward; a zero rate keeps the weights as they were.
         batch = model.inputSpace.prepInput(texts)
         model.runBatch(batch_override=(batch, batch), batchSize=len(texts),
-                       optimizer=torch.optim.SGD(model.parameters(), lr=0.0), train=True)
+                       optimizer=model.getOptimizer(lr=0.0), train=True)
         derived = model._concept_owner().similarity_codebook.mereology
         assert derived.context_audit()
         from MereologicalCodes import MereologicalCodes

@@ -50,14 +50,14 @@ def test_only_concept_owner_owns_concept_expectation_and_checkpoint_migrates():
             assert (cs.concept_expectation is not None) == (cs is owner)
 
         opt = model.getOptimizer(lr=0.003)
-        from learner_fixtures import local_ids, one_learner_each
-        assert one_learner_each(owner.concept_expectation, opt)
-
+        # Its one learner is the local session bound to its predictor: no
+        # parameter of it is under autograd or in any objective's group.
+        reader = owner.concept_expectation
+        assert reader.predictor._local_session is opt
+        ce_ids = {id(p) for p in reader.parameters()}
+        assert ce_ids and not any(p.requires_grad for p in reader.parameters())
         groups = model.objective_parameter_groups(opt)
-        # Its optimizer parameters; its local stages are no objective's group.
-        ce_ids = {id(p) for p in owner.concept_expectation.parameters()} - local_ids(owner.concept_expectation)
-        assert ce_ids <= {id(p) for p in groups['expectation']}
-        assert not (ce_ids & {id(p) for p in groups['output']})
+        assert not any(ce_ids & {id(p) for p in group} for group in groups.values())
 
         state = model.state_dict()
         legacy = {k: v for k, v in state.items() if '.concept_expectation.' not in k}

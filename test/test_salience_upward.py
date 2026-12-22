@@ -20,6 +20,9 @@ def test_occupied_upward_products_match_all_columns(linked):
         addresses = torch.tensor([[a, b], [b, a], [a, -1], [-1, -1]])
         field = torch.rand(4, 2, 2, 2, requires_grad=True)
         previous = torch.rand(owner.nVectors, 2, 2, requires_grad=True)
+        # A model is built with autograd off; the parity of the two reads'
+        # derivatives in the product's weights is asked for here alone.
+        table.pi.value.requires_grad_(True)
         params = (field, previous, table.pi.value)
         target = store.column_lanes_at(torch.arange(store.nInput), field, addresses, previous)
         error = torch.randn_like(target)

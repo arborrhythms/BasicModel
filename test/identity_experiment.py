@@ -204,7 +204,11 @@ def model_hashes(model):
             # restore. Hash the same metadata restore_warmup validates.
             return json.dumps(_unpack_state(value), sort_keys=True,
                               separators=(',', ':')).encode()
-        return value.detach().cpu().contiguous().numpy().tobytes()
+        value = value.detach().cpu().contiguous()
+        if value.dtype == torch.bfloat16:
+            # numpy has no bfloat16 (the LTM's choice witness is one): hash its bits.
+            value = value.view(torch.int16)
+        return value.numpy().tobytes()
     return {key: hashlib.sha256(content(key, value)).hexdigest()
             for key, value in model.state_dict().items() if torch.is_tensor(value)}
 

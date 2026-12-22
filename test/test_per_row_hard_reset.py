@@ -136,7 +136,9 @@ def test_runEpoch_dispatches_per_row_reset_per_batch():
     loop calls it once per tick (regardless of cursor mode).
     """
     model = _model()
-    optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
+    # The model's trainer is its local session (4011121613); an outside
+    # Adam over its parameters is no longer a trainer runEpoch accepts.
+    optimizer = model.getOptimizer(lr=1e-4)
     calls = []
     original = model.dispatch_per_row_reset
 

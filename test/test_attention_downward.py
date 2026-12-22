@@ -44,9 +44,15 @@ def test_a_focus_steers_the_next_encounter_among_what_the_field_holds():
     assert (emphasis.sum((1, 2)) <= 1.).all()
     command = pump.intent(pump.highlight(tick, emphasis, geometry, live))
     assert torch.equal(current, held) and not command.source[:, 1].any()
-    # The named concept passes whole and the other at the baseline.
-    assert command.source[seats[1], 0, 0, 0] == .5
+    # The named concept passes at the strength its focus issued (the focus
+    # idea is no longer scaled to one, 6cc7cfe1f3) and the other at the
+    # baseline: the rational blend, the world's weight that of the default.
+    from SensoryField import world_weight
+    world, issued = world_weight(.1), emphasis[0, 1, 0]
+    assert issued > 0 and not emphasis[0, 0].any()
+    torch.testing.assert_close(command.source[seats[1], 0, 0, 0], .5 * (world + issued) / (world + 1))
     torch.testing.assert_close(command.source[seats[0], 0, 0, 0], torch.tensor(.45))
+    assert command.source[seats[1], 0, 0, 0] > command.source[seats[0], 0, 0, 0]
     expected = visualize(owner, command.source, [0, 1]).squeeze(2)
     drive = torch.zeros(2, 2, 65)
     drive[0, :, :-1] = 1
@@ -84,7 +90,10 @@ def test_a_focus_steers_the_next_encounter_among_what_the_field_holds():
     assert len(receipts) == 1
     _, observations, _, decoded, down = receipts[0][2]
     assert observations[:, 1].any()
-    assert not any(x[:, 0].any() for x in (observations, decoded, down))
+    # The stream Attention edited keeps its located observations; only the
+    # rows its request altered are withheld from the receipt (6cc7cfe1f3).
+    assert observations[:, 0].any()
+    assert not down[seats, 0].any() and down[seats, 1].any()
     assert torch.equal(tick.before.current, held)
 
 

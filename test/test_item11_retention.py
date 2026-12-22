@@ -86,8 +86,16 @@ def test_candidate_forms_survive_delay_without_any_explicit_nomination(monkeypat
         sigma = owner.order_zero
         restored = rows_asked(sigma, range(len(owner.basic_percepts.index)), previous.transpose(0, 1), charted=True)
         assert restored.amax() > 0
-        gradient, = torch.autograd.grad(now.square().mean() + (now * previous).sum(), sigma.candidate_weight)
-        assert gradient.abs().sum() > 0
+        # Both readings are functions of the candidate weights, which the
+        # local learner credits without autograd: moving the weights moves
+        # the present and the delayed reading alike.
+        kept = sigma.candidate_weight.detach().clone()
+        with torch.no_grad():
+            sigma.candidate_weight.mul_(2.)
+            moved_now, moved_previous = read(owner).unbind(1)
+            sigma.candidate_weight.copy_(kept)
+        assert not torch.equal(moved_now, now) and not torch.equal(moved_previous, previous)
+        torch.testing.assert_close(read(owner)[:, 1], previous)
         model.dispatch_per_row_reset([True])
         teach(model, [case], model.getOptimizer(), previous_input=True)
         assert owner.form_identity.form_names.eq(-1).all()

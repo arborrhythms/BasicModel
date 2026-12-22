@@ -6,8 +6,8 @@ import pytest
 @pytest.fixture
 def linear_look(monkeypatch):
     """The look network's linear first layer and heads
-    (``sigmaPiPredictors`` false): their weights and Adam moments are what
-    a checkpoint carries here. Sigma/Pi stacks learn locally and hold none."""
+    (``sigmaPiPredictors`` false): their weights are what a checkpoint
+    carries here."""
     from util import TheXMLConfig
     get = TheXMLConfig.get
     monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
@@ -48,9 +48,6 @@ def test_native_attention_checkpoint_and_missing_legacy_parameters(tmp_path, lin
     model._optimizer = optimizer
     with torch.no_grad():
         model.inputSpace.look_network.first.weight.add_(.02)
-    optimizer.zero_grad()
-    model.inputSpace.look_network.first.weight.square().sum().backward()
-    optimizer.step()
     path = tmp_path / 'attention.ckpt'
     model.save_weights(path)
     restored, _ = grounded_model(tmp_path)
@@ -58,17 +55,14 @@ def test_native_attention_checkpoint_and_missing_legacy_parameters(tmp_path, lin
     resumed = restored.getOptimizer()
     for name, value in restored.inputSpace.look_network.state_dict().items():
         torch.testing.assert_close(value, model.inputSpace.look_network.state_dict()[name], rtol=0, atol=0)
-    for current, owner in ((model, optimizer), (restored, resumed)):
-        owner.zero_grad()
-        current.inputSpace.look_network.first.weight.square().sum().backward()
-        owner.step()
-    torch.testing.assert_close(restored.inputSpace.look_network.first.weight,
-                               model.inputSpace.look_network.first.weight, rtol=0, atol=0)
+    # The local session keeps no moments: what resumes with the weights is
+    # its own small state.
+    assert resumed.state_dict() == optimizer.state_dict()
     model.End();model.symbolSpace.soft_reset()
     restored.End();restored.symbolSpace.soft_reset()
     from Layers import GrammarLayer
     GrammarLayer.set_chart_authority(None)
-    del model, restored, optimizer, resumed, current, owner
+    del model, restored, optimizer, resumed
     import gc
     gc.collect()
     legacy = torch.load(path, map_location='cpu', weights_only=False)
@@ -115,20 +109,15 @@ def test_resume_attention_from_a_checkpoint_with_word_feedback(tmp_path, linear_
         reader.first = nn.Linear(width + reader.rows, units, **options)
         reader.second = nn.Linear(width + 2 * reader.rows + 4, units, **options)
         reader.say = nn.Linear(units, reader.rows, **options)
-        model._optimizer = optimizer = model.getOptimizer()
-
-        def step(net, opt):
-            opt.zero_grad()
-            net.first.weight[:, :width].square().sum().backward()
-            opt.step()
-
-        step(reader, optimizer)
+        model._optimizer = model.getOptimizer()
         path = tmp_path / 'reader.ckpt'
         model.save_weights(path)
         restored, _ = grounded_model(tmp_path)
+        fresh = restored.inputSpace.look_network.first.weight.detach().clone()
         assert restored.load_weights(path, require_match=True)
-        step(reader, optimizer)
-        step(restored.inputSpace.look_network, restored.getOptimizer())
+        restored.getOptimizer()
+        # The reader's own columns are restored; the word feedback's are dropped.
+        assert not torch.equal(fresh, reader.first.weight[:, :width])
         torch.testing.assert_close(restored.inputSpace.look_network.first.weight, reader.first.weight[:, :width], rtol=0, atol=0)
     finally:
         model.End()

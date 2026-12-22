@@ -79,17 +79,16 @@ def test_glance_predicts_each_stream_in_one_batch(tmp_path, monkeypatch):
         model.symbolSpace.soft_reset()
 
 
-@pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
-def test_percept_and_concept_targets_cover_the_same_place(tmp_path, monkeypatch, sigma_pi):
+def test_percept_and_concept_targets_cover_the_same_place(tmp_path, monkeypatch):
     from LookForecast import LookForecast
     from PerceptField import PerceptField
     from test_item18_expect import lesson, read
-    from chooser_fixtures import learned_credit
     import ConceptSpread
 
-    model = lesson(tmp_path, monkeypatch, architecture_overrides={'sigmaPiPredictors': sigma_pi})
+    model = lesson(tmp_path, monkeypatch)
     try:
-        assert model._concept_owner().concept_expectation.predictor.use_sigma_pi is sigma_pi
+        # Only the Sigma/Pi predictor has a local learner.
+        assert model._concept_owner().concept_expectation.predictor.use_sigma_pi
         read(model, 'alpha gamma')
         owner = model._concept_owner()
         opened = model._sentence_open_fields[0]
@@ -114,8 +113,10 @@ def test_percept_and_concept_targets_cover_the_same_place(tmp_path, monkeypatch,
         monkeypatch.setattr(owner.concept_expectation, 'loss_concepts', capture_loss)
         monkeypatch.setattr(ConceptSpread, '_flow', forbid_flow)
 
-        # A read stages these costs only while training, where a Sigma/Pi
-        # stage keeps its inverse receipt.
+        # A read stages these costs only while training, where the local
+        # session takes the expectation's proposals.
+        session = model.getOptimizer(lr=.003)
+        session.clear()
         owner.concept_expectation.train()
         first = forecast.stage_costs(field, percept, extent)
         changed = replace(field, evidence=torch.cat((field.evidence[:, :, :1],
@@ -125,10 +126,12 @@ def test_percept_and_concept_targets_cover_the_same_place(tmp_path, monkeypatch,
         torch.testing.assert_close(concept_targets[0], concept_targets[1], rtol=0, atol=0)
         for earlier, later in zip(first, second, strict=True):
             torch.testing.assert_close(earlier, later, rtol=0, atol=0)
-        # The concept cost reaches the expectation's learners: a linear
-        # predictor's weights, or a Sigma/Pi predictor's inverse receipts.
-        credit = learned_credit(owner.concept_expectation, first[0].sum())
-        assert any(value > 0 for value in credit.values()), credit
+        # The concept cost reaches the expectation's learners: the session
+        # holds an expectation proposal for the predictor's own weights.
+        held = {id(p) for p in owner.concept_expectation.parameters()}
+        credit = {id(p): float(group['E'].norm()) for p, group in session.changes.items()
+                  if id(p) in held and 'E' in group}
+        assert any(0 < value < float('inf') for value in credit.values()), credit
     finally:
         model.End()
         model.symbolSpace.soft_reset()

@@ -209,8 +209,10 @@ def test_member_record_keeps_frozen_rows_out_of_the_learned_columns(tmp_path):
     sigma = cs.order_zero
     # The order-zero Sigma is no optimizer's: its
     # entries learn locally from the reconstruction error at their rows.
-    # The same error at both members must move only the live one.
-    trainer = next(t for t in model._inverse_session.sparse if t.cs is cs)
+    # The same error at both members must move only the live one. The
+    # sparse rows' inverse trainer is built on the space itself.
+    from InverseLearning import InverseConceptualOrderTrainer, InverseSigmaPiConfig
+    trainer = InverseConceptualOrderTrainer(cs, InverseSigmaPiConfig(lr=.001, settle_steps=1))
     rows = torch.tensor([frozen, live])
     columns = torch.tensor([int(sigma.table[frozen, 0]), int(sigma.table[live, 0])])
     present = torch.tensor([[[1., 0.]], [[1., 0.]]])

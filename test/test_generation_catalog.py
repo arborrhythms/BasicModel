@@ -23,11 +23,19 @@ def test_declared_generation_catalog_shares_one_optimizer_owner(tmp_path):
         shared = model.symbolSpace.subspace._resolve_rule_layer("CS", "change")
         assert language.resolve_generation_op("CS", "change") is shared
         assert shared in language._generate_binary_ops
+        # The one trainer is the local session (4011121613): it holds every
+        # parameter out of autograd and keeps no groups, so the shared
+        # operator cannot have a second writer. Synthesis still enlists none
+        # of its parameters as its own.
+        from LocalLearning import LocalLearningSession
         opt = model.getOptimizer(lr=1e-3)
-        owned = [id(p) for group in opt.param_groups for p in group["params"]]
+        assert isinstance(opt, LocalLearningSession) and opt.model is model
+        assert not any(group["params"] for group in opt.param_groups)
         dedicated = {id(p) for p in model.synthesis_parameters()}
-        for parameter in shared.parameters():
-            assert owned.count(id(parameter)) == 1
+        parameters = list(shared.parameters())
+        assert parameters
+        for parameter in parameters:
+            assert not parameter.requires_grad
             assert id(parameter) not in dedicated
         assert not any("generation_ops." in key for key in model.state_dict())
         with pytest.raises(KeyError, match="undeclared"):
@@ -43,29 +51,34 @@ def test_shared_generation_weights_and_adam_survive_strict_reload(tmp_path):
     try:
         model._materialize_answer_path()
         shared = model.languageSpace.resolve_generation_op("CS", "change")
+        # The local session is the trainer (4011121613): it keeps no Adam
+        # moments, and its saved state is its rate. One committed proposal
+        # moves the shared weights, as an optimizer step did.
         opt = model.getOptimizer(lr=.001)
         model._optimizer = opt
-        sum(p.square().sum() + .25 * p.sum() for p in shared.parameters()).backward()
-        opt.step()
+        started = {name: p.detach().clone() for name, p in shared.named_parameters()}
+        assert started
+        opt.clear()
+        for p in shared.parameters():
+            opt.reconstruct(p, -(2 * p.detach() + .25))
+        opt.commit()
         expected = {name: p.detach().clone() for name, p in shared.named_parameters()}
-        moments = {name: {key: value.detach().clone() for key, value in opt.state[p].items()}
-                   for name, p in shared.named_parameters()}
+        assert any(not torch.equal(expected[name], value) for name, value in started.items())
         checkpoint = tmp_path / "shared_catalog.ckpt"
         model.save_weights(str(checkpoint))
         fresh = _model(tmp_path)
         assert fresh.load_weights(str(checkpoint), strict=True, require_match=True)
         restored = fresh.languageSpace.resolve_generation_op("CS", "change")
         assert restored is fresh.symbolSpace.subspace._resolve_rule_layer("CS", "change")
-        restored_opt = fresh.getOptimizer(lr=.001)
-        owned = [id(p) for group in restored_opt.param_groups for p in group["params"]]
+        restored_opt = fresh.getOptimizer(lr=.002)
+        assert restored_opt.state_dict() == opt.state_dict() == dict(local_learning=1, lr=.001)
         for name, parameter in restored.named_parameters():
-            assert owned.count(id(parameter)) == 1
+            assert not parameter.requires_grad
             torch.testing.assert_close(parameter, expected[name], rtol=0, atol=0)
-            for key, value in moments[name].items():
-                torch.testing.assert_close(restored_opt.state[parameter][key], value, rtol=0, atol=0)
-        restored_opt.zero_grad(set_to_none=True)
-        sum(p.square().sum() for p in restored.parameters()).backward()
-        restored_opt.step()
+        restored_opt.clear()
+        for p in restored.parameters():
+            restored_opt.reconstruct(p, -2 * p.detach() - 1.)
+        restored_opt.commit()
         assert any(not torch.equal(p, expected[name]) for name, p in restored.named_parameters())
         # The catalogue adds no numerical checkpoint keys. A missing host
         # parameter is still a strict error, never filled from a second copy.

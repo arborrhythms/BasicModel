@@ -14,6 +14,9 @@ def test_training_releases_final_publication_before_the_next_forward(tmp_path, m
     model.attention_budget = 3
     optimizer = model.getOptimizer(lr=.003)
     data = model.inputSpace.data
+    # The local session publishes its proposals once for each batch.
+    commit, commits = optimizer.commit, []
+    monkeypatch.setattr(optimizer, 'commit', lambda *a, **kw: (commits.append(1), commit(*a, **kw))[1])
     for text in ('one plus two is three.', 'two plus one is three.'):
         texts = [text] * 8
         with data.runtime_batch(texts):
@@ -21,7 +24,8 @@ def test_training_releases_final_publication_before_the_next_forward(tmp_path, m
             inputs = model.inputSpace.prepInput(texts)
             model.runBatch(train=True, optimizer=optimizer, batchSize=len(texts), split='runtime',
                            batch_override=(inputs, torch.empty(len(texts), 0)))
-        assert model._single_backward_calls == 1
+        assert len(commits) == 1
+        commits.clear()
         assert [path for path, _ in model.held_graphs()] == []
         model.dispatch_per_row_reset([True] * len(texts))
         model.post_tick_compact()
@@ -31,7 +35,8 @@ def test_brick_cleanup_preserves_nested_trace_values_and_optimizer_leaves(tmp_pa
     from test_compiled_word_chunk import _tiny_canonical_model
     model = _tiny_canonical_model(tmp_path, monkeypatch)
     trace = model._reconstruction_stack()
-    parameter = next(p for p in model.parameters() if p.requires_grad)
+    # A model is built with autograd off; one leaf is given a graph here.
+    parameter = next(model.parameters()).requires_grad_(True)
     value = parameter.reshape(-1)[:2].square()
     value.sum().backward()
     trace._chunk_state = (value, (value,))

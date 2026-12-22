@@ -11,6 +11,11 @@ from test_cs_sparse_weights import _D  # one percept band: .where and .when
 
 
 
+# The age at which the measured chart has a student echo each lesson word
+# from one look of it (data/lessons/age-chart.json).
+WORD_READING_AGE = 1.0
+
+
 def _supply_source_reading(model, monkeypatch):
     """The looks' tests read each sentence's words in source order: at each
     look the request for the next unread word, the ``enqueue`` of the unit
@@ -209,15 +214,18 @@ def test_looks_extend_one_head_and_commit_it_once(tmp_path, monkeypatch, eager_r
 
 
 @pytest.mark.usefixtures('taught_models')
-def test_the_stm_head_names_the_operators_and_their_operands(tmp_path, monkeypatch, eager_reading):
+def test_the_stm_head_names_the_operators_and_their_operands(monkeypatch, eager_reading, educated_student):
     from Memory import OCCURRENCE, RELATION, SYMBOL
     from PartsOfSpeech import operation_name
     from SentenceStrata import Tree
-    from test_item17_places import model_for
     from test_item18_expect import read
 
     from reading_fixtures import take_offered_rules
-    model = model_for(tmp_path, monkeypatch, rules='surface')
+    # One occurrence is held for each word: the reader is a student who
+    # reads the lesson's words whole, which Teacher's course to this age
+    # certifies before the head is examined.
+    model = educated_student(WORD_READING_AGE)
+    model.languageSpace.make_available('surface')
     take_offered_rules(model, monkeypatch)
     original = Tree.write_edges
     applications = []

@@ -53,20 +53,20 @@ def test_recorded_dispatch_preserves_values_and_gradients_for_mixed_rows(tmp_pat
         candidates = binary._stacked_reduced(window)[:, 0]
         indices = selected[:, None, None].expand(-1, 1, width)
         expected = torch.where(valid[:, None], candidates.gather(1, indices)[:, 0], right)
-        parameters = tuple(binary.parameters())
-        expected_grads = torch.autograd.grad(
-            expected.square().sum(), (operands, *parameters), allow_unused=True)
+        # The operators' parameters are out of autograd, the local session's
+        # rule (4011121613): nothing differentiates them any more, so the two
+        # dispatches are compared in their values and in their derivative at
+        # the operands, the stack storage both read.
+        assert not any(p.requires_grad for p in binary.parameters())
+        expected_grad, = torch.autograd.grad(expected.square().sum(), operands)
         call = language.forward_binary_step
         if compiled:
             call = torch.compile(call, backend="eager", fullgraph=True)
         actual = call(left, right, selected, valid)
-        actual_grads = torch.autograd.grad(
-            actual.square().sum(), (operands, *parameters), allow_unused=True)
+        actual_grad, = torch.autograd.grad(actual.square().sum(), operands)
         torch.testing.assert_close(actual, expected)
-        for parameter, a, b in zip((operands, *parameters), actual_grads, expected_grads):
-            a = torch.zeros_like(parameter) if a is None else a
-            b = torch.zeros_like(parameter) if b is None else b
-            torch.testing.assert_close(a, b, atol=2e-6, rtol=2e-5)
+        assert expected_grad.ne(0).any()
+        torch.testing.assert_close(actual_grad, expected_grad, atol=2e-6, rtol=2e-5)
     finally:
         model.End()
         model.symbolSpace.soft_reset()

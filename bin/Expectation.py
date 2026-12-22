@@ -407,7 +407,7 @@ class ActivationPredictor(nn.Module):
             similarity = similarity * ((key_orders >= 0) & (key_orders < count))[None, :, None]
             inputs = torch.cat((activation, similarity), -1)
             logits = self._run_local(inputs)
-            if credit is not None:
+            if credit is not None and self.use_sigma_pi:
                 self._credit(credit, features, inputs, logits, bank, key_orders, length)
             return logits
         scores = []
@@ -423,13 +423,15 @@ class ActivationPredictor(nn.Module):
             similarity = similarity * ((orders >= 0) & (orders < count))[None, :, None]
             inputs = torch.cat((activation[:, start:start + 1024], similarity), -1)
             scores.append(self._run_local(inputs))
-            if credit is not None:
+            if credit is not None and self.use_sigma_pi:
                 target, *rest = credit
                 self._credit((target[:, start:start+1024], *rest), features, inputs, scores[-1], key, orders, length)
         return torch.cat(scores, 1) if scores else keys.new_zeros(keys.shape[0], 0, 2) + query.sum() * 0.
 
     @torch.no_grad()
     def _credit(self, credit, features, inputs, logits, bank, orders, length):
+        # The local rule of the Sigma/Pi reader. The linear reader has no
+        # base rate and no stages to hold a target, so it is not called here.
         from LocalLearning import real_target
         target, submit, *mask = credit
         valid = (orders >= 0) & (orders < features.size(1))

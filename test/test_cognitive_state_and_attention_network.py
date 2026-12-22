@@ -154,8 +154,8 @@ def test_where_registry_operation_places_on_subjective_z_axis(tmp_path, monkeypa
 def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, monkeypatch):
     """Attention, ``look`` and ``act`` each hold layers of their own; the
     encoding they share is the model's and no network's. One round of
-    Attention and of ``look`` traces as one graph, and a loss on the scores
-    and on the request reaches each network's own tree input weights."""
+    Attention and of ``look`` traces as one graph. Attention's scores are
+    its cost critic's (d557574741), read from its own encoder."""
     model = _small_model(tmp_path, monkeypatch)
     try:
         att_net = model.attention_network
@@ -163,7 +163,8 @@ def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, mo
         rr, motor, shared = model.inputSpace.look_network, model.outputSpace.motor_network, model.shared_encoding
         op_layer = model._stm_reducer()
         assert att_net.encoding is shared and rr.encoding is shared
-        assert att_net.width == att_net.first.out_features
+        assert att_net.critic is not None and att_net.encoder is not None
+        assert {id(p) for p in att_net.critic.parameters()} <= {id(p) for p in att_net.parameters()}
 
         owned = [{id(p) for p in module.parameters()} for module in (att_net, rr, motor, op_layer)]
         assert all(ids for ids in owned)
@@ -192,58 +193,11 @@ def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, mo
         for one, other in zip(traced, eager):
             torch.testing.assert_close(one, other, atol=1e-6, rtol=1e-5)
 
-        # Off their silent starts, a loss on the scores and on the request
-        # reaches every layer the round passes.
-        with torch.no_grad():
-            for weight in (att_net.stm_proj.weight, att_net.op_head, rr.stm_proj.weight, rr.ask.weight):
-                weight.normal_(std=0.05)
-            model._concept_owner().similarity_codebook.W[:4].normal_()
-        rr.clear_caches()
-        shared.clear_caches()
-        model.zero_grad(set_to_none=True)
-        scores, request = fn(cog.symbols, cog.primed, rows, *s)
+        scores, request = eager
         assert scores.shape == (B, int(op_layer._menu_rows.shape[0]))
         assert request.shape[1] == B
-        (scores.sum() + request.sum()).backward()
-        for weight in (att_net.first.weight, att_net.stm_proj.weight, att_net.op_head, rr.first.weight,
-                       rr.stm_proj.weight, rr.ask.weight):
-            assert weight.grad is not None and float(weight.grad.abs().sum()) > 0
     finally:
         model.End()
-
-
-def test_basic_model_xml_ownership_of_the_three_networks(tmp_path):
-    from Models import BaseModel
-    from data import Data
-
-    from pathlib import Path
-    config = tmp_path / 'BasicModel.xml'
-    config.write_text(Path('data/BasicModel.xml').read_text().replace(
-        '<architecture>', '<architecture><sigmaPiPredictors>false</sigmaPiPredictors>'))
-    model, _ = BaseModel.from_config(str(config), data=Data())
-    try:
-        assert isinstance(model.attention_network, AttentionNetwork)
-        reg = model.where_registry
-        assert reg.operations_origin is not None and reg.operations_origin[:2] == (0, 0)
-
-        optimizer = model.getOptimizer(lr=0.001)
-        owners = model.objective_parameter_groups(optimizer)
-        look_params = {id(p) for module in (model.inputSpace.look_network, model.shared_encoding)
-                       for p in module.parameters()}
-        assert id(model.inputSpace.look_network.tail_proj.weight) in look_params
-        assert not tuple(model.shared_encoding.parameters())
-        assert id(model.inputSpace.look_network.stm_proj.weight) in look_params
-        attention_params = {id(p) for p in model.attention_network.parameters()}
-        assert attention_params
-        assert attention_params <= {id(p) for p in owners["compose_lesson"]}
-        assert attention_params <= {id(p) for p in owners["reconstruction"]}
-        assert attention_params.isdisjoint({id(p) for p in owners["attention"]})
-        assert look_params <= {id(p) for p in owners["attention"]}
-        assert look_params.isdisjoint({id(p) for p in owners["reconstruction"]})
-        assert len({id(p) for p in owners["attention"]} & {id(p) for p in owners["reconstruction"]}) == 0
-    finally:
-        model.End()
-        model.symbolSpace.soft_reset()
 
 
 def test_proprioception_takes_rows_of_the_field_and_look_reads_them():

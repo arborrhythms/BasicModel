@@ -622,79 +622,6 @@ def test_segment_score_function_credits_each_round_with_its_own_difference():
     assert record['mask'].tolist() == [[True, True, False], [False, False, False]]
 
 
-def _concept_credit(looks, value):
-    """One value a round. The pump credits its three stages side by side; the
-    first two take the concept's, which is the sentence's credit."""
-    return value.unflatten(1, (looks._round_count, -1))[..., 0]
-
-
-def test_loop_credits_the_rounds_of_the_sentence_against_the_empty_wff(tmp_path, monkeypatch):
-    """ΔC = (ℓ_1 − ℓ_0) + the cost of the rounds up to the remember; none after it. A second remember fails."""
-    from SentenceAttends import REM_LOSS, REM_ROUND, REM_VALID
-    # The clause credit's own formula: Bellman credit (viterbiCredit, the
-    # default) backs it up through the rounds' values; test_viterbi_sigmapi.
-    model = _remember_model(tmp_path, monkeypatch, "look done enqueue remember dequeue",
-                            architecture={"viterbiCredit": False})
-    from test_item17_places import nominate
-    from test_item18_expect import read
-    try:
-        nominate(model, ("alpha", "beta", "gamma"))
-        seen, taken = _script_tree_ops(model, monkeypatch, ['remember', 'dequeue', 'remember'])
-        kept = []
-        orig = Attends.clause_credit
-
-        def spy(self, round_cost, **options):
-            out = orig(self, round_cost, **options)
-            kept.append((self, round_cost, out))
-            return out
-
-        monkeypatch.setattr(Attends, "clause_credit", spy)
-        from Layers import Error
-        seen_terms, add = set(), Error.add
-
-        def named(self, name, *args, **kwargs):
-            seen_terms.add(name)
-            return add(self, name, *args, **kwargs)
-
-        monkeypatch.setattr(Error, "add", named)
-        read(model, "alpha beta", training=True)
-        assert kept
-        looks, cost, (difference, mask) = kept[0]
-        difference, mask = _concept_credit(looks, difference), _concept_credit(looks, mask)
-        records = looks._remember_records
-        valid, at, loss = records[REM_VALID][0], records[REM_ROUND][0], records[REM_LOSS][0]
-        # The failed repeat keeps the first record and costs one failed action.
-        assert taken[2:5] == ['remember', 'dequeue', 'remember']
-        assert int(looks._failed_ops[0]) == seen[4][3] + 1
-        assert valid.tolist() == [True] and int(records[0][0]) == 1
-        first = int(at[0])
-        assert 0 <= first < looks._round_count - 1
-        for r in range(looks._round_count):
-            if r <= first:
-                want = float(loss[1] - loss[0]) + cost * (first + 1)
-            else:
-                assert not bool(mask[0, r])
-                continue
-            assert float(difference[0, r]) == pytest.approx(want, rel=1e-5, abs=1e-6)
-        # The charge of the row is the loss after its last clause.
-        assert float(records[-1][0].detach()) == pytest.approx(float(loss[1]), rel=1e-5, abs=1e-6)
-        # A round is credited where it drew its choice, with one over the
-        # chance of the draw as the correction. This reading was supplied:
-        # no round of it drew, so none is credited by its policy's chance.
-        details = model._last_clause_score_function
-        chance = looks.round_column('probability').detach()
-        drawn = looks.round_column('proposal').to(chance)
-        # The pump holds a supplied command as its stage's only choice, so it
-        # leaves nothing to credit there.
-        assert bool((mask & difference.ne(0) & (chance > 0)).any()) == (looks._compose_rounds.stages is None)
-        want = mask & difference.ne(0) & (chance > 0) & (drawn > 0)
-        assert torch.equal(_concept_credit(looks, details['mask']), want)
-        assert not bool(drawn.any()) and not bool(details['mask'].any())
-        assert 'output.clause_score_function' in seen_terms
-    finally:
-        model.End()
-
-
 def test_what_past_scored_under_supervised_only_and_educate_enables_act(tmp_path, monkeypatch):
     """What.past receives target mask under supervised_only=True and educate enables act in echo prep."""
     use_eager_reading(monkeypatch)
@@ -767,6 +694,15 @@ def test_explicit_what_past_trains_single_sentence_output_path(tmp_path, monkeyp
             return res
 
         monkeypatch.setattr(SentencePath, "output", spy_output)
+        # The step of the single-sentence path is the local session's
+        # publication (the autograd backward it once counted is retired).
+        published, publish = [], optimizer.commit
+
+        def commit(*args, **kwargs):
+            published.append(model._single_sentence_steps)
+            return publish(*args, **kwargs)
+
+        monkeypatch.setattr(optimizer, "commit", commit)
         model.begin_presentation()
         src1 = model.inputSpace.prepInput(["What was there?"])
         model._thought_document_ends = (True,)
@@ -781,7 +717,7 @@ def test_explicit_what_past_trains_single_sentence_output_path(tmp_path, monkeyp
         )
         assert batch is not None
         assert model._single_sentence_steps > 0
-        assert model._single_backward_calls > 0
+        assert published
         assert output_costs and output_costs[0] is not None and float(output_costs[0].detach().max()) > 0.0
         assert model._answer_target_texts == ["Ash."]
         assert float(model._last_primary_costs["answer_construction"].detach()) > 0.0
@@ -1029,46 +965,3 @@ def test_a_wff_is_written_at_the_trust_it_is_given():
     assert all(ideas.row(row)['trust'] == 0. for row in range(len(ideas)))
     assert served is not None
 
-
-def test_a_row_that_remembers_nothing_is_credited_against_the_batch(tmp_path, monkeypatch):
-    """K = 0: no clause to leave out. Every round of the row is given its
-    loss of the empty WFF less the batch's mean loss, and the cost of its
-    rounds, so an early done is not without a gradient."""
-    # The clause credit's own formula: Bellman credit (viterbiCredit, the
-    # default) backs it up through the rounds' values; test_viterbi_sigmapi.
-    model = _remember_model(tmp_path, monkeypatch, "look done enqueue remember dequeue",
-                            architecture={"viterbiCredit": False})
-    from test_item17_places import nominate
-    from test_item18_expect import read
-    try:
-        nominate(model, ("alpha", "beta", "gamma"))
-        kept = []
-        orig = Attends.clause_credit
-
-        def spy(self, round_cost, **options):
-            out = orig(self, round_cost, **options)
-            kept.append((self, round_cost, out))
-            return out
-
-        monkeypatch.setattr(Attends, "clause_credit", spy)
-        _script_tree_ops(model, monkeypatch, [])
-        read(model, "alpha beta", training=True)
-        assert kept
-        looks, cost, (difference, mask) = kept[0]
-        difference, mask = _concept_credit(looks, difference), _concept_credit(looks, mask)
-        records = looks._remember_records
-        assert not bool(records[10].any())
-        charge, present = records[-1], looks.present
-        baseline = float((charge * present).sum() / present.sum())
-        taken = looks.round_column('action').ge(0)
-        assert bool(taken[0].any())
-        want = float(charge[0]) - baseline + cost * int(taken[0].sum())
-        for r in range(looks._round_count):
-            assert float(difference[0, r]) == pytest.approx(want, rel=1e-5, abs=1e-6)
-        stages = looks._compose_rounds.stages
-        # The pump credits a stage only where that stage had an alternative.
-        open_ = (torch.ones_like(taken) if stages is None else
-                 stages.logits[:looks._round_count, :, 0].isfinite().sum(-1).gt(1).T)
-        assert torch.equal(mask, taken & looks.round_column('eligible') & open_)
-    finally:
-        model.End()

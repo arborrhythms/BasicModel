@@ -45,15 +45,22 @@ def test_wholespace_W_is_fixed_and_its_property_members_are_optimizer_visible():
     assert cb._capacity_frozen
     assert cb.vq is None
     assert all(param is not W for param in ws.getParameters())
+    # The one trainer is the local session (4011121613). It keeps no
+    # optimizer groups: what it can reach is the model's own parameters,
+    # which hold the property members once and never the fixed table.
+    from LocalLearning import LocalLearningSession
     optimizer = model.getOptimizer(lr=1e-3)
-    assert all(param is not W for group in optimizer.param_groups for param in group['params'])
+    assert isinstance(optimizer, LocalLearningSession) and optimizer.model is model
+    assert not any(group['params'] for group in optimizer.param_groups)
+    assert all(param is not W for param in model.parameters())
     primitives = cb.primitive_properties.members
-    assert sum(param is primitives for group in optimizer.param_groups for param in group['params']) == 1
+    assert sum(param is primitives for param in model.parameters()) == 1
+    assert any(param is primitives for param in ws.getParameters())
     cb.replace_W(torch.nn.Parameter(torch.zeros_like(W)))
     assert cb.W is W
     assert torch.count_nonzero(W).item() == 0
     assert all(param is not W for param in ws.getParameters())
-    assert all(param is not W for group in optimizer.param_groups for param in group['params'])
+    assert all(param is not W for param in model.parameters())
 
 
 def _pending_split(ws, row=0, axis=0):

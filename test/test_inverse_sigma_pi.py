@@ -221,30 +221,6 @@ def test_local_bridge_keeps_input_credit_and_defers_parameter_updates():
     assert not torch.equal(before, stage.pi.raw)
 
 
-def test_local_model_optimizer_excludes_inverse_weights(tmp_path):
-    from Models import BaseModel
-    from pathlib import Path
-    from data import Data
-    from InverseLearning import SIGMA_PI_MODULE_CLASSES
-    config = tmp_path / 'inverse.xml'
-    # Exercise mixed ownership with the conventional Look predictor.
-    config.write_text((Path(_ROOT) / 'data/MM_early.xml').read_text().replace(
-        '<architecture>', '<architecture><sigmaPiPredictors>false</sigmaPiPredictors>').replace(
-        '<training>', '<training><inverseSigmaPi>true</inverseSigmaPi>'))
-    model, _ = BaseModel.from_config(str(config), data=Data())
-    try:
-        optimizer = model.getOptimizer()
-        owned = {id(p) for g in optimizer.param_groups for p in g['params']}
-        assert model._inverse_session.dense and model._inverse_session.sparse
-        for layer in model.modules():
-            if type(layer).__name__ in SIGMA_PI_MODULE_CLASSES - {'LinearLayer'}:
-                for p in layer.parameters(recurse=False):
-                    assert not p.requires_grad and id(p) not in owned
-        assert id(model.inputSpace.look_network.first.weight) in owned
-    finally:
-        model.End()
-
-
 def test_projection_collects_local_credit_without_optimizer_ownership():
     from GradientProjection import backward
     from InverseLearning import InverseSession
