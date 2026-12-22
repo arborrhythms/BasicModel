@@ -1929,7 +1929,6 @@ class Attends:
                 grammar, inputs, node, seed, missed = GraphTree.attach(
                     self.model, state.chooser, rule, column, grammar, inputs)
                 GraphTree.observed(self.model, state.chooser, rule, lesson, missed)
-            published = None
             if not parallel and bind_scorer is not None and pool_carry is not None and state.chooser.r_reduce:
                 from IdentityCredit import bind_round
                 if not torch.compiler.is_compiling():
@@ -2103,14 +2102,6 @@ class Attends:
             failed_ops = failed_ops + failures
             if local_costs:
                 cost = immediate + failures.float() * self.model.languageSpace.illegal_operator_cost
-                if not parallel and s.attention_network.critic.forest:
-                    # Price actual stack work and successful journal writes.
-                    # A unary edit cannot earn a reduction by changing focus.
-                    progress = pushing | (stm[STMChunks.DEPTH] < previous_stm[STMChunks.DEPTH])
-                    if published is not None:
-                        progress = progress | published
-                    idle_edit = (rule >= 0) & ~progress & (failures == 0)
-                    cost = cost + idle_edit.float() * self.model.languageSpace.illegal_operator_cost
                 if mental is not None:
                     cost = cost + mental
                 if not parallel:
