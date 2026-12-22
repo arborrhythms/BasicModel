@@ -27,7 +27,7 @@ A simple example is that "this is pretty" and "this is ugly" are both true: ever
 
 So obscurations are dark areas of conceptual space, when there is a conflation between objects seen as pretty or ugly, and both of those verbs or properties project into the same space. Then cognition becomes dark, and luminosity is lost, truth is lost, and ultimately love is lost. So contextualizing those truths without losing them is the removal of obscurations, and the return of light to the mind.
 
-Bidirectional attention — separating bottom-up **world-highlight** ($I$) from top-down **attention-highlight** ($O$) through contractive dependent co-origination and strict learning-boundary isolation (`WorldReceipts`) — directly remedies the egoic misconceptions built into modern monadic AIs, which merge world and self into one predictive stream and mistake willful projection for objective truth. By modeling another agent's self-attention as one's own world-attention ([§3.1.1.1](#dyadic-mutual-attention)), the architecture replaces self-amplifying prediction with stable, non-hallucinatory coexistence.
+Bidirectional attention — separating bottom-up **world-highlight** ($I$) from top-down **attention-highlight** ($O$) through contractive dependent co-origination and strict learning-boundary isolation (`WorldReceipts`) — directly remedies the egoic misconceptions built into modern monadic AIs, which merge world and self into one predictive stream and mistake willful projection for objective truth. By modeling another agent's self-attention as one's own world-attention ([§3.1.1.1](#dyadic-mutual-attention)) and recording the realized encounter in the `.state` equation ([§3.1.1](#modal-state-equation), [stateEquation.md](stateEquation.md)), the architecture replaces self-amplifying prediction with stable, non-hallucinatory coexistence.
 
 ## 1. The Basic Model
 
@@ -74,15 +74,17 @@ PartSpace starts from zero and combines ordered elements into larger parts. It r
 
 WholeSpace starts from one and divides the field into maximal runs that share a property, such as being a letter, a capital, a digit or whitespace. Properties can overlap. The initial *C* belongs to both the three-letter run and the one-letter capital run.
 
+<a id="where-when-and-state"></a>
+
 #### 2.1.2 `.where`, `.when`, and `.state` — Space, Time, and Possibility
 
-Place and time use sine–cosine pairs scaled into $[0,1]$. Attention supplies the modal state. The wire counts below describe how the five dimensions are encoded. The single modal dimension uses two independent values for support and opposition.
+Place and time use sine–cosine pairs scaled into $[0,1]$. The modal coordinate records the interaction between world-highlight $I$ and attention-highlight $O$ via $s(I, O) = (z(I, O),\ e_{\text{mental}})$ ([§3.1.1](#modal-state-equation), [stateEquation.md](stateEquation.md)), mapped onto $[0,1]^2$ as $\big(z,\ \tfrac{1 + e_{\text{mental}}}{2}\big)$. The wire counts below describe how the five dimensions are encoded.
 
 | Band | Wires | Meaning |
 | --- | ---: | --- |
 | `.where` | 24 | Start and end of a region. Each endpoint uses four wires on each of three axes $(x,y,z)$. |
 | `.when` | 4 | The onset of the occurrence. |
-| `.state` | 2 | Support and opposition in the attending state, stamped when the occurrence is read. |
+| `.state` | 2 | Realized encounter $z(I, O)$ and shifted Mental Error $\tfrac{1 + e_{\text{mental}}}{2}$, stamped when the occurrence is read. |
 
 #### 2.1.3 Muxed Percepts and Common Sense
 
@@ -194,6 +196,24 @@ $$
 | Unrequested signal, $I=1$, $O=0$ | $1/2$ | $1/2$ | $-1/2$ |
 
 On both poles together, the open request $(1,1)$ means openness to either polarity. An observed $(1,1)$ instead means conflicting evidence. The role of the vector matters.
+
+<a id="modal-state-equation"></a>
+
+**Modal state equation (`.state`).** Rather than storing raw attention $O$ or bare $OI$ alone — which conflate fulfilled, frustrated, unsought, and absent encounters — `.state` records the pair
+
+$$
+s(I, O) = \big(z(I, O),\; e_{\text{mental}}(I, O)\big),
+$$
+
+encoded onto the two `.state` wires as $\big(z,\ \tfrac{1 + e_{\text{mental}}}{2}\big) \in [0, 1]^2$. For any $b > 0$, this map is bijective with $(I, O)$ and preserves our own known will $(O, \alpha)$ and world openness $b$:
+
+$$
+O = z - e_{\text{mental}},
+\qquad
+I = \frac{(b + 1 + \alpha)\,z - \alpha\,O}{b + O}.
+$$
+
+During waking perception, `.state` stays deterministic (no random noise is injected into memory coordinates); unobserved external deviations shift mass into the unexplained-mass channel $u_j$ ([§3.1.2](#expectation-edge-mass-bias-and-habituation)), while the reversible dividing neuron over $z(I, O)$ ([§3.2.3.2](#normalization-and-regularization)) normalizes globally across competing interpretations. Bounded ergodic sampling of plausible external responses $\tilde{I}$ within the $(b, \alpha)$ and $u_j$ envelope is reserved for boundary-free `imagine()` when no live $I$ arrives. This classical two-boundary structure is grounded in the non-deterministic boundary-constrained reading of [Local Freedom under Global Constraint](background/lfgc.pdf) (DOI `10.5281/zenodo.18644302`), without complex phase interference or hidden random variables; see [stateEquation.md](stateEquation.md) for the worked example, scope limits, and safety rationale.
 
 **Learning boundary.** These differences describe the encounter. Weight updates require a separate choice of target. A sensory reconstruction compares a round trip with its original observation. A pure internal cycle compares a reconstructed idea with its starting idea. Either can test the graph’s fidelity. An unmet request in the presence of external input belongs to control credit for attention or action. It must never teach the world model that a desired observation occurred. See [Attention on cognitive state](plans/2026-12-20-attention-on-cognitive-state.md) and [Two-way pump and STM roots](plans/2026-12-20-two-way-pump-and-stm-roots.md).
 

@@ -45,6 +45,8 @@ stay where they are.
   [todo.md](../todo.md).**
 - <a id="the-removal-of-obscurations"></a>**The removal of obscurations (Alec, 2026-12-22).**
   See [FormalSpec §0.2](FormalSpec.md#the-removal-of-obscurations),
+  [§3.1.1](FormalSpec.md#modal-state-equation),
+  [stateEquation.md](stateEquation.md),
   [SpiritualProblems.md](SpiritualProblems.md), and
   [Local Freedom under Global Constraint](background/lfgc.pdf)
   ([markdown](background/lfgc.md), DOI `10.5281/zenodo.18644302`), whose
