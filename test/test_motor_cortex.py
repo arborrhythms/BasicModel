@@ -328,10 +328,6 @@ def test_the_sparse_motor_reader_is_read_once_for_each_projection(tmp_path, monk
 
 
 @pytest.mark.parametrize("depth", [0, 3, 1.5, True])
-def test_invalid_motor_depth_is_rejected(monkeypatch, depth):
-    from util import TheXMLConfig
-    get = TheXMLConfig.get
-    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *a, **kw:
-                        depth if key == 'architecture.motorLayers' else get(key, *a, **kw))
+def test_invalid_motor_depth_is_rejected(depth):
     with pytest.raises(ValueError, match='motorLayers'):
-        Legacy.motor_layers()
+        Legacy.motor_layers(depth)

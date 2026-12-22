@@ -1307,14 +1307,13 @@ def motor_stroke(self, owner, cognitive_state, *, encoded, count=None, capacity=
     return self.express(owner, down, proposal[1:], acting=acting, articulation=articulation)
 
 
-def motor_layers():
+def motor_layers(depth=1):
     """Legacy (moved from MotorCortex.MotorNetwork.__init__ 2026-12-21; nothing on the live path calls it).
 
     The retired ``architecture.motorLayers`` setting: one or two dense
     Sigma-Pi stages in the motor network. ``MotorNetwork`` always builds
     :class:`MotorCortex.SparseMotor` and no dense stage, so the depth
-    selected nothing."""
-    depth = TheXMLConfig.get('architecture.motorLayers', default=1)
+    selected nothing. The loader strips the tag, so the depth is passed."""
     if str(depth) not in ('1', '2'):
         raise ValueError('architecture.motorLayers must be 1 or 2')
     return int(depth)
