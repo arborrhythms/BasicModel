@@ -28,14 +28,15 @@ stay where they are.
   kernel launches and higher Metal occupancy), at the architectural cost of
   `K`-tick propagation latency across `K` orders. Deferred until after Item 1.0
   because it changes single-tick semantics and round budgets.
-- **[Intension/Extension Duality, Neighbor Projection & Imagination](plans/2026-12-21-intension-extension-duality-and-imagination.md) (Alec, 2026-12-21).**
-  Decouples flat word order from object order via `interpret`/`symbolize`,
-  projects novel composed intensions onto sparse order-scoped von Neumann
-  neighbors so `extend()` unfolds naturally, pairs intension and extension forms
-  of mereological operators under a commuting-square homomorphism, and handles
-  empty-extension ideas ("ice in a hot climate") via Project → Imagine → Examine
-  on a marked imagined surface (waking `alpha = 0` unchanged). Deferred / not
-  yet scheduled for implementation.
+- **[Intension/Extension Duality, Explicit `project()` (`k:k`) & Imagination](plans/2026-12-21-intension-extension-duality-and-imagination.md) (Alec, 2026-12-21).**
+  Aligns word-tree and object-tree orders (`k:k` above flat lexical leaves) via
+  `interpret`/`symbolize`, adds an explicit `project()` (`1 → 1`, `orders="k:k"`)
+  operator for per-lane sparse von Neumann neighbor projection so `extend()`
+  unfolds naturally, pairs intension and extension forms of mereological
+  operators under a commuting-square homomorphism, and handles empty-extension
+  ideas ("ice in a hot climate") via Project → Imagine → Examine on a marked
+  imagined surface (waking `alpha = 0` unchanged). **Scheduled as Item 0.9 in
+  [todo.md](../todo.md) (next item after Item 1.0 closes).**
 
 ## Learned identity components: the gates still owed
 
