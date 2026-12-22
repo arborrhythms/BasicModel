@@ -262,12 +262,18 @@ def test_native_typed_slots_and_composed_whole_keep_the_basic_member_pullback(tm
     model._chart_compose_per_word = lambda: None
     force_absolute_reading(model)
     try:
+        member = model.wholeSpace.subspace.what.primitive_properties.members
+        # The model comes with its parameters out of autograd, the local
+        # session's rule (4011121613). The pullback is still a derivative:
+        # the rows are recorded here for this measurement alone, and
+        # nothing is trained by it.
+        assert not member.requires_grad
+        member.requires_grad_(True)
         # The forms are words, nominated by MTM before this reading.
         nominated_forms(model, ('a b',))
         # The model drops the sentence's graph at its end, so the test takes
         # both pullbacks inside the sentence, once the typed slots are staged
         # (retaining the graph the rest of the reading goes on to use).
-        member = model.wholeSpace.subspace.what.primitive_properties.members
         held = {}
         native = model._stage_serial_concept_rows
         def staged():

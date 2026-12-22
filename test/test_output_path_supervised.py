@@ -427,7 +427,6 @@ def test_available_input_targets_do_not_train_answer_modules_after_adam(eager_re
 
 def test_mixed_supplied_numeric_and_automatic_text_trains_only_supplied_row(tmp_path, monkeypatch, eager_reading):
     from copy import deepcopy
-    import Models
     m = _native_answer_model(tmp_path, False, answer_synthesis=False)
     from nomination_fixtures import nominated_sentences
     from reading_fixtures import read_in_source_order, take_binary_rules
@@ -439,16 +438,22 @@ def test_mixed_supplied_numeric_and_automatic_text_trains_only_supplied_row(tmp_
     for address in data.source_addresses['train']:
         address['document'] = 0
         address['sentence'] = address['row']
-    readouts, gradients = [], []
-    hook = m.outputSpace.field_readout.register_forward_hook(lambda module, args, value: readouts.append(value))
-    original = Models.BasicModel._sentence_numeric_error
-    def score(owner, *args, **kwargs):
-        cost = original(owner, *args, **kwargs)
-        if owner is m and cost is not None:
-            gradient, = torch.autograd.grad(cost.sum(), readouts[-1], retain_graph=True)
-            gradients.append(gradient.detach())
-        return cost
-    monkeypatch.setattr(Models.BasicModel, '_sentence_numeric_error', score)
+    # The reader is taught by the local session (4011121613): the session
+    # takes the supplied target and the mask of the rows it may teach, and
+    # proposes the reader's correction from them. What each row asks of the
+    # reader is its masked error, where the gradient at its readout was.
+    from LocalLearning import LocalLearningSession
+    corrections = []
+    numeric = LocalLearningSession.numeric_target
+    def taught(session, target, mask=None):
+        if session.numeric is None:
+            return numeric(session, target, mask)
+        layer, _, read = session.numeric
+        assert layer is m.outputSpace.field_readout and mask is not None
+        error = target.reshape_as(read).to(read) - read
+        corrections.append((mask.detach().clone(), (error * mask.reshape(-1, 1)).detach().clone()))
+        return numeric(session, target, mask)
+    monkeypatch.setattr(LocalLearningSession, 'numeric_target', taught)
     before = [p.detach().clone() for p in m.outputSpace.field_readout.parameters()]
     try:
         questions = (What.future(0), What.supervised(1))
@@ -457,13 +462,13 @@ def test_mixed_supplied_numeric_and_automatic_text_trains_only_supplied_row(tmp_
             split='train', questions=questions,
             batch_override=(m.inputSpace.prepInput(['1 plus 2', '3 plus 4']), torch.zeros(2, 1, 1)))
         assert m._last_answer_mask.tolist() == [False, True]
-        assert gradients
-        assert all(not gradient[0].any() for gradient in gradients)
-        assert sum(gradient[1].abs().sum() for gradient in gradients) > 0
+        assert corrections
+        assert all(mask.tolist() == [False, True] for mask, _ in corrections)
+        assert all(not correction[0].any() for _, correction in corrections)
+        assert sum(correction[1].abs().sum() for _, correction in corrections) > 0
         assert any(not torch.equal(old, parameter) for old, parameter in
                    zip(before, m.outputSpace.field_readout.parameters()))
     finally:
-        hook.remove()
         data.source_addresses['train'] = saved_addresses
         m.End(); m.symbolSpace.soft_reset(); torch._dynamo.reset()
 
@@ -624,9 +629,16 @@ def test_native_checkpoint_restores_active_answer_widths(tmp_path, legacy_only, 
         else:
             torch.testing.assert_close(fresh.question_conditioners[str(concept_width)].weight,
                                        m.question_conditioners[str(concept_width)].weight, rtol=0, atol=0)
+        # The one trainer is the local session (4011121613). It keeps no
+        # optimizer groups, so no synthesis parameter can be enlisted twice,
+        # and it holds each of them out of autograd.
+        from LocalLearning import LocalLearningSession
         opt = fresh.getOptimizer(lr=1e-3)
-        ids = [id(p) for group in opt.param_groups for p in group["params"]]
-        assert all(ids.count(id(p)) == 1 for p in fresh.synthesis_parameters())
+        assert isinstance(opt, LocalLearningSession)
+        assert not any(group["params"] for group in opt.param_groups)
+        synthesis = list(fresh.synthesis_parameters())
+        assert synthesis or not legacy_only
+        assert not any(p.requires_grad for p in synthesis)
     finally:
         for model in (m, fresh):
             if model is not None:
