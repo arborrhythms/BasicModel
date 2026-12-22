@@ -155,14 +155,16 @@ def test_partspace_byte_fallback_has_one_optimizer_owner():
         warnings.simplefilter("ignore")
         model, _ = Models.BasicModel.from_config(config)
 
+    # The one trainer is the local session (4011121613). It keeps no
+    # optimizer groups and holds every parameter out of autograd, so the
+    # fallback's single owner is its single registration in the model.
+    from LocalLearning import LocalLearningSession
     fallback = model.perceptualSpace.percept_store.byte_fallback.byte_codebook
-    assert fallback.requires_grad
     optimizer = model.getOptimizer(lr=1e-3)
-    occurrences = sum(
-        candidate is fallback
-        for group in optimizer.param_groups
-        for candidate in group["params"]
-    )
+    assert isinstance(optimizer, LocalLearningSession) and optimizer.model is model
+    assert not any(group["params"] for group in optimizer.param_groups)
+    assert not fallback.requires_grad
+    occurrences = sum(candidate is fallback for candidate in model.parameters())
     assert occurrences == 1
 
 
@@ -201,7 +203,6 @@ def test_checkpoint_restores_fixed_owner_and_optimizer_by_name(
 
     import Language
     import Models
-    from checkpoint_migrations import OPTIMIZER_PARAM_NAMES_KEY
 
     monkeypatch.setenv("BASIC_AUTOLOAD", "0")
     source = os.path.join(_PROJECT, "data", "MM_text_fixture.xml")
@@ -220,37 +221,35 @@ def test_checkpoint_restores_fixed_owner_and_optimizer_by_name(
     for byte in b"abcdefgh":
         store.insert(bytes([byte]))
     old_w = source_model.perceptualSpace.subspace.what._parameters["W"]
+    # The trainer is the local session (4011121613): one committed proposal
+    # moves the table, as an optimizer step did. It keeps no moments and no
+    # manifest of names; what it saves is its rate.
     optimizer = source_model.getOptimizer(lr=1e-2)
-    (old_w.square().sum()).backward()
-    optimizer.step()
-    optimizer.zero_grad(set_to_none=True)
+    started = old_w.detach().clone()
+    optimizer.clear()
+    optimizer.reconstruct(old_w, -2 * old_w.detach())
+    optimizer.commit()
+    assert not torch.equal(old_w, started)
     store.promotion_threshold = 1
     store._queue_promotion(b"ab", torch.zeros(store.dim))
     source_model._flush_partspace_promotions(optimizer)
     grown_w = source_model.perceptualSpace.subspace.what._parameters["W"]
     assert tuple(grown_w.shape) == (16, grown_w.shape[1])
     source_model._optimizer = optimizer
+    expected_w = grown_w.detach().clone()
 
     checkpoint = tmp_path / "grown.ckpt"
     source_model.save_weights(str(checkpoint))
     saved = torch.load(checkpoint, map_location="cpu", weights_only=False)
-    manifest = saved[OPTIMIZER_PARAM_NAMES_KEY]
-    entries = [
-        entry
-        for leaf in manifest["leaves"]
-        for group in leaf["param_groups"]
-        for entry in group
-        if entry["name"] == "perceptualSpace._owned_bases.what.W"
-    ]
-    assert len(entries) == 1
-    assert entries[0]["shape"] == list(grown_w.shape)
+    assert saved["optimizer_state"] == dict(local_learning=1, lr=1e-2)
+    assert list(saved["state_dict"]["perceptualSpace._owned_bases.what.W"].shape) == list(grown_w.shape)
 
     # Only the native store's identity comparison remains; the completed
     # source model, optimizer and serialized tensor payload can be released.
     source_model.End()
     from Layers import GrammarLayer
     GrammarLayer.set_chart_authority(None)
-    del source_model, optimizer, old_w, grown_w, saved, manifest, entries
+    del source_model, optimizer, old_w, grown_w, saved
     import gc
     gc.collect()
 
@@ -272,12 +271,9 @@ def test_checkpoint_restores_fixed_owner_and_optimizer_by_name(
     assert sum(parameter is restored_w for parameter in part_space.params) == 1
     assert store.get_id(b"ab") == part_space.percept_store.get_id(b"ab")
 
-    restored_optimizer = restored.getOptimizer(lr=1e-2)
-    assert sum(
-        parameter is restored_w
-        for group in restored_optimizer.param_groups
-        for parameter in group["params"]
-    ) == 1
-    assert restored_w in restored_optimizer.state
-    assert tuple(restored_optimizer.state[restored_w]["momentum_buffer"].shape) \
-        == tuple(restored_w.shape)
+    torch.testing.assert_close(restored_w.detach().cpu(), expected_w.cpu(), rtol=0, atol=0)
+
+    # The session is built at another rate and ends with the saved one.
+    restored_optimizer = restored.getOptimizer(lr=5e-3)
+    assert restored_optimizer.state_dict() == dict(local_learning=1, lr=1e-2)
+    assert not restored_w.requires_grad
