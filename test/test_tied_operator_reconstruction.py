@@ -135,6 +135,12 @@ def test_tied_affine_inverse_uses_the_retained_operand(tmp_path, name, side):
         width = int(model.conceptualSpace.stm.concept_dim)
         with torch.no_grad():
             inner.layer.biasWeight.fill_(.13)
+        # The model comes with its parameters out of autograd, the local
+        # session's rule (4011121613). The inverse is still differentiated
+        # at the tied weights below, so they are recorded for this
+        # measurement alone.
+        assert not inner.layer.raw_L.requires_grad
+        inner.layer.raw_L.requires_grad_(True)
         left = torch.linspace(.4, .65, width).reshape(1, width)
         right = torch.linspace(.55, .425, width).reshape(1, width)
         left, right = op.content_operand(left), op.content_operand(right)
@@ -347,6 +353,12 @@ def test_modifier_uses_its_own_bounded_inverse_and_shared_parameters(tmp_path):
         width = int(model.conceptualSpace.stm.concept_dim)
         with torch.no_grad():
             op._modifier_edit.weight.copy_(torch.eye(width) * .9)
+        # The model comes with its parameters out of autograd, the local
+        # session's rule (4011121613). The inverse is still differentiated
+        # at the shared weights below, so they are recorded for this
+        # measurement alone.
+        assert not op._modifier_edit.weight.requires_grad
+        op._modifier_edit.weight.requires_grad_(True)
         left = torch.linspace(.45, .65, width).reshape(1, width)
         right = torch.linspace(.2, .4, width).reshape(1, width)
         left, right = op.content_operand(left), op.content_operand(right)

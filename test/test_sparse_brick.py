@@ -39,7 +39,12 @@ def test_candidate_transpose_restricts_columns_without_changing_the_adjoint():
         ids = torch.arange(sigma.nInput)
         slots = torch.tensor([0, -1, 2, sigma._bias_column - 1])
         values = torch.rand(len(rows), 3, 1, 2, requires_grad=True)
+        # The model comes with its parameters out of autograd, the local
+        # session's rule (4011121613). The adjoint is still a derivative, so
+        # the candidate weights are recorded here for this measurement alone.
         weights = sigma.candidate_weight
+        assert not weights.requires_grad
+        weights.requires_grad_(True)
         def run(compact):
             routes = sigma._full_weights_lanes(ids)
             cols, out = sigma.back_lanes(values, rows, full_routes=routes,
@@ -54,6 +59,7 @@ def test_candidate_transpose_restricts_columns_without_changing_the_adjoint():
         with accelerator_rules(), HostReads() as census:
             result = run(True)
         census.assert_boundary()
+        assert all(reference.ne(0).any() for reference in expected)
         for a, b in zip(result, expected, strict=True):
             torch.testing.assert_close(a, b)
     finally:
