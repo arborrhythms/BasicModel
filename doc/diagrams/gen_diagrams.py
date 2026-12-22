@@ -363,7 +363,7 @@ def make_luminosity():
 # ownership"; the space sections) and the Spaces table in doc/Architecture.md.
 
 def spec_figure(width, height, title, subtitle, body):
-    """Shared, scalable landscape frame for the three FormalSpec appendices."""
+    """Shared frame for the inline FormalSpec figures."""
     defs = "<defs>" + "".join(arrow_marker(m, c) for m, c in MARKERS) + "</defs>"
     header = [rect(0, 0, width, 54, BLUE_DK, rx=0),
               txt(width / 2, 37, title, fs=26, fill="white", bold=True),
@@ -373,100 +373,46 @@ def spec_figure(width, height, title, subtitle, body):
 
 
 def make_vector_spaces():
-    W, H = 1440, 960
-    parts = []
+    body = []
 
-    def bullets(x, y, rows, fs=20, step=31, fill=BLUE_DK):
-        return [txt(x, y + i * step, "• " + r, anchor="start", fs=fs, fill=fill) for i, r in enumerate(rows)]
+    def panel(x, y, w, title, lines, fill, stroke):
+        body.append(rect(x, y, w, 66 + 30 * len(lines), fill, stroke=stroke, sw=2, rx=12))
+        body.append(txt(x + w/2, y + 35, title, fs=25, bold=True))
+        for i, label in enumerate(lines):
+            body.append(txt(x + w/2, y + 70 + i*30, label, fs=21))
 
-    def space(x, y, w, h, code, label, rows, fill, stroke_col, step=31, title_fs=24):
-        out = [rect(x, y, w, h, fill, stroke=stroke_col, sw=2.2, rx=12),
-               txt(x + 20, y + 42, code, anchor="start", fs=30, fill=stroke_col, bold=True),
-               txt(x + 92, y + 41, label, anchor="start", fs=title_fs, fill=BLUE_DK, bold=True)]
-        return out + bullets(x + 20, y + 84, rows, fs=19.5, step=step)
-
-    # InputSpace above the perceptual towers.
-    ix, iy, iw, ih = 320, 108, 320, 56
-    parts.append(rect(ix, iy, iw, ih, BLUE_L, stroke=BLUE, sw=2.4, rx=12))
-    parts.append(txt(ix + iw // 2, iy + 36, "Input Space", fs=24, fill=BLUE_DK, bold=True))
-
-    # Perceptual container: two peer towers, no PS -> WS edge.
-    px0, py0, pw, ph = 30, 204, 900, 344
-    parts.append(rect(px0, py0, pw, ph, "#eef6fb", stroke=BLUE, sw=2.2, rx=14))
-    parts.append(txt(px0 + pw // 2, py0 + 38, "Perceptual spaces", fs=26, fill=BLUE_DK, bold=True))
-    parts.append(txt(480, 535, "Sensory Cortex · 64 seats per lane", fs=17, fill=BLUE_DK, italic=True))
-    ps = (54, 258, 412, 246)
-    ws = (494, 258, 412, 246)
-    parts += space(*ps, "PS", "Part Space", [
-        "Synthesize ordered parts",
-        "Begin at zero",
-        "Join constituent codes",
-        "Retain the ordered witness",
-        "Keep start and end positions",
-    ], BLUE_L, BLUE)
-    parts += space(*ws, "WS", "Whole Space", [
-        "Analyze properties",
-        "Begin at one",
-        "Find constant-type runs",
-        "Allow overlapping properties",
-        "Retain each located span",
-    ], GRN_L, GRN, title_fs=21)
-
-    # Symbol Space reads the conceptual field.
-    ss = (964, 204, 446, 344)
-    parts.append(rect(*ss, ORG_L, stroke=ORG, sw=2.2, rx=14))
-    parts.append(txt(ss[0] + 24, ss[1] + 46, "SS", anchor="start", fs=32, fill=ORG, bold=True))
-    parts.append(txt(ss[0] + 82, ss[1] + 44, "Symbol Space", anchor="start", fs=26, fill=BLUE_DK, bold=True))
-    parts += bullets(ss[0] + 24, ss[1] + 98, [
-        "Read conceptual activations",
-        "Refer to ordered arguments",
-        "Read the STM root stack",
-        "Choose legal operations",
-        "Bind and compose expressions",
-        "Return intent for descent",
-    ], fs=20.5, step=35)
-
-    # ConceptualSpace: sole reducer / truth space.
-    cx0, cy0, cw0, ch0 = 120, 622, 1200, 212
-    parts.append(rect(cx0, cy0, cw0, ch0, "#f5eef8", stroke=PURP, sw=2.4, rx=14))
-    parts.append(txt(cx0 + 28, cy0 + 42, "Conceptual Space (CS)",
-                     anchor="start", fs=26, fill=PURP, bold=True))
-    parts += bullets(cx0 + 28, cy0 + 84, [
-        "Order zero integrates content, location and time into an event.",
-        "Π forms a conjunction in the source order. Σ collects symbols into the next order.",
-        "Independent evidence poles lie in [0, 1]. Their difference gives signed luminosity in [−1, 1].",
-        "Normalization scales activations. Concept codes retain their inclusion geometry.",
-    ], fs=20.5, step=33)
-
-    # OutputSpace below.
-    ox, oy, ow, oh = 480, 868, 480, 56
-    parts.append(rect(ox, oy, ow, oh, ORG_L, stroke=ORG, sw=2.4, rx=12))
-    parts.append(txt(ox + ow // 2, oy + 36, "Motor Cortex → Output Space", fs=24, fill=ORG, bold=True))
-
-    # Forward arrows.
-    ps_c, ws_c = ps[0] + ps[2] // 2, ws[0] + ws[2] // 2
-    parts.append(ortho([(ix + 90, iy + ih), (ix + 90, 184), (ps_c, 184), (ps_c, ps[1])], BLUE, "arrb"))
-    parts.append(ortho([(ix + 230, iy + ih), (ix + 230, 184), (ws_c, 184), (ws_c, ws[1])], GRN, "arrg"))
-    parts.append(ortho([(ps_c, ps[1] + ps[3]), (ps_c, cy0)], BLUE, "arrb"))
-    parts.append(ortho([(ws_c, ws[1] + ws[3]), (ws_c, cy0)], GRN, "arrg"))
-    parts.append(ortho([(cx0 + cw0 // 2, cy0 + ch0), (cx0 + cw0 // 2, oy)], ORG, "arro"))
-
-    # CS <-> SS bidirectional arrows.
-    up_x, down_x = 1110, 1200
-    parts.append(ortho([(up_x, cy0), (up_x, ss[1] + ss[3])], PURP, "arrp"))
-    parts.append(ortho([(down_x, ss[1] + ss[3]), (down_x, cy0)], PURP, "arrp", dash="9,6"))
-    parts.append(txt(down_x + 14, 594, "intent", anchor="start", fs=19, fill=BLUE_DK, italic=True))
-
-    # Conceptual pass-back dashed arrows.
-    parts.append(ortho([(ps_c - 64, cy0), (ps_c - 64, ps[1] + ps[3])], PURP, "arrp", sw=2.4, dash="9,6"))
-    parts.append(ortho([(ws_c + 64, cy0), (ws_c + 64, ws[1] + ws[3])], PURP, "arrp", sw=2.4, dash="9,6"))
-    parts.append(txt(ps_c - 78, 594, "attention", anchor="end", fs=19, fill=PURP, italic=True))
-    parts.append(txt(ws_c + 78, 594, "expectation", anchor="start", fs=19, fill=PURP, italic=True))
-
-    parts.append(txt(W // 2, H - 12, "Solid arrows carry evidence or actions. Dashed arrows carry top-down signals.",
-                     fs=18, fill=GRY, italic=True))
-    return spec_figure(W, H, "Spaces of the cognitive graph",
-                       "Input feeds two peer towers. Symbols refer to the concepts formed from their evidence.", parts)
+    panel(165, 103, 630, "InputSpace", ["Each occurrence has a place and an onset."], BLUE_L, BLUE)
+    for x, color, marker in [(245, BLUE, "arrb"), (715, GRN_DK, "arrg")]:
+        body.append(ortho([(x, 199), (x, 240)], color, marker, sw=2.5))
+        body.append(ortho([(x, 396), (x, 453)], color, marker, sw=2.5))
+    panel(22, 240, 446, "PartSpace", [
+        "Build ordered parts from zero.",
+        "Keep the constituents, their order",
+        "and their start and end positions."], BLUE_L, BLUE)
+    panel(492, 240, 446, "WholeSpace / PropertySpace", [
+        "Divide the whole by property.",
+        "Keep each maximal run and its span.",
+        "Different properties can overlap."], GRN_L, GRN_DK)
+    body.append(txt(480, 432, "Sensory Cortex", fs=21, bold=True))
+    for x, label, offset in [(200, "attention", -72), (760, "expectation", 82)]:
+        body.append(ortho([(x, 453), (x, 396)], PURP, "arrp", sw=2.5, dash="6 4"))
+        body.append(txt(x + offset, 432, label, fs=20, italic=True, fill=PURP))
+    panel(22, 453, 916, "ConceptualSpace", [
+        "Order zero binds content, location and time into events.",
+        "Each higher order gathers symbols into concepts.",
+        "Support and opposition remain independent."], PURP_L, PURP)
+    for x, y, end in [(190, 609, 676), (365, 676, 609), (715, 609, 676)]:
+        body.append(ortho([(x, y), (x, end)], BLUE_DK, "arrd", sw=2.5))
+    for x, label in [(130, "read"), (428, "intent"), (792, "stroke")]:
+        body.append(txt(x, 648, label, fs=20, italic=True))
+    panel(22, 676, 508, "SymbolicSpace", [
+        "Read concepts and STM roots.",
+        "Bind and compose ordered arguments."], ORG_L, ORG)
+    panel(554, 676, 384, "OutputSpace", [
+        "Motor Cortex accumulates",
+        "strokes into an answer."], GRY_L, BLUE_DK)
+    return spec_figure(960, 824, "Spaces of the Basic Model",
+                       "Two views of the same percept supply the conceptual graph.", body)
 
 
 # ══════════════════════════════════════════════════════════════════════════════

@@ -1,57 +1,56 @@
-<svg width='1320' height='820' xmlns='http://www.w3.org/2000/svg' font-family='Georgia, serif' viewBox='0 0 1320 820'>
-  <rect width='1320' height='820' fill='#fafafa'/>
+<svg width='1040' height='814' xmlns='http://www.w3.org/2000/svg' font-family='Georgia, serif' viewBox='0 0 1040 814'>
+  <rect width='1040' height='814' fill='#fafafa'/>
 <defs><marker id='arrd' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#2c3e50'/></marker><marker id='arrb' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#2980b9'/></marker><marker id='arrg' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#27ae60'/></marker><marker id='arro' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#ca6f1e'/></marker><marker id='arrp' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#8e44ad'/></marker><marker id='arrr' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#c0392b'/></marker><marker id='arrt' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#16a085'/></marker></defs>
-<rect x='0' y='0' width='1320' height='54' fill='#2c3e50' fill-opacity='1.0' rx='0'/>
-<text x='660.0' y='37' text-anchor='middle' font-size='26' fill='white' font-weight='bold'>Ramified orders of concepts</text>
-<text x='660.0' y='80' text-anchor='middle' font-size='19' fill='#626567' font-style='italic'>An example of how definitions can raise an order and clauses can lower one</text>
-<rect x='365' y='118' width='590' height='118' fill='#fdebd0' fill-opacity='1.0' rx='14' stroke='#ca6f1e' stroke-width='2.2'/>
-<text x='385' y='154' text-anchor='start' font-size='23' fill='#ca6f1e' font-weight='bold'>Order 2 · Kinds</text>
-<rect x='385' y='176' width='84' height='38' fill='#fff' fill-opacity='1.0' rx='18' stroke='#ca6f1e' stroke-width='1.6'/><text x='427.0' y='202' text-anchor='middle' font-size='19' fill='#2c3e50' font-weight='bold'>cat</text>
-<rect x='485' y='176' width='84' height='38' fill='#fff' fill-opacity='1.0' rx='18' stroke='#ca6f1e' stroke-width='1.6'/><text x='527.0' y='202' text-anchor='middle' font-size='19' fill='#2c3e50' font-weight='bold'>dodo</text>
-<rect x='585' y='176' width='89' height='38' fill='#fff' fill-opacity='1.0' rx='18' stroke='#ca6f1e' stroke-width='1.6'/><text x='629.5' y='202' text-anchor='middle' font-size='19' fill='#2c3e50' font-weight='bold'>animal</text>
-<rect x='365' y='258' width='590' height='118' fill='#f5eef8' fill-opacity='1.0' rx='14' stroke='#8e44ad' stroke-width='2.2'/>
-<text x='385' y='294' text-anchor='start' font-size='23' fill='#8e44ad' font-weight='bold'>Order 1 · Individuals</text>
-<rect x='385' y='316' width='84' height='38' fill='#fff' fill-opacity='1.0' rx='18' stroke='#8e44ad' stroke-width='1.6'/><text x='427.0' y='342' text-anchor='middle' font-size='19' fill='#2c3e50' font-weight='bold'>Felix</text>
-<rect x='485' y='316' width='84' height='38' fill='#fff' fill-opacity='1.0' rx='18' stroke='#8e44ad' stroke-width='1.6'/><text x='527.0' y='342' text-anchor='middle' font-size='19' fill='#2c3e50' font-weight='bold'>Ciao</text>
-<rect x='585' y='316' width='132' height='38' fill='#fff' fill-opacity='1.0' rx='18' stroke='#8e44ad' stroke-width='1.6'/><text x='651.0' y='342' text-anchor='middle' font-size='19' fill='#2c3e50' font-weight='bold'>word types</text>
-<rect x='365' y='398' width='590' height='118' fill='#d6eaf8' fill-opacity='1.0' rx='14' stroke='#2980b9' stroke-width='2.2'/>
-<text x='385' y='434' text-anchor='start' font-size='23' fill='#2980b9' font-weight='bold'>Order 0 · Occurrences</text>
-<rect x='385' y='456' width='89' height='38' fill='#fff' fill-opacity='1.0' rx='18' stroke='#2980b9' stroke-width='1.6'/><text x='429.5' y='482' text-anchor='middle' font-size='19' fill='#2c3e50' font-weight='bold'>'this'</text>
-<rect x='490' y='456' width='153' height='38' fill='#fff' fill-opacity='1.0' rx='18' stroke='#2980b9' stroke-width='1.6'/><text x='566.5' y='482' text-anchor='middle' font-size='19' fill='#2c3e50' font-weight='bold'>'Felix runs'</text>
-<rect x='659' y='456' width='153' height='38' fill='#fff' fill-opacity='1.0' rx='18' stroke='#2980b9' stroke-width='1.6'/><text x='735.5' y='482' text-anchor='middle' font-size='19' fill='#2c3e50' font-weight='bold'>sign / no-op</text>
-<path d='M 342 428 L 342 336' fill='none' stroke='#8e44ad' stroke-width='2.8' marker-end='url(#arrp)'/>
-<path d='M 342 288 L 342 196' fill='none' stroke='#ca6f1e' stroke-width='2.8' marker-end='url(#arro)'/>
-<text x='180' y='102' text-anchor='middle' font-size='21' fill='#8e44ad' font-weight='bold'>DEFINITIONS RAISE</text>
-<text x='322' y='212' text-anchor='end' font-size='19' fill='#2c3e50' font-style='italic'>“Felix is a cat.”</text>
-<text x='322' y='238' text-anchor='end' font-size='19' fill='#2c3e50' font-style='italic'>“Ciao is a cat.”</text>
-<text x='322' y='264' text-anchor='end' font-size='17.5' fill='#626567'>cat: a kind</text>
-<text x='322' y='352' text-anchor='end' font-size='19' fill='#2c3e50' font-style='italic'>“This is Felix.”</text>
-<text x='322' y='378' text-anchor='end' font-size='19' fill='#2c3e50' font-style='italic'>“That is Felix.”</text>
-<text x='322' y='404' text-anchor='end' font-size='17.5' fill='#626567'>class of occurrences</text>
-<path d='M 978 196 L 978 288' fill='none' stroke='#c0392b' stroke-width='2.8' marker-end='url(#arrr)'/>
-<path d='M 978 336 L 978 428' fill='none' stroke='#c0392b' stroke-width='2.8' marker-end='url(#arrr)'/>
-<text x='1140' y='102' text-anchor='middle' font-size='21' fill='#c0392b' font-weight='bold'>CLAUSES LOWER</text>
-<text x='998' y='218' text-anchor='start' font-size='19' fill='#2c3e50' font-style='italic'>“Dodos died out.”</text>
-<text x='998' y='246' text-anchor='start' font-size='17.5' fill='#626567'>change across members</text>
-<text x='998' y='358' text-anchor='start' font-size='19' fill='#2c3e50' font-style='italic'>“Felix runs.”</text>
-<text x='998' y='386' text-anchor='start' font-size='17.5' fill='#626567'>occurrence at order 0</text>
-<rect x='30' y='558' width='404' height='224' fill='#f5eef8' fill-opacity='1.0' rx='10' stroke='#8e44ad' stroke-width='1.8'/>
-<text x='44' y='582' text-anchor='start' font-size='22' fill='#8e44ad' font-weight='bold'>Raising an order</text>
-<text x='44' y='606' text-anchor='start' font-size='18.5' fill='#2c3e50'>Distinct sightings can identify</text>
-<text x='44' y='636' text-anchor='start' font-size='18.5' fill='#2c3e50'>Felix. Evidence from Felix and</text>
-<text x='44' y='666' text-anchor='start' font-size='18.5' fill='#2c3e50'>Ciao can support the kind “cat”.</text>
-<text x='44' y='696' text-anchor='start' font-size='18.5' fill='#2c3e50'>The word names the kind.</text>
-<rect x='458' y='558' width='404' height='224' fill='#f2f3f4' fill-opacity='1.0' rx='10' stroke='#2c3e50' stroke-width='1.8'/>
-<text x='472' y='582' text-anchor='start' font-size='22' fill='#2c3e50' font-weight='bold'>Selecting a member</text>
-<text x='472' y='606' text-anchor='start' font-size='18.5' fill='#2c3e50'>A determiner can select a cat</text>
-<text x='472' y='636' text-anchor='start' font-size='18.5' fill='#2c3e50'>from the kind (“the cat”).</text>
-<text x='472' y='666' text-anchor='start' font-size='18.5' fill='#2c3e50'>A modal can keep a clause</text>
-<text x='472' y='696' text-anchor='start' font-size='18.5' fill='#2c3e50'>above order zero as</text>
-<text x='472' y='726' text-anchor='start' font-size='18.5' fill='#2c3e50'>a possible event.</text>
-<rect x='886' y='558' width='404' height='224' fill='#f2f3f4' fill-opacity='1.0' rx='10' stroke='#2c3e50' stroke-width='1.8'/>
-<text x='900' y='582' text-anchor='start' font-size='22' fill='#2c3e50' font-weight='bold'>Comparing parts</text>
-<text x='900' y='606' text-anchor='start' font-size='18.5' fill='#2c3e50'>Compare codes in one basis.</text>
-<text x='900' y='636' text-anchor='start' font-size='18.5' fill='#2c3e50'>For different orders, express</text>
-<text x='900' y='666' text-anchor='start' font-size='18.5' fill='#2c3e50'>the higher concept in the</text>
-<text x='900' y='696' text-anchor='start' font-size='18.5' fill='#2c3e50'>lower basis before part().</text>
+<rect x='0' y='0' width='1040' height='54' fill='#2c3e50' fill-opacity='1.0' rx='0'/>
+<text x='520.0' y='37' text-anchor='middle' font-size='26' fill='white' font-weight='bold'>Ramified orders of concepts</text>
+<text x='520.0' y='80' text-anchor='middle' font-size='19' fill='#626567' font-style='italic'>An example of how definitions can raise an order and clauses can lower one</text>
+<rect x='277' y='118' width='486' height='118' fill='#fdebd0' fill-opacity='1.0' rx='14' stroke='#ca6f1e' stroke-width='2.2'/>
+<text x='297' y='154' text-anchor='start' font-size='23' fill='#ca6f1e' font-weight='bold'>Order 2 · Kinds</text>
+<rect x='297' y='176' width='84' height='38' fill='#fff' fill-opacity='1.0' rx='18' stroke='#ca6f1e' stroke-width='1.6'/><text x='339.0' y='202' text-anchor='middle' font-size='21' fill='#2c3e50' font-weight='bold'>cat</text>
+<rect x='397' y='176' width='84' height='38' fill='#fff' fill-opacity='1.0' rx='18' stroke='#ca6f1e' stroke-width='1.6'/><text x='439.0' y='202' text-anchor='middle' font-size='21' fill='#2c3e50' font-weight='bold'>dodo</text>
+<rect x='497' y='176' width='96' height='38' fill='#fff' fill-opacity='1.0' rx='18' stroke='#ca6f1e' stroke-width='1.6'/><text x='545.0' y='202' text-anchor='middle' font-size='21' fill='#2c3e50' font-weight='bold'>animal</text>
+<rect x='277' y='258' width='486' height='118' fill='#f5eef8' fill-opacity='1.0' rx='14' stroke='#8e44ad' stroke-width='2.2'/>
+<text x='297' y='294' text-anchor='start' font-size='23' fill='#8e44ad' font-weight='bold'>Order 1 · Individuals</text>
+<rect x='297' y='316' width='84' height='38' fill='#fff' fill-opacity='1.0' rx='18' stroke='#8e44ad' stroke-width='1.6'/><text x='339.0' y='342' text-anchor='middle' font-size='21' fill='#2c3e50' font-weight='bold'>Felix</text>
+<rect x='397' y='316' width='84' height='38' fill='#fff' fill-opacity='1.0' rx='18' stroke='#8e44ad' stroke-width='1.6'/><text x='439.0' y='342' text-anchor='middle' font-size='21' fill='#2c3e50' font-weight='bold'>Ciao</text>
+<rect x='497' y='316' width='143' height='38' fill='#fff' fill-opacity='1.0' rx='18' stroke='#8e44ad' stroke-width='1.6'/><text x='568.5' y='342' text-anchor='middle' font-size='21' fill='#2c3e50' font-weight='bold'>word types</text>
+<rect x='277' y='398' width='486' height='118' fill='#d6eaf8' fill-opacity='1.0' rx='14' stroke='#2980b9' stroke-width='2.2'/>
+<text x='297' y='434' text-anchor='start' font-size='23' fill='#2980b9' font-weight='bold'>Order 0 · Occurrences</text>
+<rect x='297' y='456' width='96' height='38' fill='#fff' fill-opacity='1.0' rx='18' stroke='#2980b9' stroke-width='1.6'/><text x='345.0' y='482' text-anchor='middle' font-size='21' fill='#2c3e50' font-weight='bold'>'this'</text>
+<rect x='409' y='456' width='167' height='38' fill='#fff' fill-opacity='1.0' rx='18' stroke='#2980b9' stroke-width='1.6'/><text x='492.5' y='482' text-anchor='middle' font-size='21' fill='#2c3e50' font-weight='bold'>'Felix runs'</text>
+<rect x='592' y='456' width='167' height='38' fill='#fff' fill-opacity='1.0' rx='18' stroke='#2980b9' stroke-width='1.6'/><text x='675.5' y='482' text-anchor='middle' font-size='21' fill='#2c3e50' font-weight='bold'>sign / no-op</text>
+<path d='M 258 428 L 258 336' fill='none' stroke='#8e44ad' stroke-width='2.8' marker-end='url(#arrp)'/>
+<path d='M 258 288 L 258 196' fill='none' stroke='#ca6f1e' stroke-width='2.8' marker-end='url(#arro)'/>
+<text x='134' y='128' text-anchor='middle' font-size='19' fill='#8e44ad' font-weight='bold'>DEFINITIONS RAISE</text>
+<text x='240' y='212' text-anchor='end' font-size='21' fill='#2c3e50' font-style='italic'>“Felix is a cat.”</text>
+<text x='240' y='238' text-anchor='end' font-size='21' fill='#2c3e50' font-style='italic'>“Ciao is a cat.”</text>
+<text x='240' y='264' text-anchor='end' font-size='19' fill='#626567'>cat: a kind</text>
+<text x='240' y='352' text-anchor='end' font-size='21' fill='#2c3e50' font-style='italic'>“This is Felix.”</text>
+<text x='240' y='378' text-anchor='end' font-size='21' fill='#2c3e50' font-style='italic'>“That is Felix.”</text>
+<text x='240' y='404' text-anchor='end' font-size='19' fill='#626567'>repeated sightings</text>
+<path d='M 782 196 L 782 288' fill='none' stroke='#c0392b' stroke-width='2.8' marker-end='url(#arrr)'/>
+<path d='M 782 336 L 782 428' fill='none' stroke='#c0392b' stroke-width='2.8' marker-end='url(#arrr)'/>
+<text x='906' y='128' text-anchor='middle' font-size='19' fill='#c0392b' font-weight='bold'>CLAUSES LOWER</text>
+<text x='800' y='218' text-anchor='start' font-size='21' fill='#2c3e50' font-style='italic'>“Dodos died out.”</text>
+<text x='800' y='246' text-anchor='start' font-size='19' fill='#626567'>change in a kind</text>
+<text x='800' y='358' text-anchor='start' font-size='21' fill='#2c3e50' font-style='italic'>“Felix runs.”</text>
+<text x='800' y='386' text-anchor='start' font-size='19' fill='#626567'>an occurrence</text>
+<rect x='16' y='552' width='328' height='230' fill='#f2f3f4' fill-opacity='1.0' rx='10' stroke='#8e44ad' stroke-width='1.8'/>
+<text x='34' y='594' text-anchor='start' font-size='23' fill='#8e44ad' font-weight='bold'>Raising an order</text>
+<text x='34' y='638' text-anchor='start' font-size='21' fill='#2c3e50'>Sightings identify Felix.</text>
+<text x='34' y='672' text-anchor='start' font-size='21' fill='#2c3e50'>Felix and Ciao support</text>
+<text x='34' y='706' text-anchor='start' font-size='21' fill='#2c3e50'>the kind named by</text>
+<text x='34' y='740' text-anchor='start' font-size='21' fill='#2c3e50'>the word “cat”.</text>
+<rect x='356' y='552' width='328' height='230' fill='#f2f3f4' fill-opacity='1.0' rx='10' stroke='#2c3e50' stroke-width='1.8'/>
+<text x='374' y='594' text-anchor='start' font-size='23' fill='#2c3e50' font-weight='bold'>Selecting a member</text>
+<text x='374' y='638' text-anchor='start' font-size='21' fill='#2c3e50'>“The cat” selects one</text>
+<text x='374' y='672' text-anchor='start' font-size='21' fill='#2c3e50'>member of a kind.</text>
+<text x='374' y='706' text-anchor='start' font-size='21' fill='#2c3e50'>“Felix might run” leaves</text>
+<text x='374' y='740' text-anchor='start' font-size='21' fill='#2c3e50'>the event possible.</text>
+<rect x='696' y='552' width='328' height='230' fill='#f2f3f4' fill-opacity='1.0' rx='10' stroke='#2c3e50' stroke-width='1.8'/>
+<text x='714' y='594' text-anchor='start' font-size='23' fill='#2c3e50' font-weight='bold'>Comparing parts</text>
+<text x='714' y='638' text-anchor='start' font-size='21' fill='#2c3e50'>Express both concepts</text>
+<text x='714' y='672' text-anchor='start' font-size='21' fill='#2c3e50'>in the lower basis.</text>
+<text x='714' y='706' text-anchor='start' font-size='21' fill='#2c3e50'>Then apply part() to</text>
+<text x='714' y='740' text-anchor='start' font-size='21' fill='#2c3e50'>the aligned codes.</text>
 </svg>

@@ -1,96 +1,96 @@
-<svg width='1440' height='1010' xmlns='http://www.w3.org/2000/svg' font-family='Georgia, serif' viewBox='0 0 1440 1010'>
-  <rect width='1440' height='1010' fill='#fafafa'/>
+<svg width='1120' height='1010' xmlns='http://www.w3.org/2000/svg' font-family='Georgia, serif' viewBox='0 0 1120 1010'>
+  <rect width='1120' height='1010' fill='#fafafa'/>
 <defs><marker id='arrd' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#2c3e50'/></marker><marker id='arrb' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#2980b9'/></marker><marker id='arrg' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#27ae60'/></marker><marker id='arro' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#ca6f1e'/></marker><marker id='arrp' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#8e44ad'/></marker><marker id='arrr' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#c0392b'/></marker><marker id='arrt' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#16a085'/></marker></defs>
-<rect x='0' y='0' width='1440' height='54' fill='#2c3e50' fill-opacity='1.0' rx='0'/>
-<text x='720.0' y='37' text-anchor='middle' font-size='26' fill='white' font-weight='bold'>Single-pump cognitive round</text>
-<text x='720.0' y='80' text-anchor='middle' font-size='19' fill='#626567' font-style='italic'>One ascent and one descent share the same sparse graph and weight version</text>
-<rect x='24' y='110' width='1392' height='64' fill='#d6eaf8' fill-opacity='1.0' rx='9' stroke='#2980b9' stroke-width='1.5'/>
+<rect x='0' y='0' width='1120' height='54' fill='#2c3e50' fill-opacity='1.0' rx='0'/>
+<text x='560.0' y='37' text-anchor='middle' font-size='26' fill='white' font-weight='bold'>Single-pump cognitive round</text>
+<text x='560.0' y='80' text-anchor='middle' font-size='19' fill='#626567' font-style='italic'>One ascent and one descent share the same sparse graph and weight version</text>
+<rect x='24' y='110' width='1072' height='64' fill='#d6eaf8' fill-opacity='1.0' rx='9' stroke='#2980b9' stroke-width='1.5'/>
 <text x='44' y='150' text-anchor='start' font-size='21' fill='#2c3e50' font-weight='bold'>Opening look</text>
-<text x='310' y='150' text-anchor='start' font-size='19' fill='#2c3e50'>Index located occurrences. A fresh lane begins with an open sensory gate.</text>
-<text x='44' y='218' text-anchor='start' font-size='19' fill='#626567' font-weight='bold'>Each active tick</text>
-<text x='332' y='218' text-anchor='middle' font-size='18' fill='#626567' font-weight='bold'>Perception</text>
-<text x='472' y='218' text-anchor='middle' font-size='18' fill='#626567' font-weight='bold'>Concepts</text>
-<text x='612' y='218' text-anchor='middle' font-size='18' fill='#626567' font-weight='bold'>Attention</text>
-<text x='752' y='218' text-anchor='middle' font-size='18' fill='#626567' font-weight='bold'>STM</text>
-<text x='892' y='218' text-anchor='middle' font-size='18' fill='#626567' font-weight='bold'>Motor</text>
-<text x='988' y='218' text-anchor='start' font-size='19' fill='#626567' font-weight='bold'>Effect on the lane</text>
-<rect x='24' y='238' width='1392' height='90' fill='#d1f2eb' fill-opacity='1.0' rx='9' stroke='#16a085' stroke-width='1.5'/>
-<text x='44' y='290.0' text-anchor='start' font-size='21' fill='#16a085' font-weight='bold'>1   Ascent</text>
-<line x1='332' y1='238' x2='332' y2='328' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='472' y1='238' x2='472' y2='328' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='612' y1='238' x2='612' y2='328' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='752' y1='238' x2='752' y2='328' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='892' y1='238' x2='892' y2='328' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<text x='988' y='276.0' text-anchor='start' font-size='18' fill='#2c3e50'>Π forms symbols within the source order.</text>
-<text x='988' y='302.0' text-anchor='start' font-size='18' fill='#2c3e50'>Σ gathers them into the next order.</text>
-<path d='M 332 294 L 472 294' fill='none' stroke='#16a085' stroke-width='2.4' marker-end='url(#arrt)'/>
-<text x='402.0' y='283' text-anchor='middle' font-size='17' fill='#16a085' font-weight='bold'>evidence</text>
-<path d='M 472 294 L 612 294' fill='none' stroke='#16a085' stroke-width='2.4' marker-end='url(#arrt)'/>
-<text x='542.0' y='283' text-anchor='middle' font-size='17' fill='#16a085' font-weight='bold'>field</text>
-<rect x='24' y='340' width='1392' height='90' fill='#e8daef' fill-opacity='1.0' rx='9' stroke='#8e44ad' stroke-width='1.5'/>
+<text x='310' y='150' text-anchor='start' font-size='21' fill='#2c3e50'>Index occurrences and open the sensory gate for the new lane.</text>
+<text x='44' y='218' text-anchor='start' font-size='21' fill='#626567' font-weight='bold'>Tick</text>
+<text x='237' y='218' text-anchor='middle' font-size='20' fill='#626567' font-weight='bold'>Perception</text>
+<text x='352' y='218' text-anchor='middle' font-size='20' fill='#626567' font-weight='bold'>Concepts</text>
+<text x='467' y='218' text-anchor='middle' font-size='20' fill='#626567' font-weight='bold'>Attention</text>
+<text x='582' y='218' text-anchor='middle' font-size='20' fill='#626567' font-weight='bold'>STM</text>
+<text x='697' y='218' text-anchor='middle' font-size='20' fill='#626567' font-weight='bold'>Motor</text>
+<text x='747' y='218' text-anchor='start' font-size='21' fill='#626567' font-weight='bold'>Effect on the lane</text>
+<rect x='24' y='238' width='1072' height='90' fill='#d1f2eb' fill-opacity='1.0' rx='9' stroke='#12695d' stroke-width='1.5'/>
+<text x='44' y='290.0' text-anchor='start' font-size='21' fill='#12695d' font-weight='bold'>1   Ascent</text>
+<line x1='237' y1='238' x2='237' y2='328' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='352' y1='238' x2='352' y2='328' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='467' y1='238' x2='467' y2='328' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='582' y1='238' x2='582' y2='328' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='697' y1='238' x2='697' y2='328' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<text x='747' y='275.0' text-anchor='start' font-size='20' fill='#2c3e50'>Π forms symbols in one order.</text>
+<text x='747' y='303.0' text-anchor='start' font-size='20' fill='#2c3e50'>Σ lifts them to the next order.</text>
+<path d='M 237 294 L 352 294' fill='none' stroke='#12695d' stroke-width='2.4' marker-end='url(#arrt)'/>
+<text x='294.5' y='283' text-anchor='middle' font-size='18' fill='#12695d' font-weight='bold'>evidence</text>
+<path d='M 352 294 L 467 294' fill='none' stroke='#12695d' stroke-width='2.4' marker-end='url(#arrt)'/>
+<text x='409.5' y='283' text-anchor='middle' font-size='18' fill='#12695d' font-weight='bold'>field</text>
+<rect x='24' y='340' width='1072' height='90' fill='#e8daef' fill-opacity='1.0' rx='9' stroke='#8e44ad' stroke-width='1.5'/>
 <text x='44' y='392.0' text-anchor='start' font-size='21' fill='#8e44ad' font-weight='bold'>2   Proposal</text>
-<line x1='332' y1='340' x2='332' y2='430' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='472' y1='340' x2='472' y2='430' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='612' y1='340' x2='612' y2='430' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='752' y1='340' x2='752' y2='430' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='892' y1='340' x2='892' y2='430' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<text x='988' y='378.0' text-anchor='start' font-size='18' fill='#2c3e50'>Read the field, roots and proprioception.</text>
-<text x='988' y='404.0' text-anchor='start' font-size='18' fill='#2c3e50'>Propose a leaf and choose legal actions.</text>
-<path d='M 472 397 L 612 397' fill='none' stroke='#8e44ad' stroke-width='2.4' marker-end='url(#arrp)'/>
-<text x='542.0' y='386' text-anchor='middle' font-size='17' fill='#8e44ad' font-weight='bold'>peak</text>
-<path d='M 752 397 L 612 397' fill='none' stroke='#8e44ad' stroke-width='2.4' marker-end='url(#arrp)'/>
-<text x='682.0' y='386' text-anchor='middle' font-size='17' fill='#8e44ad' font-weight='bold'>roots</text>
-<rect x='24' y='442' width='1392' height='114' fill='#fdebd0' fill-opacity='1.0' rx='9' stroke='#ca6f1e' stroke-width='1.5'/>
-<text x='44' y='506.0' text-anchor='start' font-size='21' fill='#ca6f1e' font-weight='bold'>3   Action and edits</text>
-<line x1='332' y1='442' x2='332' y2='556' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='472' y1='442' x2='472' y2='556' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='612' y1='442' x2='612' y2='556' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='752' y1='442' x2='752' y2='556' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='892' y1='442' x2='892' y2='556' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<text x='988' y='479.0' text-anchor='start' font-size='18' fill='#2c3e50'>act() reads the pre-edit state.</text>
-<text x='988' y='505.0' text-anchor='start' font-size='18' fill='#2c3e50'>enqueue() accepts a proposed leaf.</text>
-<text x='988' y='531.0' text-anchor='start' font-size='18' fill='#2c3e50'>Unused proposals expire.</text>
-<path d='M 612 486 L 892 486' fill='none' stroke='#922b21' stroke-width='2.4' marker-end='url(#arrr)'/>
-<text x='752.0' y='475' text-anchor='middle' font-size='17' fill='#922b21' font-weight='bold'>optional stroke</text>
-<path d='M 612 538 L 752 538' fill='none' stroke='#ca6f1e' stroke-width='2.4' marker-end='url(#arro)'/>
-<text x='682.0' y='527' text-anchor='middle' font-size='17' fill='#ca6f1e' font-weight='bold'>edits</text>
-<rect x='24' y='568' width='1392' height='88' fill='#e8daef' fill-opacity='1.0' rx='9' stroke='#8e44ad' stroke-width='1.5'/>
+<line x1='237' y1='340' x2='237' y2='430' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='352' y1='340' x2='352' y2='430' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='467' y1='340' x2='467' y2='430' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='582' y1='340' x2='582' y2='430' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='697' y1='340' x2='697' y2='430' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<text x='747' y='377.0' text-anchor='start' font-size='20' fill='#2c3e50'>Read roots, field and feedback.</text>
+<text x='747' y='405.0' text-anchor='start' font-size='20' fill='#2c3e50'>Propose a leaf. Choose an action.</text>
+<path d='M 352 397 L 467 397' fill='none' stroke='#8e44ad' stroke-width='2.4' marker-end='url(#arrp)'/>
+<text x='409.5' y='386' text-anchor='middle' font-size='18' fill='#8e44ad' font-weight='bold'>peak</text>
+<path d='M 582 397 L 467 397' fill='none' stroke='#8e44ad' stroke-width='2.4' marker-end='url(#arrp)'/>
+<text x='524.5' y='386' text-anchor='middle' font-size='18' fill='#8e44ad' font-weight='bold'>roots</text>
+<rect x='24' y='442' width='1072' height='114' fill='#fdebd0' fill-opacity='1.0' rx='9' stroke='#ca6f1e' stroke-width='1.5'/>
+<text x='44' y='506.0' text-anchor='start' font-size='21' fill='#ca6f1e' font-weight='bold'>3   Act / edit</text>
+<line x1='237' y1='442' x2='237' y2='556' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='352' y1='442' x2='352' y2='556' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='467' y1='442' x2='467' y2='556' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='582' y1='442' x2='582' y2='556' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='697' y1='442' x2='697' y2='556' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<text x='747' y='477.0' text-anchor='start' font-size='20' fill='#2c3e50'>act() reads the pre-edit state.</text>
+<text x='747' y='505.0' text-anchor='start' font-size='20' fill='#2c3e50'>enqueue() accepts a proposed leaf.</text>
+<text x='747' y='533.0' text-anchor='start' font-size='20' fill='#2c3e50'>Unused proposals expire.</text>
+<path d='M 467 486 L 697 486' fill='none' stroke='#922b21' stroke-width='2.4' marker-end='url(#arrr)'/>
+<text x='582.0' y='475' text-anchor='middle' font-size='18' fill='#922b21' font-weight='bold'>optional stroke</text>
+<path d='M 467 538 L 582 538' fill='none' stroke='#ca6f1e' stroke-width='2.4' marker-end='url(#arro)'/>
+<text x='524.5' y='527' text-anchor='middle' font-size='18' fill='#ca6f1e' font-weight='bold'>edits</text>
+<rect x='24' y='568' width='1072' height='88' fill='#e8daef' fill-opacity='1.0' rx='9' stroke='#8e44ad' stroke-width='1.5'/>
 <text x='44' y='619.0' text-anchor='start' font-size='21' fill='#8e44ad' font-weight='bold'>4   Emphasis</text>
-<line x1='332' y1='568' x2='332' y2='656' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='472' y1='568' x2='472' y2='656' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='612' y1='568' x2='612' y2='656' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='752' y1='568' x2='752' y2='656' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='892' y1='568' x2='892' y2='656' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<text x='988' y='605.0' text-anchor='start' font-size='18' fill='#2c3e50'>Highlight live concepts for descent.</text>
-<text x='988' y='631.0' text-anchor='start' font-size='18' fill='#2c3e50'>Keep the observed field unchanged.</text>
-<path d='M 612 624 L 472 624' fill='none' stroke='#8e44ad' stroke-width='2.4' marker-end='url(#arrp)'/>
-<text x='542.0' y='613' text-anchor='middle' font-size='17' fill='#8e44ad' font-weight='bold'>focus</text>
-<rect x='24' y='668' width='1392' height='90' fill='#d1f2eb' fill-opacity='1.0' rx='9' stroke='#16a085' stroke-width='1.5'/>
-<text x='44' y='720.0' text-anchor='start' font-size='21' fill='#16a085' font-weight='bold'>5   Descent</text>
-<line x1='332' y1='668' x2='332' y2='758' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='472' y1='668' x2='472' y2='758' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='612' y1='668' x2='612' y2='758' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='752' y1='668' x2='752' y2='758' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='892' y1='668' x2='892' y2='758' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<text x='988' y='706.0' text-anchor='start' font-size='18' fill='#2c3e50'>Restore the matching normalization scale.</text>
-<text x='988' y='732.0' text-anchor='start' font-size='18' fill='#2c3e50'>Return a sensory expectation.</text>
-<path d='M 612 725 L 472 725' fill='none' stroke='#16a085' stroke-width='2.4' marker-end='url(#arrt)'/>
-<text x='542.0' y='714' text-anchor='middle' font-size='17' fill='#16a085' font-weight='bold'>intent</text>
-<path d='M 472 725 L 332 725' fill='none' stroke='#16a085' stroke-width='2.4' marker-end='url(#arrt)'/>
-<text x='402.0' y='714' text-anchor='middle' font-size='17' fill='#16a085' font-weight='bold'>prediction</text>
-<rect x='24' y='770' width='1392' height='88' fill='#f2f3f4' fill-opacity='1.0' rx='9' stroke='#2980b9' stroke-width='1.5'/>
+<line x1='237' y1='568' x2='237' y2='656' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='352' y1='568' x2='352' y2='656' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='467' y1='568' x2='467' y2='656' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='582' y1='568' x2='582' y2='656' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='697' y1='568' x2='697' y2='656' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<text x='747' y='604.0' text-anchor='start' font-size='20' fill='#2c3e50'>Focus on live concepts.</text>
+<text x='747' y='632.0' text-anchor='start' font-size='20' fill='#2c3e50'>Preserve the observation.</text>
+<path d='M 467 624 L 352 624' fill='none' stroke='#8e44ad' stroke-width='2.4' marker-end='url(#arrp)'/>
+<text x='409.5' y='613' text-anchor='middle' font-size='18' fill='#8e44ad' font-weight='bold'>focus</text>
+<rect x='24' y='668' width='1072' height='90' fill='#d1f2eb' fill-opacity='1.0' rx='9' stroke='#12695d' stroke-width='1.5'/>
+<text x='44' y='720.0' text-anchor='start' font-size='21' fill='#12695d' font-weight='bold'>5   Descent</text>
+<line x1='237' y1='668' x2='237' y2='758' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='352' y1='668' x2='352' y2='758' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='467' y1='668' x2='467' y2='758' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='582' y1='668' x2='582' y2='758' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='697' y1='668' x2='697' y2='758' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<text x='747' y='705.0' text-anchor='start' font-size='20' fill='#2c3e50'>Restore the scale from ascent.</text>
+<text x='747' y='733.0' text-anchor='start' font-size='20' fill='#2c3e50'>Return a sensory expectation.</text>
+<path d='M 467 725 L 352 725' fill='none' stroke='#12695d' stroke-width='2.4' marker-end='url(#arrt)'/>
+<text x='409.5' y='714' text-anchor='middle' font-size='18' fill='#12695d' font-weight='bold'>intent</text>
+<path d='M 352 725 L 237 725' fill='none' stroke='#12695d' stroke-width='2.4' marker-end='url(#arrt)'/>
+<text x='294.5' y='714' text-anchor='middle' font-size='18' fill='#12695d' font-weight='bold'>expectation</text>
+<rect x='24' y='770' width='1072' height='88' fill='#f2f3f4' fill-opacity='1.0' rx='9' stroke='#2980b9' stroke-width='1.5'/>
 <text x='44' y='821.0' text-anchor='start' font-size='21' fill='#2980b9' font-weight='bold'>6   Rollover</text>
-<line x1='332' y1='770' x2='332' y2='858' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='472' y1='770' x2='472' y2='858' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='612' y1='770' x2='612' y2='858' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='752' y1='770' x2='752' y2='858' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='892' y1='770' x2='892' y2='858' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<text x='988' y='807.0' text-anchor='start' font-size='18' fill='#2c3e50'>Seal output when the sentence closes.</text>
-<text x='988' y='833.0' text-anchor='start' font-size='18' fill='#2c3e50'>Reset only lanes that turn over.</text>
-<path d='M 892 826 L 332 826' fill='none' stroke='#2980b9' stroke-width='2.4' marker-end='url(#arrb)'/>
-<text x='612.0' y='815' text-anchor='middle' font-size='17' fill='#2980b9' font-weight='bold'>feedback for the next encounter</text>
-<rect x='24' y='882' width='1392' height='64' fill='#d5f5e3' fill-opacity='1.0' rx='9' stroke='#1a7a38' stroke-width='1.5'/>
+<line x1='237' y1='770' x2='237' y2='858' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='352' y1='770' x2='352' y2='858' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='467' y1='770' x2='467' y2='858' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='582' y1='770' x2='582' y2='858' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<line x1='697' y1='770' x2='697' y2='858' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
+<text x='747' y='806.0' text-anchor='start' font-size='20' fill='#2c3e50'>Seal the completed output.</text>
+<text x='747' y='834.0' text-anchor='start' font-size='20' fill='#2c3e50'>Reset only finished lanes.</text>
+<path d='M 697 826 L 237 826' fill='none' stroke='#2980b9' stroke-width='2.4' marker-end='url(#arrb)'/>
+<text x='467.0' y='815' text-anchor='middle' font-size='18' fill='#2980b9' font-weight='bold'>feedback for the next encounter</text>
+<rect x='24' y='882' width='1072' height='64' fill='#d5f5e3' fill-opacity='1.0' rx='9' stroke='#1a7a38' stroke-width='1.5'/>
 <text x='44' y='922' text-anchor='start' font-size='21' fill='#1a7a38' font-weight='bold'>Brick boundary</text>
-<text x='310' y='922' text-anchor='start' font-size='19' fill='#2c3e50'>Check the transaction before publishing learning and durable memory changes.</text>
-<text x='720.0' y='986' text-anchor='middle' font-size='19' fill='#626567'>Standard return at t + 1   ·   Optional two-way return at t + 2 within the same sentence</text>
+<text x='310' y='922' text-anchor='start' font-size='21' fill='#2c3e50'>Check the transaction before updating weights and memory.</text>
+<text x='560.0' y='986' text-anchor='middle' font-size='21' fill='#626567'>Standard return at t + 1   ·   Optional two-way return at t + 2 within the same sentence</text>
 </svg>
