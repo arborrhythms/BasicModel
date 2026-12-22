@@ -168,6 +168,38 @@ On both poles together, the open request $(1,1)$ means openness to either polari
 
 **Learning boundary.** These differences describe the encounter. Weight updates require a separate choice of target. A sensory reconstruction compares a round trip with its original observation. A pure internal cycle compares a reconstructed idea with its starting idea. Either can test the graph’s fidelity. An unmet request in the presence of external input belongs to control credit for attention or action. It must never teach the world model that a desired observation occurred. See [Attention on cognitive state](plans/2026-12-20-attention-on-cognitive-state.md) and [Two-way pump and STM roots](plans/2026-12-20-two-way-pump-and-stm-roots.md).
 
+<a id="dyadic-mutual-attention"></a>
+
+##### 3.1.1.1 Dyadic Mutual Attention (Two Models Looking at One Another)
+
+Inside the rational blend $z(I, O) = \frac{b\,I + OI + \alpha\,O}{b + 1 + \alpha}$, the two inputs correspond to distinct attentional directions: **world-highlight** ($I$, bottom-up perceptual attention delivered by the environment) and **attention-highlight** ($O$, top-down self-attention issued by the model).
+
+When two models $A$ and $B$ face one another across bounded shared channels $T_{B\to A}, T_{A\to B} : [0,1]^d \to [0,1]^d$, each model's top-down self-attention serves as the other's bottom-up world-attention:
+
+$$
+I_A = T_{B\to A}(O_B),
+\qquad
+I_B = T_{A\to B}(O_A).
+$$
+
+**Symmetry.** On shared features ($T_{B\to A} = T_{A\to B} = \mathrm{id}$), the co-origination term $O_A I_A = O_A O_B = I_B O_B$ is symmetric between $A$ and $B$, and Mental Error and World Error exchange symmetrically under $(I, b) \leftrightarrow (O, \alpha)$.
+
+**Why asymmetric models break.** Ungrounded self-feeding or autoregressive loops suffer model collapse ([SpiritualProblems.md](SpiritualProblems.md), §1.6). In asymmetric top-down architectures — where attachment dominates ($\alpha \gg b$) or world weights are updated on unmasked self-highlights $O$ — one model overwrites the other's signal, treats its own projection as observation, and amplifies hallucination rather than coexisting with its partner.
+
+**Three coexistence conditions in BasicModel.**
+
+1. **Boundedness and strict mirror contraction.** For $b > 0$, $\alpha \ge 0$, and any partial shared value $x \in (0, 1)$,
+   $$
+   z(x, x) = \frac{(b + \alpha)x + x^2}{b + 1 + \alpha} < x
+   $$
+   because $x^2 < x$. Ungrounded mutual echoes therefore contract strictly toward $0$ without exploding or oscillating, while full shared presence $I = O = 1$ is an exact zero-error fixed point ($z(1, 1) = 1$, $e_{\text{mental}} = e_{\text{world}} = 0$).
+2. **Non-expansive coupling and zero-attachment non-hallucination.** The world-sensitivity derivative satisfies
+   $$
+   \frac{\partial z_A}{\partial I_A} = \frac{b_A + O_A}{b_A + 1 + \alpha_A} \le 1,
+   $$
+   strictly $< 1$ whenever $\alpha_A > 0$ or $O_A < 1$. At zero attachment ($\alpha_A = 0$), silence stays silent ($I_A = 0 \Rightarrow z_A = 0$) regardless of $O_A$.
+3. **Learning-boundary isolation (`WorldReceipts` / `altered_rows`).** Each model updates its world-model $\Sigma/\Pi$ weights only from world-highlight observations ($I_A = T_{B\to A}(O_B)$), masking its own `attention-highlight` edits ($O_A$), which instead route to control and action credit. Consequently $A$ learns $B$ without absorbing its own self-echo into its world weights.
+
 <a id="expectation-edge-mass-bias-and-habituation"></a>
 
 #### 3.1.2 Expectation, Edge Mass, Bias and Habituation
