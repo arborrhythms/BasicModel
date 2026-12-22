@@ -1,23 +1,30 @@
 # BasicModel Formal Specification
 
-**Abstract.** BasicModel recognizes located events, forms concepts of increasing order, and uses those concepts to direct perception and action. Each concept carries independent evidence for and against. Their difference gives its signed **luminosity**. The pair distinguishes a conflict from a lack of evidence even when both give zero luminosity.
+**Abstract.** BasicModel organizes perception, thought and action into [Spaces](#10-spaces-and-memory). InputSpace receives sensory events. PartSpace and WholeSpace describe the same events through their parts and properties. ConceptualSpace forms concepts of increasing order, and SymbolSpace lets grammatical operations refer to them. Attention directs perception and action through these concepts. OutputSpace receives the resulting words and actions.
+
+Each concept carries independent evidence for and against. Their difference gives its signed **luminosity**. The pair distinguishes a conflict from a lack of evidence even when both give zero luminosity.
 
 **Scope.** The default reference configuration uses a single sparse graph with downward attention, normalization of percepts and concepts, and inherited unexplained mass. The staggered two-way pump, parallel expression evaluation and local cost critic are optional. Sections 6, 8 and 11 distinguish those choices from the underlying mathematical operations.
 
-## 1. Dimensions
+## 1. Perceptual Space
 
-A located occurrence answers four questions. What is present? Where and when does it occur? In what state does the mind attend to it?
+Human experience has five dimensions in this model. Three locate an event in space (`.where`), one locates it in time (`.when`), and one expresses its modality (`.state`). What we perceive (`.what`) is the content experienced in those five dimensions.
 
-### `.what` — Percepts, Parts, and Properties
+### `.what` — Parts and properties
 
-Two peer towers read the same field. Both describe graded presence.
+The `.what` of a percept is composed of **parts** and **properties**. PartSpace and WholeSpace read the same sensory field. For example, in the word *Cat*, one identifies the ordered letters *C*, *a*, *t*, while the other identifies the whole word as a run of letters and the initial *C* as a capital.
 
-- **Part Space** synthesizes from zero. It combines ordered elements into larger parts and retains a witness of the constituents and their order. The witness permits exact decomposition even when two arrangements share a code.
-- **Whole Space** analyzes from one. It identifies maximal runs that share a property, such as being a letter, a capital, a digit or whitespace. Properties can overlap. A capital letter belongs to both the letter and capital classes.
+#### PartSpace (bottom-up synthesis)
+
+PartSpace starts from zero and combines ordered elements into larger parts. It retains a record of the constituents and their order so that two arrangements can be decomposed exactly even when they share a code.
+
+#### WholeSpace/PropertySpace (top-down analysis)
+
+WholeSpace starts from one and divides the field into maximal runs that share a property, such as being a letter, a capital, a digit or whitespace. Properties can overlap. The initial *C* belongs to both the three-letter run and the one-letter capital run.
 
 ### `.where`, `.when`, and `.state` — Space, Time, and Possibility
 
-Place and time use sine–cosine pairs scaled into $[0,1]$. Attention supplies the modal state.
+Place and time use sine–cosine pairs scaled into $[0,1]$. Attention supplies the modal state. The wire counts below describe how the five dimensions are encoded. The single modal dimension uses two independent values for support and opposition.
 
 | Band | Wires | Meaning |
 | --- | ---: | --- |
@@ -293,7 +300,7 @@ See Appendix A ([orders_ladder.svg](diagrams/orders_ladder.svg)).
 | --- | :---: | --- | --- |
 | Input Space | `.where`, `.when` | Extensional | Raw sensory stream stamped with place and onset |
 | Part Space | `.where`, `.when` | Extensional | Bottom-up synthesis of ordered parts |
-| Whole Space (PropertySpace) | `.where`, `.when` | Extensional | Top-down analysis by primitive properties |
+| WholeSpace/PropertySpace | `.where`, `.when` | Extensional | Top-down analysis by primitive properties |
 | Conceptual Space | One basis per order | Truth space | Holds concept codes and paired activations |
 | Symbol Space | References into conceptual orders | Symbolic host | Reads symbols and supports grammatical operations on located arguments |
 | Output Space | None (terminal) | Terminal | Emitted answer or action target |
