@@ -117,3 +117,12 @@ Comparing the current tree against the earliest handwritten baseline (`d5191b79a
    - Fold `ClauseScope` flags (per-slot parse helpers, like parts of speech) and any necessary `ChunkJournal` per-slot metadata directly into the STM slot tensor, eliminating unnecessary 74-column per-step LTM transaction replay.
    - Use **`MTM`** as the one-step bidirectional **read+write** cache communicating with `Model.ltm` at brick boundaries.
    - Use `STMChunks` as the only live parse. A physical node carries its clause flags, reference, head provenance, operator and child links. At sentence close, derive the roots from the vine and the pairs from those links. Keep `copy_pairs` compaction at the host boundary.
+6. **In-graph operators, parts of speech, and proprioception (Ruled, Alec 2026-12-23):**
+   - Declared graph seats for operators must not sit unused: if an operator has a graph seat, it should actually drive operator choice and execution (unifying choice and execution via specially-wired $\Sigma/\Pi$, coordinated carefully with Ascent and Descent); otherwise remove unused operator seats.
+   - Parts of speech are well-suited as word classes (order-1), with operators sitting above those classes (order-2) so that in-order sentence traversal produces the object-processing instruction applied to the tree (as STM does).
+   - Once operator choice is genuinely integrated into the graph, redundant proprioceptive operator inputs can likely be eliminated.
+7. **Unified `bind` / identity mechanism & outer→inner cost wiring (Ruled, Alec 2026-12-23):**
+   - `bind` and identity over bound elements are the same mechanism; unify MTM's `bind_links` and `MTMIdentitySuperposition` into one canonical MTM identity structure.
+   - Wire the outer operator cost (`OperatorCritic` `bind`) directly to the inner target-selection cost (`BindTargetCritic`) so both share a single consistent credit path.
+8. **Phase 3 cleanup scheduled (Ruled, Alec 2026-12-23):**
+   - Immediately after the current Codex (`bind` credit/parity) and Claude (Stage 5 curriculum/Felix sub-goals) branches land, run Phase 3 cleanup: remove `model.languageSpace` / `model.attention_network` compatibility aliases, retire/archive dead generate-walk and legacy grammar classes in `bin/Language.py`, strip remaining host-side `PartsOfSpeech` dicts/counters, and collapse `bind_links` + `MTMIdentitySuperposition`.
