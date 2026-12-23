@@ -42,12 +42,13 @@ class Ports(nn.Module):
     def gather(self, x):
         return x.index_select(-1, self.rf_indices.flatten().clamp_min(0)).unflatten(-1, (-1, K))
 
-    def project(self, x, absolute=False):
+    def project(self, x, absolute=False, *, gathered=None):
         w = self.rf_weights.reshape(-1, K).masked_fill(self.rf_indices < 0, 0.)
         c = self.candidate_weight
         if absolute:
             w, c = w.abs(), c.abs()
-        y = (self.gather(x) * w).sum(-1)
+        slots = self.gather(x) if gathered is None else gathered
+        y = (slots * w).sum(-1)
         return y.index_copy(-1, self.seats, (x @ c.T).to(y.dtype))
 
     def products(self, logs):
@@ -65,12 +66,13 @@ class Ports(nn.Module):
         dense = w.new_zeros(len(w), width).scatter_add(1, ix.clamp(0, width-1), w)
         return dense.index_copy(0, self.seats, self.candidate_weight[:, start:start+width])
 
-    def learn(self, source, direction, submit, *, floor=1.e-6):
+    def learn(self, source, direction, submit, *, floor=1.e-6, gathered=None):
         """Normalized local correlation. Wide work is proportional to seats."""
         active = direction.index_select(1, self.seats)
         gain = source.square().sum(-1, keepdim=True).clamp_min(floor)
         submit(self.candidate_weight, (active.T @ (source / gain) / len(source)).to(self.candidate_weight.dtype))
-        x = self.gather(source).masked_fill(self.rf_indices < 0, 0.)
+        slots = self.gather(source) if gathered is None else gathered
+        x = slots.masked_fill(self.rf_indices < 0, 0.)
         local = direction.index_fill(1, self.seats, 0.)
         step = local / x.square().sum(-1).clamp_min(floor)
         submit(self.rf_weights, (step[..., None] * x).mean(0).view_as(self.rf_weights))
@@ -196,6 +198,8 @@ class Cortex(nn.Module):
         from SensoryField import combine_top_down, world_weight
         patch = (self.rows + self.regions - 1) // self.regions
         fields, winners = [], []
+        addresses = self.read.rf_indices.flatten()
+        slots = None
         start = 0
         for width in self.order_caps:
             if not width:
@@ -205,6 +209,13 @@ class Cortex(nn.Module):
             mind = prior[:, start:stop].detach().float()
             field = combine_top_down(world, mind, b=world_weight(beta), alpha=alpha)
             fields.append(field)
+            # A newly published edge can point into any order. Fill its
+            # original port in place in the logical K-wide layout, keeping
+            # duplicates, both poles and the final summation order.
+            local = addresses - 2 * start
+            part = field.flatten(1).index_select(1, local.clamp(0, 2 * width - 1))
+            slots = torch.where((local >= 0) & (local < 2 * width), part,
+                                0. if slots is None else slots)
             mass = field.sum(-1)
             score = (world - mind).abs().sum(-1) + field.amin(-1) + (mass - 1.).relu()
             offset = start % patch
@@ -232,7 +243,9 @@ class Cortex(nn.Module):
         # products retain the original single reduction in finish().
         full = torch.cat(fields, 1)
         canopy = self.select(full, mass, self.rows - self.canopy)
-        return full, canopy, surprise
+        gathered = slots.unflatten(1, (-1, K))
+        learned = self.read.project(full.flatten(1), gathered=gathered)
+        return full, canopy, surprise, learned, gathered
 
     def forward(self, current, prior, encoded, submit=None, active=None, *, beta=0.1, alpha=0.0):
         from SensoryField import combine_top_down, world_weight
@@ -246,17 +259,16 @@ class Cortex(nn.Module):
         score = mismatch + field.amin(-1) + (mass - 1.).relu()
         canopy = self.select(field, mass[:, -self.canopy:], self.rows - self.canopy)
         surprise = self.select(field, score, 0)
-        return self.finish((field, canopy, surprise), encoded, submit, active)
+        return self.finish((field, canopy, surprise, self.read.project(field.flatten(1)), None), encoded, submit, active)
 
     def finish(self, prepared, encoded, submit=None, active=None):
-        field, canopy, surprise = prepared
+        field, canopy, surprise, learned, gathered = prepared
         source = field.flatten(1)
-        learned = self.read.project(source)
         if submit is not None:
             # Learn the local discrepancy in each patch, independently of
             # the operator menu. Empty / draining lanes contribute nothing.
             target = surprise.view(len(field), self.regions, 4)[..., :2].flatten(1)
-            self.read.learn(source, (target - learned) * active[:, None], submit)
+            self.read.learn(source, (target - learned) * active[:, None], submit, gathered=gathered)
         # Fold ordered STM features into fixed contiguous patches.
         stm = encoded.stm
         if stm is None or stm.size(1) == 0:

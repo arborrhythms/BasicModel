@@ -104,3 +104,77 @@ def test_member_norm_preserves_small_mps_reduction_order():
             compiled = torch.from_numpy(np.array(mx.compile(norm)(values)))
             assert torch.equal(compiled, expected.cpu())
         assert torch.equal(actual, expected.cpu())
+
+
+def test_critic_audit_counts_deltas_and_preserves_durable_names():
+    from bench_tree_pump import audit_critic
+
+    class Store:
+        row_names = torch.tensor([5, 8])
+
+        def __len__(self):
+            return len(self.row_names)
+
+    critic = NS(names=('look', 'bind', 'act'), coverage=torch.tensor([3, 1, 0]))
+    model = NS(ltm=Store(), attention=NS(network=NS(critic=critic)))
+    previous, _ = audit_critic(model, (0, frozenset()))
+    critic.coverage.add_(torch.tensor([2, 0, 0]))
+    model.ltm.row_names = torch.tensor([8, 11])
+    _, report = audit_critic(model, previous)
+    assert report['coverage'] == {'look': 2}
+    assert report['unobserved'] == ['act']
+    assert (report['retained'], report['admitted'], report['departed']) == (1, 1, 1)
+
+
+def test_ascend_preserves_learned_slot_order_with_moved_and_vacant_ports(monkeypatch):
+    cortex = Cortex(NS(rows=69, order_caps=(17, 0, 5, 47)))
+    read = cortex.read
+    # Alternating extremes, duplicate locations, and vacant slots.
+    read.rf_indices[0].copy_(torch.tensor([137, 0, -1, 33, 34, 137, 44, 43]))
+    x = torch.rand(3, 69, 2)
+    prior = torch.rand_like(x)
+    encoded = NS(stm=None, tail=torch.rand(3, 8))
+    live = torch.tensor([True, False, True])
+    a, b = [], []
+    original = cortex(x, prior, encoded, lambda p, v: a.append(v), live)
+    def unexpected(*args):
+        raise AssertionError("incremental reader gathered the whole field again")
+    monkeypatch.setattr(read, 'gather', unexpected)
+    prepared = cortex.ascend(x, prior)
+    monkeypatch.setattr(read, 'project', unexpected)
+    result = cortex.finish(prepared, encoded, lambda p, v: b.append(v), live)
+    assert torch.equal(original, result)
+    assert len(a) == len(b) == 2
+    assert all(torch.equal(u, v) for u, v in zip(a, b))
+
+
+@torch.no_grad()
+def test_every_summit_bid_can_receive_terminal_credit_once(tmp_path, monkeypatch):
+    """Exercise the full named menu, independently of curriculum frequency."""
+    from LocalLearning import LocalTrainingStep
+    from ViterbiCredit import OnlineCredit
+    from test_item18_expect import lesson
+    from util import TheDevice
+    model = lesson(tmp_path, monkeypatch, 'look enqueue act done',
+                   architecture_overrides={'fourCortices': 'true'})
+    try:
+        critic = model.attention.network.critic
+        assert critic.coverage.device.type == torch.device(TheDevice.get()).type
+        network = NS(critic=critic, field_width=0, downward=None)
+        n = len(critic.names)
+        assert {'bind', 'enqueue', 'idle', 'act'} <= set(critic.names)
+        before = critic.coverage.clone()
+        x = torch.rand(n, critic.inputs, device=before.device)
+        actions = torch.arange(n, device=x.device)
+        zero = torch.zeros_like(actions)
+        step = LocalTrainingStep(.01)
+        step.begin_online(network)
+        book = OnlineCredit.empty(x, n, critic.inputs, 0)
+        book = book.record(zero, x, actions, x[:, 0], zero, zero == 0, zero - 1)
+        book.close(step, network, torch.ones_like(before), 0.)
+        assert torch.equal(critic.coverage, before)
+        step.publish_offline()
+        assert torch.equal(critic.coverage, before + 1)
+        assert all(torch.isfinite(p).all() for p in critic.parameters())
+    finally:
+        model.End()

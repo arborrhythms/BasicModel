@@ -29,6 +29,7 @@ def audit_critic(model, previous):
     coverage = {name: int(count) for name, count in zip(critic.names, delta.tolist(), strict=True)
                 if count}
     return (counts.clone(), names), dict(device=str(critic.coverage.device), coverage=coverage,
+        unobserved=[name for name, count in zip(critic.names, counts.tolist(), strict=True) if not count],
         occupied=len(names), retained=len(names & prior_names), admitted=len(names - prior_names),
         departed=len(prior_names - names))
 
