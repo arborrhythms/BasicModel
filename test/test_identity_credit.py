@@ -183,13 +183,17 @@ def test_bind_and_birth_config_in_training_brick(tmp_path, monkeypatch):
         assert model._concept_owner().components.reference_close.bind_target is not None
         assert model.ltm.ltm_choose_witness.shape == (model.ltm.capacity, model.attention_network.critic.inputs)
         # Match each price to its actual attachment verdict, including
-        # refusals after the initial arity check. No forced choices.
+        # refusals after the initial arity check, and to the root an arrival
+        # on a full tree discarded. No forced choices.
+        import GraphPump
         import GraphTree
+        from Memory import STMChunks
         from Language import round_cost
         from SentenceAttends import Attends
         from ViterbiCredit import OnlineCredit
         choose, attach, record = Attends._choose_round, GraphTree.attach, OnlineCredit.record
-        pending, prices = [], []
+        enqueue = GraphPump.enqueue
+        pending, prices, discards = [], [], []
         def watch_choice(reader, *args, **kwargs):
             result = choose(reader, *args, **kwargs)
             pending.append((kwargs['concept_ready'], result[7]))
@@ -199,18 +203,26 @@ def test_bind_and_birth_config_in_training_brick(tmp_path, monkeypatch):
             ready, failed = pending.pop()
             prices.append((ready, failed + result[-1]))
             return result
+        def watch_arrival(reader, leaf, peak, pushing, grammar, publish):
+            tree = grammar[2][0]
+            full = ~STMChunks.room(tree) & (tree[STMChunks.DEPTH] > 0) & (STMChunks.lowest_recency_root(tree) >= 0)
+            result = enqueue(reader, leaf, peak, pushing, grammar, publish)
+            discards.append(result[1] & full)
+            return result
         compared = []
         def watch_record(tape, turn, features, action, cost, *args, **kwargs):
             ready, failures = prices.pop()
-            expected = round_cost() + failures.float() * model.languageSpace.illegal_operator_cost
+            charged = failures + discards.pop().long()
+            expected = round_cost() + charged.float() * model.languageSpace.illegal_operator_cost
             compared.append((features[:, -2], ready.to(features), cost, expected))
             return record(tape, turn, features, action, cost, *args, **kwargs)
         monkeypatch.setattr(Attends, '_choose_round', watch_choice)
         monkeypatch.setattr(GraphTree, 'attach', watch_attachment)
+        monkeypatch.setattr(GraphPump, 'enqueue', watch_arrival)
         monkeypatch.setattr(OnlineCredit, 'record', watch_record)
         with accelerator_rules(), torch.no_grad():
             model.runEpoch(optimizer=session, batchSize=2, max_batches=1)
-        assert compared and not pending and not prices
+        assert compared and not pending and not prices and not discards
         for feature, ready, actual, expected in compared:
             assert torch.equal(feature, ready)
             assert torch.equal(actual, expected)
