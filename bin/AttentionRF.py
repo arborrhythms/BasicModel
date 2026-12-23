@@ -48,7 +48,7 @@ class Ports(nn.Module):
         if absolute:
             w, c = w.abs(), c.abs()
         y = (self.gather(x) * w).sum(-1)
-        return y.index_copy(-1, self.seats, x @ c.T)
+        return y.index_copy(-1, self.seats, (x @ c.T).to(y.dtype))
 
     def products(self, logs):
         a, b = logs.unbind(-2)
@@ -69,7 +69,7 @@ class Ports(nn.Module):
         """Normalized local correlation. Wide work is proportional to seats."""
         active = direction.index_select(1, self.seats)
         gain = source.square().sum(-1, keepdim=True).clamp_min(1.e-6)
-        submit(self.candidate_weight, active.T @ (source / gain) / len(source))
+        submit(self.candidate_weight, (active.T @ (source / gain) / len(source)).to(self.candidate_weight.dtype))
         x = self.gather(source).masked_fill(self.rf_indices < 0, 0.)
         local = direction.index_fill(1, self.seats, 0.)
         step = local / x.square().sum(-1).clamp_min(1.e-6)

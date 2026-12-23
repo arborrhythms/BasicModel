@@ -241,3 +241,17 @@ def test_summit_credits_single_operand_from_stm_without_phase_bits():
                               active=torch.ones(3, dtype=torch.bool), cost=torch.ones(3))
     charge = LocalTrainingStep.binding_charge(model, receipt, 1., 2.)
     assert charge.tolist() == [-2., 2., 2.]
+
+
+def test_ports_project_and_learn_under_bf16_autocast():
+    from AttentionRF import ports
+    p = ports(16, 8)
+    x = torch.randn(3, 16)
+    d = torch.randn(3, 8)
+    updates = {}
+    with torch.autocast('cpu', dtype=torch.bfloat16):
+        y = p.project(x)
+        p.learn(x, d, lambda param, delta: updates.setdefault(id(param), (param, delta)))
+    assert y.shape == (3, 8) and y.dtype == torch.float32 and torch.isfinite(y).all()
+    for param, delta in updates.values():
+        assert delta.dtype == param.dtype and torch.isfinite(delta).all()
