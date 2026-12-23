@@ -113,3 +113,29 @@ def test_source_arbitration_retains_equal_delayed_evidence_before_saturation():
                        torch.tensor([[12., 12.], [13., 12.], [12., 12.]]),
                        torch.tensor([[True, True], [True, True], [True, False]]))
     assert sources.current_drive().tolist() == [False, True, True]
+
+
+def test_lone_motor_target_follows_written_percept_even_at_zero_activity(monkeypatch):
+    from types import SimpleNamespace as NS
+    from LocalLearning import LocalTrainingStep
+    from MotorCortex import MotorResponse
+    import FieldReverse
+
+    # The opening and the later STM read use different rows of the same form.
+    monkeypatch.setattr(FieldReverse, 'codebook', lambda basic: ([3, 7], torch.tensor([[65], [65]])))
+    motor = NS(response=MotorResponse(12), temporal_selection=torch.zeros(8, 2))
+    answer = NS(available=True, what='')
+    model = NS(inputSpace=NS(data=NS(what=lambda q: answer)), _sentence_answer_questions=[object()],
+               _concept_owner=lambda: NS(basic_percepts=NS(capacity=12)),
+               outputSpace=NS(motor_network=motor), no_backprop=True, training=True)
+    view = Temporal(torch.tensor([[[3], [-1]]]), torch.ones(1, 2),
+                    torch.tensor([[True, False]]), context=torch.tensor([1]))
+    canvas = (torch.tensor([[[7, -1]]]), torch.zeros(1, 1, 2), torch.zeros(1, 1, 4), torch.ones(1))
+    for text, sign in [('', -1), ('A', 1), ('B', 0)]:
+        answer.what = text
+        session = model._inverse_session = LocalTrainingStep(.003)
+        view.loss(model, painted=canvas)
+        assert not session.changes[motor.temporal_selection]['A'].any()
+        update = session.changes[motor.response.readout]['A']
+        assert not update[3].any()
+        assert update[7].sign().eq(sign).all()

@@ -175,17 +175,6 @@ class Cortex(nn.Module):
         ids.copy_((ids * (2 * self.rows) // ids.numel()).clamp_max(2 * self.rows - 1))
         self.read.candidate_weight.copy_(self.read.seed(self.read.seats, ids, self.read.rf_weights))
 
-    @staticmethod
-    def motor_address(tree, leaf):
-        """Sparse STM feature of AC. Max pooling loses the root's percept identity."""
-        from Memory import STMChunks as C
-        slot = C.at(tree)
-        source = C.gather(tree[C.PERCEPTS], slot.clamp_min(0))[:, 0]
-        # A short exploratory episode can close on a proposal before
-        # enqueue. Use the same proposed leaf that AC reads at the Summit.
-        proposed = torch.where(leaf.peak.row >= 0, leaf.percepts[:, 0], -1)
-        return torch.where(slot >= 0, source, proposed)
-
     def select(self, field, score, start):
         # One winner per contiguous patch gives full coverage in linear time.
         n = score.size(1)
@@ -248,67 +237,25 @@ class SummitMotor(nn.Module):
         self.drive.rf_weights.zero_()
         self.drive.candidate_weight.zero_()
 
-    def install_content(self, capacity):
-        # Sparse one-hot STM input to the pressure head. Zero residual
-        # preserves the response of a speaker trained before this port.
-        self.content = nn.Parameter(self.drive.raw.new_zeros(capacity), requires_grad=False)
-
     def _load_from_state_dict(self, state, prefix, *args):
-        if hasattr(self, 'content'):
-            state.setdefault(prefix + 'content', torch.zeros_like(self.content))
+        state.pop(prefix + 'content', None)  # retired Summit-only port
         super()._load_from_state_dict(state, prefix, *args)
 
-    def forward(self, hidden, address=None):
-        pressure = self.drive.project(hidden).squeeze(-1)
-        if address is not None:
-            adjustment = self.content.index_select(0, address.clamp_min(0))
-            pressure = pressure + torch.where(address >= 0, adjustment, 0.)
-        return pressure.clamp(0., 1.)
-
-    def express(self, junctions, active):
-        """A learned refusal publishes zeros. A cold or inactive head abstains."""
-        address = junctions.ids[:, 0]
-        inhibited = self.content.index_select(0, address.clamp_min(0)) < 0
-        quiet = active & (address >= 0) & inhibited & (junctions.pressure == 0)
-        return junctions._replace(
-            pressure=torch.where(quiet, 1., junctions.pressure),
-            activity=torch.where(quiet[:, None], 0., junctions.activity))
+    def forward(self, hidden):
+        return self.drive.project(hidden).squeeze(-1).clamp(0., 1.)
 
     def stroke(self, hidden):
         from architecture import WHERE_WIRES
         result = self.query.project(hidden).tanh()
         return result[:, :-WHERE_WIRES], result[:, -WHERE_WIRES:]
 
-    def teach(self, pending, answer, submit, total=None, *, address=None, silence=None):
+    def teach(self, pending, answer, submit, total=None):
         hidden = pending.state[:, :self.drive.inputs]
         if total is not None:
             # Settle once, from the same final answer error for all writes.
             mean = total[:, :-1] / total[:, -1:].clamp_min(1.)
             hidden = mean[:, :self.drive.inputs]
         charge = pending.terminal(answer).clamp(0., 1.)
-        if address is not None and silence is not None:
-            # The magnitude of an output error has no polarity. A declined
-            # answer must inhibit this source, never train a louder echo or
-            # suppress the common temporal selector. Reopen it on positive
-            # lessons. Stop at zero pressure.
-            quiet = pending.terminal(silence.float()).bool()
-            eligible = pending.active & (address >= 0)
-            gain = self(hidden, address)
-            # Use a signed margin on the addressed coefficient. The
-            # shared pressure is learned separately below. Average repeated
-            # witnesses so the step is independent of lane count.
-            index = address.clamp_min(0)
-            ones = eligible.to(self.content)
-            count = torch.zeros_like(self.content).index_add(0, index, ones)
-            inhibited = self.content.index_select(0, index) < 0
-            delta = torch.where(quiet, -(gain > 0).float(), charge * inhibited)
-            delta = 4 * delta
-            delta = delta / count.index_select(0, index).clamp_min(1.)
-            submit(self.content, torch.zeros_like(self.content).index_add(
-                0, index, (delta * eligible).to(self.content)))
-            charge = charge.masked_fill(quiet, 0.)
-        else:
-            quiet = torch.zeros_like(pending.active)
         if total is not None:
             residual = mean[:, self.drive.inputs:]
             self.query.learn(hidden, residual * (charge * pending.active)[:, None], submit)
@@ -316,7 +263,7 @@ class SummitMotor(nn.Module):
         # Answer error opens a silent head. Reading alone never supplies a
         # positive target. Keep this update out of operator TD credit.
         error = torch.where(charge > 0, charge * (1 - gain), -gain)
-        self.drive.learn(hidden, (error * (pending.active & ~quiet))[:, None], submit)
+        self.drive.learn(hidden, (error * pending.active)[:, None], submit)
 
 
 class SummitHeads(Downward):

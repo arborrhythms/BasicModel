@@ -342,8 +342,6 @@ def act(reader, inputs, tree, buffer, encoded, acting, live, active):
     result = s.motor_network.junctions(encoded, tree, buffer.painted, acting * active,
                                        articulation, s.motor_text_grid, capacity, witness=witness, summit=summit, acquired=acquired)
     junctions = result[0] if witness else result
-    if summit is not None:
-        junctions = summit.express(junctions, active)
     canvas, feedback = output(buffer.painted, junctions, capacity)
     trace = None
     if witness:

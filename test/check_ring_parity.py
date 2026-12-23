@@ -28,6 +28,18 @@ def parameter_errors(reference, actual, names):
         difference = (left.double() - right.double()).abs()
         errors[name] = dict(max_abs=difference.max().item() if difference.numel() else 0.,
                             changed=int((left != right).sum()), dtypes=[str(left.dtype), str(right.dtype)])
+        if name.startswith('precommit.pi.') and errors[name]['changed']:
+            if name.endswith('_steps'):
+                errors[name]['first_change'] = (left != right).nonzero()[0].tolist()
+            elif name + '_steps' in reference and name + '_steps' in actual:
+                # At the peak accumulated discrepancy distinguish the incoming
+                # sample differences from arithmetic in the running sum.
+                index = tuple(int(i) for i in torch.unravel_index(difference.argmax(), left.shape))
+                def summed(run):
+                    return run[name + '_steps'][(slice(None), *index)].detach().cpu().double().sum().item()
+                delta = summed(actual) - summed(reference)
+                errors[name].update(peak_index=list(index), sum_of_sample_deltas=delta,
+                                    accumulation_delta=right[index].item() - left[index].item() - delta)
         if name.startswith('precommit.pump.') and name.endswith('.actions') and errors[name]['changed']:
             prefix = name.removesuffix('actions')
             tick, lane = (left != right).nonzero()[0].tolist()
@@ -293,12 +305,30 @@ def execute(args, sequential):
 
     journal = f'sigma.{args.sigma_order}.'
     learning = {}
-    first_order = None
+    first_order = pi_layer = None
+    pi_key = f'pi.{args.audit_pi_order}.'
     if args.audit_sigma_steps:
         from SigmaPiOperator import Operator
         record = Operator.record_sample
 
         def sample(op, x, y):
+            if (pi_layer is not None and pi_key + 'count' not in learning
+                    and op is getattr(getattr(pi_layer, '_graph_matrix', None), 'op', None)):
+                if pi_key + 'cursor' not in learning or not op.samples:
+                    learning[pi_key + 'cursor'] = x.new_zeros(1, dtype=torch.long)
+                    for label, value in (('x_steps', x), ('y_steps', y)):
+                        learning[pi_key + label] = value.new_zeros((args.audit_sigma_steps, *value.shape))
+                pos = learning[pi_key + 'cursor']
+                live = getattr(op, 'sample_live', None)
+                for label, value in (('x_steps', x), ('y_steps', y)):
+                    if live is not None:
+                        value = torch.where(live, value, 0.)
+                    learning[pi_key + label].index_copy_(
+                        0, pos.clamp_max(args.audit_sigma_steps - 1), value.unsqueeze(0))
+                if live is None:
+                    pos.add_(1)
+                else:
+                    pos.copy_(torch.where(live, pos + 1, pos))
             # Post-commit publication may open an independent, fresh bank.
             # Stop at the same pre-adoption cut as the aggregate snapshot.
             if journal + 'count' not in learning and op is getattr(getattr(first_order, '_graph_matrix', None), 'op', None):
@@ -357,21 +387,24 @@ def execute(args, sequential):
                 note('consume', (index, pushed, covered, (own > 0).sum(1), (out > 0).sum(1)), -1)
                 return out, covered
 
-            # Observe the two contenders from the published drain failure.
+            # Observe the requested contenders without changing the decision.
             # Keep raw scores out of the decision path and the digest.
             from Spaces import ConceptualSpace
             strongest = ConceptualSpace.strongest_concept
 
             def competition(evidence, rows, ids, live, capacity, *, support=None):
                 peak = strongest(evidence, rows, ids, live, capacity, support=support)
-                if support is not None and evidence.size(0) and evidence.size(2) >= 2:
+                first, second = args.audit_contenders
+                if support is not None and evidence.size(0) and evidence.size(2) > max(first, second):
                     valid = (rows >= 0) & (rows < capacity)
                     if valid.ndim == 1:
                         valid = valid[:, None]
-                    score = evidence[..., :2, :].detach().clamp_min(0).sum(-1)
+                    pair = torch.stack((evidence[:, :, first], evidence[:, :, second]), 2)
+                    score = pair.detach().clamp_min(0).sum(-1)
                     power = score.masked_fill(~valid[..., None], 0.).amax(0)
-                    note('competition', (*live[:, :2].float().unbind(1), *power.unbind(1),
-                                         *support[:, :2].unbind(1), peak.place.float()), -1)
+                    note('competition', (live[:, first].float(), live[:, second].float(),
+                                         *power.unbind(1), support[:, first], support[:, second],
+                                         peak.place.float()), -1)
                 return peak
 
             ConceptualSpace.strongest_concept = staticmethod(competition)
@@ -443,11 +476,13 @@ def execute(args, sequential):
         raise RuntimeError('compiled replay fell back to sequential ticks')
 
     def capture(self, *a, **kw):
-        nonlocal first_order, watched
+        nonlocal first_order, watched, pi_layer
         if args.audit_frames:
             watched = self._concept_owner()._concept_allocator.layer(0).orders[0]
         if args.audit_sigma_steps:
             owner = self._concept_owner()
+            if args.audit_pi_order is not None:
+                pi_layer = owner._concept_allocator.layer(0).field_pi[args.audit_pi_order]
             first_order = owner.order_zero if args.sigma_order == 0 else owner._concept_allocator.layer(0).orders[0]
         if compiled and args.engine in ('reference', 'reference-brick') and not records:
             from MLXTraining import ReferenceScan
@@ -495,6 +530,12 @@ def execute(args, sequential):
             count = int(learning[journal + 'cursor'].item())
             if not 0 < count <= args.audit_sigma_steps or count != int(learning[journal + 'count'].item()):
                 raise RuntimeError(f'incomplete {journal} journal ({count} vs {learning[journal + "count"]})')
+            if pi_layer is not None:
+                n = int(learning[pi_key + 'cursor'].item())
+                if not 0 < n <= args.audit_sigma_steps or n != int(learning[pi_key + 'count'].item()):
+                    raise RuntimeError(f'incomplete {pi_key} journal ({n})')
+                for label in ('x_steps', 'y_steps'):
+                    learning[pi_key + label] = learning[pi_key + label][:n]
             record['receipts'] = {k: int(v.item()) for k, v in learning.items()
                                   if k.endswith(('.count', '.cursor'))}
             for index, (turn, history) in enumerate(pump_trace):
@@ -524,6 +565,7 @@ def execute(args, sequential):
                     raise RuntimeError('no coverage gates observed')
                 competition = learning.pop(journal + 'competition', None)
                 if competition is not None:
+                    gates['contenders'] = args.audit_contenders
                     gates['competition'] = competition[:count].cpu().tolist()
                 phase = 'sequential' if sequential else 'replay'
                 (args.out / f'{phase}-coverage-{len(records)}.json').write_text(json.dumps(gates))
@@ -655,6 +697,8 @@ def main():
         'recorded', 'reference', 'reference-brick', 'resident-cpu', 'stages-cpu', 'scan-cpu', 'mlx-native', 'mlx-brick', 'inductor-round', 'inductor-brick'))
     p.add_argument('--audit-coverage', action='store_true',
                    help='journal per-lane illumination and overlap decisions alongside order-zero samples')
+    p.add_argument('--audit-contenders', type=int, nargs=2, metavar=('FIRST', 'SECOND'),
+                   help='two zero-based candidate places to inspect with --audit-coverage')
     p.add_argument('--audit-frames', action='store_true',
                    help='compare orders.0 samples, proposals, gains and signed banks before support selection')
     p.add_argument('--audit-learning', action='store_true',
@@ -665,11 +709,20 @@ def main():
     p.add_argument('--unfused-mlx', action='store_true',
                    help='isolate mx.compile in a separate native replay worker')
     p.add_argument('--cpu-bf16', action='store_true', help='explicitly autocast CPU batches for numerical replay')
+    p.add_argument('--audit-pi-order', type=int, choices=range(4),
+                   help='also record the selected Pi inputs and outputs at each live sample')
     p.add_argument('--audit-sigma-steps', type=int, default=0, metavar='CAPACITY',
                    help='record each selected Sigma input before accumulation, including opening')
     p.add_argument('--trial',type=int)
     p.add_argument('--mode',choices=('sequential','replay'))
     args = p.parse_args()
+    if args.audit_contenders is not None:
+        if not args.audit_coverage or min(args.audit_contenders) < 0 or len(set(args.audit_contenders)) != 2:
+            p.error('--audit-contenders needs two distinct nonnegative places and --audit-coverage')
+    else:
+        args.audit_contenders = [0, 1]
+    if args.audit_pi_order is not None and not args.audit_sigma_steps:
+        p.error('--audit-pi-order requires --audit-sigma-steps')
     if args.unfused_mlx and args.engine not in ('mlx-native', 'mlx-brick'):
         p.error('--unfused-mlx requires a native MLX engine')
     if args.audit_sigma_steps:

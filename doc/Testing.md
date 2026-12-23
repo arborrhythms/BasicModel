@@ -18584,3 +18584,141 @@ Integrated `origin/codex/item09-metal-rng` (`5fbbe8e6bb`..`b9611ac5a4`) onto `or
   - `B1–B9` avg `exec=1.922 s`, avg `out=1.998 s`, max `mlx_pk=4,060.3 MiB`, max `alloc=3,020.0 MiB`, max `drv=8,054.6 MiB`
   - `SPEED_GATE_BEST_WPS` remains `258.57`.
 
+
+### Item 0.9 motor targets and Metal journals
+
+Branch `codex/item09-motor-metal`, based on `88302b6ac0`. CPU checks used
+compilation and AMP off, one thread and autoload off. ArborStudio runs were
+serial, MPS bf16, MLX 0.33.0. No changes to the production speed gate.
+
+#### Addressed motor learning
+
+`8247f15226` uses one randomly initialized two-stage Sigma/Pi response per
+percept on both paths. Its ordinary binary cross-entropy target is zero for
+an explicitly empty answer. Missing or unrecognized supervision contributes
+no update. A lone source gives no evidence about a choice between present
+and delayed input. The shared temporal selector learns from competing
+sources. The Summit-only signed inhibitor and its separate teaching signal
+were removed.
+
+In the first version, teaching the opening percept preserved all 19 echo
+words but both students still returned `7`. A CPU trace showed the opening
+continued to credit row 147 while the held root wrote row 148 for the same
+form. The final rule uses the written percept identities, including strokes
+with zero activity, and uses opening candidates when no stroke was issued.
+A regression checks the two addresses separately under positive, zero and
+unknown targets. A second check compares the local updates with the binary
+loss gradient in selection units.
+
+#### Pi sample audit
+
+`98b9cf92de` adds `--audit-pi-order N` to
+[check_ring_parity.py](../test/check_ring_parity.py). Use with
+`--audit-sigma-steps 128 --engine mlx-brick --rounds 32 --unexplained-mass`.
+The selected bank records live input and output summaries on device.
+After publication the audit compares the sums of these samples in float64
+and the final stored accumulators at the peak differing coordinate. This
+diagnostic leaves the strict digest comparison unchanged.
+
+Two-brick diagnostic runs during motor development (before the final
+written-address credit change), B=2 S=2, order-one Sigma journal. Both
+exited 1. The RNG states, recorded draws, actions, legal masks and strokes
+matched. The order-one audit found zero support flips. The Pi differences
+were present in the opening sample on both bricks in both modes.
+
+| Brick 1 output | First differing sample, row, pole | Largest sample delta | Sum of deltas at peak | Additional accumulation delta | Stored delta |
+|---|---|---:|---:|---:|---:|
+| Default Pi 2 | 0, 9, 0 | 7.15e-7 | −1.526e-5 | −3.052e-5 | −4.578e-5 |
+| Summit Pi 1 | 0, 8, 0 | 7.15e-7 | 8.583e-6 | 2.193e-5 | 3.052e-5 |
+
+The largest discrepancy moved between banks on fresh trials. Default
+Brick 1 peaked at 0.00016784668 in `pi.3.y`. Summit showed a much larger
+order-zero Sigma input difference (1.25 in Brick 0, 0.0330882 in Brick 1).
+A separate one-brick probe captured the first three calls to
+`SparseGraph.activation_products`. The first source already differed by
+7.45e-9, its log by 2.38e-7 and its product output by 1.49e-8. In the third
+call the source and log matched but the output differed by 2.98e-8.
+With `8247f15226` and `--unfused-mlx --audit-frames --audit-places`,
+the default run still exited 1 on reconstruction and parameters on both
+bricks. Pi 2 output first differed at sample zero again. Disabling
+`mx.compile` alone did not restore parity.
+
+#### Hardware checklist on 88302b6ac0
+
+- Paired placement, `mlx-native`, B=48 S=4, 0.35/0.30, caches off,
+  superstep 4, evaluation every 16, fuse 8, layout capacity 64. Same fresh
+  trial, four rehearsed and measured bricks, 160 scheduled ticks each,
+  completions 157, 155, 152, 160 in each arm. Off **181.85 w/s** (2,400
+  steady words in 13.198 s), on **179.16 w/s** (13.396 s). Both exited 0,
+  zero warm graphs or rebuilds. One pair gives no evidence of a speedup.
+- `verify_opt_in_stages.py`, eager B=4 and B=8, S=2, four bricks. Base
+  **10.26 / 18.22 w/s**, sensory **10.11 / 17.10 w/s** respectively,
+  80 / 158 steady words. All four exited 0. Both project and combined
+  arms exited 2 at each size because `2af206c7c6` retired
+  `--project-on-demand`. The driver exited 1. A legacy XML switch is
+  discarded during import and cannot restore this comparison.
+- `item10_graduation.py --only factorial`, eager B=4 S=2, two bricks.
+  All eight requested cells were attempted. The four `10xx` cases failed
+  the requested-versus-live critic assertion. The Sigma/Pi cost critic is
+  mandatory and disabling it is explicitly rejected by
+  [LocalLearning.py](../bin/LocalLearning.py). The driver exited 1.
+  The four `11xx` cells shared 29 then 28 words and finite reconstruction.
+
+| Cell | Bind critic | Concept normalization | Brick 0 | Brick 1 |
+|---|---|---|---:|---:|
+| 1100 | off | off | 0.665292 | 0.882489 |
+| 1101 | off | on | 0.665575 | 0.886538 |
+| 1110 | on | off | 0.665134 | 0.673811 |
+| 1111 | on | on | 0.665206 | 0.870222 |
+
+#### Summit order-zero coverage
+
+Replaying the Summit trial with `--sigma-order 0 --audit-coverage` reproduced
+the 1.25 discrepancy. `edebb49c48` adds `--audit-contenders 12 15` so the
+coverage record includes the scores of those actual places. At Brick 0,
+sample 19, lane 1, both places were live with support 0.5.
+
+| Execution | Place 12 | Place 15 | Consumed |
+|---|---:|---:|---:|
+| Sequential | 0.11785477399826050 | 0.11785478889942169 | 15 |
+| Resident | 0.11785477399826050 | 0.11785477399826050 | 12 |
+
+The sequential lead is two float32 steps. Replay has an exact tie and
+`ConceptualSpace.strongest_concept` correctly selects the earlier location.
+The first order-zero support flip follows at sample 20, row 19, pole 0.
+The peak summed difference in delayed percept 3 (row 2051) is entirely in
+the samples, with zero accumulation residual. Order zero recorded 18 and
+10 support flips over the two bricks, despite matched Pump actions.
+Trace the opening source and reduction order upstream of this comparison.
+Changing tie tolerances would conceal the discrepancy. The matched-work
+backend timing comparison remains gated on strict parity.
+
+#### Fresh motor verification
+
+On `8247f15226`, ran `bin/Teacher.py --model data/MM_early.xml --gate
+--epochs 2 --min-age 1.00` with fresh output directories, default and
+`--four-cortices`. Both CPU students reached age 1.00 (96.25 and 93.12 s,
+respectively), scoring 8/8, 8/8, 19/19 and 10/11. After checkpoint reload,
+[test/check_trained_silence.py](../test/check_trained_silence.py) verified
+that each initially echoed `7`, learned `7` → `''` in twelve presentations,
+and retained **19/19** echo. These are CPU courses. Gemini still runs the
+live submission gates before merge.
+
+CPU groups overlap. The motor and four-cortices suites passed 30 tests
+during development (633.76 s). With the final credit rule, 264 passed in
+182.48 s across Item 0.9 Metal and dispatch, temporal and lexical
+articulation, Viterbi, Metal gate unit tests, four cortices, push, links,
+covers and symbol access. The Pi and contender diagnostic tests including
+invalid CLI combinations passed 9/9 in 24.56 s.
+
+On `edebb49c48`, the final CPU `resident-cpu` journal (32 rounds,
+unexplained mass, 128 Sigma samples reserved, Pi order 2) exited 0 with
+exact sequential parity over two bricks. The final Item 0.9 Metal, push,
+documentation and symbol checks passed 191/191 in 52.95 s.
+
+For the 500 w/s target, the earlier B=96, S=4, PropertySpace-off receipt
+at 351.55 w/s requires a further 42.2% rate improvement. At 17,659 steady
+words the time budget is 35.318 s versus 50.232 s measured. The observed
+2.279 s/brick outside execution is the largest measured opportunity.
+Profile admission and host submission separately before changing the
+schedule. Placement alone did not improve this run.

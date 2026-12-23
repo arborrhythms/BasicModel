@@ -366,7 +366,6 @@ class LocalTrainingStep:
 
     def clear(self):
         self._td = None
-        self.motor_silence = None
         self.changes = {}
         self.stats = {}
         self.progress_widths = {}
@@ -647,8 +646,7 @@ class LocalTrainingStep:
         if isinstance(state, OnlineCredit):
             if getattr(network, 'cortex', None) is not None:
                 if state.motor_sum is not None:
-                    network.motor.teach(state.pending, parts[..., 2], self.answer, state.motor_sum,
-                                        address=state.motor_address, silence=self.motor_silence)
+                    network.motor.teach(state.pending, parts[..., 2], self.answer, state.motor_sum)
                 # Motor loss belongs only to the motor head.
                 parts = parts[..., :2]
             weight = float(TheXMLConfig.get('architecture.inverseChainWeight', default=0.))

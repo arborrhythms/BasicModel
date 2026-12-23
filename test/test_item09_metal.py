@@ -90,3 +90,41 @@ def test_tree_flags_are_read_before_recording_and_refresh_between_bricks(monkeyp
     language.tree_available.fill_(True)
     assert MLXTraining.run(model, call) == {'act'}
     assert reads == [set(), {'act'}]
+
+
+def test_pi_journal_separates_sample_changes_from_sum_rounding():
+    import torch
+    from check_ring_parity import parameter_errors
+
+    key = 'precommit.pi.2.y'
+    samples = key + '_steps'
+    left = torch.tensor([[1., 2.], [1., 2.], [1., 2.]])
+    right = left.clone()
+    right[1, 0] += .25
+    right[2, 0] -= .25
+    ref = {samples: left, key: left.sum(0)}
+    actual = {samples: right, key: right.sum(0) + torch.tensor([0., .125])}
+    error = parameter_errors(ref, actual, [samples, key])
+    assert error[samples]['first_change'] == [1, 0]
+    assert error[key]['peak_index'] == [1]
+    assert error[key]['sum_of_sample_deltas'] == 0.
+    assert error[key]['accumulation_delta'] == .125
+
+
+def test_invalid_pi_and_contender_audits_fail_before_starting_workers(tmp_path, monkeypatch, capsys):
+    import sys
+    import pytest
+    from check_ring_parity import main
+
+    for options, diagnostic in [
+        (['--audit-pi-order', '2'], 'requires --audit-sigma-steps'),
+        (['--audit-contenders', '12', '15'], 'and --audit-coverage'),
+        (['--audit-coverage', '--audit-contenders', '1', '1'], 'distinct nonnegative'),
+        (['--audit-coverage', '--audit-contenders', '-1', '0'], 'distinct nonnegative'),
+    ]:
+        out = tmp_path / 'audit'
+        monkeypatch.setattr(sys, 'argv', ['check_ring_parity', '--out', str(out), *options])
+        with pytest.raises(SystemExit) as error:
+            main()
+        assert error.value.code == 2 and diagnostic in capsys.readouterr().err
+        assert not out.exists()
