@@ -19412,3 +19412,97 @@ the mixed-stream receipt test in `f2280d14b3` were checked separately.
 ```
 
 Antigravity still needs to run live `make age_gate speed_gate` on ArborStudio before merging.
+
+### Item 0.9 Attention phases and Metal opening checks (2026-12-23)
+
+Branch `codex/item09-attention-phases-and-metal` builds on `a6d7f33100`.
+`dac827cabd` adds the opt-in `BASICMODEL_INCREMENTAL_AC=1` path.
+At the end of Ascent, MTM first settles cross-order contributions. The
+cortex folds the resulting orders in address order, carrying the earlier
+winner across tied split patches. The Summit uses one learned projection
+and one local update. A simulated view can replace the input at the Summit,
+so examination retains the whole-field path. This schedule does not yet
+overlap GPU work with production of the next order. Bound formal arguments
+now follow the allocator through checkpoint restore. Kept operation counts
+use a device column and retain their checkpoint format.
+
+`aaf8793fe6` adds `--compare-attention` to the ring check and
+`--audit-critic` to the pump benchmark. The latter reports per-brick
+credit deltas and tracks LTM rows by durable name across compaction.
+The Metal opening shares eager integer fine phases and uses the MPS
+adjacent-pair reduction for 256 × 8 float32 member norms only. The larger
+32768 × 8 control agreed with the existing MLX reduction. Use
+`BASICMODEL_MLX_FIRST_DIFF=mps` for per-operation MPS comparisons on
+resident pages traced with CPU metadata.
+
+#### ArborStudio measurements
+
+- MPS reading, expiration and restore checks passed (5 tests in 85.96 s).
+  The four final phase tests passed in 3.85 s, including a device LTM
+  save/reload and exact eager and compiled MLX member norms.
+- Early paired MLX-native admission run, B=4 S=2, four cortices, trial
+  856305843, shared member draws, four bricks. Whole-field and incremental
+  ran at 6.95 and 8.31 timed words/s respectively. Each had 111 timed
+  words of 146 total, 32 sentences and three rebuilds. Per-brick lane
+  work, reconstruction and critic reports agreed. Both credited 776
+  events across 32 labels including idle and enqueue. Occupied LTM names
+  grew 24 → 46 → 63 → 84 with no departures. Python-visible backing
+  storage after collection was 965.96 → 965.44 → 966.83 → 975.71 MiB
+  in both runs. This short run measures admission and cannot establish
+  steady throughput, exhaustive operator coverage or a memory plateau.
+- Same-engine MLX-native ring trial 1162567915 diverged on parameters
+  in both bricks. A whole-field vs whole-field control on the same trial
+  also diverged. Brick 0 critic Π precommit peak was 5.96e-8 paired
+  and 1.19e-7 in the control. Neither comparison reported reconstruction
+  differences. Keep the incremental path opt-in.
+- On Summit trial 2729036946 the initial resident vs native run differed
+  on parameters in both bricks and reconstruction in Brick 1. Brick 0
+  Π order 0 input step peak was 1.9073486328125e-6. Replaying the opening
+  against MPS isolated a 1.4901161193847656e-8 norm gap in
+  `MemberCut.observe_ordered`. With the paired reduction the first
+  mismatch advanced to `mm_4`, the updated weighted codes, shapes
+  (1, 256) × (256, 8), peak 2.9802322387695312e-8. This local comparison
+  does not establish that the product causes all later differences.
+
+#### CPU verification
+
+- With `BASICMODEL_INCREMENTAL_AC=1`, 145 passed in 94.89 s across
+  Item 0.9 phases, Attention, hierarchy, projection, Metal fixtures,
+  dispatch, argument checkpoint bytes, parts and closing, coordinate
+  registry, parallel WFF, attention RF, online credit, four cortices,
+  slots and memory cache. The two retained-reading cases also passed
+  in the earlier wider run. Its tree flag fixture lacked the project
+  rule catalogue and passed after the fixture declared its act-only menu.
+- The independent resident MLX, phase and Metal fixture run passed 80
+  tests in 25.61 s. These counts overlap.
+- `bin/Teacher.py --model data/MM_early.xml --gate --epochs 2 --min-age 1.00`
+  passed on CPU including save, fresh restore and reassessment after
+  removing a stale write to the bound argument mapping.
+- `test/check_ring_parity.py --engine resident-cpu --compare-attention --four-cortices --rounds 32 --unexplained-mass --audit-sigma-steps 128`
+  matched exactly over two bricks on trials 3549127686 and 796145524.
+  The second run asserts that both intended cortex methods executed.
+- Push gate, documentation links and covers, and symbol access passed
+  187 tests in 30.11 s.
+
+- Grammar checkpoint migration, argument concepts and formal arguments passed
+  27 tests in 17.75 s.
+
+#### Fresh strict Metal checks
+
+Run `test/check_ring_parity.py --engine mlx-brick --native-reference --rounds 32 --unexplained-mass --audit-sigma-steps 128 --sigma-order 0 --audit-coverage --audit-contenders 12 15 --audit-pi-order 0`
+with and without `--four-cortices`. Each trial uses a new output path.
+
+- Four cortices, trial 1330745213, exit 1. Reconstruction and parameters
+  differed in both bricks. Source, counts, strokes, ring, MTM, receipts
+  and sample shape matched. The largest absolute differences were
+  6.103515625e-5 in Brick 0 precommit Π order 1 y and 1.678466796875e-4
+  in Brick 1 precommit Π order 0 y. Order 0 Σ recorded zero support
+  flips in both bricks.
+- Default, trial 1977459634, exit 1. Brick 0 reconstruction matched
+  exactly but parameters differed. The order 0 Σ consume record at
+  sample 1, lane 0, column 0 was 1 native and 2 resident. Inspect that
+  discrete difference separately. Brick 1 reconstruction was
+  0.8802510499954224 native and 0.8802815675735474 resident. Peak
+  parameter difference was 9.1552734375e-5 in precommit Π order 2 y.
+  Both bricks had zero order 0 Σ support flips and matching strokes,
+  ring and MTM. No tolerance changes. Strict parity remains open.
