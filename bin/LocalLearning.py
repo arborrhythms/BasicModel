@@ -347,6 +347,17 @@ def cost_proposals(critic, tape, targets, destinations, *, chunk_rows=2048, bind
     return coverage, dx.reshape(*rows.shape, -1).sum(2)
 
 
+def _protect_reservation(proposal, correction):
+    """Remove only the part of a partial-forest update opposing closure.
+
+    Both messages address the same operator and frozen weights. Project
+    before publication, as for conflicting reconstruction and cost proposals.
+    A missing reservation has zero correction and leaves the proposal intact.
+    """
+    conflict = (proposal * correction).sum().clamp_max(0.)
+    return proposal - correction * (conflict / correction.square().sum().clamp_min(1.e-20))
+
+
 class OnlineUpdates(NamedTuple):
     control: torch.Tensor
     coverage: torch.Tensor
@@ -442,12 +453,35 @@ class LocalTrainingStep:
             change.div_(divisor)
             group = self.changes.setdefault(p, {})
             if 'Q' in group:
+                if td.reservations is not None:
+                    row = critic.names.index('bind')
+                    change[row].copy_(_protect_reservation(change[row], group['Q'][row]))
                 group['Q'].add_(change)
             else:
                 group['Q'] = change
         for p, change in td.downward.items():
-            self.q(p, change / td.links.clamp_min(1))
+            proposal = change / td.links.clamp_min(1)
+            if td.reservations is not None and p in self.changes and 'Q' in self.changes[p]:
+                proposal = _protect_reservation(proposal, self.changes[p]['Q'])
+            self.q(p, proposal)
+        if td.reservations is not None and critic.normalized and self.lr > 0:
+            # A signed Sigma selects the complementary Pi pole on crossing
+            # zero. A cost reduction must stop at zero instead of increasing
+            # the opposite bid. Handle established and nursery seats alike.
+            row = critic.names.index('bind')
+            self._bound_refund(critic.cost_sigma, td.bind_menu)
+            if hasattr(critic, 'sigma'):
+                p = critic.sigma.candidate_weight
+                if 'Q' in self.changes.get(p, {}):
+                    self._bound_refund(p, critic.sigma.seats == row)
         self.stats.setdefault(critic.coverage, torch.zeros_like(td.coverage)).add_(td.coverage)
+
+    def _bound_refund(self, parameter, mask):
+        delta = self.changes[parameter]['Q']
+        price = parameter.float()
+        crossing = (price >= 0.) != (price + self.lr * delta >= 0.)
+        active = mask.view(-1, *([1] * (price.ndim - 1)))
+        delta.copy_(torch.where(active & crossing, -price / self.lr, delta))
 
     def _online_credit(self, network, decision, goals):
         """Use each decision exactly once, with a legal successor or a terminal label."""

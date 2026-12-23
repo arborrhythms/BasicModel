@@ -536,3 +536,22 @@ def test_packed_bind_routes_each_answer_to_its_own_episode():
                 torch.tensor([[0.], [1.]]), cost=.015625, rebate=.25, links=links)
     assert links.sigma_weight[0, 0, 1] > before[0, 0, 1]
     assert links.sigma_weight[0, 0, 2] < before[0, 0, 2]
+
+
+def test_partial_forest_cannot_reverse_the_closed_witness_or_swap_poles():
+    from LocalLearning import _protect_reservation
+
+    correction = torch.tensor([0., -1., 0.])
+    partial = torch.tensor([1., 2., -3.])
+    assert torch.equal(_protect_reservation(partial, correction), torch.tensor([1., 0., -3.]))
+    assert torch.equal(_protect_reservation(-partial, correction), -partial)
+    assert torch.equal(_protect_reservation(partial, torch.zeros_like(partial)), partial)
+
+    step = LocalTrainingStep(.5)
+    weights = torch.tensor([[1., -1., 0.], [1., -1., 0.]])
+    request = torch.tensor([[-4., 4., -1.], [-4., 4., -1.]])
+    step.q(weights, request)
+    step._bound_refund(weights, torch.tensor([True, False]))
+    prices = step.resolve()[weights]
+    assert torch.equal(prices[0], torch.zeros(3))
+    assert torch.equal(prices[1], weights[1] + .5 * request[1])
