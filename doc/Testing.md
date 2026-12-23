@@ -18781,7 +18781,46 @@ CPU used `.venv/bin/python -m pytest` with `BASICMODEL_DEVICE=cpu MODEL_COMPILE=
 - `Teacher.py --model data/MM_early.xml --gate --epochs 2 --min-age 1.00` passed at **1.00** in 113.82 s including candidate reload. One word 8/8, recognise a form 8/8, echo 19/19, Felix 10/11.
 - `test/check_ring_parity.py --engine resident-cpu --rounds 32 --unexplained-mass --audit-sigma-steps 128` exited 0 with exact sequential tick parity across two bricks. Metal throughput, graph counts and warm rebuilds await Gemini's live ArborStudio gates.
 
-The [fifth ruling](plans/2026-12-23-attention-replaces-language-space.md#5-design-rulings-alec-2026-12-23)
-arrived during this slice. This change preserves the bookkeeping APIs. Moving
-STM and MTM, folding the clause and journal fields into slots, aligning the
-per-lane parse and using MTM as the brick-boundary LTM cache remain separate work.
+## Item 0.9 Attention memory and sentence close
+
+[Design ruling 5](plans/2026-12-23-attention-replaces-language-space.md#5-design-rulings-alec-2026-12-23)
+landed in `c06073ed8b` on `3f38293e9a`. Attention registers STM and MTM once.
+The model retains durable LTM. The existing MTM resident cache answers reads,
+accepts writes, settles successful bricks and discards refused writes. A miss
+can bring a row into the next brick.
+
+Each physical STM node carries the 10-bit flags, reference and 12 provenance
+fields. A swap changes child links. The Pump keeps no parallel pairs or roots
+table and no 74-column transaction per choice. A bind retains its source in
+14 integers per MTM reservation and uses the pool's value and order. At close,
+the reading adapter projects immutable views for existing consumers. Standalone
+journal tools retain the old API.
+
+The full-graph CPU test extracts reversed child links and vine roots without
+scalar reads. Host `copy_pairs` compacts reachable dependencies, including
+parallel unary nodes. A parent-checkout reproduction exposed a separate
+memory-load error. Replaying a single push per word lost multiple percept
+deposits and could yield negative depth. The native forest now uses physical
+depths sent in the existing close transfer.
+
+- Strict reload passed for the pre-Attention and `3f38293e9a` one-stream models
+  (729 state entries each) and the earlier 16-stream Teacher checkpoint with
+  its saved `student.xml` (1,098 entries, age 1.00).
+- CPU `Teacher.py --model data/MM_early.xml --gate --epochs 2 --min-age 1.00`
+  passed after reload in 100.14 s. One word and form recognition each scored
+  8/8, echo 19/19 and Felix 10/11.
+- **274 passed in 92.78 s** on CPU with compilation and AMP off, autoload
+  disabled and one OMP/MKL thread. This run covered memory cache, MTM
+  superposition and triangulation, Stage 5 boundary, four cortices,
+  Item 0.9 Metal diagnostics, Attention and slot tests, identity credit,
+  journal origins, push gate, document links and covers, and symbol access.
+- **87 more passed in 69.37 s** across parallel WFF, STM chunks and parse,
+  tree, clause scope, push compilation, relative sentence ends, reference
+  grammar and two standalone journal/parse compatibility checks. The
+  post-receipt document, push and symbol checks passed 186/186.
+- `test/check_ring_parity.py --engine resident-cpu --rounds 32 --unexplained-mass --audit-sigma-steps 128`
+  exited 0 with exact sequential tick parity for both bricks in each mode.
+  Default replay processed 10 and 13 words, Summit (`--four-cortices`) 16
+  and 17. All four reported zero graphs. These runs cover CPU only.
+- Gemini still needs to run the live ArborStudio age and speed gates before
+  integration. Metal throughput and warm rebuilds remain unverified here.
