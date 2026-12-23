@@ -42,22 +42,19 @@ Metal and check robustness across trials, especially the 16/32 pronouns.
 **Item 1.0 sign-off** · [Local-only training and ArborStudio verification](doc/Testing.md#item-10-local-only-training-and-resident-replay).
 Local learning is the default. Keep twoWayPump, parallel WFF and dynamic
 refill opt-in pending hardware verification. In the
-[ArborStudio re-verification (`3008da40d0`)](doc/Testing.md#arborstudio-re-verification-3008da40d0),
-`1_metal_gates` **passed** (`24/24`, `atol=0, rtol=0`), `4_profile_b16`
-**passed** (`32.84 w/s`, `alloc=1,502.9 MiB` [`-1.28 GiB`], core 3 `793.01 ms`),
-`5_speed_fuse8` **passed** (`B0 187.74 w/s`, `159.42 w/s` steady B1–B9, `0` warm
-rebuilds, `alloc=2,798–2,964 MiB` [`-1.28 GiB`], `driver=8,081–8,126 MiB`
-[`-1.02 GiB`], `mlx_pk=4,497.5 MiB`), and DLPack `Expected zero byte_offset`
-**cleared**. Two blockers remain: `2_packed_wff` passes Brick 0 (`29` graphs)
-and Brick 1 (`0` warm graphs, `56.90 w/s`) then OOMs in Brick 2 at
-`bin/FieldReverse.py:786` (`7.98 + 1.59 GiB`), and `3_parity_sigma_steps`
-reproduces the `mlx-brick` `+45` `sigma.0.count` / `+1` `sigma.1..4` & `pi.0..3`
-step mismatch (`45/90`, `46/47`, `66/67`).
-[CPU follow-up and five Metal commands](doc/Testing.md#packed-reconstruction-tiles-and-scan-clocks)
-bound the eager paste product to 64 MiB at B48. All four CPU bricks
-completed and all three PyTorch replay modes matched exactly. Recheck
-the integer sample clocks on Metal. Native unfused MLX CPU counts matched
-but reconstruction and parameters still differed.
+[ArborStudio re-verification (`de6790a7ad`)](doc/Testing.md#arborstudio-re-verification-de6790a7ad),
+`1_metal_gates` **passed** (`26/26`, `atol=0, rtol=0`), `4_profile_b16`
+**passed** (**`40.69 w/s`**, `alloc=1,502.9 MiB`, Core 3 **`659.32 ms`**
+[`3.8×` vs `a563ea7c94`]), `5_speed_fuse8` **passed** (**`B0 204.98 w/s`**,
+**`177.50 w/s` steady B1–B9**, `0` warm rebuilds, `alloc=2,798–2,962 MiB`,
+`driver=8,101–8,117 MiB`, `mlx_pk=4,494.5 MiB` at load `2.48–2.76`), and
+`FieldReverse.py:786` OOM **cleared**. Two Metal blockers remain:
+`2_packed_wff` passes Brick 0 (`29` graphs, `30.97 w/s`) and Brick 1 (`0`
+warm graphs, `61.68 w/s`, `drv=9,804 MiB`) then OOMs on Brick 2 at
+`bin/WffCompiler.py:56` (`pinned`, `8.00 + 1.59 GiB`, `400 MiB` request),
+and `3_parity_sigma_steps` reproduces the Metal/fused-MLX-only `+45/+65`
+`sigma.0.count` and `+1` `sigma.1..4` / `pi.0..3` mismatch (`45/90`,
+`65/130`, `46/47`, `66/67`).
 
 - [ ] Run the graduation command and the [MLX flag matrix](test/sweep_mlx_flags.py) on ArborStudio. Require zero replay rebuilds, including the first measured brick (fixed `200 w/s` gate dropped by Alec, 2026-12-22; `192.16 w/s` steady accepted with throughput still tracked). Compare resident execution and publication at 128, 1024 and 0 MiB. Require exact place parity and verify the [ordered placement reduction](doc/Testing.md#dynamic-descent-and-opening-placement) on Metal. Use the frame audit to locate any surviving Brick 1 amplification. The first norm difference alone did not reproduce it on CPU.
 - [ ] Confirm both dynamic drain policies preserve occurrence selection, support, credit and publication. Check sample 5 lane 1 on the historical trial, then compare idle work, throughput and WFF completions on matched streams.
@@ -101,11 +98,11 @@ but reconstruction and parameters still differed.
 
 Alec asked that Gemini put these five questions to him. They come from `claude/test-fixes-and-hygiene` ([receipt](doc/Testing.md#whole-suite-sweep-and-fixes-from-a563ea7c94-claudetest-fixes-and-hygiene-2026-12-22)); each is waiting on his answer.
 
-- [ ] **Whole-word reading test.** An exact echo already tells the readings apart: a word read by its letters comes back letter by letter, and a word committed twice comes back doubled. Do the one-word echo and the word-and-mark echo replace `test_looks_extend_one_head_and_commit_it_once` and `test_native_training_keeps_one_topology_until_sentence_close`, which read the look record, or is a second observable wanted (for example an echo by a student built with an attention budget too small to read by letters)?
+- [x] **Whole-word reading test *(ruling, Alec 2026-12-22)*.** A letter-spaced or doubled output is a reconstruction bug, not a valid echo; keep exact reconstruction strict.
 - [x] **Witness pool *(resolved by Codex's `BirthRows`, `9c5a2ec371`)*.** Kept `BirthRows` (`0.29 MiB` startup, never drops pending births, passes `test_data_ownership_contract.py` `8/8`) instead of Claude's fixed `birthWitnesses = 4096` pool.
-- [ ] **How a budgeted product learns (`path4`).** A product's stored exponents drift from 0.5 to a mean of 31 under Adam and every later step is divided by that; one step of 0.015 on each of 256 exponents moves the mass by 3.8, four times the budget, so holding the stored mass at the budget stops learning. What update should a budgeted product use?
-- [ ] **Is the operator cost critic Sigma/Pi for the coverage audit?** Its `cost_pi` is 24.3 million of the dev4096 model's 59.8 million elements. Counted as not Sigma/Pi, coverage is 0.558 against the 0.93 bar; `test_audit_pi_sigma_coverage_accounts_for_all_parameters` requires the attention network in the not-Sigma/Pi list.
-- [ ] **The untaught motor speaks.** With the drive's small positive start the motor's own lane says each unit as it is read. Fifteen tests that read a round apart from speech now state the motor's silence (`reading_fixtures.say_nothing`). Is an untaught model that speaks what it reads the behaviour wanted?
+- [ ] **How a budgeted product learns (`path4`).** A product's stored exponents drift from 0.5 to a mean of 31 under Adam and every later step is divided by that; one step of 0.015 on each of 256 exponents moves the mass by 3.8, four times the budget, so holding the stored mass at the budget stops learning. Pending follow-up with Claude (Adam-only standalone test artifact; clarify scaled Adam step vs. testing under local learner).
+- [x] **Is the operator cost critic Sigma/Pi for the coverage audit? *(ruling, Alec 2026-12-22)*.** **Yes** — count `OperatorCritic` as Sigma/Pi in `test_audit_pi_sigma_coverage_accounts_for_all_parameters`.
+- [x] **The untaught motor speaks *(ruling, Alec 2026-12-22)*.** Motor output error can be evaluated either where output is defined or once at sentence end over all combined actions.
 
 ### For Gemini to review and report to Alec (2026-12-21)
 
@@ -150,7 +147,7 @@ Standing rules:
 ### Active Items
 
 - **1.0.** [Graduation checklist](#assigned-to-codex-finish-item-10). Move to Done after CPU and ArborStudio sign-off.
-  - Latest status (`3008da40d0`, [ArborStudio receipt](doc/Testing.md#arborstudio-re-verification-3008da40d0)): `1_metal_gates` **PASS** (`24/24`, `18.29 s`, `atol=0, rtol=0`), `4_profile_b16` **PASS** (`32.84 w/s`, `0` warm graphs, `alloc=1,502.9 MiB` [`-1.28 GiB`], `driver=7,780.0 MiB`, core 3 `793.01 ms`), `5_speed_fuse8` **PASS** (`B0 187.74 w/s`, **`159.42 w/s` steady B1–B9**, `0` warm rebuilds, `alloc=2,798–2,964 MiB` [`-1.28 GiB`], `driver=8,081–8,126 MiB` [`-1.02 GiB`], `mlx_pk=4,497.5 MiB` under load `5.35–5.95` with concurrent CPU sweep). DLPack `byte_offset` crash **cleared**. Two blockers remain: `2_packed_wff` clears B0 (`29` graphs, `3,108 MiB`) and B1 (`0` warm graphs, `56.90 w/s`, `3,164 MiB`) then OOMs on B2 at `bin/FieldReverse.py:786` (`7.98 + 1.59 GiB > 9.83 GiB`, `376 MiB` request), and `3_parity_sigma_steps` reproduces `+45` `sigma.0.count` (`45` vs `90`) and `+1` `sigma.1..4` / `pi.0..3` (`46` vs `47`, `66` vs `67`) in `mlx-brick`. Stage 5 paired CPU run (`0dbec83583`, [receipt](doc/Testing.md#paired-publication-and-antecedents)) passed both schedules at `52/52` resolved / `28/52` correct / `4/4` conflict.
+  - Latest status (`de6790a7ad`, [ArborStudio receipt](doc/Testing.md#arborstudio-re-verification-de6790a7ad)): `1_metal_gates` **PASS** (`26/26`, `14.41 s`, `atol=0, rtol=0`), `4_profile_b16` **PASS** (**`40.69 w/s`** / `8.11 sent/s`, `6.538 s`, `0` warm graphs, `alloc=1,502.9 MiB`, `driver=7,780.0 MiB`, Core 3 **`659.32 ms`** [`3.8×` vs `a563ea7c94`]), `5_speed_fuse8` **PASS** (**`B0 204.98 w/s`**, **`177.50 w/s` steady B1–B9**, `0` warm rebuilds, `alloc=2,798–2,962 MiB`, `driver=8,101–8,117 MiB`, `mlx_pk=4,494.5 MiB` at load `2.48–2.76`). `FieldReverse.py:786` OOM **cleared**. Two blockers remain: `2_packed_wff` passes B0 (`29` graphs, `30.97 w/s`, `3,106 MiB`) and B1 (`0` warm graphs, `61.68 w/s`, `3,162 MiB`, `drv=9,804 MiB`) then OOMs on B2 at `bin/WffCompiler.py:56` (`pinned`, `8.00 + 1.59 GiB`, `400 MiB` request), and `3_parity_sigma_steps` reproduces the Metal/fused-MLX-only `+45/+65` `sigma.0.count` and `+1` `sigma.1..4` / `pi.0..3` mismatch (`45/90`, `65/130`, `46/47`, `66/67`). Stage 5 paired CPU run (`0dbec83583`, [receipt](doc/Testing.md#paired-publication-and-antecedents)) passed both schedules at `52/52` resolved / `28/52` correct / `4/4` conflict.
   - [ ] **[Attention Cortex, Unconditional Summit & A/B/C Two-Way Pump](doc/plans/2026-12-22-attention-cortex-and-unified-descent.md)** (Alec, 2026-12-22; linked off Item 1.0 until 1.0 closes): remove 3-bit `control_phase`, treat proprioception purely as an Order-0 modality, narrow `CS` via **Attention Cortex** (Canopy + Surprise + sparse `AttentionRF.Ports`), run a **single unconditional Summit network** over Attention Cortex emitting `H` `(idea, order)` head(s) on `CS` (default `H = 1`), **Language Cortex** op choice (both into proprioception for `t + 1`), and non-blocking **Motor Cortex** write (`0 = silence`; retiring `look`/`act` from the discrete menu), inside the A/B/C `twoWayPump` cycle with `C(t) ≡ A(t + 1)` ([single_pump_round.svg](doc/diagrams/single_pump_round.svg)).
   - *Resolved on `1ab7a00d71`:* `native_observer` multi-sentence overwrite ([identity_measurement.py](test/identity_measurement.py)) and `compose.silence` zero-word loophole ([Models.py](bin/Models.py)). *Resolved on `3ce2ea52e1`:* `twoWayPump` delayed reconstruction error (`ReturnPath.request`), `world_weight(beta)` gating, `focus_idea` amplitude preservation, row-level `WorldReceipts` masking (keep `twoWayPump=false` opt-in until paired Stage 5 at `--batch-size 4` passes).
   - Pre-`close-item10` MLX/Metal facts kept in scope: `BASICMODEL_MLX_CACHE_LIMIT_MIB` (`128` vs `1024` vs `0`), `BASICMODEL_MLX_WIRED_LIMIT_MIB` (re-test standalone without `KEEP_CACHES=1`), `BASICMODEL_MPS_KEEP_CACHE=1 BASICMODEL_MLX_KEEP_CACHE=0` default (`4adbb3fdb3`), `SUPERSTEP=4, EVAL_EVERY=16, LAYOUT_CAPACITY=64` defaults (`96df00d439`), `profile.log` host callers (`WhereRegistry.py:155:point_band`, `WordSurfaces.py:107:spelling_sources`, `BasicPercepts.py:2087:_codes_for`, `BasicPercepts.py:2036:subspace_bounds`, `_spelling_geometry`, `QueryWork.__init__`), and ExecuTorch 1.6.0 `mlx` delegate check ([evidence](doc/Testing.md#executorch-160-mlx-delegate-interpretation-not-mxcompile)).

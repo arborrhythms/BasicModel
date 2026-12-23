@@ -16183,3 +16183,41 @@ round.
 `test_item14_one_step.py::test_f_push_and_a_thought_operator_not_running_are_not_taken`
 wrapped `Attends.run` to read each round's decision. It reads the `choice`
 events of `architecture.debugTrace`. 16 test files still replace `Attends.run`.
+
+## ArborStudio re-verification (de6790a7ad)
+
+Integrated `origin/codex/fix-packed-b2-oom-and-mlx-parity` (`a085fb955a`,
+merged at `5ad105c19b`), `origin/claude/test-fixes-and-hygiene`
+(`6d6d0a42cd`, merged at `838d56d123`, keeping Codex's `BirthRows` over
+Claude's fixed `birthWitnesses=4096` pool), and the 4-stage
+[single_pump_round.svg](diagrams/single_pump_round.svg) (`de6790a7ad`:
+`1 Ascent → 2 Summit → 3 Descent → 4 Rollover`).
+
+**CPU verification (`OMP_NUM_THREADS=1`):**
+- Batch 1: **`129 passed in 62.83s`** (`test_attention_rf.py`,
+  `test_online_credit.py`, `test_identity_credit.py`,
+  `test_resident_mlx.py`, `test_metal_gates.py`,
+  `test_data_ownership_contract.py`, `test_item135_symbol_access.py`).
+- Batch 2: **`244 passed, 5 failed in 789.09s`** — all 5 are known
+  pre-existing or untracked-iCloud-duplicate failures (`0` regressions):
+  `test_item14_tree_operators.py::test_visualize_lights_the_attended_buffer_and_leaves_the_tree`,
+  `test_item17_time.py::test_55c_a_reader_is_given_the_whole_idea_and_no_age_of_it`
+  (untracked `bin/Spaces 2.py`),
+  `test_item135_sentence_loop.py::test_native_training_keeps_one_topology_until_sentence_close`
+  and `::test_captured_compose_graph_contains_the_complete_reading`
+  (`[0,0,0,2]` vs `[0,2]`), and
+  `test_item17_echo.py::test_echo_a_sentence_of_two_words` (age 1.75
+  course regressed to 7/8).
+
+Ran all 5 sequential Metal gates on `ArborStudio.local` (`MPS bf16`,
+`OMP_NUM_THREADS=1`, `PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35`, `LOW=0.30`,
+`PYTHONPATH=/private/tmp/arbor-mx:bin:test`, logs in
+`/tmp/int-arbor-b2-clocks/`, quiet host load avg `1.56–2.76`):
+
+| Gate | Exit | Elapsed | Load avg | Result |
+|---|---:|---:|---|---|
+| `1_metal_gates` (`MODEL_COMPILE=none`) | 0 | 15 s | 1.56–1.87 | **PASS** — **`26 passed in 14.41s`** (`atol=0, rtol=0`, including 2 new tiled-paste Metal gates). |
+| `2_packed_wff` (`inductor`, `B=48 S=4`, 4 bricks, seed `747447410`) | 1 | 42 s | 1.87–2.20 | FAIL — **Brick 0 PASS** (`29` cold graphs < 44, `30.97 w/s`, `17.273 s`, `completed=106`, `wff=73/73`, `alloc=3,105.8 MiB`, `driver=9,356.0 MiB`) and **Brick 1 PASS** (**`0` warm graphs**, `61.68 w/s`, `9.030 s`, `completed=109`, `wff=51/51`, `alloc=3,162.2 MiB`, `driver=9,804.0 MiB`). **`FieldReverse.py:786` OOM CLEARED.** **Brick 2 OOM** moved to `bin/WffCompiler.py:56` (`start`: `pinned = tuple(x.new_zeros(b, segments, *x.shape[1:]) for x in tree[:C.TYPES])`): `8.00 GiB` allocated + `1.59 GiB` other > `9.83 GiB` limit (`400.00 MiB` request). |
+| `3_parity_sigma_steps` (`mlx-brick`, trial `1958787893`, `--audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128`) | 1 | 70 s | 2.20–2.52 | FAIL — Same `mlx-brick` count mismatch persists on Metal even with integer sample clocks: Brick 0 `precommit.sigma.0.count` `45` vs `90` (`+45`), Brick 1 `sigma.0.count` `65` vs `130` (`+65`), and `sigma.1..4.count` / `pi.0..3.count` / `sigma.1.cursor` `46` vs `47` (Brick 0) and `66` vs `67` (Brick 1) (`+1`) — contrasting with Codex's unfused MLX CPU check (`45/46`, `65/66`), isolating the bug to MLX Metal / fused scan execution. |
+| `4_profile_b16` (`inductor`, `B=16 S=4`, 2 bricks, seed `1894309717`, `--profile-rounds`) | 0 | 37 s | 2.52–2.53 | **PASS** — `0` warm graphs, Brick 1 **`40.69 w/s`** / **`8.11 sent/s`** (`6.538 s`, bitwise-identical `input_reconstruction=0.635260`, `alloc=1,502.9 MiB`, `driver=7,780.0 MiB`). Core 3 (`_choose_round 325.18 + corrections 157.15 + _online_credit 176.99`) = **`659.32 ms`** (**`3.8×` faster** than `a563ea7c94`'s `2,491.45 ms`; `cost_pi_inverse=6.75 ms`, `commit=23.59 ms`). |
+| `5_speed_fuse8` (`mlx-native`, `MLX_MAX_FUSE_DISTANCE=8`, `SUPERSTEP=4`, `EVAL_EVERY=16`, `LAYOUT_CAPACITY=64`, `B=48 S=4`, 10 bricks, `--prewarm-native --require-warm`) | 0 | 196 s | 2.48–2.76 | **PASS** — `0` warm graphs, **`0` warm rebuilds** across all 10 warm bricks: **`B0 204.98 w/s`** (`3.893 s`), **`177.50 w/s` steady B1–B9** (range `165.34–186.63 w/s`, `+18.1 w/s` over loaded `3008da40d0`), `alloc=2,798.2–2,962.1 MiB`, `driver=8,101.3–8,117.4 MiB`, `mlx_pk=4,494.5 MiB`. |
