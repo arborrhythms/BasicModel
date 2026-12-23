@@ -15988,3 +15988,198 @@ MODEL_COMPILE=inductor python test/bench_tree_pump.py --batch-size 16 --sentence
 # 5_speed_fuse8
 MODEL_COMPILE=mlx-native MLX_MAX_FUSE_DISTANCE=8 BASICMODEL_MLX_SUPERSTEP=4 BASICMODEL_MLX_EVAL_EVERY=16 BASICMODEL_MLX_LAYOUT_CAPACITY=64 python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 1 --sigma-pi-cost-critic --bricks 10 --prewarm-native --require-warm
 ```
+
+## Whole-suite sweep and fixes from a563ea7c94 (claude/test-fixes-and-hygiene, 2026-12-22)
+
+Branch off `origin/main` `a563ea7c94`. Runs are on CPU; the sweeps are
+`BASICMODEL_DEVICE=cpu PYTHONPATH=bin .venv/bin/python test/test_report.py`
+on ArborStudio, each on an exported commit.
+
+### The sweep could not finish on a563ea7c94
+
+Three attempts stopped at the runner's ceiling of 8 GiB a worker:
+
+| Attempt | Stopped at | Batch over the ceiling |
+|---|---|---|
+| whole suite | 772 of 9502 cases | `test_assessment.py`, `test_assessment_stages.py`: 8.76 GiB |
+| without those two files | 1910 of 9475 | 8.44 GiB |
+| whole suite, two workers | 457 of 9502 | the ceiling is 8 GiB a worker whatever their number |
+
+First bad commit, by `git bisect` on the peak memory of
+`test_assessment_stages.py`: `9ad0a248ed` (the full-width online critic).
+
+| Commit | Peak memory | Result |
+|---|---|---|
+| `611fb5f8cf` | 2.48 GiB | 9 passed, 1 skipped |
+| `8f10807ffd` | 2.47 GiB | 9 passed, 1 skipped |
+| `dbcbe4c525` | 2.48 GiB | 9 passed, 1 skipped |
+| `9ad0a248ed` | 8.13 GiB | 9 passed, 1 skipped |
+| `a563ea7c94` | 8.42 GiB | 9 passed, 1 skipped |
+
+`test_assessment.py` went from 4.0 GiB and 17 passed to 10.3 GiB and 14
+passed, 3 failed.
+
+**Cause of the memory.** `IdentityCredit.configure` kept a witness for every
+row of long-term memory, as wide as the critic's input: `ltm_choose_witness`
+`[capacity, critic.inputs]`. The critic's input was the compressed encoder's
+128 and is now the whole shared encoding, so the table is 262144 by 5736 at
+bf16: 3.0 GiB a model, and more wherever the store is cleared, saved or
+copied.
+
+**Fix.** A witness is wanted only until its birth settles. They are held in
+a pool of `architecture.training.birthWitnesses` rows (4096, 47 MiB);
+`ltm_witness_slot` `[capacity]` names each pending row's place. A settled
+row's place is free again. Rows copied between the resident cache and LTM
+carry theirs (`IdentityCredit.carry_witnesses`). A birth that finds no place
+free is not witnessed and is taught nothing: that is a new rule, and the
+pool's size is a setting, because registered buffers keep their shape
+(`test_data_ownership_contract.py`). After: `test_assessment_stages.py` 2.40
+GiB, `test_assessment.py` 3.08 GiB.
+
+**Cause of the three failures.** `Attends` called `session.begin_online` for
+any model in training mode. A model read in training mode with no learner
+session (`Assessment.measure_speed`, a probe) has none. It is now read
+without online credit. `test_assessment.py`: 17 passed.
+
+### The sweep on the two fixes (485c969d37)
+
+9502 of 9502 cases in 2427 s: 9009 passed, 151 failed, 332 skipped, 5
+xfailed, 5 xpassed. The last complete sweep, `93d90eb41c`, had 144 failed
+of 9481.
+
+| | Cases |
+|---|---|
+| failing in both | 118 |
+| failing before, passing now | 26 |
+| passing before, failing now | 33 |
+
+The 33, by cause:
+
+| Cause | Cases | State |
+|---|---|---|
+| The drive's start has variance (Alec, 2026-12-22); the tests relied on a start of exactly zero, where the motor's own lane says nothing | 15: `test_item14_tree_operators.py` (14), `test_percept_collection_binding.py::...[2.0-True]` | fixed in the tests: they state the motor's silence (`reading_fixtures.say_nothing`) |
+| The unpainted charge is 10, and the test bounded it at twice the old 2.5 | 1: `test_item11_opening_credit.py::test_untouched_motor_noise_is_bounded_above_silence` | fixed: twice the setting |
+| My witness pool added a mutable container and a buffer that grew | 1: `test_data_ownership_contract.py` | fixed: the pool has a fixed size |
+| Came with `codex/item10-close-and-lag1-critic`: fail at `9ad0a248ed`, pass at `8f10807ffd` | 8, below | 3 fixed, 5 open |
+| By the draw: pass at `8f10807ffd`, at `9ad0a248ed` and on this branch, or fail one run of two | 6: `test_mm_xor.py::TestMMXorConvergence::test_convergence`, `test_item14_parthood_imagine.py::test_imagine_lights_each_entry_at_its_own_words`, `test_item18_round_a.py::test_conversation_passes_zero_trust_to_its_closings`, `test_percept_transitivity.py::test_native_kept_readings_have_transitive_percept_codes`, `test_sentence_end_state.py::test_one_native_sentence_owns_only_its_end_state_after_the_boundary`, `test_item14_symbolize.py::test_interpret_sits_above_symbolize_and_symbolize_above_a_word` | open |
+| Not run here | 1: `test_mlx_training.py::test_two_real_training_bricks_match_cpu_eager[5]` | open |
+
+The eight that came with Codex's branch:
+
+| Test | Failure | State |
+|---|---|---|
+| `test_item17_time.py::test_55d_a_question_context_gives_its_quantities_as_codes`, `..._runs_on_mps` | the test's stub lacked `_question_coordinates` | fixed in the test |
+| `test_item135_sentence_loop.py::test_native_sentence_carries_grammar_through_done` | expected one `cost_credit` call a sentence; online credit makes one a round | fixed in the test: the second settled decision is charged more than its own round (0.0195 against 0.0156), the last is charged the close (2.01) |
+| `test_sigmapi_tail.py::test_basic_model_dev4096_pi_sigma_coverage_above_93_percent` | Sigma/Pi share of the trainable elements 0.558 against 0.93: the full-width critic's `cost_pi` `[93, 8, 32626]` is 24.3 million elements, and the audit counts `OperatorCritic` as not Sigma/Pi (`test_audit_pi_sigma_coverage_accounts_for_all_parameters` requires the attention network in that list) | open: a decision |
+| `test_output_walk.py::test_resolved_recall_keeps_its_program_after_memory_advances` | `identity:cold-memory` where `recall` is expected | open |
+| `test_output_synthesis.py::test_what_reaches_output_not_the_legacy_head` | `a multi-role thought requires a semantic chain or a checked binding` | open |
+| `test_item18_trust.py::test_54_truth_view_reads_nonzero_trust_and_reports_without_saved_sources` | empty report | open |
+| `test_stage_caches_retired.py::TestReverseRoundtripStillCompletes::testreverse_via_terminal_stm` | a field where none is expected | open |
+
+### The final sweep (9b19e33644)
+
+9504 of 9504 cases: 9031 passed, 131 failed, 332 skipped, 5 xfailed, 5
+xpassed. No batch reached the memory ceiling.
+
+| Against | Failing in both | Fixed | New |
+|---|---|---|---|
+| the sweep on `485c969d37` (151 failed) | 128 | 23 | 3 |
+| the last complete sweep, `93d90eb41c` (144 failed) | 117 | 27 | 14 |
+
+The three new against `485c969d37` pass when run again on this commit, so
+they are by the draw:
+
+| Test | In the sweep | Run twice again |
+|---|---|---|
+| `test_candidate_budget.py::test_fresh_model_and_real_optimizer_enforce_both_budgets` | a budget row over its bound | passed, failed |
+| `test_item10_sentence_bricks.py::test_one_slot_preserves_forward_and_gradients` | `assert False` | passed, passed |
+| `test_item135_sentence_loop.py::test_captured_compose_graph_contains_the_complete_reading` | source order `[0, 0, 0, 2]` for `[0, 2]` | passed, passed |
+
+The sweep is of `9b19e33644`; the two test changes after it
+(`test_item14_one_step.py`, `test_item135_sentence_loop.py`) were run on
+their own and pass.
+
+### Silence is an act that puts out zeros (Alec, 2026-12-22)
+
+Finding: the model could not say silence. A stroke's content is the drive
+of the word it says (`Articulation.activity`); a word the motor declines
+has no content, `SentenceAttends.strongest` gave it no address, and
+`GraphPump.output` and `MotorCortex.sum_stroke` wrote nothing. The canvas
+stayed untouched whatever the act's pressure, and an untouched canvas is
+charged as an unpainted answer.
+
+Fix: an act on a word the motor declines publishes the word's address with
+no strength (`Temporal.unsaid`, `MotorNetwork.junctions`,
+`GraphPump.output`). Where silence is wanted that is the answer. Where a
+word is wanted it is still charged as unpainted.
+
+`test_motor_cortex.py::test_silence_is_an_act_that_puts_out_zeros`, reading
+`alpha` with silence wanted:
+
+| The motor | Said | Cost against silence |
+|---|---|---|
+| declines the word and acts, before | nothing | 11.09 |
+| declines the word and acts, after | zeros at the word's place | under 1 |
+| declines the word and does not act | nothing | over 5 (the unpainted charge) |
+| says the word | `alpha` | more than the silent act |
+
+Against `beta` wanted, the silent act costs more than the wrong word. The
+test passes; `test_item17_echo.py::test_echo_a_word_with_its_own_look` is 19
+of 19 after the change.
+
+### The word-and-mark echo is asked of the educated student
+
+`test_item17_echo.py::test_echo_a_word_and_its_mark_read_whole_by_a_model_that_reads`
+asked a model taught from nothing and echoed 0 of 19. With
+`educated_student(1.00)` it echoes 19 of 19 at the first round, with no
+assertion changed.
+
+### path4: found, not fixed
+
+`test_item13_sequence_learning.py::test_recalled_sequence_runs_from_the_first_symbol[path4-signs4]`
+(twelve symbols, alternating signs) is the one Group A failure.
+
+| | Value |
+|---|---|
+| Stored exponent mass of a product at the start | 0.5 |
+| At the plateau the test stops on (1500 steps) | 5.7 to 101, mean 31 |
+| Loss at 300, 900, 1500 steps | 0.0398, 0.0187, 0.0181 |
+| Loss with 8000 more steps | 0.0171 at 5500, 0.0091 at 6500, 0.0017 at 9500 |
+| One-step forecast from a positive symbol | 0.91 to 0.93 |
+| One-step forecast from a negative symbol | 0.08 (the base rate) |
+
+A product reads its exponents by their proportions once their sum passes
+one, so nothing holds their stored size. Adam enlarges it, and every later
+step is divided by it: the second half of the transitions is learned about
+5000 steps after the test's plateau rule has stopped. The loss does fall,
+so the layer can represent the sequence.
+
+Tried and reverted: dividing the stored exponents back to the budget at each
+training step. One Adam step of 0.015 on each of 256 exponents moves a
+product's mass by 3.8, four times its whole budget, so the row is redrawn
+every step: the loss stayed at 0.039 and nothing was learned. The step and
+the budget are on different scales for a wide product. That is a question
+about how a budgeted product learns, not a defect in the test.
+
+### The transposition test: found, not fixed
+
+`test_output_percept_pyramid.py::test_returned_words_pay_for_a_transposition_with_the_same_byte_counts`
+expects three units pushed and three acts for `This That`. It gets six: the
+first word is read by its letters, and the answer is `T`, `h`, `i`, `s`,
+each four bytes apart, a space, and `That` whole. A single-run bisect gives
+`db559dd40d` (passes at `204433af55`, fails at `411e5a6562`); undoing either
+of that commit's two changes on this branch (the write flag passed to
+`GraphPump.apply`, the in-place publication) does not restore it. The cause
+is not found.
+
+### test_81: not advanced
+
+`test_item18_expect.py::test_81_expectation_restores_the_omitted_native_word`
+fails as before (`0.4960` against `0.4960`). Nothing new was found this
+round.
+
+### One test moved onto the debug trace
+
+`test_item14_one_step.py::test_f_push_and_a_thought_operator_not_running_are_not_taken`
+wrapped `Attends.run` to read each round's decision. It reads the `choice`
+events of `architecture.debugTrace`. 16 test files still replace `Attends.run`.

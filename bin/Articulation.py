@@ -244,6 +244,18 @@ class Temporal(NamedTuple):
         match = ((self.lexical.percepts[..., :1] == held[:, None]) & present[:, None]).any(-1)
         return (match & declined).any(-1) & ~(match & self.lexical.live & ~declined).any(-1)
 
+    def unsaid(self, tree):
+        """The percept ``[B]`` of the word ``act`` holds and the motor has
+        learned not to say (``-1``: none). An act on it puts out zeros at
+        the word's place: silence is an output, not the lack of one."""
+        from Memory import STMChunks as C
+        slot = C.at(tree)
+        at = slot.clamp_min(0)
+        row = C.gather(tree[C.PERCEPTS], at)[:, 0]
+        power = C.gather(tree[C.PERCEPT_ACTIVITY], at)[:, 0]
+        ready = (slot >= 0) & (row >= 0) & (power > 0)
+        return torch.where(ready & self.live[:, 0] & ~self.current_drive(), row, -1)
+
     def end(self, canvas):
         """The byte after the strokes painted ``[B]``: an answer is written on
         its own canvas, whatever the places of its words in the input."""

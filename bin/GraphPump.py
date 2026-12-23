@@ -154,8 +154,9 @@ def output(canvas, junctions, capacity):
     from MotorCortex import sum_stroke
     from Meaning import require_sentence_tensor
     ids, activity, where, pressure = junctions
-    valid = (ids >= 0) & (activity > 0)
-    strength = torch.where(valid, activity, 0.)
+    # An address with no strength is a stroke of zeros: silence, said.
+    valid = ids >= 0
+    strength = torch.where(valid, activity, 0.).clamp_min(0.)
     drive = torch.where(valid.any(1), pressure, 0.)
     write = drive > 0
     old_ids, _, addresses, count = canvas

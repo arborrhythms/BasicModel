@@ -61,12 +61,20 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
         weights = critic.cost_pi, critic.cost_sigma
         before = [p.detach().clone() for p in weights]
         read(model, 'cat dog', training=True, optimizer=session)
-        (network, tape, targets), = credited
-        assert network is model.attention_network
-        assert bool(tape.active[1, 0]) and int(tape.action[1, 0]) >= 0
-        assert 0 < float(targets[1, 0]) < float('inf')
-        # More than its own round's charge: the later rounds and the close.
-        assert float(targets[1, 0]) > float(tape.cost[1, 0])
+        # Credit is given online: each round settles the decision before it
+        # against the best cost-to-go of the round it led to, and the close
+        # settles the last against the sentence's end.
+        assert all(network is model.attention_network for network, _, _ in credited)
+        settled = [(tape, targets) for _, tape, targets in credited if bool(tape.active[0])]
+        assert len(settled) > 2
+        tape, targets = settled[1]
+        assert int(tape.action[0]) >= 0
+        assert 0 < float(targets[0]) < float('inf')
+        # More than its own round's charge: what the later rounds will cost.
+        assert float(targets[0]) > float(tape.cost[0])
+        # The last decision is charged the close as well.
+        tape, targets = settled[-1]
+        assert float(targets[0]) > float(settled[1][1][0])
         assert all(torch.isfinite(p).all() for p in weights)
         assert any(not torch.equal(p.detach(), q) for p, q in zip(weights, before))
     finally:

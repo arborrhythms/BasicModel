@@ -135,7 +135,10 @@ def test_untouched_motor_noise_is_bounded_above_silence(tmp_path, monkeypatch):
         )
         c_untouched = float(model._output_target_cost(untouched, ['hello'])[0].detach())
         c_spaces = float(answer_charge(model, torch.zeros(1, 5, 256), 'hello')[0].detach())
-        assert c_spaces < c_untouched < 5.0
+        # The bound is twice the noise charged at each place, as it was (5
+        # at 2.5): the noise is the model's setting (Alec, 2026-12-22: ten).
+        from util import TheXMLConfig
+        assert c_spaces < c_untouched < 2. * float(TheXMLConfig.training('unpaintedCharge'))
     finally:
         model.End()
 

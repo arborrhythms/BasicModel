@@ -114,6 +114,11 @@ def read(tmp_path, monkeypatch, after, architecture=None, *, speak=False, own_ro
         trees = supplied(model, monkeypatch, after(model) if callable(after) else after)
         if speak:
             speaking(model)
+        else:
+            # The operators are read apart from speech: the motor's own lane
+            # is held at indifference, where it says nothing.
+            from reading_fixtures import say_nothing
+            say_nothing(model)
         with torch.no_grad():
             read(model, 'alpha gamma beta')
         return trees
