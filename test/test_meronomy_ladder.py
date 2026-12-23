@@ -59,7 +59,8 @@ def test_model_calls_the_symbolic_loop_as_forward():
     src = (_BIN / "Models.py").read_text()
     assert "languageSpace.compose(" not in src
     assert "languageSpace.generate(" not in src
-    assert "languageSpace.forward(" in src
+    assert "languageSpace.forward(" not in src
+    assert "attention.control.forward(" in src
 
 
 def test_forward_equals_compose_on_a_live_snapshot(eager_reading):

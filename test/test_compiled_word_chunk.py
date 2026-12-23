@@ -121,6 +121,7 @@ def _harness(words, gates, *, chunk):
     model._compiled_word_chunk_replaying = False
     model._compiled_word_chunk_step = (
         model._aligned_word_chunk2 if chunk else None)
+    model.attention = types.SimpleNamespace(trace=None)
     model._per_word_body_step = types.MethodType(_fake_word_body, model)
     model._per_word_contributions = torch.zeros(batch, width, dim)
     model._per_word_percept_contributions = torch.zeros(batch, width, dim)
@@ -759,14 +760,12 @@ def test_cuda_selects_region_compile_for_a_sentence_composing_model(
                  "_compiled_principal", "_compiled_inverse_logs", "_compiled_updated_lanes")
     spaces = list(model.conceptualSpaces)
     assert len(spaces) == len(tables)
-    # The sparse traversal keeps three regions native: they are held as
+    # The sparse traversal keeps two regions native: they are held as
     # written, not compiled.
-    import ChunkJournal
     import FieldReverse
     import SentenceAttends
     native = {name: source for name, source in (
-        ("narrow", SentenceAttends.narrow), ("field_reverse", FieldReverse._reverse_core),
-        ("chunk_journal_apply", ChunkJournal.ChunkJournal._apply_core))}
+        ("narrow", SentenceAttends.narrow), ("field_reverse", FieldReverse._reverse_core))}
     assert all(regions[name] == source for name, source in native.items())
     # Attention compiles its units, its downward read and the focus it
     # issues (396c309a43), and its encoding's two reads; the cost critic,
