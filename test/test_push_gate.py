@@ -72,3 +72,16 @@ def test_only_a_complete_run_writes_the_log():
     import bounded_tests
     source = inspect.getsource(bounded_tests.main)
     assert 'if requires_suite_lock(args.selectors, args.keyword, args.marker):' in source
+
+
+def test_makefile_requires_speed_gate_for_submission():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    makefile = (root / 'Makefile').read_text()
+    assert '\nspeed_gate :' in makefile
+    assert '--min-words-s' in makefile
+    for target in ('push :', 'submit :', 'push_check :'):
+        line = next(l for l in makefile.splitlines() if l.startswith(target))
+        assert 'speed_gate' in line, f'{target} must require speed_gate'
+    bench = (root / 'test' / 'bench_tree_pump.py').read_text()
+    assert '--min-words-s' in bench

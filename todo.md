@@ -155,7 +155,7 @@ Standing rules:
   no training run with `k > 0` has been made yet.
 - **Access by symbol or percept (Alec, 2026-12-07).** `test/test_item135_symbol_access.py` ratchets down remaining accesses file by file.
 - **Bounded test runs.** Default sweep runs under the 28 GiB ceiling without raising caps or omitting cases ([Testing](doc/Testing.md)).
-- **Publish rule (Alec, 2026-10-11).** Repair, regression per defect, scoped measurement, commit & review, full sweep at landing, push `BasicModel` then `WikiOracle` bump with co-author trailer; every linked file exists before the sweep.
+- **Publish rule (Alec, 2026-10-11; updated 2026-12-22).** Repair, regression per defect, scoped measurement, commit & review, full sweep at landing, `make speed_gate` (`STEADY >= 200 w/s`, `0` warm rebuilds, wired into `make submit` / `make push` / `make push_check`), push `BasicModel` then `WikiOracle` bump with co-author trailer; every linked file exists before the sweep.
 - **Claims.** No fixed random seed to pass a test; mechanism probes do not satisfy learning gates; poor wording/parse/generation results are recorded rather than tuned away.
 - **Data ownership and state (Alec, 2026-12-02).** Keep data inside canonical owners as preallocated PyTorch tensors accessed via `SubSpace` views ([Componentization](doc/Componentization.md#data-ownership-and-preallocated-tensor-contract)).
 

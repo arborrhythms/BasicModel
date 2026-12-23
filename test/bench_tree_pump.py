@@ -127,6 +127,8 @@ def main(native=None, warming=False):
                         help='pick an admission horizon from complete sentence endpoints')
     parser.add_argument('--drain-first', action='store_true')
     parser.add_argument('--four-cortices', action='store_true')
+    parser.add_argument('--min-words-s', type=float, default=None,
+                        help='Fail if STEADY words/s is below this floor')
     parser.add_argument('--attention-heads', type=int, default=None,
                         help='Number of idea/order heads emitted by Summit Attention (sets architecture.attentionHeads)')
     parser.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=False)
@@ -239,6 +241,8 @@ def run(args, parser, native, warming):
                   time.perf_counter()-started, flush=True)
     if args.require_warm and args.bricks < 2:
         parser.error('warm measurement requires at least two bricks per group')
+    if args.min_words_s is not None and (args.min_words_s <= 0 or args.bricks < 2):
+        parser.error('--min-words-s requires a positive floor and at least two bricks per group')
     rehearsal = os.getenv('BASICMODEL_ROUND_REHEARSAL')
     reference = []
     if args.prewarm:
@@ -841,6 +845,10 @@ def run(args, parser, native, warming):
                     program_rebuilds=sum(r.get('compiled', {}).get('rebuilt', False) for r in steady),
                     mlx_rebuilds=sum(r.get('mlx', {}).get('rebuilt', False) for r in steady))),
                     flush=True)
+                if not rehearsal and not warming and args.min_words_s is not None and (total / elapsed) < args.min_words_s:
+                    raise RuntimeError(
+                        f'measurement rejected: STEADY {total / elapsed:.2f} words/s < --min-words-s {args.min_words_s:.2f}'
+                    )
             if args.timeline:
                 print("INPUT", json.dumps(dict(delivered=len(deliveries),
                     already_submitted=sum(int(done) for done, _ in deliveries),

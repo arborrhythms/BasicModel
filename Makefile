@@ -34,7 +34,7 @@ PYTORCH_MPS_HIGH_WATERMARK_RATIO ?= 0.60
 PYTORCH_MPS_LOW_WATERMARK_RATIO ?= 0.50
 
 .PHONY : all install xor mnist ergodic run compare test testp test_all preflight preflight_full bench doc spec clean \
-         train train_micro bench_local bench_sync bench_remote bench_pull
+         train train_micro bench_local bench_sync bench_remote bench_pull speed_gate speed_gate_remote
 
 all : install
 
@@ -127,23 +127,44 @@ age_gate : $(VENV_STAMP)
 		BASIC_AUTOLOAD=0 MODEL_COMPILE=none $(PYTHON) bin/Teacher.py --gate \
 		--model data/MM_early.xml --epochs 2 --min-age 1.00 $(AGE_GATE_ARGS)
 
+# Steady throughput gate on MPS/MLX (required before submitting to main).
+# Runs the 10-brick mlx-native benchmark (B=48 S=4, FUSE=8, SUPERSTEP=4)
+# with --four-cortices and requires zero warm rebuilds and STEADY >= SPEED_GATE_MIN_WPS.
+SPEED_GATE_MIN_WPS ?= 200
+SPEED_GATE_ARGS ?= --four-cortices
+SPEED_GATE_PYTHONPATH ?= /private/tmp/arbor-mx:bin:test
+.PHONY: speed_gate speed_gate_remote
+speed_gate : $(VENV_STAMP)
+	BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+		PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 \
+		MODEL_COMPILE=mlx-native MLX_MAX_FUSE_DISTANCE=8 BASICMODEL_MLX_SUPERSTEP=4 \
+		BASICMODEL_MLX_EVAL_EVERY=16 BASICMODEL_MLX_LAYOUT_CAPACITY=64 \
+		PYTHONPATH="$(SPEED_GATE_PYTHONPATH)" $(VENV_PYTHON) test/bench_tree_pump.py \
+		--batch-size 48 --sentences-per-brick 4 --seed 1 --sigma-pi-cost-critic \
+		--bricks 10 --prewarm-native --require-warm --min-words-s "$(SPEED_GATE_MIN_WPS)" \
+		$(SPEED_GATE_ARGS)
+
+speed_gate_remote :
+	$(ARBOR_SSH) "export PATH=/opt/homebrew/bin:\$$PATH && cd $(ARBOR_DEST) && \
+		make speed_gate SPEED_GATE_MIN_WPS=$(SPEED_GATE_MIN_WPS) SPEED_GATE_ARGS='$(SPEED_GATE_ARGS)'"
+
 # The integration. It pushes the current branch only if the last complete
 # `make test` is logged, ended, and tested this source, and every case that
 # failed has Alec's written ok in test/failures_ok.txt. `make push_check`
 # reports the same without pushing.
 .PHONY: push push_check
-push : age_gate
+push : age_gate speed_gate
 	PYTHONPATH=bin:test $(VENV_PYTHON) test/push_gate.py push $(PUSH_ARGS)
 	sh test/bump_superproject.sh
 
-# Submission requires the same age floor but omits the full suite receipt.
-# On main, both push and submit then update the superproject pointer.
+# Submission requires both the age floor and the steady speed gate, omitting
+# the full suite receipt. On main, both push and submit then update the superproject pointer.
 .PHONY: submit
-submit : age_gate
+submit : age_gate speed_gate
 	git push origin HEAD
 	sh test/bump_superproject.sh
 
-push_check : age_gate
+push_check : age_gate speed_gate
 	PYTHONPATH=bin:test $(VENV_PYTHON) test/push_gate.py
 
 # Fast local iteration is intentionally not a bounded receipt. The complete
