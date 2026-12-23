@@ -62,20 +62,20 @@ def make():
 
     stage(388, 270, "2   Descent", ("Attention: Look, Act,", "Operator*"), PURP_L, PURP, (
         "Top-down writing / response (imagination).",
-        "Look: (idea, order) → .what / .where.",
-        "Act: non-blocking write to Motor Cortex.",
-        "Operator*: runs on prepared cortices."))
+        "attention(): H heads → CS + Language op.",
+        "look(): projects CS → Sensory Cortex.",
+        "act(): projects CS → Motor (non-blocking)."))
     message(2, 3, 438, "cortex", PURP, "arrp")
     message(4, 3, 438, "STM / MTM", PURP, "arrp")
-    message(3, 1, 486, "Look: (idea, order)", PURP, "arrp")
-    message(1, 0, 534, "expectation", DARK_TEAL, "arrt")
-    message(3, 5, 582, "Act: motor write (non-blocking)", RED_DK, "arrr")
-    message(3, 4, 630, "Operator*: edits", ORG, "arro")
+    message(3, 1, 486, "attention(): H heads (idea, order)", PURP, "arrp")
+    message(3, 4, 534, "Language op", ORG, "arro")
+    message(1, 0, 582, "look(): expectation", DARK_TEAL, "arrt")
+    message(1, 5, 630, "act(): motor write (non-blocking)", RED_DK, "arrr")
 
     stage(672, 108, "3   Rollover", ("Proprioception & reset",), GRY_L, BLUE, (
         "Attention outputs enter proprioception.",
         "Seal output; reset only finished lanes."))
-    message(5, 0, 734, "proprioceptive feedback (ops, head, stroke) for t + 1", BLUE, "arrb", size=14.5)
+    message(5, 0, 734, "proprioception (heads, op choice, stroke) for t + 1", BLUE, "arrb", size=14.5)
 
     body.append(rect(24, 802, width - 48, 64, GRN_L, stroke=GRN_DK, rx=9))
     label(40, 842, "Brick boundary", GRN_DK, size=20, bold=True)

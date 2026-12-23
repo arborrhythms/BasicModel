@@ -43,21 +43,21 @@
 <line x1='636' y1='388' x2='636' y2='658' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
 <line x1='728' y1='388' x2='728' y2='658' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
 <text x='774' y='489.0' text-anchor='start' font-size='16' fill='#2c3e50'>Top-down writing / response (imagination).</text>
-<text x='774' y='515.0' text-anchor='start' font-size='16' fill='#2c3e50'>Look: (idea, order) → .what / .where.</text>
-<text x='774' y='541.0' text-anchor='start' font-size='16' fill='#2c3e50'>Act: non-blocking write to Motor Cortex.</text>
-<text x='774' y='567.0' text-anchor='start' font-size='16' fill='#2c3e50'>Operator*: runs on prepared cortices.</text>
+<text x='774' y='515.0' text-anchor='start' font-size='16' fill='#2c3e50'>attention(): H heads → CS + Language op.</text>
+<text x='774' y='541.0' text-anchor='start' font-size='16' fill='#2c3e50'>look(): projects CS → Sensory Cortex.</text>
+<text x='774' y='567.0' text-anchor='start' font-size='16' fill='#2c3e50'>act(): projects CS → Motor (non-blocking).</text>
 <path d='M 432 438 L 536 438' fill='none' stroke='#8e44ad' stroke-width='2.3' marker-end='url(#arrp)'/>
 <text x='484.0' y='430' text-anchor='middle' font-size='13.5' fill='#8e44ad' font-weight='bold'>cortex</text>
 <path d='M 636 438 L 536 438' fill='none' stroke='#8e44ad' stroke-width='2.3' marker-end='url(#arrp)'/>
 <text x='586.0' y='430' text-anchor='middle' font-size='13.5' fill='#8e44ad' font-weight='bold'>STM / MTM</text>
 <path d='M 536 486 L 326 486' fill='none' stroke='#8e44ad' stroke-width='2.3' marker-end='url(#arrp)'/>
-<text x='431.0' y='478' text-anchor='middle' font-size='13.5' fill='#8e44ad' font-weight='bold'>Look: (idea, order)</text>
-<path d='M 326 534 L 232 534' fill='none' stroke='#12695d' stroke-width='2.3' marker-end='url(#arrt)'/>
-<text x='279.0' y='526' text-anchor='middle' font-size='13.5' fill='#12695d' font-weight='bold'>expectation</text>
-<path d='M 536 582 L 728 582' fill='none' stroke='#922b21' stroke-width='2.3' marker-end='url(#arrr)'/>
-<text x='632.0' y='574' text-anchor='middle' font-size='13.5' fill='#922b21' font-weight='bold'>Act: motor write (non-blocking)</text>
-<path d='M 536 630 L 636 630' fill='none' stroke='#ca6f1e' stroke-width='2.3' marker-end='url(#arro)'/>
-<text x='586.0' y='622' text-anchor='middle' font-size='13.5' fill='#ca6f1e' font-weight='bold'>Operator*: edits</text>
+<text x='431.0' y='478' text-anchor='middle' font-size='13.5' fill='#8e44ad' font-weight='bold'>attention(): H heads (idea, order)</text>
+<path d='M 536 534 L 636 534' fill='none' stroke='#ca6f1e' stroke-width='2.3' marker-end='url(#arro)'/>
+<text x='586.0' y='526' text-anchor='middle' font-size='13.5' fill='#ca6f1e' font-weight='bold'>Language op</text>
+<path d='M 326 582 L 232 582' fill='none' stroke='#12695d' stroke-width='2.3' marker-end='url(#arrt)'/>
+<text x='279.0' y='574' text-anchor='middle' font-size='13.5' fill='#12695d' font-weight='bold'>look(): expectation</text>
+<path d='M 326 630 L 728 630' fill='none' stroke='#922b21' stroke-width='2.3' marker-end='url(#arrr)'/>
+<text x='527.0' y='622' text-anchor='middle' font-size='13.5' fill='#922b21' font-weight='bold'>act(): motor write (non-blocking)</text>
 <rect x='24' y='672' width='1132' height='108' fill='#f2f3f4' fill-opacity='1.0' rx='9' stroke='#2980b9' stroke-width='1.5'/>
 <text x='40' y='721.0' text-anchor='start' font-size='20' fill='#2980b9' font-weight='bold'>3   Rollover</text>
 <text x='40' y='741.0' text-anchor='start' font-size='13' fill='#2980b9'>Proprioception &amp; reset</text>
@@ -70,7 +70,7 @@
 <text x='774' y='718.0' text-anchor='start' font-size='16' fill='#2c3e50'>Attention outputs enter proprioception.</text>
 <text x='774' y='744.0' text-anchor='start' font-size='16' fill='#2c3e50'>Seal output; reset only finished lanes.</text>
 <path d='M 728 734 L 232 734' fill='none' stroke='#2980b9' stroke-width='2.3' marker-end='url(#arrb)'/>
-<text x='480.0' y='726' text-anchor='middle' font-size='14.5' fill='#2980b9' font-weight='bold'>proprioceptive feedback (ops, head, stroke) for t + 1</text>
+<text x='480.0' y='726' text-anchor='middle' font-size='14.5' fill='#2980b9' font-weight='bold'>proprioception (heads, op choice, stroke) for t + 1</text>
 <rect x='24' y='802' width='1132' height='64' fill='#d5f5e3' fill-opacity='1.0' rx='9' stroke='#1a7a38' stroke-width='1.5'/>
 <text x='40' y='842' text-anchor='start' font-size='20' fill='#1a7a38' font-weight='bold'>Brick boundary</text>
 <text x='246' y='841' text-anchor='start' font-size='19' fill='#2c3e50'>Check the transaction before updating weights and memory.</text>
