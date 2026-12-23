@@ -65,6 +65,23 @@ Investigate each item in `bin/Language.py` (`15,214` lines) for active callers o
   3. Invokes `self.attention.step(...)` to choose the legal operator/control action, attention requests, and motor drive.
   4. Returns the Summit decision packet to `Model.reverse()` (Descent).
 
+## 2a. Historical Baseline vs Accumulated Legacy (from Original Handwritten `Spaces.py` / `Layers.py` / `Models.py`)
+
+Comparing the current tree against the earliest handwritten baseline (`d5191b79a4`) makes clear which structures belong to the core architecture and which accumulated as misplaced or legacy scaffolding:
+
+- **Original handwritten architecture (`d5191b79a4`):**
+  - Linear invertible `Space` / `SubSpace` stack: `InputSpace` → `PerceptualSpace` → `ModalSpace` → `ConceptualSpace` → `SymbolicSpace` → `OutputSpace`.
+  - Clean two-phase model contract: `BasicModel.forward(inputData) -> symbols` and `BasicModel.reverse(symbols, outputData)`.
+  - There was **no `LanguageSpace`**, **no `languageLayer` inside `SymbolicSpace`**, and `AttentionLayer` operated on activations rather than living inside `SymbolicSpace`.
+- **Explicit legacy structures to audit/retire:**
+  1. **`LanguageSpace` (`bin/Language.py:12142`)** — pseudo-Space wrapper owning no `SubSpace`.
+  2. **`SymbolSubSpace.languageLayer` (`LanguageLayer`, `bin/Language.py:5507`)** — misplaced inside `SymbolSpace`.
+  3. **`OperationSelectionLayer` / `MLPTransformChooser` (`bin/Language.py:6366, 7118`)** — buried under `languageLayer.operation_layer` instead of owned by `Attention`.
+  4. **Legacy generate-walk structures** (`generate_policy_logits`, `generate_parameters()`, `generate_embedding`, `feature_projection`, `ReconstructionStack`, `CategoryStack`, `DecompositionChooser`, `LocalLearningSession.terminal_targets`) — bypassed by direct two-stage motor Sigma/Pi rendering (`8247f15226`).
+  5. **Legacy grammar/syntax wrappers in `bin/Language.py`** (`SyntacticLayer`, `RuleCodebook`, `_BinaryGrammarOpAdapter`, `_UnaryGrammarOpAdapter`, `RoutingState`, `Grammar`, and ~30 standalone `*Layer` operator subclasses).
+  6. **`PartsOfSpeech` (`bin/PartsOfSpeech.py`) host-side residue** (`self.uses = Counter()`, `self.concepts = {}`, `observe_kept`, `_place_groups`, `_occupied_field`, `update_flow`) now that formal arguments (order 1) and operators (order 2) live as native concepts in `ConceptualSpace`.
+  7. **External `SentenceAttends.py` Ascent/Summit/Descent orchestration** replacing `Model.forward()` → `Model.Summit()` → `Model.reverse()`.
+
 ## 3. Phased Execution Plan
 
 1. **Phase 1 — Audit & Inventory Receipt (read-only + doc):**
@@ -88,3 +105,11 @@ Investigate each item in `bin/Language.py` (`15,214` lines) for active callers o
 3. `Attention` owns `CognitiveState`, the chooser, and the attention networks, operating on the symbolic subspace passed from `Model`.
 4. `PartsOfSpeech` formal arguments and operators live natively in the graph with zero duplicate host-side word-by-role tables.
 5. Full CPU suite (`test_push_gate.py`, `test_doc_links.py`, `test_document_covers.py`, `test_item135_symbol_access.py`, `test_four_cortices.py`, `test_output_walk.py`) and live `ArborStudio.local` `make age_gate speed_gate` pass (`exit 0`, `0` graphs/program/MLX rebuilds, `STEADY >= 95%` of `SPEED_GATE_BEST_WPS`).
+
+## 5. Design Rulings (Alec, 2026-12-23)
+
+1. **Modalities & base class (Ruled):** `ModalSpace` was the integration layer (currently zeroth-order concepts). No separate runtime `ModalSpace` layer is required as long as there is a clean base class (e.g., `ModalSpace` / `BasicSpace`) for the modalities beneath it (`proprioception`, `intensity`, `words`), each containing a modality-specific mereological space.
+2. **Surviving operator kernels (Ruled):** Live **inside `Attention`**.
+3. **Retiring the legacy generate walk (Ruled):** **Retire** `generate_policy_logits`, `generate_parameters()`, `chooser.generate_embedding`, `chooser.feature_projection`, `CategoryStack`, `ReconstructionStack`, and `LocalLearningSession.terminal_targets`. **Keep** the pyramidal mechanism that separates content and location to train error (`OutputPerceptPyramid` / motor field error).
+4. **`PartsOfSpeech` (Ruled):** **Keep** formal-argument and operator signals for the chooser; do not strip them prematurely. Complete integrating operators and parts of speech natively into the graph (evolving on top of words in `ConceptualSpace`, building on the existing order-1 formal arguments and order-2 operator concepts).
+5. **`ChunkJournal`, `ClauseScope`, `STMParse` ownership (Pending ruling):** Awaiting Alec's decision after clarifying their roles (all three are fixed-shape compiled-loop bookkeeping tensors beside `STMChunks`: `ClauseScope` = 10-bit clause/leaf-readiness flags per STM slot, `ChunkJournal` = per-step provenance & transaction ledger for closing/LTM publication, `STMParse` = static `PackedParse` tree trace of actions/targets/roots).

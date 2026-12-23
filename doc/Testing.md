@@ -18722,3 +18722,15 @@ words the time budget is 35.318 s versus 50.232 s measured. The observed
 2.279 s/brick outside execution is the largest measured opportunity.
 Profile admission and host submission separately before changing the
 schedule. Placement alone did not improve this run.
+
+### ArborStudio `make age_gate speed_gate` for `codex/item09-motor-metal` (`053e76d7ef`, 2026-12-23)
+
+Integrated `origin/codex/item09-motor-metal` (`98b9cf92de`..`f5d6231f0e`) via candidate branch `int/codex-item09-motor-metal` (`053e76d7ef`):
+
+- **Local CPU tests:** `219 passed` in `92.05 s` (`test_item09_metal.py`, `test_four_cortices.py`, `test_temporal_articulation.py`, `test_push_gate.py`, `test_doc_links.py`, `test_document_covers.py`, `test_item135_symbol_access.py`).
+- **ArborStudio `make age_gate`:** **PASS** (`102.56 s`, `achieved_age=1.0`, `speed=1.403`, `chart_speed=4.498`, `one word 8/8`, `recognise a form 8/8`, `test_echo_a_word_with_its_own_look 19/19`, `Felix 10/11`).
+- **ArborStudio `make speed_gate`:** **PASS** (`0` graphs, `0` program rebuilds, `0` warm MLX rebuilds):
+  - `B0`: `298.86 w/s` (`993` words in `3.323 s`, `rebuilt=False`)
+  - **`STEADY` (`B1–B9`):** **`259.03 w/s`** (`8,859` words in `34.201 s`; overall `233.10 w/s` across `9,852` words in `42.266 s`)
+  - `B1–B9` avg `exec=1.915 s`, avg `out=1.885 s`, max `mlx_pk=4,051.5 MiB`, max `alloc=3,018.1 MiB`, max `drv=8,053.6 MiB`
+  - Ratcheted `SPEED_GATE_BEST_WPS` in `Makefile` from `258.57` to **`259.03`** (95% floor `246.08 w/s`).
