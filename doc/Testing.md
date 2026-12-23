@@ -18446,7 +18446,9 @@ BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_
 ```
 
 No seed is fixed in any test, nothing is skipped or marked xfail, no tolerance is loosened, and no
-evaluation code is changed. One library file changes (`bin/SentenceAttends.py`, ten lines), so
+evaluation code is changed. Commits: `20afbb946e` (the output-walk tests) and `4056273698` (the
+Stage 5 charge, its test, the tracer's summary and these receipts). One library file changes
+(`bin/SentenceAttends.py`, ten lines), so
 **the live Metal `make age_gate speed_gate` is still owed before a merge**; it was not run here.
 
 ### The four `RUN_SLOW=1` failures in `test_output_walk.py`
