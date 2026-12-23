@@ -444,3 +444,38 @@ def test_ltm_birth_witness_survives_strict_reload_then_reset():
     assert torch.equal(b.ltm_choose_witness.values, a.ltm_choose_witness.values)
     b.reset()
     assert b.ltm_settled.all() and len(b.ltm_choose_witness.values) == 1
+
+
+@pytest.mark.parametrize("error", [0., 1.])
+@torch.no_grad()
+def test_output_prices_bind_and_only_current_antecedent(error):
+    from IdentityCredit import open_links, bind_round, publish_links, settle_bind
+    from MTMSuperposition import MTMIdentitySuperposition
+    links = BindSymbolLinks(1, bind_slots=3, max_members=3, width=5)
+    sup = MTMIdentitySuperposition(width=5)
+    scorer = BindTargetCritic()
+    critic = OperatorCritic(('bind', 'other'), 16, normalized=True, forest=True)
+    step = LocalTrainingStep(.01)
+    carry = open_links(links.initial_loop_carry(1, width=5, device=torch.device('cpu'),
+                                              dtype=torch.float32), links, sup)
+    for _ in range(2):
+        carry = bind_round(carry, scorer, torch.tensor([True]), torch.ones(1, 5),
+                           torch.zeros(1, links.where_wires), torch.tensor([[1., 0.]]),
+                           torch.ones(1, dtype=torch.long), superposition=sup)
+    publish_links(links, carry, scorer, step)
+    pending = links.link_pending.clone()
+    assert pending.sum() == 1
+    before = links.sigma_weight.clone()
+    old = scorer.cost_sigma.clone()
+    original = critic.cost_sigma.clone()
+    witness = torch.rand(1, 16)
+    witness[:, -3:] = torch.tensor([1., 0., 0.])
+    settle_bind(step, critic, witness, torch.tensor([True]), torch.tensor([error]),
+                cost=.015625, rebate=.25, links=links)
+    assert not links.link_pending.any()
+    assert (links.sigma_weight[pending] > before[pending]).item() == (error == 0.)
+    assert torch.equal(links.sigma_weight[:, 0, 0], before[:, 0, 0])
+    assert torch.equal(old, scorer.cost_sigma) and torch.equal(original, critic.cost_sigma)
+    step.publish_offline()
+    assert not torch.equal(old, scorer.cost_sigma)
+    assert not torch.equal(original[0], critic.cost_sigma[0])

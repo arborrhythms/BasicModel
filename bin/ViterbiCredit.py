@@ -458,7 +458,7 @@ class OnlineCredit(NamedTuple):
             logs = torch.where(active[:, None, None], receipt[0].detach(), logs)
         return self._replace(pending=Decision(*map(put, old, arrivals)), live_logs=logs)
 
-    def close(self, session, network, terminal, inverse_weight):
+    def close(self, session, network, terminal, inverse_weight, *, answer=None):
         pending = self.pending
         if self.live_logs is not None:
             with torch.autocast(pending.state.device.type, enabled=False):
@@ -468,4 +468,7 @@ class OnlineCredit(NamedTuple):
         if self.chain is not None:
             end = end + inverse_weight * self.chain.loss(session, inverse_weight)
         session.cost_credit(network, pending, pending.target(end))
-        session.finish_online(network)
+        if answer is None:
+            session.finish_online(network)
+        else:
+            session.finish_online(network, pending.terminal(answer))

@@ -50,10 +50,12 @@ def pi_compatibility(mention: torch.Tensor, chains: torch.Tensor) -> torch.Tenso
     c = chains.float()
     m_norm = m.norm(dim=-1, keepdim=True).clamp_min(1e-12)
     c_norm = c.norm(dim=-1, keepdim=True).clamp_min(1e-12)
-    m_valid = m.norm(dim=-1) > 1e-12
-    c_valid = c.norm(dim=-1) > 1e-12
-    cos = torch.matmul(c / c_norm, m / m_norm).clamp(0.0, 1.0)
-    return torch.where(m_valid & c_valid, cos, torch.zeros_like(cos)).to(mention.dtype)
+    # Accept one query or a lane batch without mixing lanes in matmul.
+    query = m / m_norm
+    cos = ((c / c_norm) @ query if m.ndim == 1 else
+           ((c / c_norm) * query.unsqueeze(-2)).sum(-1)).clamp(0., 1.)
+    valid = (m_norm > 1e-12) & (c_norm.squeeze(-1) > 1e-12)
+    return torch.where(valid, cos, 0.).to(mention.dtype)
 
 
 class MTMIdentitySuperposition(nn.Module):
@@ -214,6 +216,12 @@ class MTMIdentitySuperposition(nn.Module):
     def markov_prior(self, delta_t: torch.Tensor) -> torch.Tensor:
         """Finite-order Markov temporal salience prior ``exp(-decay * max(0, delta_t))``."""
         return torch.exp(-self.markov_decay * delta_t.float().clamp_min(0.0))
+
+    def bind_features(self, mention, chains, delta_t, same_type):
+        """The same Markov and Pi factors for a packed menu of MTM seats."""
+        prior = self.markov_prior(delta_t)
+        compat = pi_compatibility(mention, chains).float() * same_type
+        return torch.stack((prior, compat, prior * compat), -1)
 
     def score_candidates(
         self,

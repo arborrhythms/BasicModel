@@ -218,7 +218,7 @@ class BindSymbolLinks(nn.Module):
         self.register_buffer("sigma_tick", torch.full((B, Kb, M), -1, device=device, dtype=torch.long), persistent=False)
         self.register_buffer("sigma_predicates", torch.zeros((B, Kb, M, D), device=device, dtype=dtype), persistent=False)
         dims = (B, Kb, M)
-        for name in ('link_valid', 'link_is_fresh', 'link_settled'):
+        for name in ('link_valid', 'link_is_fresh', 'link_settled', 'link_pending'):
             self.register_buffer(name, torch.zeros(dims, device=device, dtype=torch.bool), persistent=False)
         self.register_buffer('link_mass_accum', torch.zeros(dims, device=device), persistent=False)
         self.register_buffer('link_target_features', torch.zeros((*dims, 14), device=device,
@@ -403,13 +403,21 @@ class BindSymbolLinks(nn.Module):
         stage(self, step, attach)
 
     @torch.no_grad()
-    def route(self, mass, error, *, cost, rebate, step=None):
+    def route(self, mass, error, *, cost, rebate, step=None, pending=False):
         """Distribute actual query mass over the hub, including its original member."""
         from IdentityCredit import outcome, stage
         def apply():
             w = self.sigma_weight.float()
-            mu = mass[..., None] * w / w.sum(-1, keepdim=True).clamp_min(1.e-12)
-            self.settle_links(outcome(error, cost, rebate)[..., None], mu, step=step)
+            if pending:
+                w = w * self.link_pending
+            n = len(mass)
+            mu = torch.zeros_like(w)
+            mu[:n] = mass[..., None] * w[:n] / w[:n].sum(-1, keepdim=True).clamp_min(1.e-12)
+            signal = torch.zeros_like(w)
+            signal[:n] = outcome(error, cost, rebate)[..., None]
+            self.settle_links(signal, mu, step=step)
+            if pending:
+                self.link_pending[:n].zero_()
         stage(self, step, apply)
 
     @torch.no_grad()

@@ -22943,7 +22943,8 @@ class BasicModel(BaseModel):
                             and getattr(looks, 'articulation', None) is not None):
                         looks.articulation.loss(self, painted=looks._painted)
                     if looks._local_decisions is not None and self._inverse_session.active:
-                        self._inverse_session.attention(self.attention_network, looks._local_decisions, parts)
+                        self._inverse_session.attention(self.attention_network, looks._local_decisions, parts,
+                                                        answer=path.answer_error)
                 if single:
                     single_costs = path_objectives(path, present,
                         count=None if sources is None else sum(sources))

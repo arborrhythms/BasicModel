@@ -365,7 +365,7 @@ def execute(args, sequential):
                 if journal + 'cursor' not in learning or journal + 'count' in learning:
                     return
                 row = torch.stack(columns, 1)
-                row = row.float() if label == 'competition' else row.long()
+                row = row.float() if label in ('competition', 'order_zero') else row.long()
                 key = journal + label
                 if key not in learning:
                     learning[key] = row.new_full((args.audit_sigma_steps, *row.shape), -1)
@@ -407,6 +407,22 @@ def execute(args, sequential):
                                          peak.place.float()), -1)
                 return peak
 
+            compose = ConceptualSpace._compose_at_rows
+
+            def order_zero(self, zero, caps, inventory, **kwargs):
+                result = compose(self, zero, caps, inventory, **kwargs)
+                first, second = args.audit_contenders
+                if len(zero) and zero.size(2) > max(first, second):
+                    # Preserve both poles of every input row, before and after
+                    # normalization and top-down combination. No host reads.
+                    columns = []
+                    for field in (zero, result[0][:len(zero)]):
+                        for place in (first, second):
+                            columns.append(field[:, :, place].detach().transpose(0, 1).flatten(1))
+                    note('order_zero', torch.cat(columns, 1).unbind(1), -1)
+                return result
+
+            ConceptualSpace._compose_at_rows = order_zero
             ConceptualSpace.strongest_concept = staticmethod(competition)
             Temporal.illuminate = lit
             BasicPercepts.consume = consumed
@@ -567,6 +583,9 @@ def execute(args, sequential):
                 if competition is not None:
                     gates['contenders'] = args.audit_contenders
                     gates['competition'] = competition[:count].cpu().tolist()
+                zero = learning.pop(journal + 'order_zero', None)
+                if zero is not None:
+                    gates['order_zero'] = zero[:count].reshape(count, zero.size(1), 2, 2, -1, 2).cpu().tolist()
                 phase = 'sequential' if sequential else 'replay'
                 (args.out / f'{phase}-coverage-{len(records)}.json').write_text(json.dumps(gates))
             total = learning[journal + 'x'].cpu()

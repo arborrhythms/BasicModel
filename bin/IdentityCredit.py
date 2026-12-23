@@ -221,7 +221,7 @@ def attach_mention(owner, site, choices, features, target, value, where, when, s
         phi, match.any(-1), step=local(resolver))
 
 
-def open_links(carry, links):
+def open_links(carry, links, superposition=None):
     """Extend the loop's existing slot reservation with bounded link proposals."""
     tail, vectors, orders, written, reserved = carry
     b, k = reserved.shape
@@ -229,19 +229,34 @@ def open_links(carry, links):
         links.resize_streams(b)
     valid = links.sigma_ledger[:b] & ~links.sigma_scheduled_delete[:b]
     seats = (links.sigma_occ[:b, :, 1:] == -1).sum(-1)
-    return (*carry, valid.clone(), seats, tail.new_zeros(b, k, k, dtype=torch.float32),
+    ticks = links.sigma_tick[:b, :, 0].clone()
+    if superposition is not None:
+        # Explicit host chains can name a live seat. Unseated and retired
+        # chains never enter the menu. Keep the latest prototype per seat.
+        sup = superposition
+        ids = torch.arange(k, device=tail.device)
+        match = sup.chain_active[:b, :, None] & (sup.chain_bind_seat[:b, :, None] == ids)
+        last, index = torch.where(match, sup.chain_last_tick[:b, :, None], -1).max(1)
+        use = valid & (last > ticks)
+        proto = sup.chain_features[:b].gather(1, index[..., None].expand_as(vectors))
+        vectors = torch.where(use[..., None], proto.to(vectors), vectors)
+        ticks = torch.where(use, last, ticks)
+        orders = torch.where(use, sup.chain_order[:b].gather(1, index), orders)
+    return (tail, vectors, orders, written, reserved, valid.clone(), seats, tail.new_zeros(b, k, k, dtype=torch.float32),
             tail.new_zeros(b, k, k, 14, dtype=witness_dtype()),
-            tail.new_zeros(b, k, links.where_wires), tail.new_zeros(b, k, 2))
+            links.sigma_where[:b, :, 0].to(tail).clone(),
+            links.sigma_evidence[:b, :, 0].to(tail).clone(), ticks)
 
 
-def bind_round(carry, scorer, gate, value, where, truth, order, capacity=None):
+@torch.no_grad()
+def bind_round(carry, scorer, gate, value, where, truth, order, capacity=None, superposition=None):
     """One mention per lane, addressed by its reserved fresh slot.
 
     Compute native containment, compatibility and continuity in the same
     14 positions as ReferenceClose. Unavailable role/time features are zero.
     No replay of the choice or of the candidate scorer at publication.
     """
-    tail, vectors, orders, written, reserved, hubs, seats, edges, phi, places, poles = carry
+    tail, vectors, orders, written, reserved, hubs, seats, edges, phi, places, poles, ticks = carry
     k = reserved.size(1)
     fresh = gate[:, None] & ~reserved & ((~reserved).long().cumsum(-1) == 1)
     eligible = hubs & (orders == order[:, None]) & (seats > 0) & fresh.any(-1, keepdim=True)
@@ -252,7 +267,10 @@ def bind_round(carry, scorer, gate, value, where, truth, order, capacity=None):
             intersection / x.sum(-1).clamp_min(1.e-8),
             (tail * truth[:, None]).sum(-1).float(), tail.amax(-1).float()), -1)
         location = torch.minimum(places, where[:, None]).sum(-1)
-        features = torch.cat((features, features.new_zeros(len(value), k, 3), location[..., None],
+        tick = ticks.amax(1) + 1
+        temporal = (features.new_zeros(len(value), k, 3) if superposition is None else
+                    superposition.bind_features(value.float(), y, tick[:, None] - ticks, orders == order[:, None]))
+        features = torch.cat((features, temporal, location[..., None],
             features.new_zeros(len(value), k, 4), (x-y).square().mean(-1, keepdim=True),
             hubs[..., None].float()), -1)
         weights = scorer.prior(features, eligible, fresh)
@@ -268,12 +286,13 @@ def bind_round(carry, scorer, gate, value, where, truth, order, capacity=None):
     tail = torch.maximum(tail, weights[..., None].to(tail) * truth[:, None])
     return (tail, write(vectors, value), write(orders, order), written.clone(), reserved | fresh,
             hubs | fresh, seats - eligible.long(), write(edges, weights),
-            write(phi, features), write(places, where), write(poles, truth))
+            write(phi, features), write(places, where), write(poles, truth), write(ticks, tick))
 
 
+@torch.no_grad()
 def publish_links(links, carry, scorer, step):
     """Materialize [new mention, hub] into [hub, member] on a sound close."""
-    tail, vectors, orders, _, _, _, _, edges, phi, places, poles = carry
+    tail, vectors, orders, _, _, _, _, edges, phi, places, poles, ticks = carry
     b, k = edges.shape[:2]
     def apply():
         links.sync_from_carry(carry[:5])
@@ -318,6 +337,8 @@ def publish_links(links, carry, scorer, step):
             mask = dest if buf.ndim == 3 else dest[..., None]
             buf[:b].copy_(torch.where(mask, value.to(buf), buf[:b]))
         put(links.sigma_occ, keys[source])
+        put(links.sigma_tick, ticks[lane, source])
+        links.link_pending[:b].copy_(dest & (source != hub))
         put(links.sigma_weight, edges[lane, source, hub])
         put(links.sigma_intension, vectors[lane, source])
         put(links.sigma_where, places[lane, source])
@@ -338,3 +359,25 @@ def publish_links(links, carry, scorer, step):
         error[:b] = spike
         links.settle_links(error, mass, step=step)
     stage(links, step, apply)
+
+@torch.no_grad()
+def settle_bind(step, critic, witness, active, error, *, cost, rebate, links=None):
+    """Settle a retained reservation once, against the frozen decision.
+
+    A successful publication earns the existing local rebate. A bad answer
+    costs the operator its own share of the error. Only the edges used by
+    this reading receive the answer, never unrelated siblings.
+    """
+    error = error.detach().float().clamp(0., 1.)
+    target = outcome(error, cost, rebate, alpha=rebate)
+    # Negative Sigma weights select the opposite pole. A normalized bid
+    # is nonnegative, so a signed refund can only cancel its cost.
+    if critic.normalized:
+        target = target.clamp_min(0.)
+    teach(step, critic, critic.names.index('bind'), witness.detach(), target, active)
+    if links is not None and hasattr(links, '_scorer'):
+        n = min(len(error), links.batch_size)
+        error = error.view(-1, n)[-1]
+        pending = links.link_pending[:n]
+        mass = (links.sigma_weight[:n] * pending).sum(-1)
+        links.route(mass, error[:, None], cost=cost, rebate=rebate, step=step, pending=True)

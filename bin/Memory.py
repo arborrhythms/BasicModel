@@ -858,7 +858,9 @@ class STMChunks:
     @staticmethod
     def push_head(state, word, gate):
         index = STMChunks.at(state)
-        word = torch.as_tensor(word, device=index.device).expand_as(index)
+        if not torch.is_tensor(word) or word.device != index.device:
+            word = torch.as_tensor(word, device=index.device)
+        word = word.expand_as(index)
         head = torch.stack((torch.full_like(index, OCCURRENCE), word), -1)
         result = list(state)
         result[STMChunks.HEADS] = STMChunks.write(state[STMChunks.HEADS], index, head, gate.reshape(-1))

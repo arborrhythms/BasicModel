@@ -1496,7 +1496,7 @@ class Attends:
             )
             if bind_scorer is not None:
                 from IdentityCredit import open_links
-                pool_carry = open_links(pool_carry, bind_links)
+                pool_carry = open_links(pool_carry, bind_links, s.owner.mtm.superposition)
                 # Only the source and address travel with a reserved MTM slot.
                 # The value and order are already in bind_links.
                 tree, lang, feedback = grammar[2]
@@ -1836,7 +1836,7 @@ class Attends:
             # the percept latch, including any fragment companions.
             previous_stm = grammar[2][0]
             committed_inputs, committed_buffer = inputs, buffer
-            active_trees = None if fixed_schedule else set(tree[tree >= 0].tolist())
+            active_trees = None if fixed_schedule else set(tree.tolist())
             # Act on the same tree Attention read, before simultaneous
             # enqueue and grammar writes can replace its operands.
             issuing = active & ~rounds.closed
@@ -1923,7 +1923,8 @@ class Attends:
                 reserved = pool_carry[4]
                 content = operand(STMChunks.BUFFER)
                 pool_carry = bind_round(pool_carry, bind_scorer, binding & (identity > 0), content,
-                                        operand(STMChunks.WHERE), operand(STMChunks.TRUTH), order)
+                                        operand(STMChunks.WHERE), operand(STMChunks.TRUTH), order,
+                                        superposition=s.owner.mtm.superposition)
                 published = binding & (pool_carry[4] & ~reserved).any(1)
                 missed = missed + (binding & ~published).long()
                 _, lang, feedback = grammar[2]
@@ -1987,7 +1988,7 @@ class Attends:
                     root_named = STMChunks.parse_read(stm[STMChunks.NAMED], root_slot)
                     root_left = STMChunks.parse_read(stm[STMChunks.CHILDREN], root_slot)[..., 0]
                     presence = torch.stack((root_act, torch.zeros_like(root_act)), dim=-1)
-                    fallback_ev = root_truth.new_tensor((1.0, 0.0)).expand_as(root_truth)
+                    fallback_ev = F.pad(torch.ones_like(root_truth[..., :1]), (0, 1))
                     deq_ev = torch.where(
                         root_truth.abs().sum(-1, keepdim=True) > 0,
                         root_truth,
@@ -3156,23 +3157,15 @@ class Attends:
                     free = torch.where(
                         words_left, word_at >= 0,
                         closed < self._closing_cap if self._closing_cap > 0 else torch.ones_like(words_left))
-                    needs_pair_cache = chooser.__dict__.get('_learned_needs_pair_cache')
-                    if needs_pair_cache is None or needs_pair_cache[0] != left.device:
-                        pair_flags = [not is_bind for is_bind in chooser.bind_rules] + [False] * chooser.r_apply
-                        needs_pair = torch.tensor(pair_flags, dtype=torch.bool, device=left.device)
-                        # A traced loop may not write outside itself.
-                        if not torch.compiler.is_compiling():
-                            chooser.__dict__['_learned_needs_pair_cache'] = (left.device, needs_pair)
-                    else:
-                        needs_pair = needs_pair_cache[1]
+                    needs_pair = chooser._needs_pair
                     executable = torch.where(needs_pair[None], (depth >= 2)[:, None], (depth >= 1)[:, None])
-                    swaps = torch.cat((chooser._pair_rewrite_rules, needs_pair.new_zeros(chooser.r_apply)))
+                    swaps = chooser._menu_swaps
                     executable = torch.where(swaps[None], STMChunks.binary_roots(held_stack).any(-1)[:, None], executable)
-                    if (pool_carry is not None and len(pool_carry) == 11 and chooser.r_reduce
+                    if (pool_carry is not None and len(pool_carry) == 12 and chooser.r_reduce
                             and not getattr(self.model, 'parallel_wff', False)):
                         from ChunkJournal import bind_available
                         available = bind_available(held_stack, grammar[2][1][20], pool_carry[4])
-                        bind_mask = F.pad(chooser._bind_rules.bool(), (0, chooser.r_apply))
+                        bind_mask = chooser._menu_binds
                         rules = rules & (~bind_mask[None] | available[:, None])
                     rule_exec = free[:, None] & executable
                     if not learned:

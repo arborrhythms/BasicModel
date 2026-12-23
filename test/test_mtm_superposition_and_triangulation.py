@@ -266,3 +266,17 @@ def test_summit_coactivation_transfers_activation_and_drives_sigma_learning():
     w_after_control = float(sigma.weight[0, 2 * 5].detach())
     assert w_after_stitched > w_before_stitched + 1e-3
     assert w_after_control == pytest.approx(w_before_control, abs=1e-6)
+
+
+def test_bind_features_keep_markov_and_typed_pi_per_lane():
+    from MTMSuperposition import MTMIdentitySuperposition
+    sup = MTMIdentitySuperposition(batch_size=2, width=2)
+    query = torch.eye(2)
+    chains = query.expand(2, -1, -1)
+    age = torch.tensor([[1, 2], [2, 1]])
+    types = torch.tensor([[True, True], [True, False]])
+    features = torch.compile(sup.bind_features, backend='eager', fullgraph=True)
+    prior, pi, joint = features(query, chains, age, types).unbind(-1)
+    torch.testing.assert_close(prior, sup.markov_prior(age))
+    assert torch.equal(pi, torch.tensor([[1., 0.], [0., 0.]]))
+    assert torch.equal(joint, prior * pi)
