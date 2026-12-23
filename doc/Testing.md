@@ -16221,3 +16221,209 @@ Ran all 5 sequential Metal gates on `ArborStudio.local` (`MPS bf16`,
 | `3_parity_sigma_steps` (`mlx-brick`, trial `1958787893`, `--audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128`) | 1 | 70 s | 2.20–2.52 | FAIL — Same `mlx-brick` count mismatch persists on Metal even with integer sample clocks: Brick 0 `precommit.sigma.0.count` `45` vs `90` (`+45`), Brick 1 `sigma.0.count` `65` vs `130` (`+65`), and `sigma.1..4.count` / `pi.0..3.count` / `sigma.1.cursor` `46` vs `47` (Brick 0) and `66` vs `67` (Brick 1) (`+1`) — contrasting with Codex's unfused MLX CPU check (`45/46`, `65/66`), isolating the bug to MLX Metal / fused scan execution. |
 | `4_profile_b16` (`inductor`, `B=16 S=4`, 2 bricks, seed `1894309717`, `--profile-rounds`) | 0 | 37 s | 2.52–2.53 | **PASS** — `0` warm graphs, Brick 1 **`40.69 w/s`** / **`8.11 sent/s`** (`6.538 s`, bitwise-identical `input_reconstruction=0.635260`, `alloc=1,502.9 MiB`, `driver=7,780.0 MiB`). Core 3 (`_choose_round 325.18 + corrections 157.15 + _online_credit 176.99`) = **`659.32 ms`** (**`3.8×` faster** than `a563ea7c94`'s `2,491.45 ms`; `cost_pi_inverse=6.75 ms`, `commit=23.59 ms`). |
 | `5_speed_fuse8` (`mlx-native`, `MLX_MAX_FUSE_DISTANCE=8`, `SUPERSTEP=4`, `EVAL_EVERY=16`, `LAYOUT_CAPACITY=64`, `B=48 S=4`, 10 bricks, `--prewarm-native --require-warm`) | 0 | 196 s | 2.48–2.76 | **PASS** — `0` warm graphs, **`0` warm rebuilds** across all 10 warm bricks: **`B0 204.98 w/s`** (`3.893 s`), **`177.50 w/s` steady B1–B9** (range `165.34–186.63 w/s`, `+18.1 w/s` over loaded `3008da40d0`), `alloc=2,798.2–2,962.1 MiB`, `driver=8,101.3–8,117.4 MiB`, `mlx_pk=4,494.5 MiB`. |
+
+## Rulings, a bug batch and the 200 words/s breakdown from e25a8bf25f (claude/rulings-and-200ws-analysis, 2026-12-22)
+
+Branch off `origin/main` `e25a8bf25f`, with the two doc commits to
+`ccf10126fe` merged in. Tests are on CPU:
+`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test .venv/bin/python -m pytest -q -p no:cacheprovider ...`.
+
+### Part A: the rulings
+
+**1. The operator cost critic is Sigma/Pi.** `InverseLearning.SIGMA_PI_MODULE_CLASSES`
+gains `OperatorCritic`, `SparseCritic` and `Ports` (the critic's sparse Pi
+and Sigma weights since `c0875b13ed`).
+`test_audit_pi_sigma_coverage_accounts_for_all_parameters` now requires
+every parameter of `attention_network.critic` in the Sigma/Pi list, and no
+longer requires the attention network among the rest.
+
+| `BasicModel_dev4096.xml` | Sigma/Pi elements | Of | Share |
+|---|---|---|---|
+| before | 31,312,664 | 33,740,821 | 0.9280 |
+| after | 31,581,198 | 33,740,821 | 0.9360 |
+
+`test_sigmapi_tail.py` and `test_inverse_sigma_pi.py`: 19 passed. The 0.93
+bar of `test_basic_model_dev4096_pi_sigma_coverage_above_93_percent` is met.
+
+**2. `path4`: a budgeted product's exponents step on the budget.**
+`training_fixtures.BudgetedAdam` gives the exponents of a free `Pi4` an
+exponentiated-gradient step (each multiplied by `exp(-0.05 g)`, `g` its
+gradient as a share of the product's largest; a product past one divided
+back to one) and every other weight Adam's step.
+`test_recalled_sequence_runs_from_the_first_symbol` uses it.
+
+| Update of the exponents, `path4` | Plateau at | Stored mass of a product | Largest forecast error (bar 0.15) |
+|---|---|---|---|
+| Adam, 0.015 an exponent | 1500 steps | 5.7 to 101 | 0.92 |
+| Adam, 0.015 / fan-in | 3300 steps | 0.53 to 1.19 | 0.98 |
+| Adam, 0.05 / fan-in | 1800 steps | 0.70 to 2.16 | 0.99 |
+| exponentiated gradient, 0.05 | 3900 steps | 1.00 | 0.10 |
+| exponentiated gradient, 0.3 | 2700 steps | 1.00 | 0.11 |
+
+Dividing Adam's step by the fan-in keeps the mass near the budget but
+learns too slowly for the plateau rule, so the multiplicative step is the
+one used. The six cases of the test with it:
+
+| Case | Steps | Largest error |
+|---|---|---|
+| `path0` | 3600 | 0.058 |
+| `path1` | 2700 | 0.112 |
+| `path2` | 10800 | 0.006 |
+| `path3` | 11400 | 0.005 |
+| `path4` | 3900 | 0.102 |
+| `path5` | 7500 | 0.012 |
+
+`test_item13_sequence_learning.py`: 13 passed in 230 s. The model itself
+is unchanged: it learns by local normalized updates, not Adam.
+
+**3. Motor output error is found once, at the sentence's end.** The
+answer was already charged once (`SentencePath.answer_cost`), but
+`Attends._answer_returns` then scored the canvas again before each stroke
+and credited each stroke with its own difference. It now scores one
+baseline, the canvas no stroke had touched, and every round up to the last
+stroke answers for the one error of all the strokes together.
+
+| `_motor_viterbi_fixture`: two strokes, the second making the answer worse | Round 0 | Round 1 | Round 2 |
+|---|---|---|---|
+| before: each stroke against the canvas before it | -7.0 | +0.5 | 0.0 |
+| after: both against the untouched canvas | -7.0 | -7.0 | 0.0 |
+
+`test_viterbi_sigmapi.py` states the new values (2 tests). Echo, motor and
+output files with the change and on untouched `e25a8bf25f`, same four
+files: 22 passed, 2 failed on both, the same two
+(`test_echo_a_sentence_of_two_words`, the age-1.75 course at 7 of 8, and
+the transposition test). The one-word echo and the word-and-mark echo stay
+exact. Whole-word reconstruction stays strict: the transposition test is
+unchanged and still fails (the first word read by its letters, 6 or 9
+pushes for 3), which under the ruling is a reconstruction bug.
+
+**4. The bug batch.**
+
+| Test | First bad | Cause | State |
+|---|---|---|---|
+| `test_sigmapi_tail.py::test_basic_model_dev4096_pi_sigma_coverage_above_93_percent` | `9ad0a248ed` | the critic counted as not Sigma/Pi | fixed by ruling 1 |
+| `test_item13_sequence_learning.py::...[path4-signs4]` | the Pi budget | Adam's step against the budget | fixed by ruling 2 |
+| `test_viterbi_sigmapi.py::test_local_bridge_cached_y_and_local_session_with_sigmapi_predictors` | `c0875b13ed` | in one epoch only the critic learns, and its weights are sparse ports now, not among the session's dense learners the test watched | fixed in the test: the critic's weights are watched too |
+| `test_output_walk.py::test_resolved_recall_keeps_its_program_after_memory_advances` | `9ad0a248ed` | by the draw: 1 failure in 4 runs here, 2 in 4 on `6d6d0a42cd`; a row with no committed field has no history to recall | open |
+| `test_item10_sentence_bricks.py::test_stream_brick_per_sentence_budget_forces_rollover` | before `8ad2e4223e` | `[[1, 1]]` completed for `[[2, 2]]` | open, not examined |
+| `test_item17_time.py::test_55c_a_reader_is_given_the_whole_idea_and_no_age_of_it` | none | passes in a checkout with no untracked `bin/Spaces 2.py`; it fails only where that iCloud duplicate is present | not a defect of the code |
+
+The fixed-size `birthWitnesses` pool is not brought back: `BirthRows` is
+kept.
+
+### Part B: where a brick's time goes, and the way back to 200 words/s
+
+Gate `5_speed_fuse8` on quiet `ArborStudio.local`, the command of the last
+receipt:
+
+`MODEL_COMPILE=mlx-native MLX_MAX_FUSE_DISTANCE=8 BASICMODEL_MLX_SUPERSTEP=4 BASICMODEL_MLX_EVAL_EVERY=16 BASICMODEL_MLX_LAYOUT_CAPACITY=64 python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 1 --sigma-pi-cost-critic --bricks 10 --prewarm-native --require-warm`
+
+with `--host-profile prof` added for the profiled runs. A steady brick is
+806 words in 157 sentences over 159 ticks; 200 words/s is a brick in 4.03 s.
+
+| Run | Steady words/s | Brick wall | `execute_s` | Outside execute | ms a tick | `mlx_pk` MiB |
+|---|---|---|---|---|---|---|
+| `e25a8bf25f`, plain (load 1.56) | 177.73 | 4.489 | 2.619 | 1.877 | 16.47 | 4494.5 |
+| `e25a8bf25f`, profiled | 168.16 | 4.758 | 2.625 | 2.121 | 16.51 | 4500.2 |
+| `8ad2e4223e`, profiled | 179.89 | 4.431 | 2.331 | 2.099 | 14.66 | 3653.1 |
+
+(Medians of bricks 1 to 9. The profiler adds 0.24 s a brick, all of it
+outside execute.) The plain run reproduces the receipt's 177.50. To reach
+4.03 s a brick has to lose 0.46 s.
+
+**Finding 1: the whole regression against `8ad2e4223e` is inside
+execute.** Profiled against profiled, execute grew by 0.294 s a brick
+(1.85 ms a tick, 12.6%) and `mlx_pk` by 847 MiB, while the time outside
+execute is the same (2.121 against 2.099). What changed between the two is
+the full-width shared encoding, the online critic and its sparse ports
+together; the gate refuses to run with the critic off
+(`assert attention.sigma_pi_critic == args.sigma_pi_cost_critic`), so the
+0.294 s and 847 MiB are not split further here. They are the most the
+Attention Cortex narrowing can give back: 4.489 - 0.294 = 4.195 s, 192
+words/s.
+
+**Finding 2: a brick costs more the more bricks came before it, on both
+commits.**
+
+| Brick | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `execute_s`, `e25a8bf25f` | 2.260 | 2.519 | 2.537 | 2.614 | 2.612 | 2.619 | 2.627 | 2.655 | 2.645 | 2.808 |
+| `prepare_s`, `e25a8bf25f` | 0.034 | 0.137 | 0.147 | 0.163 | 0.182 | 0.181 | 0.183 | 0.191 | 0.195 | 0.218 |
+| `execute_s`, `8ad2e4223e` | 1.968 | 2.239 | 2.253 | 2.324 | 2.323 | 2.331 | 2.341 | 2.370 | 2.365 | 2.534 |
+| `prepare_s`, `8ad2e4223e` | 0.034 | 0.137 | 0.140 | 0.162 | 0.174 | 0.174 | 0.184 | 0.191 | 0.192 | 0.214 |
+
+The words, sentences and rounds of the bricks do not explain it (brick 2
+has the fewest rounds, 6884, and is slower than brick 0 with 7012). Brick 0
+is why `B0` reads 205 words/s and the steady bricks 177: the steady bricks
+carry 0.37 s more execute and 0.14 s more prepare than brick 0, on average.
+That 0.51 s is more than the 0.46 s the gate lacks. What grows is not
+found; it is something a brick leaves behind for the next (the memory the
+sentences were remembered into is the first candidate).
+
+The same command with `--bricks 24` shows where it ends: 172.35 words/s
+over bricks 1 to 23.
+
+| Bricks | 0 | 1 to 3 | 4 to 6 | 7 to 9 | 10 to 12 | 13 to 15 | 16 to 19 | 20 to 23 |
+|---|---|---|---|---|---|---|---|---|
+| `execute_s` | 2.25 | 2.52 to 2.61 | 2.61 to 2.62 | 2.66 to 2.81 | 2.83 to 2.91 | 2.79 to 2.93 | 2.76 to 2.80 | 2.73 to 2.78 |
+| `prepare_s` | 0.03 | 0.14 to 0.17 | 0.18 | 0.19 to 0.22 | 0.22 to 0.27 | 0.02 to 0.26 | 0.02 | 0.02 |
+
+Execute climbs to brick 12 and then holds near 2.77 s; prepare climbs to
+0.27 s and falls to 0.02 s from brick 15 on. Something fills in about 13
+bricks (about 2000 sentences) and is then full. So the ten-brick gate
+measures the filling, and the settled cost is 0.52 s of execute above
+brick 0. `mlx_pk` is 4598 MiB at the end.
+
+**Finding 3: the host time outside execute, by caller.** `cProfile` of
+bricks 1 to 9 at `e25a8bf25f`, mean ms a brick, inclusive; the rows
+overlap where one calls another and are not to be summed.
+
+| Caller | ms a brick | What it is |
+|---|---|---|
+| `Models._lex_embed_stem` | 411 | staging the brick's words; 315 of it is `MemberCut.observe_ordered` (275 its own) |
+| `Spaces._concept_rung_presence` | 365 | 16 calls a brick |
+| `Models._prime_sentence_symbols` | 331 | |
+| `FieldReverse._reverse_core` | 321 | 2 calls a brick, 276 its own |
+| `SentenceAttends.advance` (the loop body run in Python) | 287 | the round body is run through `torch` dispatch again each warm brick: 8823 dispatched operations, 168 ms in `MLXTraining.__torch_dispatch__` |
+| `FamiliarTier.open_sentence` | 278 | `stash_refinement` 275, of which `cs_lookup` 149 |
+| `NativeScan._execute` and `scan`, their own time | 320 | binding and unbinding the scan's state, counted partly inside `execute_s` |
+| `torch._C._mps_deviceSynchronize` | 175 | one wait a brick in `NativeScan._execute` |
+| `FamiliarTier.boundary` / `Models._commit_sentence` | 166 | 164 of it is `Proprioception.publish_heads` |
+| `Proprioception.publish_heads` | 164 | 3000 calls of `torch.as_tensor` a brick, one small upload each |
+| `torch.tensor` | 136 | 546 calls: `Generative.primed_type_families` 45, `BasicPercepts.prepare` 37 |
+| `Tensor.to` | 118 | 2898 calls |
+
+Outside `charge_reading` (data loading, the brick loop) there is a further
+0.5 s a brick that this profile does not cover.
+
+**Finding 4: rounds a sentence.** A sentence's round limit is
+`min(4 * units + 8, attentionBudget)` (`StreamBrick.sentence_limits`): four
+turns a unit, for `look`, `enqueue`, a rule and `act`. The untaught reader
+of the gate uses all of it: 7048 lane rounds for 157 sentences is 44.9
+rounds a sentence, which is `4 * 9.2 + 8` for 9.2 units (5.1 words and the
+spaces between). With `look` and `act` no longer turns of their own the
+limit is `2 * units + 8`, 26.5 rounds a sentence: 0.59 of the ticks. A tick
+costs 16.5 ms whatever it does, so execute falls from 2.62 s to 1.54 s.
+
+### The roadmap, ranked by what each gives alone
+
+Each line starts from the plain 4.489 s, 177.7 words/s. Host figures are
+the profiled ones scaled by 0.89, the plain to profiled ratio outside
+execute.
+
+| Rank | Change | Brick saves | Alone gives | Confidence |
+|---|---|---|---|---|
+| 1 | Retire the pass-through `look` and `act` turns (unconditional Summit): 159 ticks to 94 | 1.08 s | 236 words/s, a multiplier of 1.33 | arithmetic on a measured tick cost; holds if a tick costs the same once Summit does all three things each tick |
+| 2 | Find and bound what makes a brick dearer than the one before (it fills in about 13 bricks, then holds) | up to 0.51 s | 203 words/s | measured, cause not found |
+| 3 | Attention Cortex narrowing: give back the execute and memory the full-width encoding and online critic added | up to 0.29 s, 847 MiB | 192 words/s | an upper bound; the split between encoding, critic and ports is not measured |
+| 4 | `MemberCut.observe_ordered` off the brick's thread (the input workers already prefetch) | 0.28 s | 190 words/s | measured |
+| 5 | Do not run the round body through `torch` dispatch on a warm brick | 0.18 to 0.26 s | 185 to 188 words/s | measured; needs the admitted layout to stand in for the trace |
+| 6 | `Proprioception.publish_heads`: one upload for the brick, not 3000 | 0.14 s | 183 words/s | measured, the simplest change here |
+| 7 | One `_reverse_core` a brick where two run | up to 0.14 s | 183 words/s | whether the second is needed is not examined |
+
+Three ways over the gate: rank 1 alone; rank 2 alone if the growth can be
+removed whole; or ranks 4, 5 and 6 together (0.60 to 0.68 s, 3.81 to 3.89 s,
+207 to 211 words/s) with no change to the architecture. Ranks 1 and 3 are
+the pending refactoring of
+[the Attention Cortex plan](plans/2026-12-22-attention-cortex-and-unified-descent.md);
+together they give 4.489 - 1.08 - 0.29 * 0.59 = 3.24 s, about 249 words/s.
