@@ -895,8 +895,6 @@ def install(model):
             projection[:, layout['unit_pending']] = 4 * pending
             projection[:, layout['stroke']] = stroke[:, None]
             net.first.bias.copy_(-2 * (words + pending + stroke + 2))
-    if net.cortex is not None:
-        net.motor.install_content(model._concept_owner().basic_percepts.capacity)
     model.attention_network = net
     if net.sigma_pi_critic and getattr(model, 'ltm', None) is not None:
         # Install columns before checkpoint import, even for evaluation.

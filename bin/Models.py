@@ -23029,7 +23029,7 @@ class BasicModel(BaseModel):
                 if self._sentence_training and self.training and looks is not None:
                     if (path.construction is not None and getattr(self, '_sentence_answer_questions', None)
                             and getattr(looks, 'articulation', None) is not None):
-                        looks.articulation.loss(self)
+                        looks.articulation.loss(self, painted=looks._painted)
                     if looks._local_decisions is not None and self._inverse_session.active:
                         self._inverse_session.attention(self.attention_network, looks._local_decisions, parts)
                 if single:

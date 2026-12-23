@@ -161,6 +161,51 @@ class SparseMotor(nn.Module):
         return torch.tanh(poles[..., 0] - poles[..., 1] + self.tonic)
 
 
+class MotorResponse(nn.Module):
+    """Two sparse Sigma/Pi stages over one-hot percept addresses.
+
+    A row selects four sums of paired products. The second stage sums two
+    weighted products of those responses. Both stages use the same binary
+    output error for every target, including zero.
+    """
+    def __init__(self, capacity):
+        super().__init__()
+        from Articulation import SELECTION_SCALE
+        self.scale = SELECTION_SCALE
+        self.hidden = nn.Parameter(torch.empty(capacity, 4, 2, 2).uniform_(.58, .71))
+        self.readout = nn.Parameter(torch.empty(capacity, 2).uniform_(.5, 1.) * self.scale)
+
+    def features(self, at):
+        left, right = self.hidden[at].unbind(-1)
+        return (left * right).sum(-1)
+
+    def forward(self, ids):
+        at = ids.clamp_min(0)
+        h = self.features(at)
+        products = h[..., ::2] * h[..., 1::2]
+        score = (products * self.readout[at]).sum(-1) / self.scale
+        return score.masked_fill(ids < 0, 0.)
+
+    def loss(self, ids, target, mask, session):
+        score = self(ids)
+        mask = mask & (ids >= 0)
+        normal = mask.sum(-1, keepdim=True).clamp_min(1)
+        if session is not None:
+            # Local descent on the two sparse stages in selection units.
+            at = ids.clamp_min(0)
+            h = self.features(at)
+            a, b = h[..., ::2], h[..., 1::2]
+            error = ((target.float() - score.sigmoid()) * mask / normal)[..., None]
+            delta = error * self.readout[at]
+            dh = torch.stack((delta * b, delta * a), -1).flatten(-2)
+            for weight, change in ((self.readout, error * a * b),
+                                   (self.hidden, dh[..., None, None] * self.hidden[at].flip(-1))):
+                session.answer(weight, torch.zeros_like(weight).index_add(
+                    0, at.flatten(), change.flatten(0, 1).to(weight)))
+        loss = F.binary_cross_entropy_with_logits(score.float(), target.float(), reduction='none')
+        return ((loss * mask) / normal).sum(-1)
+
+
 class MotorNetwork(nn.Module):
     """One or two Sigma-Pi layers over cognition and the shared STM read.
 
@@ -357,6 +402,7 @@ class MotorNetwork(nn.Module):
             rows, _, local = bottom_rows(slot[:0], articulation, capacity)
             activity = local.activity(query.new_zeros(len(rows), len(slot)))
             ids, power = strongest(rows, activity, responses)
+            power = power * self.response(ids).clamp(0., 1.).to(power)
             # A word the motor declines is still put out, as zeros.
             silent = (unsaid >= 0) & ~(ids >= 0).any(-1)
             ids = torch.cat((torch.where(silent, unsaid, ids[:, 0])[:, None], ids[:, 1:]), 1)
@@ -449,3 +495,4 @@ def install(model):
             codebook=owner.similarity_codebook,
             device='cpu',
         ).to(device)
+        model.outputSpace.motor_network.response = MotorResponse(owner.basic_percepts.capacity).to(device)

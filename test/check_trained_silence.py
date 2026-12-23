@@ -1,4 +1,4 @@
-"""Check an age-1.00 Summit checkpoint without changing the saved student."""
+"""Check an age-1.00 checkpoint without changing the saved student."""
 import argparse
 import json
 from pathlib import Path
@@ -13,7 +13,6 @@ def check(directory):
     course = Education(1., directory, json.loads((directory / 'report.json').read_text()))
     model = restore(course)
     try:
-        assert model.attention_network.cortex is not None
         echo = next(cases for age, _, cases in chart() if age == 1.)
         # A single digit outside the echo chart, so the lesson does not
         # contradict any of the 19 echo targets.

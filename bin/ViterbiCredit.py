@@ -382,20 +382,13 @@ class OnlineCredit(NamedTuple):
     chain: ClosedChain | None = None
     live_logs: torch.Tensor | None = None
     motor_sum: torch.Tensor | None = None
-    motor_address: torch.Tensor | None = None
 
-    def accumulate_motor(self, episode, hidden, witness, issuing, source=None):
+    def accumulate_motor(self, episode, hidden, witness, issuing):
         # One row per sentence, independent of the number of strokes.
         sample = torch.cat((hidden, witness, issuing[:, None].float()), 1).detach()
         sample = torch.where(issuing[:, None], sample, 0.)
         at = self.address(episode)
-        address = self.motor_address
-        if address is not None:
-            # Retain the last addressed root, including a zero-pressure write.
-            value = torch.where(issuing & (source >= 0), source, address.index_select(0, at))
-            address = address.index_copy(0, at, value)
-        return self._replace(motor_sum=self.motor_sum.index_add(0, at, sample.float()),
-                             motor_address=address)
+        return self._replace(motor_sum=self.motor_sum.index_add(0, at, sample.float()))
 
     @classmethod
     def empty(cls, like, lanes, width, control, *, critic=None, batch=None):

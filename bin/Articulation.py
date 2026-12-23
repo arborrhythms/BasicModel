@@ -77,7 +77,7 @@ class Articulation(NamedTuple):
         return (support + broad.T * (1 - confidence) /
                 (1 + confidence * broad.T.detach().amax(1, keepdim=True))).T
 
-    def loss(self, model):
+    def loss(self, model, *, painted=None):
         # Only grade recognized outputs after the response has been fixed.
         owner = model._concept_owner()
         answers = [model.inputSpace.data.what(q) for q in model._sentence_answer_questions]
@@ -328,7 +328,7 @@ class Temporal(NamedTuple):
         loss = F.binary_cross_entropy_with_logits(self.scores.float(), positive.float(), reduction='none')
         return (loss * mask).sum(-1) / mask.sum(-1).clamp_min(1)
 
-    def loss(self, model):
+    def loss(self, model, *, painted=None):
         # Compare native addresses only after the policy has committed.
         from FieldReverse import codebook
         basic = model._concept_owner().basic_percepts
@@ -344,22 +344,34 @@ class Temporal(NamedTuple):
         slots = index[self.percepts.squeeze(-1).clamp_min(0)]
         positive = (slots >= 0) & (table[slots.clamp_min(0)] == wanted[:, None]).all(-1)
         silence = self.live.new_tensor([w == '' for w in words])
-        if self.context is not None and getattr(model, 'no_backprop', False) and model.training:
-            weight = model.outputSpace.motor_network.temporal_selection
-            if getattr(model.attention_network, 'cortex', None) is not None:
-                # With two temporal sources, rejection teaches their
-                # relation (e.g. a mismatch with the previous form). A lone
-                # word cannot teach a choice between present and past.
-                competing = self.live.sum(-1) > 1
-                model._inverse_session.motor_silence = silence & ~competing
-                temporal_silence = silence & competing
-            else:
-                temporal_silence = silence
-            mask = self.live & ((positive & self.live).any(-1) | temporal_silence)[:, None]
+        motor = model.outputSpace.motor_network
+        local = getattr(model, 'no_backprop', False) and model.training
+        session = model._inverse_session if local else None
+        # Only alternatives teach the temporal selector. With one source
+        # the target describes that percept's output, regardless of polarity.
+        competing = self.live.sum(-1) > 1
+        supported = (positive & self.live).any(-1) | silence
+        if self.context is not None and local:
+            weight = motor.temporal_selection
+            mask = self.live & (supported & competing)[:, None]
             err = (positive.float() - self.scores.sigmoid()) * mask
-            model._inverse_session.answer(weight, torch.zeros_like(weight).index_add(
-                0, self.context, err.to(weight)))
-        loss = self.credit(positive, silence)
+            session.answer(weight, torch.zeros_like(weight).index_add(0, self.context, err.to(weight)))
+        # The held root may use a different percept from the opening (for
+        # example after a new admission). Credit the actual canvas identities
+        # even when their activity is zero. Keep opening credit on an empty
+        # canvas so an unissued response can still learn.
+        ids, labels, valid = self.percepts.squeeze(-1), positive, self.live
+        if painted is not None:
+            written = painted[0].flatten(1)
+            occupied = written >= 0
+            valid = torch.cat((valid & ~occupied.any(1, keepdim=True), occupied), 1)
+            ids = torch.cat((ids, written), 1)
+            wrote = index[written.clamp_min(0)]
+            matches = (wrote >= 0) & (table[wrote.clamp_min(0)] == wanted[:, None]).all(-1)
+            labels = torch.cat((labels, matches), 1)
+        known = (labels & valid).any(-1) | silence
+        response = motor.response.loss(ids, labels, valid & (known & ~competing)[:, None], session)
+        loss = torch.where(competing, self.credit(positive, silence), response)
         return loss if self.lexical is None else loss + self.lexical.loss(model)
 
 

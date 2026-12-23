@@ -350,33 +350,47 @@ def test_first_contact_is_local_to_the_rising_lane():
     assert choice['probability'].isfinite().all()
 
 
-def test_summit_silence_is_local_to_the_read_root():
-    """Identical pooled AC states can describe different readable words."""
-    from AttentionRF import SummitMotor
+def test_motor_response_learns_each_address_from_ordinary_binary_targets():
+    from MotorCortex import MotorResponse
     from LocalLearning import LocalTrainingStep
-    motor = SummitMotor(8, 4)
-    motor.install_content(16)
-    hidden = torch.ones(2, 8)
-    address = torch.tensor([3, 9])
-    pending = SimpleNamespace(state=hidden, active=torch.ones(2, dtype=torch.bool),
-                              terminal=lambda x: x)
-    def lesson(cost, quiet):
-        session = LocalTrainingStep(.003)
-        motor.teach(pending, cost, session.answer, address=address, silence=quiet)
-        for p, value in session.resolve().items():
-            p.copy_(value)
+    motor = MotorResponse(16)
+    address = torch.tensor([[3], [9]])
+    live = torch.ones_like(address, dtype=torch.bool)
+    initial = motor(address).detach()
+    assert initial.gt(0).all() and initial[0] != initial[1]
 
-    lesson(torch.ones(2), torch.tensor([False, False]))
-    speaking = motor(hidden, address)
-    assert speaking.gt(0).all()
+    def lesson(target):
+        session = LocalTrainingStep(.003)
+        motor.loss(address, target, live, session)
+        with torch.no_grad():
+            for p, value in session.resolve().items():
+                p.copy_(value)
+
     for _ in range(8):
-        lesson(torch.tensor([1., 0.]), torch.tensor([True, False]))
-    pressure = motor(hidden, address)
-    assert pressure[0] == 0 and pressure[1] > 0
-    assert torch.equal(motor(hidden, address.flip(0)), pressure.flip(0))
-    from Proprioception import MotorJunctions
-    writes = MotorJunctions(address[:, None], torch.ones(2, 1), torch.zeros(2, 3), pressure)
-    issued = motor.express(writes, pending.active)
-    assert issued.pressure.gt(0).all()
-    assert issued.activity[:, 0].tolist() == [0., 1.]
-    assert motor.express(writes, ~pending.active).pressure[0] == 0
+        lesson(torch.tensor([[False], [True]]))
+    response = motor(address).clamp(0, 1)
+    assert response[:, 0].tolist() == [0., 1.]
+    assert torch.equal(motor(address.flip(0)), motor(address).flip(0))
+    assert motor(torch.tensor([[-1]])).item() == 0
+    for _ in range(8):
+        lesson(torch.tensor([[True], [False]]))
+    assert motor(address).clamp(0, 1)[:, 0].tolist() == [1., 0.]
+
+
+def test_addressed_motor_local_credit_matches_binary_loss_gradient():
+    from Articulation import SELECTION_SCALE
+    from MotorCortex import MotorResponse
+    from LocalLearning import LocalTrainingStep
+
+    motor = MotorResponse(16)
+    ids = torch.tensor([[3, -1], [3, 4], [6, 8]])
+    live = torch.tensor([[True, False], [True, True], [False, False]])
+    target = torch.tensor([[True, False], [False, True], [False, False]])
+    session = LocalTrainingStep(.003)
+    loss = motor.loss(ids, target, live, session)
+    assert loss[2] == 0.
+    loss.sum().backward()
+    for p in motor.parameters():
+        change = session.changes[p]['A']
+        torch.testing.assert_close(change, -SELECTION_SCALE * p.grad)
+        assert not change[[0, 6, 8]].any()
