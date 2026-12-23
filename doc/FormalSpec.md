@@ -31,7 +31,7 @@ Bidirectional attention — separating bottom-up **world-highlight** ($I$) from 
 
 ## 1. The Basic Model
 
-BasicModel organizes perception, thought and action into [Spaces](#spaces-and-memories). InputSpace receives sensory events. PartSpace and WholeSpace describe the same events through their parts and properties. ConceptualSpace forms concepts of increasing order, and SymbolSpace lets grammatical operations refer to them. Attention directs perception and action through these concepts. OutputSpace receives the resulting words and actions.
+BasicModel organizes perception, thought and action into [Spaces](#spaces-and-memories). InputSpace receives sensory events. PartSpace and PropertySpace describe the same events through their parts and properties. ConceptualSpace forms concepts of increasing order, and SymbolSpace lets grammatical operations refer to them. Attention directs perception and action through these concepts. OutputSpace receives the resulting words and actions.
 
 Each concept carries independent evidence for and against. Their difference gives its signed **luminosity**. The pair distinguishes a conflict from a lack of evidence even when both give zero luminosity.
 
@@ -46,8 +46,8 @@ The default reference configuration uses a single sparse graph with downward att
 | Space | Coordinates | Nature | Role |
 | --- | :---: | --- | --- |
 | Input Space | `.where`, `.when` | Extensional | Raw sensory stream stamped with place and onset |
-| Part Space | `.where`, `.when` | Extensional | Bottom-up synthesis of ordered parts |
-| WholeSpace/PropertySpace | `.where`, `.when` | Extensional | Top-down analysis by primitive properties |
+| PartSpace (WholeSpace) | `.where`, `.when` | Extensional | Bottom-up synthesis of ordered parts |
+| PropertySpace | `.where`, `.when` | Extensional | Top-down analysis by primitive properties |
 | Conceptual Space | One basis per order | Truth space | Holds concept codes and paired activations |
 | Symbol Space | References into conceptual orders | Symbolic host | Reads symbols and supports grammatical operations on located arguments |
 | Output Space | None (terminal) | Terminal | Emitted answer or action target |
@@ -67,15 +67,17 @@ Human experience has five dimensions in this model. Three locate an event in spa
 
 #### 2.1.1 `.what` — Parts and properties
 
-The `.what` of a percept is composed of **parts** and **properties**. PartSpace and WholeSpace read the same sensory field. For example, in the word *Cat*, one identifies the ordered letters *C*, *a*, *t*, while the other identifies the whole word as a run of letters and the initial *C* as a capital.
+PartSpace holds both parts and the wholes they form, so WholeSpace is another name for PartSpace. In *Cat*, PartSpace records the letters *C*, *a*, *t* in order and the word they form. PropertySpace reads the same field and identifies a run of three letters and an initial capital.
+
+The planned `architecture` flag controls PropertySpace alone. When disabled, property analysis must add no graph nodes or runtime work. See [Spaces](Spaces.md#propertyspace) for the current implementation.
 
 ##### 2.1.1.1 PartSpace (bottom-up synthesis)
 
 PartSpace starts from zero and combines ordered elements into larger parts. It retains a record of the constituents and their order so that two arrangements can be decomposed exactly even when they share a code.
 
-##### 2.1.1.2 WholeSpace/PropertySpace (top-down analysis)
+##### 2.1.1.2 PropertySpace (top-down analysis)
 
-WholeSpace starts from one and divides the field into maximal runs that share a property, such as being a letter, a capital, a digit or whitespace. Properties can overlap. The initial *C* belongs to both the three-letter run and the one-letter capital run.
+PropertySpace starts from one and divides the field into maximal runs that share a property, such as being a letter, a capital, a digit or whitespace. Properties can overlap. The initial *C* belongs to both the three-letter run and the one-letter capital run.
 
 <a id="where-when-and-state"></a>
 
@@ -438,7 +440,7 @@ With parallel expression evaluation, constructing a well-formed formula (WFF) an
 
 ### 5.1 Spaces of the Basic Model
 
-![PartSpace and WholeSpace feed ConceptualSpace, which interacts with SymbolicSpace and OutputSpace](diagrams/vector_spaces.svg)
+![PartSpace and PropertySpace feed ConceptualSpace, which interacts with SymbolicSpace and OutputSpace](diagrams/vector_spaces.svg)
 
 ### 5.2 Ramified Orders of Concepts
 

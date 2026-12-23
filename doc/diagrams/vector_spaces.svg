@@ -12,12 +12,12 @@
 <path d='M 715 199 L 715 240' fill='none' stroke='#1a7a38' stroke-width='2.5' marker-end='url(#arrg)'/>
 <path d='M 715 396 L 715 453' fill='none' stroke='#1a7a38' stroke-width='2.5' marker-end='url(#arrg)'/>
 <rect x='22' y='240' width='446' height='156' fill='#d6eaf8' fill-opacity='1.0' rx='12' stroke='#2980b9' stroke-width='2'/>
-<text x='245.0' y='275' text-anchor='middle' font-size='25' fill='#2c3e50' font-weight='bold'>PartSpace</text>
+<text x='245.0' y='275' text-anchor='middle' font-size='25' fill='#2c3e50' font-weight='bold'>PartSpace (WholeSpace)</text>
 <text x='245.0' y='310' text-anchor='middle' font-size='21' fill='#2c3e50'>Build ordered parts from zero.</text>
 <text x='245.0' y='340' text-anchor='middle' font-size='21' fill='#2c3e50'>Keep the constituents, their order</text>
 <text x='245.0' y='370' text-anchor='middle' font-size='21' fill='#2c3e50'>and their start and end positions.</text>
 <rect x='492' y='240' width='446' height='156' fill='#d5f5e3' fill-opacity='1.0' rx='12' stroke='#1a7a38' stroke-width='2'/>
-<text x='715.0' y='275' text-anchor='middle' font-size='25' fill='#2c3e50' font-weight='bold'>WholeSpace / PropertySpace</text>
+<text x='715.0' y='275' text-anchor='middle' font-size='25' fill='#2c3e50' font-weight='bold'>PropertySpace</text>
 <text x='715.0' y='310' text-anchor='middle' font-size='21' fill='#2c3e50'>Divide the whole by property.</text>
 <text x='715.0' y='340' text-anchor='middle' font-size='21' fill='#2c3e50'>Keep each maximal run and its span.</text>
 <text x='715.0' y='370' text-anchor='middle' font-size='21' fill='#2c3e50'>Different properties can overlap.</text>

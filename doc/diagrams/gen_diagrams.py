@@ -385,11 +385,11 @@ def make_vector_spaces():
     for x, color, marker in [(245, BLUE, "arrb"), (715, GRN_DK, "arrg")]:
         body.append(ortho([(x, 199), (x, 240)], color, marker, sw=2.5))
         body.append(ortho([(x, 396), (x, 453)], color, marker, sw=2.5))
-    panel(22, 240, 446, "PartSpace", [
+    panel(22, 240, 446, "PartSpace (WholeSpace)", [
         "Build ordered parts from zero.",
         "Keep the constituents, their order",
         "and their start and end positions."], BLUE_L, BLUE)
-    panel(492, 240, 446, "WholeSpace / PropertySpace", [
+    panel(492, 240, 446, "PropertySpace", [
         "Divide the whole by property.",
         "Keep each maximal run and its span.",
         "Different properties can overlap."], GRN_L, GRN_DK)

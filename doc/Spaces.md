@@ -3,25 +3,32 @@
 > **Architecture relation.** The Space/SubSpace split is where BasicModel most
 > directly departs from conventional LLMs: hidden state is routed through named
 > percept, concept, symbol, STM, and codebook stores instead of one residual
-> stream. PartSpace/WholeSpace plus the Concept codebook provide the fuzzy
+> stream. PartSpace/PropertySpace plus the Concept codebook provide the fuzzy
 > Formal Concept Analysis reading (extent, intent, and concept order), while
 > SymbolSpace and the grammar host provide the DisCoCat-like composition path
 > from typed syntax to vector meaning.
 
+> **Names and implementation.** PartSpace (also called WholeSpace) holds
+> both parts and the wholes they form. PropertySpace analyzes properties.
+> Its current Python class is `WholeSpace` and its model attribute is
+> `model.wholeSpace`. The planned `architecture` flag must let the model
+> omit PropertySpace entirely from the graph and runtime when disabled.
+> The implementation remains available when enabled.
+
 > **Terminology (one noun per space).** A **percept** is a PartSpace or
-> WholeSpace thing, dimensionally embedded and extensional; its two subtypes
+> PropertySpace thing, dimensionally embedded and extensional; its two subtypes
 > are **part-percepts** (atoms, synthesized bottom-up) and **whole-percepts**
 > (properties or regions, analysed top-down). A **concept** is a signed
 > value that a Sigma gives over basic percepts at order zero, or over
 > symbols above it. A **symbol** is a row of a Pi above order zero: it has no
 > dimensions, no vector, place or form of its own, and is held apart from
-> the concepts; a symbol is not a WholeSpace row. There are **objects** and **references**, and a reference
+> the concepts; a symbol is not a PropertySpace row. There are **objects** and **references**, and a reference
 > is either a **sign**, a quantized version of its referent (the same space,
 > snapped to a codebook row), or a **symbol**. Code identifiers such as
 > `subspace.what` keep their names.
 
-> **Perception.** `PartSpace` and `WholeSpace` both subclass `Space`.
-> PartSpace combines ordered parts; WholeSpace divides the field by
+> **Perception.** Both spaces subclass `Space`.
+> PartSpace combines ordered parts; PropertySpace divides the field by
 > primitive properties. Neither owns a sigma/pi fold layer. Native codes stay
 > in the same `[0,1]^D` cube, on two lanes, for and against; rank is
 > mereological level, not a change of dimensional space. The first Pi, over
@@ -35,7 +42,7 @@
 
 > **`subspace.what`: atoms and properties.** On `PartSpace` the `.what` rows
 > are **atoms** (letters and words, gathered by `Codebook.lookup`). On
-> `WholeSpace` the `.what` rows are **properties**, and properties are what
+> `PropertySpace` the `.what` rows are **properties**, and properties are what
 > wholes *are*: a `.what` row is a binary proposition over the field, and
 > only a proposition can bifurcate the input into two clearly identified
 > regions, has-type and complement, the way `materialize_property` does.
@@ -45,7 +52,7 @@
 > one codebook row per property. This is an initial learned basis rather than
 > a closed ontology: dynamic properties may activate unused rows within the
 > declared WS capacity, which may be declared at PartSpace scale. Such
-> admission never allocates a concept or symbol in WholeSpace. Property
+> admission never allocates a concept or symbol in PropertySpace. Property
 > activation may overlap: an ASCII capital activates both `letter` and
 > `capital`, and that conjunction does not mint a ninth property row. A whole
 > is a **maximal constant-type run**; words are runs of letters, punctuation
@@ -87,10 +94,10 @@ are unchanged whether `X` lives on `SymbolSpace` or on the coordinator
 it forwards to.
 
 ```
-Forward (space ownership): InputSpace -> {PartSpace, WholeSpace, SymbolSpace,
+Forward (space ownership): InputSpace -> {PartSpace, PropertySpace, SymbolSpace,
                               LanguageSpace} -> ConceptualSpace -> OutputSpace
 Reverse:                    OutputSpace -> SymbolSpace -> ConceptualSpace
-                              -> {PartSpace, WholeSpace} -> InputSpace
+                              -> {PartSpace, PropertySpace} -> InputSpace
 ```
 
 The forward line describes ownership rather than a same-tick linear chain:
@@ -213,7 +220,7 @@ compute brick --- see [Architecture.md](Architecture.md)).
 
 Perception is analysis and synthesis of what is present. PartSpace combines
 parts bottom-up, a code growing from all zeros by the OR of its parts;
-WholeSpace divides the field top-down, a code shrinking from all ones by the
+PropertySpace divides the field top-down, a code shrinking from all ones by the
 AND of its wholes ([Mereology](Mereology.md#percept-code)). At every order
 the same structure follows: a Pi, whose rows are basic percepts at order
 zero, each a presence from 0 to 1, and symbols above it, each with two
@@ -226,7 +233,7 @@ each a value or a not-value, giving the concepts.
 |---|---|---|
 | PartSpace | native percept inventory, radix ids, the parts and their codes | find the sentence's forms and parts; a form's parts half = the greatest of its parts' codes |
 | ConceptualSpace | the basic percepts' Pi (`BasicPercepts`, `SparsePositivePi`), the Not and the stated Sigma of order zero (`order_zero`), the Pi, Not and Sigma of each order above (`SymbolTable.pi`, `ConceptStore`), and STM | read the first Pi on the rows the lookup names, read the concepts of order zero from those presences, then each order's symbols and concepts |
-| WholeSpace | the table of wholes (`PrimitiveProperties`) and analysis spans | read each whole where a form's run of parts lies; a percept's wholes half = the least of its wholes' codes |
+| PropertySpace | the table of wholes (`PrimitiveProperties`) and analysis spans | read each whole where a form's run of parts lies; a percept's wholes half = the least of its wholes' codes |
 
 The two perceptual `forward(in_sub, cs_out=None)` signatures remain.
 Subsymbolic passes can change attention or level but apply no learned fold
@@ -356,12 +363,12 @@ their symbols; see [DevelopmentHistory](DevelopmentHistory.md#located-xor-and-na
 | InputSpace | Measured tensor features scale to presence; signed text embeddings retain sign | `[0,1]` for presence data; `[-1,1]` for text embeddings |
 | PartSpace | Modal/demuxed what/where/when encoding. Marked radix/meronomy percept stores expose one-sided presence; the orthographic Lexicon remains signed | `[0,1]^d` for percept-store rows; signed projective unit ball for Lexicon rows |
 | ConceptualSpace | One opaque code per concept: no where/when band (`canonical_shape` is `(0, 0)`); a concept has generalised over the where and when modalities and cannot be divided (Architecture, "Concepts are opaque; percepts and symbols are located"). The code is `[form \| meaning]`, every coordinate in `[0,1]`; evidence is two lanes, for and against | positive cube; two evidence lanes in `[0,1]` |
-| WholeSpace | Whole-percept property memberships | `[0,1]` presence |
+| PropertySpace | Whole-percept property memberships | `[0,1]` presence |
 | SymbolSpace | symbols: rows of a Pi above order zero, each two unsigned lanes, with no dimensions of their own | `[0,1]` on each lane |
 | OutputSpace | Rescaled from activation range to original data range | Data range |
 
 Grammar and chart machinery lives on downstream `SymbolSpace`; it is not
-owned by the WholeSpace property inventory.
+owned by the PropertySpace property inventory.
 
 **Data scaling.** `Data` computes global `input_min`/`input_max` and
 `output_min`/`output_max` at load time. InputSpace uses `Data.normalize(x,
@@ -767,7 +774,7 @@ lies; `(0,0)` on the two lanes is no evidence.
 
 ### The Fold Ladder {#fold-ladder}
 
-WholeSpace's constant-signature runs supply positions and word units supply
+PropertySpace's constant-signature runs supply positions and word units supply
 extents. The ordered canonical PartSpace ids, masks and brackets retain the
 surface witness. Recurrence admits composite parts at the boundary, and a
 part formed in a turn does not aggregate again in that turn. Higher rank
@@ -834,7 +841,7 @@ concept has a weight on a where wire. See
 [Architecture](Architecture.md#sigma-and-pi-layers).
 
 `WhereRegistry` assigns each model fixed, nonoverlapping ranges for each
-input modality's places, PartSpace rows, all WholeSpace rows, symbol lanes
+input modality's places, PartSpace rows, all PropertySpace rows, symbol lanes
 and the live conceptual slots. Each symbol lane has one address. Text's
 input percept and symbol occurrences carry the word's input byte start;
 repeated occurrences use their different input locations,
@@ -1079,7 +1086,7 @@ See also [Mereology](Mereology.md) and [Logic](Logic.md).
 | Store | Geometry and metric | Retrieves |
 |---|---|---|
 | PartSpace radix/meronomy | `[0,1]^d`; presence MSE | percept-presence row |
-| WholeSpace property basis | `[0,1]^d`; property-membership metric | whole-percept property row |
+| PropertySpace property basis | `[0,1]^d`; property-membership metric | whole-percept property row |
 | SymbolSpace | a symbol is two unsigned Pi rows, one for each lane, with no code of its own; serial references keep their event contract | the symbol's row and lane |
 | Conceptual similarity codebook | unit rows; dot product | SBOW concept row |
 
@@ -1161,7 +1168,7 @@ product".
 
 ## Mereological rank and conceptual order
 
-Native PartSpace and WholeSpace codes remain in the same cube as their
+Native PartSpace and PropertySpace codes remain in the same cube as their
 rank changes. Rank describes the size of a part or the fineness of a whole
 cut. There is no perceptual fold sequence to invert.
 
@@ -1181,7 +1188,7 @@ Every codebook entry is identified by its **row index** and must carry
 
 - **`.where` --- a location, never a codebook row key.** A model-owned
   `WhereRegistry` assigns each input modality's places, then fixed PartSpace
-  and WholeSpace slices, then symbols and the live conceptual slots. The
+  and PropertySpace slices, then symbols and the live conceptual slots. The
   symbol range holds two addresses for each concept row, one for each lane,
   using exact integer coordinates so addresses remain distinct on CPU, CUDA
   and MPS.
@@ -1200,7 +1207,7 @@ How distinctness is kept:
 | PartSpace Lexicon | cosine-margin pode/antipode SBOW training, for trained Lexicons |
 | InputSpace vocabulary | shares PartSpace's Lexicon (text); manual (raw) |
 
-No regularizer enforces `.what` distinctness on the WholeSpace or
+No regularizer enforces `.what` distinctness on the PropertySpace or
 ConceptualSpace codebooks: `ImpenetrableLayer`, the overlap penalty designed
 for it, is a library class that no production path constructs
 ([Mereology](Mereology.md#mereological-fusion)). Distinct content there is
@@ -1212,7 +1219,7 @@ lattice well-formed.
 ## Lexicon (Projective Unit Ball)
 
 The **Lexicon** ([`bin/Layers.py`](../bin/Layers.py)) backs PartSpace
-word embeddings and WholeSpace whole-percept prototypes. Each row is a vector
+word embeddings and PropertySpace whole-percept prototypes. Each row is a vector
 $w_i$ in the **projective unit ball** --- the closed ball $B^D = \{x : \|x\|_2
 \le 1\}$ with the **negation identification** $w \sim -w$ realizing real
 projective space $\mathbb{RP}^D$.
@@ -1317,7 +1324,7 @@ of `(start, end, type)`. Each span $\to$ a vector with two components:
   embedding lookup).
 - `nWhere` dims (12): for each of the three axes of a place, two
   quadrature pairs encode its number. One model-owned encoding serves input
-  positions, PartSpace, every WholeSpace, and symbols, written once into one
+  positions, PartSpace, every PropertySpace, and symbols, written once into one
   fixed parameter, a row for each address (see "Modalities: One Space of
   Places"). The long period is the next power of two covering
   the complete registry plus its seam guard. The fine period is at least
@@ -1368,7 +1375,7 @@ Non-embedding inputs are scaled to `[-1, 1]` via the global data min/max.
 The band is architectural, not a per-Space setting:
 `architecture.canonical_shape(section)`
 ([`bin/architecture.py`](../bin/architecture.py)) gives (nWhere, nWhen) =
-(12, 4) on InputSpace, PartSpace, ModalSpace, WholeSpace and SymbolSpace (the
+(12, 4) on InputSpace, PartSpace, ModalSpace, PropertySpace and SymbolSpace (the
 `.where` is four wires for each of `architecture.whereAxes` axes), and
 (0, 0) on ConceptualSpace and OutputSpace. Percepts and symbols are located
 and timed; a concept is one opaque code that has generalised over where and
@@ -1642,7 +1649,7 @@ The compiled per-batch forward (`BaseModel.enable_compiled_step`,
 admission, definition writes and ConceptualSpace taxonomy updates are host-side:
 `.item()` loops, Python dict/set mutation, and reserve activation cannot be
 traced safely. They therefore do not run inside the compiled forward. This
-allocation is entirely separate from any dynamic WholeSpace property growth.
+allocation is entirely separate from any dynamic PropertySpace property growth.
 
 The reading calls the full `interpret` unary at its eager word boundary,
 under either binding. The canonical aligned serial path already has that
@@ -1681,30 +1688,32 @@ dedicated [STM.md](STM.md) chapter.
 
 ---
 
-## WholeSpace
+<a id="wholespace"></a>
 
-**Role.** WholeSpace is the top-down analysis tower over whole-percepts. Its
+## PropertySpace
+
+**Role.** PropertySpace is the top-down analysis tower over whole-percepts. Its
 inventory consists only of properties that divide the input field into regions.
 It is perceptual and therefore strictly upstream of concepts and symbols.
 
 **Owned state.**
 
-- Every model owns exactly one `model.wholeSpace`, whose `subspace.what` is
+- Today each model owns exactly one `model.wholeSpace`, whose `subspace.what` is
   the canonical whole-percept/property codebook at width `nDim`. Every
   ConceptualSpace stage, the byte cut, word fills, lessons and attention read
   this same inventory. `bindingDepth` counts ConceptualSpace stages and
-  ramsification slots; it does not multiply WholeSpace. BasicModel initially
+  ramsification slots; it does not multiply PropertySpace. BasicModel initially
   contains roughly eight ASCII-class properties. There is no `wholeSpaces`
   alias or second `analysis_store` codebook.
 - The `<analysis>` policy reads primitive memberships and partitions the field.
-  There is no `PiLayer` in WholeSpace.
+  There is no `PiLayer` in PropertySpace.
 - Dynamic property learning may add rows to this inventory. Its allocator and
   checkpoint policy are independent of ConceptualSpace capacity.
 
-WholeSpace does **not** own word meanings, concepts, definitions, taxonomy,
+PropertySpace does **not** own word meanings, concepts, definitions, taxonomy,
 grammar symbols, or symbol prototypes. ConceptualSpace owns the concept
 inventory, taxonomy and the ties of words to objects; SymbolSpace owns
-downstream references and grammar dispatch. Consequently a WholeSpace state dict must not contain a
+downstream references and grammar dispatch. Consequently a PropertySpace state dict must not contain a
 tensor sized like the conceptual inventory merely because aligned binding is
 enabled.
 
@@ -1735,7 +1744,7 @@ rows mean.
 the serial open read the same memberships, the byte cut and the lessons teach
 the same rows, and a property row has one `.where` address. A checkpoint that
 carries a second `analysis_store` copy, concept or symbol prototypes on the
-WholeSpace paths, or a WS taxonomy is migrated at load without rewriting the
+PropertySpace paths, or a WS taxonomy is migrated at load without rewriting the
 source artifact: the incompatible tensors are dropped with a warning, the one
 copy with changed memberships or observations is retained (competing changed
 inventories are rejected), and later symbol and conceptual addresses move
