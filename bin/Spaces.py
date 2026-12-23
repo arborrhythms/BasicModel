@@ -16633,6 +16633,8 @@ class ConceptualSpace(Space):
         source = getattr(getattr(model, 'perceptualSpace', None), '_forward_input', None) or {}
         # A fixture model may have no input space: it delivers no bounds.
         isp = getattr(model, 'inputSpace', None)
+        from Places import meet, sentence_rows
+        rows = sentence_rows(basic, rows, isp)
         bank = basic.lookup(percepts, extents, rows,
             shared_instant=True,
             stream_plan=getattr(model, "_active_stream_plan", None),
@@ -16647,8 +16649,7 @@ class ConceptualSpace(Space):
             when_encoding=getattr(model, 'when_encoding', None),
             state_encoding=getattr(model, 'state_encoding', None))
         # Record the native place evidence without allocating a concept.
-        from Places import meet
-        meet(self, bank, promoted=rows)
+        meet(self, bank, promoted=rows, text=True)
         return basic.prepare(bank)
 
     def _cs_read_bank_impl(self, bank, activity=None, *, publish=True, fixation=None, keep=True, field_caps=None):
@@ -17837,6 +17838,12 @@ class ConceptualSpace(Space):
         parent = sensory.reading
         observed = (sensory.events > 0).any(3).any(0)     # none, where the bank has no percept row
         mask = observed & (parent >= 0) & live.gather(1, parent.clamp_min(0))
+        # A rising whole competes with other units, not with its own
+        # constituent bytes. Preserve fragment fallback for unknown words.
+        lengths = (field.where[..., 1] - field.where[..., 0]).masked_fill(~mask, 0)
+        slot = parent.clamp_min(0)
+        extent = lengths.new_zeros(live.shape).scatter_reduce(1, slot, lengths, 'amax')
+        mask = mask & (lengths == extent.gather(1, slot))
         support = ConceptualSpace.occurrence_support(sensory.values)
         # Spatial attention already illuminated the occurrence during ascent.
         # Support can break exact ties but cannot overturn a stronger concept.

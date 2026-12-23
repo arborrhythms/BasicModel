@@ -101,7 +101,7 @@ class StageHistory(NamedTuple):
 
 
 def stage_choices(scores, legal, idle, available, opened, push_open,
-                  looks, pushes, trees, reverses, act, temperature, cost_critic=False, parallel=False, parallel_close=None, summit_drive=None, *, replay_action=None, balance_intake=False):
+                  looks, pushes, trees, reverses, act, temperature, cost_critic=False, parallel=False, parallel_close=None, summit_drive=None, *, replay_action=None, balance_intake=False, rising=None):
     """Draw the round's grammar action. Done cancels work."""
     width = scores.size(-1)
     col = torch.arange(width, device=scores.device)
@@ -135,6 +135,8 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
             if spoken is not None:
                 # The grammar rests while the supplied stroke is made.
                 action = torch.where(spoken, width, action)
+        if rising is not None:
+            action = torch.where(rising, width, action)
         def selected(x):
             return x.softmax(-1).gather(1, action[:, None])[:, 0]
         prob = selected(logits)
@@ -153,7 +155,12 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
         drive = summit_drive
         gain = torch.where(opened, drive, 0.)
         if replay_action is not None:
+            # A supplied stroke replays the motor command independently
+            # of the grammar menu. Its content may be an addressed zero.
+            if can_emit:
+                gain = torch.where(opened & legal[:, act] & replay_action.eq(act), 1., gain)
             bypass = (replay_action == act) | (replay_action == 0) | ((replay_action >= 2) & (replay_action < looks))
+            spoken = opened & bypass
             replay_action = torch.where(bypass, -1, replay_action)
     else:
         drive = scores[:, act] if can_emit else torch.zeros_like(scores[:, 0])
@@ -180,6 +187,8 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
         required = required & ~available & (legal & grammar).any(-1)
     hold = idle[:, 1] if cost_critic else torch.maximum(idle[:, 1], drive)
     hold = hold.masked_fill(required, -torch.inf)
+    if rising is not None:
+        hold = torch.where(rising, 0., hold)
     exhausted = required & ~(legal & grammar).any(-1)
     legal = legal | (exhausted[:, None] & (col == 1))
     idle = torch.stack((idle[:, 0], hold, rest), -1)
