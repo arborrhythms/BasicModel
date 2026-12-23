@@ -89,6 +89,16 @@ and check the larger persistent LTM witness allocation at deployment capacity.
 - [x] **Item 0.5 blockers.** `test_where_two_place.py` and `test_teacher_gate.py` pass; the `wordSurfaceCapacity 64` error is refused on the host as `SentenceTooLong` (CPU verified, MPS not rerun) ([receipts](doc/Testing.md#debug-hooks-removals-and-blockers-from-ed485ef0a2-claudehooks-removals-blockers-2026-12-21)).
 - All open bugs, test regressions, untriaged failures, intermittent defects, legacy test migrations, device quirks, fixed-seed cleanup (`313` calls), and the `19` dangling `origin/codex/*` branches are moved to [FutureWork — Deferred Bugs and Test Hygiene (assigned to Claude)](doc/FutureWork.md#deferred-bugs-and-test-hygiene-from-items-10-and-05-assigned-to-claude-2026-12-20).
 
+### For Gemini to ask Alec (2026-12-22)
+
+Alec asked that Gemini put these five questions to him. They come from `claude/test-fixes-and-hygiene` ([receipt](doc/Testing.md#whole-suite-sweep-and-fixes-from-a563ea7c94-claudetest-fixes-and-hygiene-2026-12-22)); each is waiting on his answer.
+
+- [ ] **Whole-word reading test.** An exact echo already tells the readings apart: a word read by its letters comes back letter by letter, and a word committed twice comes back doubled. Do the one-word echo and the word-and-mark echo replace `test_looks_extend_one_head_and_commit_it_once` and `test_native_training_keeps_one_topology_until_sentence_close`, which read the look record, or is a second observable wanted (for example an echo by a student built with an attention budget too small to read by letters)?
+- [ ] **Witness pool.** Pending births share `architecture.training.birthWitnesses` (4096) witness places, and a birth that finds none free is not witnessed and is taught nothing. Is that the rule, or should the oldest pending birth give way?
+- [ ] **How a budgeted product learns (`path4`).** A product's stored exponents drift from 0.5 to a mean of 31 under Adam and every later step is divided by that; one step of 0.015 on each of 256 exponents moves the mass by 3.8, four times the budget, so holding the stored mass at the budget stops learning. What update should a budgeted product use?
+- [ ] **Is the operator cost critic Sigma/Pi for the coverage audit?** Its `cost_pi` is 24.3 million of the dev4096 model's 59.8 million elements. Counted as not Sigma/Pi, coverage is 0.558 against the 0.93 bar; `test_audit_pi_sigma_coverage_accounts_for_all_parameters` requires the attention network in the not-Sigma/Pi list.
+- [ ] **The untaught motor speaks.** With the drive's small positive start the motor's own lane says each unit as it is read. Fifteen tests that read a round apart from speech now state the motor's silence (`reading_fixtures.say_nothing`). Is an untaught model that speaks what it reads the behaviour wanted?
+
 ### For Gemini to review and report to Alec (2026-12-21)
 
 - [x] **Expectation: reconstruction, not prediction.** Documented in [FormalSpec](doc/FormalSpec.md#expectation-edge-mass-bias-and-habituation): expectation is partial-present reconstruction tied to bidirectional edge mass and the reversible reference/bias neuron, with fast habituation decay separate from learning and **disabled on sensory and motor interfaces** (Alec, 2026-12-21).
