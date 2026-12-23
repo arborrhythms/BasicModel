@@ -18281,8 +18281,37 @@ alone:
 
 241 passed, 0 failed, 5 skipped (the slow gate).
 
-**Brick 1 `first_flip` was not run.** Every replay engine of `test/check_ring_parity.py` runs
-its replay half on MLX (`MODEL_COMPILE` is `mlx`, `mlx-native` or `mlx-brick`), and this
-checkout's `.venv` has no `mlx` package (`ModuleNotFoundError: No module named 'mlx'`). I did not
-install one. Whether the tick-1 `Pump clocks` divergence at Brick 1 reproduces on CPU unfused MLX
-is therefore still open from here.
+### Brick 1 on CPU unfused MLX: the tick-1 `Pump clocks` divergence does not reproduce
+
+`mlx` 0.33.0 (the latest release) was installed into the checkout's `.venv` and added to
+`requirements.txt` for macOS. With `sitecustomize.py` setting `mx.set_default_device(mx.cpu)`
+first on `PYTHONPATH`, and a new `--out` each time:
+
+`.venv/bin/python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128 --unfused-mlx [--four-cortices] --out <new dir>`
+
+Both commands exit 1 with `Ring divergence [(0, 'reconstruction'), (0, 'parameters'), (1, 'parameters')]`,
+the same keys as the earlier CPU receipt. Sequential against replay:
+
+| mode | Brick | `Pump clocks` `turn` / `samples` | `Pump clocks` actions | tick-1 actions | `sigma.1.steps` `total_support_flips` | `sigma.1.steps` `max_abs` | reconstruction |
+|---|---:|---|---|---|---:|---:|---|
+| default | 0 | 44 / 46 both | identical at every tick | `[47, 57]` both | 0 | 5.96e-8 | 0.6926095486 / 0.6926096678 |
+| default | 1 | 64 / 66 both | identical at every tick | `[36, 29]` both | 0 | 8.68e-7 | 0.8916445971 both |
+| four cortices | 0 | 44 / 46 both | identical at every tick | `[56, 33]` both | 0 | 7.26e-8 | 0.6661194563 / 0.6661406159 |
+| four cortices | 1 | 48 / 50 both | identical at every tick | `[54, 57]` both | 0 | 1.01e-7 | 0.8678349257 both |
+
+- **On CPU the operator choices agree.** In both modes and both bricks the replay takes the same
+  action as the sequential run at every tick, including tick 1 of Brick 1. The Metal receipt has
+  `[55, 34]` against `[57, 42]` (default) and `[34, 40]` against `[38, 46]` (four cortices) there.
+  So the discrete divergence at the start of Brick 1 belongs to the Metal run, not to the replay
+  logic that CPU MLX shares with it.
+- **No `first_flip` is reported**, because `sigma.1.steps` has no support flip in either brick of
+  either mode. The 459 and 252 flips of the Metal runs do not occur.
+- **What still differs on CPU** is small arithmetic: Brick 1 `precommit.sigma.0.x` by 0.115385
+  in default mode (as recorded before) and 1.14e-5 with four cortices; Pi inputs by up to 3.7e-4.
+  With four cortices six frame tensors show 14 to 20 `support_flips` at differences of 5e-7 to
+  6e-7 (`frame.3.decoded` in both bricks, `frame.1.proposed` in Brick 1); default mode shows none.
+- **What to look at on ArborStudio.** Since Brick 0's actions match on Metal as well, the first
+  thing that differs there is the state Brick 1 opens with: the parameters committed after Brick
+  0. Compare the Brick 0 parameter errors of a Metal run with these CPU ones for a tensor whose
+  difference is large enough to change a choice; the Brick 0 reconstruction already differs more
+  with four cortices here (2.1e-5) than in default mode (1.2e-7).
