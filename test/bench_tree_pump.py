@@ -126,6 +126,7 @@ def main(native=None, warming=False):
     parser.add_argument('--pack-drain', action='store_true',
                         help='pick an admission horizon from complete sentence endpoints')
     parser.add_argument('--drain-first', action='store_true')
+    parser.add_argument('--four-cortices', action='store_true')
     parser.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument('--parallel-wff', action='store_true')
     parser.add_argument('--sigma-pi-cost-critic', action='store_true')
@@ -266,7 +267,8 @@ def run(args, parser, native, warming):
     clock = time.thread_time if args.profile_submit else time.perf_counter
     base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
     config = base.read_text()
-    flags = {'sensoryField':args.sensory_field, 'twoWayPump':args.two_way_pump}
+    flags = {'sensoryField':args.sensory_field, 'twoWayPump':args.two_way_pump or args.four_cortices,
+             'fourCortices':args.four_cortices}
     for key, enabled in flags.items():
         if key == 'twoWayPump' and not enabled:
             config = config.replace('<architecture>', '<architecture><twoWayPump>false</twoWayPump>')

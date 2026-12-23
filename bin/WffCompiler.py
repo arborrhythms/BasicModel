@@ -48,12 +48,14 @@ def select_pool(mask, updated, original):
                  for x, y in zip(updated, original, strict=True))
 
 
-def start(tree, segments, pool=None):
+def start(tree, segments, pool=None, *, pin_tree=True):
     b, n = tree[C.ROWS].shape
     value = tree[C.BUFFER]
     cache = Cache(value.new_zeros(*value.shape, 2), torch.zeros_like(tree[C.ROWS], dtype=torch.bool),
                   torch.zeros_like(tree[C.DEPTH]))
-    pinned = tuple(x.new_zeros(b, segments, *x.shape[1:]) for x in tree[:C.TYPES])
+    # Only the ordered-reading assessor consumes the complete syntax.
+    # The pump publishes the idea and statistics independently.
+    pinned = tuple(x.new_zeros(b, segments, *x.shape[1:]) for x in tree[:C.TYPES]) if pin_tree else ()
     return State(cache, pinned, value.new_zeros(b, segments, value.size(-1), 2),
                 torch.zeros_like(tree[C.DEPTH], dtype=torch.bool), tree[C.DEPTH].new_zeros(b, 4),
                 torch.full_like(tree[C.ROWS], -1),

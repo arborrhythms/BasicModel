@@ -101,7 +101,7 @@ class StageHistory(NamedTuple):
 
 
 def stage_choices(scores, legal, idle, available, opened, push_open,
-                  looks, pushes, trees, reverses, act, temperature, cost_critic=False, parallel=False, parallel_close=None, *, replay_action=None, balance_intake=False):
+                  looks, pushes, trees, reverses, act, temperature, cost_critic=False, parallel=False, parallel_close=None, summit_drive=None, *, replay_action=None, balance_intake=False):
     """Draw the round's grammar action. Done cancels work."""
     width = scores.size(-1)
     col = torch.arange(width, device=scores.device)
@@ -145,20 +145,22 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
             proposal = torch.where(supplied, 0., proposal)
         return action, logits, prob, proposal
 
-    # Only grammar (including done and idle) is sampled. Reuse the
-    # existing look and motor columns as continuous field drives.
+    # Summit pressure is a continuous output, independent of the old
+    # motor column (which remains addressable for legacy checkpoints).
     can_emit = act < width
-    drive = scores[:, act] if can_emit else torch.zeros_like(scores[:, 0])
     rest = idle[:, 2]
-    gain = (drive - rest).clamp(0, 1)
-    strokes = opened & legal[:, min(act, width-1)] & can_emit
-    gain = torch.where(strokes, gain, 0.)
-    if replay_action is not None and can_emit:
-        # A supplied stroke is made whole. The draw below has no column
-        # for it: without this it would end as a grammar action that
-        # nothing executes.
-        spoken = strokes & replay_action.eq(act)
-        gain = torch.where(spoken, 1., gain)
+    if summit_drive is not None:
+        drive = summit_drive
+        gain = torch.where(opened, drive, 0.)
+        if replay_action is not None:
+            replay_action = torch.where(replay_action == act, -1, replay_action)
+    else:
+        drive = scores[:, act] if can_emit else torch.zeros_like(scores[:, 0])
+        strokes = opened & legal[:, min(act, width-1)] & can_emit
+        gain = torch.where(strokes, (drive - rest).clamp(0, 1), 0.)
+        if replay_action is not None and can_emit:
+            spoken = strokes & replay_action.eq(act)
+            gain = torch.where(spoken, 1., gain)
     grammar = ~percept & (col != act)
     # Sensory activation is automatic. The look and fragment columns
     # carry no command, score, or veto.
@@ -169,7 +171,7 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
         if torch.is_tensor(parallel_close):
             legal = legal & ((col != 1) | parallel_close[:, None])
         legal = legal & ((col != 1) | ~available[:, None])
-    required = opened & ~(gain > 0)
+    required = opened if summit_drive is not None else opened & ~(gain > 0)
     if parallel:
         # Independent intake can be the only work this round.
         required = required & ~available & (legal & grammar).any(-1)
@@ -194,8 +196,9 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
     read = torch.zeros_like(done)
     gain = torch.where(done, 0., gain)
     silent = torch.full_like(action, width)
+    motor_action = silent if summit_drive is not None else torch.where(gain > 0, act, silent)
     actions = torch.stack((torch.where(push, pushes, silent) if parallel else torch.where(read, 0, silent), action,
-                           torch.where(done, 1, torch.where(gain > 0, act, silent))), 1)
+                           torch.where(done, 1, motor_action)), 1)
     def report(mask, quiet):
         return torch.cat((scores.masked_fill(~mask, -torch.inf), quiet[:, None]), -1).float()
     intake = ((col == pushes) & legal) if parallel else torch.zeros_like(col, dtype=torch.bool)
@@ -207,7 +210,7 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
         DebugTrace.write('choice', action=action, look=read, push=push, legal=legal)
     return dict(stages=stages, action=action, look=read, looks=read, replay=replay_action,
                 fragment=torch.full_like(action, -1), push=push, stroke=gain > 0,
-                motor_gain=gain, tree=torch.where((action >= trees) & (action < reverses), action-trees, -1),
+                motor_gain=gain, continuous_motor=summit_drive is not None, tree=torch.where((action >= trees) & (action < reverses), action-trees, -1),
                 reverse=torch.where((action >= reverses) & (action < width), action-reverses, -1),
                 rule=torch.where((action >= looks) & (action < pushes), action-looks, -1),
                 eligible=torch.isfinite(logits).sum(-1) > 1, probability=prob, proposal=proposal,
@@ -279,7 +282,7 @@ class ComposeRounds(NamedTuple):
             row_open = torch.ones_like(rows) if open_rows is None else open_rows
             ends = ~row_open | choice['action'].eq(1)
             stroke = choice['stroke']
-            if tree_open is not None and options['pipeline'][1] >= 0:
+            if tree_open is not None and options['pipeline'][1] >= 0 and not choice.get('continuous_motor', False):
                 stroke = stroke & tree_open[:, options['pipeline'][1]]
             choice['acting'] = choice.get('motor_gain', stroke)
             failed = (rule_failed | (choice['push'] & ~push) | ((choice['tree'] >= 0) & (tree < 0))

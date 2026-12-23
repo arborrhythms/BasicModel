@@ -1002,7 +1002,7 @@ def cost_pi_inverse(powers):
     return result
 
 
-def counted_scan(page, banks, advance, initial, count, session, *, standalone):
+def counted_scan(page, banks, advance, initial, count, session, *, standalone, shared_tick=False):
     """Carry logical sample counts explicitly across the native scan cut.
 
     The first contact has already run. Some banks saw an opening sample
@@ -1012,7 +1012,11 @@ def counted_scan(page, banks, advance, initial, count, session, *, standalone):
     banks = tuple(op for op in banks if op.sample_mass is not None)
     if not banks:
         return page.repeat(advance, initial, count, session, standalone=standalone)
-    clocks = torch.stack([op.sample_mass for op in banks]).int()
+    # In a pump every sampled bank observes the same encounter. Keep
+    # the offsets (including located opening work) OUTSIDE the unrolled
+    # program. Its only clock is elapsed live time, independent of order.
+    offsets = torch.stack([op.sample_mass for op in banks]).int()
+    clocks = offsets.new_zeros(1) if shared_tick else offsets
 
     def step(state):
         # Do not split and reassemble the recurrent clock through nine
@@ -1026,6 +1030,14 @@ def counted_scan(page, banks, advance, initial, count, session, *, standalone):
         finally:
             for bank in banks:
                 bank.scan_events = None
+        if shared_tick:
+            if any(len(row) != 1 for row in events):
+                raise RuntimeError(f'expected one pump sample per bank, got {list(map(len, events))}')
+            live = events[0][0]
+            if any(row[0] is not live for row in events):
+                raise RuntimeError('pump banks did not share the same live predicate')
+            return (*updated, state[-1] + live.reshape(1).int())
+
         def increment(row):
             if not row:
                 return state[-1].new_zeros(())
@@ -1035,6 +1047,7 @@ def counted_scan(page, banks, advance, initial, count, session, *, standalone):
         return (*updated, state[-1] + torch.stack([increment(row) for row in events]))
 
     result = page.repeat(step, (*initial, clocks), count, session, standalone=standalone)
-    for bank, mass in zip(banks, result[-1].unbind(), strict=True):
+    final = offsets + result[-1] if shared_tick else result[-1]
+    for bank, mass in zip(banks, final.unbind(), strict=True):
         bank.sample_mass = mass.float()
     return result[:-1]

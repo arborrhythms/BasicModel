@@ -1586,7 +1586,8 @@ class Attends:
         if parallel:
             segments = stream_plan.max_packed if stream_plan is not None else 1
             compilation = WffCompiler.start(grammar[2][0], segments,
-                                            pool_carry if bind_scorer is not None else None)
+                                            pool_carry if bind_scorer is not None else None,
+                                            pin_tree=getattr(self.model, '_assess_wff_tree', None) is not None)
             opening = opening._replace(compilation=compilation)
         if stream_carry is not None and buffer.painted is not None and s.has_act:
             opening = opening._replace(completed=GraphPump.blank_segments(buffer.painted, stream_plan.max_packed))
@@ -2152,10 +2153,17 @@ class Attends:
                     completed = GraphPump.seal(carry.completed, canvas, loop_state[-1][0], finished)
                     outgoing = outgoing._replace(completed=completed)
                 outgoing = outgoing.reset(reset, None if programs else GraphPump.opening(self.model, s, inputs, next_live))
+            pending = None
+            if getattr(s.attention_network, 'cortex', None) is not None:
+                # Graph intake has no buffered word. Report the unclaimed
+                # peak through Order 0, never across an episode boundary.
+                pending = active & (peak.row >= 0) & ~pushing
+                if stream_carry is not None:
+                    pending = pending & ~reset
             rounds = GraphPump.register(self, rounds, state, inputs, buffer, outgoing, active,
                               cur_live if next_live is None else next_live,
                               None if stream_carry is None else stream_carry[-1],
-                              idea=command.idea, latch=latch)
+                              idea=command.idea, latch=latch, pending=pending)
             scheduled = (rounds, outgoing)
             return (scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts,
                     prediction, slots, buffer, pool_carry, rem_carry, viterbi_carry, stream_carry)
@@ -2175,7 +2183,7 @@ class Attends:
                 # First contact reserves local destinations and lazy table reads.
                 from SigmaPiOperator import counted_scan
                 result = counted_scan(page, sample_ops, advance, advance(result, located),
-                                      budget - 1, self.model._inverse_session,
+                                      budget - 1, self.model._inverse_session, shared_tick=True,
                                       standalone=page is not getattr(
                                           self.model.environment.packet, "mlx_page", None))
             elif capturing and getattr(self, '_hop_safe', True):
@@ -3147,6 +3155,7 @@ class Attends:
                                                    rounds.turn, state.limit)
         critic = getattr(s.attention_network, 'sigma_pi_critic', False)
         highlight = ()
+        summit = getattr(s.attention_network, 'cortex', None) if concept_ready is not None else None
         cognitive, held_stack, record = self._round_view(
             state, rounds, inputs, held_stack, buffer, pool_carry, words_left, direct=leaf is not None)
         if concept_ready is not None:
@@ -3157,13 +3166,20 @@ class Attends:
             if getattr(s.attention_network, 'downward', None) is not None:
                 net = s.attention_network
                 units = None if torch.compiler.is_compiling() else getattr(net, '_compiled_units', None)
-                hidden = net.units(encoded) if units is None else units(net, encoded)
+                if summit is None:
+                    hidden = net.units(encoded) if units is None else units(net, encoded)
+                else:
+                    session = getattr(self.model, '_inverse_session', None)
+                    submit = session.expectation if net.training and session is not None and session.active else None
+                    hidden = summit(*cognitive.conceptual_fields(), encoded, submit, open_rows)
                 read = None if torch.compiler.is_compiling() else getattr(net, '_compiled_downward', None)
                 contact, emphasis = (read or type(net).downward_read)(
                     net, hidden, encoded.fields, self._downward_basis)
                 prepared = (hidden, contact) if critic else (None, hidden, contact)
                 highlight = (emphasis,)
-            if critic:
+            if summit is not None:
+                attention = net.decide(encoded, None, None, *prepared)
+            elif critic:
                 from Proprioception import control_phase
                 # The pump acquires a concept directly. The legacy unit
                 # buffer stays empty even while there is a pending peak.
@@ -3199,7 +3215,7 @@ class Attends:
             # no-op. Learned evidence can override this tie preference.
             bonus = (push_open & words_left).to(scores) * torch.finfo(scores.dtype).eps
             scores = scores.index_add(1, chooser._push_menu_column, bonus[:, None])
-        if self.articulation is not None and buffer.painted is not None:
+        if summit is None and self.articulation is not None and buffer.painted is not None:
             from Articulation import Temporal
             if isinstance(self.articulation, Temporal):
                 scores = self.articulation.menu(
@@ -3251,6 +3267,14 @@ class Attends:
                 for name in ('dequeue', 'apply'):
                     tree_open[:, language.TREE_OPERATORS.index(name)] = False
                 learned = False
+        if summit is not None:
+            # Preserve stable menu addresses for replay. The grammar cannot
+            # request either sensory intake or motor pressure.
+            drive = net.motor(hidden)
+            drive = torch.where(has_motor_room, drive, 0.) if s.has_act else torch.zeros_like(drive)
+            if len(options['pipeline']) == 3:
+                options['pipeline'] += (False, None)
+            options['pipeline'] += (drive,)
         rounds = rounds.choose(
             chooser, scores, left, rules=rules,
             done_open=done_open, open_rows=open_rows, push_open=push_open, tree_open=tree_open,
@@ -3258,6 +3282,8 @@ class Attends:
         rounds, operator, rows, rule, push, tree = rounds
         if not critic and getattr(s.attention_network, 'viterbi_credit', False) and attention.value is not None:
             rounds = rounds._replace(value=attention.value)
+        if summit is not None:
+            encoded = hidden
         scheduled = (rounds, left, operator['fragment'], rows, rule, push, tree,
                 operator.get('penalties', operator['failed']), operator['reverse'], encoded, operator.get('acting'))
         if concept_ready is not None:
@@ -3282,7 +3308,8 @@ class Attends:
                 features, costs, *receipt = attention.value
                 legal = torch.zeros_like(costs, dtype=torch.bool).scatter(
                     1, columns.expand_as(logits), torch.isfinite(logits))
-                stroke = torch.where(operator['stroke'], columns[stages.actions[:, 2]], -1)
+                stroke = (torch.full_like(chosen, -1) if summit is not None else
+                          torch.where(operator['stroke'], columns[stages.actions[:, 2]], -1))
                 return (*scheduled, (costs, legal, chosen, features, stroke, receipt), *extra)
             return (*scheduled, operator.get('replay'), *extra)
         focus = (inputs.current.new_ones(s.read.rows, len(rows), 2)

@@ -191,6 +191,27 @@ def execute(args, sequential):
         return result
 
     compiled = not sequential
+    if compiled and args.unfused_mlx:
+        # This worker is disposable. Keep the same page, Metal device,
+        # lowering, draw order and superstep, changing only mx.compile.
+        import mlx.core as mx
+        mx.disable_compile()
+
+    clocks = []
+    if compiled and args.audit_sigma_steps:
+        import SigmaPiOperator
+        counted = SigmaPiOperator.counted_scan
+
+        def inspect_scan(page, banks, advance, initial, count, session, **kwargs):
+            # Mass at entry is immutable during the scan. Retain the actual
+            # tensors until after publication, without any per-tick host read.
+            tracked = [bank for bank in banks if bank.sample_mass is not None]
+            opening = [bank.sample_mass.clone() for bank in tracked]
+            result = counted(page, banks, advance, initial, count, session, **kwargs)
+            clocks.append((count, opening, [bank.sample_mass.clone() for bank in tracked]))
+            return result
+
+        SigmaPiOperator.counted_scan = inspect_scan
 
     if compiled and args.engine == 'scan-cpu':
         from reference_scan import CPUScan
@@ -391,6 +412,14 @@ def execute(args, sequential):
         result = run(self, *a, **kw)
         if compiled:
             print('Scan receipt', self._mlx_runtime.last_call, flush=True)
+            for ticks, initial, final in clocks:
+                start = [int(v.item()) for v in initial]
+                increments = [int(v.item()) - n for v, n in zip(final, start, strict=True)]
+                print('Scan clocks', dict(ticks=ticks, opening=start, increments=increments,
+                      superstep=os.getenv('BASICMODEL_MLX_SUPERSTEP', '4'),
+                      fuse_distance=os.getenv('MLX_MAX_FUSE_DISTANCE', 'default'),
+                      unfused=args.unfused_mlx), flush=True)
+            clocks.clear()
         ring = self._packed_replay.committed
         ledger = self._concept_owner().mtm.reference_ledger
         record = dict(source=digest(kw['batch_override'][0]),
@@ -549,12 +578,16 @@ def main():
     p.add_argument('--audit-places', action='store_true',
                    help='trace prepublication place selection, keys, wires and member state')
     p.add_argument('--sigma-order', type=int, choices=(0, 1), default=1)
+    p.add_argument('--unfused-mlx', action='store_true',
+                   help='isolate mx.compile in a separate native replay worker')
     p.add_argument('--cpu-bf16', action='store_true', help='explicitly autocast CPU batches for numerical replay')
     p.add_argument('--audit-sigma-steps', type=int, default=0, metavar='CAPACITY',
                    help='record each selected Sigma input before accumulation, including opening')
     p.add_argument('--trial',type=int)
     p.add_argument('--mode',choices=('sequential','replay'))
     args = p.parse_args()
+    if args.unfused_mlx and args.engine not in ('mlx-native', 'mlx-brick'):
+        p.error('--unfused-mlx requires a native MLX engine')
     if args.audit_sigma_steps:
         if args.audit_sigma_steps < 1:
             p.error('positive Sigma journal capacity required')

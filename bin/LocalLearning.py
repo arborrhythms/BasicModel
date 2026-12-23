@@ -534,7 +534,8 @@ class LocalTrainingStep:
             # The critic's paired field coordinates immediately precede phase.
             linked = tape.active[1:] & tape.active[:-1] & (tape.episode[1:] == tape.episode[:-1])
             width = network.field_width
-            change = dx[1:, :, -width-3:-3]
+            end = dx.shape[-1] - critic.phase_width
+            change = dx[1:, :, end-width:end]
             correction = torch.where(linked[..., None], change, 0.).clamp(-1., 1.)
             source = tape.state[:-1, :, :network.width].flatten(0, 1)
             if hasattr(network.downward, 'prepare'):
@@ -633,6 +634,8 @@ class LocalTrainingStep:
         from util import TheXMLConfig
         from ViterbiCredit import OnlineCredit
         if isinstance(state, OnlineCredit):
+            if getattr(network, 'cortex', None) is not None:
+                network.motor.teach(state.pending, parts[..., 2], self.answer)
             weight = float(TheXMLConfig.get('architecture.inverseChainWeight', default=0.))
             return state.close(self, network, parts.float().sum(-1), weight)
         horizon = max(1, int(TheXMLConfig.get('architecture.attentionBudget', default=64)))

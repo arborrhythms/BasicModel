@@ -73,9 +73,10 @@ def opening(model, walk, inputs, live):
 
 def gate(percepts, expected, beta, *, two_way=False):
     """Keep the raw bank for targets. Apply modality once before Order 0."""
-    from SensoryField import encounter, combine_top_down, world_weight
+    from SensoryField import encounter
+    from SensoryCortex import conjunction
     request = expected[:, :, None].to(percepts.values)
-    values = (combine_top_down(percepts.values, request, world_weight(beta)) if two_way else
+    values = (conjunction(percepts.values, request, beta) if two_way else
               encounter(percepts.values, request, beta).experience)
     return replace(percepts, values=values)
 
@@ -308,13 +309,22 @@ def act(reader, inputs, tree, buffer, encoded, acting, live, active):
     from LocalLearning import local
     session = local(s.motor_network)
     witness = session is not None and session.only is None
+    summit = (s.attention_network.motor if getattr(s.attention_network, 'cortex', None) is not None
+              else None)
     result = s.motor_network.junctions(encoded, tree, buffer.painted, acting * active,
-                                       articulation, s.motor_text_grid, capacity, witness=witness)
+                                       articulation, s.motor_text_grid, capacity, witness=witness, summit=summit)
     junctions = result[0] if witness else result
     canvas, feedback = output(buffer.painted, junctions, capacity)
     if witness:
         _, code, query, displacement = result
-        session.record_stroke(s.motor_network, encoded, code, feedback, query, displacement)
+        if summit is None:
+            session.record_stroke(s.motor_network, encoded, code, feedback, query, displacement)
+        else:
+            motor = s.motor_network
+            target = torch.nn.functional.normalize(code[:, :query.size(1)].float(), dim=1)
+            residual = feedback[:, :-2] - displacement * motor.where_scale - motor.where_bias
+            error = torch.cat((target - query, residual), 1)
+            summit.query.learn(encoded, error * (feedback[:, -1:] > 0), session.answer)
     return buffer._replace(painted=canvas), feedback
 
 
@@ -435,7 +445,8 @@ def locate(reader):
         return
     owner = reader._walk_state.owner
     located = _located(owner, *readings)
-    reader.prediction = readings[1].restore_presence(located[1])
+    from SensoryCortex import ReconstructionCortex
+    reader.reconstruction_cortex = ReconstructionCortex(readings[1].restore_presence(located[1]))
     reader.readings = None
     return located
 
@@ -575,7 +586,7 @@ def pump_time(model, step):
     return encoder().encode(clock.when_time.to(step.device) + step).to(clock.when_code)
 
 
-def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent_turn, *, idea=None, latch=None):
+def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent_turn, *, idea=None, latch=None, pending=None):
     """Publish prior command, motor feedback and cognitive time together,
     with the focus idea of this pump (``idea``) and proprioception's own
     rows as the descent leaves them (``latch``, what it asked of them)."""
@@ -587,8 +598,10 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
     now = pump_time(model, step)
     canvas = buffer.painted
     critic = getattr(reader._walk_state.attention_network, 'sigma_pi_critic', False)
+    if pending is None:
+        pending = (buffer.unit >= 0) if critic else torch.zeros_like(active)
     record = last_round(rounds, words_left=(live & ~state.accepted).any(-1),
-        unit_pending=(buffer.unit >= 0) if critic else torch.zeros_like(active),
+        unit_pending=pending,
         motor_room=torch.ones_like(active) if canvas is None else canvas[3] < canvas[0].size(1),
         now=now, stroke=outgoing.feedback[:, :-2],
         motor_fill=None if canvas is None else canvas[3][:, None] / canvas[0].size(1))
@@ -597,7 +610,7 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
         record = torch.cat((record[:, :blink], record[:, blink+1:], record[:, blink:blink+1]), 1)
     # Reserve the first two spare rows after the established public record.
     record = torch.cat((record, outgoing.feedback[:, -2:]), 1)
-    if critic:
+    if critic and getattr(reader._walk_state.attention_network, 'cortex', None) is None:
         from Proprioception import control_phase
         phase = control_phase(live, state.accepted, (live & ~state.accepted).any(-1),
                               buffer.unit >= 0, canvas)
