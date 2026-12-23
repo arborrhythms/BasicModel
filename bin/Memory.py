@@ -1689,7 +1689,7 @@ class Memory(MemoryStore, nn.Module):
     class Ideas(ClauseRows, EntryRead, _CountedRows, MemoryStore, Layer):
         """The common idea store across orders; durability and working syntax have separate owners."""
         address_domain = 'name-v1'
-        columns = ('slots', 'episodic_concepts', 'episodic_values', 'trust', 'referent', 'activity', 'row_names')
+        columns = ('slots', 'episodic_concepts', 'episodic_values', 'trust', 'referent', 'activity', 'use_count', 'row_names')
         caches = ('_observation_revision', '_coordinate_counts', '_coordinate_joint')
         auxiliary = {'count': 'occupied seats', 'names_issued': 'row names issued',
             'percept_layout': 'construction geometry', 'truth_schema': 'checkpoint layout',
@@ -1718,6 +1718,7 @@ class Memory(MemoryStore, nn.Module):
             self.register_buffer('referent', torch.stack((torch.zeros(self.capacity,dtype=torch.long),
                 torch.full((self.capacity,),-1,dtype=torch.long)), -1))
             self.register_buffer('activity', torch.zeros(self.capacity))
+            self.register_buffer('use_count', torch.zeros(self.capacity, dtype=torch.long))
             self._init_count()
             # A row is named by a count of the names issued. Its time is what
             # the idea holds of its percepts' own; the store writes none.
@@ -2192,12 +2193,15 @@ class Memory(MemoryStore, nn.Module):
 
         @torch.no_grad()
         def recall_intension(self, query, *, top_k=None, min_score=0.0, normalize=True,
-                             where=None, order=None, active_only=True):
+                             where=None, order=None, active_only=True,
+                             use_count_weight=0.25, record_hits=False):
             """Content-addressable inner-product recall over idea intensions (slots), optionally filtered by order.
 
             A temporal cue is matched through the whole intension: the time
             a query holds is among the wires of the inner product, and no
-            band of time is scored on its own."""
+            band of time is scored on its own. When ``use_count`` is nonzero and
+            ``use_count_weight > 0``, scores incorporate ``1 + use_count_weight * log1p(use_count)``
+            so repeated vague queries triangulate onto shared individuals."""
             if not torch.is_tensor(query):
                 query = torch.as_tensor(query, device=self.slots.device, dtype=self.slots.dtype)
             squeezed = query.ndim == 1
@@ -2206,24 +2210,29 @@ class Memory(MemoryStore, nn.Module):
                 raise ValueError(f'Idea intension recall requires [D] or [B, D] query of width {self.nDim}')
             n = len(self)
             k = n if top_k is None else max(0, min(int(top_k), n))
+            q = q.to(device=self.slots.device, dtype=self.slots.dtype)
+            resident_hit_names = set()
             if k == 0:
+                if '_requests' in self.__dict__:
+                    from MemoryCache import GATHERED, request
+                    cue = q.detach().clone()
+                    def search(store):
+                        scores, rows = store.recall_intension(
+                            cue, top_k=GATHERED, min_score=min_score, normalize=normalize,
+                            where=where, order=order, active_only=active_only,
+                            use_count_weight=use_count_weight, record_hits=record_hits)
+                        return rows[(rows >= 0) & (scores > 0)].tolist()
+                    request(self, search)
                 empty_s = self.slots.new_empty(0 if squeezed else (q.shape[0], 0))
                 empty_i = self.row_names.new_empty(0 if squeezed else (q.shape[0], 0))
                 return empty_s, empty_i
-            q = q.to(device=self.slots.device, dtype=self.slots.dtype)
-            if '_requests' in self.__dict__:
-                from MemoryCache import GATHERED, request
-                cue = q.detach().clone()
-                def search(store):
-                    scores, rows = store.recall_intension(cue, top_k=GATHERED, min_score=min_score,
-                        normalize=normalize, where=where, order=order, active_only=active_only)
-                    return rows[(rows >= 0) & (scores > 0)].tolist()
-                request(self, search)
             bank = self.slots[:n]
             if normalize:
-                q = q / q.norm(dim=-1, keepdim=True).clamp_min(1e-12)
+                q_normed = q / q.norm(dim=-1, keepdim=True).clamp_min(1e-12)
                 bank = bank / bank.norm(dim=-1, keepdim=True).clamp_min(1e-12)
-            scores = torch.matmul(q, bank.T)
+            else:
+                q_normed = q
+            scores = torch.matmul(q_normed, bank.T)
             if self.when_start is not None and where is not None:
                 start, width = self.when_start - WHERE_WIRES, WHERE_WIRES
                 w = torch.as_tensor(where, device=scores.device, dtype=scores.dtype)
@@ -2243,10 +2252,35 @@ class Memory(MemoryStore, nn.Module):
                 live = live & (self._resolved_orders() == int(order))
             scores = torch.where(live[None], scores, -torch.inf)
             scores = torch.where(scores >= float(min_score), scores, -torch.inf)
+            if float(use_count_weight) > 0.0 and hasattr(self, 'use_count'):
+                boost = 1.0 + float(use_count_weight) * torch.log1p(self.use_count[:n].to(scores.dtype))
+                scores = torch.where(torch.isfinite(scores), scores * boost[None], scores)
             top_scores, top_idx = torch.topk(scores, k, dim=-1)
             valid = torch.isfinite(top_scores)
             top_scores = torch.where(valid, top_scores, 0.)
             top_idx = torch.where(valid, top_idx, -1)
+            if record_hits and hasattr(self, 'use_count'):
+                hit_rows = top_idx[(top_idx >= 0) & (top_scores > 0)].unique()
+                if hit_rows.numel() > 0:
+                    self.use_count.index_add_(0, hit_rows, torch.ones_like(hit_rows, dtype=self.use_count.dtype))
+                    resident_hit_names.update(int(self.row_names[r].item()) for r in hit_rows.tolist())
+            if '_requests' in self.__dict__:
+                from MemoryCache import GATHERED, request
+                cue = q.detach().clone()
+                already = frozenset(resident_hit_names)
+                def search(store):
+                    s_scores, s_rows = store.recall_intension(
+                        cue, top_k=GATHERED, min_score=min_score, normalize=normalize,
+                        where=where, order=order, active_only=active_only,
+                        use_count_weight=use_count_weight, record_hits=False)
+                    matched = s_rows[(s_rows >= 0) & (s_scores > 0)].unique()
+                    if record_hits and matched.numel() > 0 and hasattr(store, 'use_count'):
+                        fresh = [r for r in matched.tolist() if int(store.row_names[r].item()) not in already]
+                        if fresh:
+                            idx = store.row_names.new_tensor(fresh, dtype=torch.long)
+                            store.use_count.index_add_(0, idx, torch.ones_like(idx, dtype=store.use_count.dtype))
+                    return s_rows[(s_rows >= 0) & (s_scores > 0)].tolist()
+                request(self, search)
             return (top_scores[0], top_idx[0]) if squeezed else (top_scores, top_idx)
 
         def row_by_content(self, point, tol=1e-4):
@@ -4710,6 +4744,7 @@ class MediumTermMemory(Memory):
         object.__setattr__(self, 'idea_cache', None)
         self.resident_rows = int(TheXMLConfig.space('SymbolSpace', 'residentIdeas', default=4096))
         from TemporaryPools import BindSymbolLinks
+        from MTMSuperposition import MTMIdentitySuperposition
         self.bind_links = BindSymbolLinks(
             batch_size=max(1, int(streams)),
             bind_slots=min(8, max(2, int(capacity))),
@@ -4717,6 +4752,12 @@ class MediumTermMemory(Memory):
             width=max(1, int(concept_dim)),
             where_wires=WHERE_WIRES,
             when_wires=4,
+        )
+        self.superposition = MTMIdentitySuperposition(
+            batch_size=max(1, int(streams)),
+            max_chains=min(16, max(4, int(capacity))),
+            max_participants=8,
+            width=max(1, int(concept_dim)),
         )
 
         # Non-owning module alias. Release before recycling a ledger ID.
@@ -4840,6 +4881,28 @@ class MediumTermMemory(Memory):
     def resize_streams(self, batch, device=None):
         if hasattr(self, 'bind_links') and self.bind_links is not None:
             self.bind_links.resize_streams(batch, device=device)
+        if hasattr(self, 'superposition') and self.superposition is not None:
+            self.superposition.resize_streams(batch, device=device)
+
+    def query(self, model, cue, *, top_k=None, min_score=0.0, normalize=True,
+              where=None, order=None, active_only=True,
+              use_count_weight=0.25, record_hits=True):
+        """Query MTM's resident cache immediately and dispatch an LTM lookup for the next brick.
+
+        Inside ``with mtm.resident_ideas(model):``, searches the resident MTM store
+        without touching durable LTM and queues a brick-boundary LTM search that
+        increments ``use_count`` on matched rows for multi-brick triangulation.
+        """
+        store = model.symbolSpace.ltm_store if getattr(model, 'symbolSpace', None) is not None else model.ltm
+        return store.recall_intension(
+            cue, top_k=top_k, min_score=min_score, normalize=normalize,
+            where=where, order=order, active_only=active_only,
+            use_count_weight=use_count_weight, record_hits=record_hits)
+
+    def summit_coactivate(self, cog_state, *, gain=1.0):
+        """Co-activate stitched ``S_0`` participants of active MTM ``S_1`` chains at summit."""
+        sup = getattr(self, 'superposition', None)
+        return cog_state if sup is None else sup.coactivate_at_summit(cog_state, gain=gain)
 
     def match_candidate(self, order, value, *, value_order, support):
         return self.reference_ledger.match_candidate(order, value, value_order=value_order, support=support)
@@ -4947,6 +5010,8 @@ class MediumTermMemory(Memory):
     def state(self):
         saved = self.reference_ledger.state()
         saved['identity_graph'] = {k: v.cpu() for k, v in self.bind_links.snapshot().items()}
+        if getattr(self, 'superposition', None) is not None:
+            saved['mtm_superposition'] = self.superposition.snapshot()
         return saved
 
     def restore(self, state, *, device=None):
@@ -4965,6 +5030,9 @@ class MediumTermMemory(Memory):
         else:
             self.bind_links.resize_streams(len(graph['sigma_weight']), device)
             self.bind_links.restore(graph)
+        if getattr(self, 'superposition', None) is not None:
+            sup_state = None if state is None else state.get('mtm_superposition')
+            self.superposition.restore(sup_state, device=device)
 
     def __getattr__(self, name):
         try:
@@ -5093,6 +5161,8 @@ class LongTermMemory(Memory, Memory.Ideas):
     def _write_point(self,row,point):
         from RowTime import name_row
         self.slots[row].copy_(point)
+        if hasattr(self, 'use_count'):
+            self.use_count[row] = 0
         if hasattr(self, 'ltm_settled'):
             self.ltm_choose_witness.slots[row] = 0
             self.ltm_settled[row] = True
@@ -5127,6 +5197,8 @@ class LongTermMemory(Memory, Memory.Ideas):
         for column in ('slots', 'trust', 'activity', 'episodic_concepts', 'episodic_values'):
             values = [getattr(source, column).index_select(0, rows) for source, rows, _, _ in selections]
             getattr(self, column)[first:end].copy_(torch.cat(values))
+        if hasattr(self, 'use_count'):
+            self.use_count[first:end].zero_()
         self.referent[first:end].copy_(referents)
         self.referent[first:end, 1].masked_fill_(referents[:, 0] == 0, -1)
         self.row_names[first:end].copy_(names)
@@ -5220,6 +5292,8 @@ class LongTermMemory(Memory, Memory.Ideas):
         elif int(state[prefix+'tree_schema']) != int(self.tree_schema):
             raise ValueError('unsupported durable tree schema')
         self._import_legacy_orders(state, prefix)
+        if prefix+'use_count' not in state:
+            state[prefix+'use_count'] = torch.zeros_like(self.use_count)
         if hasattr(self, 'ltm_settled') and prefix+'ltm_settled' not in state:
             state[prefix+'ltm_settled'] = torch.ones_like(self.ltm_settled)
         allowed={*self.columns,*self.auxiliary}

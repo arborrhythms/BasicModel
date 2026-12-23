@@ -90,7 +90,8 @@ def probe(trial, mode):
             stack.enter_context(patch.object(owner, name, replacement))
         measurement.run(argparse.Namespace(out=Path(tmp), seed=trial, stage5='bind',
             split='eval', train_split='train', epochs=1, train_limit=64, limit=4,
-            batch_size=4, normalize_concepts=True, unexplained_mass=True, two_way_pump=False))
+            batch_size=4, normalize_concepts=True, unexplained_mass=True, two_way_pump=False,
+            four_cortices=False, attention_heads=None))
         report = json.loads((Path(tmp)/'results.json').read_text())
         if report['failure']:
             raise RuntimeError(report['failure'])
