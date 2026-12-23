@@ -45,6 +45,12 @@ SIGMA_PI_MODULE_CLASSES: frozenset[str] = frozenset({
     "PiLayer",
     "SigmaLayer",
     "LinearLayer",
+    # The operator cost critic (Alec, 2026-12-22): a Pi of the shared
+    # encoding under a Sigma, one independent row an operator, dense
+    # (``OperatorCritic``) or over sparse ports (``SparseCritic``, ``Ports``).
+    "OperatorCritic",
+    "SparseCritic",
+    "Ports",
 })
 
 

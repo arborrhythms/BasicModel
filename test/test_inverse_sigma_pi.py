@@ -198,8 +198,13 @@ def test_audit_pi_sigma_coverage_accounts_for_all_parameters():
     assert audit["total_trainable_elems"] > 0
     subsystems = set(audit["non_sigma_pi_by_subsystem"].keys())
     assert any("LookNetwork" in s for s in subsystems)
-    assert any("AttentionNetwork" in s for s in subsystems)
     assert any("LaneKernel" in s for s in subsystems)
+    # The operator cost critic is Sigma/Pi (Alec, 2026-12-22): its Pi and
+    # its Sigma are counted there, and none of it is left with the rest.
+    critic = {name for name, _ in model.attention_network.critic.named_parameters(prefix="attention_network.critic")}
+    assert critic
+    counted = {entry["name"] for found in audit["sigma_pi_by_class"].values() for entry in found["params"]}
+    assert critic <= counted
     report = format_plausibility_report(audit)
     assert "Total trainable parameters:" in report
 
