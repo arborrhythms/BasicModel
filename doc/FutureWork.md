@@ -3001,9 +3001,19 @@ The full four-valued Bayesian circuit proposal ([Bayesian Sigma/Pi](plans/2026-1
 
 ## Sentence-end global input reconstruction from `look` (Alec, 2026-12-22; future work)
 
-Consider adopting the same sentence-end evaluation policy for `look` as for motor output (where motor output error is evaluated once at the end of the sentence over all combined actions): letting `look` rounds contribute to a global input reconstruction computed once at sentence end, instead of basing reconstruction solely on the initial open-awareness pass with no attention.
+Consider adopting the same sentence-end evaluation policy for `look` as for motor output (where motor output error is evaluated once at the end of the sentence over all combined actions): letting successive rounds of attention enrich the **Reconstruction Cortex (`RC`)** into a global input reconstruction evaluated once at sentence end, instead of storing only the initial open-awareness pass with no attention.
 
-**Prerequisite disambiguation:** Attention to the input is not the same as the reconstruction of that input. Before adopting sentence-end global input reconstruction, we must establish how to disambiguate top-down attended highlight from faithful bottom-up world reconstruction (consistent with the `WorldReceipts` / `combine_top_down` separation in [FormalSpec](FormalSpec.md#dyadic-mutual-attention) and [stateEquation](stateEquation.md)).
+**Distinction from Sensory Cortex:** **Sensory Cortex (`PS`)** holds the conjunction of top-down attention and bottom-up sensation (`combine_top_down`, $z(I, O)$). **Reconstruction Cortex (`RC`)** holds the pure top-down inversion of cognition used for reconstruction error (currently storing the initial open-awareness round). Keeping `RC` separate preserves the `WorldReceipts` / `combine_top_down` separation in [FormalSpec](FormalSpec.md#dyadic-mutual-attention) and [stateEquation](stateEquation.md).
+
+**Proposed multi-round enrichment (Sensory Canvas + orthogonal coverage decomposition):** On each round $t$, accumulate the pure top-down reconstruction $\hat{I}_t(\text{where})$ (unblended with $I_{\text{world}}$) weighted by the attention head's spatial coverage $m_t(\text{where}) \in [0, 1]$:
+- Cumulative coverage: $C(\text{where}) = 1 - \prod_t \big(1 - m_t(\text{where})\big) \in [0, 1]$.
+- Combined reconstruction: $\hat{I}_{\text{global}}(\text{where})$, the coverage-weighted (or recency/zoom-weighted) combination of $\hat{I}_t(\text{where})$ across rounds that visited `.where`.
+
+At sentence end, the global error splits orthogonally into two non-interfering credit signals:
+
+$$I_{\text{world}} - C \odot \hat{I}_{\text{global}} = \underbrace{C \odot \big(I_{\text{world}} - \hat{I}_{\text{global}}\big)}_{\text{Content Error} \;\to\; \text{trains } \Sigma,\ \Pi} + \underbrace{(1 - C) \odot I_{\text{world}}}_{\text{Unattended-Coverage Error} \;\to\; \text{trains Attention}}$$
+
+Term 1 trains $\Sigma, \Pi$ only where Attention actually looked (so unattended words never corrupt the world model, and zoomed-in revisions can fix earlier coarse reads). Term 2 sends coverage cost strictly to Attention where real input was never visited (the perceptual twin of `unpaintedCharge`), with zero penalty on blank margins ($I_{\text{world}} = 0$).
 
 ## Deferred Bugs and Test Hygiene from Items 1.0 and 0.5 (assigned to Claude, 2026-12-20)
 

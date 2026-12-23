@@ -4,7 +4,14 @@ Status: **Final design spec (2026-12-22).** Synthesizes Alec's Attention, three-
 
 ## 1. Canonical A / B / C `twoWayPump` Cycle
 
-The cognitive pump coordinates three bounded cortices — **Sensory Cortex (`PS`)**, **Attention Cortex (`AC`)**, and **Motor Cortex (`MC`)** — around the Conceptual State (`CS`) and temporary memory (`STM`, `MTM`) in three phases:
+The cognitive pump coordinates **four** bounded cortices around the Conceptual State (`CS`) and temporary memory (`STM`, `MTM`):
+
+- **Attention Cortex (`AC`):** determined from the graph activation (`CS`, including bias/surprise + sparse learned `Ports`). Read by Summit Attention.
+- **Motor Cortex (`MC`):** written unconditionally and non-blockingly from Summit Attention (`0 = silence`). Drains asynchronously to the world.
+- **Sensory Cortex (`PS`):** holds the **conjunction of top-down attention and bottom-up sensation** (`combine_top_down`, $z(I, O)$).
+- **Reconstruction Cortex (`RC`):** holds the **top-down inversion of cognition** used for reconstruction error — currently storing the initial open-awareness round, cleanly separated from `PS`. Enriching `RC` across successive attention rounds via coverage-weighted accumulation is deferred to [FutureWork](../FutureWork.md#sentence-end-global-input-reconstruction-from-look-alec-2026-12-22-future-work).
+
+These four cortices operate across three phases:
 
 - **A — Encounter (bottom-up & top-down):**
   - `ascent: world → mind` — Sensory Cortex (`PS`) and Order-0 Proprioception lift through `CS` via `Π`/`Σ`, writing the co-emergent (TD/BU) state and surprise into **Attention Cortex (`AC`)**.
