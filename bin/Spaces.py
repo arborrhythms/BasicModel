@@ -17883,6 +17883,8 @@ class ConceptualSpace(Space):
         if learning is not None:
             from GraphPump import WorldReceipts, altered_rows
             valid = tick.active & before.current.ne(0).any((1, 2))
+            if tick.query is not None:
+                valid = valid & ~tick.query.active
             higher = WorldReceipts(learning, valid, altered_rows(tick))
         down, = Salience.imagine(self, (source,),
                                  previous=(None if prior is None else prior.transpose(0, 1),),

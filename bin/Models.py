@@ -8996,7 +8996,10 @@ class BasicModel(BaseModel):
             _alloc = getattr(_space, '_concept_allocator', None)
             if _alloc is not None and hasattr(_space, 'nVectors'):
                 from FieldProjection import seated_names
-                seated_names(_alloc, int(_space.nVectors), ref_source)
+                names_at, _ = seated_names(_alloc, int(_space.nVectors), ref_source)
+                if getattr(self.languageSpace, 'project_enabled', False):
+                    from IntensionProjection import prepare_contacts
+                    prepare_contacts(_space, names_at, int(_space.nVectors))
                 _l0 = _alloc.layer(0)
                 if len(_l0.orders):
                     _l0._stated()

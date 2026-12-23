@@ -239,6 +239,7 @@ class Descent(NamedTuple):
     # The focus idea of this pump as proprioception keeps it.
     idea: torch.Tensor | None = None
     located: tuple | None = None
+    query: object = None
 
 
 def highlight(tick, emphasis, geometry, issuing, *, heads=None):
@@ -289,7 +290,9 @@ def apply(tick: Descent, request, compilation, pool=None, scorer=None, *, write_
     model = reader.model
     codes = reader._walk_state.codebook_w
     composer = getattr(getattr(model, 'shared_encoding', None), 'wff_composer', None)
-    effects = WffCompiler.evaluate(request, compilation, codes, model.wff_assignments, pool, scorer, composer, write_if)
+    identity = reader._walk_state.owner.mtm.superposition if scorer is not None else None
+    effects = WffCompiler.evaluate(request, compilation, codes, model.wff_assignments, pool, scorer,
+                                   composer, write_if, identity)
     if effects.witness is not None:
         from LocalLearning import local
         step = local(composer)
@@ -298,6 +301,10 @@ def apply(tick: Descent, request, compilation, pool=None, scorer=None, *, write_
     before = tick.inputs.current
     publish = effects.publish
     from HostReads import free
+    if compilation is not None and compilation.query is not None:
+        # A close publishes the exact idea. Only an explicit project may
+        # turn it into a field of neighboring graph rows.
+        return tick._replace(active=tick.active | publish), effects
     if free(publish) and not publish.any():
         return tick, effects
     basis = getattr(reader._walk_state, 'wff_basis', codes)
@@ -390,6 +397,10 @@ def intent(tick):
         source = torch.where(rooted[None, :, None, None], root, source)
         if highlight is not None:
             changed = changed & ~rooted
+    if tick.query is not None:
+        query = tick.query
+        source = torch.where(query.active[None, :, None, None],
+                             query.source.transpose(0, 1).unsqueeze(2).to(source), source)
     if highlight is not None:
         tick = tick._replace(highlighted=(source, changed))
     return tick._replace(source=torch.where(active[None, :, None, None], source, 0.), seed=source)
@@ -489,7 +500,7 @@ def manifest(tick):
     import Salience
     from SentenceAttends import strongest
     (reader, inputs, before, _, buffer, active, tree, enabled, observed,
-     source, seed, down, learning, _, highlight, sensed, _, located) = tick
+     source, seed, down, learning, _, highlight, sensed, _, located, query) = tick
     s = reader._walk_state
     owner = s.owner
     names = reader.model.languageSpace.TREE_OPERATORS
@@ -515,7 +526,11 @@ def manifest(tick):
         raw = torch.where(active[None, :, None, None], raw, 0.)
         decoded = (expected[..., 0] - expected[..., 1]).detach().unsqueeze(2)
         receipt = down[:owner.order_zero.nOutput].detach()
-        active_receipt = active
+        active_receipt = active if query is None else active & ~query.active
+        if query is not None:
+            raw = torch.where(active_receipt[None, :, None, None], raw, 0.)
+            receipt = torch.where(active_receipt[None, :, None, None], receipt, 0.)
+            decoded = torch.where(active_receipt[None, :, None], decoded, 0.)
         if highlight is not None:
             # Preserve the actual located observations, even when another
             # concept on this stream was edited by Attention.
@@ -540,12 +555,17 @@ def manifest(tick):
                 torch.where(keep[..., 0], projected.detach(), 0.),
                 torch.where(keep, planes.detach(), 0.))))
     if 'imagine' in enabled and buffer.surface is not None:
-        image = buffer.surface.imagine(bottom.detach(), tree == names.index('imagine'), rows=rows)
+        live = tree == names.index('imagine')
+        if query is not None:
+            live = live & ~query.active
+        image = buffer.surface.imagine(bottom.detach(), live, rows=rows)
         buffer = buffer._replace(surface=buffer.surface.commit_image(image))
     if 'visualize' in enabled or ('imagine' in enabled and buffer.surface is None):
         take = tree == names.index('visualize')
         if buffer.surface is None:
             take = take | (tree == names.index('imagine'))
+        if query is not None:
+            take = take & ~query.active
         take = take & (buffer.unit < 0)
         ids, power = strongest(rows, bottom, buffer.percepts.size(1))
         buffer = buffer._replace(percepts=torch.where(take[:, None], ids, buffer.percepts),
@@ -561,7 +581,10 @@ def manifest(tick):
             elif name == 'intend':
                 from IntensionProcess import peak
                 value = peak(seed, before.current.transpose(0, 1).unsqueeze(2), down).squeeze(2)
-            changed = torch.where((tree == names.index(name))[:, None, None],
+            issuing = tree == names.index(name)
+            if query is not None:
+                issuing = issuing & ~query.active
+            changed = torch.where(issuing[:, None, None],
                                   value.transpose(0, 1), inputs.current)
             inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(changed))
     return advance(tick, inputs, buffer, expected, field, latch)

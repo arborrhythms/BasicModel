@@ -176,6 +176,10 @@ def _attach_tree(model, chooser, rule, column, before, lang, contracts):
     allowed = torch.where(reading == 2, leaf & (not forced),
                           torch.where(reading == 1, symbolized & (not forced), True))
     sign = language.clause_scope.sign_index
+    if getattr(language, 'project_enabled', False):
+        from OrderContract import rule_id
+        projection = C.gather(before[C.RULE], top.clamp_min(0)) == rule_id('project')
+        allowed = allowed | ((reading == 2) & projection)
     ready &= binary | torch.where(local == sign, (leaf & forced) | interpreted, allowed)
     journal = language.chunk_journal
     head = torch.where(binary, lookup(journal.binary[:, 0]), lookup(journal.unary[:, 0]))
@@ -245,6 +249,10 @@ def result_peak(field, inventory, seed, place):
 def finish(model, grammar, node, place, ascent, seed):
     """Write the next ascent's answer without disturbing the syntax."""
     tree, lang, feedback = grammar[2]
+    if getattr(model.languageSpace, 'project_enabled', False):
+        # The exact value lives beside the head. A responding neighbor is
+        # never promoted to the identity of this composite.
+        return grammar
     owner = model._concept_owner()
     peak = result_peak(ascent[0], ascent[6], seed, place)
     codes = owner.similarity_codebook.lookup_rows(peak.row.clamp_min(0), streams=True)

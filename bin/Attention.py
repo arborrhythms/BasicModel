@@ -651,11 +651,21 @@ class Attention(nn.Module):
             eligible = eligible & (s.word_slots == walk._supplied(state)[:, None])
         peak = s.owner.select_concept(field, ascent[6], ascent[5], eligible,
                                       located=s.bank.native_width is not None)
-        snapshot_tree = WffCompiler.view(grammar[2][0], carry.compilation.cache) if parallel else grammar[2][0]
+        snapshot_tree = WffCompiler.view(grammar[2][0], carry.compilation.cache) if carry.compilation is not None else grammar[2][0]
         step = incoming.turn.expand_as(active) if stream_carry is None else stream_carry[-1]
         leaf = GraphPump.propose(walk, ascent, peak, snapshot_tree, arrive[0],
                                  GraphPump.pump_time(walk.model, step))
-        scheduled = walk._choose_round(state, incoming, inputs, snapshot_tree, slots, grammar,
+        reading = inputs
+        if carry.compilation is not None and carry.compilation.examination is not None:
+            from HostReads import free
+            page = carry.compilation.examination
+            if not free(page.image.simulated) or page.image.simulated.any():
+                hypothetical = page.read(s.owner, s.bank.row_ids)
+                field = torch.where(hypothetical.simulated[:, None, None],
+                                    hypothetical.field.to(inputs.current), inputs.current)
+                # Visible to this single choice, never the waking pump or its receipts.
+                reading = inputs.with_cognitive(inputs.cognitive_state().with_symbols(field))
+        scheduled = walk._choose_round(state, incoming, reading, snapshot_tree, slots, grammar,
             buffer, pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live,
             concept_ready=(peak.row >= 0) & (step > 0), leaf=leaf,
             intake_ready=step > 0)

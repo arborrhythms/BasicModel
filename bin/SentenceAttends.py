@@ -1581,9 +1581,12 @@ class Attends:
         world_attention = (getattr(self.model, 'two_way_pump', False) and
                            getattr(self.model, 'world_model_inversion', True))
         parallel = getattr(self.model, 'parallel_wff', False)
+        from IntensionProjection import Inventory, Query, Examination
+        projecting = getattr(self.model.languageSpace, 'project_enabled', False)
         WffRound = WffCompiler = None
-        if parallel:
+        if parallel or projecting:
             import WffRound, WffCompiler
+        if parallel:
             grammar = WffRound.start(grammar)
             s.wff_basis = WffCompiler.projection_basis(
                 self.model, inputs.current, s.codebook_w, grammar[2][0][STMChunks.BUFFER].size(-1))
@@ -1594,11 +1597,15 @@ class Attends:
         else:
             opening = GraphPump.opening(self.model, s, inputs, init_cur_live)
         located = GraphPump.locate(self)
-        if parallel:
+        if parallel or projecting:
             segments = stream_plan.max_packed if stream_plan is not None else 1
             compilation = WffCompiler.start(grammar[2][0], segments,
                                             pool_carry if bind_scorer is not None else None,
                                             pin_tree=getattr(self.model, '_assess_wff_tree', None) is not None)
+            if projecting:
+                inventory = Inventory.open(s.owner, inputs.current, s.codebook_w, grammar[2][0][STMChunks.BLOCK_ENDS])
+                compilation = compilation._replace(query=Query.empty(inputs.current),
+                    examination=Examination.open(inputs.current, opening.expected) if 'imagine' in enabled_tree else None)
             opening = opening._replace(compilation=compilation)
         if stream_carry is not None and buffer.painted is not None and s.has_act:
             opening = opening._replace(completed=GraphPump.blank_segments(buffer.painted, stream_plan.max_packed))
@@ -1975,7 +1982,7 @@ class Attends:
                     selected = tree == op_idx
                     if name in ('wholes', 'parts', 'extend', 'intend', 'visualize', 'imagine'):
                         continue
-                    if name == 'cognize':
+                    if name == 'cognize' or (projecting and name in ('intersection', 'union')):
                         continue
                     operand, changed = self._field_step(name, selected, previous_stm,
                                                         committed_inputs, committed_buffer)
@@ -2133,7 +2140,49 @@ class Attends:
                 net = s.attention_network
                 command = GraphPump.highlight(command, scheduled[-1],
                                               net.encoding._geometry, issuing, heads=scheduled[-2] if net.cortex is not None else None)
+            compiled = effects.state if parallel else None
+            if projecting:
+                import IntensionProjection
+                edited = grammar[2][0]
+                if not parallel:
+                    composer = getattr(getattr(self.model, 'shared_encoding', None), 'wff_composer', None)
+                    compiled = WffCompiler.serial(previous_stm, edited, carry.compilation,
+                                                  node, s.codebook_w, composer)
+                view = WffCompiler.view(edited, compiled.cache)
+                addressed = torch.where(effects.publish, STMChunks.at(view), edits.understand) if parallel else node
+                query = IntensionProjection.request(inventory, view, addressed, carry.compilation.query,
+                    tree == names.index('extend'), tree == names.index('imagine'))
+                if 'intersection' in enabled_tree or 'union' in enabled_tree:
+                    from IntensionProcess import present_stm_root
+                    lhs = committed_inputs.current
+                    rhs = present_stm_root(s.owner, previous_stm, lhs,
+                                           quantize_unidentified=s.quantize_unidentified)
+                    fallback = committed_inputs.previous
+                    if fallback is None:
+                        fallback = torch.zeros_like(lhs)
+                    rhs = torch.where((STMChunks.root(previous_stm) >= 0)[:, None, None],
+                                      rhs.squeeze(2).transpose(0, 1), fallback.to(lhs))
+                    query = IntensionProjection.field_request(query, lhs, rhs,
+                        tree == names.index('intersection'), tree == names.index('union'))
+                command = command._replace(query=query, active=command.active | query.second)
             inputs, buffer, expected, focus, latch = self.model.reverse(command, field=None)
+            if projecting:
+                following, result = IntensionProjection.answer(
+                    inventory, query, focus.transpose(0, 1), IntensionProjection.upper_profile(s.owner, query))
+                if compiled.examination is not None:
+                    image = compiled.examination.record(inventory, view, query,
+                        tree == names.index('imagine'), result, expected)
+                    compiled = compiled._replace(examination=image)
+                compiled = compiled._replace(query=following)
+                published = torch.where(query.projected[:, None, None], query.source, result)
+                simulated = query.projected & (tree == names.index('imagine'))
+                expected = torch.where(simulated[None, :, None], carry.expected, expected)
+                focus = torch.where(simulated[None, :, None], carry.focus, focus)
+                if latch is not None:
+                    latch = torch.where(simulated[:, None, None], 0., latch)
+                visible = (query.projected & ~simulated) | query.second
+                current = torch.where(visible[:, None, None], published.to(inputs.current), inputs.current)
+                inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(current))
             if not self.model.training and len(scheduled) > 11 and scheduled[11] is not None and 'visualize' in enabled_tree:
                 # Explicit replay inspects the committed entry with its
                 # original sensory support, including out-of-window rows.
@@ -2150,7 +2199,7 @@ class Attends:
                 span = STMChunks.gather(previous_stm[STMChunks.REGION], root.clamp_min(0))
                 region = torch.where((intent & (root >= 0))[:, None], span, region)
             outgoing = GraphPump.Pump(expected, focus, motor_feedback, node=node, seed=seed.detach(), region=region,
-                                     compilation=effects.state if parallel else None,
+                                     compilation=compiled,
                                      sensed=torch.where(active[None, :, None],
                                                         ascent[5].values.detach().amax(2).to(carry.sensed),
                                                         carry.sensed))

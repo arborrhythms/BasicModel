@@ -50,6 +50,7 @@ class Temporal(NamedTuple):
     scorer: object
     pool: tuple
     reachable: torch.Tensor
+    superposition: object = None
 
 
 class Bindings(NamedTuple):
@@ -272,6 +273,8 @@ def understand(f: Formula, target: Address, cache: Cache, bindings: Bindings | N
         a, b = take(values, left), take(values, right)
         if plan is None:
             fresh = compose(a, b, f.operator, pair, f.negate, f.weight)
+            if f.identity is not None:
+                fresh = torch.where(f.identity[..., None, None], a, fresh)
         else:
             a = a.gather(2, plan.left[..., None,None].expand_as(a))
             b = b.gather(2, plan.right[..., None,None].expand_as(b))
@@ -293,7 +296,8 @@ def understand(f: Formula, target: Address, cache: Cache, bindings: Bindings | N
             old = pool[4]
             pool = bind_round(pool, temporal.scorer, issue, operand.amax(-1),
                               take(temporal.where, child), truth, take(temporal.orders, child),
-                              capacity=capacity)
+                              capacity=capacity, superposition=temporal.superposition,
+                              episode=f.generation)
             added = pool[4] & ~old
             created = added.any(1)
             picked = added.long().argmax(1)
