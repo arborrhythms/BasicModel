@@ -760,21 +760,21 @@ class Operator:
         # Fixed schedules execute masked tail ticks. The recurrent state
         # freezes on those ticks, but Oja sums are side effects outside it.
         live = getattr(self, 'sample_live', None)
-        if live is not None:
+        tick = getattr(self, 'scan_events', None)
+        if tick is not None:
+            # This list exists only while tracing one round. Capture the
+            # predicate used by the sums, not a mutable scalar clock view.
+            tick.append(live if live is not None else x.new_ones((), dtype=torch.bool))
+        elif live is not None:
             if self.sample_mass is None:
                 self.sample_mass = x.new_full((), self.sample_count if self.samples else 0,
                                               dtype=torch.float32)
-            # A captured scan returns its logical clocks as ordinary carry.
-            # Keep a boolean predicate out of mixed-dtype in-place addition.
-            mass = torch.where(live, self.sample_mass + 1., self.sample_mass)
-            if getattr(self, 'scan_clock', False):
-                self.sample_mass = mass
-            else:
-                self.sample_mass.copy_(mass)
-            x = torch.where(live, x, 0.)
-            y = torch.where(live, y, 0.)
+            self.sample_mass.copy_(torch.where(live, self.sample_mass + 1., self.sample_mass))
         elif getattr(self, 'sample_mass', None) is not None:
             self.sample_mass.add_(1)
+        if live is not None:
+            x = torch.where(live, x, 0.)
+            y = torch.where(live, y, 0.)
         if self.samples:
             u, v = self.samples[0]
             self.sample_count += 1
@@ -1012,21 +1012,29 @@ def counted_scan(page, banks, advance, initial, count, session, *, standalone):
     banks = tuple(op for op in banks if op.sample_mass is not None)
     if not banks:
         return page.repeat(advance, initial, count, session, standalone=standalone)
-    clocks = torch.stack([op.sample_mass for op in banks])
+    clocks = torch.stack([op.sample_mass for op in banks]).int()
 
     def step(state):
-        for bank, old in zip(banks, state[-1].unbind(), strict=True):
-            bank.sample_mass = old
-        updated = advance(state[:-1])
-        return (*updated, torch.stack([op.sample_mass for op in banks]))
+        # Do not split and reassemble the recurrent clock through nine
+        # floating-point views. The only recurrent update is one integer
+        # vector add. Preserve banks with zero or multiple observations.
+        events = [[] for _ in banks]
+        for bank, row in zip(banks, events, strict=True):
+            bank.scan_events = row
+        try:
+            updated = advance(state[:-1])
+        finally:
+            for bank in banks:
+                bank.scan_events = None
+        def increment(row):
+            if not row:
+                return state[-1].new_zeros(())
+            if len(row) == 1:
+                return row[0].int()
+            return torch.stack(row).sum(dtype=torch.int32)
+        return (*updated, state[-1] + torch.stack([increment(row) for row in events]))
 
-    for bank in banks:
-        bank.scan_clock = True
-    try:
-        result = page.repeat(step, (*initial, clocks), count, session, standalone=standalone)
-        clocks = result[-1]
-        return result[:-1]
-    finally:
-        for bank, mass in zip(banks, clocks.unbind(), strict=True):
-            bank.sample_mass = mass
-            bank.scan_clock = False
+    result = page.repeat(step, (*initial, clocks), count, session, standalone=standalone)
+    for bank, mass in zip(banks, result[-1].unbind(), strict=True):
+        bank.sample_mass = mass.float()
+    return result[:-1]
