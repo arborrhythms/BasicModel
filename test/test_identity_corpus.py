@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from identity_corpus import KINDS, PROPERTIES, VERBS, DEST, build, write
+from identity_corpus import KINDS, PROPERTIES, VERBS, DEST, build, curriculum, reading_units, write
 from identity_measurement import control_observation, score_document, summarize
 
 
@@ -26,6 +26,32 @@ def test_saved_corpus_matches_generator_and_keeps_labels_out_of_text(tmp_path):
     train={tuple(p['sentences']) for p,g in pairs if g['split']=='train'}
     held={tuple(p['sentences']) for p,g in pairs if g['split']=='eval'}
     assert train.isdisjoint(held)
+
+
+def test_curriculum_teaches_sentences_that_fit_in_stm_before_those_that_do_not():
+    from xml.etree import ElementTree as ET
+    from identity_corpus import ROOT
+    from identity_measurement import load_split
+    capacity = int(ET.parse(ROOT / 'data/model.xml').find('.//stmCapacity').text)
+    assert [reading_units(s) for s in ('cat .', 'a dog is black .', '')] == [3, 9, 0]
+    for split in ('train', 'biased_train'):
+        texts, _ = load_split(split)
+        ordered = curriculum(texts)
+        length = lambda doc: max(map(reading_units, doc['sentences']))
+        lengths = [length(doc) for doc in ordered]
+        assert lengths == sorted(lengths)
+        fits = [n < capacity for n in lengths]
+        # No overflowing sentence precedes one that fits.
+        assert fits == sorted(fits, reverse=True)
+        # A reordering only: the same documents, each length in generator order.
+        assert sorted(d['id'] for d in ordered) == sorted(d['id'] for d in texts)
+        for n in set(lengths):
+            assert [d['id'] for d in ordered if length(d) == n] == [d['id'] for d in texts if length(d) == n]
+        if split == 'train':
+            # Both kinds are taught, and the generator's own order is not
+            # this one, so the ordering does work.
+            assert any(fits) and not all(fits)
+            assert [d['id'] for d in ordered] != [d['id'] for d in texts]
 
 
 def test_factorial_lessons_and_support_rehearsal_do_not_confuse_missing_factors():

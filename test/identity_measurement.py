@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 import time
 
-from identity_corpus import DEST, ROOT
+from identity_corpus import DEST, ROOT, curriculum
 
 
 def load_split(split, directory=DEST):
@@ -362,6 +362,9 @@ def run(args):
         if not texts:
             raise ValueError('empty Stage 5 evaluation split')
     if args.limit is not None: texts=texts[:args.limit]
+    if getattr(args, 'length_order', True):
+        # Shorter sentences first; ``--train-limit`` then keeps the shortest.
+        train_texts=curriculum(train_texts)
     if args.train_limit is not None: train_texts=train_texts[:args.train_limit]
     args.out.mkdir(parents=True,exist_ok=True)
     results=[]; observed=[]; start=time.monotonic(); trained=0; failure=None
@@ -497,7 +500,7 @@ def run(args):
                             for d in texts]) for name in ('oracle','recent')}
     report=dict(stage5=stage, protocol='native text; no forced reading, binding label supervision or rule retirement',
         seed=args.seed, split=args.split, selected=len(texts), train_split=args.train_split,
-        epochs=args.epochs, training_documents=trained, requested_training_documents=len(train_texts)*args.epochs,
+        epochs=args.epochs, length_order=bool(getattr(args, 'length_order', True)), training_documents=trained, requested_training_documents=len(train_texts)*args.epochs,
         failure=failure, corpus_sha256=corpus_before, seconds=time.monotonic()-start,
         source_manifest=source, component_columns=component_columns,
         held_out_actions=dict(decisions), summary=summarize(results), controls=controls, results=results)
@@ -524,6 +527,8 @@ if __name__=='__main__':
     parser.add_argument('--epochs',type=int,default=0)
     parser.add_argument('--train-split',choices=('train','biased_train'),default='train')
     parser.add_argument('--train-limit',type=int)
+    parser.add_argument('--length-order', action=argparse.BooleanOptionalAction, default=True,
+                        help='teach shorter documents first (default); --no-length-order keeps the generator order')
     args = parser.parse_args()
     if args.seed is None:
         import secrets

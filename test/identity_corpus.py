@@ -186,6 +186,24 @@ def build():
     return [d.finish(i) for i,d in enumerate(docs)]
 
 
+def reading_units(sentence):
+    """The units a reader holds for ``sentence``: its words and the spaces
+    between them, each a root of STM until a reduction joins two."""
+    return max(0, 2 * len(sentence.split()) - 1)
+
+
+def curriculum(texts):
+    """``texts`` with shorter documents first (Alec, 2026-12-23).
+
+    A document is as long as its longest sentence in :func:`reading_units`.
+    Sentences that fit in STM whole come before those that do not, so a
+    reader meets reduction where reading on without it loses nothing, and
+    has learned it before a full STM drops an unjoined root. The order is
+    stable: documents of one length keep the generator's staged order.
+    """
+    return sorted(texts, key=lambda doc: max(map(reading_units, doc['sentences'])))
+
+
 def write(destination=DEST):
     destination.mkdir(parents=True, exist_ok=True)
     rows = build()
