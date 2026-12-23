@@ -72,6 +72,7 @@ class LaneStreamPlan(NamedTuple):
     refill_until: int = 0
     document_end: torch.Tensor | None = None
     latest_start: torch.Tensor | None = None
+    rounds_per_unit: int = 4
 
     def to(self, device) -> LaneStreamPlan:
         """Move tensor fields to ``device`` if needed."""
@@ -85,7 +86,7 @@ class LaneStreamPlan(NamedTuple):
             self.target,
             self.max_packed, self.max_words, self.max_occurrences, self.round_bound, self.refill_until,
             None if self.document_end is None else self.document_end.to(device),
-            None if self.latest_start is None else self.latest_start.to(device),
+            None if self.latest_start is None else self.latest_start.to(device), self.rounds_per_unit,
         )
 
 
@@ -137,7 +138,7 @@ def packed_horizon(widths, caps, ceiling, cutoff=0):
 
 
 def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attention_budget=None,
-                           ring=False, pack_drain=False) -> LaneStreamPlan:
+                           ring=False, pack_drain=False, rounds_per_unit=4) -> LaneStreamPlan:
     """Compute word-index ``[starts, ends)`` spans aligned to the live unit tiler."""
     import Meronomy
 
@@ -203,7 +204,7 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attent
     if ring:
         # Reserve the last slot of every lane for the drain. The final
         # possible admission is the sum of the preceding sentence caps.
-        caps = [[min(attention_budget, 4*n+8) for n in row] for row in widths]
+        caps = [[min(attention_budget, rounds_per_unit * n + 8) for n in row] for row in widths]
         refill_until = max(refill_deadline(brick.target, attention_budget),
                            1 + max(sum(row[:-1]) for row in caps))
         if brick.continuous:
@@ -228,8 +229,8 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attent
             # interval which cannot even cover one sentence cap.
             durations = [n for lane in caps for n in lane]
             if durations and refill_until >= max(durations):
-                bound = min(bound, refill_until + max(durations) - min(12, min(durations)))
-                limits = (4 * (ends - starts) + 8).clamp_max(attention_budget)
+                bound = min(bound, refill_until + max(durations) - min(rounds_per_unit + 8, min(durations)))
+                limits = (rounds_per_unit * (ends - starts) + 8).clamp_max(attention_budget)
                 latest_start = (bound - limits).clamp_max(refill_until - 1)
         if brick.batch_rounds:
             # A lane owns its slot for a whole sentence. Its next start
@@ -237,13 +238,13 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attent
             # Guarantee progress even for a long first sentence.
             first = max(row[0] for row in caps if row)
             bound = min(bound, max(first, brick.batch_rounds))
-            latest_start = bound - (4 * (ends-starts).clamp_min(1) + 8).clamp_max(attention_budget)
+            latest_start = bound - (rounds_per_unit * (ends-starts).clamp_min(1) + 8).clamp_max(attention_budget)
     else:
-        bound = drain_bound(widths, brick.stops_brick, attention_budget) if attention_budget else 0
+        bound = drain_bound(widths, brick.stops_brick, attention_budget, rounds_per_unit) if attention_budget else 0
     if pack_drain and ring and latest_start is not None:
         bound = packed_horizon(widths, caps, bound, brick.rounds_per_commit)
         limits = (ends - starts).clamp_min(int(bool(brick.batch_rounds)))
-        latest_start = torch.minimum(latest_start, bound - (4 * limits + 8).clamp_max(attention_budget))
+        latest_start = torch.minimum(latest_start, bound - (rounds_per_unit * limits + 8).clamp_max(attention_budget))
     if ring and latest_start is not None:
         # Tighten execution only. Do not move the admission cut, which
         # would change the consumed prefix or the weight version.
@@ -256,7 +257,7 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attent
         target=int(brick.target),
         max_packed=S, max_words=max_words, max_occurrences=max_occurrences,
         refill_until=refill_until, document_end=documents,
-        round_bound=bound, latest_start=latest_start,
+        round_bound=bound, latest_start=latest_start, rounds_per_unit=rounds_per_unit,
     )
 
 
@@ -289,14 +290,14 @@ def drain_bound_for_cutoff(caps, cutoff):
     return max(1, last)
 
 
-def drain_bound(widths, stops, attention_budget):
+def drain_bound(widths, stops, attention_budget, rounds_per_unit=4):
     """Upper bound on executed rounds from the host packing manifest alone.
 
     Every target lane must finish by the sum of its sentence caps.
     The last admission is strictly before the earliest such deadline.
     A draining lane can spend at most one more sentence cap after admission.
     """
-    caps = [[min(max(1, attention_budget), 4 * n + 8) for n in lane] for lane in widths]
+    caps = [[min(max(1, attention_budget), rounds_per_unit * n + 8) for n in lane] for lane in widths]
     deadline = min((sum(lane) for lane, stop in zip(caps, stops, strict=True) if stop and lane),
                    default=None)
     if deadline is None:
@@ -304,17 +305,17 @@ def drain_bound(widths, stops, attention_budget):
     return drain_bound_for_cutoff(caps, deadline)
 
 
-def stream_round_budget(attention_budget: int, max_units: int, max_packed: int) -> int:
+def stream_round_budget(attention_budget: int, max_units: int, max_packed: int, rounds_per_unit=4) -> int:
     """Shared compose-loop round budget for multi-sentence stream bricks."""
     packed = max(1, int(max_packed))
     cap = max(1, int(attention_budget)) * packed
-    return min(cap, max(1, 4 * int(max_units) + 8 * packed))
+    return min(cap, max(1, rounds_per_unit * int(max_units) + 8 * packed))
 
 
 def sentence_limits(plan, budget):
     """Compile duration once per admission, including zero for absent slots."""
     slots = torch.arange(plan.max_packed, device=plan.starts.device)
-    cap = (4 * (plan.ends - plan.starts).clamp_min(0) + 8).clamp_max(max(1, budget))
+    cap = (plan.rounds_per_unit * (plan.ends - plan.starts).clamp_min(0) + 8).clamp_max(max(1, budget))
     return torch.where(slots < plan.count[:, None], cap, 0)
 
 
@@ -325,7 +326,7 @@ def stream_sentence_limit(attention_budget: int, plan: LaneStreamPlan,
     safe_idx = sent_idx.clamp(0, S - 1)[:, None]
     units = (plan.ends.gather(1, safe_idx) - plan.starts.gather(1, safe_idx)).squeeze(1).clamp_min(0)
     in_range = sent_idx < plan.count
-    per_sent = (4 * units + 8).clamp(min=1, max=max(1, int(attention_budget)))
+    per_sent = (plan.rounds_per_unit * units + 8).clamp(min=1, max=max(1, int(attention_budget)))
     return torch.where(in_range, per_sent, per_sent.new_zeros(()))
 
 

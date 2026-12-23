@@ -17141,7 +17141,7 @@ class BasicModel(BaseModel):
                             rounds_per_commit=self.dynamic_batch_rounds if cutoff else self.rounds_per_commit)
                        if producer_type is RefillProducer else {})
             producer = producer_type(ds, brick_sentences, workers, self.inputSpace.data.stringTensor, **options,
-                attention_budget=self.attention_budget,
+                attention_budget=self.attention_budget, rounds_per_unit=self.rounds_per_unit,
                 max_words=int(self.occurrence_capacity), word_counter=self.inputSpace.sentence_unit_count,
                 max_bytes=int(self.inputSpace.data.inputLength))
         prefetcher = (
@@ -17276,6 +17276,7 @@ class BasicModel(BaseModel):
                         admit_stage(self, ds, brick.all_sources)
                     plan = build_lane_stream_plan(brick, unit_span_fn=self.inputSpace._unit_span_fn,
                                                   attention_budget=self.attention_budget, ring=ring_training,
+                                                  rounds_per_unit=self.rounds_per_unit,
                                                   pack_drain=getattr(self, 'pack_drain', False))
                     if replay is not None:
                         plan = replay.bind(plan)
@@ -17702,6 +17703,8 @@ class BasicModel(BaseModel):
                                       TheXMLConfig.get("architecture.training.continuousRefill", default=False)))
         self.opening_everything = TheXMLConfig.get("architecture.openingEverything", default=True)
         self.world_model_inversion = TheXMLConfig.get("architecture.worldModelInversion", default=True)
+        # Summit issues perception and motor commands alongside grammar.
+        self.rounds_per_unit = 2 if TheXMLConfig.get("architecture.fourCortices", default=False) else 4
         self.two_way_pump = (TheXMLConfig.get("architecture.twoWayPump", default=False)
                              or TheXMLConfig.get("architecture.fourCortices", default=False))
         self.parallel_wff = TheXMLConfig.get("architecture.parallelWff", default=False)

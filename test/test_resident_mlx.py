@@ -1372,3 +1372,22 @@ def test_native_clock_ports_keep_opening_counts_across_supersteps(monkeypatch, s
                 packet.mlx_page = None
     assert counts.tolist() == [samples] + [samples + 1] * 8
     assert cursor.item() == samples + 1
+
+
+def test_order_zero_records_one_pump_mean_even_in_grad_enabled_trace():
+    from types import SimpleNamespace
+    from Spaces import ConceptualSpace
+    from SigmaPiOperator import Operator
+    op = Operator(torch.eye(4), record=True, lazy=True)
+    op.bounded_samples = True
+    op.sample_live = torch.tensor(True)
+    op.scan_events = []
+    owner = SimpleNamespace(order_zero=SimpleNamespace(_graph_matrix=SimpleNamespace(op=op)),
+                            percept_delay=False, order_zero_field=lambda x, *_: op.forward(x))
+    x = torch.rand(4, 2, 1, 2)
+    with torch.enable_grad():
+        ConceptualSpace._read_percept_lanes(owner, x, range(4), torch.arange(4),
+                                            publish=False, keep=False)
+    assert len(op.scan_events) == op.sample_count == 1
+    assert op.scan_events[0] is op.sample_live
+    torch.testing.assert_close(op.samples[0][0], x.mean((1, 2)), atol=0, rtol=0)

@@ -1384,7 +1384,7 @@ class Teacher:
     def educate_to_age(cls, config, output, target, epochs=2, *, prepare=True, resume=None, baseline=None,
                        vocabulary=False, reinforce=None, guide_recall=True, prior_attempts=None,
                        review=True, batch_size=16, gate=False, reinforcement=None,
-                       no_backprop=True, sigma_pi_cost_critic=True, activation_placement=False, attention_downward=False):
+                       no_backprop=True, sigma_pi_cost_critic=True, activation_placement=False, attention_downward=False, four_cortices=False):
         """Train the first unmet lesson, then certify advances on fresh students."""
         if not no_backprop:
             raise ValueError('noBackprop=false is retired. Omit it to use local learning.')
@@ -1398,11 +1398,16 @@ class Teacher:
         if target not in {age for age, _, _ in chart()} or epochs < 1:
             raise ValueError('choose a measured target age and a positive epoch limit')
         output.mkdir(parents=True, exist_ok=False)
-        if activation_placement or batch_size > 1:
+        if activation_placement or four_cortices or batch_size > 1:
             # The saved recipe is used again for certification. Leave the user's XML untouched.
             from xml.etree import ElementTree
             xml = ElementTree.parse(config)
             arch = xml.find('architecture')
+            if four_cortices:
+                flag = arch.find('fourCortices')
+                if flag is None:
+                    flag = ElementTree.SubElement(arch, 'fourCortices')
+                flag.text = 'true'
             if activation_placement:
                 for key in ('activationPlacement', 'NormalizePercepts'):
                     element = arch.find(key)
@@ -2120,6 +2125,7 @@ def main(argv=None):
     parser.add_argument('--attention-downward', action='store_true')
     parser.add_argument('--activation-placement', action='store_true',
                         help='Use focused placement and normalized sparse orders during training and reload')
+    parser.add_argument('--four-cortices', action='store_true')
     parser.add_argument('--sigma-pi-cost-critic', action='store_true', default=True,
                         help='Use the local per-operator Attention cost critic (always enabled)')
     parser.add_argument('--no-backprop', action='store_true', default=True, help='Local learning during age training and reload')
@@ -2256,7 +2262,8 @@ def main(argv=None):
                 no_backprop=args.no_backprop, sigma_pi_cost_critic=args.sigma_pi_cost_critic,
                 batch_size=args.batch_size, gate=args.gate, resume=args.resume_early,
                 reinforcement=reinforcement,
-                activation_placement=args.activation_placement, attention_downward=args.attention_downward)
+                activation_placement=args.activation_placement, attention_downward=args.attention_downward,
+                four_cortices=args.four_cortices)
         if not args.gate:
             print(report['status'], report.get('first_unmet', ''))
             return int(report['status'] != 'passed')

@@ -16586,3 +16586,234 @@ Ran all 6 sequential Metal gates (plus automatic `3a/3b/3c` parity diagnostics t
 | `alloc` / `driver` | `1,502.9 MiB` / `7,780.0 MiB` | — |
 | `input_reconstruction` | `0.635260` | — |
 | Failure | None | `bin/AttentionRF.py:51` `index_copy_()` `Float` vs `BFloat16` under `MODEL_AMP=bf16` |
+## Summit heads and lag one
+
+Historical results from the preceding branch at `f05458add0`, before reducing the round cap.
+
+CPU, one thread per worker, FP32 eager, autoload off, 7,700 MiB RSS stop per
+worker. Base `7ba29d9c4c`. The opt-in path uses `attentionHeads` (default 1).
+Each head has a signed concept code and an interpolated order. Proprioception
+stores the code shifted to the unit interval and order divided by the maximum
+order. The last two seats report the maximum absolute mind and world errors.
+The fixed control and latch addresses stay put. The old focus seats are unused.
+The operator menu masks both sensory and motor actions, retaining their old
+indices for compatibility. The motor accumulator has one row per sentence,
+independent of duration. Only the final answer charge teaches SummitMotor.
+
+The live two-head echo test counts the ascent, descent and rollover calls,
+compares rollover seats exactly with the next ascent and forbids the old phase
+and direct unit paths. Spatial targeting uses an isolated Order-0 cursor code
+with no object evidence. This tests the route, not learned navigation.
+RC still retains only the opening inverse.
+
+### Fresh learning and packed CPU comparison
+
+`python bin/Teacher.py --model data/MM_early.xml --output "$(mktemp -d)/student" --gate --epochs 2 --min-age 1.00 --four-cortices`
+
+| Fresh reader | Delayed word | Forms | Echo | Age | Seconds | Peak RSS MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| Initial repeated strokes | 0/8 | — | — | 0.00 | 45.56 | 3242.69 |
+| Hold delayed source | 8/8 | 8/8 | 3/19 then 0/19 | 0.75 | 111.21 | 3457.81 |
+| Advance on fresh intake | 8/8 | 8/8 | 19/19 | 1.00 | 48.38 | 3307.25 |
+| Ordered STM and forest credit | 8/8 | 8/8 | 19/19 | 1.00 | 43.10 | 3434.33 |
+
+A held source kept writing new copies of the same word. Repeated pressure
+now lands at the last canvas address until new intake advances the cursor.
+The last reader also scored 10/11 on Felix. No trial was pinned for Teacher.
+
+`python test/bench_tree_pump.py --seed 534061003 --batch-size 48 --sentences-per-brick 4 --dynamic-batch-rounds 120 --parallel-wff --pack-drain --sigma-pi-cost-critic --bricks 2`
+with and without `--four-cortices`. The trial was freshly drawn for comparison.
+Both scheduled 104 ticks per brick. Rounds per completion are summed lane
+rounds divided by completed sentences within that brick. RSS is the process
+peak across both bricks. The first Summit run preceded the motor cursor fix.
+
+| Mode | Brick | Words/s | Lane rounds / completed | Rounds/completion | WFF published | Peak RSS MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| Default | 0 | 8.46 | 4245/106 | 40.05 | 75/75 | 6358.53 |
+| Default | 1 | 6.18 | 4133/112 | 36.90 | 59/59 | 6358.53 |
+| Initial Summit | 0 | 8.07 | 4341/108 | 40.19 | 77/77 | 5118.95 |
+| Initial Summit | 1 | 5.53 | 4188/107 | 39.14 | 51/51 | 5118.95 |
+| Ordered STM | 0 | 8.24 | 4341/108 | 40.19 | 77/77 | 5831.03 |
+| Ordered STM | 1 | 5.52 | 4213/107 | 39.37 | 50/50 | 5831.03 |
+
+The measured Summit brick was slower with fewer completions. Different
+decisions changed the work mix. These two CPU bricks do not establish
+Metal throughput or memory safety.
+
+### Summit identity comparison
+
+`python test/identity_measurement.py --out "$(mktemp -d)/results" --stage5 bind --seed 534061003 --epochs 1 --batch-size 4 --normalize-concepts --two-way-pump --unexplained-mass`
+with and without `--four-cortices`. Both use the same split and trial, 494
+train and 52 held out. The harness reports pronouns under `family` and the
+other 20 cases separately under `rows`. Cells give resolved / correct.
+
+| Reader | Pronoun | Determiner | Conflict | Same kind | Total | Actions | Seconds | Peak MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Legacy two-way | 32/16 | 8/4 | 4/4 | 8/4 | 52/28 | 6480 | 555.71 | 3797.94 |
+| Summit before forest repair | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 | 2018 | 449.72 | 3602.59 |
+| Summit with ordered STM | 32/16 | 8/4 | 4/4 | 8/4 | 52/28 | 6480 | 502.87 | 5591.61 |
+
+Legacy columns were `32=164 35=164 37=1519 52=2786 57=1847`. Before
+repair Summit used only `1=164 57=1854`. All three completed with zero execution errors.
+After repair the histogram was `22=328 28=1276 32=312 35=2796 57=1768`.
+Binding matched the reference on this trial, but the chooser still used all
+6,480 turns.
+
+The prototype had coupled forest credit to the presence of legacy
+phase inputs. This disabled balanced intake sampling, edit charges and
+reservation credit for the new reader. Max pooling also obscured occupied
+root slots. AC now keeps the proposed leaf and up to 15 ordered STM
+occupancies next to 16 content summaries. The critic can learn from the
+same frontier for every operator. The isolated-operand lesson changes only
+these STM seats, leaving the actual head contact and its order untouched.
+
+### Summit regression scope
+
+CPU checks include four cortices, Attention RF, online and identity credit,
+resident MLX reference, Metal gate fixtures, ownership, symbol access and
+the two-way pump. The first run passed 158 tests before the forest repair.
+The repair passed 159 including the ordered STM credit case. Documentation
+links and covers passed 171 tests separately. The zero-drive
+test covers a reader at rest. This is not a guarantee that a trained speaker
+will never babble. Leave `fourCortices=false` until paired Metal validation.
+
+### Summit ArborStudio handoff
+
+Run sequentially in Bash. Gate 1 adds the explicit opt-in fixtures in the
+second arm. The four other programs take the switch directly. Compare
+packed B2/B3 headroom at 0.35, cold graphs below 44 and warm graphs at zero,
+then sample increments, cursor, parameters, credit time and steady speed.
+Keep failures for comparison even if a later command passes.
+
+```bash
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+export PYTHONPATH=/private/tmp/arbor-mx:bin:test
+for mode in default summit; do
+  echo "$mode"
+  flags=()
+  extra=()
+  if [[ $mode == summit ]]; then
+    flags=(--four-cortices)
+    extra=(test/test_four_cortices.py)
+  fi
+  # 1_metal_gates
+  MODEL_COMPILE=none python -m pytest -q test/test_metal_gates.py "${extra[@]}"
+  # 2_packed_wff
+  MODEL_COMPILE=inductor python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 747447410 --sigma-pi-cost-critic --bricks 4 --dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm "${flags[@]}"
+  # 3_parity_sigma_steps
+  MODEL_COMPILE=none python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128 --out "$(mktemp -d)/receipts" "${flags[@]}"
+  # 4_profile_b16
+  MODEL_COMPILE=inductor python test/bench_tree_pump.py --batch-size 16 --sentences-per-brick 4 --seed 1894309717 --sigma-pi-cost-critic --bricks 2 --profile-rounds "${flags[@]}"
+  # 5_speed_fuse8
+  MODEL_COMPILE=mlx-native MLX_MAX_FUSE_DISTANCE=8 BASICMODEL_MLX_SUPERSTEP=4 BASICMODEL_MLX_EVAL_EVERY=16 BASICMODEL_MLX_LAYOUT_CAPACITY=64 python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 1 --sigma-pi-cost-critic --bricks 10 --prewarm-native --require-warm "${flags[@]}"
+done
+```
+
+## Unconditional Summit and scan ownership
+
+Base `ef93270c62`. The opt-in path integrates the [Summit heads](#summit-heads-and-lag-one)
+and reduces the cap from four rounds per unit plus eight to two plus eight.
+Admission, refill, the drain deadline and live sentence limits use the same
+rate. Masked menu columns keep saved operator addresses stable. The wide
+conceptual input uses eight established contacts per row and wide candidates.
+The smaller heads retain their existing local port updates. No additional
+sparsity requirement applies to those heads. Motor pressure starts exactly
+zero and clips nonpositive drive to silence. The heads report back through
+Order 0 at the next ascent. A host list of root addresses transfers together
+and a scalar tick uses a device fill.
+
+CPU FP32 eager, one thread, 7,700 MiB RSS limit per worker. The fresh
+four-cortex Teacher command above passed after reload in 42.34 s at
+3,382.75 MiB. Delayed word and form recognition each scored 8/8, echo
+19/19 and Felix 10/11. Age was 1.00.
+
+The candidate product in Ports uses the output accumulator dtype before
+indexed replacement. Under CPU autocast the product is bf16 and the
+accumulator fp32. A pump sample represents the whole batch. Even a
+grad-enabled capture must not split it into one event per lane. Only the
+ascent records samples in a fixed tick. Later auxiliary reads share weights
+without appending observations. The scan still rejects missing or duplicate
+events and requires a shared live predicate. The Metal-only duplicate was
+not reproduced on CPU before the change, so the offending Metal call site
+remains unconfirmed.
+
+The nine requested suites passed 310 tests in 118.29 s, 2,144.67 MiB
+peak RSS, including CPU bf16 replacement, the grad-enabled two-lane
+observation, the Summit cap and clock, H=2 rollover, spatial aim without an
+object, motor silence, operator eligibility and independent local credit.
+
+```bash
+export BASICMODEL_DEVICE=cpu OMP_NUM_THREADS=1 MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0
+python -m pytest -q test/test_{four_cortices,attention_rf,metal_gates,resident_mlx,viterbi_sigmapi,inverse_sigma_pi,item135_symbol_access,doc_links,document_covers}.py
+# CPU MLX uses mx.set_default_device(mx.cpu) and the corresponding CPU stream in sitecustomize.
+python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128 --unfused-mlx --out /tmp/codex-parity-check
+```
+
+On this CPU the unfused reference and replay agreed on all sample counts
+both before and after isolating the ascent. Replay opened with two observations
+at Order 0 and three for each higher bank. It added 43 then 63 live ticks
+in the two bricks, yielding 45/46 and 65/66 respectively, including the
+Order 1 cursor. Neither brick had a place mismatch. Strict comparison exited
+1 at 5,678.78 MiB. The largest post-update differences below were also
+present before this patch. Matching clocks does not certify learning parity.
+
+| Brick | Sequential reconstruction | Unfused CPU MLX | Largest weight discrepancy |
+|---|---:|---:|---|
+| 0 | 0.6926095485687256 | 0.6926096677780151 | Downward Sigma RF 1.394935e-5 |
+| 1 | 0.5427162647247314 | 0.5427162647247314 | Downward Pi RF 0.07565415 |
+
+The corresponding precommit corrections differ by 0.0279 and 151.3.
+Keep this issue open separately from sample ownership. For the Metal
+recheck use [the command block above](#summit-arborstudio-handoff), including
+the B16 Summit arm. Repeat the parity command with fresh output paths for
+`BASICMODEL_MLX_SUPERSTEP=1`, `MLX_MAX_FUSE_DISTANCE=8` and `--unfused-mlx`
+separately. Require one event per bank per live scan tick.
+
+Additional CPU sweep of Sigma/Pi tail, sentence bricks, continuous refill,
+online and identity credit passed 56 of 57 in 47.64 s. The rollover budget
+fixture expects two completions per lane and got one. It reproduced in
+isolation with the parent modules too. At budget 16 and depth two, the
+legacy producer admits up to 18 + 2 rounds, below two 12-round sentences.
+The Summit rate fits two 10-round sentences. No assertion was relaxed.
+
+The first shortened Stage 5 measurement for fresh trial 1066858470 reported
+0/52 with 3,896 actions (33×1304, 38×1051, 57×1541). Its source check
+rejected the measurement because tests changed during the run. Inspection
+also found eight products trying to cover four bits, making the fourth
+literal always negative. The revised initialization covers all combinations
+of proposed leaf and first two resident roots. Remaining established
+connections begin neutral and can specialize.
+
+A second CPU-only MLX attempt with compilation enabled was stopped after
+about three minutes in the replay worker, still building host kernels
+before the first replay brick. No fused result is claimed. The requested
+unfused run above completed both bricks. The development-model audit
+`InverseLearning.audit_pi_sigma_coverage` includes SparseCritic, the
+OperatorCritic implementation used here. It measures the model-wide
+parameter fraction, not operator accuracy.
+
+Final rerun after critic initialization changed, including its new regression,
+passed **311/311** in 138.36 s at 2,124.30 MiB. Coverage was 0.93599376
+by default and 0.93579493 with Summit, both above 0.93. A second fresh
+Teacher course with Summit passed age 1.00 after reload in 48.90 s at
+3,336.48 MiB, again scoring 8/8, 8/8, 19/19 and Felix 10/11.
+
+Stage 5 repeated the fresh trial with source held fixed. The command was
+`python test/identity_measurement.py --out "$(mktemp -d)/results" --stage5 bind --seed 1066858470 --epochs 1 --batch-size 4 --normalize-concepts --two-way-pump --unexplained-mass --four-cortices`.
+It completed 494 training documents and 52 held out in 404.00 s at
+4,546.17 MiB, with zero execution errors.
+
+| Family | Resolved | Correct |
+|---|---:|---:|
+| Pronoun | 32/32 | 16/32 |
+| Determiner | 8/8 | 4/8 |
+| Conflict | 4/4 | 4/4 |
+| Same kind | 6/8 | 2/8 |
+| Total | 50/52 | 26/52 |
+
+Actions by column were 26×1158, 32×162, 35×162, 38×1043 and 57×1371.
+The 3,896 actions are 39.88% below the historical 6,480. The historical
+trial differed, so this does not isolate the effect of the cap. Two
+same-kind cases remain unresolved relative to the 52/28 reference.
+Keep Summit opt-in pending recovery and Metal verification.

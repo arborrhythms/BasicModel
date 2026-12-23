@@ -52,7 +52,7 @@ def test_four_cortex_live_round(tmp_path, monkeypatch):
     from test_item17_places import nominate
     import Proprioception
     model = lesson(tmp_path, monkeypatch, 'look enqueue act done',
-                   architecture_overrides={'fourCortices': 'true'})
+                   architecture_overrides={'fourCortices': 'true', 'attentionHeads': '2'})
     def forbidden(*args, **kw):
         raise AssertionError('unexpected direct control input')
     try:
@@ -64,10 +64,38 @@ def test_four_cortex_live_round(tmp_path, monkeypatch):
         assert net.critic.inputs == net.width + net.field_width
         monkeypatch.setattr(Proprioception, 'control_phase', forbidden)
         monkeypatch.setattr(net, 'units', forbidden)
-        outputs = []
+        import GraphPump
+        events, outputs = [], []
+        up, down, rollover = GraphPump.cognize, GraphPump.imagine, GraphPump.register
+
+        def ascent(model, tick):
+            events.append(('A', tick.proprio))
+            return up(model, tick)
+
+        def descent(model, tick):
+            events.append(('B', tick.idea))
+            return down(model, tick)
+
+        def publish(*args, **kwargs):
+            result = rollover(*args, **kwargs)
+            events.append(('C', result.seats))
+            return result
+
+        monkeypatch.setattr(GraphPump, 'cognize', ascent)
+        monkeypatch.setattr(GraphPump, 'imagine', descent)
+        monkeypatch.setattr(GraphPump, 'register', publish)
         net.motor.register_forward_hook(lambda m, a, y: outputs.append(y))
         model.understand(model.inputSpace.prepInput(['alpha']))
         assert outputs and not torch.stack(outputs).any()
+        assert net.downward.heads == 2
+        assert ''.join(k for k, _ in events) == 'ABC' * len(outputs)
+        assert len(outputs) > 1
+        for i in range(2, len(events)-1, 3):
+            seats = events[i][1]
+            assert torch.equal(seats, events[i+1][1])
+            assert torch.equal(seats[:, Proprioception.SEATS:-2], events[i-1][1])
+            assert seats[:, :Proprioception.focus_seats().start].any()
+        assert not events[2][1][:, -2:].any()
     finally:
         model.End()
 
@@ -96,3 +124,157 @@ def test_sensory_encounter_does_not_rewrite_opening_inverse():
         ps = conjunction(observed, request, .1)
         assert torch.equal(ps, combine_top_down(observed, request, world_weight(.1)))
         assert torch.equal(rc.prediction, saved)
+
+
+def test_spatial_saccade_without_object_and_order_interpolation():
+    from AttentionRF import SummitHeads
+    from ConceptGeometry import Geometry
+    from GraphPump import summon
+    from Salience import event_band_asked
+    from BasicPercepts import WHERE_WIRES, WHEN_WIRES
+    dim = 1 + WHERE_WIRES + WHEN_WIRES
+    bank = SummitHeads(8, dim, 2, 1)
+    # The first coordinate is .what. Only the first .where wire is lit.
+    codes = torch.eye(dim)[1:2].repeat(2, 1)
+    basis = tuple(codes.split(1))
+    idea = codes[:1].expand(4, -1)[:, None]
+    order = torch.tensor([[0.], [.25], [1.], [0.]], requires_grad=True)
+    idea = idea.clone()
+    idea[-1].neg_()
+    focus = bank.project(idea, order, basis)
+    assert torch.equal(focus[:, :, 0], torch.tensor([[1., 0.], [.75, .25], [0., 1.], [0., 0.]]))
+    assert focus[-1, 0, 1] == 1
+    assert torch.autograd.grad(focus[1, 1, 0], order)[0][1] == 1
+    geo = Geometry(torch.arange(2), torch.ones(2, dtype=torch.bool), torch.arange(2), (1, 1))
+    field = torch.zeros(2, 4, 2)
+    source, changed = summon(field, focus, geo, torch.ones(4, dtype=torch.bool))
+    assert changed.all() and not field.any()
+    cb = SimpleNamespace(W=codes, mereology=SimpleNamespace(percept_width=1, percept_event_width=dim))
+    owner = SimpleNamespace(similarity_codebook=cb, _order_caps=lambda: (1, 1))
+    where = event_band_asked(owner, source.squeeze(2))
+    assert where[0, 0, 0] == 1 and not where[2].any()
+    untouched = torch.rand_like(field)
+    source, changed = summon(untouched, focus * 0, geo, torch.ones(4, dtype=torch.bool))
+    assert torch.equal(source.squeeze(2), untouched) and not changed.any()
+
+
+def test_summit_head_outputs_and_independent_credit():
+    from AttentionRF import SummitHeads
+    bank = SummitHeads(16, 8, 3, 2)
+    x = torch.rand(3, 16)
+    basis = tuple(torch.eye(8) for _ in range(3))
+    current = torch.rand(3, 24, 2)
+    result = bank.read(x, current, basis)
+    assert result[0].shape == result[2].shape == (3, 18)
+    assert not result[1].any()
+    compiled = torch.compile(bank.read, backend='aot_eager', fullgraph=True)
+    torch.testing.assert_close(compiled(x, current, basis), result, atol=0, rtol=0)
+    delta = torch.zeros_like(result[0])
+    delta[:, 0] = 1
+    bank.teach(x, delta, torch.zeros(3, 32), lambda p, d: p.add_(d))
+    idea, order = bank.emit(x)
+    assert idea[:, 0].abs().sum() > 0 and not idea[:, 1].any()
+    assert ((order >= 0) & (order <= 2)).all()
+
+
+def test_summit_replay_cannot_select_look_or_act_and_done_can_paint():
+    from Attention import stage_choices
+    scores = torch.tensor([[16., 1., 2., 0., 32.], [32., 2., 1., 0., 16.]])
+    live = torch.ones(2, dtype=torch.bool)
+    result = stage_choices(scores, torch.ones_like(scores, dtype=torch.bool),
+                           torch.zeros(2, 3), live, live, live,
+                           2, 3, 4, 5, 4, 0., summit_drive=torch.ones(2),
+                           replay_action=torch.tensor([0, 4]))
+    assert result['action'].tolist() == [2, 1]
+    assert result['motor_gain'].eq(1.).all()
+    assert result['stages'].logits[:, 1, [0, 4]].isneginf().all()
+
+
+def test_combined_motor_credit_is_segmented_and_settles_once():
+    from AttentionRF import SummitMotor
+    from ViterbiCredit import OnlineCredit
+    from LocalLearning import LocalTrainingStep
+    mc = SummitMotor(8, 4)
+    x = torch.ones(2, 8)
+    trace = torch.ones(2, len(mc.query.rf_indices))
+    book = OnlineCredit.empty(x, 2, 8, 8)
+    book = book._replace(motor_sum=x.new_zeros(2, 8 + trace.size(1) + 1),
+                         pending=book.pending._replace(active=torch.ones(2, dtype=torch.bool),
+                                                       episode=torch.zeros(2, dtype=torch.long)))
+    for issued in (torch.tensor([True, False]), torch.tensor([True, True])):
+        book = book.accumulate_motor(torch.zeros(2, dtype=torch.long), x, trace, issued)
+    assert book.motor_sum[:, -1].tolist() == [2, 1]
+    assert not mc(x).any()
+    calls = []
+    step = LocalTrainingStep(.01)
+    step.answer = lambda p, delta: calls.append((id(p), delta))
+    net = SimpleNamespace(cortex=True, motor=mc, sigma_pi_critic=True)
+    class Receipt(OnlineCredit):
+        def close(self, session, network, terminal, inverse_weight):
+            return terminal
+    parts = torch.tensor([[.5, .25, 1.], [.5, .25, 0.]])
+    charge = step.attention(net, Receipt(*book), parts)
+    assert charge.eq(.75).all()
+    assert len(calls) == len(set(p for p, _ in calls)) == 4
+    assert any(d.ne(0).any() for _, d in calls)
+
+
+def test_summit_credits_single_operand_from_stm_without_phase_bits():
+    from AttentionRF import Cortex
+    from LookNetwork import Encoded
+    from LocalLearning import LocalTrainingStep
+    # Two STM roots followed by this tick's proposed leaf and a spare.
+    ac = Cortex(SimpleNamespace(rows=32, order_caps=(16, 16), stack=(2, 4), node_width=8))
+    nodes = torch.zeros(3, 4, 8)
+    nodes[:, 0, 4] = 1
+    nodes[1, 1, 4] = 1
+    nodes[2, 2, 4] = 1
+    graph = torch.zeros(3, 32, 2)
+    encoded = Encoded(None, torch.zeros(3, 8), None, None, nodes.flatten(1))
+    h = ac(graph, graph, encoded)
+    assert h[:, ac.frontier][:, :3].tolist() == [[0, 1, 0], [0, 1, 1], [1, 1, 0]]
+    model = SimpleNamespace(cortex=ac, critic=SimpleNamespace(names=('bind',)),
+                            operation_layer=SimpleNamespace(_bind_rules=torch.tensor([True]),
+                              r_apply=0, _rule_menu_columns=torch.tensor([0])))
+    receipt = SimpleNamespace(state=torch.cat((h, torch.rand(3, 8)), 1),
+                              action=torch.zeros(3, dtype=torch.long),
+                              active=torch.ones(3, dtype=torch.bool), cost=torch.ones(3))
+    charge = LocalTrainingStep.binding_charge(model, receipt, 1., 2.)
+    assert charge.tolist() == [-2., 2., 2.]
+
+
+def test_ports_replace_candidate_columns_under_autocast():
+    from AttentionRF import ports
+    bank = ports(16, 8)
+    x = torch.rand(2, 16, dtype=torch.float32)
+    with torch.autocast(x.device.type, dtype=torch.bfloat16):
+        candidate = x @ bank.candidate_weight.T
+        y = bank.project(x)
+    assert candidate.dtype == torch.bfloat16 and y.dtype == x.dtype
+    assert torch.equal(y[:, bank.seats], candidate.float())
+
+
+def test_summit_admission_and_live_clock_agree():
+    from StreamBrick import sentence_limits, stream_sentence_limit, stream_round_budget
+    for rate in (2, 4):
+        plan = SimpleNamespace(rounds_per_unit=rate, count=torch.tensor([2, 1]),
+                               starts=torch.tensor([[0, 3], [0, 0]]), max_packed=2,
+                               ends=torch.tensor([[3, 7], [7, 0]]))
+        caps = sentence_limits(plan, 128)
+        assert caps.tolist() == [[rate*3+8, rate*4+8], [rate*7+8, 0]]
+        assert caps[0].sum() == stream_round_budget(128, 7, 2, rate)
+        for slot in (0, 1):
+            assert torch.equal(caps[:, slot], stream_sentence_limit(
+                128, plan, torch.full((2,), slot)))
+
+
+def test_summit_forest_covers_each_frontier_before_content_credit():
+    from AttentionNetwork import SparseCritic
+    from AttentionRF import Cortex
+    critic = SparseCritic(('bind', 'enqueue'), Cortex.width + 8, 8,
+                          field_width=8, forest=True, phase_width=0)
+    assert critic.forest
+    bit = torch.arange(3)
+    patterns = (torch.arange(8)[:, None] >> bit) % 2
+    assert torch.equal(critic.cost_pi[:, :, :3], (2. * patterns - 1).expand(3, -1, -1))
+    assert torch.count_nonzero(critic.cost_pi[:, :, 3:]) == 0

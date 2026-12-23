@@ -70,6 +70,15 @@ LATCH_ROWS = 16
 FOCUS_SEATS = 64
 
 
+def summit_width(dim, heads):
+    """The two discrepancy scalars follow all heads, after the fixed loop and latch rows."""
+    return (dim + 1) * heads + 2
+
+
+def summit_record(core, heads, errors):
+    return torch.cat((core, heads.detach().to(core), errors.detach().to(core)), -1)
+
+
 def latch_seats():
     """The seats of the model's own rows: the for lanes, then the against
     lanes, the last ``2 * LATCH_ROWS`` seats."""
@@ -369,11 +378,14 @@ class CarriedState(torch.nn.Module):
                 return
             additional = len(heads) if torch.is_tensor(tick) and tick.ndim else 1
             self.reserve_heads(len(heads), additional)
-            heads = self._heads.new_tensor(heads)
+            heads = torch.as_tensor(heads, dtype=self._heads.dtype, device='cpu').to(
+                self._heads.device, non_blocking=True)
         if heads.ndim != 1:
             raise ValueError('sentence heads require one name per stream')
         from TemporalHeads import publish
-        tick = torch.as_tensor(tick, dtype=self._heads.dtype, device=self._heads.device)
+        # A scalar fill needs no separate host upload beside the head vector.
+        tick = (self._heads.new_full((), tick) if isinstance(tick, int) else
+                torch.as_tensor(tick, dtype=self._heads.dtype, device=self._heads.device))
         self._heads.copy_(publish(self._heads, tick, heads.to(self._heads)))
 
     def root_at(self, stream, tick):

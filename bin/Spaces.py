@@ -15528,7 +15528,10 @@ class ConceptualSpace(Space):
         sigma.enable_stated()
         if not sigma.negation.scale:
             sigma.enable_four_route()
-        if self.proprioceptive_rows and hasattr(sigma, 'candidate_weight'):
+        # With Summit these are ordinary inputs from the first encounter.
+        # Legacy readers have a separate encoder and start these rows silent.
+        if (self.proprioceptive_rows and hasattr(sigma, 'candidate_weight')
+                and not TheXMLConfig.get('architecture.fourCortices', default=False)):
             first_proprio = self.proprioceptive_input(0)
             with torch.no_grad():
                 sigma.candidate_weight[:, first_proprio:].zero_()
@@ -15552,6 +15555,9 @@ class ConceptualSpace(Space):
         if held is None:
             from Proprioception import SEATS
             held = SEATS if bool(TheXMLConfig.get('architecture.useProprioception', default=True)) else 0
+            if held and TheXMLConfig.get('architecture.fourCortices', default=False):
+                from Proprioception import summit_width
+                held += summit_width(self.concept_dim, int(TheXMLConfig.get('architecture.attentionHeads', default=1)))
             object.__setattr__(self, '_proprioceptive_rows', held)
         return held
 
@@ -16959,7 +16965,12 @@ class ConceptualSpace(Space):
         # parameter gradient. All streams can read this layout together,
         # each gathering its own row addresses. Otherwise the original
         # accumulation order for shared LDU parameter gradients is kept.
-        batched = getattr(getattr(self, 'order_zero', None), '_inverse_local', False)
+        sigma = getattr(self, 'order_zero', None)
+        op = getattr(getattr(sigma, '_graph_matrix', None), 'op', None)
+        # One bounded pump observation is a mean across the whole batch,
+        # even if the trace is collected with gradient tracking enabled.
+        batched = (getattr(sigma, '_inverse_local', False) or
+                   getattr(op, 'sample_live', None) is not None)
         if not partitioned and getattr(self, 'normalize_percepts', False):
             from SigmaPiOperator import divider
             values, _ = divider(values, bias=getattr(self, 'normalization_bias', False))

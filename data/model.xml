@@ -26,6 +26,7 @@
     <sensoryPermeability>0.1</sensoryPermeability>
     <expectationBeta>0.1</expectationBeta>
     <worldModelInversion>true</worldModelInversion>
+    <attentionHeads>1</attentionHeads>
     <fourCortices>false</fourCortices>
     <twoWayPump>false</twoWayPump>
     <openingEverything>true</openingEverything>

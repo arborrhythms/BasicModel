@@ -223,7 +223,7 @@ class RefillProducer(SentenceProducer):
                 if count == self.group:
                     break
                 continue
-            after = cost + min(budget, 4 * width + 8)
+            after = cost + min(budget, self.bounds.get('rounds_per_unit', 4) * width + 8)
             if count and abs(after - target) > abs(cost - target):
                 break
             cost, words, count = after, words + width, count + 1

@@ -417,7 +417,7 @@ class SentenceStreamDataset(IterableDataset):
 
     def sentence_stream_brick(self, count, *, max_words=None, word_counter=None,
                               max_bytes=None, byte_counter=None, separator=" ",
-                              attention_budget=None, refill_limits=None):
+                              attention_budget=None, refill_limits=None, rounds_per_unit=4):
         """Pack up to ``count`` complete sentences per lane within capacity bounds."""
         from StreamBrick import StreamBrickBatch
 
@@ -495,7 +495,7 @@ class SentenceStreamDataset(IterableDataset):
                     if attention_budget is not None and refill_limits is None:
                         from StreamBrick import refill_deadline
                         deadline = refill_deadline(count, attention_budget)
-                        cost = min(attention_budget, 4 * item_words + 8)
+                        cost = min(attention_budget, rounds_per_unit * item_words + 8)
                         # Admit only full sentences. Reserve an eighth of
                         # one sentence budget for the draining lane. A
                         # first sentence is always admitted in its entirety.
