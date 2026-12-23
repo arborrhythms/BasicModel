@@ -4909,7 +4909,23 @@ def isa_part_op(child, parent, sigma=None):
 # now live above in this module, the remaining ones (Equal/True/False/
 # Swap/Copy/Area/Luminosity/IsaPart) are imported at the top from Layers.
 
+class ProjectLayer(NullLayer):
+    """Preserve the exact operand in STM. The graph face selects neighbors."""
+    rule_name = 'project'
+    predicate_identity = 'project'
+
+    def forward(self, x):
+        return x
+
+    compose = forward
+
+    def project(self, idea, codes, orders, occupied, order, **kwargs):
+        from IntensionProjection import project
+        return project(idea, codes, orders, occupied, order, **kwargs)
+
+
 GRAMMAR_LAYER_CLASSES = {
+    'project': ProjectLayer,
     'add': AddLayer, 'subtract': SubtractLayer, 'multiply': MultiplyLayer, 'divide': DivideLayer,
     'symbolize':    SymbolizeLayer,
     'interpret':    InterpretLayer,
@@ -12040,6 +12056,10 @@ class OperatorControl(nn.Module):
         fragment_names = {name for name, _ in fragments}
 
         def runs(name):
+            # Like tree commands, enable explicit projection by name or
+            # curriculum. Preserve the historical wildcard pump menu.
+            if name == 'project':
+                return name in listed and '-project' not in listed
             group = ALL if name in fragment_names else '*'
             return ((group in listed or name in listed)
                     and '-' + name not in listed and '-' + group not in listed)
@@ -12355,6 +12375,8 @@ class OperatorControl(nn.Module):
         operator once running stays so."""
         canonical = self._canonical_op(name)
         self.rule_available[self.rule_names.index(canonical)] = True
+        if canonical == 'project':
+            self.project_enabled = True
         if canonical in self.TREE_OPERATORS:
             self.tree_available[self.TREE_OPERATORS.index(canonical)] = True
             self.sync_enabled_tree_ops()
@@ -12364,6 +12386,7 @@ class OperatorControl(nn.Module):
         if torch.compiler.is_compiling():
             return
         ta = self.tree_available
+        self.project_enabled = 'project' in self.rule_names and bool(self.runs('project'))
         flags = ta.tolist()
         self._enabled_tree_ops = frozenset(
             name for name, flag in zip(self.TREE_OPERATORS, flags) if flag)

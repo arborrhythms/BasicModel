@@ -19503,3 +19503,158 @@ trip counts. Whether the per-word kernel loop and its chunk proposals are still 
 question for whoever owns the compiled path; the tests were not rewritten to pass.
 
 `… -m pytest -q test/test_push_gate.py test/test_doc_links.py test/test_document_covers.py test/test_item135_symbol_access.py`: 186 passed.
+
+### Item 0.9 delegated credit and explicit projection (2026-12-23)
+
+Branch `codex/item09-hierarchical-credit-and-projection` started from
+`ecbc843874`. The local CPU runs used `BASICMODEL_DEVICE=cpu`,
+`MODEL_COMPILE=none`, `MODEL_AMP=off`, `BASIC_AUTOLOAD=0`, one OpenMP
+and MKL thread each, and `PYTHONPATH=bin:test`.
+
+**Which choice paid?** Before `b5c3b878e9`, a downstream error of 0.8
+gave the outer bind witness 0.215625 while the inner route charged 0.415625.
+The regression test now checks an inner price of 0.4 and an outer price of 0.4 + 0.015625 = 0.415625. A beneficial
+signed adjustment can cancel a normalized bid down to zero. MTM owns
+one identity module and restores the earlier split checkpoint. Changes
+`42ff02ade1` and `e63db298ab` cover parallel reservations, chain reuse
+and a linked look whose observation arrives on the following tick.
+The concurrent motor witness keeps its own target. Accepted strokes use
+the motor residual and remember uses the change in coverage loss.
+The tests exercise addressed option costs and episode boundaries. They
+do not establish Stage 5 graduation or independently measure every
+operand selector and receptive-field port.
+
+**Which field was read?** `59a7b778b5` adds explicit unary `project` and
+`7153d59612` preserves opposition outside spatial contacts and restricts
+part and whole answers to candidate seats. Name `project` in
+`rulesAvailable` or call `make_available('project')` to enable this path.
+The historical wildcard menu stays unchanged. The new rule reserves
+two formal ports and one operator seat. Serial edits and parallel reads
+share the STM idea and readiness view when enabled. The default neighbor
+budget is four occupied seats per pole at the resolved order. The
+all-seated CPU shortcut and compiled conditional bypass similarity search.
+No accelerator timing for that shortcut is claimed.
+
+The projection tests cover two streams with different referents, negation,
+one-stream invalidation, separate descents on consecutive ticks, and
+candidate and contact evidence. The ice example uses controlled fields
+and checks that an asserted predicate takes precedence over a conflicting
+default. The pump smoke test opens the operators in serial and parallel
+under the accelerator host-read rules. A trained reader independently
+choosing the entire ice sequence remains an end-to-end check.
+
+**CPU verification.** Production changes through `e63db298ab` and
+the mixed-stream receipt test in `f2280d14b3` were checked separately.
+
+- `.venv/bin/python test/check_ring_parity.py --engine resident-cpu --rounds 32 --unexplained-mass --audit-sigma-steps 128` exited 0 with exact sequential tick parity for two bricks in both default (trial 778597952) and `--four-cortices` (trial 3858688259). The standard workload uses the historical menu.
+- `test_item09_projection.py::test_projected_stream_contributes_no_world_error_alongside_waking_stream` passed in 13.36 s. With controlled sensory and conceptual inputs, the projected stream contributed zero Sigma and log-Pi error while the adjacent waking stream retained its errors.
+- `test_push_gate.py`, `test_doc_links.py`, `test_document_covers.py` and `test_item135_symbol_access.py` passed 187/187 in 77.97 s.
+- `.venv/bin/python bin/Teacher.py --model data/MM_early.xml --gate --epochs 2 --min-age 1.00` exited 0 at age 1.00 in 232.88 s. One word and form recognition each scored 8/8, echo 19/19 and Felix 10/11.
+- The combined CPU regression run passed 256/256 in 279.04 s. The command below reproduces this selection at `e63db298ab`. At the branch tip it also includes the additional mixed-stream test.
+
+```sh
+.venv/bin/python -m pytest -q \
+  test/test_item09_projection.py test/test_item09_hierarchy.py test/test_identity_credit.py \
+  test/test_mtm_superposition_and_triangulation.py test/test_item09_attention.py \
+  test/test_item09_slots.py test/test_memory_cache.py test/test_four_cortices.py \
+  test/test_online_credit.py test/test_attention_rf.py test/test_grammar_schema.py \
+  test/test_grammar_checkpoint.py test/test_code_mereology.py test/test_item09_operator_seats.py \
+  test/test_parallel_wff.py test/test_generated_extension.py test/test_item10_order_contract.py \
+  test/test_shared_imagination.py test/test_intension_process.py::test_intension_process_compiles_fullgraph_cpu
+```
+
+Antigravity still needs to run live `make age_gate speed_gate` on ArborStudio before merging.
+
+### Item 0.9 Attention phases and Metal opening checks (2026-12-23)
+
+Branch `codex/item09-attention-phases-and-metal` builds on `a6d7f33100`.
+`dac827cabd` adds the opt-in `BASICMODEL_INCREMENTAL_AC=1` path.
+At the end of Ascent, MTM first settles cross-order contributions. The
+cortex folds the resulting orders in address order, carrying the earlier
+winner across tied split patches. The Summit uses one learned projection
+and one local update. A simulated view can replace the input at the Summit,
+so examination retains the whole-field path. This schedule does not yet
+overlap GPU work with production of the next order. Bound formal arguments
+now follow the allocator through checkpoint restore. Kept operation counts
+use a device column and retain their checkpoint format.
+
+`aaf8793fe6` adds `--compare-attention` to the ring check and
+`--audit-critic` to the pump benchmark. The latter reports per-brick
+credit deltas and tracks LTM rows by durable name across compaction.
+The Metal opening shares eager integer fine phases and uses the MPS
+adjacent-pair reduction for 256 × 8 float32 member norms only. The larger
+32768 × 8 control agreed with the existing MLX reduction. Use
+`BASICMODEL_MLX_FIRST_DIFF=mps` for per-operation MPS comparisons on
+resident pages traced with CPU metadata.
+
+#### ArborStudio measurements
+
+- MPS reading, expiration and restore checks passed (5 tests in 85.96 s).
+  The four final phase tests passed in 3.85 s, including a device LTM
+  save/reload and exact eager and compiled MLX member norms.
+- Early paired MLX-native admission run, B=4 S=2, four cortices, trial
+  856305843, shared member draws, four bricks. Whole-field and incremental
+  ran at 6.95 and 8.31 timed words/s respectively. Each had 111 timed
+  words of 146 total, 32 sentences and three rebuilds. Per-brick lane
+  work, reconstruction and critic reports agreed. Both credited 776
+  events across 32 labels including idle and enqueue. Occupied LTM names
+  grew 24 → 46 → 63 → 84 with no departures. Python-visible backing
+  storage after collection was 965.96 → 965.44 → 966.83 → 975.71 MiB
+  in both runs. This short run measures admission and cannot establish
+  steady throughput, exhaustive operator coverage or a memory plateau.
+- Same-engine MLX-native ring trial 1162567915 diverged on parameters
+  in both bricks. A whole-field vs whole-field control on the same trial
+  also diverged. Brick 0 critic Π precommit peak was 5.96e-8 paired
+  and 1.19e-7 in the control. Neither comparison reported reconstruction
+  differences. Keep the incremental path opt-in.
+- On Summit trial 2729036946 the initial resident vs native run differed
+  on parameters in both bricks and reconstruction in Brick 1. Brick 0
+  Π order 0 input step peak was 1.9073486328125e-6. Replaying the opening
+  against MPS isolated a 1.4901161193847656e-8 norm gap in
+  `MemberCut.observe_ordered`. With the paired reduction the first
+  mismatch advanced to `mm_4`, the updated weighted codes, shapes
+  (1, 256) × (256, 8), peak 2.9802322387695312e-8. This local comparison
+  does not establish that the product causes all later differences.
+
+#### CPU verification
+
+- With `BASICMODEL_INCREMENTAL_AC=1`, 145 passed in 94.89 s across
+  Item 0.9 phases, Attention, hierarchy, projection, Metal fixtures,
+  dispatch, argument checkpoint bytes, parts and closing, coordinate
+  registry, parallel WFF, attention RF, online credit, four cortices,
+  slots and memory cache. The two retained-reading cases also passed
+  in the earlier wider run. Its tree flag fixture lacked the project
+  rule catalogue and passed after the fixture declared its act-only menu.
+- The independent resident MLX, phase and Metal fixture run passed 80
+  tests in 25.61 s. These counts overlap.
+- `bin/Teacher.py --model data/MM_early.xml --gate --epochs 2 --min-age 1.00`
+  passed on CPU including save, fresh restore and reassessment after
+  removing a stale write to the bound argument mapping.
+- `test/check_ring_parity.py --engine resident-cpu --compare-attention --four-cortices --rounds 32 --unexplained-mass --audit-sigma-steps 128`
+  matched exactly over two bricks on trials 3549127686 and 796145524.
+  The second run asserts that both intended cortex methods executed.
+- Push gate, documentation links and covers, and symbol access passed
+  187 tests in 30.11 s.
+
+- Grammar checkpoint migration, argument concepts and formal arguments passed
+  27 tests in 17.75 s.
+
+#### Fresh strict Metal checks
+
+Run `test/check_ring_parity.py --engine mlx-brick --native-reference --rounds 32 --unexplained-mass --audit-sigma-steps 128 --sigma-order 0 --audit-coverage --audit-contenders 12 15 --audit-pi-order 0`
+with and without `--four-cortices`. Each trial uses a new output path.
+
+- Four cortices, trial 1330745213, exit 1. Reconstruction and parameters
+  differed in both bricks. Source, counts, strokes, ring, MTM, receipts
+  and sample shape matched. The largest absolute differences were
+  6.103515625e-5 in Brick 0 precommit Π order 1 y and 1.678466796875e-4
+  in Brick 1 precommit Π order 0 y. Order 0 Σ recorded zero support
+  flips in both bricks.
+- Default, trial 1977459634, exit 1. Brick 0 reconstruction matched
+  exactly but parameters differed. The order 0 Σ consume record at
+  sample 1, lane 0, column 0 was 1 native and 2 resident. Inspect that
+  discrete difference separately. Brick 1 reconstruction was
+  0.8802510499954224 native and 0.8802815675735474 resident. Peak
+  parameter difference was 9.1552734375e-5 in precommit Π order 2 y.
+  Both bricks had zero order 0 Σ support flips and matching strokes,
+  ring and MTM. No tolerance changes. Strict parity remains open.

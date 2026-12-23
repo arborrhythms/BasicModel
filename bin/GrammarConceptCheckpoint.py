@@ -361,7 +361,7 @@ def prepare(model, state, structural, vocab, training=None):
         if id(module) in seen:
             continue
         seen.add(id(module))
-        module.concepts = dict(allocator['formal_arguments'])
+        # Bound readers follow the restored native allocator directly.
         module.seats.by_name = {name: replace(seat, concept=allocator['operator_concepts'][name])
                                 for name, seat in module.seats.by_name.items()}
         module.seats.by_concept = {seat.concept: seat for seat in module.seats.by_name.values()}

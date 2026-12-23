@@ -1125,12 +1125,23 @@ class WhenStartDurationEncoding(Encoding):
         self.rung_ratio = self.maxVal // short
         self.div_lf = 2 * math.pi / self.maxVal
         self.div_hf = 2 * math.pi / short
+        self._fine_phases = None
         self.capacity = int(capacity)
         return self
 
     def decode_index(self, encoded):
         return _ladder_index(encoded, self.maxVal, self.period_hf,
                              self.div_lf, self.div_hf)
+
+    def prepare_fine_phases(self, device):
+        """Share the exact integer time code across eager and resident Metal."""
+        period = round(self.period_hf)
+        if period < 1 or period > 65536 or abs(self.period_hf - period) >= 1e-6:
+            return
+        table = getattr(self, '_fine_phases', None)
+        if table is None or table.device != device:
+            angle = torch.arange(period, dtype=torch.float32, device=device) * self.div_hf
+            self._fine_phases = torch.stack((angle.sin(), angle.cos()), -1)
 
     def encode(self, start):
         """Encode onset(s) to the 4-dim two-pair ladder. ONE quantity --
@@ -1141,6 +1152,11 @@ class WhenStartDurationEncoding(Encoding):
         if not isinstance(start, torch.Tensor):
             start = torch.as_tensor(start, device=TheDevice.get())
         a_lf = _ladder_phase(start, self.maxVal, self.div_lf)
+        table = getattr(self, '_fine_phases', None)
+        if table is not None and not start.is_floating_point() and table.device == start.device:
+            index = torch.remainder(start, len(table)).long()
+            fine = table.index_select(0, index.flatten()).view(*index.shape, 2)
+            return unsigned_phase(torch.cat((torch.stack((a_lf.sin(), a_lf.cos()), -1), fine), -1))
         a_hf = _ladder_phase(start, self.period_hf, self.div_hf)
         return unsigned_phase(torch.stack((torch.sin(a_lf), torch.cos(a_lf),
                             torch.sin(a_hf), torch.cos(a_hf)), dim=-1))
@@ -17883,6 +17899,8 @@ class ConceptualSpace(Space):
         if learning is not None:
             from GraphPump import WorldReceipts, altered_rows
             valid = tick.active & before.current.ne(0).any((1, 2))
+            if tick.query is not None:
+                valid = valid & ~tick.query.active
             higher = WorldReceipts(learning, valid, altered_rows(tick))
         down, = Salience.imagine(self, (source,),
                                  previous=(None if prior is None else prior.transpose(0, 1),),

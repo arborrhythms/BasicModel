@@ -95,6 +95,7 @@
       <rule orders="i j:max(i,j)" stm="field" sentence="S S:REL">O1 = internalIdentity(I1, I2)</rule>
       <rule orders="i j:max(i,j)" stm="field" sentence="S S:REL">O1 = externalIdentity(I1, I2)</rule>
       <rule orders="i j:max(i,j)" stm="field" sentence="S S:REL">O1 = referentialIdentity(I1, I2)</rule>
+      <rule orders="k:k" head="I1" sentence="S:I1">O1 = project(I1)</rule>
     </compose>
     <thought>
       <rule>O1 = recall(I1)</rule>

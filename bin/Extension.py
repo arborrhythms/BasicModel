@@ -81,7 +81,7 @@ NARROW = frozenset(('intersection', 'modifier', 'marker',
 JOIN = frozenset(('union', 'disjunction', 'sigma', 'max'))
 DETERMINERS = frozenset(('definite', 'definite_unary', 'lower', 'lower_unary', 'universal', 'some'))
 CONTENT = frozenset(('pending', 'preposition', 'preposition_unary', 'surface', 'surface_unary', 'sign',
-    'symbolize', 'interpret', 'bind', 'lift', 'swap', 'generic', 'equal',
+    'symbolize', 'interpret', 'project', 'bind', 'lift', 'swap', 'generic', 'equal',
     'implies', 'focus', 'add', 'subtract', 'multiply', 'divide',
     'sum', 'product', 'synthesize', 'assertPart', 'change', 'verb', 'modifier'))
 
@@ -128,9 +128,9 @@ def project_reference(owner, reference, rows, *, downward):
     return ConceptSet(ids, evidence)
 
 
-def boundary_witnesses(owner, left, right):
-    """Shared faces of grounded unit cells in a registered spatial domain."""
-    empty = ConceptSet(left.ids[:0], left.values[:0])
+def boundary_edges(owner, ids):
+    """Build the directed contact list once, outside any captured descent."""
+    empty = ids.new_empty((0, 2))
     basic = getattr(owner, 'basic_percepts', None)
     registry = getattr(owner, 'where_registry', None)
     if basic is None or registry is None or not len(basic.place_rows):
@@ -146,7 +146,7 @@ def boundary_witnesses(owner, left, right):
     entries = [(seat, allocator.brought.get(percept, size)) for percept, seat in places.seats.items()]
     if not entries:
         return empty
-    place_seats, concept_seats = left.ids.new_tensor(entries).T
+    place_seats, concept_seats = ids.new_tensor(entries).T
     names_at, _ = seated_names(allocator, size, concept_seats)
     safe_seats = torch.where((concept_seats >= 0) & (concept_seats < size), concept_seats, size)
     names = names_at.index_select(0, safe_seats)
@@ -173,7 +173,13 @@ def boundary_witnesses(owner, left, right):
         return empty
     offsets = torch.arange(len(groups), device=names.device) - (counts.cumsum(0) - counts)[groups]
     forward = torch.stack((starts[groups], names_at[first_at[groups] + offsets]), -1)
-    ends = torch.cat((forward, forward.flip(-1)))
+    return torch.cat((forward, forward.flip(-1)))
+
+
+def boundary_witnesses(owner, left, right):
+    """Shared faces of grounded unit cells in a registered spatial domain."""
+    empty = ConceptSet(left.ids[:0], left.values[:0])
+    ends = boundary_edges(owner, left.ids)
     first, second = left.aligned(ends[:, 0]), right.aligned(ends[:, 1])
     witnessed = first.ne(0).any(-1) & second.ne(0).any(-1)
     ends = ends[witnessed]

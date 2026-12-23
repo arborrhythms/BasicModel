@@ -63,6 +63,7 @@ def test_tree_flags_are_read_before_recording_and_refresh_between_bricks(monkeyp
 
     class Language:
         TREE_OPERATORS = ('act',)
+        rule_names = ('act',)
         tree_available = torch.tensor([False])
         parts_of_speech = NS(prepare_values=lambda: None)
         enabled_tree_operators = LanguageSpace.enabled_tree_operators

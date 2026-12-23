@@ -250,6 +250,15 @@ def _lower(mx, op, args, kw, dtype, shape):
         keep = a[2] if len(a) > 2 else False
         axes = (a[1] or None) if len(a) > 1 else None
         if not a or a[0] == 2:
+            # MemberCut's small float32 MPS kernel reduces adjacent
+            # pairs. Larger matrices use a different reduction order.
+            if (x.shape == (256, 8) and x.dtype == mx.float32 and
+                    axes is not None and tuple(axes) in ((-1,), (1,))):
+                squares = x * x
+                pairs = squares[:, ::2] + squares[:, 1::2]
+                halves = pairs[:, ::2] + pairs[:, 1::2]
+                length = mx.sqrt(halves[:, :1] + halves[:, 1:])
+                return length if keep else length[:, 0]
             return mx.sqrt(mx.sum(x * x, axis=axes, keepdims=keep))
         return mx.linalg.norm(x, ord=a[0], axis=axes, keepdims=keep)
     if op == "_softmax":
@@ -452,7 +461,7 @@ def _check_lowering(node, args, kwargs, result, convert):
         if not torch.is_tensor(x):
             continue
         y = convert(y)
-        where = f"{node.name} ({target}) output {i}"
+        where = f"{node.name} ({target}) output {i} reference={x.device}"
         if x.shape != y.shape or x.dtype != y.dtype:
             raise RuntimeError(f"{where} ATen {x.shape} {x.dtype}, MLX {y.shape} {y.dtype}")
         if x.device != y.device:
@@ -462,7 +471,8 @@ def _check_lowering(node, args, kwargs, result, convert):
             first = int((x != y).int().argmax())
             peak = (x.double() - y.double()).abs().amax().item()
             raise RuntimeError(f"{where} flat[{first}] ATen={x[first].item()} "
-                               f"MLX={y[first].item()} max_abs={peak} inputs={node.args}")
+                               f"MLX={y[first].item()} max_abs={peak} inputs={node.args} "
+                               f"shapes={[tuple(t.shape) for t in tree_leaves(operands) if torch.is_tensor(t)]}")
 
 
 def compile_step(step, inputs, *, loop=None, round_methods=None, allow_superstep=True):
@@ -488,10 +498,15 @@ def compile_step(step, inputs, *, loop=None, round_methods=None, allow_superstep
                          for x in specs)
         advance = compiled_round(loop.step, examples, round_methods)
 
-    audit = os.getenv('BASICMODEL_MLX_FIRST_DIFF') == '1'
-    device = inputs[0].device
+    # Whole-brick FX tracing uses CPU specs even when the actual
+    # sequential kernels run on MPS. Select the comparison device explicitly.
+    audit_mode = os.getenv('BASICMODEL_MLX_FIRST_DIFF')
+    audit = audit_mode in ('1', 'mps')
+    device = torch.device('mps') if audit_mode == 'mps' else inputs[0].device
 
     def reference_input(x):
+        if isinstance(x, torch.device) and audit_mode == 'mps':
+            return device
         if not isinstance(x, mx.array):
             return x
         mx.eval(x)

@@ -254,7 +254,7 @@ def execute(args, sequential):
             pump_trace.append((rounds.turn, rounds.history))
         return result
 
-    compiled = not sequential or args.native_reference
+    compiled = not sequential or args.native_reference or args.compare_attention
     if compiled and args.unfused_mlx:
         # This worker is disposable. Keep the same page, Metal device,
         # lowering, draw order and superstep, changing only mx.compile.
@@ -674,7 +674,21 @@ def execute(args, sequential):
         argv.append('--unexplained-mass')
     if args.parallel_wff:
         argv.append('--parallel-wff')
-    with patch.object(sys,'argv',argv), patch.object(Attends,'run',observed), \
+    from contextlib import nullcontext
+    attention_probe = nullcontext()
+    if args.compare_attention:
+        from AttentionRF import Cortex
+        method = 'forward' if sequential else 'ascend'
+        original_read = getattr(Cortex, method)
+        observed_read = False
+
+        def mark_read(*a, **kw):
+            nonlocal observed_read
+            observed_read = True
+            return original_read(*a, **kw)
+
+        attention_probe = patch.object(Cortex, method, mark_read)
+    with attention_probe, patch.object(sys,'argv',argv), patch.object(Attends,'run',observed), \
             patch.object(MemberCut,'_generator',generator), patch.object(BasicModel,'runBatch',capture), \
             patch.object(ContinuousBrick,'run',unexpected_vm if compiled else ticks):
         if args.cpu_bf16:
@@ -686,6 +700,8 @@ def execute(args, sequential):
                 bench_tree_pump.main()
         else:
             bench_tree_pump.main()
+    if args.compare_attention and not observed_read:
+        raise RuntimeError(f'Attention comparison never exercised Cortex.{method}')
     if len(records) != args.bricks:
         raise RuntimeError('incomplete brick accounting')
     (args.out/(args.mode+'.json')).write_text(json.dumps(records))
@@ -735,6 +751,8 @@ def main():
     p.add_argument('--trial',type=int)
     p.add_argument('--native-reference', action='store_true',
                    help='compare mlx-brick directly to mlx-native instead of eager ticks')
+    p.add_argument('--compare-attention', action='store_true',
+                   help='compare whole-field and order-wise Attention on the same engine')
     p.add_argument('--mode',choices=('sequential','replay'))
     args = p.parse_args()
     if args.audit_contenders is not None:
@@ -744,6 +762,9 @@ def main():
         args.audit_contenders = [0, 1]
     if args.audit_pi_order is not None and not args.audit_sigma_steps:
         p.error('--audit-pi-order requires --audit-sigma-steps')
+    if args.compare_attention and (not args.four_cortices or args.native_reference or
+                                   args.engine not in ('mlx-native', 'mlx-brick', 'resident-cpu')):
+        p.error('--compare-attention needs --four-cortices and a single native or resident engine')
     if args.native_reference and args.engine != 'mlx-brick':
         p.error('--native-reference requires --engine mlx-brick')
     if args.unfused_mlx and args.engine not in ('mlx-native', 'mlx-brick'):
@@ -774,13 +795,17 @@ def main():
         reference = 'mlx-native' if args.native_reference else 'none'
         backend = reference if mode == 'sequential' else (
             'mlx' if args.engine.startswith('reference') else args.engine)
+        extra = {}
+        if args.compare_attention:
+            backend = args.engine
+            extra['BASICMODEL_INCREMENTAL_AC'] = str(int(mode == 'replay'))
         if backend == 'scan-cpu':
             backend = 'mlx-native'
         if backend in ('resident-cpu', 'stages-cpu'):
             backend = 'mlx-brick'
         with (args.out/(mode+'.log')).open('w') as log:
             subprocess.run([sys.executable, __file__, *sys.argv[1:], '--trial', str(trial), '--mode',mode],
-                           env=dict(os.environ,PYTHONHASHSEED=str(trial),MODEL_COMPILE=backend), check=True,
+                           env=dict(os.environ,PYTHONHASHSEED=str(trial),MODEL_COMPILE=backend, **extra), check=True,
                            stdout=log, stderr=subprocess.STDOUT)
         pages.append(json.loads((args.out/(mode+'.json')).read_text()))
     for i in range(len(pages[0])):
@@ -797,6 +822,8 @@ def main():
     if differences:
         raise SystemExit(f'Ring divergence {differences}')
     label = 'mlx-native' if args.native_reference else 'sequential tick'
+    if args.compare_attention:
+        label = f'{args.engine} whole-field vs incremental Attention'
     print(f'Exact {label} parity',len(pages[0]),'bricks')
 
 
