@@ -1585,6 +1585,12 @@ class BaseModel(Mereology, nn.Module):
     `_walk_reverse`, `_derivation_path`, `_leaf_path_trust`, etc.)
     from :class:`Mereology`.  See ``bin/Mereology.py``.
     """
+    # Read-only views for external teaching programs and legacy checkpoints.
+    # The live model owns only Attention and never stores a second control.
+    @property
+    def languageSpace(self):
+        return self.attention.control
+
     @property
     def attention_network(self):
         return self.attention.network
@@ -18465,8 +18471,6 @@ class BasicModel(BaseModel):
         self.ltm._temporal_owner = weakref.ref(self.stm.proprioception)
         self.register_load_state_dict_post_hook(self._revive_ltm_post_load)
         attention.bind(self.symbolSpace, self.stm)
-        # Non-registering compatibility handle for incremental caller migration.
-        object.__setattr__(self, 'languageSpace', attention.control)
         # Bind the grammar's native VP identities once during construction.
         # Forming a selected linguistic meaning later is pure: it reuses these
         # addresses and must never allocate a concept or write memory at a
@@ -18480,7 +18484,7 @@ class BasicModel(BaseModel):
         # The thought candidates read which operators run from the language
         # space's flags (ThoughtStream.candidates); a reference, not a
         # submodule.
-        object.__setattr__(self.grammatical_thoughts, '_rule_owner', self.languageSpace)
+        object.__setattr__(self.grammatical_thoughts, '_rule_owner', self.attention.control)
         from MemoryIndex import configure_model_index
         configure_model_index(self, self.ltm)
 
@@ -19402,7 +19406,7 @@ class BasicModel(BaseModel):
     def _stage_reconstruction_teacher(self):
         """Stage detached surface targets before any compiled sentence body."""
         self._occupation_word_table = None
-        self.languageSpace.parts_of_speech.prepare_values()
+        self.attention.control.parts_of_speech.prepare_values()
         trace = self._reconstruction_stack()
         isp = getattr(self, "inputSpace", None)
         if trace is None or isp is None or not getattr(self, "word_brackets", False):
@@ -19418,7 +19422,7 @@ class BasicModel(BaseModel):
                 and tuple(word_mask.shape) == tuple(word_ids.shape)):
             trace.store_words(word_ids, word_mask & (word_ids >= 0))
             if torch.is_tensor(leaves):
-                self._occupation_word_table = self.languageSpace.parts_of_speech.argument_scores(word_ids, leaves)
+                self._occupation_word_table = self.attention.control.parts_of_speech.argument_scores(word_ids, leaves)
         part_ids = getattr(isp, "_ar_word_part_ids", None)
         part_mask = getattr(isp, "_ar_word_part_mask", None)
         if (torch.is_tensor(part_ids) and part_ids.dim() == 3
@@ -19445,7 +19449,7 @@ class BasicModel(BaseModel):
             unary_rule_ids=unary, binary_rule_ids=binary)
         active = getattr(self.inputSpace, '_word_active_mask', None)
         trace._choice_sentence_ids = trace._last_sentence_id = None
-        trace._relative_rule_ids = self.languageSpace._relative_cs_rule_ids
+        trace._relative_rule_ids = self.attention.control._relative_cs_rule_ids
         if torch.is_tensor(active) and active.shape == (int(batch), int(word_width)):
             trace._choice_sentence_ids, _, trace._last_sentence_id = self._compose_round_owners(
                 trace._choice_rule_ids)
@@ -19798,7 +19802,7 @@ class BasicModel(BaseModel):
             selected = last if word is None else word_column(sentences, word)[:, None]
             valid = valid & (owners == selected)
         from Language import sentence_anchor_mask
-        return self.languageSpace.relative_from_choices(ids, valid,
+        return self.attention.control.relative_from_choices(ids, valid,
             sentence_anchor_mask(owner, B, device=device))
 
     def _stm_reduce_to_single_S(self):
@@ -20878,7 +20882,7 @@ class BasicModel(BaseModel):
         within = columns < width
         ids = trace._choice_rule_ids.gather(1, columns.clamp_max(width - 1))
         valid = trace._choice_mask.gather(1, columns.clamp_max(width - 1)) & within
-        n = int(self.languageSpace._n_rules)
+        n = int(self.attention.control._n_rules)
         counts = b_result.symbolic_snapshot.new_zeros(ids.shape[0], n)
         legal = valid & (ids >= 0) & (ids < n)
         counts = counts.scatter_add(1, ids.clamp(0, max(0, n - 1)), legal.to(counts.dtype))
@@ -21330,7 +21334,7 @@ class BasicModel(BaseModel):
             cloned = False
             for b, entry in enumerate(sid_programs):
                 if (entry is not None and not entry.interpret_forced and row_depths[b] > 0
-                        and not well_formed(self.languageSpace, entry, len(entry.leaves), forced=False)):
+                        and not well_formed(self.attention.control, entry, len(entry.leaves), forced=False)):
                     if not admit and not cloned:
                         lang_depths = lang_depths.clone()
                         cloned = True
@@ -21387,13 +21391,13 @@ class BasicModel(BaseModel):
             depth_list = [max(0, depth) for depth in row_depths]
             payloads = [slots[b, :depth] if depth else None for b, depth in enumerate(depth_list)]
             meanings, observed, observed_depths, layout, roles = _boundary_observation_view(
-                self.languageSpace, registry, entries, payloads, depth_list, clauses=clauses)
+                self.attention.control, registry, entries, payloads, depth_list, clauses=clauses)
         else:
             payloads = [None if value is None else value.clause.slots
                         for value in comprehensions]
             depth_list = [0 if value is None else len(value.clause.slots) for value in comprehensions]
             meanings, observed, observed_depths, layout, roles = _boundary_observation_view(
-                self.languageSpace, registry, entries, payloads, depth_list,
+                self.attention.control, registry, entries, payloads, depth_list,
                 clauses=clauses, completed=[None if value is None else value.clause for value in comprehensions])
             for row, (value, clause) in enumerate(zip(comprehensions, clauses, strict=True)):
                 if clause is not None and (value is None or clause is not value.clause
@@ -21450,12 +21454,12 @@ class BasicModel(BaseModel):
                 # including the occupied argument seats. Preview teaches no seat.
                 with torch.no_grad():
                     field = kept_field(understanding_field)
-                    speech = self.languageSpace.parts_of_speech
+                    speech = self.attention.control.parts_of_speech
                     fragments = getattr(self, '_sentence_fragment_leaves', None) or ()
                     for b, program in enumerate(entries):
                         if program is not None:
-                            field = speech.observe_kept(program, self.languageSpace._compose_binary_rules,
-                                self.languageSpace._compose_unary_rules, field=field, stream=b,
+                            field = speech.observe_kept(program, self.attention.control._compose_binary_rules,
+                                self.attention.control._compose_unary_rules, field=field, stream=b,
                                 nodes=fragments[b] if b < len(fragments) else (), preview=True)
                     episode = select(field, resolver.store.episodic_capacity, active)
             populated = [b for b, clause in enumerate(clauses) if clause is not None]
@@ -21534,7 +21538,7 @@ class BasicModel(BaseModel):
         return field.source_positions(row, valid=record.word_valid[row])
 
     def _student_compose_states(self, record, row):
-        lesson = getattr(self.languageSpace, '_compose_lesson_states', None)
+        lesson = getattr(self.attention.control, '_compose_lesson_states', None)
         if lesson is None:
             return None
         return lesson.sentence(row, self._sentence_leaf_positions(record, row),
@@ -21621,7 +21625,7 @@ class BasicModel(BaseModel):
                               torch.zeros(B, dtype=torch.bool, device=root.device), lang[11].to(root) * 0)
         if getattr(self, 'equality_loss_weight', 0.) > 0:
             from EqualityLearning import cost as equality_cost
-            equal_cost, equal_counts = equality_cost(self.languageSpace,
+            equal_cost, equal_counts = equality_cost(self.attention.control,
                 observation['comprehensions'], active, root)
             self._last_equality_learning = dict(cost=equal_cost.detach(), counts=equal_counts)
             # This observed comparison has no expectation-owned parameter.
@@ -21981,11 +21985,11 @@ class BasicModel(BaseModel):
         self._publish_sentence_scratch(state)
         # A fragment's leaf is a node, not a word: no word fills its seats.
         fragments = getattr(self, '_sentence_fragment_leaves', None) or ()
-        with self.languageSpace.parts_of_speech.batch_word_ids(entries):
+        with self.attention.control.parts_of_speech.batch_word_ids(entries):
             for b, program in enumerate(entries):
                 if program is not None:
-                    kept_field = self.languageSpace.parts_of_speech.observe_kept(program,
-                        self.languageSpace._compose_binary_rules, self.languageSpace._compose_unary_rules,
+                    kept_field = self.attention.control.parts_of_speech.observe_kept(program,
+                        self.attention.control._compose_binary_rules, self.attention.control._compose_unary_rules,
                         field=kept_field, stream=b, placements=False,
                         nodes=fragments[b] if b < len(fragments) else ())
         stage(self, sid, active, kept_field)
@@ -22028,7 +22032,7 @@ class BasicModel(BaseModel):
                 concepts = partial.word_ids if partial.word_ids is not None else partial.concept_ids
                 ideas.to(device=partial.leaves.device, dtype=partial.leaves.dtype)
                 ideas.prepare(store, partial.tree, {})
-                partial.tree.write_edges(ideas, concepts, partial.symbol_where, partial.symbol_when, self.languageSpace)
+                partial.tree.write_edges(ideas, concepts, partial.symbol_where, partial.symbol_when, self.attention.control)
                 from ReadingMemory import commit
                 head, = commit([ideas], [partial.tree.trace.head], store)
                 from Memory import OCCURRENCE
@@ -22092,8 +22096,8 @@ class BasicModel(BaseModel):
                         resolver.commit(reference_plan, row, written_clauses[b],
                             document=document, position=position,
                             training=bool(self._sentence_training),
-                            verb_action=self.languageSpace.verb_action(), errors=self._sentence_close_errors,
-                            modifier_action=self.languageSpace.modifier_action(),
+                            verb_action=self.attention.control.verb_action(), errors=self._sentence_close_errors,
+                            modifier_action=self.attention.control.modifier_action(),
                             reading=entries[b])
                         state = (resolver.committed_chunks(state[0],reference_plan,written_clauses[b],stream=b),
                                  state[1],state[2])
@@ -22248,12 +22252,12 @@ class BasicModel(BaseModel):
         self._last_closing_thoughts = tuple(closed_thoughts)
         self._sentence_fields[sid] = tuple(replace(field, thought_completed=True)
             if field is not None else None for field in fields)
-        self.languageSpace.parts_of_speech.prepare_values()
+        self.attention.control.parts_of_speech.prepare_values()
         table = getattr(self, '_occupation_word_table', None)
         if table is not None:
             # A packed batch may continue with another sentence. Refresh at
             # this eager admission boundary, after both trials have finished.
-            table.copy_(self.languageSpace.parts_of_speech.argument_scores(
+            table.copy_(self.attention.control.parts_of_speech.argument_scores(
                 word_view(self.inputSpace, 'concept_ids'), table))
         state = self._clause_end_state(state, sid, view['clauses'], row_addresses, written_clauses)
         state = self._discard_sentence_record(state, active)
@@ -22517,7 +22521,7 @@ class BasicModel(BaseModel):
                              owner.definitions.objects(word) if target in retained_ids)
             associations = [v for pair in sorted(pairs) for v in pair]
             lexical_capacity = max(collections.Counter(word for word, _ in pairs).values(), default=0)
-            arguments = self.languageSpace.parts_of_speech
+            arguments = self.attention.control.parts_of_speech
             literals = arguments.members('surface_argin1') if 'surface_argin1' in arguments.index else ()
             packet = torch.tensor([*inventory, *associations, *literals], device='cpu', dtype=ids.dtype)
             inventory, associations, literals = packet.to(ids.device, non_blocking=True).split(
@@ -22591,7 +22595,7 @@ class BasicModel(BaseModel):
             questions = getattr(self, '_active_what_questions', None)
             # The answer batch retains the last questions for diagnostics, but installs
             # their grammar context only for the duration of its own forward.
-            if questions and getattr(self.languageSpace, '_what_context', None) is not None:
+            if questions and getattr(self.attention.control, '_what_context', None) is not None:
                 context, detail = self._what_grammar_context(questions, device=words.device, dtype=words.dtype)
                 for module in self.symbolSpace.modules():
                     if hasattr(module, '_what_context'):
@@ -22684,14 +22688,14 @@ class BasicModel(BaseModel):
                 from ImagePercepts import charge as charge_image
                 charge_image(self, self._opening_errors, sid, opened, present)
             from SentenceAttends import Attends
-            self.languageSpace._compose_primed_bank = self._sentence_primed_bank
+            self.attention.control._compose_primed_bank = self._sentence_primed_bank
             pool = self._concept_owner().mtm
             packed_free, free_count = pool.pack_free_transient_ids(device=stm[0].device)
-            self.languageSpace._free_transient_ids[:pool.capacity].copy_(packed_free)
-            self.languageSpace._free_transient_count = free_count
-            pending = self.languageSpace.chunk_journal.pending_ids
+            self.attention.control._free_transient_ids[:pool.capacity].copy_(packed_free)
+            self.attention.control._free_transient_count = free_count
+            pending = self.attention.control.chunk_journal.pending_ids
             pool.reference_ledger.write_pending_ids(pending)
-            self.languageSpace.stage_verb_groups(resolver, self.inputSpace._ar_word_concept_ids, stm[0])
+            self.attention.control.stage_verb_groups(resolver, self.inputSpace._ar_word_concept_ids, stm[0])
             zero_cursor = torch.zeros_like(lang[30]) if len(lang) > 30 else torch.zeros(B, dtype=torch.long, device=words.device)
             lang = (*lang[:19], lang[19].new_empty(B, 0, 0), lang[20].new_empty(B, 0, 0),
                     lang[21].new_empty(B, 0, 2), *lang[22:25],
@@ -22763,7 +22767,7 @@ class BasicModel(BaseModel):
                     # without connecting it to a previous optimizer version.
                     restored = tuple(_carries_with_grad(bank) for bank in before)
                     self._restore_sentence_state(restored)
-                    self.languageSpace._reference_bank = reference_bank
+                    self.attention.control._reference_bank = reference_bank
                     field = None
                     if field_enabled:
                         from SentenceAttention import SentenceField
@@ -22946,7 +22950,7 @@ class BasicModel(BaseModel):
                             and getattr(looks, 'articulation', None) is not None):
                         looks.articulation.loss(self, painted=looks._painted)
                     if looks._local_decisions is not None and self._inverse_session.active:
-                        self._inverse_session.attention(self.attention_network, looks._local_decisions, parts,
+                        self._inverse_session.attention(self.attention.network, looks._local_decisions, parts,
                                                         answer=path.answer_error)
                 if single:
                     single_costs = path_objectives(path, present,
@@ -22961,7 +22965,7 @@ class BasicModel(BaseModel):
                 reconstruction = path.reconstruction
             finally:
                 self._attention_meters = sentence_meters
-                self.languageSpace.__dict__.pop('_legality_prep_cache', None)
+                self.attention.control.__dict__.pop('_legality_prep_cache', None)
                 if reducer is not None:
                     reducer._expectation_prime = None
                     reducer._symbol_expectation_read = None
@@ -23097,7 +23101,7 @@ class BasicModel(BaseModel):
                     if not torch.compiler.is_compiling() and (observation.get('_tensor_only') or bool(r_valid.any())):
                         self._pending_direct_remembers = tuple(
                             t.detach() for t in remembered[:REM_VALID + 1])
-                        if self.training and getattr(self.attention_network, 'sigma_pi_critic', False):
+                        if self.training and getattr(self.attention.network, 'sigma_pi_critic', False):
                             self._pending_direct_remembers += (remembered[-3].detach(),)
                 chosen = self._commit_sentence(chosen, sid, present, observation)
                 opening_cost = self.__dict__.get('_sentence_opening_costs', {}).pop(int(sid), None)
@@ -23237,7 +23241,7 @@ class BasicModel(BaseModel):
         stm = cs.CSLang
         words = isp._ar_embedded_N
         occupations = getattr(self, '_occupation_word_table', None)
-        argument_count = len(self.languageSpace.parts_of_speech.arguments)
+        argument_count = len(self.attention.control.parts_of_speech.arguments)
         if occupations is None:
             occupations = words.new_zeros(*words.shape[:2], argument_count)
         if occupations.shape != (*words.shape[:2], argument_count):
@@ -23266,11 +23270,11 @@ class BasicModel(BaseModel):
         lookup_atoms = getattr(isp, '_ar_concept_lookup_atoms', None)
         word_property_weights = getattr(ws, '_staged_word_primitive_counts', None)
         from FormCentroids import stage as stage_form_wholes
-        self.languageSpace._form_wholes = (stage_form_wholes(ws, basic=self._concept_owner().basic_percepts,
+        self.attention.control._form_wholes = (stage_form_wholes(ws, basic=self._concept_owner().basic_percepts,
             word_rows=isp._ar_basic_percept_ids,
             candidates=() if getattr(isp, '_ar_empty_lexicon', False) else None) if any(
             getattr(getattr(op, 'gl', op), 'meaning_layout', None) is not None
-            for op in self.languageSpace._tree_layer(2).ops) else None)
+            for op in self.attention.control._tree_layer(2).ops) else None)
         reference_codes = getattr(isp, '_ar_percept_reference_codes', None)
         reference_roles = getattr(isp, '_ar_percept_reference_roles', None)
         part_reference_vectors = getattr(isp, '_ar_part_reference_vectors', None)
@@ -23319,7 +23323,7 @@ class BasicModel(BaseModel):
         reducer = self._stm_reducer()
         interpretation = self._concept_owner().interpret
         from Layers import signed_lanes
-        language = self.languageSpace
+        language = self.attention.control
         n_rules = int(language._n_rules)
         trace = self._reconstruction_stack()
         choices = trace.choices() if trace is not None else (None,) * 3
@@ -24736,7 +24740,7 @@ class BasicModel(BaseModel):
         # "[1016] at version 1" backward crash). The per-word fire exists
         # for the RULE BOOKKEEPING (current_rules); the boundary fire
         # keeps the gradient role.
-        self.languageSpace.forward(snap.detach().clone())
+        self.attention.control.forward(snap.detach().clone())
 
     def _chart_compose_at_C(self, stage_idx=0):
         """Fire the signal router at C-space_role over
@@ -24783,7 +24787,7 @@ class BasicModel(BaseModel):
         # LanguageSpace schedules the existing SymbolSpace-owned parser and
         # returns its reduction plan. CS remains the only owner that commits
         # any conceptual/STM mutation from that plan.
-        self.languageSpace.forward(snap)
+        self.attention.control.forward(snap)
 
     def _reverse_seed_snapshot(self, seed):
         """Return a ``[B, N, D]`` idea snapshot from reverse's seed, if any."""
@@ -25174,7 +25178,7 @@ class BasicModel(BaseModel):
 
     def _grammar_reverse_ops(self):
         """Declared binary generate hosts that support a dictionary witness."""
-        language = self.languageSpace
+        language = self.attention.control
         result = []
         seen = set()
         for name, operation in zip(language._generate_binary_names,

@@ -606,9 +606,19 @@ class Attention(nn.Module):
         from CognitiveState import CognitiveState
         return CognitiveState(**fields)
 
-    def read(self, walk, cognitive, held_stack, leaf, inputs, open_rows, critic):
-        """Coactivate the current field before the cortex reads it."""
+    def ascend(self, walk, cognitive):
+        """Finalize conceptual orders after the last cross-order MTM contribution."""
         cognitive = walk.model.mtm.summit_coactivate(cognitive)
+        fields = self.network.cortex.ascend(*cognitive.conceptual_fields(),
+            beta=walk.model.expectation_beta, alpha=float(getattr(walk.model, 'attention_alpha', 0.0)))
+        return cognitive, fields
+
+    def read(self, walk, cognitive, held_stack, leaf, inputs, open_rows, critic, ac=None):
+        """Coactivate the current field before the cortex reads it."""
+        if ac is None:
+            cognitive = walk.model.mtm.summit_coactivate(cognitive)
+        else:
+            cognitive, fields = ac
         net = self.network
         summit = getattr(net, 'cortex', None)
         highlight = ()
@@ -624,7 +634,10 @@ class Attention(nn.Module):
             else:
                 session = getattr(walk.model, '_inverse_session', None)
                 submit = session.expectation if net.training and session is not None and session.active else None
-                hidden = summit(*cognitive.conceptual_fields(), encoded, submit, open_rows,
+                if ac is not None:
+                    hidden = summit.finish(fields, encoded, submit, open_rows)
+                else:
+                    hidden = summit(*cognitive.conceptual_fields(), encoded, submit, open_rows,
                                 beta=walk.model.expectation_beta,
                                 alpha=float(getattr(walk.model, 'attention_alpha', 0.0)))
             if summit is not None:
@@ -640,7 +653,7 @@ class Attention(nn.Module):
         return encoded, prepared, highlight, hidden
 
     def step(self, walk, ascent, state, incoming, inputs, slots, grammar, buffer,
-                carry, parallel, stream_carry, arrive, active, cur_live, pool_carry, rem_carry):
+                carry, parallel, stream_carry, arrive, active, cur_live, pool_carry, rem_carry, ac=None):
         """Choose on the incoming STM. Descent commits the next attention."""
         import GraphPump
         import WffCompiler
@@ -668,5 +681,5 @@ class Attention(nn.Module):
         scheduled = walk._choose_round(state, incoming, reading, snapshot_tree, slots, grammar,
             buffer, pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live,
             concept_ready=(peak.row >= 0) & (step > 0), leaf=leaf,
-            intake_ready=step > 0)
+            intake_ready=step > 0, ac=ac)
         return SummitDecision(eligible, peak, snapshot_tree, step, leaf, scheduled)
