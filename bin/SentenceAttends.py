@@ -1868,7 +1868,6 @@ class Attends:
                     self.model, state.chooser, rule, column, grammar, inputs)
                 pushing = pushing & ~STMChunks.held(grammar[2][0]).all(-1) & (missed == 0)
                 grammar = WffRound.spill(grammar, pushing)
-            arrival_stm = grammar[2][0]
             grammar, pushing = GraphPump.enqueue(self, leaf, peak, pushing, grammar, arrive[1])
             word = torch.where(pushing, peak.place, -1)
             if peak.occurrence is None:
@@ -2082,15 +2081,6 @@ class Attends:
             failed_ops = failed_ops + failures
             if local_costs:
                 cost = immediate + failures.float() * self.model.languageSpace.illegal_operator_cost
-                if arrival_stm is not None and len(arrival_stm) > STMChunks.RECENCY:
-                    # An arrival on a full tree discards its least recent
-                    # root, whose words were never joined. The loop allows
-                    # it and executes it as before; the learner prices the
-                    # lost root as it prices an edit that joins nothing, so
-                    # joining before reading on is the cheaper order.
-                    discarded = (pushing & ~STMChunks.room(arrival_stm) & (arrival_stm[STMChunks.DEPTH] > 0)
-                                 & (STMChunks.lowest_recency_root(arrival_stm) >= 0))
-                    cost = cost + discarded.float() * self.model.languageSpace.illegal_operator_cost
                 if mental is not None:
                     cost = cost + mental
                 if not parallel:

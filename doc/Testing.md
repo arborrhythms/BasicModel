@@ -18603,3 +18603,12 @@ question of who writes the conditioner is raised to Gemini in `todo.md`.
 `test_compiled_understanding_captures_explicit_sentence_products` carries the suite's
 `intermittent` mark with its cause.
 `RUN_SLOW=1 … -m pytest test/test_output_walk.py`: 30 passed, 1 xfailed, 1 xpassed (the intermittent test passed on this run); the four gate files: 185 passed.
+
+**Direction (Alec, 2026-12-23): the charge on a dropped root is withdrawn.** `bin/SentenceAttends.py`
+and `test/test_identity_credit.py` are back at `4753b989ff`, so this branch changes no library
+file and needs no Metal gate. The reading-order failure is to be met by curriculum instead:
+sentences shorter than 8 words first, so that reductions are learned before STM forces them. The
+trial tables above remain as the measurement of what the charge did. For Felix, Alec names three
+sub-goals (a known intensity-modality object in the input; `this` bound to it temporarily; it bound
+to `Felix` permanently); the lesson is text only (`bin/TeachingMaterials.py:306`), so the first is
+already unmet.
