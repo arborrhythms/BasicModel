@@ -15296,6 +15296,75 @@ MODEL_COMPILE=inductor python test/bench_tree_pump.py --batch-size 48 --sentence
 python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128 --out "$(mktemp -d)/receipts"
 ```
 
+### Item 0.9 sentence heads and held-out work
+
+**2026-12-23, base `aecd76bc43`.** The [operator audit](plans/2026-12-23-operator-seat-audit.md)
+at `35b22e22bf` covers seven shipped grammars. Its test compares each face
+against the grammar inventory and checks the three reservation counts.
+It does not establish that removing an input preserves behavior.
+
+**Sentence heads (`bc1d47fdc9`).** Host lists of independent clocks and
+heads share an upload. Shared ticks insert or replace one row. Mixed clocks
+sort tick keys alone and write by stream. The table times `TemporalHeads.publish`
+alone in microseconds per call with 96 streams, 1,024 reserved rows, every
+even tick below 1,024 present and signed random heads. The scalar inserts
+tick 31. Vector clocks sample ticks in [0, 1024). Each pair used identical
+inputs and equal outputs. Five batches of 100 calls, CPU minimum and
+synchronized local Apple M2 MPS median.
+
+| Device | Shared tick before → after | Mixed ticks before → after |
+| --- | ---: | ---: |
+| CPU | 711.52 → 125.73 | 711.44 → 150.73 |
+| MPS | 671.59 → 219.11 | 627.23 → 361.45 |
+
+The four focused suites (`test_item09_operator_seats`, `test_item09_action_budget`,
+`test_operator_effects`, `test_sentence_batch_retention`) passed 35/35 in
+18.88 s. Resident CPU parity with 32 rounds, unexplained mass and 128
+audited Sigma steps reported exact sequential tick parity for two bricks
+each on default (1639593714) and four cortices (2414913723). After the
+host-list change both passed again (4076830946 and 142216263 respectively).
+An additional 500 random batches per device on CPU and MPS matched the
+base implementation exactly, alternating scalar and vector clocks.
+ArborStudio SSH was unreachable.
+Whole-brick speed and Metal parity remain unmeasured here.
+
+The reading and retention rerun passed 37/37 in 28.70 s. An earlier run
+had 34 passes and one surface mismatch on eight repetitions of “is”
+(`test_looks_extend_one_head_and_commit_it_once`). That case passed alone on
+both base and branch. The expanded operator run with `test_parts_of_speech`
+passed 39 cases. The fixture skipped two restoration cases even with
+`RUN_SLOW=1 RUN_TRAINED=1` because `np_definite` and `np_description` lack
+registered producers. Push gate, doc links, covers and symbol access passed
+187/187.
+
+**Held-out work (`35b22e22bf`).** In the historical 52 resolved / 28 correct
+runs below, trial 1401876676 selected column 1 (`done`) 164 times in
+2,812 actions. Trial 4022152768 never selected it in 6,480 actions.
+Both counts held with binding off and on. The extra 3,668 actions accompany
+a change in termination. The two trials cannot isolate a TD effect.
+
+Running `test/stage5_round_trace.py --summarize` again on 11 existing CPU
+traces counted work through first `done`, including refusals and excluding
+padding. Each trace had 494 training examples and 164 held-out sentences
+in 52 documents. No lane selected `done`. Totals matched the saved results.
+The newer grade covers 32 pronouns, so compare work within these traces.
+
+| Revision and mode | Trial IDs | Resolved / correct per trial | Actions | After first successful bind |
+| --- | --- | ---: | ---: | ---: |
+| `a152229d74` default | 4112092685, 310607564, 2187348198, 1942317549 | 32 / 16 | 6,480 | 3,732 |
+| `a152229d74` default | 1261949159, 1317815894 | 0 / 0 | 6,480 | 0 |
+| `a152229d74` four cortices | 2167727508, 4176497576, 1950918896 | 32 / 16 | 3,896 | 1,148 |
+| `723df96888` default | 318516502, 1712140674 | 32 / 16 | 6,480 | 3,732 |
+
+All nine resolving trials used 2,748 actions through first success across
+164 lanes. Each trial repeated a single operator thereafter. Four default
+trials refused every repetition (`implies`, `referentialIdentity`, `part`,
+`modifier`). Two accepted them (`lower_unary`, `marker`). Four-cortex
+trials accepted `not`, `interpret` or `measure`. This accounts for all
+2,584 extra actions in the resolving default traces. Next compare the legal
+`done` bid and the repeating operator after success on paired weights.
+The historical histograms alone cannot identify the first successful tick.
+
 ### Lag-1 dyadic attention
 
 One fresh CPU trial (1401876676), 494 training documents and 52 held out,

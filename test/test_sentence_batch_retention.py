@@ -239,3 +239,50 @@ def test_retained_rows_keep_stream_names_local_and_translate_referent_chains(dev
             assert roots[b].tolist() == list(expected[b % 4])
             first += len(ideas)
     assert operations[0] == operations[1]
+
+
+def test_shared_tick_partial_rewrites_match_per_stream_merge(device):
+    from TemporalHeads import publish
+
+    rows = torch.full((5, 7), -1, device=device, dtype=torch.long)
+    def shared(rows, tick, heads):
+        return publish(rows, tick, heads)
+    scalar = torch.compile(shared, fullgraph=True, backend='eager')
+    for tick, names in [(7, [15, -9, 0, 17]), (3, [-1, 21]), (12, [2, 3, 4, 5, 6, 7]),
+                        (5, [31, 32]), (4, [-3]), (7, [0, -1, 16]), (24, [-1, 0])]:
+        heads = rows.new_tensor(names)
+        when = rows.new_tensor(tick)
+        expected = publish(rows, when.expand_as(heads), heads)
+        updated = scalar(rows, when, heads)
+        assert torch.equal(updated, expected)
+        rows = updated
+    assert rows[:, 0].tolist() == [3, 4, 5, 7, 12]
+    assert rows[3].tolist() == [7, 15, -9, 16, 17, -1, -1]
+
+
+def test_temporal_heads_random_stream_batches_match_coordinate_map(device):
+    from TemporalHeads import publish
+
+    rows = torch.full((11, 33), -1, device=device, dtype=torch.long)
+    expected = {}
+    for width in (32, 7, 1, 19, 32):
+        ticks = torch.randint(11, (width,), device=device)
+        names = torch.randint(-12, 13, (width,), device=device)
+        for stream, (tick, name) in enumerate(zip(ticks.tolist(), names.tolist(), strict=True)):
+            if name not in (0, -1):
+                expected.setdefault(tick, [-1] * 32)[stream] = name
+        rows = publish(rows, ticks, names)
+        assert rows.tolist() == [[tick, *expected[tick]] for tick in sorted(expected)] + [
+            [-1] * 33 for _ in range(11 - len(expected))]
+
+
+def test_host_head_batch_reserves_all_distinct_ticks(device):
+    from Proprioception import CarriedState
+
+    state = CarriedState().to(device)
+    ticks = list(reversed(range(32)))
+    heads = [i + 1 if i % 2 else -i - 2 for i in range(32)]
+    state.publish_heads(ticks, heads)
+    assert state.root_at(torch.arange(32, device=device), ticks).tolist() == heads
+    state.publish_heads(torch.tensor(ticks), [-1, 0] + heads[2:])
+    assert state.root_at(torch.arange(32, device=device), ticks).tolist() == heads
