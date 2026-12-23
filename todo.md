@@ -42,19 +42,21 @@ Metal and check robustness across trials, especially the 16/32 pronouns.
 **Item 1.0 sign-off** · [Local-only training and ArborStudio verification](doc/Testing.md#item-10-local-only-training-and-resident-replay).
 Local learning is the default. Keep twoWayPump, parallel WFF and dynamic
 refill opt-in pending hardware verification. In the
-[ArborStudio re-verification (`de6790a7ad`)](doc/Testing.md#arborstudio-re-verification-de6790a7ad),
-`1_metal_gates` **passed** (`26/26`, `atol=0, rtol=0`), `4_profile_b16`
-**passed** (**`40.69 w/s`**, `alloc=1,502.9 MiB`, Core 3 **`659.32 ms`**
-[`3.8×` vs `a563ea7c94`]), `5_speed_fuse8` **passed** (**`B0 204.98 w/s`**,
-**`177.50 w/s` steady B1–B9**, `0` warm rebuilds, `alloc=2,798–2,962 MiB`,
-`driver=8,101–8,117 MiB`, `mlx_pk=4,494.5 MiB` at load `2.48–2.76`), and
-`FieldReverse.py:786` OOM **cleared**. Two Metal blockers remain:
-`2_packed_wff` passes Brick 0 (`29` graphs, `30.97 w/s`) and Brick 1 (`0`
-warm graphs, `61.68 w/s`, `drv=9,804 MiB`) then OOMs on Brick 2 at
-`bin/WffCompiler.py:56` (`pinned`, `8.00 + 1.59 GiB`, `400 MiB` request),
-and `3_parity_sigma_steps` reproduces the Metal/fused-MLX-only `+45/+65`
-`sigma.0.count` and `+1` `sigma.1..4` / `pi.0..3` mismatch (`45/90`,
-`65/130`, `46/47`, `66/67`).
+[ArborStudio re-verification (`7ba29d9c4c`)](doc/Testing.md#arborstudio-re-verification-7ba29d9c4c),
+`1_metal_gates` **passed** (`31/31`), **`2_packed_wff` PASSED all 4 bricks**
+(`B0 32.27 w/s`, `29` cold graphs; `B1–B3` `0` warm graphs, **`58.17 w/s`
+steady**, `wff=277/277`, `alloc=3,108–3,338 MiB`, `driver=9,356–9,796 MiB` —
+`bin/WffCompiler.py:56` OOM **cleared**), `4_profile_b16` **passed**
+(**`40.02 w/s`**, `alloc=1,502.9 MiB`, Core 3 **`655.43 ms`**), and
+`5_speed_fuse8` **passed** (**`B0 204.64 w/s`**, **`177.65 w/s` steady
+B1–B9**, `0` warm rebuilds, `alloc=2,798–2,962 MiB`,
+`driver=8,110–8,127 MiB`, `mlx_pk=4,494.4 MiB`). Two crisp Metal bugs remain:
+(1) `3_parity_sigma_steps` (and `3a` `SUPERSTEP=1`, `3b` `FUSE=8`, `3c`
+`--unfused-mlx`) all hit `bin/SigmaPiOperator.py:1035` (`expected one pump
+sample per bank, got [2, 1, 1, 1, 1, 1, 1, 1, 1]`), isolating the duplicate
+`sigma.0` sample event to `mlx-brick` replay itself (not fusion or superstep);
+(2) `6_profile_b16_four_cortices` fails under MPS `bf16` at
+`bin/AttentionRF.py:51` (`index_copy_(): Float` vs `BFloat16`).
 
 - [ ] Run the graduation command and the [MLX flag matrix](test/sweep_mlx_flags.py) on ArborStudio. Require zero replay rebuilds, including the first measured brick (fixed `200 w/s` gate dropped by Alec, 2026-12-22; `192.16 w/s` steady accepted with throughput still tracked). Compare resident execution and publication at 128, 1024 and 0 MiB. Require exact place parity and verify the [ordered placement reduction](doc/Testing.md#dynamic-descent-and-opening-placement) on Metal. Use the frame audit to locate any surviving Brick 1 amplification. The first norm difference alone did not reproduce it on CPU.
 - [ ] Confirm both dynamic drain policies preserve occurrence selection, support, credit and publication. Check sample 5 lane 1 on the historical trial, then compare idle work, throughput and WFF completions on matched streams.

@@ -16560,3 +16560,29 @@ removed whole; or ranks 4, 5 and 6 together (0.60 to 0.68 s, 3.81 to 3.89 s,
 the pending refactoring of
 [the Attention Cortex plan](plans/2026-12-22-attention-cortex-and-unified-descent.md);
 together they give 4.489 - 1.08 - 0.29 * 0.59 = 3.24 s, about 249 words/s.
+
+## ArborStudio re-verification (7ba29d9c4c)
+
+Ran all 6 sequential Metal gates (plus automatic `3a/3b/3c` parity diagnostics triggered by Gate 3 exit `1`) on `ArborStudio.local` (`MPS bf16`, `OMP_NUM_THREADS=1`, `PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35`, `LOW=0.30`, `PYTHONPATH=/private/tmp/arbor-mx:bin:test`, logs in `/tmp/int-arbor-four-cortices/`, quiet host load avg `1.31–2.64`).
+
+| Gate | Exit | Elapsed | Load avg | Result |
+|---|---:|---:|---|---|
+| `1_metal_gates` (`MODEL_COMPILE=none`, `test_metal_gates.py` + `test_four_cortices.py`) | 0 | 19 s | 1.31–1.72 | **PASS** — **`31 passed in 17.77s`**. |
+| `2_packed_wff` (`inductor`, `B=48 S=4`, 4 bricks, seed `747447410`, `--parallel-wff --pack-drain --require-warm`) | 0 | 55 s | 1.72–2.16 | **PASS — ALL 4 BRICKS CLEARED.** `bin/WffCompiler.py:56` (`pinned`) OOM **CLEARED** (`pin_tree=False`). **B0:** `32.27 w/s`, `16.580 s`, `29` cold graphs (`< 44`), `completed=106`, `wff=73/73`, `alloc=3,107.6 MiB`, `driver=9,356.0 MiB`. **B1:** `62.83 w/s`, `8.865 s`, **`0` warm graphs**, `completed=109`, `wff=52/52`, `alloc=3,163.7 MiB`, `driver=9,600.0 MiB`. **B2:** `46.63 w/s`, `5.855 s`, **`0` warm graphs**, `completed=52`, `wff=52/52`, `alloc=3,147.2 MiB`, `driver=9,796.0 MiB`. **B3:** `60.86 w/s`, `9.793 s`, **`0` warm graphs**, `completed=116`, `wff=100/100`, `alloc=3,337.9 MiB`, `driver=9,784.0 MiB`. Steady B1–B3: **`58.17 w/s`** (`1,426` words in `24.513 s`, `0` warm graphs/rebuilds). Overall: `45.71 w/s`, `1,961` words across `383` sentences in `42.905 s`. |
+| `3_parity_sigma_steps` (`mlx-brick`, trial `1958787893`, `--audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128`) | 1 | 32 s | 2.01–2.16 | **FAIL — root cause isolated by new `shared_tick` assertion at `bin/SigmaPiOperator.py:1035`:** `RuntimeError: expected one pump sample per bank, got [2, 1, 1, 1, 1, 1, 1, 1, 1]`. Bank 0 (`sigma.0`) emitted **two** pump sample events in one `advance()` call during `mlx-brick` replay (matching prior `45/90`, `65/130` `sigma.0.count` doubling). |
+| `3a_parity_superstep1` (`BASICMODEL_MLX_SUPERSTEP=1`) | 1 | 31 s | 2.01–2.12 | **FAIL — identical assertion:** `expected one pump sample per bank, got [2, 1, 1, 1, 1, 1, 1, 1, 1]` at `bin/SigmaPiOperator.py:1035`. Rules out `SUPERSTEP>1`. |
+| `3b_parity_fuse8` (`MLX_MAX_FUSE_DISTANCE=8`) | 1 | 32 s | 2.12–2.35 | **FAIL — identical assertion:** `expected one pump sample per bank, got [2, 1, 1, 1, 1, 1, 1, 1, 1]` at `bin/SigmaPiOperator.py:1035`. Rules out fusion distance. |
+| `3c_parity_unfused` (`--unfused-mlx`) | 1 | 31 s | 2.25–2.35 | **FAIL — identical assertion:** `expected one pump sample per bank, got [2, 1, 1, 1, 1, 1, 1, 1, 1]` at `bin/SigmaPiOperator.py:1035`. Rules out MLX kernel fusion entirely; the duplicate `sigma.0` event occurs in the `mlx-brick` replay path itself. |
+| `4_profile_b16` (`inductor`, `B=16 S=4`, 2 bricks, seed `1894309717`, `--profile-rounds`) | 0 | 33 s | 2.25–2.46 | **PASS** — `0` warm graphs, Brick 1 **`40.02 w/s`** / **`7.97 sent/s`** (`6.647 s`, bitwise-identical `input_reconstruction=0.635260`, `alloc=1,502.9 MiB`, `driver=7,780.0 MiB`). Core 3 (`_choose_round 322.84 + corrections 156.57 + _online_credit 176.02`) = **`655.43 ms`** (`cost_pi_inverse=6.69 ms`, `commit=23.35 ms`). |
+| `5_speed_fuse8` (`mlx-native`, `MLX_MAX_FUSE_DISTANCE=8`, `SUPERSTEP=4`, `EVAL_EVERY=16`, `LAYOUT_CAPACITY=64`, `B=48 S=4`, 10 bricks, `--prewarm-native --require-warm`) | 0 | 196 s | 2.46–2.51 | **PASS** — `0` warm graphs, **`0` warm rebuilds** across all 10 warm bricks: **`B0 204.64 w/s`** (`3.900 s`), **`177.65 w/s` steady B1–B9** (range `165.61–187.91 w/s`, `40.759 s`), `alloc=2,797.6–2,962.0 MiB`, `driver=8,109.5–8,127.0 MiB`, `mlx_pk=4,494.4 MiB`, `scan_ms=14.22–17.71`. |
+| `6_profile_b16_four_cortices` (`inductor`, `B=16 S=4`, 2 bricks, seed `1894309717`, `--profile-rounds --four-cortices`) | 1 | 15 s | 2.51–2.54 | **FAIL — `bf16` dtype mismatch in `AttentionRF.Ports.project`:** `bin/AttentionRF.py:51` (`return y.index_copy(-1, self.seats, x @ c.T)`) raised `RuntimeError: index_copy_(): self and source expected to have the same dtype, but got (self) Float and (source) BFloat16` during `_choose_round` → `AttentionRF.Cortex.forward` under MPS `bf16` autocast. |
+
+### `4_profile_b16` vs `6_profile_b16_four_cortices` (side-by-side)
+
+| Metric | `4_profile_b16` (baseline) | `6_profile_b16_four_cortices` (`--four-cortices`) |
+|---|---|---|
+| Exit | `0` (**PASS**) | `1` (**FAIL**) |
+| Brick 1 `words/s` / `sent/s` | `40.02 w/s` / `7.97 sent/s` (`6.647 s`) | — (aborted in Brick 0 at `15 s`) |
+| `alloc` / `driver` | `1,502.9 MiB` / `7,780.0 MiB` | — |
+| `input_reconstruction` | `0.635260` | — |
+| Failure | None | `bin/AttentionRF.py:51` `index_copy_()` `Float` vs `BFloat16` under `MODEL_AMP=bf16` |
