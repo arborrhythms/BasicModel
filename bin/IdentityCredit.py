@@ -74,17 +74,20 @@ def configure(store, critic, session):
     # A witness is as wide as the critic's whole input, and is wanted only
     # until its birth settles. The pool holds the pending ones; each row
     # names its place there, one more than the pool's row (zero: none).
-    store.register_buffer('ltm_choose_witness', store.slots.new_zeros((0, critic.inputs), dtype=witness_dtype()))
+    from util import TheXMLConfig
+    held = min(store.capacity, int(TheXMLConfig.training('birthWitnesses')))
+    store.register_buffer('ltm_choose_witness', store.slots.new_zeros((held, critic.inputs), dtype=witness_dtype()))
     store.register_buffer('ltm_witness_slot', store.slots.new_zeros(store.capacity, dtype=torch.long))
     store.register_buffer('ltm_settled', store.slots.new_ones(store.capacity, dtype=torch.bool))
     store.columns = (*store.columns, 'ltm_witness_slot', 'ltm_settled')
-    store.auxiliary = {**getattr(store, 'auxiliary', {}), 'ltm_choose_witness': 'witnesses of pending births'}
 
 
 @torch.no_grad()
 def hold_witnesses(store, rows, witnesses):
     """Hold ``witnesses`` ``[n, inputs]`` for the births at ``rows`` until
-    each settles. A settled row's place in the pool is free again."""
+    each settles. A settled row's place in the pool is free again. A birth
+    that finds no place free is not witnessed: it stays settled, and is
+    taught nothing when it is used or forgotten."""
     rows = torch.as_tensor(rows, device=store.ltm_settled.device, dtype=torch.long).reshape(-1)
     if not rows.numel():
         return
@@ -97,11 +100,7 @@ def hold_witnesses(store, rows, witnesses):
     free = torch.ones(len(pool), dtype=torch.bool, device=pool.device)
     free[store.ltm_witness_slot[~store.ltm_settled] - 1] = False
     at = free.nonzero().flatten()[:len(rows)]
-    short = len(rows) - len(at)
-    if short:
-        grown = max(short, len(pool), 64)
-        at = torch.cat((at, torch.arange(len(pool), len(pool) + short, device=pool.device)))
-        store.ltm_choose_witness = pool = torch.cat((pool, pool.new_zeros(grown, pool.shape[1])))
+    rows, witnesses = rows[:len(at)], witnesses[:len(at)]
     pool.index_copy_(0, at, witnesses.to(pool))
     store.ltm_witness_slot.index_copy_(0, rows, at + 1)
     store.ltm_settled.index_fill_(0, rows, False)

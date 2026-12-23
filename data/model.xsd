@@ -1031,6 +1031,9 @@
       <xs:element name="certainty" type="xs:boolean" minOccurs="0"/>
       <!-- The amount charged at each place of a wanted answer that was never
            painted. A byte painted in full is one. -->
+      <!-- How many births wait for their verdict at once: the rows of
+           the pool that holds each one's witness until it settles. -->
+      <xs:element name="birthWitnesses" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="unpaintedCharge" minOccurs="0">
         <xs:simpleType><xs:restriction base="xs:double">
           <xs:minInclusive value="0"/>

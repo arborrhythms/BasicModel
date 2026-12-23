@@ -38,6 +38,9 @@ def test_bind_percept_collection_reads_membership_not_coordinate_overlap(collect
     for row, edges in definitions(owner).items():
         for percept, _weight in edges:
             set_order_zero_weight(owner, row, percept, 1.)
+    # The binding is read apart from speech: the motor says nothing.
+    from reading_fixtures import say_nothing
+    say_nothing(model)
     with torch.no_grad():
         understood=model.understand(model.inputSpace.prepInput([dict(text='collection',scalar=value)]))
         present=model._scalar_present[0]

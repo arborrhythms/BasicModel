@@ -4981,7 +4981,8 @@ class LongTermMemory(Memory, Memory.Ideas):
     named by a count. The row is the intension it was given."""
     address_domain='name-v1'
     columns = (*Memory.Ideas.columns, 'tree_links', 'tree_bands')
-    auxiliary = {**Memory.Ideas.auxiliary, 'tree_schema': 'ordered syntax version'}
+    auxiliary = {**Memory.Ideas.auxiliary, 'tree_schema': 'ordered syntax version',
+                 'ltm_choose_witness': 'witnesses of pending births'}
 
     def tree_reading(self, row, *, owner=None):
         """Derive the current reading and containment of one durable tree."""
@@ -5215,16 +5216,10 @@ class LongTermMemory(Memory, Memory.Ideas):
         elif int(state[prefix+'tree_schema']) != int(self.tree_schema):
             raise ValueError('unsupported durable tree schema')
         self._import_legacy_orders(state, prefix)
-        if hasattr(self, 'ltm_settled'):
-            if prefix+'ltm_settled' not in state:
-                state[prefix+'ltm_settled'] = torch.ones_like(self.ltm_settled)
-                state[prefix+'ltm_witness_slot'] = torch.zeros_like(self.ltm_witness_slot)
-                state[prefix+'ltm_choose_witness'] = self.ltm_choose_witness[:0].clone()
-            # The pool is as long as the births pending when it was saved.
-            held = state[prefix+'ltm_choose_witness']
-            if held.shape[1:] != self.ltm_choose_witness.shape[1:]:
-                raise ValueError('LTM0 checkpoint witnesses differ from the critic input')
-            self.ltm_choose_witness = held.new_zeros(held.shape).to(self.ltm_choose_witness)
+        if hasattr(self, 'ltm_settled') and prefix+'ltm_settled' not in state:
+            state[prefix+'ltm_settled'] = torch.ones_like(self.ltm_settled)
+            state[prefix+'ltm_witness_slot'] = torch.zeros_like(self.ltm_witness_slot)
+            state[prefix+'ltm_choose_witness'] = torch.zeros_like(self.ltm_choose_witness)
         allowed={*self.columns,*self.auxiliary}
         for key in tuple(state):
             if key.startswith(prefix) and key[len(prefix):] not in allowed:

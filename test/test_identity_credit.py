@@ -95,9 +95,9 @@ def test_recalled_birth_rebate_and_unused_cost_are_once_only():
     assert torch.equal(critic.bias, first)
     settle(1, False)
     assert critic.bias[1, 0] > first[1, 0] and store.ltm_settled.all()
-    # A settled birth's place is taken by the next one: the pool is as long
-    # as the births pending at once, whatever the store's capacity.
+    # A settled birth's place is taken by the next one.
     held = len(store.ltm_choose_witness)
+    assert held == 3
     for _ in range(3 * held):
         hold_witnesses(store, [0, 1, 2], torch.rand(3, critic.inputs))
         store.ltm_settled.fill_(True)
@@ -106,6 +106,30 @@ def test_recalled_birth_rebate_and_unused_cost_are_once_only():
     hold_witnesses(store, [2, 0], rows[:2])
     hold_witnesses(store, [1], rows[2:])
     torch.testing.assert_close(held_witnesses(store, torch.tensor([2, 0, 1])).float(), rows, atol=1e-2, rtol=0)
+
+
+def test_a_birth_with_no_place_free_is_not_witnessed(monkeypatch):
+    """The pool is as long as the model's setting, not the store: with the
+    full-width critic a witness for every row was 3 GiB a model."""
+    from IdentityCredit import configure, hold_witnesses, held_witnesses
+    from LocalLearning import LocalTrainingStep
+    from util import TheXMLConfig
+    training = TheXMLConfig.training
+    monkeypatch.setattr(TheXMLConfig, 'training', staticmethod(
+        lambda key, *rest: 2 if key == 'birthWitnesses' else training(key, *rest)))
+    store = torch.nn.Module()
+    store.columns = ()
+    store.capacity = 5
+    store.slots = torch.zeros(5, 4)
+    critic = OperatorCritic(('bind', 'remember'), 8, normalized=False)
+    configure(store, critic, LocalTrainingStep(1.))
+    assert store.ltm_choose_witness.shape == (2, critic.inputs)
+    hold_witnesses(store, [0, 1, 2], torch.ones(3, critic.inputs))
+    assert store.ltm_settled.tolist() == [False, False, True, True, True]
+    store.ltm_settled[0] = True
+    hold_witnesses(store, [3], torch.full((1, critic.inputs), .5))
+    assert store.ltm_settled.tolist() == [True, False, True, False, True]
+    assert held_witnesses(store, torch.tensor([1, 3]))[:, 0].tolist() == [1., .5]
 
 
 def test_head_restriction_and_phase():

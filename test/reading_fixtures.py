@@ -690,6 +690,17 @@ def say_the_present_unit(model):
         model.outputSpace.motor_network.temporal_selection[:, 0] = 8 * SELECTION_SCALE
 
 
+def say_nothing(model):
+    """Supply the pump's learned choice to stay silent, for tests of what a
+    round does apart from speech. The choice starts with variance above
+    indifference (Alec, 2026-12-22), where the motor's own lane says a unit
+    as it is read; at indifference it says nothing."""
+    with torch.no_grad():
+        motor = model.outputSpace.motor_network
+        motor.temporal_selection.zero_()
+        motor.selection[:, 0].zero_()
+
+
 def take_no_rule(model, monkeypatch):
     """Supply the loop's operator at every round, for tests of the looks
     and their words alone: ``look`` while a word is left, the ``enqueue`` of

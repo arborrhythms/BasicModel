@@ -518,6 +518,11 @@
            painting nothing costs more than a wrong answer of four times
            the wanted length, so any actual attempt improves on it. -->
       <unpaintedCharge>10</unpaintedCharge>
+      <!-- A remembered idea's birth is credited when the idea is first
+           used or forgotten, from the witness of the choice that made it:
+           the critic's whole input. This many births wait at once; one
+           that finds no place is not witnessed and is taught nothing. -->
+      <birthWitnesses>4096</birthWitnesses>
 
       <!-- Local Sigma/Pi updates stop upstream credit at each stack input.
            Throughput measured, effect on learning quality still unmeasured. -->
