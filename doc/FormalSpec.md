@@ -35,7 +35,7 @@ BasicModel organizes perception, thought and action into [Spaces](#spaces-and-me
 
 Each concept carries independent evidence for and against. Their difference gives its signed **luminosity**. The pair distinguishes a conflict from a lack of evidence even when both give zero luminosity.
 
-The default reference configuration uses a single sparse graph with downward attention, normalization of percepts and concepts, and inherited unexplained mass. The staggered two-way pump and parallel expression evaluation are optional. The [cognitive round](#cognitive-round-summary) shows how the two systems share one graph.
+The default reference configuration uses a single sparse graph with downward attention, normalization of percepts and concepts, inherited unexplained mass, and four bounded cortices (**Sensory**, **Reconstruction**, **Attention**, and **Motor**). The unified lag-1 A / B / C two-way pump (`C(t) ≡ A(t + 1)`) and parallel expression evaluation are optional. The [cognitive round](#cognitive-round-summary) shows how the two systems share one graph.
 
 **System 1** forms concepts from percepts and reconstructs percepts through imagination. **System 2** directs attention and selects grammatical operations on the ideas held in memory.
 
@@ -52,11 +52,13 @@ The default reference configuration uses a single sparse graph with downward att
 | Symbol Space | References into conceptual orders | Symbolic host | Reads symbols and supports grammatical operations on located arguments |
 | Output Space | None (terminal) | Terminal | Emitted answer or action target |
 
-- **Sensory Cortex** holds the current attended selection. Observation remains available separately for reconstruction.
-- **Short-Term Memory (STM)** holds ordered roots of pending expression trees. Ascent does not write their slots or include them in normalization denominators. Attention reads them directly. An explicit operation such as `visualize()` can select a root for descent.
-- **Medium-Term Memory (MTM)** holds temporary links for bound references and recalled concepts.
-- **Long-Term Memory (LTM)** retains episodic ideas and relation pairs. Sleep handles consolidation and forgetting.
-- **Motor Cortex** accumulates accepted strokes. Position and strength return through proprioception, allowing the next decision to take account of the last action.
+- **Sensory Cortex (`PS`)** holds the **conjunction of top-down attention and bottom-up sensation** (`combine_top_down`, $z(I, O)$).
+- **Reconstruction Cortex (`RC`)** holds the **top-down inversion of cognition** used for reconstruction error — currently storing the initial open-awareness round, cleanly separated from `PS` (multi-round enrichment is [Future Work](FutureWork.md#sentence-end-global-input-reconstruction-from-look-alec-2026-12-22-future-work)).
+- **Attention Cortex (`AC`)** holds a fixed-width up-front narrowing of the graph activation (`CS`, including bias/edge-mass residual, surprise, and sparse learned `Ports`), read by Summit Attention.
+- **Motor Cortex (`MC`)** is a non-blocking accumulating stroke canvas written unconditionally from Summit Attention (`0 = silence`). Motor output error is evaluated once at sentence end over all combined actions; position, strength, and fill return through proprioception.
+- **Short-Term Memory (STM)** holds a per-lane 8-root managed expression tree outside the graph. Ascent does not write its slots or include them in normalization denominators.
+- **Medium-Term Memory (MTM)** is an $S_0$/$S_1$ cache on LTM holding temporary links for bound references and recalled concepts.
+- **Long-Term Memory (LTM)** retains durable episodic ideas and relation pairs. Sleep handles consolidation and forgetting; unsettled `remember()` birth witnesses live in `BirthRows` and are freed on recall or Sleep.
 
 ### 2.1 PerceptualSpace
 
@@ -109,11 +111,11 @@ Order zero is an **event space**. The shared mux supplies a **common sense** acr
 
 - **Words** arrive as lexical streams of characters, tokens and delimiters. Both perceptual towers read them.
 - **Intensity** carries graded magnitudes such as brightness or numeric quantities.
-- **Proprioception** carries internal feedback, including the last operation, motor cursor, remaining word budget, pending unit, and the focus idea summary; what attention lights and its `.where` stand on the graph's nodes rather than as separate emitted percepts.
+- **Proprioception** is an **Order-0 modality on the graph** (with no direct side-channel bypass and no 3-bit `control_phase`), recording previous Summit outputs (`H` emitted `(idea, order)` head(s) and **Language Cortex** operation choice), motor feedback (`.where`, strength, `motor_room`, `motor_fill`), loop state (`did_not_run`, `words_left`, `unit_pending`), pump clock, global `(e_mind, e_world)`, and the `LATCH_ROWS` internal proprioceptive RNN rows. What attention highlights stands on the graph's nodes rather than as separate emitted percepts.
 
 ##### 2.1.4.2 Outputs
 
-- **Words and actions** are emitted as strokes. Motor Cortex accepts a stroke at its addressed position when pressure and activation are positive. A silent tick leaves the canvas unchanged. The shared order-zero inverse supports decoding.
+- **Words and actions** are emitted as non-blocking strokes written from Summit Attention into **Motor Cortex**. **Silence is produced by outputting zeros** (not a global power setting); `unpaintedCharge` penalizes an untouched canvas when output is required, and motor output error is evaluated **once at sentence end over all combined actions**. The shared order-zero inverse supports decoding.
 - **Continuous outputs** express graded spatial or numeric responses directly.
 
 ### 2.2 ConceptualSpace
@@ -381,24 +383,22 @@ For known delayed inputs $x_H$, subtract their forward contribution in the appro
 
 ## 4. System 2: Attention and Grammar
 
-Attention chooses among legal operations using the current conceptual field, STM roots, proprioception and phase. The default local learner uses a per-operator $\Sigma/\Pi$ cost critic (`noBackprop=true`, `sigmaPiCostCritic=true`) with a separate prediction for each operation, including idle. Lower predicted cost is preferred. Structural and legality constraints remain outside the prediction.
+A **single unconditional Summit Attention network** reads **Attention Cortex** (plus `STM`/`MTM`, with no 3-bit `control_phase` or direct `encoded.proprio` bypass) and emits three unconditional outputs: (1) `H` attention head(s) (default `H = 1`, each `(idea ∈ [-1, 1]^{concept_dim}, order ∈ [0, L - 1])`, `0 = open`) highlighting `CS`, (2) the **Language Cortex (`Operator*`)** discrete operation choice via `OperatorCritic` (`noBackprop=true`, `sigmaPiCostCritic=true`, `K=8` sparse `Ports`, counted as $\Sigma/\Pi$ — lower predicted cost is preferred; structural and legality constraints remain outside the prediction; `look` and `act` are retired as pass-through discrete menu entries), and (3) a non-blocking **Motor Cortex** write (`0 = silence`). See [Attention Cortex, Unconditional Summit Network & A/B/C Two-Way Pump](plans/2026-12-22-attention-cortex-and-unified-descent.md).
 
 <a id="cognitive-round-summary"></a>
 
 ### 4.1 Cognitive Round Summary
 
-A fresh sentence starts with an open look. Admission builds the occurrence index and opening field. The opening and closing ticks still perform ordinary round work.
+A fresh sentence starts with an open look (`O = (1, 1)`, $\alpha_{\text{mind}} = 0$) so initial perception is never over-constrained. Admission builds the occurrence index and opening field. The opening and closing ticks still perform ordinary round work.
 
 | Stage | Read or write | Operation |
 | --- | --- | --- |
-| 1. Ascent | Perceptual → Conceptual → Symbol | Select attended occurrences and propagate evidence upward. Retain the normalization references for this ascent. |
-| 2. Attention and proposal | Graph, STM roots, proprioception | Read the active field, propose a leaf from the strongest eligible concept and choose legal operations. |
-| 3. Action and edits | Motor Cortex and STM | `act()` reads the pre-edit state. A successful `enqueue()` commits the proposed leaf. An unused proposal expires. |
-| 4. Top-down emphasis | Attention → Conceptual | Combine top-down focus emphasis with live conceptual seats via the normalized rational blend in $[0,1]$. An explicit operand can take priority. Keep the observed field intact. |
-| 5. Descent | Symbol → Conceptual → Perceptual | Use the matching inverse maps and references to produce expectation and focus. Preserve the order-zero reconstruction receipt. |
-| 6. Rollover | Per-lane state | Seal completed output, reset sentence-local state and admit another sentence when the schedule permits. |
+| 1. Ascent | Sensory + Proprio → `CS` → Attention Cortex | **Phase A (`world → mind`, cognition):** percepts and Order-0 proprioception lift via $\Pi$ and $\Sigma$, retaining normalization references and writing co-emergent (TD/BU) state and surprise into **Attention Cortex**. |
+| 2. Summit | Attention Cortex + `STM`/`MTM` → `CS`, Language, Motor | **Phase B (turn-around):** world update cached per sentence; single unconditional Attention network emits `H` `(idea, order)` head(s) on `CS`, **Language Cortex** `Operator*` choice (`look`/`act` retired from the discrete menu), and non-blocking **Motor Cortex** write (`0 = silence`). |
+| 3. Descent | `CS` + Language ops → Sensory / Reconstruction | **Phase C (`mind → world`, imagination):** applies chosen operators and `extend()`s active heads using matching inverse maps and references, reconstructing Phase A and tying in lag-1 Mind Error and World Error (separating `PS` conjunction from `RC` reconstruction). |
+| 4. Rollover | Per-lane state → Proprioception | Writes Summit outputs (`H` heads, Language op choice) and motor feedback into Order-0 Proprioception for round $t + 1$; seals completed output and resets only finished lanes. |
 
-Under the standard schedule, emphasis issued at tick $t$ can guide the read at $t+1$. The optional **two-way pump** holds the return path for one additional tick. It stages expectation, focus, region and motor feedback together, so the corresponding field credit links $t$ to $t+2$. A fresh lane resets its pending return path. The delay expresses a data dependency and does not guarantee hardware concurrency.
+Both the standard schedule and the canonical **A / B / C `twoWayPump`** standardize on **unified lag-1 per stream** (`field_delay = 1`): in steady state **`C(t) ≡ A(t + 1)`**, so each cognitive round executes **one** Ascent and **one** Descent (with Tick 0 Descent held at open awareness $O = (1, 1)$). Turning off world-error disables only the top-down world-attention feedback pass without changing lag. A fresh lane resets its pending return path.
 
 A **brick** groups rounds under one published weight version. Each lane has its own sentence cursor. Closing a sentence ends its credit segment. At the brick boundary the model checks the transaction before publishing learning and durable changes. Sleep is separate from the round.
 
@@ -406,7 +406,7 @@ A **brick** groups rounds under one published weight version. Each lane has its 
 
 #### 4.2.1 Q Learning
 
-The critic records each executed choice on a per-lane tape. For an episode ending at $T$, the return at $t$ includes all remaining step costs and the terminal cost. Let $H$ be the horizon, $c_{\max}$ the step bound and $C_{\max}>0$ the terminal bound. For a positive step budget, define
+`OperatorCritic` learns **online via `TD(0)`** (`noBackprop=true`, `K = 8` sparse `Ports`, brick-frozen composed control inverses) with **no episode `CostTape`**: only the current pending decision and its emphasis issuer are retained per sentence and lane, and unsettled LTM `remember()` birth witnesses live in `BirthRows` (freed on recall or Sleep). The target return for an episode ending at $T$ includes all remaining step costs and the terminal cost. Let $H$ be the horizon, $c_{\max}$ the step bound and $C_{\max}>0$ the terminal bound. For a positive step budget, define
 
 $$
 B=\min(Hc_{\max},C_{\max}),\qquad
@@ -423,9 +423,9 @@ A zero step budget contributes zero. Costs are bounded before accumulation and r
 The model deliberately pairs **cost-to-go estimation** with **cost-minimizing inversion** because its two control surfaces have different geometry:
 
 1. **Discrete operator choice (cost-to-go fitting).** Menu actions (`enqueue`, `symbolize`, `interpret`, `done`, etc.) have no continuous derivative between operators. Fitting `OperatorCritic` to the step cost plus the cheapest legal successor estimate (or the terminal score at close) updates each operator’s $\Sigma/\Pi$ weights locally from the residual `desired - z` (no backprop), building a non-myopic value map over the menu. Once $Q(s_t, a)$ approximates $G_t$, discrete selection $\arg\min_a Q(s_t, a)$ is sufficient.
-2. **Continuous downward control (cost-minimizing inversion).** Steering a high-dimensional continuous emphasis field (`network.downward`) from a bare scalar return $G_t$ would force blind exploration. Once `OperatorCritic` represents cost-to-go, inverting it toward lower cost (`input_role='control'`, target shift $-Q(s_t, a_t)_+$ through `cost_pi_inverse`) produces a dense directional field correction $\Delta x_t$ for `network.downward`, linked across the pump delay (one tick with either feedback setting).
+2. **Continuous downward control (cost-minimizing inversion).** Steering a high-dimensional continuous emphasis field (`network.downward` / Summit attention heads) from a bare scalar return $G_t$ would force blind exploration. Once `OperatorCritic` represents cost-to-go, inverting it toward lower cost (`input_role='control'`, target shift $-Q(s_t, a_t)_+$ through brick-frozen `cost_pi_inverse`) produces a dense directional field correction $\Delta x_t$ for the issuing head, linked across the lag-1 pump delay.
 3. **Why both halves work together.** Inverting an immediate one-step cost $c_t$ alone would be myopic (for example, preferring `done` early to save step cost at the expense of a larger terminal reconstruction or silence error). Fitting cost-to-go underneath the one-step cost inverse makes the continuous control error farsighted across the full sentence horizon.
-4. **Boundary with perceptual learning and tape scope.** Within-tick perceptual, conceptual, and composition layers (`Sigma4`, `Pi4`, and `LocalLearning.composition`) propagate error directly through their inverses with **no tape**. Online TD(0) retains one decision and its emphasis issuer per sentence and lane. Both heads read the full shared encoding. Only the issuing downward head receives the continuous control correction. Learning the sensory world model requires independent reconstruction evidence.
+4. **Boundary with perceptual learning and independent head credit.** Within-tick perceptual, conceptual, and composition layers (`Sigma4`, `Pi4`, and `LocalLearning.composition`) propagate error directly through their inverses with **no tape**. Online `TD(0)` retains only the current decision and its emphasis issuer per sentence and lane over **Attention Cortex** (plus `STM`/`MTM`), and maintains **independent local update targets per Summit head** (motor loss → Motor head; world/control credit → Attention head(s); `TD(0)` operator credit → Language Cortex) to preserve operator add/drop invariance. Learning the sensory world model requires independent reconstruction evidence.
 
 ### 4.3 Language
 
