@@ -18458,3 +18458,116 @@ Implemented [doc/plans/2026-12-21-mtm-identity-superposition-and-triangulation.m
     - `B1–B9` avg `exec=1.920 s`, avg `out=1.904 s`, max `mlx_pk=4,051.6 MiB`, max `alloc=3,018.9 MiB`, max `drv=9,077.5 MiB`
     - `SPEED_GATE_BEST_WPS` remains `258.57`.
 
+### Item 0.9 Metal verification scope
+
+Audit against `4753b989ff`. The earlier hardware run recorded 43 passes and one
+CPU generator/device mismatch in the hub group, 186.31 w/s for placement and
+12 completed factorial cells. The recycle test now explicitly creates its
+sample on CPU. The historical factorial matrix and the current eight local
+cells have different membership.
+
+`3203b9bfb8` lets [the hardware driver](../test/item10_graduation.py) select
+cases with `--only`. It draws one fresh trial per invocation and shares it
+across paired arms. Run serially with MPS, bf16 and fresh output paths.
+
+- `--only hubs` runs admission (including repeated hub saturation), direct
+  recall and parallel WFF.
+- For placement, pair the driver's `placement` command with the same invocation
+  minus `--activation-placement`. Compare scheduled ticks, completed work and
+  rebuilds for B=48 S=4 over four bricks.
+- [The opt-in driver](../test/verify_opt_in_stages.py) names the combined arm
+  `--sensory-field --project-on-demand`. Compare base, sensory, project and
+  combined at B=4 and 8, S=2, four bricks per arm, with a common trial.
+- `--only factorial` runs B=4 S=2 for two bricks per cell. Local learning
+  stays enabled. Cross the Sigma/Pi cost critic, bind-target critic and
+  concept normalization. Inspect failures and compare only like prefixes.
+- `--only baseline candidate` runs the Stage 5 schedules with both biases,
+  normalization and age checks. Keep draw-dependent held-out scores separate
+  from hardware throughput.
+
+### Item 0.9 Metal tree flags and PropertySpace
+
+On `4753b989ff`, a temporary ATen trace on ArborStudio showed that the
+first reconstruction and the Pump draws agreed. The second reconstruction
+called `FieldReverse` with 30 positions sequentially and 64 in whole-brick
+replay. For two streams, 25 spelling candidates and 4,096 text positions,
+the difference was 2 × 34 × (25 + 4,096) = 280,228 random values, or 70,057
+four-value increments of the MPS generator.
+
+A local MPS trace showed where the extra columns came from. After the CPU to
+MPS move, the cached tree flags needed refreshing. The device copy for
+`tree_available.tolist()` ran inside `Page`, whose destinations hold
+unpublished data. Sequential execution read an empty operator set. Replay
+included `act` and collected four 16-slot canvases. The exact spurious
+operators can depend on the placeholder contents. `6c5a6d25f4` resolves
+the versioned operator cache before entering the page. The regression
+test failed at the late read before the change and checks both cache reuse
+and invalidation. No RNG reset or draw compensation is involved.
+
+#### PropertySpace throughput
+
+`5fbbe8e6bb` adds `--property-space` and `--no-property-space` to
+[bench_tree_pump.py](../test/bench_tree_pump.py). The disabled arm omits
+predicate setup and uses the same fixed space cut without instantiating a
+learned module. ArborStudio, MPS bf16, MLX 0.33.0, `mlx-native`,
+`--four-cortices --sigma-pi-cost-critic --prewarm-native --require-warm`,
+S=4, superstep 4, evaluation every 16, fuse 8, layout capacity 64,
+`BASICMODEL_MLX_KEEP_CACHES=0`. Each arm rehearsed ten bricks and measured
+ten. Steady includes bricks 1–9. Trials were drawn once per batch size.
+Member streams replay within each arm, independently across arms.
+
+| B | Watermarks | PropertySpace | B0 w/s | Steady w/s | Words | Seconds | Mean outside execute s/brick | Peak MLX MiB |
+|---:|:---|:---|---:|---:|---:|---:|---:|---:|
+| 48 | 0.35/0.30 | on | 285.03 | 244.33 | 8,859 | 36.258 | 2.101 | 4,051.6 |
+| 48 | 0.35/0.30 | off | 359.94 | 294.43 | 8,859 | 30.088 | 1.492 | 3,985.8 |
+| 96 | 0.55/0.45 | on | 347.80 | 281.53 | 17,659 | 62.724 | 3.521 | 7,966.2 |
+| 96 | 0.55/0.45 | off | 452.53 | 351.55 | 17,659 | 50.232 | 2.279 | 7,788.3 |
+
+All four exited 0 with zero steady graphs, program rebuilds and MLX rebuilds.
+Disabling PropertySpace increased steady throughput 20.5% at B=48 and
+24.9% at B=96. Each pair matched on words, packed counts, lane counts,
+scheduled ticks and completed sentences (1,728 and 3,456 steady). Lane rounds
+differed on two of ten bricks per pair and input reconstruction differed on
+all ten. This is a single paired timing observation at each size. It cannot
+establish behavioral equivalence or reset the production speed gate.
+
+#### CPU checks
+
+On `6c5a6d25f4`, CPU, compilation and AMP off, one thread, autoload off:
+
+- 214 passed in 107.52 s across Item 0.9 Metal regressions, sentence bricks,
+  PropertySpace, push gate, document links, covers and symbol access.
+- 38 passed in 315.42 s across Item 0.9 Metal regressions, dispatch,
+  MLX training and compiled bricks. One ExecuTorch experimental API warning.
+  Four tests overlap the first group.
+- The diagnostic `resident-cpu` replay on the pre-fix path matched both
+  bricks exactly. The extra local MPS trace was stopped after capturing
+  the incorrect operator set and canvas shape.
+
+#### ArborStudio replay after flag preparation
+
+`6c5a6d25f4`, MPS bf16, B=2 S=2, two bricks. Ran
+`test/check_ring_parity.py --engine mlx-brick --rounds 32 --unexplained-mass --audit-sigma-steps 128`
+with fresh outputs and trials, then with `--four-cortices`. In all four
+bricks the entry and exit RNG states, recorded Pump draws, legal masks,
+actions, turn, pushes, strokes and ring matched. There was no first draw
+change or first flip. The order-one Sigma audit reported zero support flips.
+
+| Mode | Brick | Sigma samples per arm | Pump draws observed per arm | Sequential reconstruction | Replay reconstruction | Peak Pump score delta |
+|---|---:|---:|---:|---:|---:|---:|
+| Default | 0 | 46 | 75 | 0.69552767 | 0.69550991 | 6.52e-8 |
+| Default | 1 | 66 | 83 | 0.87514579 | 0.87514907 | 1.68e-8 |
+| Summit | 0 | 46 | 48 | 0.70383710 | 0.70384562 | 8.75e-8 |
+| Summit | 1 | 50 | 52 | 0.88987815 | 0.88997018 | 8.94e-8 |
+
+Both strict checks **exited 1** on reconstruction and parameters in both
+bricks. The largest reported absolute tensor delta in each run was
+0.0001983642578125 in Brick 1 (`precommit.pi.2.y` default,
+`precommit.pi.1.y` Summit). Trace the first differing Pi inputs and
+reductions before treating the two backends as interchangeable.
+
+The ArborStudio hub group at `6c5a6d25f4` passed **44/44 in 104.72 s**
+with MPS bf16 and compilation disabled. This includes repeated saturation,
+the CPU recycle generator under the MPS device context, direct recall and
+parallel WFF. Placement, combined stages and the eight local learning cells
+still need fresh runs.

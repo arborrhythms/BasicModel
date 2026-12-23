@@ -241,8 +241,19 @@ def _install_space_cut(monkeypatch, model):
     monkeypatch.setattr(model.inputSpace, '_unit_span_fn', space_spans)
     monkeypatch.setattr(model, '_install_unit_span_fn',
                         lambda *a, **kw: setattr(model.inputSpace, '_unit_span_fn', space_spans))
-    monkeypatch.setattr(model.wholeSpace, 'delimiter_values',
-                        lambda device=None: torch.arange(256, device=device) == ord(' '))
+    def delimiters(device=None):
+        return torch.arange(256, device=device) == ord(' ')
+
+    if model.wholeSpace is None:
+        # Keep the benchmark cut identical without constructing a learned module.
+        import Meronomy
+        from Spaces import PropertySpace
+        from types import SimpleNamespace
+        fixed = SimpleNamespace(delimiter_values=delimiters)
+        monkeypatch.setattr(Meronomy, 'percept_span_table',
+                            lambda raw: PropertySpace._device_unit_tiling(fixed, raw, padded=True))
+    else:
+        monkeypatch.setattr(model.wholeSpace, 'delimiter_values', delimiters)
 
 
 def test_multi_sentence_brick_streams_lanes_and_skips_ltm(monkeypatch):

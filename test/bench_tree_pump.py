@@ -95,6 +95,16 @@ def member_streams(states, warming):
     return patch.object(MemberCut, '_generator', generator)
 
 
+def property_config(config, enabled):
+    """Keep the production XML unchanged unless a paired arm is requested."""
+    if enabled is None:
+        return config
+    import re
+    tag = f'<propertySpace>{str(enabled).lower()}</propertySpace>'
+    xml, count = re.subn(r'<propertySpace>.*?</propertySpace>', tag, config)
+    return xml if count else config.replace('<architecture>', '<architecture>' + tag, 1)
+
+
 def main(native=None, warming=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--batch-size', type=int, required=True)
@@ -126,6 +136,7 @@ def main(native=None, warming=False):
     parser.add_argument('--pack-drain', action='store_true',
                         help='pick an admission horizon from complete sentence endpoints')
     parser.add_argument('--drain-first', action='store_true')
+    parser.add_argument('--property-space', action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument('--four-cortices', action='store_true')
     parser.add_argument('--min-words-s', type=float, default=None,
                         help='Fail if STEADY words/s is below this floor')
@@ -272,7 +283,7 @@ def run(args, parser, native, warming):
         parser.error('graph attribution requires the original pump and separate round timing')
     clock = time.thread_time if args.profile_submit else time.perf_counter
     base = Path(__file__).resolve().parents[1] / 'data' / 'BasicModel_dev4096.xml'
-    config = base.read_text()
+    config = property_config(base.read_text(), args.property_space)
     flags = {'sensoryField':args.sensory_field, 'twoWayPump':args.two_way_pump or args.four_cortices,
              'fourCortices':args.four_cortices}
     for key, enabled in flags.items():
@@ -384,6 +395,10 @@ def run(args, parser, native, warming):
         xml.write_text(config)
         model, opt, device = _build_model_and_data(xml, 'math_chain', args.seed)
         try:
+            if args.property_space is not None:
+                if (model.propertySpace is not None) != args.property_space:
+                    raise RuntimeError('PropertySpace benchmark arm was not applied')
+                print('PROPERTY_SPACE', args.property_space, flush=True)
             if args.attention_budget is not None:
                 model.attention_budget = args.attention_budget
             if native is not None:

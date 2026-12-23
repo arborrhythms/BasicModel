@@ -692,6 +692,10 @@ def run(model, call):
         # Its CPU lookup cannot run against deferred FX placeholders.
         from ModelAttention import prepare_symbol_bank
         prepare_symbol_bank(model._concept_owner(), call['batch_override'][0].device)
+        # On MPS a cold tree flag snapshot calls tolist() through a device
+        # copy. Inside Page that copy has only placeholder storage, so it can
+        # spuriously enable act and change the motor reconstruction RNG draw.
+        model.languageSpace.enabled_tree_operators()
         model.languageSpace.parts_of_speech.prepare_values()
         model.present()
         packet.mlx_page = page
