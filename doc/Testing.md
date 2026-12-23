@@ -17610,3 +17610,61 @@ and zero skips or xfails. The trained-silence check also passed on the
 independently trained parent checkpoint with the new motor input
 initialized to zero. Both speakers learned to decline `7` and retained
 19/19 echo.
+
+## ArborStudio MLX options sweep & outside_execute_s audit (d97d8a49a3)
+
+Sweep run on `ArborStudio.local` (Apple M4 Max, 32-core GPU, 36 GiB unified
+memory, MLX `0.33.0`, `--four-cortices`, 6 bricks `B0` + `B1–B5`,
+`PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35`, MPS cap `9.83 GiB`, raw logs in
+`/tmp/int-arbor-mlx-sweep/`).
+
+### 10-arm MLX options sweep
+
+| Arm | Key flags | Outcome | Steady w/s | B0 w/s | Avg B1–B5 `exec` / `out` | Max `mlx_pk` | Warm rebuilds |
+| --- | --- | --- | ---: | ---: | --- | ---: | ---: |
+| `0_baseline` | `B=48 S=4`, `SUPERSTEP=4`, `EVAL_EVERY=16`, `FUSE=8`, `KEEP_CACHES=0` | **WINNER** | **256.57** | **302.03** | `1.884 s` / `1.952 s` | **3,634.3 MiB** | `0` |
+| `1_ss8_ev32` | `SUPERSTEP=8`, `EVAL_EVERY=32`, `FUSE=8` | PASS | 252.88 | 296.74 | `1.929 s` / `1.963 s` | 6,627.0 MiB | `0` |
+| `2_ss16_ev64` | `SUPERSTEP=16`, `EVAL_EVERY=64` | `GATE_TIMEOUT` (`300 s`) | — | — | — | — | — |
+| `3_fuse_default` | `SUPERSTEP=8`, `EVAL_EVERY=32`, `FUSE` unset | PASS | 251.87 | 294.27 | `1.944 s` / `1.964 s` | 6,656.4 MiB | `0` |
+| `4_fuse16` | `FUSE=16` | `GATE_TIMEOUT` (`300 s`) | — | — | — | — | — |
+| `5_caches_wired` | `KEEP_CACHES=1` | MPS OOM (`6.59 + 4.19 > 9.83 GiB`) | — | — | — | — | — |
+| `6_mlx_brick` | `mlx-brick`, `KEEP_CACHES=1` | MPS OOM (`6.59 + 5.64 > 9.83 GiB`) | — | — | — | — | — |
+| `7_b64_s4` | `B=64 S=4`, `KEEP_CACHES=1` | MPS OOM (`7.59 + 4.25 > 9.83 GiB`) | — | — | — | — | — |
+| `8_b96_s4` | `B=96 S=4`, `KEEP_CACHES=1` | MPS OOM (`7.59 + 4.37 > 9.83 GiB`) | — | — | — | — | — |
+| `9_b48_s6` | `B=48 S=6`, `KEEP_CACHES=1` | MPS OOM (`6.59 + 4.24 > 9.83 GiB`) | — | — | — | — | — |
+
+The current `Makefile` MLX defaults (`SUPERSTEP=4`, `EVAL_EVERY=16`, `FUSE=8`,
+`KEEP_CACHES=0`) are already the best setting under the `0.35` MPS watermark:
+`1_ss8_ev32` adds `+2.99 GiB` peak MLX memory while running slower (`252.88` vs
+`256.57 w/s`, rehearsal `26.94` vs `86.00 w/s`). Arms `5`–`9` failed because
+`BASICMODEL_MLX_KEEP_CACHES=1` retained `4.19–5.64 GiB` in the MLX cache
+concurrently with `6.59–7.59 GiB` of MPS allocations under the `9.83 GiB`
+watermark cap. Re-testing `B=64/96`, `B=48 S=6`, and `mlx-brick` requires
+`KEEP_CACHES=0` (and/or a higher MPS watermark on the 36 GiB M4 Max).
+
+### `--four-cortices` `outside_execute_s` cProfile audit (`10_host_profile`)
+
+Profiled brick: `prof/brick-3.prof` (`2,013,731` calls, `4.434 s` total
+profiled wall time; arm steady `245.29 w/s`, `0` warm rebuilds).
+`NativeScan.py:1039(scan)` accounts for `1.941 s` self (`2.115 s` cum);
+the remaining `outside_execute_s` hotspots split into four optimization paths:
+
+- **MLX-compilable:**
+  - `FieldReverse.py:678(_reverse_core)`: `0.299 s` self / `0.347 s` cum (`2` calls)
+  - `Spaces.py:11544(_radix_code_events)`: `0.284 s` self / `0.285 s` cum (`2` calls)
+  - `SentenceField.py:788(answer_charge)`: `0.054 s` self / `0.145 s` cum (`43` calls)
+  - `SentenceField.py:752(contents)`: `0.025 s` self / `0.125 s` cum (`44` calls)
+  - `FieldReverse.py:442(content)`: `0.023 s` self / `0.071 s` cum (`44` calls)
+- **Eliminated by resident MLX / warm-brick skip:**
+  - `torch._C._mps_deviceSynchronize`: `0.202 s` self (`1` call)
+  - `NativeScan.py:1101(_execute)` overhead: `0.119 s` self / `0.166 s` cum (`1` call)
+  - `MLXTraining.py:256(__torch_dispatch__)`: `0.028 s` self / `0.171 s` cum (`8,963` calls)
+- **Host-to-device staging (batch/vectorize):**
+  - `TensorBase.new_tensor`: `0.172 s` (`9` calls)
+  - `torch.tensor`: `0.156 s` (`705` calls)
+  - `TensorBase.to`: `0.148 s` (`3,205` calls)
+  - Combined staging: **`0.476 s`**
+- **Prefetch off the brick thread:**
+  - `MemberCut.py:80(observe_ordered)`: `0.092 s` self / `0.137 s` cum (`1` call)
+  - `Models.py:6760(_prime_sentence_symbols)`: `0.311 s` cum (`1` call)
+  - `Models.py:10893(_embed_answer_texts)`: `0.280 s` cum (`1` call)
