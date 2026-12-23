@@ -18596,3 +18596,10 @@ its closed-root price within a brick; and online terminal labels are unscaled wh
 | `-m pytest test/test_identity_credit.py test/test_four_cortices.py test/test_stage5_boundary.py test/test_item10_direct_recall.py test/test_motor_cortex.py test/test_identity_corpus.py` | 77 passed (496.87 s) |
 | `-m pytest test/test_identity_credit.py` (final test file) | 18 passed |
 | `-m pytest test/test_push_gate.py test/test_doc_links.py test/test_document_covers.py test/test_item135_symbol_access.py` | 185 passed |
+
+**Follow-up (Alec, 2026-12-23).** Expected failures state future goals, so
+`test_question_conditioner_is_taught_by_supervised_answers` is now a strict `xfail` and the
+question of who writes the conditioner is raised to Gemini in `todo.md`.
+`test_compiled_understanding_captures_explicit_sentence_products` carries the suite's
+`intermittent` mark with its cause.
+`RUN_SLOW=1 … -m pytest test/test_output_walk.py`: 30 passed, 1 xfailed, 1 xpassed (the intermittent test passed on this run); the four gate files: 185 passed.
