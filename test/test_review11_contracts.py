@@ -39,7 +39,7 @@ def decoder():
         policy.weight.zero_()
         policy.bias.copy_(torch.tensor([0., 20.]))
     language = SimpleNamespace(_generate_binary_ops=(Sum(),), _generate_unary_ops=(),
-        generate_policy=policy, generate_policy_logits=policy, _generate_policy_width=2,
+        generate_policy=policy, inverse_scores=policy, _concept_width=2,
         decomposition_chooser=DecompositionChooser())
     from generation_fixtures import undeclared_arguments
     undeclared_arguments(language)

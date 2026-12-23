@@ -1,6 +1,7 @@
 """Formal argument concepts learned from kept word members in conceptual space."""
 
 from collections import Counter
+from collections.abc import Mapping
 from contextlib import contextmanager
 import math
 
@@ -61,6 +62,25 @@ def flow_mask(rule):
     return 1 << (head - 1) if head else 0
 
 
+class ArgumentSeats(Mapping):
+    """Read-only grammar-order view of the allocator's formal arguments."""
+
+    def __init__(self, names, space):
+        self.names = names
+        self.space = space
+
+    def __getitem__(self, name):
+        if name not in self.names:
+            raise KeyError(name)
+        return self.space()._concept_allocator.formal_arguments[name]
+
+    def __iter__(self):
+        return iter(self.names)
+
+    def __len__(self):
+        return len(self.names)
+
+
 class PartsOfSpeech(nn.Module):
     """Declared argument concepts in the native concept hierarchy.
 
@@ -77,6 +97,7 @@ class PartsOfSpeech(nn.Module):
         self.index = {name: i for i, name in enumerate(self.arguments)}
         self.operations = tuple(dict.fromkeys(name.rsplit('_argin', 1)[0]
             for name in self.arguments if '_argin' in name))
+        # Reporting only. Occupation, fit and chooser reads use native seats.
         self.uses = Counter()
         self._space = None
         self.concepts = {}
@@ -102,10 +123,11 @@ class PartsOfSpeech(nn.Module):
                     raise ValueError('argument concepts cannot move between unrelated concept owners')
         # Construction reserves the grammar's seats in their order blocks.
         # Binding fills those fixed slices without moving their boundaries.
-        self.concepts = space.prebuild_formal_arguments(self.arguments)
+        space.prebuild_formal_arguments(self.arguments)
+        self._space = weakref.ref(space)
+        self.concepts = ArgumentSeats(self.index, self._space)
         self._argument_rows = torch.tensor([space._concept_row_of(self.concepts[name])
             for name in self.arguments], device=space.similarity_codebook.W.device, dtype=torch.long)
-        self._space = weakref.ref(space)
         from OperationSeats import OperationSeats
         self.seats = OperationSeats(space, self.operations)
         self._operation_symbols = torch.tensor([self.seats[name].concept for name in self.operations],

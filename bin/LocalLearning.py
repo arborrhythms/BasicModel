@@ -180,7 +180,7 @@ def choice_target(chooser, source, rows, errors, submit, *, generation=False):
         change = dx[:, 2*chooser.d_model:2*chooser.d_model+chooser.embed_dim]
     correction = torch.zeros_like(table).index_add(0, rows, change.to(table))
     start = 0
-    for p in (chooser.tool_embedding, chooser.menu_embedding, chooser.generate_embedding):
+    for p in (chooser.tool_embedding, chooser.menu_embedding):
         if len(p):
             submit(p, correction[start:start+len(p)])
         start += len(p)
@@ -1043,34 +1043,6 @@ class LocalLearningSession(LocalTrainingStep):
                       lambda p, d: self.answer(p, d * rounds),
                       prediction=(query, displacement))
         self.stroke_count = 0
-
-    def terminal_targets(self, texts, costs):
-        """An admitted single-word answer witnesses a leaf, not an inverse tree.
-
-        The motor renderer supplies no generate walk. Only after scoring can
-        the teacher identify a known terminal. Never admit a label or infer
-        the structure of a compound answer from its spelling.
-        """
-        language = self.model.languageSpace
-        if not language._generate_choices:
-            return
-        layer = language._tree_layer(2)
-        if not layer.chooser.use_sigma_pi:
-            return
-        values, charges = [], []
-        for stream, text in enumerate(texts):
-            if isinstance(text, str) and len(text.split()) == 1:
-                code = self.model._grammar_target_word(text, stream=stream)
-                if code is not None:
-                    values.append(code)
-                    charges.append(costs[stream])
-        if values:
-            parents = torch.stack(values)
-            residual = -language.generate_policy_logits(parents).softmax(-1)
-            residual[:, -1] += 1  # STOP emits the terminal.
-            residual *= torch.stack(charges).reshape(-1, 1)
-            choice_target(layer.chooser, parents, layer._generate_rows, residual,
-                          self.answer, generation=True)
 
     def numeric_target(self, target, mask=None):
         if self.numeric is None:

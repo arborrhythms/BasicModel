@@ -41,14 +41,9 @@ def _linears(module):
     return [layer for layer in module.mlp if isinstance(layer, nn.Linear)]
 
 
-# The rows of the one menu (item 1.4): the operators the tool table has no
-# row for, the generate walk's choices, and the reader of a generate choice's
-# features. They are empty or zero until the language space names its
-# operators (MLPTransformChooser.extend) and draw nothing at construction.
-# With them, the chooser's read of the tree in prefix order (TreeRead), sized
-# when the grammar's seats are named and zero until taught.
-MENU_STATE = ('menu_embedding', 'generate_embedding', 'menu_head', 'seat_match', 'flag_weight', 'prefix_projection',
-              'feature_projection.weight')
+# The shared operator table and the tree read are sized when the grammar
+# declares its operators and seats.
+MENU_STATE = ('menu_embedding', 'menu_head', 'seat_match', 'flag_weight', 'prefix_projection')
 
 
 def _stream_states():
@@ -293,7 +288,7 @@ def test_score_menu_factored_associative_tree_read_grads_and_compile():
     layer.chooser = MLPTransformChooser(d_model=D, n_copy=1, n_op=3, hidden=H, depth=1, sigma_pi=False)
     layer.symbol_projection = nn.Linear(2 * D, H, bias=False)
     layer.symbol_out = nn.Linear(H, D, bias=False)
-    layer.chooser.extend(menu=3, generate=2)
+    layer.chooser.extend(menu=3)
     layer.chooser.extend_seats(S)
     layer.configure_menu(torch.arange(R), look_columns=torch.arange(2))
     layer.register_buffer('_menu_seats', torch.randn(R, S), persistent=False)

@@ -815,7 +815,7 @@ def test_one_ltm_idea_generates_a_meaning_compatible_surface_without_input_stm(p
     def policy(value, features=None):
         root = (value[:, :4] == idea[:, :4]).all(-1)
         return torch.nn.functional.one_hot(torch.where(root, 0, 2), 3).to(value)*10
-    language.generate_policy_logits = policy
+    language.inverse_scores = policy
     event = torch.cat((idea[:, None], torch.zeros_like(words)), 1)
     _ensure_grad_anchors(event.device, (event.dtype,))
     result = BasicModel._output_generate_walk(Owner(), event, 6, basis=words,

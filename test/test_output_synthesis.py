@@ -308,7 +308,7 @@ def test_answer_path_modules_join_the_live_session_and_move(loop_model):
     # the model: it holds the chooser that owns them, answer readers built
     # during the batch included, and no parameter is left on autograd or in
     # an optimizer's group.
-    policy = tuple(m.languageSpace.generate_parameters())
+    policy = tuple(m.attention.router.operation_layer.chooser.parameters())
     chooser = m.languageSpace.language_layer.operation_layer.chooser
     assert policy and m._inverse_session is session
     assert chooser._local_session is session
@@ -416,13 +416,13 @@ def test_synthesized_answer_checkpoint_reloads_into_a_fresh_model(loop_model, tm
     m.runBatch(train=True, optimizer=m.getOptimizer(lr=.001), batchSize=2, batch_override=_loop_batch(m))
     path = tmp_path / 'common-reverse.ckpt'
     m.save_weights(str(path))
-    expected = [value.detach().clone() for value in m.languageSpace.generate_parameters()]
+    expected = [value.detach().clone() for value in m.attention.router.operation_layer.chooser.parameters()]
     loader = Models.BaseModel.load_weights
     fresh = _model(tmp_path, monkeypatch)
     monkeypatch.setattr(Models.BaseModel, 'load_weights', loader)
     try:
         assert fresh.load_weights(str(path), require_match=True)
-        for value, saved in zip(fresh.languageSpace.generate_parameters(), expected, strict=True):
+        for value, saved in zip(fresh.attention.router.operation_layer.chooser.parameters(), expected, strict=True):
             torch.testing.assert_close(value, saved, rtol=0, atol=0)
         assert not hasattr(fresh.conceptualSpace, 'synthesis_layer')
         assert not hasattr(fresh.perceptualSpace, 'synthesis_layer')

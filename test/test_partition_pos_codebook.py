@@ -1,14 +1,4 @@
-"""Tests for the PoS codebook and PoS stack on SymbolSpace.
-
-Tasks 3.2 and 3.4 (TDD harness) + Tasks 3.3 and 3.5 (implementation).
-
-SymbolSpace cannot be constructed in isolation -- it requires real
-PartSpace, ConceptualSpace, and WholeSpace objects (it calls
-attach_wordSpace() on each home space and grammar.symbolic() etc.).
-We build the minimal chain using _populate_test_config + direct Space
-constructors, the same pattern used by test_partition_resolve.py for
-WholeSpace alone.
-"""
+"""Category embedding lookup on a standalone symbolic space."""
 import os
 import sys
 import pytest
@@ -120,31 +110,9 @@ def test_pos_codebook_lookup_deterministic():
     assert v1.shape == (4,)
 
 
-# ---------------------------------------------------------------------------
-# Task 3.4 -- PoS stack tests
-# ---------------------------------------------------------------------------
-
-def test_category_stack_push_pop_roundtrip():
+def test_category_lookup_needs_no_derivation_stack():
     ss = _make_word_space()
-    v = torch.randn(4)
-    ss.category_stack.push(0, v)
-    popped = ss.category_stack.pop(0)
-    assert torch.equal(popped, v)
-
-
-def test_category_stack_depth_matches_push_count():
-    ss = _make_word_space()
-    assert ss.category_stack.depth(0) == 0
-    ss.category_stack.push(0, torch.zeros(4))
-    ss.category_stack.push(0, torch.zeros(4))
-    ss.category_stack.push(0, torch.zeros(4))
-    assert ss.category_stack.depth(0) == 3
-
-
-def test_category_stack_flatten_shape():
-    """flatten(b) returns [depth * nPoSDim] for rule predictor input."""
-    ss = _make_word_space()
-    for _ in range(5):
-        ss.category_stack.push(0, torch.randn(4))
-    flat = ss.category_stack.flatten(0)
-    assert flat.shape == (5 * 4,)
+    assert not hasattr(ss, 'category_stack')
+    value = ss.category_lookup(0)
+    value.sum().backward()
+    assert torch.equal(ss.category_embedding.weight.grad[0], torch.ones_like(value))

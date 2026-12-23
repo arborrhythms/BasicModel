@@ -25,7 +25,7 @@ def additive_language():
                  'generate_unary_step', 'choose_generate'):
         setattr(language, name, MethodType(getattr(LanguageSpace, name), language))
     language._bounded_binary_reconstruction = LanguageSpace._bounded_binary_reconstruction
-    language.generate_policy_logits = lambda value, features=None: value.new_tensor([1., 0.]).expand(len(value), -1)
+    language.inverse_scores = lambda value, features=None: value.new_tensor([1., 0.]).expand(len(value), -1)
     return language
 
 
@@ -226,7 +226,7 @@ def determiner_language(words):
     language._generate_rule_key = lambda rule, arity: rule.key
     language.language_layer = SimpleNamespace(operation_layer=layer)
     language._generate_binary_ops = (LowerLayer(4, 4), LowerLayer(4, 4))
-    language.generate_policy_logits = lambda value, features=None: value.new_tensor([2., 1., 0.]).expand(len(value), -1)
+    language.inverse_scores = lambda value, features=None: value.new_tensor([2., 1., 0.]).expand(len(value), -1)
     return language, seen
 
 
@@ -284,14 +284,14 @@ def test_generate_checkpoint_of_a_separate_policy_loads_into_the_one_chooser(tmp
         # A checkpoint whose walk had a linear layer of its own loads without
         # it: the walk's choices are rows of the one chooser, kept as they are.
         chooser = language.language_layer.operation_layer.chooser
-        rows = chooser.generate_embedding.detach().clone()
+        rows = chooser.menu_embedding.detach().clone()
         state = {name: value.detach().clone() for name, value in language.state_dict().items()}
         state['generate_policy.weight'] = torch.zeros(len(keys), 4)
         state['generate_policy.bias'] = torch.zeros(len(keys))
         assert language.migrate_generate_checkpoint(state, '') == {}
         assert not any(name.startswith('generate_policy.') for name in state)
         assert state['_generate_rule_keys'].tolist() == keys
-        torch.testing.assert_close(chooser.generate_embedding, rows, rtol=0, atol=0)
+        torch.testing.assert_close(chooser.menu_embedding, rows, rtol=0, atol=0)
     finally:
         model.End()
         model.symbolSpace.soft_reset()

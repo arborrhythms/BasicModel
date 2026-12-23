@@ -4,7 +4,7 @@ import torch
 
 from Language import (
     OperationSelectionLayer,
-    ReconstructionStack,
+    SentenceTrace,
 )
 
 
@@ -33,7 +33,7 @@ class _BinaryMix(torch.nn.Module):
 
 
 def test_fixed_forward_loss_slab_preserves_chooser_gradient():
-    stack = ReconstructionStack(batch=1, max_depth=8)
+    stack = SentenceTrace(batch=1)
     stack.prepare_choices(
         1, 4, device="cpu", unary_rule_ids=(1, 2),
         binary_rule_ids=(3, 4))

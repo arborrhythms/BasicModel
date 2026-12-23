@@ -5215,7 +5215,7 @@ class RuleCodebook(nn.Module):
 # =====================================================================
 # LanguageLayer -- inlined from bin/LanguageLayer.py (2026-05-11 module
 # consolidation). Stage 3 (2026-05-27): promoted to the canonical
-# parser; constructed directly on ``SymbolSubSpace.languageLayer``. The
+# parser; constructed directly on ``Attention.router``. The
 # CKY chart and its ``_ensure_signal_router`` lazy bridge retired
 # alongside the chart class.
 # =====================================================================
@@ -5447,7 +5447,7 @@ def sentence_relative_mask(word_subspace, B, device=None):
     if torch.is_tensor(state) and state.shape[0] == B:
         from ClauseScope import ClauseScope
         return (ClauseScope.slots(state, stm._depth) == 3).to(device=device)
-    trace = getattr(word_subspace, 'reconstruction_stack', None)
+    trace = getattr(word_subspace, 'sentence_trace', None)
     ids = getattr(trace, '_choice_rule_ids', None)
     valid = getattr(trace, '_choice_mask', None)
     owners = getattr(trace, '_choice_sentence_ids', None)
@@ -6209,7 +6209,7 @@ class LanguageLayer(Layer):
     #
     # Mirrors the plan's "target call shape" (§"LanguageLayer Refactor"):
     #
-    #     subspace = self.languageLayer.forward(
+    #     subspace = self._attention.router.forward(
     #         subspace=subspace, syntactic_layer=...,
     #         grammar=..., terminal_codebook=...,
     #         rule_codebook=...,
@@ -6217,7 +6217,7 @@ class LanguageLayer(Layer):
     #
     # ``forward`` wraps ``forward_stack``; ``reverse`` wraps
     # ``reverse_stack``. The wrappers exist so callers can treat
-    # LanguageLayer like any other Layer subclass (``languageLayer
+    # LanguageLayer like any other Layer subclass (``router
     # .forward(...) / .reverse(...)``) instead of having to know about
     # the lower-level shift/reduce/unreduce primitives.
 
@@ -6436,9 +6436,7 @@ class MLPTransformChooser(nn.Module):
                 self.WHAT_CONTEXT_DIM, max(1, self.n_copy + self.n_op), proj_hidden)
             self.budget_projection = sigma_pi_stack(BUDGET_WIDTH, self.hidden, proj_hidden)
             self.menu_embedding = nn.Parameter(self.tool_embedding.new_zeros(0, self.embed_dim))
-            self.generate_embedding = nn.Parameter(self.tool_embedding.new_zeros(0, self.embed_dim))
             self.menu_head = nn.Parameter(self.tool_embedding.new_zeros(0, self.hidden))
-            self.feature_projection = sigma_pi_stack(GENERATE_FEATURES, self.hidden, proj_hidden)
             self.seat_match = nn.Parameter(self.tool_embedding.new_zeros(0, 0))
             self.flag_weight = nn.Parameter(self.tool_embedding.new_zeros(FLAGS))
             self.prefix_projection = nn.Parameter(self.tool_embedding.new_zeros(self.hidden, 0))
@@ -6499,17 +6497,9 @@ class MLPTransformChooser(nn.Module):
         # the random stream; the path cost of the load left teaches it.
         self.budget_projection = nn.Linear(BUDGET_WIDTH, self.hidden, bias=False, device='meta')
         self.budget_projection.weight = nn.Parameter(self.mlp[0].weight.new_zeros(self.hidden, BUDGET_WIDTH))
-        # The rows of the operators the tool table has none for (the menu's
-        # thought, tree and terminal operators) and of each choice of the
-        # generate walk, made when the language space names them
-        # (:meth:`extend`); a generate choice's features enter the first
-        # hidden layer through a projection that starts at zero, as the
-        # budget's does.
+        # Operators without a tool row receive a shared menu row at binding.
         self.menu_embedding = nn.Parameter(self.tool_embedding.new_zeros(0, self.embed_dim))
-        self.generate_embedding = nn.Parameter(self.tool_embedding.new_zeros(0, self.embed_dim))
         self.menu_head = nn.Parameter(self.tool_embedding.new_zeros(0, self.hidden))
-        self.feature_projection = nn.Linear(GENERATE_FEATURES, self.hidden, bias=False, device='meta')
-        self.feature_projection.weight = nn.Parameter(self.mlp[0].weight.new_zeros(self.hidden, GENERATE_FEATURES))
         # What each operator reads of the tree in prefix order (``TreeRead``):
         # how a node's seats match the seats the operator takes, the weight
         # of a node's flags, and the read's way into the first hidden layer.
@@ -6538,25 +6528,19 @@ class MLPTransformChooser(nn.Module):
         from TreeRead import read
         return read(self.seat_match, self.flag_weight, self.prefix_projection, rows, queries)
 
-    def extend(self, menu, generate):
-        """Give the table ``menu`` rows for operators it has no row for and
-        ``generate`` rows for the generate walk's choices, drawn as the tool
-        table's own rows are and from a fork of the CPU stream, so that no
-        module built after draws differently. The parameters keep their
-        identity (their data is replaced), so that an owner that listed them
-        before still holds them."""
+    def extend(self, menu):
+        """Allocate the shared operator rows without advancing the CPU stream."""
         def rows(parameter, count):
             with torch.random.fork_rng(devices=[]):
                 drawn = torch.randn(int(count), self.embed_dim, device='cpu')
             parameter.data = (drawn * 0.02).to(self.tool_embedding)
         rows(self.menu_embedding, menu)
-        rows(self.generate_embedding, generate)
         self.menu_head.data = self.tool_embedding.new_zeros(
-            len(self.tool_embedding) + int(menu) + int(generate), self.hidden)
+            len(self.tool_embedding) + int(menu), self.hidden)
 
     def table(self):
-        """Every row: the tool table's, the menu's, then the generate walk's."""
-        return torch.cat((self.tool_embedding, self.menu_embedding, self.generate_embedding))
+        """The common tool and menu rows."""
+        return torch.cat((self.tool_embedding, self.menu_embedding))
 
     SIGMA_PI_LOGIT_SCALE = 4.0
 
@@ -6578,13 +6562,13 @@ class MLPTransformChooser(nn.Module):
             queries,
         )
 
-    def score_menu(self, read, rows, *, extra=None, features=None):
+    def score_menu(self, read, rows, *, extra=None):
         """``[B, R]``: the score of each operator whose rows of :meth:`table`
         are ``rows`` ``[R]``, all reading the shared state ``read`` ``[B, D]``.
 
         Evaluates the shared trunk once at shape ``[B, H]`` rather than
         expanding across ``[B, R, H]``, then projects to all ``R`` menu rows
-        in one GEMM and adds associative ``TreeRead`` / ``features`` terms
+        in one GEMM and adds associative ``TreeRead`` terms
         directly in ``[B, R]``."""
         B = read.shape[0]
         R = int(rows.shape[0])
@@ -6604,9 +6588,6 @@ class MLPTransformChooser(nn.Module):
                 op_dir = op_dir + self.menu_head.index_select(0, rows).to(op_dir)
             base_score = sigma_pi_read(self.sp_head, h) * self.SIGMA_PI_LOGIT_SCALE
             scores = F.linear(h.to(op_dir.dtype), op_dir) + base_score.to(op_dir.dtype)
-            if features is not None:
-                feat_h = sigma_pi_read(self.feature_projection, features)
-                scores = scores + (sigma_pi_read(self.sp_head, feat_h) * self.SIGMA_PI_LOGIT_SCALE).squeeze(-1).to(scores.dtype)
             if extra is not None:
                 scores = scores + (sigma_pi_read(self.sp_head, extra) * self.SIGMA_PI_LOGIT_SCALE).squeeze(-1).to(scores.dtype)
             return scores.to(read.dtype)
@@ -6624,9 +6605,6 @@ class MLPTransformChooser(nn.Module):
             op_dir = op_dir + self.menu_head.index_select(0, rows)
         scores = F.linear(h, op_dir.to(h.dtype)) + self.mlp[-1](h)
         w_out = self.mlp[-1].weight
-        if features is not None:
-            w_feat = w_out.to(features.dtype) @ self.feature_projection.weight.to(features.dtype)
-            scores = scores + F.linear(features, w_feat).squeeze(-1).to(scores.dtype)
         if extra is not None:
             scores = scores + F.linear(extra.to(w_out.dtype), w_out).squeeze(-1).to(scores.dtype)
         return scores.to(read.dtype)
@@ -6666,11 +6644,10 @@ class MLPTransformChooser(nn.Module):
             return
         if prefix + 'budget_projection.weight' not in state_dict:
             state_dict[prefix + 'budget_projection.weight'] = torch.zeros_like(self.budget_projection.weight)
-        # A table saved before the menu's and the walk's rows lacks them:
+        # A checkpoint predating the shared menu lacks its rows:
         # they keep their initial values.
-        for name, own in (('menu_embedding', self.menu_embedding), ('generate_embedding', self.generate_embedding),
+        for name, own in (('menu_embedding', self.menu_embedding),
                           ('menu_head', self.menu_head),
-                          ('feature_projection.weight', self.feature_projection.weight),
                           ('seat_match', self.seat_match), ('flag_weight', self.flag_weight),
                           ('prefix_projection', self.prefix_projection)):
             saved = state_dict.get(prefix + name)
@@ -6923,9 +6900,6 @@ def budget_code(encoding, rounds_left, batch, *, device, dtype):
 # or attention budget the model holds.
 BUDGET_CAPACITY = 256
 BUDGET_WIDTH = 4
-# The features of one generate choice: five of the menu's (inverse quality)
-# and three of formal argument occupation.
-GENERATE_FEATURES = 8
 
 
 def configured_operator_cost():
@@ -7240,19 +7214,13 @@ class OperationSelectionLayer(nn.Module):
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
 
-    def configure_menu(self, rows, look_columns, generate_rows=None, rule_columns=None, push_column=None,
+    def configure_menu(self, rows, look_columns, rule_columns=None, push_column=None,
                        tree_columns=None, reverse_columns=None):
-        """The menu's rows of the chooser's table (``rows`` ``[R]``), the menu
-        columns of ``look``, ``done`` and each fragment (``look_columns``),
-        the table rows of the generate walk's choices (``generate_rows``,
-        none where not given), the menu columns of the compose rules, the
-        binary rules and then the unary ones (``rule_columns``; where not
-        given the first columns, the layout before a language space names
-        its inventory), the menu column of ``enqueue`` (``push_column``;
-        a menu with none has no ``enqueue`` on a round's choice), the menu
-        columns of the tree's operators (``LanguageSpace.TREE_OPERATORS``)
-        (``tree_columns``; a menu with none has none of them on a round's choice),
-        and the menu columns of the reverse rules (``reverse_columns``)."""
+        """Bind operator rows and each control's columns in the common menu.
+
+        Reverse rules reuse matching compose columns. A standalone chooser
+        defaults to binary rules followed by unary rules.
+        """
         device = self._look_operator_rows.device
         self.register_buffer('_tree_menu_columns', torch.as_tensor(
             () if tree_columns is None else tree_columns, dtype=torch.long, device=device), persistent=False)
@@ -7268,8 +7236,6 @@ class OperationSelectionLayer(nn.Module):
         self.register_buffer('_menu_rows', torch.as_tensor(rows, dtype=torch.long, device=device), persistent=False)
         self.register_buffer('_look_menu_columns', torch.as_tensor(look_columns, dtype=torch.long, device=device),
                              persistent=False)
-        self.register_buffer('_generate_rows', torch.as_tensor(() if generate_rows is None else generate_rows,
-                             dtype=torch.long, device=device), persistent=False)
 
     def tree_read(self, state, symbols=None):
         """``[B, D]``, what the thought phase's chooser reads: of a row's
@@ -7324,16 +7290,6 @@ class OperationSelectionLayer(nn.Module):
             else:
                 read = read + self.state_proj(mean_state.to(self.state_proj.weight)).to(read)
         return read
-
-    def generate_logits(self, top, features=None):
-        """``[B, C]``: the generate walk's choices (its binary rules, unary
-        rules and stop), each a row of the one chooser, reading the walk's
-        node ``top`` ``[B, D]``; each choice's ``features`` ``[B, C, 8]`` where
-        given enter the chooser's first hidden layer."""
-        read = top.detach()
-        read = F.pad(read, (0, max(0, self.d_model - read.shape[-1])))[:, :self.d_model]
-        feats = None if features is None else features.detach().to(read)
-        return self.chooser.score_menu(read, self._generate_rows, features=feats)
 
     @staticmethod
     def variant_rules(rule_ids, layout):
@@ -8431,7 +8387,7 @@ class OperationSelectionLayer(nn.Module):
 # passes, packed rule-table machinery, load-balance bookkeeping, top-K
 # gating, and POS side-channel are gone. The signal router
 # (``LanguageLayer`` -- see above) is the canonical parser. SymbolSubSpace
-# constructs ``self.languageLayer`` directly; rule-firing probability is
+# constructs ``self._attention.router`` directly; rule-firing probability is
 # served by ``SymbolSubSpace.should_run_rule`` via the grammar's
 # ``rule_probability`` lookup. The retired XML knobs
 # (``parserBackend``, ``routerKind``, ``chartTau``, ``chartTopK``,
@@ -8746,7 +8702,7 @@ class SyntacticLayer(Layer):
         fallback).
 
         Stage 3 (chart retirement): the signal router has already
-        executed the derivation tensorially (languageLayer.compose
+        executed the derivation tensorially (Attention.router.compose
         folded the slab via the op modules and wrote the [B, 1, D] root
         state back into subspace.event). The legacy per-rule unary fold
         here would double-apply the op (and crash on truly-binary ops
@@ -8755,7 +8711,7 @@ class SyntacticLayer(Layer):
         """
         ss = self._word_space
         if (ss is not None
-                and getattr(ss, 'languageLayer', None) is not None
+                and getattr(ss, '_attention', None) is not None
                 and not getattr(ss, '_grammar_is_default_only', True)):
             # Still advance the cursor so reverse() pops in sync.
             self._next_rule_name(direction='compose')
@@ -8803,7 +8759,7 @@ class SyntacticLayer(Layer):
         """
         ss = self._word_space
         if (ss is not None
-                and getattr(ss, 'languageLayer', None) is not None
+                and getattr(ss, '_attention', None) is not None
                 and not getattr(ss, '_grammar_is_default_only', True)):
             self._next_rule_name(direction='generate')
             return subspace
@@ -9003,110 +8959,17 @@ def build_space_syntactic_layer(space, word_space, *, space_role,
     layer = SyntacticLayer(
         space_role=space_role, word_space=word_space,
         host_layers=host_layers, host_space=space)
-    (owner_space if owner_space is not None else space).syntacticLayer = layer
+    # Host geometry remains available for typed dispatch. Register both
+    # dispatchers on Attention so a space never owns the operator policy.
+    word_space._attention.syntax[space_role] = layer
+    object.__setattr__(owner_space if owner_space is not None else space, 'syntacticLayer', layer)
     return layer
 
-class CategoryStack:
-    """Per-row push/pop stack of derivation-state embeddings.
+class SentenceTrace:
+    """Detached sentence teachers and live choice receipts. No derivation stack."""
 
-    Holds one learned embedding per category slot pushed during parsing
-    (e.g. S, VO). Consumed by the rule predictor MLP as a flattened
-    window over recent stack frames.
-
-    Storage is one Python list per batch row (``self._entries[b]``).
-    The spec proposed a ``[B, max_depth, dim]`` tensor backing, but
-    in-place ``__setitem__`` on a non-grad tensor breaks autograd
-    propagation back to the pushed vec — and the rule-predictor
-    gradient test depends on that propagation. List-of-lists preserves
-    autograd through ``torch.cat`` in ``flatten`` while still giving
-    per-row isolation under microbatch ``B*K`` rows.
-    """
-
-    def __init__(self, dim, batch=1, max_depth=64):
-        """Allocate per-row empty lists sized for ``batch`` rows.
-
-        ``dim`` is the embedding dim; ``max_depth`` caps per-row depth
-        (push asserts on overflow).
-        """
-        self._dim = int(dim)
+    def __init__(self, batch=1):
         self._batch = int(batch)
-        self._max_depth = int(max_depth)
-        self._entries = [[] for _ in range(self._batch)]
-
-    def ensure_batch(self, batch):
-        """Reset per-row state to ``batch`` empty stacks.
-
-        Cheap no-op when ``batch`` already matches the current width.
-        """
-        batch = int(batch)
-        if batch == self._batch:
-            return
-        self._batch = batch
-        self._entries = [[] for _ in range(self._batch)]
-
-    def push(self, b, vec):
-        """Append ``vec`` to row ``b``'s stack; assert shape + depth bound."""
-        assert vec.shape == (self._dim,), (
-            f"CategoryStack dim={self._dim}, got vec shape {tuple(vec.shape)}"
-        )
-        assert len(self._entries[b]) < self._max_depth, (
-            f"CategoryStack overflow at row {b}: max_depth={self._max_depth}"
-        )
-        self._entries[b].append(vec)
-
-    def pop(self, b):
-        """Pop and return row ``b``'s top embedding."""
-        return self._entries[b].pop()
-
-    def depth(self, b):
-        """Return current stack depth for row ``b``."""
-        return len(self._entries[b])
-
-    def flatten(self, b):
-        """Concatenate row ``b``'s stack into a single 1D tensor.
-
-        Empty rows return a zero-length tensor. Uses ``torch.cat`` so
-        autograd flows back through any param-bearing entries.
-        """
-        if not self._entries[b]:
-            return torch.zeros(0)
-        return torch.cat(self._entries[b], dim=0)
-
-    def clear_rows(self, start, end):
-        """Empty rows ``[start, end)``. Used by per-row hard reset.
-
-        Drops all pushed embeddings for the row range; subsequent
-        ``depth(b)`` returns 0. Does not free the backing list slot.
-        """
-        for b in range(int(start), min(int(end), self._batch)):
-            self._entries[b] = []
-
-class ReconstructionStack:
-    """SymbolSpace-owned, sentence-scoped forward-construction trace.
-
-    ``_entries`` preserves the original per-row ``(rule_id, word_id)`` stack
-    API.  The live serial path also records the two sufficient teacher
-    artifacts that used to be parked on ``BasicModel``:
-
-    * the ordered word identities and exact percept leaves; and
-    * the grammatical reduction choices made while constructing the idea.
-
-    All artifacts are detached observations of the forward construction.
-    They are authoritative targets for reconstruction / reverse-choice
-    training, not hidden inputs to a free reverse derivation.  Compatibility
-    evaluators may still replay the stored leaves or legacy reduction trace;
-    a learned idea-only reverse must consume ``S`` alone.  Keeping the teacher
-    here gives it one lifecycle and one owner (SymbolSpace) without putting
-    request-scoped state in checkpoints.
-    """
-
-    def __init__(self, batch=1, max_depth=64):
-        """Allocate ``[B, max_depth, 2]`` long storage plus per-row top index."""
-        self._batch = int(batch)
-        self._max_depth = int(max_depth)
-        self._entries = torch.zeros(self._batch, self._max_depth, 2,
-                                    dtype=torch.long)
-        self._top = torch.zeros(self._batch, dtype=torch.long)
         self._word_ids = None
         self._word_mask = None
         self._word_part_ids = None
@@ -9131,8 +8994,6 @@ class ReconstructionStack:
 
     def begin_sentence(self):
         """Clear every artifact before recording one sentence."""
-        self._entries.zero_()
-        self._top.zero_()
         self._word_ids = None
         self._word_mask = None
         self._word_part_ids = None
@@ -9155,9 +9016,6 @@ class ReconstructionStack:
         if batch == self._batch:
             return
         self._batch = batch
-        self._entries = torch.zeros(batch, self._max_depth, 2,
-                                    dtype=torch.long)
-        self._top = torch.zeros(batch, dtype=torch.long)
         self._word_ids = None
         self._word_mask = None
         self._word_part_ids = None
@@ -9176,43 +9034,11 @@ class ReconstructionStack:
         self._forward_losses = None
         self._forward_loss_mask = None
 
-    def push(self, b, rule_id, word_id):
-        """Push ``(rule_id, word_id)`` onto row ``b``'s stack.
-
-        Asserts the depth bound and advances the row's top index.
-        """
-        idx = int(self._top[b].item())
-        assert idx < self._max_depth, (
-            f"ReconstructionStack overflow at row {b}: max_depth={self._max_depth}"
-        )
-        self._entries[b, idx, 0] = int(rule_id)
-        self._entries[b, idx, 1] = int(word_id)
-        self._top[b] += 1
-
-    def peek(self, b):
-        """Return the top (rule_id, word_id) tuple for row ``b`` without popping."""
-        idx = int(self._top[b].item()) - 1
-        return (int(self._entries[b, idx, 0].item()),
-                int(self._entries[b, idx, 1].item()))
-
-    def pop(self, b):
-        """Pop and return the top (rule_id, word_id) tuple from row ``b``."""
-        self._top[b] -= 1
-        idx = int(self._top[b].item())
-        return (int(self._entries[b, idx, 0].item()),
-                int(self._entries[b, idx, 1].item()))
-
     def clear_rows(self, start, end):
-        """Reset rows ``[start, end)`` to empty stacks. Per-row hard reset.
-
-        Zeros the (rule_id, word_id) backing tensor slice and the
-        per-row top index; no-op when the range is empty / past end.
-        """
+        """Invalidate sentence records for reset lanes."""
         s, e = int(start), min(int(end), self._batch)
         if e <= s:
             return
-        self._entries[s:e].zero_()
-        self._top[s:e] = 0
         if (torch.is_tensor(self._word_mask)
                 and int(self._word_mask.shape[0]) >= e):
             self._word_mask[s:e] = False
@@ -9258,20 +9084,17 @@ class ReconstructionStack:
             self._forward_loss_mask[s:e] = False
             self._forward_losses[s:e] = 0
 
-    def depth(self, b):
-        """Return current stack depth for row ``b`` (number of entries)."""
-        return int(self._top[b].item())
 
     # -- sentence teacher artifacts -----------------------------------
     def store_words(self, word_ids, mask=None):
         """Store ordered durable word identities and their validity mask."""
         if not torch.is_tensor(word_ids) or word_ids.dim() != 2:
-            raise ValueError("ReconstructionStack word_ids must be [B, W]")
+            raise ValueError("SentenceTrace word_ids must be [B, W]")
         if mask is None:
             mask = word_ids >= 0
         if (not torch.is_tensor(mask) or mask.shape != word_ids.shape):
             raise ValueError(
-                "ReconstructionStack word mask must match word_ids [B, W]")
+                "SentenceTrace word mask must match word_ids [B, W]")
         self._word_ids = self._detached_clone(word_ids).to(dtype=torch.long)
         self._word_mask = self._detached_clone(mask).to(dtype=torch.bool)
 
@@ -9290,7 +9113,7 @@ class ReconstructionStack:
                 or not torch.is_tensor(mask)
                 or tuple(mask.shape) != tuple(part_ids.shape)):
             raise ValueError(
-                "ReconstructionStack word parts must be matching [B, W, P]")
+                "SentenceTrace word parts must be matching [B, W, P]")
         self._word_part_ids = self._detached_clone(part_ids).to(
             dtype=torch.long)
         self._word_part_mask = self._detached_clone(mask).to(dtype=torch.bool)
@@ -9302,7 +9125,7 @@ class ReconstructionStack:
     def store_leaves(self, slab):
         """Store the exact ``[B, W, D]`` percept leaves used by forward."""
         if not torch.is_tensor(slab) or slab.dim() != 3:
-            raise ValueError("ReconstructionStack leaves must be [B, W, D]")
+            raise ValueError("SentenceTrace leaves must be [B, W, D]")
         self._leaf_slab = self._detached_clone(slab)
 
     def leaves(self):
@@ -9333,7 +9156,7 @@ class ReconstructionStack:
                 or not torch.is_tensor(can) or can.dim() != 1
                 or int(marginal.shape[0]) != int(can.shape[0])):
             raise ValueError(
-                "ReconstructionStack reduction must be [B,1,R] plus [B]")
+                "SentenceTrace reduction must be [B,1,R] plus [B]")
         values = [self._detached_clone(marginal),
                   self._detached_clone(can).to(dtype=torch.bool)]
         if left_word is not None or right_word is not None:
@@ -9342,7 +9165,7 @@ class ReconstructionStack:
                     or left_word.shape != can.shape
                     or right_word.shape != can.shape):
                 raise ValueError(
-                    "ReconstructionStack word provenance must match can [B]")
+                    "SentenceTrace word provenance must match can [B]")
             values.extend([
                 self._detached_clone(left_word).to(dtype=torch.bool),
                 self._detached_clone(right_word).to(dtype=torch.bool),
@@ -9369,7 +9192,7 @@ class ReconstructionStack:
         """
         batch, max_steps = int(batch), int(max_steps)
         if batch <= 0 or max_steps <= 0:
-            raise ValueError("ReconstructionStack choice slab must be non-empty")
+            raise ValueError("SentenceTrace choice slab must be non-empty")
         self._choice_rule_ids = torch.full(
             (batch, max_steps), -1, dtype=torch.long, device=device)
         self._choice_positions = torch.full((batch, max_steps), -1, dtype=torch.long, device=device)
@@ -9421,7 +9244,7 @@ class ReconstructionStack:
         slot = int(slot)
         if slot < 0 or slot >= int(self._choice_rule_ids.shape[1]):
             raise IndexError(
-                f"ReconstructionStack choice slot {slot} out of range")
+                f"SentenceTrace choice slot {slot} out of range")
         active = mask.to(device=self._choice_mask.device, dtype=torch.bool)
         chosen = rule_ids.to(
             device=self._choice_rule_ids.device, dtype=torch.long)
@@ -9530,7 +9353,7 @@ class SymbolSubSpace(SubSpace):
 
     def __init__(self, perceptualSpace, conceptualSpace, wholeSpace,
                  nPercepts, nConcepts, nSymbols,
-                 concept_dim, symbol_dim, ltm_store=None):
+                 concept_dim, symbol_dim, ltm_store=None, attention=None):
         """Build the chart, grammar layer, truth store, per-space_role dispatch,
         and the typed STM stack data.
 
@@ -9714,30 +9537,11 @@ class SymbolSubSpace(SubSpace):
         self._last_structural_compose_context = None
         self._last_structural_generate_context = None
 
-        # Stage 3 (doc/plans/2026-05-26-two-loop-pi-sigma-substrate.md):
-        # the signal router (``LanguageLayer``) is the canonical parser.
-        # The CKY ``Chart`` class and the STM shift-reduce path retire
-        # here. ``self.languageLayer`` is constructed directly on the
-        # SymbolSubSpace -- the chart's lazy ``_ensure_signal_router``
-        # indirection is gone.
-        _assert_retired_chart_knobs_absent()
-        chart_hidden = self._resolve_hidden_dim(nSymbols)
-        compose_temperature = float(TheXMLConfig.get(
-            "architecture.composeTemperature", 0.0))
-        self.languageLayer = LanguageLayer(
-            n_input=nSymbols, n_output=nSymbols,
-            hidden_dim=chart_hidden,
-            # The grammar sees opaque concept codes, including every
-            # coordinate. The symbol's located-event content width is not
-            # a semantic slice of those codes.
-            feature_dim=self.muxedSize,
-            max_depth=max(nSymbols - 1, 1),
-            temperature=compose_temperature,
-        )
-        # The signal router's grammar reference (read by per-rule gating
-        # and the diagnostics that used to call ``chart.grammar``).
-        self.languageLayer.grammar = grammar
-        self.layers.append(self.languageLayer)
+        from Attention import Attention
+        if attention is None:
+            attention = Attention()
+        object.__setattr__(self, '_attention', attention)
+        attention.build_router(self, grammar, nSymbols)
         # Stage 3: the chart was the GrammarLayer ``_chart_authority``
         # gating per-rule firing via ``should_run_rule``. The chart is
         # retired; SymbolSubSpace itself now serves as the authority --
@@ -9750,53 +9554,17 @@ class SymbolSubSpace(SubSpace):
         except Exception:
             pass
 
-        # 5. Per-space SyntacticLayer attachment. The perceptual
-        # and conceptual spaces also get a ``symbolSpace`` back-reference
-        # so they can route through the shared buffer, but only the
-        # symbolic space's compose() fires the chart.
-        # Post-split: grammar's canonical home is S; the
-        # SyntacticLayers at the subsymbolic and CS space_roles are retained
-        # as backward-compat dispatchers that no-op for grammars omitting
-        # per-space_role rules. They're not the architectural locus of grammar
-        # after the split (SS is), but the mechanism stays in place so
-        # legacy configs continue to function and so any future
-        # subsymbolic/CS-space_role rule (e.g. for lift/lower at concept_dim) can
-        # still fire through the chart's per-space_role dispatch.
+        # The dispatchers borrow their hosts' geometry. Attention registers
+        # both roles before wiring the shared operator menu.
         if perceptualSpace is not None:
             perceptualSpace.attach_symbolSpace(self)
-            # subsymbolic-space_role SyntacticLayer retired (2026-05-18 CS/SS split): the
-            # perceptual space no longer carries a chart-dispatched
-            # SyntacticLayer. ``attach_symbolSpace`` (shared-buffer
-            # back-ref) is unrelated wiring and is kept. The space_role='subsymbolic'
-            # branch in ``_attach_per_space_syntactic_layer`` is now
-            # unreached but left dead-safe.
         if conceptualSpace is not None:
             conceptualSpace.attach_symbolSpace(self)
-            self._attach_per_space_syntactic_layer(
-                conceptualSpace, space_role='CS')
-        if conceptualSpace is not None:
-            # Symbolic operators are downstream of concepts.  Keep their
-            # dispatcher physically on SymbolSpace, and use ConceptualSpace
-            # solely as the operand-geometry host.  This preserves the distinct
-            # CS-role dispatcher already owned by ConceptualSpace.
+            self._attach_per_space_syntactic_layer(conceptualSpace, space_role='CS')
             self._attach_per_space_syntactic_layer(
                 conceptualSpace, space_role='SS', owner_space=self)
 
-        # 5b. Signal-router grammar wiring. The LanguageLayer needs
-        # explicit op modules attached to its per-space_role scorers before
-        # compose() can fire. We wire from the host_layer registry
-        # populated in step 5 above. Stage 3 (chart retirement): this
-        # always runs -- the signal router is the canonical parser.
-        self._wire_signal_router_grammar_ops()
-        # ``LanguageLayer`` starts with empty unary/binary ModuleDicts.  The
-        # wiring call above constructs their routing anchors, chooser MLPs,
-        # and comparator, so taking the optimizer snapshot before it would
-        # omit every router-local Parameter while still saving them in the
-        # state_dict.  Enlist only after wiring; identity dedup preserves the
-        # single optimizer owner for host grammar layers shared with CS.
-        for p in self.languageLayer.parameters():
-            if p.requires_grad and all(p is not q for q in self.params):
-                self.params.append(p)
+        attention.attach_operators(self)
 
         # 6. TruthLayer -- shared truth store for symbolic activations.
         # Lives on SymbolSpace so WholeSpace doesn't have to carry it
@@ -9834,44 +9602,9 @@ class SymbolSubSpace(SubSpace):
         self._stateless = bool(TheXMLConfig.get("architecture.stateless"))
 
         # 6b. Category codebook -- learned embedding per derivation label.
-        # The first len(TheGrammar.categories) rows are reserved one-per-
-        # label (category_index maps 'S' -> 0, 'VO' -> 1, ... in sorted
-        # order); extra capacity is kept for the legacy pos_lookup path
-        # (nearest-neighbor over activations). Not registered in
-        # self.layers (no training-loop integration yet); the
-        # VectorQuantize backend provides the nn.Module bookkeeping.
-        #
-        # Step 6: capacity is now max(64, len(categories)) so a richer
-        # grammar.cfg (Layer 1 productions add VO, NP, VP, AP, MP, PP,
-        # DEF, HAS plus the closed-class terminals) cannot overflow the
-        # per-label slot reservation.  Legacy XML grammars stay at 64
-        # since their category set is small.
-        # Category / part-of-speech codebook.  This is the SymbolSpace's
-        # ONLY codebook -- distinct from WholeSpace's symbol-prototype
-        # codebook on ``WholeSpace.subspace.what.W``.
-        #
-        # Stores learned ``pos_dim``-wide embeddings for grammar
-        # nonterminals AND POS terminals (S, NP, VP, AP, MP, PP, N, V,
-        # ADJ, ADV, DET, P, O, '?', plus headroom).  Keyed by name via
-        # ``self.category_index: dict[str, int]``; row ``i`` is the
-        # embedding for category ``ordered_categories[i]``.
-        #
-        # Read by:
-        #   * the chart's per-leaf POS scorer (Language.py: ``_chart_pos``,
-        #     ``_apply_codebook_pos_seed``)
-        #   * the rule predictor's input stack (the parsing-history
-        #     vectors pushed onto ``self.category_stack``)
-        # NOT used for symbol quantization -- that runs against the
-        # symbolic codebook on WholeSpace.subspace.what.
-        #
-        # 2026-05-20 category_codebook retirement (plan
-        # ``doc/plans/2026-05-20-knowledge-artifact-order-typed-stm.md``):
-        # the embedding is now an ``nn.Embedding[N_categories, pos_dim]``
-        # rather than a ``Codebook``. The codebook's VQ / polarity /
-        # meronomy / SVD machinery was never used by the category-label
-        # consumers; a plain Embedding is the right type and removes the
-        # weight (no Codebook hidden state in the checkpoint).
-        pos_dim = 4  # embedding width; also the category stack vector dim
+        # Compatibility lookup for callers with grammar category labels.
+        # Learned role membership lives on the native conceptual graph.
+        pos_dim = 4  # legacy category embedding width
         category_capacity = max(64, len(TheGrammar.categories))
         self.category_embedding = nn.Embedding(category_capacity, pos_dim)
         # Feed the manual optimizer-feed list (consumed by
@@ -9884,21 +9617,7 @@ class SymbolSubSpace(SubSpace):
         self.category_index = {
             name: idx for idx, name in enumerate(TheGrammar.categories)
         }
-        # 6c. Category stack -- push/pop store for category-embedding
-        # vectors during parsing. One frame per reduction step.
-        self.category_stack = CategoryStack(dim=pos_dim)
-
-        # 6c'. Reconstruction stack -- SymbolSpace owns the sentence's
-        # detached forward-construction teacher.  A W-position may contribute
-        # a word, a binary choice, a unary choice, and a boundary fold, so the
-        # configured word capacity needs four trace slots per position.
-        try:
-            trace_words = int(TheXMLConfig.get(
-                "architecture.occurrenceCapacity", default=16) or 16)
-        except (TypeError, ValueError):
-            trace_words = 16
-        self.reconstruction_stack = ReconstructionStack(
-            max_depth=max(64, 4 * trace_words))
+        self.sentence_trace = attention.trace
 
         # Historical checkpoints may contain reverse_chooser keys; loading
         # drops them. The tied inverse has no independent student parameters.
@@ -10468,15 +10187,6 @@ class SymbolSubSpace(SubSpace):
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
 
-    # -- reconstruction stack -----------------------------------------
-    def record_derivation(self, rule_id, word_id, b=0):
-        """Record a (rule_id, word_id) derivation step on row ``b``'s reconstruction stack.
-
-        Compatibility surface for explicit derivation producers. The live
-        serial path records its tensor teachers on the same stack via
-        ``store_words`` / ``store_leaves`` / ``record_reduction``.
-        """
-        self.reconstruction_stack.push(b, rule_id, word_id)
 
     def set_generated_word_stream(self, stream):
         """Install an output-owned emitted prefix for structural generation.
@@ -10522,7 +10232,7 @@ class SymbolSubSpace(SubSpace):
 
         Stage 3 (doc/plans/2026-05-26-two-loop-pi-sigma-substrate.md):
         the CKY ``Chart`` and STM shift-reduce parsers retire; the
-        signal router (``self.languageLayer``) is the canonical parser.
+        signal router (``self._attention.router``) is the canonical parser.
         The ``<parserBackend>`` and ``<routerKind>`` knobs that gated
         the legacy paths raise loudly at config load.
 
@@ -10549,7 +10259,7 @@ class SymbolSubSpace(SubSpace):
         fold (CS-side). On the FULL-ROUTER path, however,
         ``LanguageLayer.compose`` currently does BOTH: it selects the
         rules AND folds the slab tensorially through the op modules
-        (``OperationSelectionLayer.forward`` -> ``op(left,
+        (``Attention.router.operation_layer.forward`` -> ``op(left,
         right)``), caching the [B, 1, D] root in ``_last_root_state``.
         The per-space_role ``SyntacticLayer.forward`` / ``reverse`` then
         deliberately SKIP re-execution on that path (guarded by
@@ -10615,7 +10325,7 @@ class SymbolSubSpace(SubSpace):
             self.routing_state = self._build_routing_state(
                 self.current_rules, batch_size=b_hint, device=dev_hint)
             return self.current_rules
-        self.current_rules = self.languageLayer.compose(
+        self.current_rules = self._attention.router.compose(
             input_vectors, self, subspace=subspace,
             grammar_context=grammar_context) or {}
         self._pad_S_cursor_to_target(self.current_rules)
@@ -10658,7 +10368,7 @@ class SymbolSubSpace(SubSpace):
         Default-only fast path mirrors ``compose``.
 
         Stage 3 (doc/plans/2026-05-26-two-loop-pi-sigma-substrate.md):
-        the signal router (``self.languageLayer``) is the canonical
+        the signal router (``self._attention.router``) is the canonical
         parser. The retired chart and STM shift-reduce dispatch paths
         are gone.
 
@@ -10679,7 +10389,7 @@ class SymbolSubSpace(SubSpace):
         if self._grammar_is_default_only:
             self.generate_rules = self._default_generate_rules()
             return self.generate_rules
-        self.generate_rules = self.languageLayer.generate(
+        self.generate_rules = self._attention.router.generate(
             target_vectors, self, subspace=subspace,
             grammar_context=grammar_context) or {}
         return self.generate_rules
@@ -10741,7 +10451,7 @@ class SymbolSubSpace(SubSpace):
         Dispatches between two builders:
 
         * SOFT path (``_synthesize_rule_probs_soft``): when the signal
-          router (``self.languageLayer``) ran ``compose`` and cached its
+          router (``self._attention.router``) ran ``compose`` and cached its
           per-space_role SOFT marginals in ``_last_space_role_routings``, aggregate
           those differentiable marginals into a global ``[B, n_rules]``
           tensor. This keeps a graph back to the router's anchor
@@ -10755,10 +10465,10 @@ class SymbolSubSpace(SubSpace):
           (detached) hard scatter -- unit mass onto the SELECTED rule-ids,
           L1-normalized per row.
 
-        Branch on whether ``self.languageLayer._last_space_role_routings`` is
+        Branch on whether ``self._attention.router._last_space_role_routings`` is
         populated.
         """
-        ll = getattr(self, 'languageLayer', None)
+        ll = getattr(getattr(self, '_attention', None), 'router', None)
         space_role_routings = getattr(ll, '_last_space_role_routings', None) if ll is not None else None
         if space_role_routings:
             soft = self._synthesize_rule_probs_soft(
@@ -10772,7 +10482,7 @@ class SymbolSubSpace(SubSpace):
             rules_by_space_role, batch_size, device=device)
 
     def _synthesize_rule_probs_soft(self, space_role_routings, batch_size, device=None):
-        layer = self.languageLayer
+        layer = self._attention.router
         traces = space_role_routings.get('operations', {}).get('rounds', [])
         if not traces:
             return None
@@ -11048,7 +10758,7 @@ class SymbolSubSpace(SubSpace):
             self.cursor[i] = 0
         self.routing_state = self._build_routing_state(
             {}, batch_size=None)
-        ll = getattr(self, 'languageLayer', None)
+        ll = getattr(getattr(self, '_attention', None), 'router', None)
         if ll is not None:
             ll._last_space_role_routings = {}
             ll._last_output = None
@@ -11129,7 +10839,7 @@ class SymbolSubSpace(SubSpace):
         ``GrammarLayer.gated_run`` to gate parameterized folds. Returns
         1.0 when no grammar is wired.
         """
-        grammar = getattr(self.languageLayer, 'grammar', None)
+        grammar = getattr(self._attention.router, 'grammar', None)
         if grammar is None or not rule_name:
             return 1.0
         body = f"{rule_name}(S)"
@@ -11137,124 +10847,6 @@ class SymbolSubSpace(SubSpace):
             return float(grammar.rule_probability(body))
         except Exception:
             return 1.0
-
-    def _wire_signal_router_grammar_ops(self):
-        """Attach grammar-rule layers to the signal router, grouped by
-        (space_role, arity), driven by the loaded rule list.
-
-        Post-2026-05-29 grammar-file-refactor (\xa75): the rule list is
-        the canonical source of (name, space_role, arity) — the .grammar XML
-        the model config points to is decoded into ``TheGrammar.rules``
-        by ``Grammar.load_from_grammar_file``; this method consumes the
-        decoded list, resolves a layer for each entry, and calls
-        ``attach_unary_ops`` / ``attach_layer_ops`` per (space_role, arity).
-        Per-rule space_role and op-name metadata is now propagated to the
-        attached layers so the binary reduction layer can do
-        space_role-respecting position gating (plan \xa76).
-
-        Binary GrammarLayers (IntersectionLayer, UnionLayer, ...) expose
-        their pair-wise math via ``.compose(left, right)``; unary ones
-        (NotLayer, NonLayer, ...) via ``.forward(x)``. The signal
-        router's ``OperationSelectionLayer`` calls ``op(left,
-        right)``, so binary ops get wrapped with
-        ``_BinaryGrammarOpAdapter``.
-        """
-        router = self.languageLayer
-
-        # Group: (space_role, arity) -> list of (rule_id, layer, rule_name)
-        #
-        # Only compose rules (rules_upward) participate in the
-        # forward-direction wiring: each one becomes an op the router
-        # can dispatch in ``compose()``. Generate rules (rules_downward
-        # — bodies like ``S, S = lower(S)``) describe the *reverse*
-        # operation of the same op, not a separate op. Their arity counts
-        # the LHS multi-output -- e.g. ``S, S = lower(S)`` has body arity
-        # 1 but the underlying layer is binary, so attaching it again as
-        # a unary op would call ``LowerLayer.forward(x)`` with one
-        # argument and trip the layer's binary kernel.
-        by_space_role_arity = {}
-        field_expressions = []
-        n_upward = len(TheGrammar.rules_upward)
-        for rule_id in range(n_upward):
-            rule = TheGrammar.rules_upward[rule_id]
-            space_role = rule.space_role
-            arity = int(rule.arity)
-            if arity not in (1, 2):
-                continue
-            rule_name = rule.method_name
-            # Declared field expressions also have nodes of their own arity in STM.
-            stm_field = getattr(rule, 'stm_field', False)
-            if (not rule_name or (rule.mandatory and rule_name != 'interpret')
-                    or (getattr(GRAMMAR_LAYER_CLASSES.get(rule_name), 'field_only', False)
-                        and not stm_field)):
-                continue
-            layer = self._resolve_rule_layer(
-                space_role, _dispatch_method_name_for_rule(rule))
-            if layer is None:
-                continue
-            for candidate in getattr(layer, 'candidates', (layer,)):
-                if stm_field:
-                    field_expressions.append(((space_role, arity), (rule_id, candidate, rule_name)))
-                else:
-                    by_space_role_arity.setdefault((space_role, arity), []).append(
-                        (rule_id, candidate, rule_name))
-
-        # plan \xa76: collapse CS and SS into a single reduction space_role in CS.
-        # Instead of attaching one layer per (space_role, arity), aggregate every
-        # entry of a given arity ACROSS space_roles into a single attach call under
-        # the conceptual reduction space_role 'CS'. ``op_space_roles`` / ``op_names`` still
-        # carry the .grammar-declared metadata, so the merged binary layer
-        # (OperationSelectionLayer) keeps each op's original space_role
-        # tag for lift/lower (CS<->SS) role identification; ops, rule_ids,
-        # op_names and op_space_roles are concatenated in lockstep so op order
-        # stays aligned with rule_id order. Group by arity only, with a
-        # stable (space_role, original-order) ordering for determinism.
-        REDUCE_SPACE_ROLE = 'CS'
-        by_arity = {}
-        # Local binary indices occur in stored programs. Append the newly
-        # admitted field rules after the existing catalogue.
-        groups = sorted(by_space_role_arity.items())
-        groups.extend((key, (entry,)) for key, entry in field_expressions)
-        for (space_role, arity), entries in groups:
-            for rule_id, layer, name in entries:
-                if arity == 2:
-                    op = _BinaryGrammarOpAdapter(layer)
-                else:
-                    op = _UnaryGrammarOpAdapter(layer)
-                by_arity.setdefault(arity, {
-                    "ops": [], "rule_ids": [], "op_names": [],
-                    "op_space_roles": [],
-                })
-                bucket = by_arity[arity]
-                bucket["ops"].append(op)
-                bucket["rule_ids"].append(rule_id)
-                bucket["op_names"].append(name)
-                # preserve the op's *original* space_role letter as the role label
-                bucket["op_space_roles"].append(space_role)
-        for arity, bucket in sorted(by_arity.items()):
-            if arity == 1:
-                router.attach_unary_ops(
-                    ops=bucket["ops"], rule_ids=bucket["rule_ids"],
-                    op_names=bucket["op_names"], op_space_roles=bucket["op_space_roles"],
-                    space_role=REDUCE_SPACE_ROLE)
-            else:
-                router.attach_layer_ops(
-                    ops=bucket["ops"], rule_ids=bucket["rule_ids"],
-                    op_names=bucket["op_names"], op_space_roles=bucket["op_space_roles"],
-                    space_role=REDUCE_SPACE_ROLE)
-
-        if router.operation_layer is None:
-            router.attach_unary_ops(ops=(), rule_ids=(), space_role='CS')
-
-        # plan \xa76: plumb the conceptual-reduction round floor onto the
-        # router. bindingDepth lives on the model (Models.py), not on
-        # SymbolSubSpace, and is not cleanly reachable here within ~2 attribute
-        # hops -- so leave the LanguageLayer default of 1. ``max(1, N-1) ==
-        # N-1`` reproduces the pre-collapse round count, making the floor a
-        # harmless no-op until/unless a host wires bindingDepth through.
-        _co = getattr(self, 'bindingDepth', None)
-        if _co is not None:
-            router.subsymbolic_order = int(_co)
 
     def _resolve_rule_layer(self, space_role, rule_name):
         """Return a Layer instance for ``(space_role, rule_name)`` from the host
@@ -11636,16 +11228,6 @@ class SymbolSubSpace(SubSpace):
         layer = build_space_syntactic_layer(
             space, self, space_role=space_role,
             builtin_layers=builtin_layers, owner_space=owner_space)
-        # Register the new layer's parameters with the SymbolSpace param
-        # list so the optimizer scan sees the lazily-constructed
-        # GrammarLayer instances. The space already owns the built-in
-        # parametrized fold layers (PiLayer / SigmaLayer / NotLayer /
-        # ContiguousLayer) in its own params list, so register only
-        # the *new* lazy-constructed wrappers (their parameters won't
-        # already be in self.params).
-        for p in layer.parameters():
-            if all(p is not q for q in self.params):
-                self.params.append(p)
         return layer
 
     # -- composition dispatch ----------------------------------------
@@ -11699,7 +11281,7 @@ class SymbolSubSpace(SubSpace):
         Called by ``BasicModel`` on sentence boundary signals. The
         legacy SR-parser SymbolSubSpace stack was removed (2026-05-20);
         the per-sentence cursor / recur_pass on SymbolSubSpace are reset
-        in ``soft_reset``, and the category / reconstruction stacks
+        in ``soft_reset``, and the sentence records
         have their own ``clear`` paths — so this entry point is now a
         no-op retained for API compatibility with existing callers.
         """
@@ -11728,7 +11310,7 @@ class SymbolSubSpace(SubSpace):
         """
         self._last_svo = self._last_svo.detach()
         # Catch floating-point buffers carried transitively by
-        # submodules (subspace, category_stack, reconstruction_stack,
+        # submodules (subspace, sentence_trace,
         # discourse, truth_layer).
         for buf in self.buffers():
             if buf.is_floating_point():
@@ -11875,13 +11457,10 @@ class SymbolSubSpace(SubSpace):
             # the per-row helper isn't available; the next forward will
             # reseed per-row state from the input.
             sub.clear()
-        if hasattr(self, 'category_stack') and self.category_stack is not None:
-            if hasattr(self.category_stack, 'clear_rows'):
-                self.category_stack.clear_rows(bk_start, bk_end)
-        if (hasattr(self, 'reconstruction_stack')
-                and self.reconstruction_stack is not None):
-            if hasattr(self.reconstruction_stack, 'clear_rows'):
-                self.reconstruction_stack.clear_rows(bk_start, bk_end)
+        if (hasattr(self, 'sentence_trace')
+                and self.sentence_trace is not None):
+            if hasattr(self.sentence_trace, 'clear_rows'):
+                self.sentence_trace.clear_rows(bk_start, bk_end)
         # Per-source-row STM / SVO / sentence-complete signal.
 
         self.clear_last_svo(int(batch))
@@ -11950,7 +11529,7 @@ class SymbolSubSpace(SubSpace):
         boundary. Clears every per-sentence working buffer so the next
         sentence starts fresh, while preserving the document-scoped
         carryover that bridges sentences:
-          * **Cleared**: parse stack, category stack, reconstruction
+          * **Cleared**: parse stack, sentence
             stack, ``_last_svo[batch]``, ``_sentence_completed[batch]`` (cleared);
             sentence-completed flag.
           * **Preserved**: ``SymbolExpectation`` discourse history (the
@@ -11975,16 +11554,12 @@ class SymbolSubSpace(SubSpace):
             self.recur_pass = 0
             # Reset every row's parse-side working state. clear_sentence
             # zeroes the SymbolSubSpace stack; the category and
-            # reconstruction stacks fan out to the same row count.
+            # sentence records fan out to the same row count.
             self.clear_sentence()
-            if (hasattr(self, 'category_stack')
-                    and self.category_stack is not None
-                    and hasattr(self.category_stack, 'clear_rows')):
-                self.category_stack.clear_rows(0, self.batch)
-            if (hasattr(self, 'reconstruction_stack')
-                    and self.reconstruction_stack is not None
-                    and hasattr(self.reconstruction_stack, 'clear_rows')):
-                self.reconstruction_stack.clear_rows(0, self.batch)
+            if (hasattr(self, 'sentence_trace')
+                    and self.sentence_trace is not None
+                    and hasattr(self.sentence_trace, 'clear_rows')):
+                self.sentence_trace.clear_rows(0, self.batch)
             return
         b = int(batch)
 
@@ -12002,14 +11577,10 @@ class SymbolSubSpace(SubSpace):
         sub = getattr(self, 'subspace', None)
         if sub is not None and hasattr(sub, 'clear_rows'):
             sub.clear_rows(bk_start, bk_end)
-        if (hasattr(self, 'category_stack')
-                and self.category_stack is not None
-                and hasattr(self.category_stack, 'clear_rows')):
-            self.category_stack.clear_rows(bk_start, bk_end)
-        if (hasattr(self, 'reconstruction_stack')
-                and self.reconstruction_stack is not None
-                and hasattr(self.reconstruction_stack, 'clear_rows')):
-            self.reconstruction_stack.clear_rows(bk_start, bk_end)
+        if (hasattr(self, 'sentence_trace')
+                and self.sentence_trace is not None
+                and hasattr(self.sentence_trace, 'clear_rows')):
+            self.sentence_trace.clear_rows(bk_start, bk_end)
 
     def _row_K(self):
         """Per-source-row K (microbatch window count) inferred from state.
@@ -12074,7 +11645,7 @@ class SymbolSubSpace(SubSpace):
         the microbatch contract).
 
         Body-side buffers owned here: the SymbolSubSpace event, the
-        CategoryStack / ReconstructionStack stacks, and the per-window
+        sentence teacher records, and the per-window
         transient tensors ``_last_svo`` / ``_svo_valid``.  These reallocate
         fresh-zero on shape change -- they're per-microbatch-row state
         with no cross-batch lifecycle.
@@ -12086,14 +11657,12 @@ class SymbolSubSpace(SubSpace):
         if batch == self.batch:
             # Cascade still runs in case callers grew their own state
             # without going through the SymbolSpace.batch counter.
-            self.category_stack.ensure_batch(batch)
-            self.reconstruction_stack.ensure_batch(batch)
+            self.sentence_trace.ensure_batch(batch)
             self._ensure_stm_batch(batch)
             return
         device = self._last_svo.device
         self.batch = batch
-        self.category_stack.ensure_batch(batch)
-        self.reconstruction_stack.ensure_batch(batch)
+        self.sentence_trace.ensure_batch(batch)
         self._ensure_stm_batch(batch)
         self._last_svo = torch.zeros(batch, 3, self.svo_dim, device=device)
         self._svo_valid = torch.zeros(batch, dtype=torch.bool, device=device)
@@ -12139,15 +11708,9 @@ _SYMBOLSPACE_FORWARD_WRITES = {
 
 
 
-class LanguageSpace(nn.Module):
-    """Scheduling owner for the grammar layer without owning a second copy.
-
-    ``SymbolSubSpace.languageLayer`` remains the sole parameter/state owner.
-    This Space is the explicit pipeline stage that invokes it after CSsym/SS;
-    it chooses immutable operation results for ConceptualSpace to apply
-    instead of constructing or mutating the next CS state.
-    """
-    def __init__(self, symbol_space, stm=None):
+class OperatorControl(nn.Module):
+    """Rule catalog, legality, clause and chunk bookkeeping for Attention."""
+    def __init__(self, symbol_space, stm=None, *, router=None):
         super().__init__()
         # A path's answer is charged on its length (answer_length_cost); a
         # ``minimalWFF`` it cannot read is refused here, not at a path.
@@ -12163,7 +11726,7 @@ class LanguageSpace(nn.Module):
         object.__setattr__(self, "_symbol_space", symbol_space)
         object.__setattr__(
             self, "_language_layer_ref",
-            getattr(symbol_space.subspace, "languageLayer", None))
+            router if router is not None else getattr(symbol_space.subspace, "languageLayer", None))
         layer = self._language_layer_ref
         from DecompositionChooser import DecompositionChooser
         self.decomposition_chooser = DecompositionChooser()
@@ -12366,7 +11929,7 @@ class LanguageSpace(nn.Module):
         # The walk's choices are rows of the one chooser (the operation
         # layer's), made with the menu (:meth:`_configure_rule_availability`).
         self._generate_choices = len(keys) if cw else 0
-        self._generate_policy_width = int(cw)
+        self._concept_width = int(cw)
         if cw:
             self.register_buffer("_generate_rule_keys", torch.tensor(keys, dtype=torch.long))
         self._configure_rule_availability()
@@ -12615,11 +12178,14 @@ class LanguageSpace(nn.Module):
         added = [name for name in own if name in (*self.FIELD_OPERATORS, *self.DIRECTED_RELATIONS, 'remember')]
         own = [name for name in own if name not in added] + added
         chooser.field_menu_rows = len(added)
-        choices = self._generate_choices
-        chooser.extend(len(own), choices)
-        first = {}
-        for c, name in enumerate(generate):
-            first.setdefault(name, c)
+        # Inverse-only verbs need a seat. Reuse compose rows for the
+        # others and the ordinary done row for terminal emission.
+        inverse = list(dict.fromkeys(name for name in generate
+                       if name not in binary and name not in unary
+                       and name not in ('look', 'done') and name not in kinds_of_fragments))
+        chooser.legacy_inverse = tuple(generate.index(name) for name in inverse)
+        own.extend(inverse)
+        chooser.extend(len(own))
         rows = []
         for name in names:
             if name in binary:
@@ -12632,12 +12198,10 @@ class LanguageSpace(nn.Module):
                 rows.append(looks[1])
             elif name in kinds_of_fragments:
                 rows.append(looks[2 + kinds_of_fragments.index(name)])
-            elif name in first:
-                rows.append(tools + len(own) + first[name])
             else:
                 rows.append(tools + own.index(name))
         columns = [names.index('look'), names.index('done'), *(names.index(kind) for kind in kinds_of_fragments)]
-        operations.configure_menu(rows, columns, torch.arange(choices) + tools + len(own),
+        operations.configure_menu(rows, columns,
                                   rule_columns=[names.index(name) for name in (*binary, *unary)],
                                   push_column=names.index(self.ENQUEUE_OPERATOR),
                                   tree_columns=[names.index(name) for name in self.TREE_OPERATORS],
@@ -12925,27 +12489,20 @@ class LanguageSpace(nn.Module):
             state[prefix + "_generate_rule_keys"] = self._generate_rule_keys.detach().clone()
         return {}
 
-    def generate_parameters(self):
-        """The parameters only the generate walk's choices own: their rows of
-        the one chooser and the projection of their features."""
-        operations = getattr(self.language_layer, 'operation_layer', None)
-        if operations is None or not self._generate_choices:
-            return ()
-        chooser = operations.chooser
-        if getattr(chooser, 'use_sigma_pi', False):
-            return (chooser.generate_embedding, *chooser.feature_projection.parameters())
-        return (chooser.generate_embedding, chooser.feature_projection.weight)
+    def inverse_rows(self):
+        """Address inverse verbs by their ordinary operator identities."""
+        layer = self.language_layer.operation_layer
+        columns = torch.cat((layer._reverse_menu_columns, layer._look_menu_columns[1:2]))
+        return layer._menu_rows.index_select(0, columns)
 
-    def generate_policy_logits(self, top, features=None):
-        """``[B, R2 + R1 + 1]`` logits of the generate walk's choices (binary
-        rules, unary rules, stop) on the walk's node ``top``, each a row of the
-        one chooser (:meth:`OperationSelectionLayer.generate_logits`); zeros
-        (stop) where the model has no walk."""
-        B = int(top.shape[0])
+    def inverse_scores(self, top):
+        """Read the common operator menu for a standalone grammar inversion."""
         if not self._generate_choices:
-            return top.new_zeros(B, 1)
-        cw = self._generate_policy_width
-        return self.language_layer.operation_layer.generate_logits(top[:, :cw], features)
+            return top.new_zeros(len(top), 1)
+        layer = self.language_layer.operation_layer
+        read = top.detach()[:, :self._concept_width]
+        read = F.pad(read, (0, max(0, layer.d_model - read.shape[-1])))[:, :layer.d_model]
+        return layer.chooser.score_menu(read, self.inverse_rows())
 
     def choose_generate(self, logits, *, return_logits=False):
         """The choice of the generate policy's scores and, when needed, the scores."""
@@ -13012,7 +12569,7 @@ class LanguageSpace(nn.Module):
     def temporal_verb(self, dim=None, *, reflections=None, verb_dim=None):
         """Return a solve-free ``HouseholderTemporalVerb`` for ``complete.grammar`` verb transitions."""
         cache = self.__dict__.setdefault('_temporal_verbs', {})
-        width = int(dim or getattr(getattr(self._symbol_space, 'conceptualSpace', None), 'nDim', 0) or self._generate_policy_width or 1)
+        width = int(dim or getattr(getattr(self._symbol_space, 'conceptualSpace', None), 'nDim', 0) or self._concept_width or 1)
         if width not in cache:
             from MeaningKernels import HouseholderTemporalVerb
             n_ref = int(TheXMLConfig.space('ConceptualSpace', 'verbBasisReflections', default=8)
@@ -14748,11 +14305,13 @@ class LanguageSpace(nn.Module):
             valid)
 
     def forward(self, symbolic_snapshot):
-        """The symbolic loop's compose step: run the grammar over the STM
-        snapshot (``SymbolSpace.forward``) and return the reduction plan.
-        Called as ``forward()`` like every other Space (meronomy fold-ladder
-        plan, "Loop placement")."""
-        self._symbol_space.forward(symbolic_snapshot)
+        """Compose a compatibility snapshot under Attention control."""
+        space = self._symbol_space
+        if symbolic_snapshot is not None:
+            if getattr(space, '_grammar_is_default_only', True):
+                space.compose(symbolic_snapshot)
+            else:
+                space._compose_eager(symbolic_snapshot)
         return self.reduction_plan()
 
     def reverse(self, symbolic_snapshot):
@@ -14804,6 +14363,9 @@ class LanguageSpace(nn.Module):
         }
 
 
+LanguageSpace = OperatorControl  # compatibility for standalone grammar clients
+
+
 class SymbolSpace(Space):
     """The unified grammar/symbol container (2026-06-21 SymbolSpace refactor,
     Stage 3).
@@ -14851,7 +14413,7 @@ class SymbolSpace(Space):
 
     def __init__(self, perceptualSpace, conceptualSpace, wholeSpace,
                  nPercepts, nConcepts, nSymbols, concept_dim, symbol_dim,
-                 ltm_store=None, stm=None):
+                 ltm_store=None, stm=None, attention=None):
         nn.Module.__init__(self)
         self._codebook_parameter_version = 0
         self._codebook_structure_versions = {}
@@ -14865,18 +14427,11 @@ class SymbolSpace(Space):
             nSymbols=nSymbols,
             concept_dim=concept_dim,
             symbol_dim=symbol_dim,
-            ltm_store=ltm_store,
+            ltm_store=ltm_store, attention=attention,
         )
         # The coordinator owns grammar/STM state; its durable slot Bases and
         # Encodings are registered exactly once on this Space.
         self._adopt_subspace_modules()
-        # First-class scheduling boundary.  It holds a non-registering
-        # reference to this SymbolSpace, so LanguageLayer parameters and state
-        # remain registered exactly once under SymbolSubSpace.
-        self.languageSpace = LanguageSpace(self, stm=stm)
-        # LanguageSpace is held by SymbolSpace, not listed in model.spaces.
-        # Its generate walk's choices are rows of the operation layer's
-        # chooser, whose parameters this Space already owns.
         # SymbolSubSpace.__init__ pointed the home spaces' ``.symbolSpace``
         # back-ref at ITSELF (the coordinator); re-point them at THIS container so
         # ``perceptualSpace.symbolSpace is model.symbolSpace`` holds (the pipeline
@@ -15011,7 +14566,7 @@ class SymbolSpace(Space):
     # products are host dicts read before captured regions, so the island changes
     # no numerics). Moved here from Models._chart_compose_at_C / _ss_*_eager.
     def forward(self, snap):
-        """Expose the pump's symbolic field or compose a legacy grammar snapshot."""
+        """Hand the symbolic field directly to Model."""
         import GraphPump
         if isinstance(snap, GraphPump.Ascent):
             from Understanding import ConceptualField
@@ -15020,12 +14575,7 @@ class SymbolSpace(Space):
             field = ConceptualField.from_composition(binding[2], knowing, observed.where,
                                                      observed.when, snap.wires)
             return field, observed, binding, zero, acts, selected, snap.held
-        if snap is None:
-            return
-        if getattr(self, '_grammar_is_default_only', True):
-            self.compose(snap)
-        else:
-            self._compose_eager(snap)
+        return snap
 
     def reverse(self, snap):
         """Resolve pump intent or generate a legacy grammar report."""

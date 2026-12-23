@@ -1585,6 +1585,10 @@ class BaseModel(Mereology, nn.Module):
     `_walk_reverse`, `_derivation_path`, `_leaf_path_trust`, etc.)
     from :class:`Mereology`.  See ``bin/Mereology.py``.
     """
+    @property
+    def attention_network(self):
+        return self.attention.network
+
     name           = "BaseModel"
     spaces         = []
     reversible    = False
@@ -2743,22 +2747,17 @@ class BaseModel(Mereology, nn.Module):
         if expectation & output:
             raise RuntimeError('expectation and answer share an optimizer parameter')
         language = getattr(self, 'languageSpace', None)
-        layer = getattr(getattr(self, 'symbolSpace', None), 'languageLayer', None)
+        layer = getattr(getattr(self, 'attention', None), 'router', None)
         operation = getattr(layer, 'operation_layer', None)
-        # The generate walk's choices are rows of the one chooser; those rows
-        # and their features' projection are the walk's, the rest compose's.
-        walk = getattr(language, 'generate_parameters', None)
-        generate = {id(p) for p in walk() if id(p) in available} if callable(walk) else set()
         # The shared tree read has no parameters. Each consumer owns
         # the weights it applies to the readout.
         attention = parameters([look])
-        compose = ((parameters([getattr(operation, 'chooser', None)]) - generate)
-                   | parameters([getattr(self, 'attention_network', None)]))
-        decoder = generate | parameters([getattr(op, 'gl', op) for op in
+        shared_menu = parameters([getattr(operation, 'chooser', None)])
+        compose = shared_menu | parameters([getattr(self, 'attention_network', None)])
+        decoder = parameters([getattr(op, 'gl', op) for op in
             (*getattr(language, '_generate_binary_ops', ()),
              *getattr(language, '_generate_unary_ops', ()))])
-        output.difference_update(decoder - generate)
-        output.update(generate)
+        output.difference_update(decoder)
         reconstruction = set(available) - expectation - output - attention
         from DefinitionFold import category as definition_category
         sigma_owner = definition_category(self)
@@ -2767,12 +2766,12 @@ class BaseModel(Mereology, nn.Module):
             sigma = None if allocator is None else allocator.layer(0).values
             if id(sigma) in available and id(sigma) not in (output if sigma_owner == 'output' else reconstruction):
                 raise RuntimeError('definition fold differs from sigma parameter ownership')
-        if not compose <= reconstruction or not generate <= output:
+        if not compose <= reconstruction:
             raise RuntimeError('grammar lessons must train their declared chooser owner')
         return {name: tuple(available[i] for i in available if i in ids) for name, ids in
                 (('reconstruction', reconstruction), ('expectation', expectation), ('output', output),
                  ('attention', attention),
-                 ('compose_lesson', compose), ('generate_lesson', generate), ('chooser', reconstruction))}
+                 ('compose_lesson', compose), ('generate_lesson', shared_menu), ('chooser', reconstruction))}
 
     @staticmethod
     def _active_candidate_layers(owner):
@@ -4341,6 +4340,8 @@ class BaseModel(Mereology, nn.Module):
         if saved is None:
             TheMessage(f"[{self.name}] No checkpoint at {path}, starting fresh")
             return False
+        from checkpoint_migrations import migrate_attention_checkpoint
+        saved = migrate_attention_checkpoint(saved, self)
         migration = migrate_wholespace_checkpoint(
             saved, dict(self.state_dict()),
             where_slices=(dict(self.where_registry.slices)
@@ -4620,7 +4621,7 @@ class BaseModel(Mereology, nn.Module):
                 component_metadata.add(name + '._extra_state')
         critic = getattr(getattr(self, 'attention_network', None), 'critic', None)
         if critic is not None:
-            critic.align(state, 'attention_network.critic.')
+            critic.align(state, 'attention.network.critic.')
         model_state = dict(self.state_dict())
         if 'age' in model_state and 'age' not in state:
             # A checkpoint from before age was measured inherits its XML age.
@@ -4880,7 +4881,7 @@ class BaseModel(Mereology, nn.Module):
                 continue
             _rest = _old_key[len(_prefix):]
             _target = (
-                "symbolSpace.subspace.languageLayer.operation_layer."
+                "attention.router.operation_layer."
                 + _rest)
             if _target not in model_state:
                 # Unknown reducer state remains present and will fail the strict
@@ -5836,7 +5837,7 @@ class BasicModel(BaseModel):
         """Thought and composition use exactly the same operation scorer."""
         language = getattr(self, 'languageSpace', None)
         symbol = getattr(self, 'symbolSpace', None)
-        layer = getattr(getattr(symbol, 'languageLayer', None), 'operation_layer', None)
+        layer = getattr(getattr(getattr(self, 'attention', None), 'router', None), 'operation_layer', None)
         if layer is None:
             layer = getattr(getattr(language, 'language_layer', None), 'operation_layer', None)
         if layer is None:
@@ -10069,8 +10070,7 @@ class BasicModel(BaseModel):
         if module is None and legacy is not None and legacy.out_features == int(width):
             module = legacy
             table[key] = module
-        ctx_dim = int(getattr(getattr(getattr(self, "symbolSpace", None),
-                                      "languageLayer", None),
+        ctx_dim = int(getattr(getattr(getattr(self, 'attention', None), 'router', None),
                               "WHAT_CONTEXT_DIM", 0) or 0)
         if module is None:
             from Language import MLPTransformChooser
@@ -11464,8 +11464,7 @@ class BasicModel(BaseModel):
                 device, dtype = TheDevice.get(), torch.float32
         chooser_context, detailed_context = self._what_grammar_context(
             questions, device=device, dtype=dtype)
-        language = getattr(getattr(self, "symbolSpace", None),
-                           "languageLayer", None)
+        language = getattr(getattr(self, 'attention', None), 'router', None)
         # Install the target-free question context on the LanguageLayer AND
         # on every grammar layer with a chooser: the STM bounded-reduce pass
         # calls the grammar layers directly (no ``what_ctx`` threaded), and
@@ -11892,7 +11891,7 @@ class BasicModel(BaseModel):
         # (XOR_grammar.xml et al.).
         try:
             ss = self.symbolSpace
-            router = getattr(ss, 'languageLayer', None) if ss is not None else None
+            router = getattr(getattr(self, 'attention', None), 'router', None) if ss is not None else None
             if router is not None:
                 rules = ss.current_rules
                 gen_rules = ss.generate_rules
@@ -12591,8 +12590,6 @@ class BasicModel(BaseModel):
         if ws is not None:
             basic.bind(ws.subspace.what)
         language = getattr(self, 'languageSpace', None)
-        if language is None:
-            language = getattr(getattr(self, 'symbolSpace', None), 'languageSpace', None)
         anchors = getattr(language, '_surface_anchors', {})
         if pool_readings is None:
             columns, basic_rows, boundary_percepts = self._legacy_serial_word_rows(
@@ -12930,7 +12927,7 @@ class BasicModel(BaseModel):
 
         A grammar-free path has no concluded grammar field to invert.
         """
-        language = getattr(getattr(self, 'symbolSpace', None), 'languageLayer', None)
+        language = getattr(getattr(self, 'attention', None), 'router', None)
         if not self.word_brackets or getattr(language, 'operation_layer', None) is None:
             return 'perception: no grammar'
         return 'understanding'
@@ -14106,7 +14103,7 @@ class BasicModel(BaseModel):
     def _generate_walk_width(self):
         """Concept width consumed by the answer's generate chooser."""
         language = getattr(self, "languageSpace", None)
-        return int(getattr(language, "_generate_policy_width", 0) or -1)
+        return int(getattr(language, "_concept_width", 0) or -1)
 
     def _output_generate_walk(self, event, budget, stamped_events=False,
                               targets=None, sample_actions=False,
@@ -14140,7 +14137,7 @@ class BasicModel(BaseModel):
         del targets, stamped_events, structural_context
         language = self.languageSpace
         B, N, D = event.shape
-        cw = int(getattr(language, '_generate_policy_width', D))
+        cw = int(getattr(language, '_concept_width', D))
         T = int(budget)
         R2, R1 = len(language._generate_binary_ops), len(language._generate_unary_ops)
         stop = R2 + R1
@@ -14292,7 +14289,7 @@ class BasicModel(BaseModel):
                     legal = legal & (~naming_rows[:, None] | lexical)
                 # A row not searched has no menu: nothing on it is legal.
                 legal = legal & ~followed[:, None]
-            logits=language.generate_policy_logits(parent,menu.features)
+            logits=language.inverse_scores(parent)
             is_binary = torch.arange(stop + 1, device=event.device) < R2
             legal = legal & (~is_binary[None] | (depth < N)[:, None])
             is_unary = (torch.arange(stop + 1, device=event.device) >= R2) & (torch.arange(stop + 1, device=event.device) < stop)
@@ -14862,6 +14859,8 @@ class BasicModel(BaseModel):
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
+        from checkpoint_migrations import migrate_attention_state
+        migrate_attention_state(state_dict, self, prefix)
         if any(k.endswith(('wiring.symbols', 'wiring.concepts')) or 'order_zero_wiring.' in k for k in state_dict):
             raise ValueError('this checkpoint contains a wiring space and predates item 1.35')
         key = prefix + 'when_time'
@@ -14957,7 +14956,7 @@ class BasicModel(BaseModel):
         return tuple(self.present_code().tolist())
 
     def _composes_sentences(self):
-        language = getattr(getattr(self, 'symbolSpace', None), 'languageLayer', None)
+        language = getattr(getattr(self, 'attention', None), 'router', None)
         return self.word_brackets and getattr(language, 'operation_layer', None) is not None
 
     def _curriculum_questions(self, step, *, split, batch_size, sentence_index,
@@ -15224,7 +15223,7 @@ class BasicModel(BaseModel):
         depths = getattr(self, '_stm_post_depth', None)
         if getattr(self, 'word_brackets', False) and torch.is_tensor(depths):
             return depths > 0
-        language = getattr(getattr(self, 'symbolSpace', None), 'languageLayer', None)
+        language = getattr(getattr(self, 'attention', None), 'router', None)
         derivation = getattr(language, '_last_derivation', None)
         return derivation.get('complete') if isinstance(derivation, dict) else None
 
@@ -15254,7 +15253,7 @@ class BasicModel(BaseModel):
                       source_rows=None, trial_mode='reconstruct'):
         """One sentence-boundary context for raw forward, evaluation and training."""
         from Meaning import share_meaning_metadata
-        language = getattr(getattr(self, 'symbolSpace', None), 'languageLayer', None)
+        language = getattr(getattr(self, 'attention', None), 'router', None)
         from GrammarLessons import ComposeLessonStates
         annotations = getattr(self.inputSpace.data, 'grammar_lessons', {}).get(split, ())
         self._late_grammar_targets = bool(training and self.grammar_lesson_weight > 0 and any(annotations))
@@ -15476,7 +15475,7 @@ class BasicModel(BaseModel):
         # Completion belongs to this derivation, including serial/parallel
         # interleaving whose context batch can have a different row count.
         self._stm_post_depth = None
-        language = getattr(getattr(self, 'symbolSpace', None), 'languageLayer', None)
+        language = getattr(getattr(self, 'attention', None), 'router', None)
         if language is not None:
             language._last_derivation = None
         self.train(bool(train))
@@ -15902,14 +15901,12 @@ class BasicModel(BaseModel):
             _answer_authority = _answer_target is not None
             _scored_target = _answer_target if _answer_authority else (
                 None if _answer_mask is not None else outputTensor)
-            answer_costs = None
             try:
                 if self._answer_target_texts is not None and _answer_mask.any():
                     costs = self._output_target_cost(self._last_answer_construction, self._answer_target_texts)
                     lossOut = costs[_answer_mask].mean()
                     output_errors.error('answer.pyramid', costs, 1., mask=_answer_mask,
                         category='prediction', objective='output')
-                    answer_costs = costs
                     output_weight = 1.0
                 elif (getattr(self.inputSpace.data,
                             "has_supervised_outputs", True)
@@ -15939,9 +15936,6 @@ class BasicModel(BaseModel):
                     "output_loss_exception",
                     f"supervised output loss zeroed by "
                     f"{type(_out_exc).__name__}: {_out_exc}")
-            if (train and answer_costs is not None and optimizer.active
-                    and self.answer_synthesis and self._last_output_walk_trace is None):
-                optimizer.terminal_targets(self._answer_target_texts, answer_costs)
             self.record_loss(
                 "output", lossOut,
                 weight=output_weight,
@@ -18430,7 +18424,10 @@ class BasicModel(BaseModel):
         from Language import SymbolSubSpace
         self.ltm = SymbolSubSpace.build_ltm_store(
             self.perceptualSpace, self.conceptualSpace, self.wholeSpace)
+        from Attention import Attention
+        attention = Attention()
         self.symbolSpace = SymbolSpace(
+            attention=attention,
             perceptualSpace=self.perceptualSpace,
             conceptualSpace=self.conceptualSpace,
             wholeSpace=self.wholeSpace,
@@ -18447,10 +18444,10 @@ class BasicModel(BaseModel):
         import weakref
         self.ltm._temporal_owner = weakref.ref(self.stm.proprioception)
         self.register_load_state_dict_post_hook(self._revive_ltm_post_load)
-        # Scheduling ownership is separate from SymbolSpace's parameter/state
-        # ownership. Keep a non-registering model reference so state_dict does
-        # not acquire a second LanguageLayer path.
-        object.__setattr__(self, 'languageSpace', self.symbolSpace.languageSpace)
+        attention.bind(self.symbolSpace, self.stm)
+        self.attention = attention
+        # Non-registering compatibility handle for incremental caller migration.
+        object.__setattr__(self, 'languageSpace', attention.control)
         # Bind the grammar's native VP identities once during construction.
         # Forming a selected linguistic meaning later is pure: it reuses these
         # addresses and must never allocate a concept or write memory at a
@@ -19375,10 +19372,13 @@ class BasicModel(BaseModel):
     # ------------------------------------------------------------------
     # 2b-2-i: bounded binary grammar producer (STM -> single S).
     # ------------------------------------------------------------------
+    def Summit(self, *args):
+        """Between ascent and descent, C(t) supplies A(t + 1)."""
+        return self.attention.step(*args)
+
     def _reconstruction_stack(self):
-        """Return the SymbolSpace-owned sentence construction trace."""
-        owner = getattr(self, "symbolSpace", None)
-        return getattr(owner, "reconstruction_stack", None)
+        """Return the sentence construction trace."""
+        return self.attention.trace
 
     def _stage_reconstruction_teacher(self):
         """Stage detached surface targets before any compiled sentence body."""
@@ -19412,8 +19412,7 @@ class BasicModel(BaseModel):
         object.__setattr__(self, "_recon_completed", False)
         object.__setattr__(self, "_reconstruction_product", None)
         trace = self._reconstruction_stack()
-        language = getattr(getattr(self, "symbolSpace", None),
-                           "languageLayer", None)
+        language = getattr(getattr(self, 'attention', None), 'router', None)
         stm = getattr(getattr(self, "conceptualSpace", None), "stm", None)
         if trace is None or language is None:
             return
@@ -19435,7 +19434,7 @@ class BasicModel(BaseModel):
 
     def _stm_reducer(self):
         """The one model-owned operation layer, also used by parallel compose."""
-        language = getattr(getattr(self, 'symbolSpace', None), 'languageLayer', None)
+        language = getattr(getattr(self, 'attention', None), 'router', None)
         return getattr(language, 'operation_layer', None)
 
 
@@ -20295,7 +20294,7 @@ class BasicModel(BaseModel):
         p = torch.as_tensor(p, device=gate_b_1.device).reshape(-1).expand(
             int(gate_b_1.shape[0])).to(torch.long)
 
-        # Sentence-global ReconstructionStack slots. The reusable K=1/K=2
+        # Sentence-global SentenceTrace slots. The reusable K=1/K=2
         # word cell writes the same local 3*K layout; its eager adapter copies
         # that slab into the corresponding global sentence slice without
         # passing a changing offset through the compiled graph.
@@ -20979,7 +20978,7 @@ class BasicModel(BaseModel):
     def _tensor_record_choice(trace_state, index, local_op, valid,
                               local_loss, arity, rule_map, *,
                               record_loss):
-        """Pure dynamic-column equivalent of ReconstructionStack.record_choice."""
+        """Pure dynamic-column equivalent of SentenceTrace.record_choice."""
         rule_ids, arities, mask, losses, loss_mask = trace_state
         B, width = rule_ids.shape
         map_width = int(rule_map.numel())
@@ -25288,7 +25287,7 @@ class BasicModel(BaseModel):
         FULL-ROUTER fires run as an eager island
         (``_ss_compose_eager``, ``@torch.compiler.disable``'d — the
         house pattern): the router's
-        rule-id bookkeeping (``languageLayer.compose``'s per-row
+        rule-id bookkeeping (``attention.router.compose``'s per-row
         ``int(kind[b, j].item())`` branching) is data-dependent host
         control flow dynamo cannot guard on (``Could not guard on
         data-dependent expression Eq(u0, 2)`` — MM_xor on the compiled
@@ -25302,7 +25301,7 @@ class BasicModel(BaseModel):
         hard-error — MM_20M).
 
         Method name preserved across the Stage 3 chart retirement; it
-        now drives ``SymbolSubSpace.compose`` -> ``languageLayer.compose``.
+        now drives ``SymbolSubSpace.compose`` -> ``attention.router.compose``.
 
         Gated by ``<routerWireSerial>`` (Task 4 / plan §4): the boundary
         fire runs iff ``self.router_wire_serial in ('boundary', 'both')``.
@@ -25758,7 +25757,7 @@ class BasicModel(BaseModel):
     def _leaf_distill_loss(self, *, registry=None):
         """Method-1 -> Method-2 distillation (Alec 2026-07-14, snap design
         doc step 3): train the leaf-decoder head to regenerate the EXACT
-        per-word leaves (the ReconstructionStack's Method-1 teacher)
+        per-word leaves (the SentenceTrace's Method-1 teacher)
         from the collapsed root (``_stm_single_S``). Gradient flows through
         the root into the fold, so the root cannot satisfy this while
         collapsing distinct sentences into one attractor (measured pairwise

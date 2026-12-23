@@ -1178,3 +1178,79 @@ def remap_optimizer_state_by_name(
             dropped_saved_states=tuple(sorted(set(dropped))),
         ),
     )
+
+
+def attention_key(name):
+    """Map both old router registrations to the same physical owner."""
+    match = re.match(r'conceptualSpaces\.\d+\.syntacticLayer\.(.+)', name)
+    if match:
+        return 'attention.syntax.CS.' + match[1]
+    for old, new in (
+        ('symbolSpace.subspace.syntacticLayer.', 'attention.syntax.SS.'),
+        ('symbolSpace.subspace.languageLayer.', 'attention.router.'),
+        ('symbolSpace.subspace.layers.0.operation_layer.', 'attention.router.operation_layer.'),
+        ('symbolSpace.subspace.layers.2.', 'symbolSpace.subspace.layers.1.'),
+        ('symbolSpace.subspace.layers.1.', 'symbolSpace.subspace.layers.0.'),
+        ('symbolSpace.languageSpace.', 'attention.control.'),
+        ('attention_network.', 'attention.network.'),
+    ):
+        if name.startswith(old):
+            return new + name[len(old):]
+    return name
+
+
+def migrate_attention_state(state, model, prefix=''):
+    """Rewrite a private load mapping before recursive module shape checks."""
+    import torch
+    if not any(key.startswith((prefix + 'symbolSpace.subspace.languageLayer.',
+                               prefix + 'symbolSpace.languageSpace.',
+                               prefix + 'attention_network.',
+                               prefix + 'symbolSpace.subspace.layers.0.operation_layer.'))
+               for key in state):
+        return
+    # Renumber the remaining ModuleList entries simultaneously. A file
+    # need not serialize the old children in construction order.
+    moves = [(key, prefix + attention_key(key[len(prefix):]))
+             for key in state if key.startswith(prefix)]
+    moved = [(new, state.pop(old)) for old, new in moves if old != new]
+    for key, value in moved:
+        state.setdefault(key, value)
+    base = prefix + 'attention.router.operation_layer.chooser.'
+    legacy = state.pop(base + 'generate_embedding', None)
+    for key in tuple(state):
+        if key.startswith(base + 'feature_projection.'):
+            del state[key]
+    if legacy is None:
+        return
+    chooser = model.attention.router.operation_layer.chooser
+    keep = list(chooser.legacy_inverse)
+    # Retain only verbs without a compose seat. Discard the private stop
+    # and duplicate rows, including the corresponding menu-head suffix.
+    if base + 'menu_embedding' in state:
+        key = base + 'menu_embedding'
+        state[key] = torch.cat((state[key], legacy[keep]))
+    if len(legacy) and base + 'menu_head' in state:
+        key = base + 'menu_head'
+        head = state[key]
+        state[key] = torch.cat((head[:-len(legacy)], head[-len(legacy):][keep]))
+
+
+def migrate_attention_checkpoint(saved, model):
+    """Preserve optimizer slot order while migrating named parameters."""
+    if 'state_dict' not in saved:
+        state = dict(saved)
+        migrate_attention_state(state, model)
+        return state
+    out = dict(saved, state_dict=dict(saved['state_dict']))
+    migrate_attention_state(out['state_dict'], model)
+
+    def rename(value):
+        if isinstance(value, dict):
+            return {k: rename(v) for k, v in value.items()}
+        if isinstance(value, (tuple, list)):
+            return type(value)(rename(v) for v in value)
+        return attention_key(value) if isinstance(value, str) else value
+
+    if OPTIMIZER_PARAM_NAMES_KEY in out:
+        out[OPTIMIZER_PARAM_NAMES_KEY] = rename(out[OPTIMIZER_PARAM_NAMES_KEY])
+    return out

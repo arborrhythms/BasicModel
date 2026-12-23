@@ -51,7 +51,7 @@ def _build_model():
     _reload_config()
     model, _cfg = Models.BasicModel.from_config(
         os.path.join(_DATA_DIR, 'MentalModel.xml'))
-    layer = model.symbolSpace.languageLayer.operation_layer
+    layer = model.attention.router.operation_layer
     # The pending application closes an absolute clause at modifier.
     absolute = next(i for i, rule in enumerate(model.languageSpace._compose_binary_rules)
                     if rule.method_name == 'modifier')

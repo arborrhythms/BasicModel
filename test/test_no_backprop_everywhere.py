@@ -222,9 +222,9 @@ def test_chooser_writes_tools_and_generation(monkeypatch):
     from LocalLearning import choice_target, LocalTrainingStep
     forbid(monkeypatch)
     chooser = MLPTransformChooser(d_model=8, n_copy=1, n_op=2, sigma_pi=True)
-    chooser.extend(2, 2)
+    chooser.extend(2)
     x = torch.rand(1, 8)
-    for generation, embedding in enumerate((chooser.tool_embedding, chooser.generate_embedding)):
+    for generation, embedding in enumerate((chooser.tool_embedding, chooser.menu_embedding)):
         initial = embedding.clone()
         index = len(chooser.table())-2 if generation else 0
         for _ in range(3):

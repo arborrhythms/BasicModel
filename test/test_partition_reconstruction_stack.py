@@ -1,12 +1,4 @@
-"""Tests for the reconstruction stack (rule_ids + word_ids) on SymbolSpace.
-
-Task 5.1 (TDD harness) -- failing tests written BEFORE Task 5.2 implementation.
-
-SymbolSpace cannot be constructed in isolation -- it requires real
-PartSpace, ConceptualSpace, and WholeSpace objects.  We build the
-minimal chain using _populate_test_config + direct Space constructors, the
-same pattern used by test_partition_pos_codebook.py.
-"""
+"""Sentence trace lifecycle and discourse input width."""
 import os
 import sys
 import pytest
@@ -92,29 +84,18 @@ def _make_word_space(nSymbols=3, symbolDim=4, conceptDim=4, nPercepts=3):
 
 
 # ---------------------------------------------------------------------------
-# Task 5.1 -- reconstruction stack contract tests (expected to FAIL before 5.2)
-# ---------------------------------------------------------------------------
 
-def test_reconstruction_stack_records_rule_and_word():
+def test_sentence_trace_survives_without_a_derivation_stack():
     ss = _make_word_space()
-    ss.record_derivation(rule_id=3, word_id=7)
-    ss.record_derivation(rule_id=1, word_id=9)
-    assert ss.reconstruction_stack.depth(0) == 2
-    top = ss.reconstruction_stack.peek(0)
-    assert top == (1, 9)
+    assert not hasattr(ss, 'reconstruction_stack')
+    assert not hasattr(ss, 'record_derivation')
+    trace = ss.sentence_trace
+    words = torch.tensor([[7, 9]])
+    trace.store_words(words)
+    assert torch.equal(trace.words()[0], words)
+    trace.begin_sentence()
+    assert trace.words() == (None, None)
 
-
-def test_reconstruction_stack_roundtrip():
-    ss = _make_word_space()
-    entries = [(2, 5), (0, 8), (4, 1)]
-    for rid, wid in entries:
-        ss.record_derivation(rule_id=rid, word_id=wid)
-    for rid, wid in reversed(entries):
-        assert ss.reconstruction_stack.pop(0) == (rid, wid)
-    assert ss.reconstruction_stack.depth(0) == 0
-
-
-# ---------------------------------------------------------------------------
 # Task 5.3 -- discourse predictor input width narrowed to S only
 # ---------------------------------------------------------------------------
 

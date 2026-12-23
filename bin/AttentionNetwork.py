@@ -67,7 +67,7 @@ class AttentionRound(NamedTuple):
     value: torch.Tensor | tuple[torch.Tensor, torch.Tensor] | None = None
 
 
-def saved_percepts(state, prefix='attention_network.'):
+def saved_percepts(state, prefix='attention.network.'):
     """How many percepts of its own Attention wrote in a saved model: the
     rows of its last write layer, none in a present one."""
     heads = [key for key in state if key.startswith(prefix + 'write.') and key.endswith('weight')
@@ -866,7 +866,7 @@ class AttentionNetwork(nn.Module):
 
 def install(model):
     """Install ``model.attention_network`` when the shared encoding and the operation layer exist."""
-    model.attention_network = None
+    model.attention.network = None
     encoding = getattr(model, 'shared_encoding', None)
     op_layer = model._stm_reducer() if hasattr(model, '_stm_reducer') else None
     if encoding is None or op_layer is None:
@@ -895,7 +895,7 @@ def install(model):
             projection[:, layout['unit_pending']] = 4 * pending
             projection[:, layout['stroke']] = stroke[:, None]
             net.first.bias.copy_(-2 * (words + pending + stroke + 2))
-    model.attention_network = net
+    model.attention.network = net
     if net.sigma_pi_critic and getattr(model, 'ltm', None) is not None:
         # Install columns before checkpoint import, even for evaluation.
         from IdentityCredit import configure

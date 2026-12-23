@@ -72,6 +72,13 @@ def test_four_cortex_live_round(tmp_path, monkeypatch):
             events.append(('A', tick.proprio))
             return up(model, tick)
 
+        def summit(cognitive):
+            events.append(('S', cognitive))
+            return coactivate(cognitive)
+
+        coactivate = model.mtm.summit_coactivate
+        monkeypatch.setattr(model.mtm, 'summit_coactivate', summit)
+
         def descent(model, tick):
             events.append(('B', tick.idea))
             return down(model, tick)
@@ -88,14 +95,14 @@ def test_four_cortex_live_round(tmp_path, monkeypatch):
         model.understand(model.inputSpace.prepInput(['alpha']))
         assert outputs and not torch.stack(outputs).any()
         assert net.downward.heads == 2
-        assert ''.join(k for k, _ in events) == 'ABC' * len(outputs)
+        assert ''.join(k for k, _ in events) == 'ASBC' * len(outputs)
         assert len(outputs) > 1
-        for i in range(2, len(events)-1, 3):
+        for i in range(3, len(events)-1, 4):
             seats = events[i][1]
             assert torch.equal(seats, events[i+1][1])
             assert torch.equal(seats[:, Proprioception.SEATS:-2], events[i-1][1])
             assert seats[:, :Proprioception.focus_seats().start].any()
-        assert not events[2][1][:, -2:].any()
+        assert not events[3][1][:, -2:].any()
     finally:
         model.End()
 

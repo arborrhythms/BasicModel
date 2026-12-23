@@ -314,7 +314,7 @@ def commit_reading(language, registry, entry, store, *, discourse=None, sid=0,
             options['replay_action'] = torch.tensor([logits.shape[-1]-1], device=logits.device)
             return select(logits, **options)
         owner.shared_grammar.select_logits = skip
-    owner.symbolSpace.languageLayer = SimpleNamespace(operation_layer=owner.shared_grammar)
+    owner.attention = SimpleNamespace(router=SimpleNamespace(operation_layer=owner.shared_grammar))
     owner.expectation_gain = getattr(owner, 'expectation_gain', 0.)
     owner.training = False
     owner.spaces = []

@@ -44,25 +44,25 @@ def fixed_choices(language, width, choices):
     """Give a toy language a :class:`FixedChoices` scorer of its walk."""
     policy = FixedChoices(width, choices)
     language.generate_policy = policy
-    language.generate_policy_logits = policy
-    language._generate_policy_width = width
+    language.inverse_scores = policy
+    language._concept_width = width
     return policy
 
 
 def prefer(language, choice, *, strength=5.):
     """The generate walk's choices scored to prefer one (a rule index, or the
     last, stop): a fixed score added to one choice of the chooser's rows
-    (``LanguageSpace.generate_policy_logits``), which keep scoring and
+    (``LanguageSpace.inverse_scores``), which keep scoring and
     learning every choice, as a raised bias of one row would."""
     # A tensor, not a Python number, so a compiled walk lifts it as an input.
     fixed = torch.zeros(int(language._generate_choices))
     fixed[choice] = strength
     # The class's rows, so a later preference replaces an earlier one.
     from types import MethodType
-    rows = MethodType(type(language).generate_policy_logits, language)
+    rows = MethodType(type(language).inverse_scores, language)
     def scores(top, features=None):
-        return rows(top, features) + fixed.to(top)
-    language.generate_policy_logits = scores
+        return rows(top) + fixed.to(top)
+    language.inverse_scores = scores
     return scores
 
 

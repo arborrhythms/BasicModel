@@ -48,7 +48,7 @@ def test_input_reconstruction_reaches_perception_and_not_the_grammar(tmp_path, m
         assert perception and any(id(p) in proposed for p in perception)
         # And not the grammar: no generate parameter, none of the chooser's.
         chooser = model.languageSpace.language_layer.operation_layer.chooser
-        grammar = (*model.languageSpace.generate_parameters(), *chooser.parameters())
+        grammar = tuple(chooser.parameters())
         assert grammar and not any(id(p) in proposed for p in grammar)
         captured.append(True)
         return commit(*args, **kwargs)
@@ -170,12 +170,12 @@ def test_order_zero_decode_reaches_the_grammar_inverse_and_selected_definition(m
     policy = FixedChoices(12, 2)
     language = NS(_generate_binary_ops=(op,), _generate_unary_ops=(),
         _generate_binary_rules=(NS(method_name='surface', head_role=2),), _generate_unary_rules=(),
-        decomposition_chooser=DecompositionChooser(), generate_policy=policy, _generate_policy_width=12,
+        decomposition_chooser=DecompositionChooser(), generate_policy=policy, _concept_width=12,
         _tree_layer=lambda arity: NS(ops=(op,)),
         generation_scope=nullcontext)
     from generation_fixtures import native_policy
     native_policy(language)
-    language.generate_policy_logits = policy
+    language.inverse_scores = policy
     for name in ('reverse_binary_step', '_reverse_of_binary_op'):
         setattr(language, name, MethodType(getattr(LanguageSpace, name), language))
     language._bounded_binary_reconstruction = LanguageSpace._bounded_binary_reconstruction

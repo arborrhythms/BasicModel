@@ -93,7 +93,7 @@ def test_free_walk_has_no_action_record_or_live_stm(paired, monkeypatch, kind, e
         at_phrase = (value[:, :4] == right[:, :4]).all(-1) & (kind == 'object')
         choice = torch.where(at_parent, 0, torch.where(at_phrase, 1, 2))
         return torch.nn.functional.one_hot(choice, 3).to(value) * 10
-    language.generate_policy_logits = policy
+    language.inverse_scores = policy
     event = torch.cat((parent.detach()[:, None], torch.zeros_like(words)), 1).requires_grad_(gradient)
     _ensure_grad_anchors(event.device, (event.dtype,))
     def walk(value):

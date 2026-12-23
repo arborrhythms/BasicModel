@@ -395,7 +395,7 @@ def naming_walk(monkeypatch, model):
         result[:, steps[2]] = 1
         return result
 
-    monkeypatch.setattr(language, 'generate_policy_logits', scores)
+    monkeypatch.setattr(language, 'inverse_scores', scores)
     return steps
 
 

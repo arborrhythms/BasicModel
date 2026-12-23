@@ -100,7 +100,7 @@ def _build_model(config, *, identified_input, controlled):
         # real operators with one controlled binary choice and eligible STOP:
         # the loop's round takes the rule (CONTROLLED_READING names it), and
         # these scores decide where it may stand and which variant it takes.
-        chooser = m.symbolSpace.languageLayer.operation_layer.chooser
+        chooser = m.attention.router.operation_layer.chooser
         def binary(x, candidates, *_args, **_kwargs):
             scores = x.new_full(candidates.shape[:-1], -1e6)
             scores[..., 0] = 0.
@@ -653,7 +653,7 @@ class TestRuntimeUserIngestion(unittest.TestCase):
         assert all(word is not None for word in occupants)
         learned_operation(m.languageSpace.parts_of_speech, 'union', *occupants, count=64)
         before = len(store)
-        chooser = m.symbolSpace.languageLayer.operation_layer.chooser
+        chooser = m.attention.router.operation_layer.chooser
         def binary(x, candidates, *_args, **_kwargs):
             return x.new_full((*x.shape[:2], 1), 1e6), x.new_full(candidates.shape[:-1], -1e6)
         def unary(x, candidates, *_args, **_kwargs):

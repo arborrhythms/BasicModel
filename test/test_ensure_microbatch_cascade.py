@@ -51,8 +51,8 @@ def test_inputspace_forward_triggers_ensure_microbatch():
     # ``SymbolSubSpace`` IS a ``SubSpace`` subclass carrying the typed-
     # STM stack buffers. There is no longer a separate ``self.subspace``
     # peer attribute on SymbolSubSpace.
-    assert model.symbolSpace.category_stack._batch == model.symbolSpace.batch
-    assert model.symbolSpace.reconstruction_stack._batch == model.symbolSpace.batch
+    assert not hasattr(model.symbolSpace, "category_stack")
+    assert model.attention.trace._batch == model.symbolSpace.batch
     # _sentence_completed stays at B
     assert len(model.symbolSpace._sentence_completed) == B, (
         f"_sentence_completed must stay at B={B}, got {len(model.symbolSpace._sentence_completed)}")

@@ -140,10 +140,10 @@ def test_coverage_comparison_reuses_maturity_and_matches_corpus_before_quality()
 
 def test_trace_records_the_choice_without_another_argmax():
     from types import SimpleNamespace as NS
-    from Language import ReconstructionStack
+    from Language import SentenceTrace
     from Spaces import LanguageOperationChoice
     from Models import BasicModel
-    trace = ReconstructionStack(batch=3, max_depth=4)
+    trace = SentenceTrace(batch=3)
     trace.prepare_choices(3, 1, device=torch.get_default_device(), binary_rule_ids=(17, 23), unary_rule_ids=(29,))
     owner = NS(_reconstruction_stack=lambda: trace,
                _tensor_record_operands=BasicModel._tensor_record_operands,

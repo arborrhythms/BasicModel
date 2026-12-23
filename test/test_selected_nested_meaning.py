@@ -106,7 +106,7 @@ def test_completed_program_offers_the_same_controller_without_inventing_holes(mo
         grammatical_thoughts=registry, what_memory=memory, ltm_store=store))
     from Language import OperationSelectionLayer
     model.shared_grammar = OperationSelectionLayer(d_model=cs.outputShape[-1])
-    model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
+    model.attention = SimpleNamespace(router=SimpleNamespace(operation_layer=model.shared_grammar))
     from clock_fixtures import install
     install(model)
     model.eval()

@@ -18,7 +18,7 @@ def _tiny_chooser(d_model=16):
     offset = chooser.chooser.n_copy
     tool_count = len(chooser.chooser.tool_embedding)
     # Use distinct rows so each menu column is scorable cleanly.
-    chooser.chooser.extend(1 + n_tree, 0)
+    chooser.chooser.extend(1 + n_tree)
     look_rows = chooser._look_operator_rows + offset
     rows = [offset, offset + 1, int(look_rows[0]), int(look_rows[1]), tool_count, *(tool_count + 1 + i for i in range(n_tree))]
     chooser.configure_menu(

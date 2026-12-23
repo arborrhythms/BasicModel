@@ -67,7 +67,7 @@ def _catalog_world(grammar_file='complete.grammar'):
     from clock_fixtures import install
     install(model)
     model.what_thinking_detach = "episode"
-    model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
+    model.attention = SimpleNamespace(router=SimpleNamespace(operation_layer=model.shared_grammar))
     with torch.no_grad():
         neutral_head(model.shared_grammar.chooser)
     model.eval()
@@ -250,7 +250,7 @@ def test_completed_compose_program_enters_normal_controller_before_legacy_thinki
     from clock_fixtures import install
     install(model)
     model.what_thinking_detach = "episode"
-    model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
+    model.attention = SimpleNamespace(router=SimpleNamespace(operation_layer=model.shared_grammar))
     with torch.no_grad():
         neutral_head(model.shared_grammar.chooser)
     model.eval()
@@ -307,7 +307,7 @@ def test_completed_unary_concept_program_enters_the_normal_controller(
     from clock_fixtures import install
     install(model)
     model.what_thinking_detach = "episode"
-    model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
+    model.attention = SimpleNamespace(router=SimpleNamespace(operation_layer=model.shared_grammar))
     with torch.no_grad():
         neutral_head(model.shared_grammar.chooser)
     model.eval()
@@ -402,7 +402,7 @@ def test_selected_program_resolution_releases_completed_eval_episode(monkeypatch
     from clock_fixtures import install
     install(model)
     model.what_thinking_detach = "episode"
-    model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
+    model.attention = SimpleNamespace(router=SimpleNamespace(operation_layer=model.shared_grammar))
     with torch.no_grad():
         neutral_head(model.shared_grammar.chooser)
     model.eval()
@@ -457,7 +457,7 @@ def test_normal_boundary_refuses_unproved_semantic_meaning_as_its_answer_seed(mo
     from clock_fixtures import install
     install(model)
     model.what_thinking_detach = "episode"
-    model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
+    model.attention = SimpleNamespace(router=SimpleNamespace(operation_layer=model.shared_grammar))
     with torch.no_grad():
         neutral_head(model.shared_grammar.chooser)
     model.eval()
@@ -508,7 +508,7 @@ def test_normal_boundary_keeps_selected_prediction_provisional(
     from clock_fixtures import install
     install(model)
     model.what_thinking_detach = "episode"
-    model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
+    model.attention = SimpleNamespace(router=SimpleNamespace(operation_layer=model.shared_grammar))
     with torch.no_grad():
         neutral_head(model.shared_grammar.chooser)
     model.eval()
@@ -582,7 +582,7 @@ def test_normal_boundary_retains_the_unproved_controller_selected_operation(monk
     from clock_fixtures import install
     install(model)
     model.what_thinking_detach = "episode"
-    model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
+    model.attention = SimpleNamespace(router=SimpleNamespace(operation_layer=model.shared_grammar))
     with torch.no_grad():
         neutral_head(model.shared_grammar.chooser)
     model.eval()
@@ -641,7 +641,7 @@ def test_selected_program_precedes_the_legacy_surface_reasoner(monkeypatch):
     from clock_fixtures import install
     install(model)
     model.what_thinking_detach = "episode"
-    model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
+    model.attention = SimpleNamespace(router=SimpleNamespace(operation_layer=model.shared_grammar))
     with torch.no_grad():
         neutral_head(model.shared_grammar.chooser)
     model.eval()
@@ -700,7 +700,7 @@ def test_normal_boundary_never_falls_back_to_the_legacy_surface_reasoner(
     from clock_fixtures import install
     install(model)
     model.what_thinking_detach = "episode"
-    model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
+    model.attention = SimpleNamespace(router=SimpleNamespace(operation_layer=model.shared_grammar))
     with torch.no_grad():
         neutral_head(model.shared_grammar.chooser)
     model.eval()
@@ -760,7 +760,7 @@ def test_normal_what_uses_the_selected_thought_without_a_legacy_slot(monkeypatch
     from clock_fixtures import install
     install(model)
     model.what_thinking_detach = "episode"
-    model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
+    model.attention = SimpleNamespace(router=SimpleNamespace(operation_layer=model.shared_grammar))
     with torch.no_grad():
         neutral_head(model.shared_grammar.chooser)
     model.eval()
@@ -821,7 +821,7 @@ def test_selected_row_cannot_open_a_second_controller_for_another_row(monkeypatc
     from clock_fixtures import install
     install(model)
     model.what_thinking_detach = "episode"
-    model.symbolSpace.languageLayer = SimpleNamespace(operation_layer=model.shared_grammar)
+    model.attention = SimpleNamespace(router=SimpleNamespace(operation_layer=model.shared_grammar))
     with torch.no_grad():
         neutral_head(model.shared_grammar.chooser)
     model.eval()

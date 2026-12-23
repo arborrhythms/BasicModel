@@ -168,7 +168,7 @@ def composed(model, name):
     of two random entries; the tree with its value a leaf of the graph."""
     language = model.languageSpace
     op, rule = module(language, name)
-    width = int(language._generate_policy_width)
+    width = int(language._concept_width)
     a = torch.rand(2, width) * .8 + .1
     b = torch.rand(2, width) * .8 + .1
     state = tree_with(language, rule, torch.tensor([True, True]), a, b)
@@ -308,7 +308,7 @@ def test_a_unary_reverse_rule_splits_into_one_part(tmp_path, monkeypatch):
     model = lesson(tmp_path, monkeypatch)
     try:
         language = model.languageSpace
-        width = int(language._generate_policy_width)
+        width = int(language._concept_width)
         gate = torch.tensor([True, True])
         names = [rule.method_name for rule in language._generate_unary_rules]
         for name in names:
@@ -368,7 +368,7 @@ def test_interpret_split_recovers_the_unique_word_of_a_seated_object(tmp_path, m
         word_row, object_row = store.concept_rows(torch.tensor([word_id, obj]))
         form_width = owner.similarity_codebook.mereology.percept_event_width
         expected = owner.similarity_codebook.lookup_rows(word_row)[..., :form_width].reshape(-1)
-        width = int(model.languageSpace._generate_policy_width)
+        width = int(model.languageSpace._concept_width)
         parent = torch.rand(1, width)
         assert not torch.allclose(parent[0, :form_width], expected)
         gate = torch.tensor([True])

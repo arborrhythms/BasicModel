@@ -82,7 +82,7 @@ def _independent_split(m, rule, event):
         scores[:,-1]=0.
         scores[:,index]=torch.where(match,1.,-1.)
         return scores
-    language.generate_policy_logits=policy
+    language.inverse_scores=policy
     return event,bank
 
 
@@ -202,7 +202,7 @@ def test_free_generate_policy_has_no_numerical_credit(monkeypatch, eager_reading
         assert cost.shape == (1, 3) and not cost.detach().any()
         assert torch.isfinite(cost).all()
         out.square().sum().backward()
-        assert all(p.grad is None or not p.grad.any() for p in language.generate_parameters())
+        assert all(p.grad is None or not p.grad.any() for p in language.language_layer.operation_layer.chooser.parameters())
     finally:
         m.End();m.symbolSpace.soft_reset()
 
@@ -341,35 +341,25 @@ def test_output_ignores_input_derivation_on_conceptual_slots(monkeypatch):
 
 
 def _policy_training_probe(m, opt, questions):
-    """Which objective's local proposals reach the generate policy, and the
-    unchanged walk-credit owners."""
-    # Supply the absolute reading this ownership fixture needs. Derived PS
-    # codes may make the untrained relative grammar choose an already-flat
-    # readback, which says nothing about which objective owns the decoder.
+    """Trace actual motor proposals and their objective through commit."""
+    from Assessment import begin_echo_lesson
     from reading_fixtures import force_absolute_reading
     if not getattr(m, '_ownership_reading_forced', False):
         from nomination_fixtures import nominated_forms
-        # Teacher labels may only refer to already admitted words. The
-        # ladder fixture otherwise cuts each entire utterance as one unit.
         nominated_forms(m, ['one', 'three'])
+        begin_echo_lesson(m, include_act=True)
         force_absolute_reading(m)
         m._ownership_reading_forced = True
-    layer = m.languageSpace._tree_layer(2)
-    generate = list(m.languageSpace.generate_parameters())
-    # The local learner can move the generate rows of the shared menu
-    # before the initially null tool projection can teach embeddings.
-    head = layer.chooser.menu_head
-    def owned(p, value):
-        return value[layer._generate_rows] if p is head and value is not None else value
-    generate.append(head)
+    motor = m.outputSpace.motor_network
+    parameters = [motor.selection, motor.temporal_selection, *motor.response.parameters()]
     # The local session keeps each objective's proposals apart until it
     # publishes them: R the reconstruction's, A the answer's, Q the chooser's.
     observed={'reconstruction':[], 'output':[], 'chooser':[], 'walk_routes':[]}
-    before=[owned(p, p.detach()).clone() for p in generate]
+    before=[p.detach().clone() for p in parameters]
     commit=opt.commit
     def probe(*args,**kwargs):
         for owner, name in (('reconstruction','R'), ('output','A'), ('chooser','Q')):
-            observed[owner].append(tuple(owned(p, opt.changes.get(p, {}).get(name)) for p in generate))
+            observed[owner].append(tuple(opt.changes.get(p, {}).get(name) for p in parameters))
         return commit(*args,**kwargs)
     opt.commit=probe
     try:
@@ -392,7 +382,7 @@ def _policy_training_probe(m, opt, questions):
             m.runBatch(train=True,batchSize=2,split='train',optimizer=opt,batch_override=batch,questions=questions)
     finally:
         del opt.commit
-    observed['changed']=[not torch.equal(owned(p,p),old) for p,old in zip(generate,before)]
+    observed['changed']=[not torch.equal(p,old) for p,old in zip(parameters,before)]
     observed['mask']=m._last_answer_mask.tolist()
     assert not hasattr(m,'_output_policy_cost')
     assert all(g is None or not bool(g.abs().any()) for row in observed['reconstruction'] for g in row)
@@ -400,7 +390,7 @@ def _policy_training_probe(m, opt, questions):
 
 
 @pytest.mark.parametrize('supplied',[True,False])
-def test_runbatch_trains_generate_policy_from_output(supplied,eager_reading):
+def test_runbatch_trains_motor_from_output(supplied,eager_reading):
     from What import What
     m=_model();m._tensor_peer_while_eager=True;m._chart_compose_per_word=lambda:None
     m.inputSpace.data.has_supervised_outputs=supplied
@@ -738,7 +728,7 @@ def test_output_rule_inventory_comes_from_generate_even_without_compose_rule(tmp
 
 @pytest.mark.parametrize("sigma_pi", [False, True], ids=['linear', 'sigma_pi'])
 @pytest.mark.parametrize("new_action", [False, True])
-def test_generate_checkpoint_keeps_the_walks_rows(tmp_path, new_action, sigma_pi):
+def test_checkpoint_keeps_shared_operator_rows(tmp_path, new_action, sigma_pi):
     """The walk's choices are rows of the one chooser: a checkpoint keeps
     them; one saved with the walk's own linear layer (``generate_policy``)
     loads without it, the rows keeping their values. The local session has
@@ -747,8 +737,10 @@ def test_generate_checkpoint_keeps_the_walks_rows(tmp_path, new_action, sigma_pi
     m = _generate_variant(tmp_path, ("sum",), remove_compose=removed, sigma_pi=sigma_pi)
     language = m.languageSpace
     assert language.language_layer.operation_layer.chooser.use_sigma_pi is sigma_pi
-    rows = language.generate_parameters()
+    rows = list(language.language_layer.operation_layer.chooser.parameters())
     assert rows and not hasattr(language, 'generate_policy')
+    assert not hasattr(language, 'generate_parameters')
+    assert not hasattr(language, 'generate_policy_logits')
     m._materialize_answer_path()
     opt = m.getOptimizer(lr=1e-3)
     m._optimizer = opt
@@ -763,7 +755,7 @@ def test_generate_checkpoint_keeps_the_walks_rows(tmp_path, new_action, sigma_pi
     try:
         assert fresh.load_weights(str(path), strict=True, require_match=True)
         assert fresh.getOptimizer().lr == opt.lr
-        for p, value in zip(fresh.languageSpace.generate_parameters(), expected, strict=True):
+        for p, value in zip(fresh.attention.router.operation_layer.chooser.parameters(), expected, strict=True):
             torch.testing.assert_close(p, value, rtol=0, atol=0)
         # A checkpoint of the walk's own layer: its keys are dropped.
         state = {'generate_policy.weight': torch.zeros(2, 4), 'generate_policy.bias': torch.zeros(2)}

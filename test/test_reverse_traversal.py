@@ -207,7 +207,7 @@ def _stage_sentences(m, rows):
 
 def _select_completed_binary_path(m, operation=None):
     """Control the derivation for traversal/provenance assertions, not quality."""
-    chooser = m.symbolSpace.languageLayer.operation_layer.chooser
+    chooser = m.attention.router.operation_layer.chooser
     selected = 0 if operation is None else next(i for i, rule in
         enumerate(m.languageSpace._compose_binary_rules) if rule.method_name == operation)
 

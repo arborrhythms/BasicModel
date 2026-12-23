@@ -230,14 +230,14 @@ def test_property_model_stm_grammar_resolves_from_symbolspace(tmp_path):
 
     assert not hasattr(ws, "syntacticLayer")
     assert not hasattr(ws, "languageLayer")
-    assert symbols.languageLayer.operation_layer is model.languageSpace._tree_layer(2)
-    assert hasattr(symbols, "languageLayer")
+    assert model.attention.router.operation_layer is model.languageSpace._tree_layer(2)
+    assert not hasattr(symbols, "languageLayer")
 
     reducer = model._stm_reducer()
     assert reducer is not None
     assert reducer is model._stm_reducer()  # cached, not re-minted
 
-    expected_unary = symbols.languageLayer.operation_layer
+    expected_unary = model.attention.router.operation_layer
     assert expected_unary is not None
     assert model._stm_reducer() is expected_unary
 
@@ -265,7 +265,7 @@ def test_symbolspace_and_grammar_use_conceptual_not_property_width(tmp_path):
     assert ss.nWhat == ss.muxedSize - ss.nWhere - ss.nWhen
     # Grammar consumes opaque concept codes, not the symbol's located-event
     # content slice. No conceptual coordinate may be truncated here.
-    assert ss.languageLayer.feature_dim == cs.subspace.muxedSize
+    assert model.attention.router.feature_dim == cs.subspace.muxedSize
     assert ss.truth_layer.nDim == cs.subspace.muxedSize      # ideas are concept codes
     assert ss.ltm_store.nDim == cs.subspace.muxedSize
     assert ss._stm_payload_dim == cs.subspace.muxedSize

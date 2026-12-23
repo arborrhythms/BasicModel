@@ -23,12 +23,12 @@ def decoder(monkeypatch=None):
         policy.weight.zero_()
         policy.bias.copy_(torch.tensor([0., -1., 2.]))
     language = SimpleNamespace(_tree_layer=lambda arity: SimpleNamespace(), _generate_binary_ops=(SimpleNamespace(meaning_layout=None),),
-        _generate_unary_ops=(SimpleNamespace(meaning_layout=None),), generate_policy=policy, _generate_policy_width=2,
+        _generate_unary_ops=(SimpleNamespace(meaning_layout=None),), generate_policy=policy, _concept_width=2,
         _generate_binary_rule_ids=torch.tensor([0]), _generate_binary_names=('toy_split',),
         _generate_unary_rule_ids=torch.tensor([1]), _generate_unary_names=('toy_negate',))
     from generation_fixtures import undeclared_arguments
     undeclared_arguments(language)
-    language.generate_policy_logits = policy
+    language.inverse_scores = policy
     from generation_fixtures import undeclared_arguments
     undeclared_arguments(language)
     def binary(parent, *args, return_status=False, **kwargs):
@@ -48,7 +48,7 @@ def test_single_legal_action_is_greedy_without_candidates(monkeypatch):
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model, _ = decoder(monkeypatch)
     model.languageSpace._generate_unary_ops = ()
-    model.languageSpace.generate_policy_logits = lambda top,features=None: top.new_tensor([[3., 2.]]).expand(top.shape[0], -1)
+    model.languageSpace.inverse_scores = lambda top,features=None: top.new_tensor([[3., 2.]]).expand(top.shape[0], -1)
     event = torch.tensor([[[1., 2.]]])
     result = model._output_generate_walk(event, 4, return_trace=True, return_candidates=True)
     assert result[1].tolist() == [1]

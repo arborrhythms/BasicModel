@@ -1272,7 +1272,7 @@ def _property_carrier(model):
 def test_symbolic_space_instance_owns_rule_catalog(_xor_model):
     from Language import OperationSelectionLayer
     language = _xor_model.languageSpace
-    operation = _xor_model.symbolSpace.languageLayer.operation_layer
+    operation = _xor_model.attention.router.operation_layer
     assert isinstance(operation, OperationSelectionLayer)
     assert operation is language._tree_layer(2)
     assert len(language._compose_binary_rules) == len(operation.ops)
@@ -1288,11 +1288,12 @@ def test_word_admission_preserves_the_property_inventory(_xor_model):
 
 
 
-def test_symbolic_space_owns_signal_router(_xor_model):
+def test_attention_owns_signal_router(_xor_model):
     from Language import LanguageLayer
     ss = _xor_model.symbolSpace
-    assert isinstance(ss.languageLayer, LanguageLayer)
-    assert ss.languageLayer is _xor_model.languageSpace.language_layer
+    assert not hasattr(ss, "languageLayer")
+    assert isinstance(_xor_model.attention.router, LanguageLayer)
+    assert _xor_model.attention.router is _xor_model.languageSpace.language_layer
     assert not hasattr(_xor_model.wholeSpace, 'languageLayer')
 
 
@@ -1354,7 +1355,7 @@ def test_shared_compose_does_not_dispatch_a_cursor(_xor_model, monkeypatch):
 
 
 def test_property_forward_does_not_compose(_xor_model, monkeypatch):
-    operation = _xor_model.symbolSpace.languageLayer.operation_layer
+    operation = _xor_model.attention.router.operation_layer
     calls = {'forward': 0}
     original = operation.forward
     def forward(*args, **kwargs):
@@ -1366,7 +1367,7 @@ def test_property_forward_does_not_compose(_xor_model, monkeypatch):
 
 
 def test_symbolic_space_stack_route_uses_canonical_forward(_xor_model, monkeypatch):
-    operation = _xor_model.symbolSpace.languageLayer.operation_layer
+    operation = _xor_model.attention.router.operation_layer
     calls = {'forward': 0}
     original = operation.forward
     def forward(*args, **kwargs):

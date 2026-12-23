@@ -183,11 +183,11 @@ def test_k2_adapter_maps_local_choice_trace_into_sentence_slots():
     words = torch.randn(1, 4, 5)
     gates = torch.ones(1, 4, dtype=torch.bool)
     model = _harness(words, gates, chunk=True)
-    trace = Language.ReconstructionStack(batch=1, max_depth=16)
+    trace = Language.SentenceTrace(batch=1)
     trace.prepare_choices(
         1, 3 * int(words.shape[1]) + 2, device=words.device,
         unary_rule_ids=(15, 16), binary_rule_ids=(5, 6))
-    model.symbolSpace = types.SimpleNamespace(reconstruction_stack=trace)
+    model.attention = types.SimpleNamespace(trace=trace)
     model.trace_scale = nn.Parameter(torch.tensor(0.25))
     original_body = model._per_word_body_step
 
