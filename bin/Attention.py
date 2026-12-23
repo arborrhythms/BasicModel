@@ -153,7 +153,8 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
         drive = summit_drive
         gain = torch.where(opened, drive, 0.)
         if replay_action is not None:
-            replay_action = torch.where(replay_action == act, -1, replay_action)
+            bypass = (replay_action == act) | (replay_action == 0) | ((replay_action >= 2) & (replay_action < looks))
+            replay_action = torch.where(bypass, -1, replay_action)
     else:
         drive = scores[:, act] if can_emit else torch.zeros_like(scores[:, 0])
         strokes = opened & legal[:, min(act, width-1)] & can_emit
@@ -165,6 +166,8 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
     # Sensory activation is automatic. The look and fragment columns
     # carry no command, score, or veto.
     legal = legal & ~percept
+    if summit_drive is not None:
+        legal = legal & (col != act)
     if parallel:
         grammar = grammar & (col != pushes)
         # A forest must still be reduced after intake drains.
@@ -194,7 +197,8 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
             margin = margin + temperature * torch.logit(noise, eps=torch.finfo(noise.dtype).eps)
         push = opened & ~done & push_open & legal[:, pushes] & (margin >= 0)
     read = torch.zeros_like(done)
-    gain = torch.where(done, 0., gain)
+    if summit_drive is None:
+        gain = torch.where(done, 0., gain)
     silent = torch.full_like(action, width)
     motor_action = silent if summit_drive is not None else torch.where(gain > 0, act, silent)
     actions = torch.stack((torch.where(push, pushes, silent) if parallel else torch.where(read, 0, silent), action,

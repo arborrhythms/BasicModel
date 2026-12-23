@@ -133,6 +133,7 @@
         </xs:restriction></xs:simpleType>
       </xs:element>
       <xs:element name="worldModelInversion" type="xs:boolean" minOccurs="0" default="true"/>
+      <xs:element name="attentionHeads" type="xs:positiveInteger" minOccurs="0" default="1"/>
       <xs:element name="fourCortices" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="twoWayPump" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="openingEverything" type="xs:boolean" minOccurs="0" default="true"/>

@@ -381,6 +381,13 @@ class OnlineCredit(NamedTuple):
     pending: Decision
     chain: ClosedChain | None = None
     live_logs: torch.Tensor | None = None
+    motor_sum: torch.Tensor | None = None
+
+    def accumulate_motor(self, episode, hidden, witness, issuing):
+        # One row per sentence, independent of the number of strokes.
+        sample = torch.cat((hidden, witness, issuing[:, None].float()), 1).detach()
+        sample = torch.where(issuing[:, None], sample, 0.)
+        return self._replace(motor_sum=self.motor_sum.index_add(0, self.address(episode), sample.float()))
 
     @classmethod
     def empty(cls, like, lanes, width, control, *, critic=None, batch=None):

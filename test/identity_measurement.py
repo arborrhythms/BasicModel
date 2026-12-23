@@ -376,6 +376,7 @@ def run(args):
                      'bindTargetCritic': stage == 'bind',
                      'NormalizeConcepts': args.normalize_concepts,
                      'twoWayPump': args.two_way_pump,
+                     'fourCortices': args.four_cortices,
                      'normalizationUnexplainedMass': args.unexplained_mass}
             for key, enabled in flags.items():
                 node = architecture.find(key)
@@ -506,6 +507,7 @@ if __name__=='__main__':
     parser.add_argument('--unexplained-mass',action='store_true')
     parser.add_argument('--stage5', choices=('cost','bind'))
     parser.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument('--four-cortices', action='store_true')
     parser.add_argument('--normalize-concepts', action='store_true')
     parser.add_argument('--seed',type=int)
     parser.add_argument('--batch-size',type=int,default=4)

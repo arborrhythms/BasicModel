@@ -162,6 +162,10 @@ class OperatorCritic(nn.Module):
             # Boolean phases use both poles of the sigmoid rather than
             # encoding false as an undecided literal with membership 1/2.
             state = torch.cat((state[..., :-3], 8 * state[..., -3:].float() - 4), -1)
+        elif self.forest:
+            from AttentionRF import Cortex
+            at = Cortex.frontier
+            state = torch.cat((state[..., :at.start], 8 * state[..., at] - 4, state[..., at.stop:]), -1)
         return smooth_lanes(state.float()).clamp_min(1.e-12).log()
 
     def forward(self, state):
@@ -295,6 +299,14 @@ class SparseCritic(OperatorCritic):
             ids[:, 4] = inputs - phase_width - field_width + torch.arange(rows) % field_width
         if phase_width:
             ids[:, -3:] = torch.arange(inputs-3, inputs)
+        if self.forest and not phase_width:
+            # Give every bid access to the same ordered STM frontier.
+            # Keep the remaining ports free to price content and focus.
+            from AttentionRF import Cortex
+            offset = torch.arange(4)
+            ids[:, :4] = Cortex.frontier.start + offset
+            product = torch.arange(hidden)[:, None]
+            self.cost_pi[:, :, :4] = ((product >> offset) % 2) * 2. - 1.
         self.pi = Ports(inputs, ids, self._parameters.pop("cost_pi"))
         # Each bid sums its own products, never the competing bids.
         cols = torch.arange(K).expand(n, K).clone()
@@ -508,7 +520,12 @@ class AttentionNetwork(nn.Module):
         self.field_delay = 1
         self.downward = None
         self.field_width = 0
-        if encoding.concept_dim:
+        if self.cortex is not None:
+            from AttentionRF import SummitHeads
+            heads = int(TheXMLConfig.get('architecture.attentionHeads', default=1))
+            self.field_width = heads * (encoding.concept_dim + 1)
+            self.downward = SummitHeads(self.width, encoding.concept_dim, len(encoding.order_caps), heads)
+        elif encoding.concept_dim:
             # Two query directions per conceptual order. Project only onto
             # the packed codebook, so seat churn never resizes parameters.
             orders = len(encoding.order_caps)
@@ -528,7 +545,7 @@ class AttentionNetwork(nn.Module):
             self.critic = SparseCritic(names, self.width + self.field_width + phase_width,
                 int(TheXMLConfig.training('sigmaPiCostHidden', 8)), field_width=self.field_width,
                 phase_width=phase_width,
-                forest=(self.cortex is None and getattr(operation_layer._rule_owner, 'learned_legality', False)
+                forest=(getattr(operation_layer._rule_owner, 'learned_legality', False)
                         and not TheXMLConfig.get('architecture.parallelWff', default=False)
                         and not operation_layer._rule_owner.motor_output_enabled()))
         # The neutral logit of the downward head (:meth:`emphasis`).
@@ -729,7 +746,8 @@ class AttentionNetwork(nn.Module):
             return cached[2]
         unit = weights.detach().float() * inv.detach()[:, None] * geo.live[:, None]
         # Separate storage for each order: a captured loop takes no aliases.
-        directions = tuple(d.clone() for d in self._project(unit).split(geo.order_widths))
+        basis = unit if self.cortex is not None else self._project(unit)
+        directions = tuple(d.clone() for d in basis.split(geo.order_widths))
         enc._field_cache['downward'] = weights, geo, directions
         return directions
 
@@ -798,7 +816,9 @@ class AttentionNetwork(nn.Module):
         if self.cortex is not None:
             encoded = self.encoding(cognitive_state, stm)
             hidden = self.cortex(*cognitive_state.conceptual_fields(), encoded)
-            return self.decide(encoded, stm, hidden=hidden)
+            field = self.encoding._geometry.take(cognitive_state.conceptual_fields()[0].transpose(0, 1))
+            contact, _, _ = self.downward.read(hidden, field.transpose(0, 1), self._directions(hidden))
+            return self.decide(encoded, stm, hidden=hidden, contact=contact)
         if cognitive_state.tree is not None:
             return self.decide(self.encoding(cognitive_state), cognitive_state.tree.graph)
         return self.decide(self.encoding(cognitive_state, stm), stm)

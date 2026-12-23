@@ -70,6 +70,15 @@ LATCH_ROWS = 16
 FOCUS_SEATS = 64
 
 
+def summit_width(dim, heads):
+    """The two discrepancy scalars follow all heads, after the fixed loop and latch rows."""
+    return (dim + 1) * heads + 2
+
+
+def summit_record(core, heads, errors):
+    return torch.cat((core, heads.detach().to(core), errors.detach().to(core)), -1)
+
+
 def latch_seats():
     """The seats of the model's own rows: the for lanes, then the against
     lanes, the last ``2 * LATCH_ROWS`` seats."""

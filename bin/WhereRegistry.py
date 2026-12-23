@@ -366,7 +366,7 @@ def install_where_registry(model):
     # on the subjective axis with what else is the model's own, beyond the
     # symbols; its addresses follow theirs. The operations lie beyond it.
     from Proprioception import SEATS
-    shape, origin = line_on_z(SEATS, origin[2] + count)
+    shape, origin = line_on_z(max(SEATS, getattr(model._concept_owner(), 'proprioceptive_rows', 0)), origin[2] + count)
     ranges.append(('proprioception', shape, origin))
     registry = WhereRegistry(ranges)
     # Old episodes also carry encoded places. Keep the original periods even

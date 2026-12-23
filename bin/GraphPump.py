@@ -43,6 +43,8 @@ def opening_signals(model, walk, inputs, live):
     # prediction from the previous tick, restricted to their live readings.
     rows = walk.bank.row_ids
     carrier = getattr(model, '_sentence_order_zero_reverse', None)
+    if getattr(getattr(walk, 'attention_network', None), 'cortex', None) is not None:
+        return current.new_ones(len(rows), len(current), 2), torch.ones_like(current.transpose(0, 1))
     prior = getattr(carrier, '_pump_bottom', None)
     if prior is None:
         expected = current.new_ones(len(rows), len(current), 2)
@@ -93,6 +95,14 @@ class Peak(NamedTuple):
 
 #: How many concept rows one focus idea may name.
 FOCUS_BUDGET = 16
+
+
+def discrepancies(observed, expected, beta, live):
+    """Global magnitudes at this encounter. The opening has no prior speaker."""
+    from SensoryField import top_down_errors, world_weight
+    errors = top_down_errors(observed, expected, b=world_weight(beta))
+    values = torch.stack([e.abs().amax((0, 2)) for e in errors], -1)
+    return torch.where(live[:, None], values, 0.).detach()
 
 
 def focus_idea(emphasis, geometry, budget=FOCUS_BUDGET):
@@ -231,7 +241,7 @@ class Descent(NamedTuple):
     located: tuple | None = None
 
 
-def highlight(tick, emphasis, geometry, issuing):
+def highlight(tick, emphasis, geometry, issuing, *, heads=None):
     """Before the one descent, let the focus idea meet the field as it
     stands, and keep the idea for proprioception."""
     field = tick.inputs.current.transpose(0, 1)
@@ -241,12 +251,26 @@ def highlight(tick, emphasis, geometry, issuing):
     net = getattr(reader._walk_state, 'attention_network', None)
     from SensoryField import world_weight
     world = world_weight(float(getattr(getattr(reader, 'model', None), 'expectation_beta', .1)))
-    focus = focus_idea(emphasis, geometry)
+    focus = focus_idea(emphasis, geometry) if heads is None else emphasis
     kernel = None if torch.compiler.is_compiling() else getattr(net, '_compiled_highlight', None)
-    result = (kernel or focus_field)(field, focus, geometry, issuing, world)
+    if heads is not None:
+        # A request may name a location even if no object has been read
+        # there yet. It enters the inverse only, never the observed field.
+        result = summon(field, focus, geometry, issuing)
+    else:
+        result = (kernel or focus_field)(field, focus, geometry, issuing, world)
+    if heads is not None:
+        return tick._replace(highlighted=result, idea=torch.where(issuing[:, None], heads, 0.))
     basis = getattr(reader, '_downward_basis', None)
     idea = None if basis is None else idea_code(torch.where(issuing[:, None, None], focus, 0.), basis)
     return tick._replace(highlighted=result, idea=idea)
+
+
+def summon(field, focus, geometry, issuing):
+    request = geometry.expand_rows(focus.transpose(0, 1).to(field), len(field))
+    named = issuing & (request > 0).any((0, 2))
+    source = torch.where(named[None, :, None], request, field)
+    return source.unsqueeze(2), named
 
 
 def focus_field(field, focus, geometry, issuing, world):
@@ -303,7 +327,7 @@ def act(reader, inputs, tree, buffer, encoded, acting, live, active):
     from architecture import WHERE_WIRES
     s = reader._walk_state
     if buffer.painted is None or not s.has_act:
-        return buffer, inputs.current.new_zeros(len(active), WHERE_WIRES + 2)
+        return buffer, inputs.current.new_zeros(len(active), WHERE_WIRES + 2), None
     articulation = reader._articulation(inputs, live)
     capacity = s.owner.basic_percepts.capacity
     from LocalLearning import local
@@ -311,10 +335,15 @@ def act(reader, inputs, tree, buffer, encoded, acting, live, active):
     witness = session is not None and session.only is None
     summit = (s.attention_network.motor if getattr(s.attention_network, 'cortex', None) is not None
               else None)
+    acquired = None
+    if summit is not None and articulation is not None:
+        last = (inputs.history.occurrences.turn - 1).clamp_min(0).reshape(1)
+        acquired = inputs.history.decisions['pushed'].index_select(0, last)[0]
     result = s.motor_network.junctions(encoded, tree, buffer.painted, acting * active,
-                                       articulation, s.motor_text_grid, capacity, witness=witness, summit=summit)
+                                       articulation, s.motor_text_grid, capacity, witness=witness, summit=summit, acquired=acquired)
     junctions = result[0] if witness else result
     canvas, feedback = output(buffer.painted, junctions, capacity)
+    trace = None
     if witness:
         _, code, query, displacement = result
         if summit is None:
@@ -323,9 +352,10 @@ def act(reader, inputs, tree, buffer, encoded, acting, live, active):
             motor = s.motor_network
             target = torch.nn.functional.normalize(code[:, :query.size(1)].float(), dim=1)
             residual = feedback[:, :-2] - displacement * motor.where_scale - motor.where_bias
-            error = torch.cat((target - query, residual), 1)
-            summit.query.learn(encoded, error * (feedback[:, -1:] > 0), session.answer)
-    return buffer._replace(painted=canvas), feedback
+            # No per-tick loss. Fold the accepted stroke witnesses into
+            # one sufficient statistic for the complete canvas.
+            trace = torch.cat((target - query, residual), 1) * (feedback[:, -1:] > 0)
+    return buffer._replace(painted=canvas), feedback, trace
 
 
 def intent(tick):
@@ -586,7 +616,7 @@ def pump_time(model, step):
     return encoder().encode(clock.when_time.to(step.device) + step).to(clock.when_code)
 
 
-def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent_turn, *, idea=None, latch=None, pending=None):
+def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent_turn, *, idea=None, latch=None, pending=None, errors=None):
     """Publish prior command, motor feedback and cognitive time together,
     with the focus idea of this pump (``idea``) and proprioception's own
     rows as the descent leaves them (``latch``, what it asked of them)."""
@@ -620,7 +650,7 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
                          f'{focus_seats().start} stand before the focus idea')
     new = seated(record)[..., 0].to(rounds.seats)
     kept = rounds.seats[:, latch_seats()]
-    if idea is not None:
+    if idea is not None and errors is None:
         at = focus_seats()
         code = torch.nn.functional.pad(idea.to(new), (0, at.stop - at.start - idea.size(1)))
         new = torch.cat((new[:, :at.start], code, new[:, at.stop:]), 1)
@@ -630,6 +660,10 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
     # A stream that sits a pump out keeps what it holds. A new sentence
     # starts with nothing held.
     idle = torch.cat((torch.zeros_like(new[:, :latch_seats().start]), kept), 1)
+    if errors is not None:
+        from Proprioception import summit_record
+        new = summit_record(new, idea, errors)
+        idle = torch.nn.functional.pad(idle, (0, new.size(1) - idle.size(1)))
     seats = torch.where(active[:, None], new, idle)
     return rounds._replace(seats=torch.where((step > 0)[:, None], seats, 0.))
 
