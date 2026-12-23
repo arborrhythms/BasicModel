@@ -185,8 +185,10 @@ def main(native=None, warming=False):
                         help='admit the scan layouts on a disposable student before timing a fresh run')
     parser.add_argument('--member-streams', type=Path, help='Record or replay independent member RNG states for paired trials')
     args = parser.parse_args()
-    if args.member_streams is not None:
-        if args.prewarm_native or args.prewarm or args.mlx_admit:
+    # Patch exactly once per actual run. With native prewarming, the
+    # rehearsal records the paired streams and measurement reopens them.
+    if args.member_streams is not None and (not args.prewarm_native or native is not None):
+        if args.prewarm or args.mlx_admit:
             parser.error('member replay requires a single benchmark process')
         first = not args.member_streams.exists()
         states = [] if first else torch.load(args.member_streams, weights_only=True)
@@ -222,14 +224,17 @@ def run(args, parser, native, warming):
             native = Engine(compiler)
         else:
             parser.error('--prewarm-native requires a native scan, complete round or brick runtime')
+        from contextlib import nullcontext
         streams = []
-        with member_streams(streams, True):
+        def replay(record):
+            return nullcontext() if args.member_streams is not None else member_streams(streams, record)
+        with replay(True):
             main(native, warming=True)
         gc.collect()
         if os.getenv("BASICMODEL_DEVICE") != "cpu" and torch.backends.mps.is_available():
             torch.mps.empty_cache()
         print('MEASURE admitted layouts', len(native.methods), flush=True)
-        with member_streams(streams, False):
+        with replay(False):
             return main(native)
     catalog = os.getenv('BASICMODEL_ADMISSION_REHEARSAL')
     admission = None
