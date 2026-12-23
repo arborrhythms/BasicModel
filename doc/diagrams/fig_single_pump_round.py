@@ -4,7 +4,7 @@ from html import escape
 
 from gen_diagrams import (
     BLUE, BLUE_DK, BLUE_L, GRN_DK, GRN_L, GRY, GRY_L, GRY_MID,
-    ORG, ORG_L, PURP, PURP_L, RED_DK, TEAL_L,
+    ORG, PURP, PURP_L, RED_DK, TEAL_L,
     line, ortho, rect, spec_figure, txt, write,
 )
 
@@ -13,7 +13,7 @@ FILENAME = "single_pump_round.svg"
 
 
 def make():
-    width, height = 1180, 924
+    width, height = 1180, 1020
     lanes = ("Sensory", "Concepts", "Attn Cortex", "Attention", "STM / MTM", "Motor")
     centers = [232, 326, 432, 536, 636, 728]
     body = []
@@ -53,39 +53,45 @@ def make():
         label(x, 218, name, GRY, size=16, bold=True, anchor="middle")
     label(774, 218, "Effect on the lane", GRY, size=19, bold=True)
 
-    stage(238, 136, "1   Ascent", ("Perception / Conception", "Symbolization"), TEAL_L, DARK_TEAL, (
-        "Bottom-up reading / stimulus (cognition).",
+    stage(238, 132, "1   Ascent", ("Perception / Conception", "Symbolization"), TEAL_L, DARK_TEAL, (
+        "Phase A: bottom-up world → mind (cognition).",
         "Percepts + proprio lift via Π and Σ.",
         "Writes co-emergent state to Attention Cortex."))
-    message(0, 1, 294, "percepts + proprio", DARK_TEAL, "arrt")
-    message(1, 2, 342, "CS (TD/BU) + surprise", DARK_TEAL, "arrt")
+    message(0, 1, 292, "percepts + proprio", DARK_TEAL, "arrt")
+    message(1, 2, 340, "CS (TD/BU) + surprise", DARK_TEAL, "arrt")
 
-    stage(388, 270, "2   Descent", ("Summit Attention:", "Heads, Op, Act"), PURP_L, PURP, (
-        "Summit: single unconditional Attention net.",
+    stage(384, 224, "2   Summit", ("World + Mind Update:", "Heads, Op, Act"), PURP_L, PURP, (
+        "Phase B: world update cached per sentence.",
+        "Single unconditional Attention network.",
         "Emits H heads → CS, Language op, Motor act.",
-        "look & act retired from discrete menu.",
-        "Descent extends heads; error ties in at C."))
-    message(2, 3, 438, "cortex", PURP, "arrp")
-    message(4, 3, 438, "STM / MTM", PURP, "arrp")
-    message(3, 1, 486, "H heads (idea, order) [0 = open]", PURP, "arrp", size=12.5)
-    message(3, 4, 534, "Language op (Operator*)", ORG, "arro", size=12.5)
-    message(3, 5, 582, "Motor write (non-blocking, 0 = silence)", RED_DK, "arrr", size=12)
-    message(1, 0, 630, "extend() / expectation (reconstructs A)", DARK_TEAL, "arrt", size=12)
+        "look & act retired from discrete menu."))
+    message(2, 3, 432, "cortex", PURP, "arrp")
+    message(4, 3, 432, "STM / MTM", PURP, "arrp")
+    message(3, 1, 480, "H heads (idea, order) [0 = open]", PURP, "arrp", size=12.5)
+    message(3, 4, 528, "Language op (Operator*)", ORG, "arro", size=12.5)
+    message(3, 5, 576, "Motor write (non-blocking, 0 = silence)", RED_DK, "arrr", size=12)
 
-    stage(672, 108, "3   Rollover", ("Proprioception & reset",), GRY_L, BLUE, (
-        "Attention outputs enter proprioception.",
+    stage(622, 132, "3   Descent", ("Apply Ops & extend()", "Error Tie-In"), TEAL_L, DARK_TEAL, (
+        "Phase C: top-down mind → world (imagination).",
+        "Applies ops and extend()s active heads.",
+        "Reconstructs A; ties in mind & world error."))
+    message(4, 1, 676, "apply operators", DARK_TEAL, "arrt", size=13)
+    message(1, 0, 724, "extend() / expectation (reconstructs A)", DARK_TEAL, "arrt", size=12)
+
+    stage(768, 108, "4   Rollover", ("Proprioception & reset",), GRY_L, BLUE, (
+        "Summit outputs enter proprioception.",
         "Seal output; reset only finished lanes."))
-    message(5, 0, 734, "proprioception (heads, op choice, stroke) for t + 1", BLUE, "arrb", size=14.5)
+    message(5, 0, 830, "proprioception (heads, op choice, stroke) for t + 1", BLUE, "arrb", size=14.5)
 
-    body.append(rect(24, 802, width - 48, 64, GRN_L, stroke=GRN_DK, rx=9))
-    label(40, 842, "Brick boundary", GRN_DK, size=20, bold=True)
-    label(246, 841, "Check the transaction before updating weights and memory.", size=19)
+    body.append(rect(24, 898, width - 48, 64, GRN_L, stroke=GRN_DK, rx=9))
+    label(40, 938, "Brick boundary", GRN_DK, size=20, bold=True)
+    label(246, 937, "Check the transaction before updating weights and memory.", size=19)
 
-    label(width / 2, 900,
+    label(width / 2, 996,
           "twoWayPump: A (Ascent ∥ Descent, Tick 0 open) → B (Summit: world + mind) → C (Descent ∥ Ascent, error tie-in; C(t) = A(t+1))",
           GRY, size=15.5, anchor="middle")
     return spec_figure(width, height, "Single-pump cognitive round",
-                       "A/B/C twoWayPump with unconditional Summit Attention over Attention Cortex",
+                       "A/B/C twoWayPump: Ascent, Summit (unconditional Attention), Descent, and Rollover",
                        body)
 
 
