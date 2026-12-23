@@ -1924,7 +1924,8 @@ class Attends:
                 content = operand(STMChunks.BUFFER)
                 pool_carry = bind_round(pool_carry, bind_scorer, binding & (identity > 0), content,
                                         operand(STMChunks.WHERE), operand(STMChunks.TRUTH), order,
-                                        superposition=s.owner.mtm.superposition)
+                                        superposition=s.owner.mtm.superposition,
+                                        episode=None if stream_carry is None else stream_carry[0])
                 published = binding & (pool_carry[4] & ~reserved).any(1)
                 missed = missed + (binding & ~published).long()
                 _, lang, feedback = grammar[2]
@@ -3161,7 +3162,7 @@ class Attends:
                     executable = torch.where(needs_pair[None], (depth >= 2)[:, None], (depth >= 1)[:, None])
                     swaps = chooser._menu_swaps
                     executable = torch.where(swaps[None], STMChunks.binary_roots(held_stack).any(-1)[:, None], executable)
-                    if (pool_carry is not None and len(pool_carry) == 12 and chooser.r_reduce
+                    if (pool_carry is not None and len(pool_carry) == 13 and chooser.r_reduce
                             and not getattr(self.model, 'parallel_wff', False)):
                         from ChunkJournal import bind_available
                         available = bind_available(held_stack, grammar[2][1][20], pool_carry[4])

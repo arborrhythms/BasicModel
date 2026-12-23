@@ -471,4 +471,4 @@ class OnlineCredit(NamedTuple):
         if answer is None:
             session.finish_online(network)
         else:
-            session.finish_online(network, pending.terminal(answer))
+            session.finish_online(network, pending.terminal(answer).view(-1, len(answer)))

@@ -245,18 +245,18 @@ def open_links(carry, links, superposition=None):
     return (tail, vectors, orders, written, reserved, valid.clone(), seats, tail.new_zeros(b, k, k, dtype=torch.float32),
             tail.new_zeros(b, k, k, 14, dtype=witness_dtype()),
             links.sigma_where[:b, :, 0].to(tail).clone(),
-            links.sigma_evidence[:b, :, 0].to(tail).clone(), ticks)
+            links.sigma_evidence[:b, :, 0].to(tail).clone(), ticks, torch.zeros_like(ticks))
 
 
 @torch.no_grad()
-def bind_round(carry, scorer, gate, value, where, truth, order, capacity=None, superposition=None):
+def bind_round(carry, scorer, gate, value, where, truth, order, capacity=None, superposition=None, episode=None):
     """One mention per lane, addressed by its reserved fresh slot.
 
     Compute native containment, compatibility and continuity in the same
     14 positions as ReferenceClose. Unavailable role/time features are zero.
     No replay of the choice or of the candidate scorer at publication.
     """
-    tail, vectors, orders, written, reserved, hubs, seats, edges, phi, places, poles, ticks = carry
+    tail, vectors, orders, written, reserved, hubs, seats, edges, phi, places, poles, ticks, episodes = carry
     k = reserved.size(1)
     fresh = gate[:, None] & ~reserved & ((~reserved).long().cumsum(-1) == 1)
     eligible = hubs & (orders == order[:, None]) & (seats > 0) & fresh.any(-1, keepdim=True)
@@ -286,13 +286,14 @@ def bind_round(carry, scorer, gate, value, where, truth, order, capacity=None, s
     tail = torch.maximum(tail, weights[..., None].to(tail) * truth[:, None])
     return (tail, write(vectors, value), write(orders, order), written.clone(), reserved | fresh,
             hubs | fresh, seats - eligible.long(), write(edges, weights),
-            write(phi, features), write(places, where), write(poles, truth), write(ticks, tick))
+            write(phi, features), write(places, where), write(poles, truth), write(ticks, tick),
+            episodes.clone() if episode is None else write(episodes, episode))
 
 
 @torch.no_grad()
 def publish_links(links, carry, scorer, step):
     """Materialize [new mention, hub] into [hub, member] on a sound close."""
-    tail, vectors, orders, _, _, _, _, edges, phi, places, poles, ticks = carry
+    tail, vectors, orders, _, _, _, _, edges, phi, places, poles, ticks, episodes = carry
     b, k = edges.shape[:2]
     def apply():
         links.sync_from_carry(carry[:5])
@@ -339,6 +340,7 @@ def publish_links(links, carry, scorer, step):
         put(links.sigma_occ, keys[source])
         put(links.sigma_tick, ticks[lane, source])
         links.link_pending[:b].copy_(dest & (source != hub))
+        put(links.link_episode, episodes[lane, source])
         put(links.sigma_weight, edges[lane, source, hub])
         put(links.sigma_intension, vectors[lane, source])
         put(links.sigma_where, places[lane, source])
@@ -369,15 +371,18 @@ def settle_bind(step, critic, witness, active, error, *, cost, rebate, links=Non
     this reading receive the answer, never unrelated siblings.
     """
     error = error.detach().float().clamp(0., 1.)
-    target = outcome(error, cost, rebate, alpha=rebate)
+    # Online pages are episode-major, the same order as OnlineCredit.address.
+    target = outcome(error.flatten(), cost, rebate, alpha=rebate)
     # Negative Sigma weights select the opposite pole. A normalized bid
     # is nonnegative, so a signed refund can only cancel its cost.
     if critic.normalized:
         target = target.clamp_min(0.)
     teach(step, critic, critic.names.index('bind'), witness.detach(), target, active)
     if links is not None and hasattr(links, '_scorer'):
-        n = min(len(error), links.batch_size)
-        error = error.view(-1, n)[-1]
+        n = error.size(-1)
         pending = links.link_pending[:n]
         mass = (links.sigma_weight[:n] * pending).sum(-1)
-        links.route(mass, error[:, None], cost=cost, rebate=rebate, step=step, pending=True)
+        labels = error.reshape(-1, n)
+        lane = torch.arange(n, device=error.device)[:, None, None]
+        episode = links.link_episode[:n].clamp(0, len(labels) - 1)
+        links.route(mass, labels[episode, lane], cost=cost, rebate=rebate, step=step, pending=True)

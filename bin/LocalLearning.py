@@ -662,8 +662,8 @@ class LocalTrainingStep:
         if closed is not None:
             isolated = torch.where(closed[:, None], example, isolated)
         mtm = getattr(getattr(getattr(self, 'model', None), 'attention', None), 'mtm', None)
-        error = example.new_zeros(len(kept)) if answer is None else answer.reshape(-1)
-        if len(error) != len(kept):
+        error = example.new_zeros(len(kept)) if answer is None else answer
+        if error.numel() != len(kept):
             error = error.view(len(kept), -1)[:, -1]
         settle_bind(self, critic, isolated, kept, error, cost=base,
                     rebate=penalty if penalty is not None else 2 * base + .001,

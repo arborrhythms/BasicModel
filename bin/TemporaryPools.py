@@ -220,6 +220,7 @@ class BindSymbolLinks(nn.Module):
         dims = (B, Kb, M)
         for name in ('link_valid', 'link_is_fresh', 'link_settled', 'link_pending'):
             self.register_buffer(name, torch.zeros(dims, device=device, dtype=torch.bool), persistent=False)
+        self.register_buffer('link_episode', torch.zeros(dims, device=device, dtype=torch.long), persistent=False)
         self.register_buffer('link_mass_accum', torch.zeros(dims, device=device), persistent=False)
         self.register_buffer('link_target_features', torch.zeros((*dims, 14), device=device,
                                                                  dtype=witness_dtype()), persistent=False)
@@ -414,7 +415,8 @@ class BindSymbolLinks(nn.Module):
             mu = torch.zeros_like(w)
             mu[:n] = mass[..., None] * w[:n] / w[:n].sum(-1, keepdim=True).clamp_min(1.e-12)
             signal = torch.zeros_like(w)
-            signal[:n] = outcome(error, cost, rebate)[..., None]
+            prices = outcome(error, cost, rebate)
+            signal[:n] = prices if pending else prices[..., None]
             self.settle_links(signal, mu, step=step)
             if pending:
                 self.link_pending[:n].zero_()
