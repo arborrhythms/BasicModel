@@ -19351,3 +19351,64 @@ needed reconciliation.
   brick 0 ran at 299.19 w/s. Bricks 1–9 sustained **252.50 w/s** over
   8,859 words in 35.085 s with zero graphs, program rebuilds or MLX
   rebuilds. This cleared the 246.08 w/s floor. The best remains 259.03 w/s.
+
+### Item 0.9 delegated credit and explicit projection (2026-12-23)
+
+Branch `codex/item09-hierarchical-credit-and-projection` started from
+`ecbc843874`. The local CPU runs used `BASICMODEL_DEVICE=cpu`,
+`MODEL_COMPILE=none`, `MODEL_AMP=off`, `BASIC_AUTOLOAD=0`, one OpenMP
+and MKL thread each, and `PYTHONPATH=bin:test`.
+
+**Which choice paid?** Before `b5c3b878e9`, a downstream error of 0.8
+gave the outer bind witness 0.215625 while the inner route charged 0.415625.
+The regression test now checks an inner price of 0.4 and an outer price of 0.4 + 0.015625 = 0.415625. A beneficial
+signed adjustment can cancel a normalized bid down to zero. MTM owns
+one identity module and restores the earlier split checkpoint. Changes
+`42ff02ade1` and `e63db298ab` cover parallel reservations, chain reuse
+and a linked look whose observation arrives on the following tick.
+The concurrent motor witness keeps its own target. Accepted strokes use
+the motor residual and remember uses the change in coverage loss.
+The tests exercise addressed option costs and episode boundaries. They
+do not establish Stage 5 graduation or independently measure every
+operand selector and receptive-field port.
+
+**Which field was read?** `59a7b778b5` adds explicit unary `project` and
+`7153d59612` preserves opposition outside spatial contacts and restricts
+part and whole answers to candidate seats. Name `project` in
+`rulesAvailable` or call `make_available('project')` to enable this path.
+The historical wildcard menu stays unchanged. The new rule reserves
+two formal ports and one operator seat. Serial edits and parallel reads
+share the STM idea and readiness view when enabled. The default neighbor
+budget is four occupied seats per pole at the resolved order. The
+all-seated CPU shortcut and compiled conditional bypass similarity search.
+No accelerator timing for that shortcut is claimed.
+
+The projection tests cover two streams with different referents, negation,
+one-stream invalidation, separate descents on consecutive ticks, and
+candidate and contact evidence. The ice example uses controlled fields
+and checks that an asserted predicate takes precedence over a conflicting
+default. The pump smoke test opens the operators in serial and parallel
+under the accelerator host-read rules. A trained reader independently
+choosing the entire ice sequence remains an end-to-end check.
+
+**CPU verification.** Production changes through `e63db298ab` and
+the mixed-stream receipt test in `f2280d14b3` were checked separately.
+
+- `.venv/bin/python test/check_ring_parity.py --engine resident-cpu --rounds 32 --unexplained-mass --audit-sigma-steps 128` exited 0 with exact sequential tick parity for two bricks in both default (trial 778597952) and `--four-cortices` (trial 3858688259). The standard workload uses the historical menu.
+- `test_item09_projection.py::test_projected_stream_contributes_no_world_error_alongside_waking_stream` passed in 13.36 s. With controlled sensory and conceptual inputs, the projected stream contributed zero Sigma and log-Pi error while the adjacent waking stream retained its errors.
+- `test_push_gate.py`, `test_doc_links.py`, `test_document_covers.py` and `test_item135_symbol_access.py` passed 187/187 in 77.97 s.
+- `.venv/bin/python bin/Teacher.py --model data/MM_early.xml --gate --epochs 2 --min-age 1.00` exited 0 at age 1.00 in 232.88 s. One word and form recognition each scored 8/8, echo 19/19 and Felix 10/11.
+- The combined CPU regression run passed 256/256 in 279.04 s. The command below reproduces this selection at `e63db298ab`. At the branch tip it also includes the additional mixed-stream test.
+
+```sh
+.venv/bin/python -m pytest -q \
+  test/test_item09_projection.py test/test_item09_hierarchy.py test/test_identity_credit.py \
+  test/test_mtm_superposition_and_triangulation.py test/test_item09_attention.py \
+  test/test_item09_slots.py test/test_memory_cache.py test/test_four_cortices.py \
+  test/test_online_credit.py test/test_attention_rf.py test/test_grammar_schema.py \
+  test/test_grammar_checkpoint.py test/test_code_mereology.py test/test_item09_operator_seats.py \
+  test/test_parallel_wff.py test/test_generated_extension.py test/test_item10_order_contract.py \
+  test/test_shared_imagination.py test/test_intension_process.py::test_intension_process_compiles_fullgraph_cpu
+```
+
+Antigravity still needs to run live `make age_gate speed_gate` on ArborStudio before merging.
