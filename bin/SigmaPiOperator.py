@@ -161,6 +161,24 @@ class DividingNeuron(nn.Module):
 divider = DividingNeuron()
 
 
+def _ordered_softmax(logits):
+    """Reduce the concept poles and their reference in a fixed FP32 tree.
+
+    A backend-specific denominator can turn an exact tie between two
+    readings into a two-ULP lead. Keep the real lead, however small.
+    """
+    weights = (logits - logits.amax(-1, keepdim=True)).exp()
+    # The scalar reference is the last column, after all For/Against pairs.
+    total = weights[..., :-1:2] + weights[..., 1:-1:2]
+    extra = weights[..., -1:]
+    while total.size(-1) > 1:
+        half = total.size(-1) // 2
+        if total.size(-1) % 2:
+            extra = extra + total[..., -1:]
+        total = total[..., :half] + total[..., half:2 * half]
+    return weights / (total + extra) if total.size(-1) else torch.ones_like(weights)
+
+
 def concept_softmax(values, *, gains=None, bias=False, incoming_bias=None):
     """A softmax divides active exponentials. Silence has unit reference."""
     live = values > 0
@@ -174,7 +192,7 @@ def concept_softmax(values, *, gains=None, bias=False, incoming_bias=None):
                 b = b.unsqueeze(-1)
             b = b.expand(*logits.shape[:-1], 1)
             ref_logit = b.log()
-            probabilities = torch.cat((logits, ref_logit), -1).softmax(-1)
+            probabilities = _ordered_softmax(torch.cat((logits, ref_logit), -1))
             if gains is not None:
                 gain_out = probabilities[..., -1:].unsqueeze(-2).transpose(0, -2)
                 bias_out = b.unsqueeze(-2).transpose(0, -2)

@@ -275,7 +275,7 @@ def local(module):
     return session if session is not None and session.active and session.only is None and module.training else None
 
 
-def cost_proposals(critic, tape, targets, destinations, *, chunk_rows=2048):
+def cost_proposals(critic, tape, targets, destinations, *, chunk_rows=2048, bind_price=None):
     """Fit private critic weights to G and return only cost-reducing control dx.
 
     Eager bricks scatter directly into private Q buffers (chunked over complete decision groups so
@@ -283,6 +283,8 @@ def cost_proposals(critic, tape, targets, destinations, *, chunk_rows=2048):
     writes, so use the equivalent unchunked routing matrix.
     """
     rows, active, goals = tape.witnesses(targets)
+    if bind_price is not None:
+        goals = torch.where(rows == critic.names.index('bind'), bind_price, goals)
     # Concurrent witnesses fan out to two log coordinates, signed updates
     # and inverse buffers. Bound the number of expanded hidden-by-input
     # matrices even if one time slab already exceeds the requested limit.
@@ -345,6 +347,17 @@ def cost_proposals(critic, tape, targets, destinations, *, chunk_rows=2048):
     return coverage, dx.reshape(*rows.shape, -1).sum(2)
 
 
+def _protect_reservation(proposal, correction):
+    """Remove only the part of a partial-forest update opposing closure.
+
+    Both messages address the same operator and frozen weights. Project
+    before publication, as for conflicting reconstruction and cost proposals.
+    A missing reservation has zero correction and leaves the proposal intact.
+    """
+    conflict = (proposal * correction).sum().clamp_max(0.)
+    return proposal - correction * (conflict / correction.square().sum().clamp_min(1.e-20))
+
+
 class OnlineUpdates(NamedTuple):
     control: torch.Tensor
     coverage: torch.Tensor
@@ -355,6 +368,8 @@ class OnlineUpdates(NamedTuple):
     penalty: float
     reservations: tuple | None
     transfer: torch.Tensor | None
+    edit_menu: torch.Tensor | None
+    bind_menu: torch.Tensor | None
 
 
 class LocalTrainingStep:
@@ -415,18 +430,22 @@ class LocalTrainingStep:
         reservations = None
         if critic.forest and TheXMLConfig.get('architecture.bindTargetCritic', default=False):
             reservations = (critic.cost_pi.new_zeros(pages, critic.inputs),
+                            critic.coverage.new_zeros(pages, dtype=torch.bool),
                             critic.coverage.new_zeros(pages, dtype=torch.bool))
         self._td = OnlineUpdates(control, torch.zeros_like(critic.coverage),
             tuple(torch.zeros_like(p) for p in (critic.cost_pi, critic.cost_sigma, critic.bias)),
             {}, critic.coverage.new_zeros(()), round_cost(), illegal_operator_cost(),
-            reservations, transfer)
+            reservations, transfer,
+            self._menu(network, False) if critic.forest and hasattr(network, 'operation_layer') else None,
+            self._menu(network, True) if reservations is not None else None)
 
-    def finish_online(self, network):
+    def finish_online(self, network, answer=None):
         """Average by actual witnesses once, independently for each operator."""
         td, self._td = self._td, None
         critic = network.critic
         if td.reservations is not None:
-            self._teach_reservations(critic, *td.reservations, td.base)
+            rows, seen, closed = td.reservations
+            self._teach_reservations(critic, rows, seen, td.base, td.penalty, answer, closed)
         if critic.normalized:
             self.simplex.add(critic.cost_sigma)
         for p, change in zip((critic.cost_pi, critic.cost_sigma, critic.bias), td.deltas):
@@ -434,12 +453,35 @@ class LocalTrainingStep:
             change.div_(divisor)
             group = self.changes.setdefault(p, {})
             if 'Q' in group:
+                if td.reservations is not None:
+                    row = critic.names.index('bind')
+                    change[row].copy_(_protect_reservation(change[row], group['Q'][row]))
                 group['Q'].add_(change)
             else:
                 group['Q'] = change
         for p, change in td.downward.items():
-            self.q(p, change / td.links.clamp_min(1))
+            proposal = change / td.links.clamp_min(1)
+            if td.reservations is not None and p in self.changes and 'Q' in self.changes[p]:
+                proposal = _protect_reservation(proposal, self.changes[p]['Q'])
+            self.q(p, proposal)
+        if td.reservations is not None and critic.normalized and self.lr > 0:
+            # A signed Sigma selects the complementary Pi pole on crossing
+            # zero. A cost reduction must stop at zero instead of increasing
+            # the opposite bid. Handle established and nursery seats alike.
+            row = critic.names.index('bind')
+            self._bound_refund(critic.cost_sigma, td.bind_menu)
+            if hasattr(critic, 'sigma'):
+                p = critic.sigma.candidate_weight
+                if 'Q' in self.changes.get(p, {}):
+                    self._bound_refund(p, critic.sigma.seats == row)
         self.stats.setdefault(critic.coverage, torch.zeros_like(td.coverage)).add_(td.coverage)
+
+    def _bound_refund(self, parameter, mask):
+        delta = self.changes[parameter]['Q']
+        price = parameter.float()
+        crossing = (price >= 0.) != (price + self.lr * delta >= 0.)
+        active = mask.view(-1, *([1] * (price.ndim - 1)))
+        delta.copy_(torch.where(active & crossing, -price / self.lr, delta))
 
     def _online_credit(self, network, decision, goals):
         """Use each decision exactly once, with a legal successor or a terminal label."""
@@ -447,31 +489,41 @@ class LocalTrainingStep:
         td = self._td
         critic = network.critic
         if critic.forest and decision.concurrent is None:
-            goals = goals + self.forest_charge(network, decision, td.base, td.penalty)
+            goals = goals + self.forest_charge(network, decision, td.base, td.penalty, td.edit_menu)
             if td.reservations is not None:
-                charge = self.binding_charge(network, decision, td.base, td.penalty)
-                goals = goals + charge
-                # The isolated-operand lesson uses the first success in
-                # each sentence, including when it was the terminal action.
-                rows, seen = td.reservations
+                charge = self.binding_charge(network, decision, td.base, td.penalty, td.bind_menu)
+                # A reservation has two distinct questions. A partial bind
+                # delays the join. A closed bind publishes a mention, priced
+                # once at close, never with the following action's return.
+                rows, seen, closed = td.reservations
                 lanes = len(charge)
                 at = (decision.episode.clamp_min(0) % (len(rows) // lanes)) * lanes
                 at = at + torch.arange(lanes, device=charge.device)
                 taken = seen.index_select(0, at)
-                keep = ~taken & charge.ne(0)
-                rows.index_copy_(0, at, torch.where(keep[:, None], decision.state,
-                                                   rows.index_select(0, at)))
+                complete = charge < 0
+                previous = closed.index_select(0, at)
+                keep = (~taken & charge.ne(0)) | (~previous & complete)
+                rows.index_copy_(0, at, torch.where(keep[:, None], decision.state, rows.index_select(0, at)))
                 seen.index_copy_(0, at, taken | keep)
+                closed.index_copy_(0, at, previous | complete)
         actions, take = decision.witnesses()
+        if td.reservations is not None and decision.concurrent is None:
+            # Only the grammar witness owns this price. Concurrent motor
+            # targets retain their ordinary temporal return.
+            take = torch.stack((take[:, 0] & ~complete, take[:, 1]), 1)
+            local_bind = decision.active & td.bind_menu[decision.action.clamp_min(0)]
+            price = torch.where(local_bind, td.base + td.penalty, goals)
         width = network.field_width
         features = decision.state
         dx = features.new_zeros(len(features), width)
         lane = torch.arange(len(actions), device=actions.device)[:, None].expand_as(actions).flatten()
+        targets = (torch.stack((price, goals), 1).flatten()
+                   if td.reservations is not None and decision.concurrent is None else goals.index_select(0, lane))
         actions, take = actions.flatten(), take.flatten()
         if free(take):
             # Eager CPU can avoid all work on unused parallel WFF slots.
             at = take.nonzero().flatten()
-            lane, actions, take = lane[at], actions[at], take[at]
+            lane, actions, take, targets = lane[at], actions[at], take[at], targets[at]
             if not len(at):
                 return
         # Bound hidden x input intermediates even on a wide WFF frontier.
@@ -492,7 +544,7 @@ class LocalTrainingStep:
             cached.update(with_direction=td.transfer is not None, submit=submit)
         dw, ds, db, change = critic.corrections(
             features if 'lanes' in cached else features.index_select(0, lane),
-            actions, goals.index_select(0, lane), take,
+            actions, targets, take,
             op_inverse=td.control, input_role='control', **cached)
         td.coverage.index_add_(0, choice, take.float())
         for dest, delta_ in zip(td.deltas, (dw, ds, db)):
@@ -516,7 +568,7 @@ class LocalTrainingStep:
                 network.downward.teach(decision.issuer, correction, lifted, submit)
 
     @torch.no_grad()
-    def cost_credit(self, network, tape, targets):
+    def cost_credit(self, network, tape, targets, *, bind_price=None):
         """Teach the realized grammar and simultaneous motor decisions separately."""
         from ViterbiCredit import Decision
         if isinstance(tape, Decision):
@@ -526,7 +578,7 @@ class LocalTrainingStep:
             self.simplex.add(critic.cost_sigma)
         params = critic.cost_pi, critic.cost_sigma, critic.bias
         destinations = tuple(self.accumulator(p, 'Q') for p in params)
-        coverage, dx = cost_proposals(critic, tape, targets, destinations)
+        coverage, dx = cost_proposals(critic, tape, targets, destinations, bind_price=bind_price)
         self.stats.setdefault(critic.coverage, torch.zeros_like(coverage)).add_(coverage)
         # The current field correction belongs to the previous emphasis.
         # Never send credit to the encoder or through a rollover.
@@ -575,7 +627,15 @@ class LocalTrainingStep:
             self.reconstruct(layer.weight, update / live.sum().clamp_min(1))
 
     @staticmethod
-    def forest_charge(network, state, base, penalty):
+    def _menu(network, bind):
+        """Project fixed grammar flags once for the whole online page."""
+        chooser = network.operation_layer
+        flags = chooser._bind_rules if bind else chooser._pair_rewrite_rules
+        flags = torch.nn.functional.pad(flags, (0, chooser.r_apply), value=not bind)
+        return flags.new_zeros(len(network.critic.names)).scatter(0, chooser._rule_menu_columns, flags)
+
+    @staticmethod
+    def forest_charge(network, state, base, penalty, lookup=None):
         """Price edits at the learning boundary without changing raw execution failures.
 
         A unary edit or swap spends a turn without joining roots or publishing
@@ -583,14 +643,13 @@ class LocalTrainingStep:
         Rejected operations already paid their charge in the pump.
         """
         charge = (state.cost - base).clamp_min(0.)
-        chooser = network.operation_layer
-        edits = torch.nn.functional.pad(chooser._pair_rewrite_rules, (0, chooser.r_apply), value=True)
-        lookup = edits.new_zeros(len(network.critic.names)).scatter(0, chooser._rule_menu_columns, edits)
+        if lookup is None:
+            lookup = LocalTrainingStep._menu(network, False)
         spent = state.active & lookup[state.action.clamp_min(0)]
         return torch.where(spent, charge.clamp_min(penalty), charge)
 
     @staticmethod
-    def binding_charge(network, state, base, penalty):
+    def binding_charge(network, state, base, penalty, lookup=None):
         """Price a successful reservation in the phase that issued it.
 
         Only a completed single root publishes the whole description.
@@ -598,9 +657,8 @@ class LocalTrainingStep:
         Failed reservations already paid, and lag-one mental error
         (at most one base cost) is not itself a failure.
         """
-        chooser = network.operation_layer
-        binds = torch.nn.functional.pad(chooser._bind_rules, (0, chooser.r_apply))
-        lookup = binds.new_zeros(len(network.critic.names)).scatter(0, chooser._rule_menu_columns, binds)
+        if lookup is None:
+            lookup = LocalTrainingStep._menu(network, True)
         kept = state.active & lookup[state.action.clamp_min(0)] & (state.cost < base + penalty)
         if getattr(network, 'cortex', None) is not None:
             frontier = state.state[..., network.cortex.frontier]
@@ -610,7 +668,7 @@ class LocalTrainingStep:
             closed = root & ~pending & ~pair
         return kept.float() * (1 - 2 * closed.float()) * penalty
 
-    def reservation_credit(self, critic, state, charge, base):
+    def reservation_credit(self, critic, state, charge, base, penalty=None, answer=None):
         """Teach the local cost of a bind on its single operand.
 
         Most successful reservations occur inside a larger forest. The
@@ -620,12 +678,13 @@ class LocalTrainingStep:
         Keep one actual successful witness per lane and no failed examples.
         """
         kept = charge.ne(0)
-        at = kept.long().argmax(0)
+        at = (kept.long() + (charge < 0).long()).argmax(0)
         lane = torch.arange(len(at), device=at.device)
-        self._teach_reservations(critic, state.state[at, lane], kept.any(0), base)
+        self._teach_reservations(critic, state.state[at, lane], kept.any(0), base,
+                                 penalty, answer, (charge < 0).any(0))
 
-    def _teach_reservations(self, critic, example, kept, base):
-        from IdentityCredit import teach
+    def _teach_reservations(self, critic, example, kept, base, penalty=None, answer=None, closed=None):
+        from IdentityCredit import settle_bind
         if getattr(critic, 'phase_width', 3):
             root = torch.ones_like(example[:, -3:-2])
             isolated = torch.cat((example[:, :-3], root, torch.zeros_like(example[:, -2:])), 1)
@@ -634,10 +693,17 @@ class LocalTrainingStep:
             isolated = example.clone()
             isolated[:, Cortex.frontier] = 0.
             isolated[:, Cortex.frontier.start + 1] = 1.
-        teach(self, critic, critic.names.index('bind'), isolated,
-              torch.full_like(kept, base, dtype=torch.float32), kept)
+        if closed is not None:
+            isolated = torch.where(closed[:, None], example, isolated)
+        mtm = getattr(getattr(getattr(self, 'model', None), 'attention', None), 'mtm', None)
+        error = example.new_zeros(len(kept)) if answer is None else answer
+        if error.numel() != len(kept):
+            error = error.view(len(kept), -1)[:, -1]
+        settle_bind(self, critic, isolated, kept, error, cost=base,
+                    rebate=penalty if penalty is not None else 2 * base + .001,
+                    links=getattr(mtm, 'bind_links', None) if answer is not None else None)
 
-    def attention(self, network, state, parts):
+    def attention(self, network, state, parts, *, answer=None):
         if not getattr(network, 'sigma_pi_critic', False):
             raise ValueError('sigmaPiCostCritic=false is retired. Remove the setting to use the Sigma/Pi cost critic.')
         from Language import round_cost, illegal_operator_cost
@@ -650,7 +716,10 @@ class LocalTrainingStep:
                 # Motor loss belongs only to the motor head.
                 parts = parts[..., :2]
             weight = float(TheXMLConfig.get('architecture.inverseChainWeight', default=0.))
-            return state.close(self, network, parts.float().sum(-1), weight)
+            terminal = parts.float().sum(-1)
+            if self._td is not None and self._td.reservations is not None:
+                return state.close(self, network, terminal, weight, answer=answer)
+            return state.close(self, network, terminal, weight)
         horizon = max(1, int(TheXMLConfig.get('architecture.attentionBudget', default=64)))
         max_step = min(1., max(0., round_cost() + illegal_operator_cost()))
         weight = float(TheXMLConfig.get('architecture.inverseChainWeight', default=0.))
@@ -663,8 +732,9 @@ class LocalTrainingStep:
             returns = returns + self.forest_charge(network, state, round_cost(), illegal_operator_cost())
             if TheXMLConfig.get('architecture.bindTargetCritic', default=False):
                 charge = self.binding_charge(network, state, round_cost(), illegal_operator_cost())
-                self.reservation_credit(network.critic, state, charge, round_cost())
-                returns = returns + charge
+                self.reservation_credit(network.critic, state, charge, round_cost(), illegal_operator_cost(), answer)
+                state = state._replace(action=state.action.masked_fill(charge < 0, -1))
+                return self.cost_credit(network, state, returns, bind_price=round_cost() + illegal_operator_cost())
         return self.cost_credit(network, state, returns)
 
     @torch.no_grad()
@@ -684,7 +754,7 @@ class LocalTrainingStep:
         self.progress_widths[network.progress_menu] = (width, False)
         self.progress_widths[network.progress_idle] = (width, True)
         self.q(network.progress_menu, changes[:-1, :3].T)
-        self.q(network.progress_idle, changes[-1, 3:, None] * changes.new_tensor([0., 1., 0.]))
+        self.q(network.progress_idle, torch.nn.functional.pad(changes[-1, 3:, None], (1, 1)))
 
     def resolve(self):
         # Orthogonalize opposing components per output row, protecting
