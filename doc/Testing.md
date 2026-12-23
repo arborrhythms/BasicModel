@@ -18063,3 +18063,22 @@ occur). Runs took 600 to 1,100 s each, six at a time on four fast cores.
   outcome over 494 documents rather than a property of the held-out cases.
 - This does not use a pinned generator: pinning the member cut makes a pair repeatable but adds
   no draws, and the spread asked for is the spread over draws.
+
+## ArborStudio `make age_gate speed_gate` & Item 1.0 close-out (`7b65a73a41`, 2026-12-23)
+
+Ran the `make submit` gates (`make age_gate speed_gate`) on `ArborStudio.local` (Apple M4 Max, 32-core GPU, 36 GiB, MLX `0.33.0`, `--four-cortices`, `7b65a73a41`):
+
+- **`make age_gate` — PASS (`exit 0`, `137.25 s`):**
+  - `achieved_age=1.0`, `speed=1.014`, `chart_speed=3.913`
+  - `one word`: `8/8`, `recognise a form`: `8/8`, `test_echo_a_word_with_its_own_look`: `19/19`, `Felix`: `10/11`
+- **`make speed_gate` — PASS (`exit 0`, `0` graphs, `0` program rebuilds, `0` MLX rebuilds):**
+  - Rehearsal: `74.78 w/s` (`8,859` words in `118.47 s`, `9` cold MLX builds, `0` program rebuilds)
+  - **`B0`:** `293.48 w/s` (`993` words in `3.383 s`, `exec=1.630 s`, `out=1.753 s`, `mlx_pk=4,053.2 MiB`, `alloc=2,847.7 MiB`, `drv=8,052.4 MiB`)
+  - **`STEADY` (`B1–B9`):** **`249.11 w/s`** (`8,859` words in `35.562 s`; floor `240.75 w/s` = `95%` of `253.42 w/s` best; overall `225.20 w/s` across `9,852` words in `43.747 s`)
+  - `B1–B9` avg `exec=1.939 s`, avg `out=2.013 s`, max `mlx_pk=4,053.2 MiB`, max `alloc=3,014.9 MiB`, max `drv=8,038.3 MiB`
+  - `SPEED_GATE_BEST_WPS` remains `253.42`.
+- **Dynamic drain / admission CPU tests (`7b65a73a41`):**
+  - `.venv/bin/python -m pytest test/test_continuous_refill.py test/test_item10_admission.py -q` → `20 passed in 8.99s`.
+- **Four packed Inductor bricks at `0.35` (`2_packed_wff`):** already verified passing on both default (`58.17 w/s` steady, `29` cold graphs `< 44`, `0` warm graphs; [receipt](#2_packed_wff)) and Summit (`73.02 w/s` steady, `0` warm graphs; [receipt](#arborstudio-paired-unconditional-summit-evaluation-6d2c5a9616)).
+- **Note on `test/sweep_mlx_flags.py`:** contains `288` cases (`4×4×2×3×3`); not run in full here (targeted `KEEP_CACHES=0` sweep already ran at `41c10f96f8`, peaking at `281.73 w/s` steady).
+- **Note on `ArborStudio.local`:** prior detached HEAD before syncing to `origin/main` was unpushed commit `01c91b4b19` (*"Align the space definitions and diagram with Alec's PropertySpace directive"*, touching `doc/FormalSpec.md`, `doc/Spaces.md`, `doc/diagrams/gen_diagrams.py`, `doc/diagrams/vector_spaces.svg`). Left untouched for review.
