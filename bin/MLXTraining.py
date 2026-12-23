@@ -708,6 +708,14 @@ def run(model, call):
         model.languageSpace.enabled_tree_operators()
         model.languageSpace.parts_of_speech.prepare_values()
         model.present()
+        # ReferenceClose needs the revision of retained idea orders. A
+        # cold order lookup enumerates variable-length relation edges,
+        # which cannot be performed on the page's meta placeholders.
+        components = getattr(model._concept_owner(), 'components', None)
+        if components is not None:
+            store = components.reference_close.store
+            if store is not None:
+                store.prepare_observations()
         packet.mlx_page = page
     packet.mlx_scan = page
     try:

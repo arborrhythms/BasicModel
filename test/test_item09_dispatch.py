@@ -63,3 +63,24 @@ def test_member_norm_preserves_ordered_recurrence(monkeypatch):
     monkeypatch.setattr(torch.Tensor, 'norm', unexpected)
     for a, b in zip(expected, observe_ordered(args, .03, .997), strict=True):
         assert torch.equal(a, b)
+
+
+def test_resident_exclusions_use_the_prepared_idea_revision(monkeypatch):
+    from Memory import Ideas
+    from MLXTraining import Page
+
+    store = Ideas(8, capacity=16, relation_capacity=16)
+    for i in range(16):
+        store.append_idea(torch.eye(8)[i % 2], trust=.8)
+    calls = []
+    def order(row):
+        calls.append(row)
+        return 0
+    monkeypatch.setattr(store, 'order_of_row', order)
+    assert store.prepare_observations()
+    assert calls == list(range(16))
+    with Page(None, resident=True):
+        mask = store.coordinate_exclusion_mask()
+    assert mask.shape == (1, 8, 8)
+    assert calls == list(range(16))
+    assert store.coordinate_exclusion_mask()[0, 0, 1]

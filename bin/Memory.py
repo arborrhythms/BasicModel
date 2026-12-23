@@ -2061,13 +2061,19 @@ class Memory(MemoryStore, nn.Module):
             self._coordinate_joint = separate.transpose(1, 2) @ separate
             self._observation_revision = self._idea_revision
 
-        def coordinate_exclusion_mask(self, start=0, *, order=None):
-            """Pairs with eight disjoint observations on each side, in the owner's coordinates."""
+        def prepare_observations(self):
+            """Resolve retained idea orders before a resident page defers tensor reads."""
             # Two disjoint sets of eight require at least sixteen ideas.
             known = self._known_count()
             if known is not None and known < 16:
-                return None
+                return False
             self._ensure_observations()
+            return True
+
+        def coordinate_exclusion_mask(self, start=0, *, order=None):
+            """Pairs with eight disjoint observations on each side, in the owner's coordinates."""
+            if not self.prepare_observations():
+                return None
             if order is not None and not 0 <= order < len(self._coordinate_counts):
                 return None
             eligible = self._coordinate_counts >= 8
