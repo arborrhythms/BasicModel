@@ -2999,6 +2999,12 @@ The full four-valued Bayesian circuit proposal ([Bayesian Sigma/Pi](plans/2026-1
 - *Two held-back test decisions:* Retire `AttentionNetwork._pending` / `TreeRead.node_rows` test (`test_the_loops_round_gives_the_chooser_the_tree`); keep the directional/contract assertions of `test_graph_idea_homomorphism.py` (do not depend on raw unnormalized `conjunction_l1`).
 - *STM / MTM / LTM layout:* Keep STM as a small per-lane managed tree of 8 roots **outside the graph** and MTM as the cache on LTM. Verify `query()` over the MTM cache and train networks to recall LTM rather than relying only on weights.
 
+## Sentence-end global input reconstruction from `look` (Alec, 2026-12-22; future work)
+
+Consider adopting the same sentence-end evaluation policy for `look` as for motor output (where motor output error is evaluated once at the end of the sentence over all combined actions): letting `look` rounds contribute to a global input reconstruction computed once at sentence end, instead of basing reconstruction solely on the initial open-awareness pass with no attention.
+
+**Prerequisite disambiguation:** Attention to the input is not the same as the reconstruction of that input. Before adopting sentence-end global input reconstruction, we must establish how to disambiguate top-down attended highlight from faithful bottom-up world reconstruction (consistent with the `WorldReceipts` / `combine_top_down` separation in [FormalSpec](FormalSpec.md#dyadic-mutual-attention) and [stateEquation](stateEquation.md)).
+
 ## Deferred Bugs and Test Hygiene from Items 1.0 and 0.5 (assigned to Claude, 2026-12-20)
 
 Moved out of [todo](../todo.md) so Item 1.0 can close on engineering/performance deliverables and Item 0.5 can focus on curriculum & assessment. **Owner: Claude.**

@@ -100,9 +100,9 @@ Alec asked that Gemini put these five questions to him. They come from `claude/t
 
 - [x] **Whole-word reading test *(ruling, Alec 2026-12-22)*.** A letter-spaced or doubled output is a reconstruction bug, not a valid echo; keep exact reconstruction strict.
 - [x] **Witness pool *(resolved by Codex's `BirthRows`, `9c5a2ec371`)*.** Kept `BirthRows` (`0.29 MiB` startup, never drops pending births, passes `test_data_ownership_contract.py` `8/8`) instead of Claude's fixed `birthWitnesses = 4096` pool.
-- [ ] **How a budgeted product learns (`path4`).** A product's stored exponents drift from 0.5 to a mean of 31 under Adam and every later step is divided by that; one step of 0.015 on each of 256 exponents moves the mass by 3.8, four times the budget, so holding the stored mass at the budget stops learning. Pending follow-up with Claude (Adam-only standalone test artifact; clarify scaled Adam step vs. testing under local learner).
+- [x] **How a budgeted product learns (`path4`) *(ruling, Alec 2026-12-22)*.** Scale the Adam step by fan-in (`lr / fan_in`, or simplex/exponentiated-gradient update) in standalone budgeted `Pi4` Adam tests (the model itself uses local normalized updates, not Adam).
 - [x] **Is the operator cost critic Sigma/Pi for the coverage audit? *(ruling, Alec 2026-12-22)*.** **Yes** — count `OperatorCritic` as Sigma/Pi in `test_audit_pi_sigma_coverage_accounts_for_all_parameters`.
-- [x] **The untaught motor speaks *(ruling, Alec 2026-12-22)*.** Motor output error can be evaluated either where output is defined or once at sentence end over all combined actions.
+- [x] **The untaught motor speaks *(ruling, Alec 2026-12-22)*.** Evaluate motor output error once at the end of the sentence over all combined actions (see also [Sentence-end global input reconstruction](doc/FutureWork.md#sentence-end-global-input-reconstruction-from-look-alec-2026-12-22-future-work)).
 
 ### For Gemini to review and report to Alec (2026-12-21)
 
