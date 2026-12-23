@@ -19698,3 +19698,88 @@ the step that binds `this` to the perceived object is not built.
 … test/check_ring_parity.py … --four-cortices --out <new dir>
       # trial 2265589948: Exact sequential tick parity 2 bricks, exit 0
 ```
+
+## Throughput: the ordered member recurrence on the host under Metal (claude/item09-stage5-learning-and-throughput, 2026-12-23)
+
+ArborStudio (M4 Max, MLX 0.33.0), isolated copy of the candidate in
+`~/WikiOracle/claude-item09-s5/gate`, one benchmark at a time, no other benchmark on the host
+(another agent's run was found once and mine was stopped until it ended). Steady figures are the
+benchmark's own `STEADY` line (bricks 1 to 9 of 10); every run reported `program_rebuilds 0`,
+`mlx_rebuilds 0` and exit 0. `BASICMODEL_MLX_KEEP_CACHES` unset (0).
+
+### Gates on the Stage 5 commits (`d549c821d4`, before the throughput change)
+
+```bash
+make age_gate speed_gate     # exit 0
+```
+
+Age gate passed at 1.00 (`one word` 8/8, `recognise a form` 8/8,
+`test_echo_a_word_with_its_own_look` 19/19, `Felix` 10/11, 102.8 s). Speed gate **251.89 w/s**
+steady (floor 246.08), zero warm rebuilds.
+
+### Profile of one warm gate brick (`--profile --host-profile`, 6 bricks)
+
+About 1.9 s of a 4.0 s brick is `execute_s` (the native scan) and 2.0 to 2.5 s is outside it.
+`cProfile` of brick 4, largest entries outside the scan (the profile's own synchronisation, 0.57 s
+in 57 calls, is where waiting for Metal is charged):
+
+| Seconds | Where |
+|---|---|
+| 1.80 | `NativeScan._run_steps` (the scan itself) |
+| 0.37 | `MemberCut.observe_ordered` (0.34 its own) |
+| 0.33 | `FieldReverse._reverse_core`, 2 calls (0.29 its own) |
+| 0.24 | `Spaces._concept_rung_presence`, 16 calls |
+| 0.19 | `Models._prime_sentence_symbols` |
+| 0.14 | `torch.tensor`, 601 calls |
+| 0.13 | `Page.__torch_dispatch__`, 9,081 calls |
+| 0.13 | `FamiliarTier.open_sentence` |
+| 0.11 | `Spaces.cs_forward_content`, 2 calls |
+
+Timed alone with a synchronisation either side, `observe_ordered` takes **0.26 to 0.49 s and is
+called twice a brick**. Its inputs are small, codes 256×8, 9 rows, 2,112 units: the recurrence is
+about 22 operations a unit, so some 46,000 Metal operations on tensors of at most 2,048 elements.
+
+### The change
+
+`bin/MemberCut.py`: on a Metal device `observe_ordered` runs the same recurrence
+(`_observe_ordered`, unchanged) on the host in float32 and returns its six results to the device.
+On any other device it is the same call as before. Microbenchmark on one captured warm call
+(inputs saved from the gate workload): **0.249 s on Metal, 0.057 s on the host, 0.060 s with both
+transfers**; largest differences between the two results 7.2e-7 in the codes (largest value 0.79),
+1.8e-7 in the means, 7.5e-8 in the centroids, none in the tallies or sample counts, and 0 of
+19,008 side decisions differ. Under Metal the member codes therefore differ from before in the
+last bits, and now equal the CPU recurrence exactly on equal inputs; nothing changes on CPU.
+
+`test/test_member_cut_host_recurrence.py` (2 tests; the Metal one needs a Metal device and ran
+here). CPU parity after the change: trial `2848592704` and, with `--four-cortices`, `1949668422`,
+both `Exact sequential tick parity 2 bricks`, exit 0. `test_item09_outside`, `test_item09_dispatch`,
+`test_item12_optimization`, `test_paired_host`, `test_resident_mlx`,
+`test_wholespace_fixed_capacity`, `test_item13_personalities`: 177 passed.
+
+### Steady throughput, paired, alternating before and after (`--four-cortices`, S=4, 10 bricks)
+
+| Workload | Before (w/s) | After (w/s) | Change |
+|---|---|---|---|
+| B=48, watermark 0.35/0.30, PropertySpace on | 249.07, 252.21 | 261.04, 260.94 | +4.1% |
+| B=48, watermark 0.35/0.30, PropertySpace off | 314.01, 313.32 | 313.25, 314.35 | 0.0% |
+| B=96, watermark 0.55/0.45, PropertySpace on | 289.61, 289.43 | 305.16, 306.13 | +5.6% |
+| B=96, watermark 0.55/0.45, PropertySpace off | 364.55, 364.38 | 363.97, 365.27 | 0.0% |
+
+Official `make speed_gate` with the change, twice: **264.29** and **261.75 w/s**, exit 0, zero
+warm rebuilds. Both exceed the previous best 259.03, so `SPEED_GATE_BEST_WPS` is ratcheted to
+264.29 (`SPEED_GATE_RATIO` stays 0.95; floor 251.08).
+
+The gain is smaller than the microbenchmark's 0.4 s a brick because reading the inputs to the
+host waits for Metal work that was still queued; that wait was previously hidden in later
+synchronisation.
+
+### Next toward 500 w/s
+
+PropertySpace still costs 53 w/s at B=48 and 59 w/s at B=96 after this, so the member observation
+around the recurrence (admission order, the draw, the side sums) and its second call a brick are
+the next thing to take out. After that, in order of measured host time: `_reverse_core` (0.29 s
+of its own in two calls, the same pattern of many small device operations),
+`_concept_rung_presence` (16 calls), `_prime_sentence_symbols`, and the 601 `torch.tensor`
+constructions. The scan's 1.8 s is the floor these leave: at B=48 it alone bounds the gate near
+520 w/s, so 500 needs the scan shortened as well (fusion, staggered publication), which is on
+Codex's side of the Summit work.
