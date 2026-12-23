@@ -19042,3 +19042,226 @@ Integrated `origin/codex/item09-attention-replaces-language-space` (`c2b75ac609`
   - `B1–B9` avg `exec=1.894 s`, avg `out=1.924 s`, max **`mlx_pk=3,950.0 MiB`** (`-101.5 MiB` vs `4,051.5 MiB` on `053e76d7ef`), max `alloc=3,019.7 MiB`, max **`drv=7,934.0 MiB`** (`-119.6 MiB` vs `8,053.6 MiB`)
   - `SPEED_GATE_BEST_WPS` remains `259.03`.
 
+
+### Item 0.9 bind credit and order-zero Metal parity (Codex, 2026-12-23)
+
+Base `a152229d74`. The changes are confined to the reader, local learning,
+measurement and tests. The 494-document curriculum and Felix assessment are unchanged.
+
+#### What taught the bind row
+
+The CPU tap `test/trace_bind_credit.py` runs the round tracer and logs the
+realized target, prediction in cost units and signed error at the critic.
+A 64-document baseline sample (trial 3336691957, four held-out documents)
+found 41 writes. The 17 partial targets were 0.266687 to 0.269305, including
+bootstrap. Four closed targets were −0.231168 to −0.230659 after the
+0.015625 − 0.25 local refund and bootstrap. Twenty isolated examples
+targeted +0.015625, with residuals of both signs (−0.502928 to +0.014945).
+The separate terminal path summed the episode labels before the critic
+clamped them to ±1. The 64-document sample did not encounter the previously
+reported +1 clamp.
+
+`0c2e38d7a2` keeps the motor return independent, prices a partial or refused
+reservation once at 0.265625, and settles the first actual closed witness
+at the break. A successful partial operand supplies the isolated example
+only in the absence of a closed witness. A refund can cancel a normalized
+bid down to zero. A bad answer charges the bind share of the raw answer
+error before sentence-level scaling. A new edge retains its own Markov
+lag, typed Π compatibility and their product. The lag counts successive
+mentions, with a newer seated MTM prototype taking precedence. Output uses
+`route` and `settle_links` on pending antecedents. The learned inner state
+is the scorer and the link weights. Symbolic host handles stay in MTM.
+`dcc1c1bbda` retains the issuing episode of each edge for packed lanes.
+
+In a first pass with these local labels, default trial 2198146174 sent
+418 partial targets at 0.265625 and 358 isolated or closed targets at zero.
+It still failed. Its last 30 closed prices ranged from 0.1795 to 0.5612
+in cost units despite the constant zero target. Summit trial 4175065027
+sent 282 and 243 respectively. `723df96888` projects away the component of
+the partial correction opposing the closing correction and stops an update
+at zero if it would switch the Σ weight to the complementary Π pole.
+The operation uses frozen local tensors and no backward pass.
+
+#### Fresh Stage 5 trials
+
+CPU, `--stage5 bind --epochs 1 --batch-size 4 --normalize-concepts --two-way-pump --unexplained-mass`,
+with and without `--four-cortices`. Each run drew its own trial. The table
+uses `test/stage5_round_trace.py --summarize` for reading order and the
+post-enqueue bind logit minus the strongest legal competitor. Counts of
+held-out readings are out of 164 sentences in 52 documents. Resolution and
+correctness refer to the 32 two-candidate pronouns. The recency-only
+baseline is 16/32. An unresolved pronoun has no conditional accuracy.
+The harness disables supervised outputs. These trials measure reservation
+learning. The unit tests exercise raw answer credit separately.
+
+The base is `a152229d74`, the first pass is `0c2e38d7a2`, and the
+projected update is `723df96888`. The last five default and three Summit
+runs also include the resident preparation change at `04187c3fc5`.
+That change runs only on the compiled whole-brick path.
+
+| Version and reader | Trial | Join as read | Bind | Bind lead, min to max | Resolved | Correct |
+|---|---:|---:|---:|---|---:|---:|
+| base default | 4112092685 | 164 | 164 | +0.00993101 | 32 | 16 |
+| base default | 310607564 | 164 | 164 | +0.00639815 | 32 | 16 |
+| base default | 1261949159 | 164 | 0 | -0.02539539 | 0 | 0 |
+| base default | 1317815894 | 164 | 0 | -0.01056168 to -0.01056118 | 0 | 0 |
+| base default | 2187348198 | 164 | 164 | +0.00401552 to +0.00402403 | 32 | 16 |
+| base default | 1942317549 | 164 | 164 | +0.00921426 to +0.00922158 | 32 | 16 |
+| base Summit | 2167727508 | 164 | 164 | +0.01251358 to +0.01251408 | 32 | 16 |
+| base Summit | 4176497576 | 164 | 164 | +0.01254472 to +0.01254482 | 32 | 16 |
+| base Summit | 1950918896 | 164 | 164 | +0.01196565 to +0.01196574 | 32 | 16 |
+| first default | 2198146174 | 164 | 0 | -0.00415976 | 0 | 0 |
+| first default | 2536631086 | 164 | 0 | -0.02278079 | 0 | 0 |
+| first default | 3326263581 | 164 | 164 | +0.00586330 | 32 | 16 |
+| first Summit | 4175065027 | 164 | 164 | +0.00740302 | 32 | 16 |
+| first Summit | 2468636585 | 164 | 164 | +0.00022400 | 32 | 16 |
+| first Summit | 3740566388 | 164 | 164 | +0.00598881 | 32 | 16 |
+| projected default | 318516502 | 164 | 164 | +0.00939553 | 32 | 16 |
+| projected default | 1712140674 | 164 | 164 | +0.00442050 | 32 | 16 |
+| projected default | 3170765804 | 164 | 164 | +0.00844304 | 32 | 16 |
+| projected default | 94859667 | 164 | 164 | +0.00469000 to +0.00469004 | 32 | 16 |
+| projected default | 2352489508 | 164 | 164 | +0.00726556 to +0.00726610 | 32 | 16 |
+| projected default | 2553951056 | 164 | 164 | +0.00132746 to +0.00132962 | 32 | 16 |
+| projected default | 396373585 | 164 | 164 | +0.00471661 | 32 | 16 |
+| projected Summit | 4139264591 | 164 | 164 | +0.01307537 to +0.01307547 | 32 | 16 |
+| projected Summit | 351825386 | 164 | 164 | +0.00001886 to +0.00001887 | 32 | 16 |
+| projected Summit | 1507925532 | 164 | 164 | +0.01355637 to +0.01356477 | 32 | 16 |
+
+On default, 4/6 base trials chose bind in all readings (656/984
+sentences, 128/192 pronouns resolved, 64 correct). Two had no bind at
+all. With the projected update, 7/7 chose bind in all readings (1,148/1,148,
+224/224 resolved, 112 correct). Summit went 3/3 both before and after
+(492/492 readings, 96/96 resolved, 48 correct per condition).
+These fresh trials do not prove a zero failure probability. One Summit
+lead was only +0.00001886. Accuracy conditional on resolution stayed at
+50%. Consistent selection is distinct from learning the antecedent.
+
+#### CPU verification
+
+With `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test`
+and `.venv/bin/python`, the following checks ran with the application code
+through `04187c3fc5`.
+
+- The requested identity credit, MTM superposition, Item 0.9 Attention and
+  slots, and four-cortices files passed 57/57 in 46.67 s on ArborStudio CPU.
+  The local superset with Stage 5 boundary, memory cache, Item 0.9 dispatch,
+  outside and Metal helpers, reversible bias normalization and ideas/relations
+  passed 102/102 in 88.53 s.
+- `bin/Teacher.py --model data/MM_early.xml --gate --epochs 2 --min-age 1.00`
+  exited 0 on ArborStudio CPU at 1.00 in 79.3687 s. One word and recognise
+  a form both scored 8/8, own-look echo 19/19 and Felix 10/11.
+- `test/check_ring_parity.py --engine resident-cpu --rounds 32 --unexplained-mass --audit-sigma-steps 128`
+  exited 0 in both runs with exact sequential tick parity over two bricks.
+  Default trial 2304011052 recorded 46 and 66 order-one samples.
+  `--four-cortices` trial 149048558 recorded 46 and 50. Peak accumulation
+  diagnostics were 2.3618340492248535e-6 and 2.130866050720215e-6,
+  respectively, with identical sequential and replay records.
+
+#### Metal diagnosis
+
+The normal `check_ring_parity.py --engine mlx-brick` reference is eager
+MPS (`MODEL_COMPILE=none`). `e7a5a6e72f` adds `--native-reference` to
+compare the two MLX implementations directly, retaining the original
+strict checks and the rejection of a sequential fallback.
+
+The fresh paired audits used `--rounds 32 --unexplained-mass --audit-sigma-steps 128 --sigma-order 0 --audit-coverage --audit-contenders 12 15 --audit-pi-order 0`.
+`order_zero` records both poles per row at entry and exit of composition,
+indexed by sample, lane, input/output, contender, row and pole. Its
+observations stay on-device until the brick ends. The historical sample
+19 lead did not recur at that exact index. In Summit trial 1793062450 at
+`0c2e38d7a2`, the two inputs still matched at sample 1. After composition
+the first row's second pole at place 15 in lane 1 was 0.111119344830513
+versus 0.1111193597316742. The watched raw inputs first differed at
+sample 2. Consumption first diverged at sample 43 in Brick 0 (27 vs 24)
+and sample 21 in Brick 1 (17 vs 72). The two bricks had 1 and 2 order-zero
+support flips. Default trial 4197180393 showed drift on exit at sample 0
+and on input at sample 2, with first consumption changes at 1 and 3.
+
+Replaying the same fresh Summit trial with only the `7aac5458a9` reduction
+change on top of the benchmark harness commit `45673c5c0e` removed both
+consumption differences and reduced the two flip counts to 0 and 0. The
+peak Brick 0 discrepancy in the watched output poles fell from
+1.4901161193847656e-8 to 7.450580596923828e-9. The new softmax pairs
+For/Against, sums a fixed tree and adds the reference mass. No tie band
+or rounding was introduced. Strict comparison still exited 1 on both
+reconstructions and parameter sets. Brick 0 precommit `pi.3.y` differed
+by 0.0001373291015625. The paired test isolates one reduction effect
+without establishing equality of upstream Sigma or Pi accumulation.
+
+#### ArborStudio matched work
+
+MPS bf16, B=48 S=4, four cortices, Sigma/Pi critic, superstep 4, evaluate
+every 16, fuse 8, layout capacity 64, KEEP_CACHES=0, watermarks 0.35/0.30.
+Each pair used a fresh trial and a shared `--member-streams` file.
+On `a152229d74` the 4-brick runs matched every lane round count at
+120 scheduled rounds per brick. The timed 2,963 words included three
+rebuilds in each arm. With PropertySpace enabled, native and resident
+measured 80.29 and 13.45 w/s. With it disabled, they measured 82.49
+and 14.40 w/s. These include admission cost. `45673c5c0e` permits
+`--prewarm-native --require-warm` with the same paired streams for a
+separate measurement. The benchmark does not replace the merge gates.
+
+Warmed runs on ArborStudio used the application code at `7aac5458a9`,
+with `04187c3fc5` for resident page preparation. During the initial
+PropertySpace-on measurement, a cold `order_of_row` cache reached a
+variable-size `nonzero()` on meta tensors in the third measured brick.
+The fix resolves retained idea orders before page recording, retaining
+the revision guard and the existing sixteen-idea threshold. The retry
+reused the native trial and member states. The bind-target arm is off
+in this benchmark. Every completed warm arm exited 0 with zero rebuilds,
+2,963 measured words, 120 scheduled ticks per brick and matching lane
+round totals of 5,124, 5,156, 5,012 and 5,140 including brick 0.
+
+| PropertySpace | Trial | Engine | Steady w/s | Timed seconds | Execute s/brick | Outside s/brick |
+|---|---:|---|---:|---:|---:|---:|
+| on | 2434990670 | mlx-native | 245.73 | 12.058 | 1.8808 | 2.1385 |
+| on | 2434990670 | mlx-brick | 133.11 | 22.260 | 3.9914 | 3.4285 |
+| off | 2404532375 | mlx-native | 302.27 | 9.802 | 1.8224 | 1.4451 |
+| off | 2404532375 | mlx-brick | 149.06 | 19.878 | 3.7633 | 2.8629 |
+
+`0c2e38d7a2` caches immutable operator schema flags, constructs fixed
+grammar masks once, reuses the bind and edit menu during a page, and
+batches supervised activity reads. It removes a dynamic filtered tree
+index before the eager host read. Eager trees still transfer once and
+the fixed schedule avoids that transfer. An isolated local CPU timing
+of six ATen overloads (best of five, 60,000 lookups each) measured
+8.875 µs uncached and 0.156 µs cached under concurrent load. This
+does not establish a brick speedup.
+
+At 500 w/s the measured work allows 1.9753 seconds per brick. Native
+without PropertySpace spends 1.8224 seconds executing, leaving only
+0.1529 seconds for the current 1.4451 seconds outside. Keep native as
+the performance baseline. Prioritize caching the recording plan across
+equal layouts while rebinding tensor storage, mutation destinations and
+draws. Resident revisits about 96,084 nodes per brick without PropertySpace
+and 100,548 with it. Resident scan and commit alone average 2.828 and
+0.832 seconds without PropertySpace. Compare the scan lowering and fuse
+the commit reductions before expecting resident to overtake native.
+
+#### Final paired replays and publication checks
+
+Application code through `04187c3fc5`, same paired trials as the initial
+Metal audit. All four runs matched Pump actions and consumption, with
+zero order-zero support flips in both bricks. **All four exited 1** on
+strict reconstruction and parameter comparisons in both bricks. Counts
+below use order zero. The last columns show the largest absolute precommit
+Π y discrepancies across orders.
+
+| Reference vs mlx-brick | Reader | Samples B0/B1 | B0 peak | B1 peak |
+|---|---|---|---:|---:|
+| eager Metal | default | 45/65 | 0.0001678466796875 | 0.0000457763671875 |
+| eager Metal | Summit | 45/49 | 0.0001373291015625 | 0.0000457763671875 |
+| mlx-native | default | 45/65 | 0.000030517578125 | 0.0000457763671875 |
+| mlx-native | Summit | 45/49 | 0.0000762939453125 | 0.0000457763671875 |
+
+In the direct default comparison the first `sigma.0.steps` difference
+was already present at [0, 3, 0] (0.02849462442100048 vs
+0.02849462255835533). The first `pi.0.x_steps` and `pi.0.y_steps`
+differences were [0, 13, 0] and [0, 8, 0]. Both watched raw place inputs
+matched throughout Brick 0 in the direct runs. Trace the opening sample
+before the accumulated Π products. The observed two-ULP selection issue
+and the remaining strict mismatch have different earliest witnesses.
+
+`test_push_gate.py`, `test_doc_links.py`, `test_document_covers.py` and
+`test_item135_symbol_access.py` passed 186/186. Antigravity still runs
+live `make age_gate speed_gate` before any merge to main.
