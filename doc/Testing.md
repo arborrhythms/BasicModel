@@ -18436,3 +18436,25 @@ its replay half on MLX (`MODEL_COMPILE` is `mlx`, `mlx-native` or `mlx-brick`), 
 checkout's `.venv` has no `mlx` package (`ModuleNotFoundError: No module named 'mlx'`). I did not
 install one. Whether the tick-1 `Pump clocks` divergence at Brick 1 reproduces on CPU unfused MLX
 is therefore still open from here.
+
+## Item 0.9 MTM identity superposition, online type-raising, summit co-activation & LTM triangulation (`77fe15eb93`, 2026-12-23)
+
+Implemented [doc/plans/2026-12-21-mtm-identity-superposition-and-triangulation.md](plans/2026-12-21-mtm-identity-superposition-and-triangulation.md) in `bin/MTMSuperposition.py` and `bin/Memory.py`, with acceptance suite `test/test_mtm_superposition_and_triangulation.py`:
+
+- **MTM `MTMIdentitySuperposition` (`bin/MTMSuperposition.py`, wired onto `MediumTermMemory.superposition`):**
+  - Soft-superposition `soft_bind()` with finite-order Markov temporal salience prior (`exp(-decay * delta_t)`), `Pi` content/type compatibility, and unexplained reference/bias neuron (`novel_bias`) absorbing mass for novel individuals, plus subsequent-clause sharpening (`sharpen_mention()`).
+  - Immediate online type-raising (`bind_handle()`): binding distinct `S_0` tokens (`Alec`, `Greg`) to the same handle (`he`) keeps their `S_0` chains distinct (`are_equated == False`) and immediately raises `he` to an order-`(k + 1)` disjunctive type weighted by Markov recency (`Greg` dominant, older ties decaying before `Sleep` / LTM consolidation).
+  - Summit co-activation (`coactivate_at_summit()` / `mtm.summit_coactivate()`): weights active MTM `S_1` chains from `CognitiveState` references and co-activates their stitched `S_0` participants inside `CognitiveState`, driving ordinary `Sigma4` concept learning without a separate resolver.
+- **Multi-call `query()` & LTM use-count triangulation (`bin/Memory.py`):**
+  - Added `use_count` column to `Memory.Ideas` (backwards-compatible default in `LongTermMemory.prepare_checkpoint`), `use_count_weight=0.25` (`1 + w * log1p(use_count)`, identically `1.0` when `use_count == 0`), and `record_hits` in `recall_intension`, wired into `MediumTermMemory.query()` and `IdeaCache` brick-boundary LTM lookups without double-counting resident hits.
+- **Verification:**
+  - `test/test_mtm_superposition_and_triangulation.py`: **`4 passed`** in `3.82 s` (`0` warnings), covering immediate MTM cache + next-brick LTM delivery (`0` durable touches during brick), multi-brick vague `query()` triangulation via `use_count`, soft superposition + clause sharpening + immediate online type-raising, and summit co-activation driving `Sigma4` weight learning.
+  - `test/stage5_bind_probe.py --trial 1478327375 --mode first` (fixed missing `four_cortices=False, attention_heads=None` in harness): `12/12` `programs_with_handles`, `12/12` `positive_node_id`, `92` `source_positions`, `4/4` `resolved` (`coverage=1.0`).
+  - Targeted CPU suite + repo gates (`test_mtm_superposition_and_triangulation.py`, `test_memory_cache.py`, `test_ltm_consolidation.py`, `test_ltm_deferred_writes_and_zero_host_reads.py`, `test_stm_mtm_identity_split.py`, `test_identity_credit.py`, `test_stage5_boundary.py`, `test_push_gate.py`, `test_doc_links.py`, `test_document_covers.py`, `test_item135_symbol_access.py`): **`273 passed, 2 skipped`** (pre-existing `RUN_SLOW`) in `261.05 s`.
+  - **ArborStudio `make age_gate`:** **PASS** (`104.44 s`, `achieved_age=1.0`, `speed=1.347`, `chart_speed=4.461`, `8/8`, `8/8`, `19/19`, `10/11`).
+  - **ArborStudio `make speed_gate`:** **PASS** (`0` graphs, `0` program rebuilds, `0` warm MLX rebuilds):
+    - `B0`: `296.90 w/s` (`993` words in `3.345 s`, `rebuilt=False`)
+    - **`STEADY` (`B1–B9`):** **`257.41 w/s`** (`8,859` words in `34.416 s`; floor `245.64 w/s`; overall `231.73 w/s` across `9,852` words in `42.514 s`)
+    - `B1–B9` avg `exec=1.920 s`, avg `out=1.904 s`, max `mlx_pk=4,051.6 MiB`, max `alloc=3,018.9 MiB`, max `drv=9,077.5 MiB`
+    - `SPEED_GATE_BEST_WPS` remains `258.57`.
+
