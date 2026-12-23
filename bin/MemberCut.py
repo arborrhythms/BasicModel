@@ -113,8 +113,8 @@ def observe_ordered(tensors, rate, keep):
             centre = (weight @ codes) / denominator
             drawn = codes + rate * (centre - codes)
             away = drawn - drawn.index_select(0, other)
-            drawn = drawn + rate / 4 * away / (away.norm(dim=-1, keepdim=True) + _TINY)
-            drawn = drawn / drawn.norm(dim=-1, keepdim=True).clamp_min(1.)
+            drawn = drawn + rate / 4 * away / (torch.linalg.vector_norm(away, dim=-1, keepdim=True) + _TINY)
+            drawn = drawn / torch.linalg.vector_norm(drawn, dim=-1, keepdim=True).clamp_min(1.)
             codes = torch.where(here, drawn, codes)
             x = (weight @ codes) / denominator
             grown = n * keep + 1

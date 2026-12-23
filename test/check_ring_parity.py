@@ -28,6 +28,22 @@ def parameter_errors(reference, actual, names):
         difference = (left.double() - right.double()).abs()
         errors[name] = dict(max_abs=difference.max().item() if difference.numel() else 0.,
                             changed=int((left != right).sum()), dtypes=[str(left.dtype), str(right.dtype)])
+        if name.startswith('precommit.pump.') and name.endswith('.actions') and errors[name]['changed']:
+            prefix = name.removesuffix('actions')
+            tick, lane = (left != right).nonzero()[0].tolist()
+            choice = dict(tick=tick, lane=lane, sequential=int(left[tick, lane]),
+                          replay=int(right[tick, lane]))
+            for field in ('scores', 'logits', 'draws'):
+                k = prefix + field
+                if all(k in run and len(run[k]) > tick for run in (reference, actual)):
+                    a, b = (run[k][tick, lane].detach().cpu() for run in (reference, actual))
+                    if field == 'scores':
+                        choice['score_delta'] = float((a.double() - b.double()).abs().max())
+                    elif field == 'logits':
+                        choice['same_legal'] = torch.equal(a.isfinite(), b.isfinite())
+                    else:
+                        choice['same_draw'] = torch.equal(a, b)
+            errors[name]['first_choice'] = choice
         if left.numel() == 1:
             errors[name].update(sequential=left.item(), replay=right.item())
         if name.startswith('precommit.frame.') and left.is_floating_point():
@@ -197,6 +213,18 @@ def execute(args, sequential):
     canvases, records = [], []
     pump_trace = []
 
+    class Exploration(torch.utils._python_dispatch.TorchDispatchMode):
+        """Observe actual draws below Page, including its repeated scan inputs."""
+        def __init__(self):
+            super().__init__()
+            self.samples = []
+
+        def __torch_dispatch__(self, op, types, args=(), kwargs=None):
+            result = op(*args, **(kwargs or {}))
+            if op is torch.ops.aten.exponential_.default and result.ndim == 2:
+                self.samples.append(result.clone())
+            return result
+
     def observed(self, *a, **kw):
         result = attend(self, *a, **kw)
         canvases.append(self._painted)
@@ -204,7 +232,7 @@ def execute(args, sequential):
             # Retain the existing history until publication. No extra
             # mutable journal inside the scan or per-tick host reads.
             rounds = self._compose_rounds
-            pump_trace.append((rounds.turn, rounds.history.action, rounds.history.push))
+            pump_trace.append((rounds.turn, rounds.history))
         return result
 
     compiled = not sequential
@@ -426,7 +454,11 @@ def execute(args, sequential):
             entry_grid = registry.grid[lo:hi].detach().clone()
             radix = self.perceptualSpace.percept_store
             first_new = radix._size
-        result = run(self, *a, **kw)
+        if args.audit_sigma_steps:
+            with Exploration() as exploration:
+                result = run(self, *a, **kw)
+        else:
+            result = run(self, *a, **kw)
         if compiled:
             print('Scan receipt', self._mlx_runtime.last_call, flush=True)
             for ticks, initial, final in clocks:
@@ -453,8 +485,17 @@ def execute(args, sequential):
                 raise RuntimeError(f'incomplete {journal} journal ({count} vs {learning[journal + "count"]})')
             record['receipts'] = {k: int(v.item()) for k, v in learning.items()
                                   if k.endswith(('.count', '.cursor'))}
-            for index, (turn, actions, pushed) in enumerate(pump_trace):
+            for index, (turn, history) in enumerate(pump_trace):
+                actions, pushed = history.action, history.push
                 key = f'pump.{index}.'
+                learning[key + 'scores'] = history.scores
+                learning[key + 'logits'] = history.logits
+                # Associate draws only for a single unambiguous grammar stream.
+                shape = (*actions.shape[1:], history.scores.size(-1) + 1)
+                samples = [x for x in exploration.samples if x.shape == shape]
+                if len(pump_trace) == 1 and len(samples) >= int(turn) > 0:
+                    learning[key + 'draws'] = torch.stack(samples[:int(turn)])
+                print('Pump draws', len(samples), shape, flush=True)
                 learning[key + 'turn'] = turn
                 learning[key + 'actions'] = actions
                 learning[key + 'pushes'] = pushed

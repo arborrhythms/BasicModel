@@ -165,12 +165,37 @@ def _pointwise_spec(op, default_dtype, *layout):
     return y.shape, y.stride(), y.dtype
 
 
+# Single-output, value-independent ATen layouts. Views must still run on
+# their original storage, including on a hit. Never cache tensors or a Page.
+_LAYOUT_OPS = frozenset((
+    torch.ops.aten.scalar_tensor.default, torch.ops.aten.gather.default,
+    torch.ops.aten.index_select.default, torch.ops.aten.mm.default,
+    torch.ops.aten.any.dim, torch.ops.aten.sum.dim_IntList,
+    torch.ops.aten._to_copy.default, torch.ops.aten.new_zeros.default,
+    torch.ops.aten.clone.default, torch.ops.aten.amax.default,
+    torch.ops.aten.index_copy.default,
+))
+
+
+@lru_cache(maxsize=4096)
+def _layout_spec(op, default_dtype, layout, options):
+    args = [torch.empty_strided(size, stride, dtype=dtype, device='meta')
+            if tag == 'tensor' else size for tag, size, stride, dtype in layout]
+    kwargs = dict(options)
+    if 'device' in kwargs:
+        kwargs['device'] = torch.device('meta')
+    result = op(*args, **kwargs)
+    return result.shape, result.stride(), result.dtype
+
+
 @lru_cache(maxsize=1024)
 def _result_kind(op):
     # Inspect immutable ATen metadata once, without retaining any page ports.
     returns = op._schema.returns
     if any(ret.alias_info for ret in returns):
         return 'view'
+    if op in _LAYOUT_OPS:
+        return 'layout'
     if (torch.Tag.pointwise in op.tags and len(returns) == 1
             and returns[0].type.kind() == 'TensorType'):
         return 'pointwise'
@@ -180,7 +205,7 @@ def _result_kind(op):
 def _argument_layout(x):
     if torch.is_tensor(x):
         return ('tensor', x.shape, x.stride(), x.dtype)
-    return (type(x), x, None, None)
+    return (type(x), tuple(x) if type(x) is list else x, None, None)
 
 
 def _scan_draws(draws, count):
@@ -312,10 +337,15 @@ class Page(TorchDispatchMode):
         if kind == 'view':
             # View construction changes only size, offset and stride.
             result = op(*args, **kwargs)
-        elif (self.resident and not kwargs and kind == 'pointwise'
-              and all(torch.is_tensor(x) or type(x) in (bool, int, float) for x in args)):
-            size, stride, dtype = _pointwise_spec(op, torch.get_default_dtype(),
-                                                  *map(_argument_layout, args))
+        elif self.resident and (kind == 'layout' or (
+                kind == 'pointwise' and not kwargs and
+                all(torch.is_tensor(x) or type(x) in (bool, int, float) for x in args))):
+            if kind == 'layout':
+                size, stride, dtype = _layout_spec(op, torch.get_default_dtype(),
+                    tuple(map(_argument_layout, args)), tuple(kwargs.items()))
+            else:
+                size, stride, dtype = _pointwise_spec(op, torch.get_default_dtype(),
+                                                      *map(_argument_layout, args))
             if self._fake is None:
                 # Native recording already knows this layout. Avoid making
                 # a second, transient meta tensor just to unpack it.
