@@ -19503,3 +19503,198 @@ trip counts. Whether the per-word kernel loop and its chunk proposals are still 
 question for whoever owns the compiled path; the tests were not rewritten to pass.
 
 `… -m pytest -q test/test_push_gate.py test/test_doc_links.py test/test_document_covers.py test/test_item135_symbol_access.py`: 186 passed.
+
+## Stage 5: why the antecedent choice is constant, the empty join content fix, output supervision and the done tail on ecbc843874 (claude/item09-stage5-learning-and-throughput, 2026-12-23)
+
+Base `ecbc843874` (`origin/main`) with `origin/claude/item09-stage5-curriculum-and-felix-subgoals`
+(`f6e33c81ba`) merged at `483448f8cd`. CPU only for every trial and test:
+
+```bash
+BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test .venv/bin/python
+```
+
+Trials are `test/stage5_round_trace.py --stage5 bind --epochs 1 --batch-size 4 --normalize-concepts
+--two-way-pump --unexplained-mass`, each with its own `os.urandom` trial number, run from a frozen
+copy of the source. The baseline ran on the local 8-core machine; every other cell ran on
+ArborStudio (CPU, in `~/WikiOracle/claude-item09-s5`, six to twelve at a time, no benchmark of
+mine beside them).
+
+**Not achieved: accuracy above 16 of 32.** Every resolving trial in every cell below is 16 of 32.
+The cause is found and is not a tolerance or a credit sign; it is stated under "What the choice
+reads". One defect on the way is fixed and tested; the rest needs work outside this change.
+
+### Baseline on `483448f8cd`, generator order and shortest first
+
+| Cell | Trials | 32/32 (correct 16) | 0/32, `bind` never taken | 16/32, reads everything first |
+|---|---|---|---|---|
+| default, generator order | 4 | 3 | 1 | 0 |
+| default, shortest first | 4 | 3 | 1 | 0 |
+| `--four-cortices`, generator order | 4 | 4 | 0 | 0 |
+| `--four-cortices`, shortest first | 4 | 4 | 0 | 0 |
+
+| Cell | Trial | Resolved | Correct | Picks by recency rank | Reading (164) | Most roots | `bind` lead | Rank | Turns | `done` | After `bind` | Refused after |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| default, generator | `1209685031` | 32/32 | 16 | older ×32 | joins as it reads | 2 | +0.00846 | 1 | 6,480 | 0 | 3,732 | 0 |
+| | `1492455530` | 32/32 | 16 | recent ×32 | joins as it reads | 2 | +0.00054 | 1 | 6,480 | 0 | 3,732 | 3,732 |
+| | `1545956538` | 32/32 | 16 | older ×32 | joins as it reads | 2 | +0.00005 | 1 | 6,480 | 0 | 3,732 | 3,732 |
+| | `574576844` | 0/32 | 0 | none | joins as it reads | 2 | −0.00002 | 2 | 6,480 | 0 | 0 | 0 |
+| default, shortest | `1254355562` | 32/32 | 16 | older ×32 | joins as it reads | 2 | +0.00071 | 1 | 6,480 | 0 | 3,732 | 3,732 |
+| | `1898652848` | 32/32 | 16 | recent ×32 | joins as it reads | 2 | +0.00154 | 1 | 6,480 | 0 | 3,732 | 3,732 |
+| | `842848279` | 32/32 | 16 | older ×32 | joins as it reads | 2 | +0.00223 | 1 | 6,480 | 0 | 3,732 | 3,732 |
+| | `238366642` | 0/32 | 0 | none | joins as it reads | 2 | −0.00002 | 2 | 6,480 | 0 | 0 | 0 |
+| four cortices, generator | `1318458964` | 32/32 | 16 | recent ×32 | joins as it reads | 2 | +0.01213 | 1 | 3,896 | 0 | 1,148 | 0 |
+| | `1503405` | 32/32 | 16 | recent ×32 | joins as it reads | 2 | +0.01207 | 1 | 3,896 | 0 | 1,148 | 0 |
+| | `1882318959` | 32/32 | 16 | older ×32 | joins as it reads | 2 | +0.01155 | 1 | 3,896 | 0 | 1,148 | 0 |
+| | `1890246146` | 32/32 | 16 | recent ×32 | joins as it reads | 2 | +0.01165 | 1 | 3,896 | 0 | 1,148 | 0 |
+| four cortices, shortest | `1943126261` | 32/32 | 16 | older ×32 | joins as it reads | 2 | +0.01357 | 1 | 3,896 | 0 | 1,148 | 0 |
+| | `1948639925` | 32/32 | 16 | older ×32 | joins as it reads | 2 | +0.01271 | 1 | 3,896 | 0 | 1,148 | 0 |
+| | `632862979` | 32/32 | 16 | older ×32 | joins as it reads | 2 | +0.01304 | 1 | 3,896 | 0 | 1,148 | 0 |
+| | `70790152` | 32/32 | 16 | older ×32 | joins as it reads | 2 | +0.01309 | 1 | 3,896 | 0 | 1,148 | 0 |
+
+Two things the table says that the earlier receipts did not. **Failure B is still present on the
+default reader after `723df96888`**: 2 of 8 default trials never take `bind` (lead −0.00002, rank
+2), against 7 of 7 resolving in Codex's receipt. And **16 of 32 is not "recency only"**: within a
+trial all 32 pronouns pick the same candidate position, the more recent one in some trials and the
+older one in others. The pick does not depend on the sentence.
+
+### What the choice reads
+
+`test/trace_bind_choice.py` (new; run it with the tracer's arguments, it writes `<trace>.tap`)
+records the content of each join, each bind reservation, the content the close is handed, the
+resolver's candidates with their features and logits, and what reaches the links and the target
+scorer. On a fully trained default trial (`--stage5 bind`, 494 documents) every one of the 60
+two-candidate choices of the evaluation reads the same thing:
+
+```text
+it barked . | when [10737, 10775]  logits [0.23668, 0.23668]  picks index 0
+    [0, 0, 0, 0, 0, 0, 0, 0, 0.5, 1.0, 0.50096, 1.0, 0, 0]
+    [0, 0, 0, 0, 0, 0, 0, 0, 0.5, 1.0, 0.50058, 1.0, 0, 0]
+```
+
+The graded referent is chosen by `ReferenceClose.preview` → `score` → `choose`, with the
+`BindTargetCritic` as the logit. Its 14 features are candidate coverage, request coverage, native
+prediction, prime, form, the two roles, location overlap, a four-wide code of the gap in kept
+closes, difference and presence. For both candidates:
+
+1. **Every content feature is zero.** The site content, the predicate and each candidate's stored
+   value have no mass in the coordinates the resolver compares. Two causes, in order:
+   - A join's node was emptied as soon as it was made. `GraphTree.finish` writes the code of the
+     seat that answers the next ascent over the head's carried content; in a 24-document run 224
+     of 224 held-out joins were answered by a seat whose codebook code is still empty (rows 13,
+     19, 4210, 7344, the same few for every sentence), so the sentence object a `bind` reserves
+     had mass 0.0. **Fixed** (below).
+   - With that fixed, the content that reaches the close has mass about 21.5, all of it in the
+     first 156 coordinates: the head word's form. `IdentityRows.coordinates` and
+     `ConceptualMatch.match` exclude the form block by design, and nothing else is there: every
+     leaf of every evaluated document has `word_id` −1, so no word of the identity corpus is read
+     as a concept, and a join carries one head's content, not its parts'. **Not fixed.** The
+     sentence `a cat saw a bird .` and the sentence `the cat waited .` are the two candidates of
+     `it chirped .`; nothing in either candidate's stored content says which holds a bird.
+2. **The gap code cannot tell one close ago from two**: the two candidates differ by 0.0004 in one
+   coordinate of `RowTime.encoder()`'s code, and the scorer returns the same logit to five places.
+3. **Native prediction is zero.** `ReferenceClose.prediction` counts the times this very
+   individual was witnessed with this predicate; the kind/predicate lessons (`a black cat purred .`)
+   are about other individuals and long out of the MTM window.
+4. **An exact tie takes the first candidate** (`select`: `argmax` of equal logits), and the menu
+   order is the same for every document of a trial. That is the constant pick.
+
+The reservation's own features (`IdentityCredit.bind_round`) show the same emptiness before the
+fix (operand mass 0.0 in 458 of 618 reservations of one trained default trial), and one more
+thing for Codex: the Markov lag there mixes two clocks. A hub seated from a superposition chain
+carries `chain_last_tick` (307, 345 in one document) beside hubs counted in mentions (0, 308), so
+the lag of the previous sentence is 38 and of the one before it 346, and `exp(-decay·Δt)` is
+0.00007 and 0. It is 0.777 only when no chain hub is in the menu.
+
+### The fix: an empty answer does not erase a join's content
+
+`bin/GraphTree.py`, `finish`: when the answering seat's code is empty the node keeps the content
+it carries from its head; the seat's row, evidence and activation are written as before.
+`test/test_graph_tree_finish.py` (new, 2 tests) fails without it (`assert False` on the carried
+content) and passes with it. After it, 30 of 30 reservations of the 24-document run have a
+non-empty operand and the close receives it (`site` content mass 21.5 where it was 0.0).
+
+| Cell (ArborStudio CPU) | Trials | 32/32 (correct 16) | 0/32, `bind` never taken |
+|---|---|---|---|
+| fix, default | 4 | 4 | 0 |
+| fix, `--four-cortices` | 4 | 4 | 0 |
+
+Trials `1138261324` (recent ×32), `1864140395` (recent ×32), `1921686583` (older ×32), `834212174`
+(older ×32); four cortices `1965473426` (older), `2099377892` (recent), `26579623` (older),
+`854117428` (recent). The pick is still constant, for the reasons 1 (second part) to 4.
+
+### Output supervision
+
+`test/stage5_round_trace.py --supervise-answers` (and `test/identity_measurement.py`) gives each
+training pronoun sentence its referent's kind word as the output answer (`it chirped .` → `bird`),
+through `Data.text_answers` and `What.supervised`, as a math lesson's answer is given. Nothing
+else is answered, the reader is not told which mention it is, and evaluation is never answered.
+Without the flag the diagnostic is unchanged.
+
+| Cell (ArborStudio CPU) | Trials | 32/32 (correct 16) | 0/32, `bind` never taken |
+|---|---|---|---|
+| supervised, default, without the fix | 10 | 4 | 6 |
+| supervised, default, with the fix | 10 | 1 | 9 |
+| supervised, `--four-cortices`, with the fix | 4 | 4 | 0 |
+
+Without the fix: `1675856620`, `2120281259`, `522061287`, `860692886` resolve; `1674430482`,
+`1777548933`, `2137116116`, `404229427`, `691142505`, `988100743` do not. With it: `1381239392`
+resolves; `1628272846`, `1629067408`, `1668044807`, `1797743525`, `2056999564`, `343152045`,
+`348246624`, `380893982`, `572544542` do not. Four cortices: `1102638083` (older), `2109593087`
+(recent), `25341745` (older), `257642179` (recent).
+
+**The answer error reaches the bind and carries nothing.** With answers supplied,
+`settle_bind` is called with the links and the error, and `route(pending=True)` runs on the
+pending edges. But the error is the raw output loss, 10.9 to 13.6 on an unanswered sentence and
+1.41 to 1.58 on an answered one, and `settle_bind` clamps it to [0, 1]: every reservation is told
+1.0 whichever antecedent it took. The operator's `bind` is charged for a bad answer every time, so
+on the default reader supervision makes Failure B the usual outcome (15 of 20 against 2 of 8
+unsupervised). 1 of 10 against 4 of 10 between the fixed and unfixed reader is not a significant
+difference at this count. Supervision cannot teach the antecedent until the output loss depends on
+the binding and is scaled below its clamp.
+
+### The repeated-action tail after `bind`
+
+`test/trace_done_credit.py` (new) records the target of every decision the operator critic is
+taught.
+
+- **The 3,732 against 1,148 actions are the round limit, not a learned difference.** Held-out
+  readings are 28, 36, 44 and 52 turns long on the default reader and 18, 22, 26 and 30 with four
+  cortices, whatever the sentence does: the tail is the budget less the turn of `bind`.
+- **One operator fills the tail**: `measure` (accepted, 3,732 of 3,732) in trial `1209685031`,
+  `overlap` (refused, 3,732 of 3,732) in `1492455530`, `measure` (1,148 of 1,148) in `1318458964`.
+- **`done` is legal on every one of those turns and is ranked 33rd to 38th of the menu**, 0.015
+  to 0.030 below the action taken, about one to two round costs (0.015625). In training it is the
+  last action of 46 of 814 lanes (default) and 5 of 814 (four cortices) and never rises.
+- **Why**: in a 160-document run `done` at a closed root was taught 4 times, with targets 2.78 to
+  11.85 (mean 5.76) in cost units, where `idle` is taught 0.018, `whole` 0.10 and `internalIdentity`
+  0.15. `OnlineCredit.close` charges the sentence's terminal cost to the last pending decision
+  unscaled (`pending.terminal(terminal)`), where the offline `returns` bounds it
+  (`end.clamp(0, max_terminal) / scale`). `done` is always a last decision, so it is always taught
+  the whole terminal, which the critic clamps to its maximum; any other operator is last only
+  when the budget runs out. Stopping is taught to be the most expensive thing a reading can do.
+
+Not changed here: the terminal's share and scale belong to the outer-to-inner cost rule Codex is
+writing, and a second rule beside it would have to be undone.
+
+### Felix
+
+`bin/Teacher.py --model data/MM_early.xml --gate --epochs 2 --min-age 1.00` with the fix:
+**passed**, age 1.00, `one word` 8/8, `recognise a form` 8/8,
+`test_echo_a_word_with_its_own_look` 19/19, `Felix` 10/11, 75.81 s. The three prerequisites are
+kept (`test/test_indexical_prerequisites.py`: 3 pass, the MTM bind of `this` is still the strict
+`xfail`); they do not resolve the 10/11 stall, because the chart's course does not teach them and
+the step that binds `this` to the perceived object is not built.
+
+### Verification
+
+```bash
+… -m pytest -q test/test_identity_credit.py test/test_mtm_superposition_and_triangulation.py \
+    test/test_stage5_boundary.py test/test_four_cortices.py test/test_item09_attention.py \
+    test/test_item09_slots.py test/test_item09_dispatch.py test/test_item09_outside.py \
+    test/test_item09_action_budget.py test/test_sentence_batch_retention.py test/test_identity_corpus.py   # 109 passed (62.87 s)
+… -m pytest -q test/test_graph_tree_finish.py                                                         # 2 passed
+… test/check_ring_parity.py --engine resident-cpu --rounds 32 --unexplained-mass --audit-sigma-steps 128 --out <new dir>
+      # trial 4112559820: Exact sequential tick parity 2 bricks, exit 0
+… test/check_ring_parity.py … --four-cortices --out <new dir>
+      # trial 2265589948: Exact sequential tick parity 2 bricks, exit 0
+```
