@@ -334,3 +334,17 @@ def test_multi_head_attention_combines_ideas_into_state():
     assert z[0, 0, 0] == 1.0 and e_mind[0, 0, 0] == 0.0
     assert z[0, 1, 0] == 0.0 and e_mind[0, 1, 0] == -1.0
 
+
+
+def test_first_contact_is_local_to_the_rising_lane():
+    from Attention import stage_choices
+    scores = torch.tensor([[0., 1., 4., 8., 0.]]).expand(2, -1)
+    live = torch.ones(2, dtype=torch.bool)
+    waiting = torch.tensor([True, False])
+    choice = stage_choices(scores, torch.ones_like(scores, dtype=torch.bool),
+                           torch.zeros(2, 3), live, live, ~waiting,
+                           2, 3, 4, 5, 4, 0., summit_drive=torch.zeros(2),
+                           rising=waiting)
+    assert choice['action'].tolist() == [scores.size(1), 3]
+    assert choice['push'].tolist() == [False, True]
+    assert choice['probability'].isfinite().all()

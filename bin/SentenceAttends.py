@@ -362,6 +362,12 @@ def pump_symbols(rows, evidence, active, current):
     return torch.where(active[:, None, None], torch.maximum(fresh, current), current)
 
 
+def pump_lanes(present, closed, streams):
+    """A terminal or drained lane cannot supply another observation."""
+    active = present & ~closed
+    return active if streams is None else active & ~streams[2]
+
+
 def round_masks(present, closed, within_budget, words_left, tree, unit, concept_ready,
                 reserved, painted, capacity):
     """Per-lane permission to push, use a root, or emit a stroke."""
@@ -1673,10 +1679,7 @@ class Attends:
                 return tuple(values[i].clone(memory_format=torch.contiguous_format) for i in slots)
 
             def _pending_mask(unpacked):
-                rounds = unpacked[0]
-                sc = unpacked[-1]
-                closed = rounds[0].closed
-                return self.present & ~(closed if sc is None else closed & sc[2])
+                return pump_lanes(self.present, unpacked[0][0].closed, unpacked[-1])
 
             def condition(*tensors):
                 return _pending_mask(unpack(tensors)).any()
@@ -1771,7 +1774,7 @@ class Attends:
             state.history = inputs.history.occurrences
             state.taken = state.history.turn
             incoming, carry = scheduled
-            active = self.present & ~incoming.closed
+            active = pump_lanes(self.present, incoming.closed, stream_carry)
             if programs:
                 # A fresh lane performs exactly the same ascent, choice,
                 # descent and credit write as every other lane this tick.

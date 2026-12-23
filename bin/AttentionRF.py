@@ -65,14 +65,14 @@ class Ports(nn.Module):
         dense = w.new_zeros(len(w), width).scatter_add(1, ix.clamp(0, width-1), w)
         return dense.index_copy(0, self.seats, self.candidate_weight[:, start:start+width])
 
-    def learn(self, source, direction, submit):
+    def learn(self, source, direction, submit, *, floor=1.e-6):
         """Normalized local correlation. Wide work is proportional to seats."""
         active = direction.index_select(1, self.seats)
-        gain = source.square().sum(-1, keepdim=True).clamp_min(1.e-6)
+        gain = source.square().sum(-1, keepdim=True).clamp_min(floor)
         submit(self.candidate_weight, (active.T @ (source / gain) / len(source)).to(self.candidate_weight.dtype))
         x = self.gather(source).masked_fill(self.rf_indices < 0, 0.)
         local = direction.index_fill(1, self.seats, 0.)
-        step = local / x.square().sum(-1).clamp_min(1.e-6)
+        step = local / x.square().sum(-1).clamp_min(floor)
         submit(self.rf_weights, (step[..., None] * x).mean(0).view_as(self.rf_weights))
 
     def adopt(self, updates, shrink):
@@ -134,14 +134,21 @@ class Downward(nn.Module):
         from SigmaPiOperator import cost_pi_inverse
         stage = self.stages[0]
         w = stage.sigma.matrix(0, 32)
-        return cost_pi_inverse(w.T[None])[0].T @ control
+        # Invert the augmented map [W; I]. Its ridge bounds inverse
+        # gain by 1/2 even just after the zero-initialized map wakes up.
+        unit = torch.eye(w.size(1), device=w.device, dtype=w.dtype)
+        augmented = torch.cat((w, unit))
+        return cost_pi_inverse(augmented.T[None])[0, :len(w)].T @ control
 
     def teach(self, source, dx, moved, submit):
         from SigmaPi4 import smooth_lanes
         stage = self.stages[0]
         with torch.autocast(source.device.type, enabled=False):
             h = stage.hidden(smooth_lanes(source.float()))
-            stage.sigma.learn(h, dx.float(), submit)
+            # Opponent products cancel at neutrality. Bound the normalized
+            # update by the unit-energy response instead of amplifying
+            # rounding in a barely active difference by up to 1000x.
+            stage.sigma.learn(h, dx.float(), submit, floor=1.)
             stage.pi.learn(source.float(), moved.float() * h.abs(), submit)
 
 

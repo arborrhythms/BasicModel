@@ -164,3 +164,21 @@ def test_prior_issuer_map_matches_fp32_under_cpu_autocast():
     plain = update(False)
     assert plain.ne(0).any()
     torch.testing.assert_close(plain, update(True), rtol=0, atol=0)
+
+
+def test_downward_neutral_products_do_not_amplify_roundoff():
+    net = Downward(16, 8)
+    sigma = net.stages[0].sigma
+    with torch.no_grad():
+        sigma.rf_weights.fill_(2.**-14)
+        sigma.candidate_weight.fill_(2.**-14)
+    w = sigma.matrix(0, 32)
+    inv = net.prepare(torch.eye(8))
+    expected = torch.linalg.solve(torch.eye(32) + w.T @ w, w.T)
+    torch.testing.assert_close(inv, expected)
+    assert 0 < inv.norm() <= w.norm()
+    updates = {}
+    sigma.learn(torch.full((2, 32), 2.**-15), torch.ones(2, 8),
+                updates.__setitem__, floor=1.)
+    for update in updates.values():
+        assert update.abs().max() == 2.**-15

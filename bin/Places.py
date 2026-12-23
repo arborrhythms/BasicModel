@@ -176,9 +176,11 @@ def sentence_rows(basic, rows, delivery):
     """
     lanes = getattr(delivery, '_sentence_slots', None)
     tile = getattr(delivery, '_unit_span_fn', None)
-    addresses = getattr(basic.place_rows, 'brackets', None)
-    if not lanes or not tile or not addresses:
+    addresses = getattr(getattr(basic, 'place_rows', None), 'brackets', None)
+    if not lanes or not addresses:
         return rows
+    if tile is None:
+        from Meronomy import percept_spans as tile
     pitch = 1 + max((len(s) for lane in lanes for s in lane), default=0)
     spans = {(i * pitch + lo, i * pitch + hi)
              for lane in lanes for i, text in enumerate(lane)

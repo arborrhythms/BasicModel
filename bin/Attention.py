@@ -113,6 +113,10 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
 
     def draw(mask, enabled):
         valid = legal & mask & enabled[:, None]
+        if rising is not None:
+            # Only idle is available while the first whole rises. Report
+            # that same distribution to credit and to replay.
+            valid = valid & ~rising[:, None]
         idle_score = idle[:, 1:2].to(scores)
         logits = torch.cat((scores.masked_fill(~valid, -torch.inf), idle_score), -1).float()
         sampling = logits
@@ -135,8 +139,8 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
             if spoken is not None:
                 # The grammar rests while the supplied stroke is made.
                 action = torch.where(spoken, width, action)
-        if rising is not None:
-            action = torch.where(rising, width, action)
+            if rising is not None:
+                action = torch.where(rising, width, action)
         def selected(x):
             return x.softmax(-1).gather(1, action[:, None])[:, 0]
         prob = selected(logits)
@@ -160,7 +164,6 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
             if can_emit:
                 gain = torch.where(opened & legal[:, act] & replay_action.eq(act), 1., gain)
             bypass = (replay_action == act) | (replay_action == 0) | ((replay_action >= 2) & (replay_action < looks))
-            spoken = opened & bypass
             replay_action = torch.where(bypass, -1, replay_action)
     else:
         drive = scores[:, act] if can_emit else torch.zeros_like(scores[:, 0])
