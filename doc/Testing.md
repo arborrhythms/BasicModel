@@ -19334,3 +19334,20 @@ and the remaining strict mismatch have different earliest witnesses.
 `test_push_gate.py`, `test_doc_links.py`, `test_document_covers.py` and
 `test_item135_symbol_access.py` passed 186/186. Antigravity still runs
 live `make age_gate speed_gate` before any merge to main.
+
+### Item 0.9 combined integration on ArborStudio (2026-12-23)
+
+Candidate `a9fcf729b8` combines bind credit and parity (`280ea58800`,
+via `2605dd83bc`) with the operator audit and sentence heads (`1a402e7ffd`)
+on `aecd76bc43`. Only the overlapping throughput entry in `todo.md`
+needed reconciliation.
+
+- Local targeted pytest passed 294/294 in 78.17 s across 15 suites.
+  Resident CPU parity with 32 rounds, unexplained mass and 128 audited
+  Sigma steps matched two bricks exactly in default (50653349) and
+  four-cortex (1869823259) runs. Strict Metal parity remains separate.
+- ArborStudio M4 Max, MLX 0.33.0, `make age_gate speed_gate` exited 0.
+  The age gate reached 1.00 in 96.79 s. With four cortices at B=48 S=4,
+  brick 0 ran at 299.19 w/s. Bricks 1–9 sustained **252.50 w/s** over
+  8,859 words in 35.085 s with zero graphs, program rebuilds or MLX
+  rebuilds. This cleared the 246.08 w/s floor. The best remains 259.03 w/s.
