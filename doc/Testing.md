@@ -17349,3 +17349,30 @@ reported four automatic skips because mtm_reidentification has no
 registered producing lesson. Calling the four test bodies directly
 without a trained fixture failed their identity assertions on both
 a781589b1d and 66514890ae. This is separate from the Stage 5 bind gate.
+
+## ArborStudio make speed_gate & parity check (500323f43e)
+
+Gated candidate merge `500323f43e` (`b9aeae72cc` `make speed_gate` + Codex `6b88924da9`) on `ArborStudio.local` (`MPS bf16`, `0.35`/`0.30` watermarks, `PYTHONPATH=/private/tmp/arbor-mx:bin:test`, logs in `/tmp/int-arbor-speed-gate/`, quiet load `1.63–2.78`) **before** pushing `origin/main`.
+
+| Gate | Exit | Elapsed | Result |
+|---|---:|---:|---|
+| `1_speed_gate` (`make speed_gate`: `mlx-native`, `FUSE=8`, `SUPERSTEP=4`, `B=48 S=4`, 10 bricks, `--four-cortices --prewarm-native --require-warm --min-words-s 200`) | 0 | 200 s | **PASS** — **`B0 296.47 w/s`** (`3.349 s`, `119` ticks, `exec=1.613 s`, `prep=0.032 s`), **`STEADY B1–B9 249.11 w/s`** (`8,859` words in `35.563 s`, range `230.89–267.46 w/s`, **`+3.38 w/s`** vs `6d2c5a9616` `245.73 w/s` and **`+71.54 w/s` / `+40.3%`** vs default `177.57 w/s`), `0` warm graphs, `0` program/MLX rebuilds, **`mlx_pk=4,051.5 MiB`** (**`-130.8 MiB`** vs `6d2c5a9616` `4,182.3 MiB`, **`-443.0 MiB`** vs default `4,494.5 MiB`), `alloc=2,847–3,014 MiB`, `driver=8,029–8,044 MiB`. |
+| `2_parity_default` (`mlx-brick`, trial `1958787893`, `--audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128`) | 1 | 70 s | FAIL — **Downward Brick 0 correction discrepancy collapsed by ~6 orders of magnitude** (`precommit.Q...downward.stages.0.sigma.rf_weights`: **`5.96e-8`**, published **`3.00e-11`**, `candidate_weight`: **`3.64e-12`**). Remaining gap is the uniform `+1` sample count across all 9 banks (B0 `45/46`, `46/47`; B1 `65/66`, `66/67`) and `sigma.1.x` (`max_abs=1.0` B0 / `7.48` B1). |
+| `3_parity_summit` (`--four-cortices`) | 1 | 67 s | FAIL — **Downward Brick 0 correction discrepancy collapsed further** (`precommit.Q...downward.stages.0.sigma.rf_weights`: **`1.64e-9`**, published **`8.21e-13`**, `candidate_weight`: **`8.28e-13`**). Remaining gap is the uniform `+1` across all 9 banks (B0 `45/46`, `46/47`; B1 `49/50`, `50/51`) and `sigma.1.x` (`max_abs=1.0` B0 / `7.48` B1). |
+
+### Per-brick `execute_s` comparison (place-row bracket filtering effect)
+
+| Brick | `6d2c5a9616` `--four-cortices` `exec` (s) | `500323f43e` `--four-cortices` `exec` (s) | Delta (ms) |
+|---|---:|---:|---:|
+| B0 | 1.612 | 1.613 | +1 |
+| B1 | 1.869 | 1.833 | -36 |
+| B2 | 1.925 | 1.890 | -35 |
+| B3 | 1.949 | 1.898 | -51 |
+| B4 | 1.960 | 1.912 | -48 |
+| B5 | 1.962 | 1.915 | -47 |
+| B6 | 1.995 | 1.937 | -58 |
+| B7 | 1.992 | 1.938 | -54 |
+| B8 | 1.997 | 1.937 | -60 |
+| B9 | 2.149 | 2.033 | -116 |
+
+Packed bracket filtering trimmed `35–116 ms`/brick steadily across B1–B9 and lowered `mlx_pk` by `130.8 MiB` (`4,182.3 → 4,051.5 MiB`).

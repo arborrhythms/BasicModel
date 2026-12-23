@@ -79,6 +79,8 @@ def test_makefile_requires_speed_gate_for_submission():
     root = Path(__file__).resolve().parents[1]
     makefile = (root / 'Makefile').read_text()
     assert '\nspeed_gate :' in makefile
+    assert 'SPEED_GATE_BEST_WPS' in makefile
+    assert 'SPEED_GATE_RATIO ?= 0.95' in makefile
     assert '--min-words-s' in makefile
     for target in ('push :', 'submit :', 'push_check :'):
         line = next(l for l in makefile.splitlines() if l.startswith(target))
