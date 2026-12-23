@@ -1448,3 +1448,31 @@ def test_pump_clock_stops_even_if_only_one_terminal_mask_arrives():
     stopped = torch.tensor([False, True, False, False])
     assert pump_lanes(present, closed, (None, None, stopped)).tolist() == [False, False, True, False]
     assert not pump_lanes(present, closed, (None, None, stopped | ~closed)).any()
+
+
+def test_ring_reuses_bank_without_learning_an_extra_read():
+    from types import SimpleNamespace as NS
+    from SparseGraph import opening_samples
+    from SigmaPiOperator import Operator
+    banks = [Operator(torch.eye(2), lazy=True, record=True) for _ in range(9)]
+    for op in banks:
+        op.bounded_samples = op.pump_only = True
+        op.sample_mass = op.sample_live = None
+    layers = [NS(_graph_matrix=NS(op=op)) for op in banks]
+    store = NS(orders=layers[1:5], field_pi=layers[5:])
+    owner = NS(order_zero=layers[0], _concept_allocator=NS(layer=lambda _: store))
+    x = torch.ones(2, 2, 2)
+    with opening_samples(owner):
+        for op in banks:
+            op.forward(x)
+        for op in banks[1:]:
+            op.forward(x)
+    for i, op in enumerate(banks):
+        op.forward(8 * x)  # auxiliary read between opening and first contact
+        op.sample_live = torch.tensor(True)
+        op.forward(x)
+        op.sample_live = None
+        op.forward(4 * x)  # replay materialization before publication
+        count = 2 + int(i != 0)
+        assert op.sample_mass == count
+        assert torch.equal(op.samples[0][0], torch.full((2, 2), float(count)))

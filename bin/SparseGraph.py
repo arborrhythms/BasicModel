@@ -485,7 +485,7 @@ class _WindowRead(torch.autograd.Function):
         with torch.autocast(current.device.type, enabled=False):
             y = paired(bank.current_weight, current.float()) + paired(bank.suffix_weight, suffix.float())
         y = y.to(current)
-        if op.samples is not None and not torch.compiler.is_compiling():
+        if not torch.compiler.is_compiling() and op.observing:
             # Oja still sees the full input including masked source orders.
             mean = current.flatten(1, 2).mean(1)
             sample = mean.new_zeros(bank.layer.nInput, 2)
@@ -563,7 +563,7 @@ class Sigma:
         op = products.op
         rf = products.routes() if not torch.is_grad_enabled() else None
         y, xm, ym = fn(x, addresses - self.layer.source_range[0], op.weight, op.narrow, held is not None, rf)
-        if op.samples is not None and not torch.compiler.is_compiling():
+        if not torch.compiler.is_compiling() and op.observing:
             op.record_sample(xm.detach(), ym.detach())
         suffix = source.new_zeros(self.suffix_weight.size(1), source.size(1), 1, 2)
         suffix[0, ..., 0] = 1.
@@ -605,7 +605,7 @@ class Sigma:
                 lanes.index_add_(0, self.ids, current)
                 lanes[self.layer._bias_column:] = suffix
                 held.append(HeldOrder(lanes.detach(), sums.detach(), None, current.detach(), reference))
-            if self.op.samples is not None and not torch.compiler.is_compiling():
+            if not torch.compiler.is_compiling() and self.op.observing:
                 sample = mean.new_zeros(self.layer.nInput, 2)
                 sample.index_add_(0, self.ids, mean)
                 sample[self.layer._bias_column:] = suffix.mean((1, 2))
@@ -719,7 +719,7 @@ class Pi:
                 pool = op.weight[op.narrow:]
                 op._pool_sign = pool.sign()
                 op._pool_mandatory = torch.where(pool.abs() >= 1., op._pool_sign, 0.)
-            record = record_sample and op.samples is not None and not torch.compiler.is_compiling()
+            record = record_sample and not torch.compiler.is_compiling() and op.observing
             fn = core_fn if core_fn is not None else _pi_eval_core
             result = fn(
                 field, op.weight[op.narrow:], op.indices, op.weights,
@@ -934,6 +934,21 @@ def adopt(banks, shrink, *, updates=None):
 
 
 @contextmanager
+def opening_samples(owner):
+    """Authorize the initial field and its upper-order refinement only."""
+    store = owner._concept_allocator.layer(0)
+    banks = [layer._graph_matrix.op for layer in (owner.order_zero, *store.orders, *store.field_pi)
+             if hasattr(layer, '_graph_matrix') and getattr(layer._graph_matrix.op, 'pump_only', False)]
+    try:
+        for op in banks:
+            op.pump_only = False
+        yield
+    finally:
+        for op in banks:
+            op.pump_only = True
+
+
+@contextmanager
 def prepared(model):
     owner = model._concept_owner()
     store = owner._concept_allocator.layer(0)
@@ -958,6 +973,8 @@ def prepared(model):
                 if getattr(model, 'no_backprop', False):
                     op = layer._graph_matrix.op
                     op.bounded_samples = True
+                    op.pump_only = bool(getattr(model, 'rounds_per_commit', 0)
+                                        and getattr(model, '_packed_replay', None))
                     op.sample_mass = op.sample_live = None
                 installed.append(layer)
         if not store.symbol_table.covered and all(
@@ -970,5 +987,6 @@ def prepared(model):
     finally:
         for layer in installed:
             op = layer._graph_matrix.op
+            op.pump_only = False
             op.sample_mass = op.sample_live = op.samples = None
             del layer._graph_matrix

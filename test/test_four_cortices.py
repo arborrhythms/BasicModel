@@ -348,3 +348,35 @@ def test_first_contact_is_local_to_the_rising_lane():
     assert choice['action'].tolist() == [scores.size(1), 3]
     assert choice['push'].tolist() == [False, True]
     assert choice['probability'].isfinite().all()
+
+
+def test_summit_silence_is_local_to_the_read_root():
+    """Identical pooled AC states can describe different readable words."""
+    from AttentionRF import SummitMotor
+    from LocalLearning import LocalTrainingStep
+    motor = SummitMotor(8, 4)
+    motor.install_content(16)
+    hidden = torch.ones(2, 8)
+    address = torch.tensor([3, 9])
+    pending = SimpleNamespace(state=hidden, active=torch.ones(2, dtype=torch.bool),
+                              terminal=lambda x: x)
+    def lesson(cost, quiet):
+        session = LocalTrainingStep(.003)
+        motor.teach(pending, cost, session.answer, address=address, silence=quiet)
+        for p, value in session.resolve().items():
+            p.copy_(value)
+
+    lesson(torch.ones(2), torch.tensor([False, False]))
+    speaking = motor(hidden, address)
+    assert speaking.gt(0).all()
+    for _ in range(8):
+        lesson(torch.tensor([1., 0.]), torch.tensor([True, False]))
+    pressure = motor(hidden, address)
+    assert pressure[0] == 0 and pressure[1] > 0
+    assert torch.equal(motor(hidden, address.flip(0)), pressure.flip(0))
+    from Proprioception import MotorJunctions
+    writes = MotorJunctions(address[:, None], torch.ones(2, 1), torch.zeros(2, 3), pressure)
+    issued = motor.express(writes, pending.active)
+    assert issued.pressure.gt(0).all()
+    assert issued.activity[:, 0].tolist() == [0., 1.]
+    assert motor.express(writes, ~pending.active).pressure[0] == 0

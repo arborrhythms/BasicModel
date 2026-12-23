@@ -1632,6 +1632,7 @@ class Attends:
             if getattr(net, 'cortex', None) is not None and s.has_act:
                 n = net.width + len(net.motor.query.rf_indices) + 1
                 viterbi_carry = viterbi_carry._replace(
+                    motor_address=inputs.current.new_full((B_init * segments,), -1, dtype=torch.long),
                     motor_sum=inputs.current.new_zeros(B_init * segments, n, dtype=torch.float32))
             session.begin_online(net, B_init * segments)
             if parallel:
@@ -1851,7 +1852,8 @@ class Attends:
             motor_args = (self, committed_inputs, snapshot_tree, buffer, encoded, acting_now, cur_live, writing)
             buffer, motor_feedback, motor_trace = GraphPump.act(*motor_args)
             if local_costs and motor_trace is not None:
-                viterbi_carry = viterbi_carry.accumulate_motor(episode, encoded, motor_trace, writing)
+                viterbi_carry = viterbi_carry.accumulate_motor(
+                    episode, encoded, motor_trace, writing, s.attention_network.cortex.motor_address(snapshot_tree, leaf))
             # The push and rule masks select the writes on each stream.
             pushed = {}
             column = (rounds.turn - 1).expand_as(rule)
@@ -3314,7 +3316,7 @@ class Attends:
         if summit is not None:
             # Preserve stable menu addresses for replay. The grammar cannot
             # request either sensory intake or motor pressure.
-            drive = net.motor(hidden)
+            drive = net.motor(hidden, summit.motor_address(held_stack, leaf) if s.has_act else None)
             drive = torch.where(has_motor_room, drive, 0.) if s.has_act else torch.zeros_like(drive)
             if len(options['pipeline']) == 3:
                 options['pipeline'] += (False, None)

@@ -6771,7 +6771,9 @@ class BasicModel(BaseModel):
         from ConceptSpread import open_prediction
         from FamiliarTier import open_sentence
         self._definition_fold_field = None
-        activated_out = open_sentence(self, sid, present, device_rows=True, return_evidence=True)
+        from SparseGraph import opening_samples
+        with opening_samples(owner) if getattr(self, 'rounds_per_commit', 0) else nullcontext():
+            activated_out = open_sentence(self, sid, present, device_rows=True, return_evidence=True)
         activated, activated_scores = (None, None) if activated_out is None else activated_out
         open_prediction(self, present, sid=sid)
         from DefinitionFold import prepare as prepare_definitions

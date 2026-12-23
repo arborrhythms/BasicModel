@@ -346,7 +346,16 @@ class Temporal(NamedTuple):
         silence = self.live.new_tensor([w == '' for w in words])
         if self.context is not None and getattr(model, 'no_backprop', False) and model.training:
             weight = model.outputSpace.motor_network.temporal_selection
-            mask = self.live & ((positive & self.live).any(-1) | silence)[:, None]
+            if getattr(model.attention_network, 'cortex', None) is not None:
+                # With two temporal sources, rejection teaches their
+                # relation (e.g. a mismatch with the previous form). A lone
+                # word cannot teach a choice between present and past.
+                competing = self.live.sum(-1) > 1
+                model._inverse_session.motor_silence = silence & ~competing
+                temporal_silence = silence & competing
+            else:
+                temporal_silence = silence
+            mask = self.live & ((positive & self.live).any(-1) | temporal_silence)[:, None]
             err = (positive.float() - self.scores.sigmoid()) * mask
             model._inverse_session.answer(weight, torch.zeros_like(weight).index_add(
                 0, self.context, err.to(weight)))

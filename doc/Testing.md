@@ -17472,3 +17472,141 @@ older than this round:
   policy in this fixture, or the test looks for it where it no longer lands. Which of the two I
   did not establish.
 - The five skips are the suite's own `slow -- set RUN_SLOW=1` gate, not new.
+
+## Summit silence and ring observation ownership (d97d8a49a3)
+
+CPU, one OpenMP thread. Four cortices remain opt-in. In a separate
+worktree I changed only the model XML default to true. The audit stopped
+after 34 passes and one failure in 290.79 s. In
+`test_act_accumulates_brush_strokes_across_rounds_and_the_output_earns_credit`
+the scripted sequence still contained `act` at the first assertion. It
+assumes a selectable motor turn. The switch needs a separate test of the
+unconditional schedule before changing the default.
+
+### A readable word can be declined
+
+In a restored speaker, `This`, `Felix` and `Ciao` produced identical
+six-tick pressure traces. The pooled STM features lost distinctions that
+the actual roots retained. The error magnitude also had no polarity. An
+incorrect sound on a silent target increased pressure while teaching the
+shared present/past selector to decline other words.
+
+AC now retains a sparse feature for the addressed STM percept (the
+proposed leaf before a root is available). SummitMotor learns its signed
+contribution from the final sentence error. The most recent valid source
+owns the correction. A learned refusal paints zeros. A cold head still
+leaves the canvas untouched. There is no target input during inference.
+This tests a single readable word. It does not establish selective
+silencing of every source in a multiword utterance.
+
+| Fresh Teacher run | Delayed | Forms | Echo | Felix | Age |
+|---|---:|---:|---:|---:|---:|
+| Original default-off model with explicit Summit | 8/8 | 8/8 | 19/19 | 10/11 | 1.00 |
+| Intermediate change suppressing all temporal silence credit | 8/8 | 4/8 | unreached | unreached | 0.70 |
+| Restored temporal learning for competing sources | 8/8 | 8/8 | 19/19 | 10/11 | 1.00 |
+
+The last fresh course certified on reload in 109.16 s. All four near
+matches need the previous form for comparison. In an earlier isolated
+test the unit update left 0.00064 pressure after twelve lessons. With
+the revised signed step, twelve single-example `Teacher.teach_stage`
+lessons on `Question("This", "")` with `getOptimizer(lr=.003)` changed
+the answer from `This` to empty by lesson two. By lesson eight all six
+drive values were exactly zero. At lesson twelve both `Felix` and
+`Ciao` still echoed. This reverses the chart target for `This`, so test
+the full echo chart on a separate restore with a disjoint lesson.
+
+### Pump observation scope
+
+A CPU stack trace showed one opening read of Sigma 0 and two of the upper
+banks (`open_sentence` and `stash_refinement`). The recurrent body has
+one shared live predicate. Retaining the sums previously authorized
+additional observations from arbitrary calls to the same operators.
+Prepared fixed-ring banks now authorize opening and live pump reads only.
+The regression injects extra reads on both sides of the pump and checks
+the actual sums and counts across all nine banks. No offset is subtracted.
+
+CPU reproduction commands from the BasicModel checkout follow. The MLX
+wheel used here was 0.33.0. Only the parity subprocesses use the CPU
+device override. The trial identifies the supplied diagnostic input.
+
+```sh
+export BASICMODEL_DEVICE=cpu OMP_NUM_THREADS=1 BASIC_AUTOLOAD=0 MODEL_COMPILE=none MODEL_AMP=off PYTHONPATH=bin:test
+out=$(mktemp -d)
+python bin/Teacher.py --model data/MM_early.xml --output "$out/course" --gate --epochs 2 --min-age 1.00 --four-cortices
+python test/check_trained_silence.py "$out/course"
+mkdir "$out/cpu"
+printf 'import mlx.core as mx\nmx.set_default_device(mx.cpu)\nassert mx.default_device() == mx.cpu\n' > "$out/cpu/sitecustomize.py"
+parity() {
+  python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128 "$@"
+}
+PYTHONPATH="$out/cpu:$PYTHONPATH" parity --unfused-mlx --out "$out/fp"
+PYTHONPATH="$out/cpu:$PYTHONPATH" parity --unfused-mlx --cpu-bf16 --out "$out/bf"
+python -m pytest -q test/test_{four_cortices,attention_rf,motor_cortex,output_percept_pyramid,reference_close,metal_gates,resident_mlx,viterbi_sigmapi,inverse_sigma_pi,push_gate,item135_symbol_access,doc_links,document_covers}.py
+```
+
+| CPU unfused replay | Brick | Sigma 0 | Each upper bank and Sigma 1 cursor | Sequential reconstruction | Replay reconstruction |
+|---|---:|---:|---:|---:|---:|
+| fp32 | 0 | 45 | 46 | 0.6926095486 | 0.6926096678 |
+| fp32 | 1 | 65 | 66 | 0.8916445971 | 0.8916445971 |
+| bf16 | 0 | 45 | 46 | 0.6927105188 | 0.6927105784 |
+| bf16 | 1 | 65 | 66 | 0.8916456699 | 0.8916456103 |
+
+Both commands exited 1. Counts, journal shapes, ring and stroke digests
+matched in both modes, before and after the observation guard.
+The first contact brings the opening counts to 2 and 3. The scan then
+adds 43 of 74 ticks and 63 of 82 ticks. Sigma 1 accumulated input
+differences peaked at 9.54e-7 and 2.62e-6. Both parameter digests
+differed in each run. Brick 1 fp32 Sigma 0 input still differed by
+0.115385. CPU did not reproduce the Metal extra observation, so the
+Metal cause and strict parity remain open.
+
+Antigravity should run the same `parity` function in a fresh ArborStudio
+shell with the normal MLX package, without the CPU override. Compare
+`Scan clocks` opening, increments, and `Pump clocks` against the table
+to distinguish an opening read, live increment or late publication.
+Use new output paths for each run.
+
+```sh
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 PYTHONPATH=/private/tmp/arbor-mx:bin:test
+out=$(mktemp -d)
+parity --out "$out/default"
+parity --four-cortices --out "$out/summit"
+parity --unfused-mlx --out "$out/unfused"
+BASICMODEL_MLX_SUPERSTEP=1 parity --out "$out/single"
+MLX_MAX_FUSE_DISTANCE=8 parity --out "$out/fuse8"
+make speed_gate
+```
+
+The 249.11 words/s baseline belongs to the previous Metal run. Require
+at least 236.65 words/s on this revision before main submission.
+
+### Trained silence check
+
+The first proposed control, `Aster`, failed the standalone echo precondition.
+The chart teaches its recognition in context. On a separate restore of
+the same certified student, [the motor check](../test/check_trained_silence.py)
+verified an initially readable single digit outside the echo chart.
+`7` returned `7` before the lesson and the empty string after twelve
+presentations. The 19 unchanged echo prompts still scored 19/19 in that
+same student. Both the motor unit regression and the scoped nine-bank
+regression passed (2 passed in 4.33 s).
+
+### CPU suite and default decision
+
+The initial requested suite ran during development with 366 passes
+and four automatic artifact skips in 697.71 s. Rechecking the final
+four-cortex, resident MLX, documentation and symbol-access suites gave
+262 passes in 56.86 s. The test registry has no producer for
+`mtm_reidentification`. To exercise all four assertions directly I
+ran the same command with `-p no:phase_artifacts`. In isolation,
+`test/test_reference_close.py` returned 21 passed and 4 failed in
+11.32 s. The identical four cases also failed at line 240 on the
+unchanged parent d97d8a49a3 in 5.31 s. These require independent
+reidentification work. No test expectations or registry entries changed.
+
+The complete final rerun with the artifact plugin disabled executed
+371 tests in 184.97 s. There were 367 passes, the same four failures
+and zero skips or xfails. The trained-silence check also passed on the
+independently trained parent checkpoint with the new motor input
+initialized to zero. Both speakers learned to decline `7` and retained
+19/19 echo.
