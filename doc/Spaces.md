@@ -10,10 +10,11 @@
 
 > **Names and implementation.** PartSpace (also called WholeSpace) holds
 > both parts and the wholes they form. PropertySpace analyzes properties.
-> Its current Python class is `WholeSpace` and its model attribute is
-> `model.wholeSpace`. The planned `architecture` flag must let the model
-> omit PropertySpace entirely from the graph and runtime when disabled.
-> The implementation remains available when enabled.
+> The model owns `model.propertySpace` when `architecture.propertySpace`
+> is true (the default). The Python alias `WholeSpace` and the accessor
+> `model.wholeSpace` remain for compatibility with older callers. With the
+> flag off, the aligned serial reader uses the same letter, digit and
+> primitive runs as InputSpace and omits the property module and its reads.
 
 > **Terminology (one noun per space).** A **percept** is a PartSpace or
 > PropertySpace thing, dimensionally embedded and extensional; its two subtypes
@@ -1698,7 +1699,7 @@ It is perceptual and therefore strictly upstream of concepts and symbols.
 
 **Owned state.**
 
-- Today each model owns exactly one `model.wholeSpace`, whose `subspace.what` is
+- Each enabled model owns one `model.propertySpace`, whose `subspace.what` is
   the canonical whole-percept/property codebook at width `nDim`. Every
   ConceptualSpace stage, the byte cut, word fills, lessons and attention read
   this same inventory. `bindingDepth` counts ConceptualSpace stages and

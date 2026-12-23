@@ -69,7 +69,7 @@ Human experience has five dimensions in this model. Three locate an event in spa
 
 PartSpace holds both parts and the wholes they form, so WholeSpace is another name for PartSpace. In *Cat*, PartSpace records the letters *C*, *a*, *t* in order and the word they form. PropertySpace reads the same field and identifies a run of three letters and an initial capital.
 
-The planned `architecture` flag controls PropertySpace alone. When disabled, property analysis must add no graph nodes or runtime work. See [Spaces](Spaces.md#propertyspace) for the current implementation.
+`architecture.propertySpace` defaults to true. When disabled, PartSpace still reads its units, and property analysis must add no graph nodes or runtime work. See [Spaces](Spaces.md#propertyspace) for the current implementation.
 
 ##### 2.1.1.1 PartSpace (bottom-up synthesis)
 

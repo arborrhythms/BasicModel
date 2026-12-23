@@ -3363,8 +3363,8 @@ ranking, the selected inverse and recomposition use the same proposed context,
 without reading an input journal, live STM or desired output. The proposals are
 temporary tensors of the walk and allocate no memory row.
 
-Every configuration owns one `wholeSpace`. Conceptual stages and ramsification
-slots still follow `bindingDepth`; their property readers share this inventory.
+With `architecture.propertySpace` enabled, conceptual stages and ramsification
+slots share one `propertySpace` inventory regardless of `bindingDepth`.
 Identity keys remain native identities.
 
 ### Gradients and choices

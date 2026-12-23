@@ -18117,3 +18117,83 @@ Verified `architecture.propertySpace` gating (`default="true"`) and `WholeSpace`
   - **`STEADY` (`B1–B9`):** **`249.76 w/s`** (`8,859` words in `35.470 s`; floor `240.75 w/s`; overall `225.81 w/s` across `9,852` words in `43.630 s`)
   - `B1–B9` avg `exec=1.919 s`, avg `out=2.022 s`, max `mlx_pk=4,051.5 MiB`, max `alloc=3,013.6 MiB`, max `drv=8,038.6 MiB`
   - `SPEED_GATE_BEST_WPS` remains `253.42`.
+
+## Item 0.9 dispatch, verbs and property-free reading
+
+Based on `cea8250d97` including Gemini’s `aaf1d64ebb`. These are local CPU
+results. The previous ArborStudio throughput belongs to the parent.
+
+| Change | Evidence |
+| --- | --- |
+| `0a323d720b` resident recording and ordered members | 103 passed in 75.04 s across Item 0.9 dispatch, resident MLX, Metal algebra and four MLX training tests for publication, draw order and writes. |
+| `a93d2c3c2b` grammatical verb, with `e29dcbe184` Pump diagnostics | 64 passed in 57.20 s including the three dispatch tests counted above. Covered both inverse precisions, the independent dense coefficient calculation and gradients, the observed pair and held-out operand, compiled control flow and recorded action contexts. |
+| `d158a1c2dd` inverse benchmark | Eager CPU masked round-trip relative errors of 4.87e-8 at width 64 and 5.12e-8 at width 256 per lane. |
+| `8630669eee` disabled PropertySpace | 66 passed in 50.60 s across the property gate, percept field compaction, meronomy, four cortices and corpus capacity. |
+
+**Recording.** A two-brick CPU scan counted 750 scalar tensor calls, 248
+gathers, 248 index selections and 202 dtype copies. The layout cache now
+covers 11 single-result operations. Repeated layouts reuse size, stride
+and dtype. Each operation still emits its own node and obtains fresh
+storage. Views still run against their actual storage. In 20 alternating
+CPU measurements after warmup, recording 125 repetitions of three
+scalar tensors, index selection, gather, dtype copy, matrix multiply,
+new zeros, sum and any took a median 44.31 ms on `78e11a163a` and
+15.62 ms with the cache (26,240 hits and 10 misses including warmup).
+This isolates 1,250 calls, not a full brick.
+
+The gate’s `mlx-native` backend records the recurrent round alone. Member
+observation occurs outside that page. `mlx-brick` already routes resident
+observation through `member_scan`. The host recurrence retains its order
+and agrees bit for bit with the previous norm wrapper. The resident
+lowering test checks carries at lengths 1, 16, 81 and 160. Neither changing
+the default backend nor bypassing graph recording was necessary.
+
+**Verb.** The [grammar relation](Architecture.md) uses the delayed operand
+and the observed endpoint for the two teacher directions. Object and group
+reflections act on the verb coefficients. The state needs no masked linear
+solve. The former PCG comparison is replaced by independent bisection on
+the new map, including exact absence. The separate continuous
+`HouseholderTemporalVerb` experiment is unchanged. Old readout tensors fit
+the parameter layout but the learned function has changed.
+
+**PropertySpace.** Construction alone missed failures in unit staging,
+property signatures, the reference bank and opening attention. With
+`architecture.propertySpace=false`, the aligned serial CPU fixture ran
+evaluation and training on two texts and changed a parameter. The device
+tiling matched InputSpace’s fallback over all 256 byte values. This does
+not certify every backend or a zero-cost compiled graph.
+
+**Repository checks.** The push gate, links, document covers and symbol
+access tests passed 185/185 in 53.18 s. Across the four pytest groups,
+415 distinct cases passed with no skips or expected failures.
+
+**Pump diagnostics.** `e29dcbe184` records the generator state immediately
+before and after each audited batch. At the first action difference,
+`first_choice` reports tick, lane, both actions, maximum score difference,
+legal mask agreement and, when available, equality of the actual
+exponential draws. A mismatched draw includes the earliest changed draw
+and any matching sequential tick for the full replay row. The probe only
+associates draws on a single Pump stream with a matching menu shape.
+It reads the history after publication. Strict comparison remains in force.
+
+For the Metal retest, use `test/check_ring_parity.py --engine mlx-brick
+--rounds 32 --unexplained-mass --audit-sigma-steps 128 --out PATH` once
+per arm, adding `--four-cortices` for Summit. Each output path must be
+new. Check Brick 0 exit and Brick 1 entry RNG before interpreting a
+tick-1 discrepancy. Different draws with the same scores and legal menu
+would implicate sampling. Identical draws call for tracing the score,
+menu, idle option and any supplied action. Gemini owns the live
+ArborStudio submission gates and Metal replay.
+
+Both local `resident-cpu` replays with the flags above exited 0 and
+matched sequential execution exactly for two bricks. This includes
+entry and exit RNG state, recorded draws, actions, scores and legal masks.
+Each arm drew a fresh trial and shared it only within its pair.
+
+| Arm | Brick 0 Sigma samples | Brick 1 Sigma samples | Brick 1 tick-1 actions in both runs |
+| --- | ---: | ---: | --- |
+| Default | 46 | 66 | [33, 57] |
+| Four cortices | 46 | 50 | [30, 55] |
+
+Both opened with [76, 76]. The previously reported Metal flip was absent
+on CPU. Its cause remains open.
