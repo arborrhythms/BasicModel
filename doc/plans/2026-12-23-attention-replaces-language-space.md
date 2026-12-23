@@ -17,8 +17,8 @@ Pairs with [FormalSpec §4](../FormalSpec.md), [Four Cortices](2026-12-22-attent
 
 | Owner | Responsibilities | Does NOT Own |
 | --- | --- | --- |
-| **`Model` (`BasicModel`)** | Owns `stm`, `mtm`, `ltm`, the Space stack (`inputSpace`, `partSpace`, gated `propertySpace`, `conceptualSpaces`, `symbolSpace`, `motorSpace`), and `attention`. Handles the symbolic subspace returned by `SymbolSpace.forward()`. Orchestrates the 3-phase cycle: `forward()` (Ascent) → `Summit()` → `reverse()` (Descent). | Chooser internals, attention cortex scoring, or `CognitiveState` mutation internals. |
-| **`Attention` (replaces `LanguageSpace`)** | Top-level non-Space module sitting **adjacent** to the percept/concept/symbol spaces and operating *on* the graph. Holds the **chooser** (`OperationSelectionLayer` / `MLPTransformChooser`), **attention networks** (`AttentionNetwork`, `AttentionRF` / `Cortex`, `OperatorCritic`), and **`CognitiveState`**. Called by `Model.Summit()` between `forward()` and `reverse()`. | `stm`, `mtm`, `ltm`, symbol graph weights, or `SymbolSubSpace` ownership. |
+| **`Model` (`BasicModel`)** | Owns **`ltm`** (not needed inter-sentence), the Space stack (`inputSpace`, `partSpace`, gated `propertySpace`, `conceptualSpaces`, `symbolSpace`, `motorSpace`), and `attention`. Handles the symbolic subspace returned by `SymbolSpace.forward()`. Orchestrates the 3-phase cycle: `forward()` (Ascent) → `Summit()` → `reverse()` (Descent). | Chooser internals, attention cortex scoring, `CognitiveState` mutation internals, `stm`, or `mtm`. |
+| **`Attention` (replaces `LanguageSpace`)** | Top-level non-Space module sitting **adjacent** to the percept/concept/symbol spaces and operating *on* the graph. Holds the **chooser** (`OperationSelectionLayer` / `MLPTransformChooser`), **attention networks** (`AttentionNetwork`, `AttentionRF` / `Cortex`, `OperatorCritic`), surviving live **operator kernels**, **`CognitiveState`**, **`stm`** (with `ClauseScope` flags and necessary `ChunkJournal` fields folded directly into the STM slot tensor, plus the shared per-lane `STMParse` tree), and **`mtm`** (one-step bidirectional read+write cache communicating with `Model.ltm` at brick boundaries). Called by `Model.Summit()` between `forward()` and `reverse()`. | `ltm`, symbol graph weights, or `SymbolSubSpace` ownership. |
 | **`SymbolSpace` / `SymbolSubSpace`** | Pure symbol graph (principal pass-through symbols + multi-member symbols). Returns the symbolic subspace from `forward()` for `Model` to hand to `Attention` at `Summit()`. | `languageLayer`, chooser, grammar policy, or `PartsOfSpeech` bookkeeping. |
 
 ### Input / Attention Duality
@@ -101,8 +101,8 @@ Comparing the current tree against the earliest handwritten baseline (`d5191b79a
 ## 4. Acceptance Checks
 
 1. `SymbolSpace` / `SymbolSubSpace` contains zero references to `languageLayer`, `OperationSelectionLayer`, `AttentionNetwork`, or `PartsOfSpeech`.
-2. `Model` owns `stm`, `mtm`, `ltm`, the Space stack, and `attention` (`Attention`), with `Model.Summit()` situated cleanly between `forward()` and `reverse()`.
-3. `Attention` owns `CognitiveState`, the chooser, and the attention networks, operating on the symbolic subspace passed from `Model`.
+2. `Model` owns `ltm`, the Space stack, and `attention` (`Attention`), with `Model.Summit()` situated cleanly between `forward()` and `reverse()`.
+3. `Attention` owns `CognitiveState`, the chooser, the attention networks, surviving live operator kernels, `stm` (with `ClauseScope` flags and necessary `ChunkJournal` fields folded into the STM slot tensor, plus the shared per-lane `STMParse` tree), and `mtm` (one-step bidirectional read+write cache to `Model.ltm`), operating on the symbolic subspace passed from `Model`.
 4. `PartsOfSpeech` formal arguments and operators live natively in the graph with zero duplicate host-side word-by-role tables.
 5. Full CPU suite (`test_push_gate.py`, `test_doc_links.py`, `test_document_covers.py`, `test_item135_symbol_access.py`, `test_four_cortices.py`, `test_output_walk.py`) and live `ArborStudio.local` `make age_gate speed_gate` pass (`exit 0`, `0` graphs/program/MLX rebuilds, `STEADY >= 95%` of `SPEED_GATE_BEST_WPS`).
 
@@ -112,4 +112,8 @@ Comparing the current tree against the earliest handwritten baseline (`d5191b79a
 2. **Surviving operator kernels (Ruled):** Live **inside `Attention`**.
 3. **Retiring the legacy generate walk (Ruled):** **Retire** `generate_policy_logits`, `generate_parameters()`, `chooser.generate_embedding`, `chooser.feature_projection`, `CategoryStack`, `ReconstructionStack`, and `LocalLearningSession.terminal_targets`. **Keep** the pyramidal mechanism that separates content and location to train error (`OutputPerceptPyramid` / motor field error).
 4. **`PartsOfSpeech` (Ruled):** **Keep** formal-argument and operator signals for the chooser; do not strip them prematurely. Complete integrating operators and parts of speech natively into the graph (evolving on top of words in `ConceptualSpace`, building on the existing order-1 formal arguments and order-2 operator concepts).
-5. **`ChunkJournal`, `ClauseScope`, `STMParse` ownership (Pending ruling):** Awaiting Alec's decision after clarifying their roles (all three are fixed-shape compiled-loop bookkeeping tensors beside `STMChunks`: `ClauseScope` = 10-bit clause/leaf-readiness flags per STM slot, `ChunkJournal` = per-step provenance & transaction ledger for closing/LTM publication, `STMParse` = static `PackedParse` tree trace of actions/targets/roots).
+5. **`STM`, `MTM`, `LTM`, `ChunkJournal`, `ClauseScope`, `STMParse` ownership (Ruled, Alec 2026-12-23):**
+   - Move **`STM`**, **`MTM`**, **`ClauseScope`**, **`ChunkJournal`**, and **`STMParse`** into **`Attention`**; leave **`LTM`** on **`Model`** (not needed inter-sentence).
+   - Fold `ClauseScope` flags (per-slot parse helpers, like parts of speech) and any necessary `ChunkJournal` per-slot metadata directly into the STM slot tensor, eliminating unnecessary 74-column per-step LTM transaction replay.
+   - Use **`MTM`** as the one-step bidirectional **read+write** cache communicating with `Model.ltm` at brick boundaries.
+   - Keep `STMParse` aligned with the STM forest (one shared per-lane pair table referenced by every STM root's `HEADS`, or unified directly with `STMChunks`'s tree representation).
