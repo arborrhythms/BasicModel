@@ -36,8 +36,8 @@ def test_graph_only_cortex_and_silent_drive():
     altered = e._replace(fields=e.fields + 1, proprio=e.proprio + 1, percepts=e.percepts + 1)
     assert torch.equal(h, ac(x, z, altered))
     assert h.shape == (2, 200) and ac.read.rf_indices.shape == (32, 8)
-    assert h[:, :64].view(2, 16, 4)[:, -1, 0].eq(1).all()
-    assert h[:, 64:128].view(2, 16, 4)[:, 0, :2].eq(1).all()
+    torch.testing.assert_close(h[:, :64].view(2, 16, 4)[:, -1, 0], torch.full((2,), 0.9), atol=1e-6, rtol=1e-6)
+    torch.testing.assert_close(h[:, 64:128].view(2, 16, 4)[:, 0, :2], torch.full((2, 2), 0.9), atol=1e-6, rtol=1e-6)
     assert not mc(h).any()
     pending = SimpleNamespace(state=h, active=torch.ones(2, dtype=torch.bool), terminal=lambda a: a)
     mc.teach(pending, torch.ones(2), lambda p, d: p.add_(d))
@@ -292,4 +292,45 @@ def test_summit_forest_covers_each_frontier_before_content_credit():
     patterns = (torch.arange(8)[:, None] >> bit) % 2
     assert torch.equal(critic.cost_pi[:, :, :3], (2. * patterns - 1).expand(3, -1, -1))
     assert torch.count_nonzero(critic.cost_pi[:, :, 3:]) == 0
+
+
+def test_attention_cortex_dual_world_modulation():
+    from AttentionRF import Cortex
+    from LookNetwork import Encoded
+    from SensoryCortex import conjunction
+    from SensoryField import combine_top_down, world_weight
+    rows = 32
+    ac = Cortex(SimpleNamespace(rows=rows, order_caps=(16, 16)))
+    e = Encoded(None, torch.zeros(1, 8), None, None, None)
+    def canopy_for(world_val, mind_val, *, beta, alpha):
+        w = torch.full((1, rows, 2), world_val)
+        m = torch.full((1, rows, 2), mind_val)
+        h = ac(w, m, e, beta=beta, alpha=alpha)
+        return h[:, :64].view(1, 16, 4)[:, -1, :2]
+    torch.testing.assert_close(canopy_for(1., 0., beta=0.1, alpha=0.0), conjunction(torch.ones(1, 2), torch.zeros(1, 2), 0.1))
+    torch.testing.assert_close(canopy_for(1., 0., beta=0.1, alpha=0.0), torch.full((1, 2), 0.9))
+    torch.testing.assert_close(canopy_for(1., 1., beta=0.1, alpha=0.0), torch.ones(1, 2))
+    torch.testing.assert_close(canopy_for(0., 1., beta=0.1, alpha=0.0), torch.zeros(1, 2))
+    expected_alpha = combine_top_down(torch.zeros(1, 2), torch.ones(1, 2), b=world_weight(0.1), alpha=0.5)
+    torch.testing.assert_close(canopy_for(0., 1., beta=0.1, alpha=0.5), expected_alpha)
+    torch.testing.assert_close(expected_alpha, torch.full((1, 2), 0.5 / (9.0 + 1.0 + 0.5)))
+
+
+def test_multi_head_attention_combines_ideas_into_state():
+    from AttentionRF import SummitHeads
+    from SensoryField import blend_errors, world_weight
+    bank = SummitHeads(8, 4, 2, 2)
+    basis = (torch.eye(4), torch.eye(4))
+    idea = torch.zeros(1, 2, 4)
+    idea[0, 0, 0] = 1.0
+    idea[0, 1, 1] = 1.0
+    order = torch.zeros(1, 2)
+    combined = bank.project(idea, order, basis)
+    assert combined[0, 0, 0] == 1.0 and combined[0, 1, 0] == 1.0
+    assert combined[0, 2, 0] == 0.0 and combined[0, 3, 0] == 0.0
+    evidence = torch.zeros_like(combined)
+    evidence[0, 0, 0] = 1.0
+    z, e_mind, _ = blend_errors(evidence, combined, b=world_weight(0.1), alpha=0.0)
+    assert z[0, 0, 0] == 1.0 and e_mind[0, 0, 0] == 0.0
+    assert z[0, 1, 0] == 0.0 and e_mind[0, 1, 0] == -1.0
 

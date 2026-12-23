@@ -78,6 +78,14 @@ $$
 |e_{\text{world}}| = |z - I| \le \frac{\max(1, \alpha_{\text{mind}})}{\alpha_{\text{world}} + 1 + \alpha_{\text{mind}}}.
 $$
 
+### Multi-head combination into `.state`
+
+When Summit Attention emits $H$ `(idea_h, order_h)` heads (configured via `architecture.attentionHeads`, default `1`, CLI `--attention-heads`), those heads are combined without winner-take-all (`amax_h` per pole across the projected order-interpolated focus) into a single top-down attention field $O$. That combined attention is what meets $I$ in $s(I, O) = (z(I, O), e_{\text{mind}})$ and is recorded on `.state`, while the individual heads remain preserved in Order-0 Proprioception for round $t + 1$.
+
+### Dual modulation of Attention Cortex (`AC`) and the consciousness parallel
+
+Under a tentative parallel, **consciousness** corresponds to the **Cognitive State** — encompassing the **Conceptual State (`CS`)**, **Short-Term Memory (`STM`)**, and **Medium-Term Memory (`MTM`)** — which places **Sensory Cortex (`PS`)** and **Reconstruction Cortex (`RC`)** inside **`PerceptualSpace`**. In that pairing, **Attention Cortex (`AC`)** is the **conceptual dual of Sensory Cortex (`PS`)**: just as `PS` blends bottom-up sensation $I$ with top-down attention $O$ via $z(I, O)$, `AC` modulates the world-lifted conceptual field (`current`) against the mind's held conceptual state (`prior`) using the **exact same $(\alpha_{\text{world}}, \alpha_{\text{mind}})$ quadratic/rational parameters** (`SensoryField.combine_top_down`).
+
 ### Lossless invertibility (preserving known will)
 
 Both our own will $(O, \alpha_{\text{mind}})$ and world openness $(\alpha_{\text{world}})$ stay explicitly inside $s(I, O)$. For any $\alpha_{\text{world}} > 0$, $(I, O)$ is recovered uniquely from $s = (z, e_{\text{mind}})$:

@@ -3202,7 +3202,9 @@ class Attends:
                 else:
                     session = getattr(self.model, '_inverse_session', None)
                     submit = session.expectation if net.training and session is not None and session.active else None
-                    hidden = summit(*cognitive.conceptual_fields(), encoded, submit, open_rows)
+                    hidden = summit(*cognitive.conceptual_fields(), encoded, submit, open_rows,
+                                    beta=self.model.expectation_beta,
+                                    alpha=float(getattr(self.model, 'attention_alpha', 0.0)))
                 if summit is not None:
                     field = net.encoding._geometry.take(inputs.current.transpose(0, 1))
                     contact, emphasis, heads = net.downward.read(hidden, field.transpose(0, 1), self._downward_basis)

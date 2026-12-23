@@ -1384,7 +1384,7 @@ class Teacher:
     def educate_to_age(cls, config, output, target, epochs=2, *, prepare=True, resume=None, baseline=None,
                        vocabulary=False, reinforce=None, guide_recall=True, prior_attempts=None,
                        review=True, batch_size=16, gate=False, reinforcement=None,
-                       no_backprop=True, sigma_pi_cost_critic=True, activation_placement=False, attention_downward=False, four_cortices=False):
+                       no_backprop=True, sigma_pi_cost_critic=True, activation_placement=False, attention_downward=False, four_cortices=False, attention_heads=None):
         """Train the first unmet lesson, then certify advances on fresh students."""
         if not no_backprop:
             raise ValueError('noBackprop=false is retired. Omit it to use local learning.')
@@ -1397,8 +1397,10 @@ class Teacher:
         from data import Data
         if target not in {age for age, _, _ in chart()} or epochs < 1:
             raise ValueError('choose a measured target age and a positive epoch limit')
+        if attention_heads is not None and attention_heads < 1:
+            raise ValueError('attentionHeads must be positive')
         output.mkdir(parents=True, exist_ok=False)
-        if activation_placement or four_cortices or batch_size > 1:
+        if activation_placement or four_cortices or attention_heads is not None or batch_size > 1:
             # The saved recipe is used again for certification. Leave the user's XML untouched.
             from xml.etree import ElementTree
             xml = ElementTree.parse(config)
@@ -1408,6 +1410,11 @@ class Teacher:
                 if flag is None:
                     flag = ElementTree.SubElement(arch, 'fourCortices')
                 flag.text = 'true'
+            if attention_heads is not None:
+                heads_el = arch.find('attentionHeads')
+                if heads_el is None:
+                    heads_el = ElementTree.SubElement(arch, 'attentionHeads')
+                heads_el.text = str(int(attention_heads))
             if activation_placement:
                 for key in ('activationPlacement', 'NormalizePercepts'):
                     element = arch.find(key)
@@ -2126,6 +2133,8 @@ def main(argv=None):
     parser.add_argument('--activation-placement', action='store_true',
                         help='Use focused placement and normalized sparse orders during training and reload')
     parser.add_argument('--four-cortices', action='store_true')
+    parser.add_argument('--attention-heads', type=int, default=None,
+                        help='Number of idea/order heads emitted by Summit Attention (sets architecture.attentionHeads)')
     parser.add_argument('--sigma-pi-cost-critic', action='store_true', default=True,
                         help='Use the local per-operator Attention cost critic (always enabled)')
     parser.add_argument('--no-backprop', action='store_true', default=True, help='Local learning during age training and reload')
@@ -2263,7 +2272,8 @@ def main(argv=None):
                 batch_size=args.batch_size, gate=args.gate, resume=args.resume_early,
                 reinforcement=reinforcement,
                 activation_placement=args.activation_placement, attention_downward=args.attention_downward,
-                four_cortices=args.four_cortices)
+                four_cortices=args.four_cortices,
+                attention_heads=args.attention_heads)
         if not args.gate:
             print(report['status'], report.get('first_unmet', ''))
             return int(report['status'] != 'passed')

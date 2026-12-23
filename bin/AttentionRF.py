@@ -181,10 +181,15 @@ class Cortex(nn.Module):
         record = torch.cat((poles, address[..., None], strength[..., None]), -1)
         return torch.where(strength[..., None] > 0, record, 0.).flatten(1)
 
-    def forward(self, current, prior, encoded, submit=None, active=None):
-        field = current.detach().float()
+    def forward(self, current, prior, encoded, submit=None, active=None, *, beta=0.1, alpha=0.0):
+        from SensoryField import combine_top_down, world_weight
+        world = current.detach().float()
+        mind = prior.detach().float()
+        # Attention Cortex is the dual of Sensory Cortex: modulate the conceptual
+        # field by the world input using the same (alpha_world, alpha_mind) blend.
+        field = combine_top_down(world, mind, b=world_weight(beta), alpha=alpha)
         mass = field.sum(-1)
-        mismatch = (field - prior.detach().float()).abs().sum(-1)
+        mismatch = (world - mind).abs().sum(-1)
         score = mismatch + field.amin(-1) + (mass - 1.).relu()
         canopy = self.select(field, mass[:, -self.canopy:], self.rows - self.canopy)
         surprise = self.select(field, score, 0)

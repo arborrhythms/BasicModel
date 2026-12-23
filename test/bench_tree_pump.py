@@ -127,6 +127,8 @@ def main(native=None, warming=False):
                         help='pick an admission horizon from complete sentence endpoints')
     parser.add_argument('--drain-first', action='store_true')
     parser.add_argument('--four-cortices', action='store_true')
+    parser.add_argument('--attention-heads', type=int, default=None,
+                        help='Number of idea/order heads emitted by Summit Attention (sets architecture.attentionHeads)')
     parser.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument('--parallel-wff', action='store_true')
     parser.add_argument('--sigma-pi-cost-critic', action='store_true')
@@ -277,6 +279,14 @@ def run(args, parser, native, warming):
                 config = config.replace(f'<{key}>false</{key}>', f'<{key}>true</{key}>')
             else:
                 config = config.replace('<architecture>', f'<architecture><{key}>true</{key}>')
+    if args.attention_heads is not None:
+        if args.attention_heads < 1:
+            parser.error('--attention-heads must be positive')
+        import re
+        if re.search(r'<attentionHeads>\d+</attentionHeads>', config):
+            config = re.sub(r'<attentionHeads>\d+</attentionHeads>', f'<attentionHeads>{args.attention_heads}</attentionHeads>', config)
+        else:
+            config = config.replace('<architecture>', f'<architecture><attentionHeads>{args.attention_heads}</attentionHeads>')
     if args.rounds_per_commit:
         if args.rounds_per_commit < 0 or args.dynamic_batch_rounds or args.drain_first:
             parser.error('rounds-per-commit needs its own positive admission window')

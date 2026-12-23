@@ -384,6 +384,13 @@ def run(args):
                     parent, _, name = key.rpartition('/')
                     node = ET.SubElement(architecture.find(parent) if parent else architecture, name)
                 node.text = str(enabled).lower()
+            if args.attention_heads is not None:
+                if args.attention_heads < 1:
+                    raise ValueError('--attention-heads must be positive')
+                heads_node = architecture.find('attentionHeads')
+                if heads_node is None:
+                    heads_node = ET.SubElement(architecture, 'attentionHeads')
+                heads_node.text = str(int(args.attention_heads))
             config = args.out/'model.xml'
             xml.write(config, encoding='unicode')
             model, optimizer, device = _build_model_and_data(config, 'math_chain', args.seed)
@@ -508,6 +515,7 @@ if __name__=='__main__':
     parser.add_argument('--stage5', choices=('cost','bind'))
     parser.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument('--four-cortices', action='store_true')
+    parser.add_argument('--attention-heads', type=int, default=None)
     parser.add_argument('--normalize-concepts', action='store_true')
     parser.add_argument('--seed',type=int)
     parser.add_argument('--batch-size',type=int,default=4)

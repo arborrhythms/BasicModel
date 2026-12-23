@@ -4,12 +4,14 @@ Status: **Final design spec (2026-12-22).** Synthesizes Alec's Attention, three-
 
 ## 1. Canonical A / B / C `twoWayPump` Cycle
 
-The cognitive pump coordinates **four** bounded cortices around the Conceptual State (`CS`) and temporary memory (`STM`, `MTM`):
+The cognitive pump coordinates **four** bounded cortices around the **Cognitive State** (**tentative parallel with consciousness:** encompassing Conceptual State `CS`, `STM`, and `MTM`):
 
-- **Attention Cortex (`AC`):** determined from the graph activation (`CS`, including bias/surprise + sparse learned `Ports`). Read by Summit Attention.
+- **Attention Cortex (`AC`):** the **dual of Sensory Cortex (`PS`)**, determined from the graph activation (`CS`, including bias/surprise + sparse learned `Ports`) and modulated by the world-lifted input against the mind's held state using the same $(\alpha_{\text{world}}, \alpha_{\text{mind}})$ quadratic/rational parameters (`SensoryField.combine_top_down`). Read by Summit Attention.
 - **Motor Cortex (`MC`):** written unconditionally and non-blockingly from Summit Attention (`0 = silence`). Drains asynchronously to the world.
-- **Sensory Cortex (`PS`):** holds the **conjunction of top-down attention and bottom-up sensation** (`combine_top_down`, $z(I, O)$).
-- **Reconstruction Cortex (`RC`):** holds the **top-down inversion of cognition** used for reconstruction error — currently storing the initial open-awareness round, cleanly separated from `PS`. Enriching `RC` across successive attention rounds via coverage-weighted accumulation is deferred to [FutureWork](../FutureWork.md#sentence-end-global-input-reconstruction-from-look-alec-2026-12-22-future-work).
+- **Sensory Cortex (`PS`, in `PerceptualSpace`):** holds the **conjunction of top-down attention and bottom-up sensation** (`combine_top_down`, $z(I, O)$).
+- **Reconstruction Cortex (`RC`, in `PerceptualSpace`):** holds the **top-down inversion of cognition** used for reconstruction error — currently storing the initial open-awareness round, cleanly separated from `PS`. Enriching `RC` across successive attention rounds via coverage-weighted accumulation is deferred to [FutureWork](../FutureWork.md#sentence-end-global-input-reconstruction-from-look-alec-2026-12-22-future-work).
+
+Summit emits $H$ = `architecture.attentionHeads` (default `1`, CLI `--attention-heads`) `(idea, order)` head(s); those heads combine without winner-take-all (`amax_h` per pole) into the single top-down attention $O$ stamped into `.state` via $s(I, O) = (z(I, O), e_{\text{mind}})$.
 
 These four cortices operate across three phases:
 
