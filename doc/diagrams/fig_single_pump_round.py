@@ -40,7 +40,7 @@ def make():
         for x in centers:
             body.append(line(x, top, x, top + h, stroke=GRY_MID, sw=1.3, dash="5 5"))
         for i, text in enumerate(lines):
-            label(774, mid + 5 + 26 * (i - (len(lines) - 1) / 2), text, size=16)
+            label(774, mid + 5 + 26 * (i - (len(lines) - 1) / 2), text, size=15.5)
 
     body.append(rect(24, 110, width - 48, 64, BLUE_L, stroke=BLUE, rx=9))
     label(40, 150, "Opening", BLUE_DK, size=20, bold=True)
@@ -56,21 +56,21 @@ def make():
     stage(238, 136, "1   Ascent", ("Perception / Conception", "Symbolization"), TEAL_L, DARK_TEAL, (
         "Bottom-up reading / stimulus (cognition).",
         "Percepts + proprio lift via Π and Σ.",
-        "Writes narrowed state to Attention Cortex."))
+        "Writes co-emergent state to Attention Cortex."))
     message(0, 1, 294, "percepts + proprio", DARK_TEAL, "arrt")
-    message(1, 2, 342, "CS + surprise", DARK_TEAL, "arrt")
+    message(1, 2, 342, "CS (TD/BU) + surprise", DARK_TEAL, "arrt")
 
-    stage(388, 270, "2   Descent", ("Attention: Look, Act,", "Operator*"), PURP_L, PURP, (
-        "Top-down writing / response (imagination).",
-        "attention(): H heads → CS + Language op.",
-        "look(): projects CS → Sensory Cortex.",
-        "act(): outward TD/BU → Motor (after meet)."))
+    stage(388, 270, "2   Descent", ("Summit Attention:", "Heads, Op, Act"), PURP_L, PURP, (
+        "Summit: single unconditional Attention net.",
+        "Emits H heads → CS, Language op, Motor act.",
+        "look & act retired from discrete menu.",
+        "Descent extends heads; error ties in at C."))
     message(2, 3, 438, "cortex", PURP, "arrp")
     message(4, 3, 438, "STM / MTM", PURP, "arrp")
-    message(3, 1, 486, "attention(): H heads (idea, order)", PURP, "arrp")
-    message(3, 4, 534, "Language op", ORG, "arro")
-    message(1, 0, 582, "look(): expectation", DARK_TEAL, "arrt")
-    message(1, 5, 630, "act(): outward TD/BU (non-blocking)", RED_DK, "arrr")
+    message(3, 1, 486, "H heads (idea, order) [0 = open]", PURP, "arrp", size=12.5)
+    message(3, 4, 534, "Language op (Operator*)", ORG, "arro", size=12.5)
+    message(3, 5, 582, "Motor write (non-blocking, 0 = silence)", RED_DK, "arrr", size=12)
+    message(1, 0, 630, "extend() / expectation (reconstructs A)", DARK_TEAL, "arrt", size=12)
 
     stage(672, 108, "3   Rollover", ("Proprioception & reset",), GRY_L, BLUE, (
         "Attention outputs enter proprioception.",
@@ -82,10 +82,10 @@ def make():
     label(246, 841, "Check the transaction before updating weights and memory.", size=19)
 
     label(width / 2, 900,
-          "Ascent (cognition) and Descent (imagination) run in parallel from t ≥ 1   ·   Tick 0 Descent is open awareness",
-          GRY, size=17, anchor="middle")
+          "twoWayPump: A (Ascent ∥ Descent, Tick 0 open) → B (Summit: world + mind) → C (Descent ∥ Ascent, error tie-in; C(t) = A(t+1))",
+          GRY, size=15.5, anchor="middle")
     return spec_figure(width, height, "Single-pump cognitive round",
-                       "Three-cortex symmetry: Ascent writes Attention Cortex; Descent writes Sensory and Motor Cortices",
+                       "A/B/C twoWayPump with unconditional Summit Attention over Attention Cortex",
                        body)
 
 
