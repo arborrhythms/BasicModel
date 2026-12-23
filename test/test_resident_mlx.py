@@ -1391,3 +1391,60 @@ def test_order_zero_records_one_pump_mean_even_in_grad_enabled_trace():
     assert len(op.scan_events) == op.sample_count == 1
     assert op.scan_events[0] is op.sample_live
     torch.testing.assert_close(op.samples[0][0], x.mean((1, 2)), atol=0, rtol=0)
+
+
+def test_place_rows_follow_packed_brackets_without_renumbering():
+    from types import SimpleNamespace
+    from Places import sentence_rows
+    rows = list(range(544))
+    index = {i: {(i, i + 1)} for i in range(541)}
+    index[540].add((0, 3))
+    basic = SimpleNamespace(place_rows=SimpleNamespace(brackets=index))
+    delivery = SimpleNamespace(_sentence_slots=(('abc', 'x'), ('y', 'ab')),
+                               _unit_span_fn=lambda raw: [(0, len(raw))])
+    # Pitch four. The three unindexed rows are always retained.
+    assert sentence_rows(basic, rows, delivery) == [0, 4, 540, 541, 542, 543]
+    assert sentence_rows(basic, rows, None) == rows
+    assert len(index) == 541
+
+
+def test_empty_tail_cannot_add_a_ninth_bank_clock_tick():
+    from types import SimpleNamespace
+    from SigmaPiOperator import Operator, counted_scan
+    banks = [Operator(torch.eye(2), lazy=True, record=True) for _ in range(9)]
+    value = torch.ones(2, 1)
+    for i, bank in enumerate(banks):
+        bank.bounded_samples = True
+        bank.sample_live = bank.sample_mass = None
+        if i:
+            bank.record_sample(value, value)
+
+    def advance(state):
+        turn, = state
+        live = turn < 45
+        for bank in banks:
+            bank.sample_live = live
+            bank.record_sample(value, value)
+        return (turn + live.long(),)
+
+    def repeat(step, state, count, session, *, standalone):
+        for _ in range(count):
+            state = step(state)
+        return state
+
+    first = advance((torch.zeros((), dtype=torch.long),))
+    counted_scan(SimpleNamespace(repeat=repeat), banks, advance, first, 74, None,
+                 standalone=False, shared_tick=True)
+    for i, bank in enumerate(banks):
+        expected = 45 + int(i > 0)
+        assert bank.sample_mass.item() == expected
+        assert torch.equal(bank.samples[0][0], value * expected)
+
+
+def test_pump_clock_stops_even_if_only_one_terminal_mask_arrives():
+    from SentenceAttends import pump_lanes
+    present = torch.tensor([True, True, True, False])
+    closed = torch.tensor([True, False, False, False])
+    stopped = torch.tensor([False, True, False, False])
+    assert pump_lanes(present, closed, (None, None, stopped)).tolist() == [False, False, True, False]
+    assert not pump_lanes(present, closed, (None, None, stopped | ~closed)).any()

@@ -349,13 +349,15 @@ def test_an_untaught_drive_starts_with_variance_above_indifference(tmp_path, mon
             assert bool((drive > 0).any()) and float(drive.var()) > 0
             # The stroke's power is ``tanh(score).relu()``: there is one.
             assert bool(((drive / SELECTION_SCALE).tanh().relu() > 0).any())
+        now, prior = motor.temporal_selection.detach().unbind(1)
+        assert (now > prior).all()
         assert not bool(peers.any())
     finally:
         model.End()
         model.symbolSpace.soft_reset()
 
 
-def _spoken(tmp_path, monkeypatch, *, declined, act):
+def _spoken(tmp_path, monkeypatch, *, declined, act, architecture=None):
     """Read ``alpha`` where silence is wanted and return what was said, what
     it costs against silence and what it costs against ``beta``. ``declined``:
     the motor has learned not to say the word. ``act``: one ``act`` is made
@@ -364,7 +366,7 @@ def _spoken(tmp_path, monkeypatch, *, declined, act):
     from What import What, WhatAnswer
     from reading_fixtures import SourceOrder, push_action, pushing
     from test_item17_places import nominate
-    model = _small_model(tmp_path, monkeypatch, rules="look done enqueue act")
+    model = _small_model(tmp_path, monkeypatch, rules="look done enqueue act", architecture=architecture)
     try:
         nominate(model, ("alpha", "beta"))
         motor = model.outputSpace.motor_network
@@ -413,7 +415,8 @@ def _spoken(tmp_path, monkeypatch, *, declined, act):
 
 
 @pytest.mark.usefixtures('taught_models')
-def test_silence_is_an_act_that_puts_out_zeros(tmp_path, monkeypatch):
+@pytest.mark.parametrize('architecture', [None, {'fourCortices': 'true'}])
+def test_silence_is_an_act_that_puts_out_zeros(tmp_path, monkeypatch, architecture):
     """Alec, 2026-12-22: "Silence should be produced by outputting zeros, not
     by a global power parameter", and where silence is wanted "we should not
     rely on the non-emission of action". A motor that has learned not to say
@@ -422,12 +425,12 @@ def test_silence_is_an_act_that_puts_out_zeros(tmp_path, monkeypatch):
     unpainted answer, and a motor that says the word is wrong."""
     from util import TheXMLConfig
     large = float(TheXMLConfig.training('unpaintedCharge')) / 2
-    text, silent, unsaid = _spoken(tmp_path / 'a', monkeypatch, declined=True, act=True)
+    text, silent, unsaid = _spoken(tmp_path / 'a', monkeypatch, architecture=architecture, declined=True, act=True)
     assert text.strip('\x00') == ''
     assert silent < 1.
-    _, untouched, _ = _spoken(tmp_path / 'b', monkeypatch, declined=True, act=False)
+    _, untouched, _ = _spoken(tmp_path / 'b', monkeypatch, architecture=architecture, declined=True, act=False)
     assert untouched > large
-    said, loud, wrong = _spoken(tmp_path / 'c', monkeypatch, declined=False, act=True)
+    said, loud, wrong = _spoken(tmp_path / 'c', monkeypatch, architecture=architecture, declined=False, act=True)
     # Said whole or letter by letter, as the untaught reading falls.
     assert 'alpha' in said.replace('\x00', '')
     assert silent < loud

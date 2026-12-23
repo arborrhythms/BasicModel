@@ -7436,7 +7436,7 @@ class OperationSelectionLayer(nn.Module):
     def choose_look(self, menu, can_look, *, replay_action=None,
                     rules=None, done_open=None, push_open=None, tree_open=None,
                     reverse_open=None, learned_legality=False, open_rows=None, draw=False, pipeline=None,
-                    balance_intake=False):
+                    balance_intake=False, intake_ready=None):
         """The compose loop's operator at one round: ``look`` (action 0,
         one look), ``done`` (action 1, the sentence closes) or a fragment
         (action ``2 + k`` for :attr:`fragment_kinds` ``[k]``, one look whose
@@ -7523,6 +7523,8 @@ class OperationSelectionLayer(nn.Module):
             scores = torch.cat((scores, menu.index_select(-1, self._push_menu_column)), -1)
             runs_push = self.operator_runs('enqueue')
             push_source = row_open if learned_legality else push_open
+            if intake_ready is not None:
+                push_source = push_source & intake_ready
             push_legal = push_source if runs_push is None else push_source & runs_push
             if replay_action is not None:
                 # A push the path replays was offered on the path it replays.
@@ -7562,7 +7564,8 @@ class OperationSelectionLayer(nn.Module):
                                  looks, pushes, trees, reverses,
                                  trees + act if (act >= 0 and trees + act < reverses) else scores.shape[-1] + 1,
                                  self.temperature if draw and self.training else 0., *register, replay_action=replay_action,
-                                 balance_intake=balance_intake)
+                                 balance_intake=balance_intake,
+                                 rising=None if intake_ready is None else opened & ~intake_ready)
         # With none legal, done closes the sentence.
         legal = torch.where(legal.any(-1, keepdim=True), legal, done_only)
         logits = scores.masked_fill(~legal, -torch.inf)

@@ -184,10 +184,16 @@ def execute(args, sequential):
 
     run, attend = BasicModel.runBatch, Attends.run
     canvases, records = [], []
+    pump_trace = []
 
     def observed(self, *a, **kw):
         result = attend(self, *a, **kw)
         canvases.append(self._painted)
+        if args.audit_sigma_steps:
+            # Retain the existing history until publication. No extra
+            # mutable journal inside the scan or per-tick host reads.
+            rounds = self._compose_rounds
+            pump_trace.append((rounds.turn, rounds.history.action, rounds.history.push))
         return result
 
     compiled = not sequential
@@ -436,6 +442,14 @@ def execute(args, sequential):
                 raise RuntimeError(f'incomplete {journal} journal ({count} vs {learning[journal + "count"]})')
             record['receipts'] = {k: int(v.item()) for k, v in learning.items()
                                   if k.endswith(('.count', '.cursor'))}
+            for index, (turn, actions, pushed) in enumerate(pump_trace):
+                key = f'pump.{index}.'
+                learning[key + 'turn'] = turn
+                learning[key + 'actions'] = actions
+                learning[key + 'pushes'] = pushed
+                print('Pump clocks', dict(turn=int(turn), samples=count,
+                                          actions=actions[:int(turn)].tolist()), flush=True)
+            pump_trace.clear()
             steps = learning[journal + 'steps'][:count]
             record['sample_shape'] = list(steps.shape)
             learning[journal + 'steps'] = steps

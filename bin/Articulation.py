@@ -261,7 +261,10 @@ class Temporal(NamedTuple):
         its own canvas, whatever the places of its words in the input."""
         ids = canvas[0]
         spelled = torch.where(ids >= 0, self.widths[ids.clamp_min(0)], 0)
-        return spelled.amax(-1).sum(-1)
+        # A stroke has one address. A weak competing spelling must not
+        # reserve extra bytes beyond the word actually spoken.
+        winner = canvas[1].masked_fill(ids < 0, -1).argmax(-1, keepdim=True)
+        return spelled.gather(-1, winner).squeeze(-1).sum(-1)
 
     def from_tree(self, tree):
         """The last accepted concept supplies the percept of the present."""

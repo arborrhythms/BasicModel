@@ -362,6 +362,12 @@ def pump_symbols(rows, evidence, active, current):
     return torch.where(active[:, None, None], torch.maximum(fresh, current), current)
 
 
+def pump_lanes(present, closed, streams):
+    """A terminal or drained lane cannot supply another observation."""
+    active = present & ~closed
+    return active if streams is None else active & ~streams[2]
+
+
 def round_masks(present, closed, within_budget, words_left, tree, unit, concept_ready,
                 reserved, painted, capacity):
     """Per-lane permission to push, use a root, or emit a stroke."""
@@ -1673,10 +1679,7 @@ class Attends:
                 return tuple(values[i].clone(memory_format=torch.contiguous_format) for i in slots)
 
             def _pending_mask(unpacked):
-                rounds = unpacked[0]
-                sc = unpacked[-1]
-                closed = rounds[0].closed
-                return self.present & ~(closed if sc is None else closed & sc[2])
+                return pump_lanes(self.present, unpacked[0][0].closed, unpacked[-1])
 
             def condition(*tensors):
                 return _pending_mask(unpack(tensors)).any()
@@ -1771,7 +1774,7 @@ class Attends:
             state.history = inputs.history.occurrences
             state.taken = state.history.turn
             incoming, carry = scheduled
-            active = self.present & ~incoming.closed
+            active = pump_lanes(self.present, incoming.closed, stream_carry)
             if programs:
                 # A fresh lane performs exactly the same ascent, choice,
                 # descent and credit write as every other lane this tick.
@@ -1813,7 +1816,8 @@ class Attends:
                                      GraphPump.pump_time(self.model, step))
             scheduled = self._choose_round(state, incoming, inputs, snapshot_tree, slots, grammar,
                 buffer, pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live,
-                concept_ready=peak.row >= 0, leaf=leaf)
+                concept_ready=(peak.row >= 0) & (step > 0), leaf=leaf,
+                intake_ready=step > 0)
             rounds, left, kind, rows, rule, pushing, tree, step_failed, reverse, encoded, acting_now = scheduled[:11]
             turn = state.taken.reshape(1)
             if local_costs:
@@ -3088,7 +3092,7 @@ class Attends:
 
     def _choose_round(self, state, rounds, inputs, held_stack, slots, grammar, buffer,
                       pool_carry=None, rem_carry=None, cur_live=None, reserved=None, committed=None,
-                      concept_ready=None, leaf=None):
+                      concept_ready=None, leaf=None, intake_ready=None):
         """One round's choice: a look, ``done``, one of the compose rules
         offered at ``slots`` (each row's current word and closing rounds
         taken, carried by :meth:`_run_compose_loop`), or ``enqueue`` where the
@@ -3315,6 +3319,11 @@ class Attends:
             if len(options['pipeline']) == 3:
                 options['pipeline'] += (False, None)
             options['pipeline'] += (drive,)
+        if intake_ready is not None:
+            # A new sentence has supplied parts only. Allow a whole one
+            # ascent to form, including on a lane-local rollover.
+            options['intake_ready'] = intake_ready | ~words_left
+            push_open = push_open & intake_ready
         rounds = rounds.choose(
             chooser, scores, left, rules=rules,
             done_open=done_open, open_rows=open_rows, push_open=push_open, tree_open=tree_open,

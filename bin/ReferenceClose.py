@@ -1213,6 +1213,12 @@ class ReferenceClose(nn.Module):
         return tuple(sorted(result))
 
     @staticmethod
+    def _dummy_reference(handles, identity, eligible):
+        """A dummy may retain a previous mention only if it is still accessible."""
+        selected = handles.get(identity['handle'])
+        return selected if selected in eligible else None
+
+    @staticmethod
     def _discourse_menu(pool, menu, stream, position):
         """Only earlier mentions in this lane's current document can compete.
 
@@ -1308,7 +1314,7 @@ class ReferenceClose(nn.Module):
                 if handle <= 0 and node.identity is not None:
                     # Dummy preserves an already determined own object; the
                     # introducing occurrence remains its owner.
-                    selected = handles.get(node.identity['handle'])
+                    selected = self._dummy_reference(handles, node.identity, menu)
                 if handle > 0:
                     if node.identity is None:
                         raise RuntimeError('a recorded bind lost its identity transaction')

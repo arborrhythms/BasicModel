@@ -168,7 +168,27 @@ def _meet_tensor(owner, basic, c, has, what, *, visits=False, audit=None):
     return []
 
 
-def meet(owner, bank, *, promoted=None):
+def sentence_rows(basic, rows, delivery):
+    """Intersect known text places with the ring's delivered brackets.
+
+    Keep unlocated and pre-index checkpoint rows. The caller still expands
+    conjunction dependencies and keeps global physical addresses unchanged.
+    """
+    lanes = getattr(delivery, '_sentence_slots', None)
+    tile = getattr(delivery, '_unit_span_fn', None)
+    addresses = getattr(getattr(basic, 'place_rows', None), 'brackets', None)
+    if not lanes or not addresses:
+        return rows
+    if tile is None:
+        from Meronomy import percept_spans as tile
+    pitch = 1 + max((len(s) for lane in lanes for s in lane), default=0)
+    spans = {(i * pitch + lo, i * pitch + hi)
+             for lane in lanes for i, text in enumerate(lane)
+             for lo, hi in tile(text.encode('ascii', 'replace'))}
+    return [r for r in rows if r not in addresses or not spans.isdisjoint(addresses[r])]
+
+
+def meet(owner, bank, *, promoted=None, text=False):
     """Read the bank into the bounded table of place cones."""
     basic = getattr(owner, 'basic_percepts', None)
     if basic is None or bank.registry is None or not bank.token.numel():
@@ -192,6 +212,8 @@ def meet(owner, bank, *, promoted=None):
     # reads the device prefix itself, never a reconstructed host vector.
     import struct
     keys = torch.cat((seats[:, None], qkeys, prefixes.contiguous().view(torch.int32).long()), 1)
+    if text:
+        keys = torch.cat((keys, bank.where.reshape(-1, 2).long()), 1)
     stride = keys.shape[1]
     bits = struct.Struct('=' + str(2 * width) + 'i')
     values = struct.Struct('=' + str(2 * width) + 'f')
@@ -205,11 +227,13 @@ def meet(owner, bank, *, promoted=None):
             start = offset + 1
             if seat == len(registry):
                 registry[_host_key(data[start:start + width])] = seat
-            point = values.unpack(bits.pack(*data[start + width:offset + stride]))
+            point = values.unpack(bits.pack(*data[start + width:start + 3 * width]))
             key = ('place', tuple(round(v, 6) for v in point[:width]),
                    tuple(round(v, 6) for v in point[width:]), ())
             row = admit(owner, plus[visit], minus[visit], key=key, **options)
             if row is not None:
+                if text:
+                    basic.place_rows.brackets.setdefault(row, set()).add(tuple(data[offset+stride-2:offset+stride]))
                 made.append(row)
 
     if packet is None:

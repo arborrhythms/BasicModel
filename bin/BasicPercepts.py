@@ -891,6 +891,7 @@ class PlaceRows(nn.Module):
     def __init__(self, capacity):
         super().__init__()
         self.seats = {}
+        self.brackets = {}
         self.capacity = capacity
         # Preserve the binary32 observation through half-precision model casts.
         self.register_buffer('bits', torch.zeros(min(16, capacity), 2 * WHERE_WIRES,
@@ -3770,6 +3771,8 @@ class BasicPercepts(nn.Module):
                                 retired_ephemeral=tuple(sorted(self._retired_ephemeral_rows)),
                                 free_ephemeral=tuple(self._free_ephemeral_rows),
                                 forms=tuple((row, raw) for row, raw in self.forms.items() if raw is not None),
+                                place_brackets=tuple((row, tuple(sorted(spans))) for row, spans
+                                                     in self.place_rows.brackets.items()),
                                 place_rows=tuple((row, (plus.tolist(), minus.tolist()))
                                                  for row, (plus, minus) in self.place_rows.items())))
 
@@ -3802,6 +3805,8 @@ class BasicPercepts(nn.Module):
         things = dict(state.get('things', ()))
         place_rows = dict(state.get('place_rows', ()))
         self.place_rows.seats.clear()
+        self.place_rows.brackets = {row: set(map(tuple, spans))
+                                    for row, spans in state.get('place_brackets', ())}
         self._place_cone_rows = {}
         self._place_cone_bits.zero_()
         self._place_cone_keys.zero_()
