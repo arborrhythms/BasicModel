@@ -18571,3 +18571,16 @@ with MPS bf16 and compilation disabled. This includes repeated saturation,
 the CPU recycle generator under the MPS device context, direct recall and
 parallel WFF. Placement, combined stages and the eight local learning cells
 still need fresh runs.
+
+### ArborStudio `make age_gate speed_gate` for `codex/item09-metal-rng` (`f6076c3ebd`, 2026-12-23)
+
+Integrated `origin/codex/item09-metal-rng` (`5fbbe8e6bb`..`b9611ac5a4`) onto `origin/main` via candidate branch `int/codex-item09-metal-rng` (`f6076c3ebd`):
+
+- **Local CPU tests:** `214 passed` in `139.90 s` (`test_item09_metal.py`, `test_item10_sentence_bricks.py`, `test_property_space_gate.py`, `test_push_gate.py`, `test_doc_links.py`, `test_document_covers.py`, `test_item135_symbol_access.py`).
+- **ArborStudio `make age_gate`:** **PASS** (`97.48 s`, `achieved_age=1.0`, `speed=1.385`, `chart_speed=4.830`, `one word 8/8`, `recognise a form 8/8`, `test_echo_a_word_with_its_own_look 19/19`, `Felix 10/11`).
+- **ArborStudio `make speed_gate`:** **PASS** (`0` graphs, `0` program rebuilds, `0` warm MLX rebuilds):
+  - `B0`: `298.33 w/s` (`993` words in `3.329 s`, `rebuilt=False`)
+  - **`STEADY` (`B1–B9`):** **`251.12 w/s`** (`8,859` words in `35.279 s`; floor `245.64 w/s`; overall `227.10 w/s` across `9,852` words in `43.381 s`)
+  - `B1–B9` avg `exec=1.922 s`, avg `out=1.998 s`, max `mlx_pk=4,060.3 MiB`, max `alloc=3,020.0 MiB`, max `drv=8,054.6 MiB`
+  - `SPEED_GATE_BEST_WPS` remains `258.57`.
+
