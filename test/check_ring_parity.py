@@ -66,12 +66,23 @@ def parameter_errors(reference, actual, names):
             # The largest accumulated row can hide an earlier branch change
             # on another input. Preserve the first differing sample and the
             # first support flip independently, including cancellations.
-            for label, mask in (('first_change', left_prefix != right_prefix),
-                                ('first_flip', (left_prefix == 0) ^ (right_prefix == 0))):
+            flips = (left_prefix == 0) ^ (right_prefix == 0)
+            for label, mask in (('first_change', left_prefix != right_prefix), ('first_flip', flips)):
                 if mask.any():
                     index = tuple(mask.nonzero()[0].tolist())
                     errors[key + 'steps'][label] = dict(index=index, sequential=float(left[index]),
                                                         replay=float(right[index]))
+            # x.support_flips counts one peak row. Diagnose the earliest
+            # discontinuity independently of that row and of cancellations.
+            audit = errors[key + 'steps']
+            audit['total_support_flips'] = int(flips.sum())
+            if 'first_flip' in audit:
+                tick, row, pole = audit['first_flip']['index']
+                delta = (left_prefix[:tick] - right_prefix[:tick]).abs()
+                audit['first_flip'].update(
+                    prior_peak=float(delta.max()) if tick else 0.,
+                    prior_same_lane_peak=float(delta[:, row, pole].max()) if tick else 0.,
+                    flips_at_tick=int(flips[tick].sum()))
         if left.shape == right.shape and key + 'x' in errors:
             # Follow the exact row and evidence lane of the precommit outlier.
             sums = actual[key + 'x'].detach().cpu().double() - reference[key + 'x'].detach().cpu().double()

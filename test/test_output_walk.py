@@ -348,17 +348,28 @@ def _policy_training_probe(m, opt, questions):
     # readback, which says nothing about which objective owns the decoder.
     from reading_fixtures import force_absolute_reading
     if not getattr(m, '_ownership_reading_forced', False):
+        from nomination_fixtures import nominated_forms
+        # Teacher labels may only refer to already admitted words. The
+        # ladder fixture otherwise cuts each entire utterance as one unit.
+        nominated_forms(m, ['one', 'three'])
         force_absolute_reading(m)
         m._ownership_reading_forced = True
-    generate=list(m.languageSpace.generate_parameters())
+    layer = m.languageSpace._tree_layer(2)
+    generate = list(m.languageSpace.generate_parameters())
+    # The local learner can move the generate rows of the shared menu
+    # before the initially null tool projection can teach embeddings.
+    head = layer.chooser.menu_head
+    def owned(p, value):
+        return value[layer._generate_rows] if p is head and value is not None else value
+    generate.append(head)
     # The local session keeps each objective's proposals apart until it
     # publishes them: R the reconstruction's, A the answer's, Q the chooser's.
     observed={'reconstruction':[], 'output':[], 'chooser':[], 'walk_routes':[]}
-    before=[p.detach().clone() for p in generate]
+    before=[owned(p, p.detach()).clone() for p in generate]
     commit=opt.commit
     def probe(*args,**kwargs):
         for owner, name in (('reconstruction','R'), ('output','A'), ('chooser','Q')):
-            observed[owner].append(tuple(opt.changes.get(p, {}).get(name) for p in generate))
+            observed[owner].append(tuple(owned(p, opt.changes.get(p, {}).get(name)) for p in generate))
         return commit(*args,**kwargs)
     opt.commit=probe
     try:
@@ -381,7 +392,7 @@ def _policy_training_probe(m, opt, questions):
             m.runBatch(train=True,batchSize=2,split='train',optimizer=opt,batch_override=batch,questions=questions)
     finally:
         del opt.commit
-    observed['changed']=[not torch.equal(p,old) for p,old in zip(generate,before)]
+    observed['changed']=[not torch.equal(owned(p,p),old) for p,old in zip(generate,before)]
     observed['mask']=m._last_answer_mask.tolist()
     assert not hasattr(m,'_output_policy_cost')
     assert all(g is None or not bool(g.abs().any()) for row in observed['reconstruction'] for g in row)
@@ -396,9 +407,15 @@ def test_runbatch_trains_generate_policy_from_output(supplied,eager_reading):
     opt=m.getOptimizer(lr=1e-3)
     try:
         got=_policy_training_probe(m,opt,(What.supervised(0),What.supervised(1)))
-        # The answer's proposals reach the policy and move it.
-        assert any(g is not None and bool(g.any()) for row in got['output'] for g in row)
-        assert any(got['changed'])
+        # Data.what explicitly refuses labels on an unsupervised split,
+        # even when the loader still has text_answers. No label may leak.
+        assert got['mask'] == [supplied, supplied]
+        if supplied:
+            assert any(g is not None and bool(g.any()) for row in got['output'] for g in row)
+            assert any(got['changed'])
+        else:
+            assert all(g is None for row in got['output'] for g in row)
+            assert not any(got['changed'])
     finally:
         m.End();m.symbolSpace.soft_reset()
 

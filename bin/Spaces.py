@@ -11547,13 +11547,18 @@ class PartSpace(Space):
         muxed_width = (int(self.subspace.nWhat)
                        + int(self.subspace.nWhere)
                        + int(self.subspace.nWhen))
-        if event.shape[-1] != muxed_width:
-            pad_width = muxed_width - int(event.shape[-1])
-            if pad_width < 0:
-                raise RuntimeError(
-                    "PartSpace radix percept width exceeds its muxed width")
-            event = F.pad(event, (0, pad_width))
-
+        if content_width > muxed_width:
+            raise RuntimeError("PartSpace radix percept width exceeds its muxed width")
+        # Encode the clock once per stream. All constituent slots share
+        # that onset, even when staged as a full [B, words, parts] slab.
+        when = None
+        if self.subspace.nWhen:
+            from Occurrence import event_positions
+            shape = event.shape[:-1]
+            times = event_positions(self, (shape[0],), device=event.device)
+            when = self.subspace.whenEncoding.encode(times).to(event)
+            when = when.reshape(shape[0], *([1] * (len(shape) - 1)), when.size(-1)).expand(*shape, -1)
+        stamp = None
         # Preserve the existing meronomy `.where` stamp, now on the local
         # constituent axis.  Summing the local events below is therefore the
         # same word-span synthesis the old ``word_span_window`` performed,
@@ -11572,11 +11577,18 @@ class PartSpace(Space):
                 stamp = (registry.encode('text', offsets) if registry is not None else
                          w_enc.encode_place(w_enc.point(offsets.clamp(min=0))))
                 stamp = stamp * (offsets >= 0).unsqueeze(-1).to(stamp.dtype)
-                event[..., w_idx] = stamp.to(event)
-        if self.subspace.nWhen:
-            from Occurrence import event_positions
-            event[..., -self.subspace.nWhen:] = self.subspace.whenEncoding.encode(
-                event_positions(self, event.shape[:-1], device=event.device)).to(event)
+                stamp = stamp.to(event)
+        # Common packed layout. Avoid zero-filling the entire carrier and
+        # uploading a Python tuple for advanced indexing on every read.
+        if (stamp is not None and w_idx == tuple(range(content_width, muxed_width - self.subspace.nWhen))
+                and stamp.size(-1) == len(w_idx)):
+            return torch.cat((event, stamp) if when is None else (event, stamp, when), -1)
+        if content_width < muxed_width:
+            event = F.pad(event, (0, muxed_width - content_width))
+        if stamp is not None:
+            event[..., w_idx] = stamp
+        if when is not None:
+            event[..., -self.subspace.nWhen:] = when
         return event
 
     def synthesize_word_parts(self, part_ids, part_mask, part_offsets=None, *, events=None):
