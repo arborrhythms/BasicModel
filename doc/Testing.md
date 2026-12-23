@@ -18763,3 +18763,179 @@ the same keys as the earlier CPU receipt. Sequential against replay:
   0. Compare the Brick 0 parameter errors of a Metal run with these CPU ones for a tensor whose
   difference is large enough to change a choice; the Brick 0 reconstruction already differs more
   with four cortices here (2.1e-5) than in default mode (1.2e-7).
+
+## Stage 5 reading order, the slow output-walk failures and the Felix stall on 4753b989ff (claude/item09-stage5-and-slow-fixes, 2026-12-23)
+
+Base `4753b989ff` (`origin/main`). CPU only, every command with
+
+```bash
+BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test .venv/bin/python
+```
+
+No seed is fixed in any test, nothing is skipped or marked xfail, no tolerance is loosened, and no
+evaluation code is changed. Commits: `20afbb946e` (the output-walk tests) and `4056273698` (the
+Stage 5 charge, its test, the tracer's summary and these receipts). One library file changes
+(`bin/SentenceAttends.py`, ten lines), so
+**the live Metal `make age_gate speed_gate` is still owed before a merge**; it was not run here.
+
+### The four `RUN_SLOW=1` failures in `test_output_walk.py`
+
+| Test | Verdict | What was done |
+|---|---|---|
+| `test_output_ignores_input_derivation_on_conceptual_slots` (`'SubSpace' object has no attribute '_concept_ids'`) | Stale test hook | Since 1.8 §68.89 (`ab5176e0e2`, 2026-11-13; carrier `4ac29137c5`) the answer head reads the field the sentence driver publishes. The test called the standalone kernel `_stage_fullgraph_tensor_peer` on a model that had never read, so there was no field. It now reads the two sentences through the model's own forward (`_capture_program_probe`). The contract (the answer does not depend on the input derivation) is unchanged. |
+| `test_compiled_understanding_captures_explicit_sentence_products` (same error) | Stale test hook | Same cause. The test keeps the standalone kernel, which is what it is about, and primes it with one driver read first. The 21 explicit products are still asserted. |
+| `test_packed_recall_observes_captured_sentence_programs` (`ImportError: _stage_packed`) | Stale import, and behind it one stale expectation | `_stage_packed` left `test_reverse_traversal` in `860d68cd24` (2026-12-03); the test has not run since. With the import gone, the second brick expected history `(2, 1)`; row 1's document has ended and the per-row reset clears its history, so `(2, 0)` is right. Where a row's closing thought concluded, the owned program's end state is now compared with that thought's roles, which is what the reader keeps; other rows keep the old comparison with the saved history. 16 of 16 separate runs pass. |
+| `test_question_conditioner_optimizer_steps_both_widths` (optimizer-group assertion) | Stale mechanism **and a real gap** | The local session has had no optimizer since `3170c302b0` (2026-12-18), so "in exactly one optimizer group" cannot hold. Split in two. `test_question_conditioner_joins_the_local_session_at_both_widths` states what is true now: no parameter group, each conditioner weight once in `synthesis_parameters()`, no gradient. `test_question_conditioner_is_taught_by_supervised_answers` keeps the behavioural contract of the old test (supervised answers move the conditioner) and **fails**: over three supervised lessons the weight changes by exactly 0.0 while `_condition_answer_on_question` is in use. Nothing in local learning writes the conditioner. That is a decision for Alec, not a test to weaken. |
+
+```bash
+RUN_SLOW=1 … -m pytest test/test_output_walk.py     # 31 passed, 1 failed
+… -m pytest test/test_output_walk.py                # 26 passed, 6 skipped
+```
+
+Those are the counts before the Stage 5 change and again on the final checkout (76.86 s and
+47.64 s). The one failure is `test_question_conditioner_is_taught_by_supervised_answers`, by
+design.
+
+**`RUN_SLOW=1` therefore does not pass every case**, for two reasons. The conditioner test above
+fails every time. And `test_compiled_understanding_captures_explicit_sentence_products`, now that
+it runs, fails about one run in eight at `test/test_output_walk.py:994`: the materialized answer
+idea of a fresh random model is all zero. One of three full slow runs on the final checkout hit it
+(2 failed, 30 passed), and alone it failed 1 of 20 runs there and 3 of 24 runs on a worktree of
+`4753b989ff` carrying the repaired test, so it predates the Stage 5 change. The assertion was
+unreachable since November and is left as written; the cause is not diagnosed.
+`test/slow_tests.py` lists the two new node ids in place of the old one.
+
+The same stale kernel hook still fails two tests outside this file, not fixed here:
+`test_meronomy_ladder.py::test_provenance_and_chunk_proposals_ride_the_fullgraph_word_loop` and
+`test_query_phase_fullgraph.py::test_query_mask_preserves_real_fullgraph_forward_backward_across_lengths`.
+
+### The `Felix` 10 of 11 stall
+
+```bash
+… bin/Teacher.py --model data/MM_early.xml --gate --epochs 2 --min-age 1.75 --out <new dir>
+```
+
+Status `exhausted` at `Felix` after two attempts, age 1.00, scores 8/8, 8/8, 19/19, 10/11
+(476.8 s). The ten passing cases are single-word echoes (actions `idle enqueue idle done`). The
+failing case is `This is Felix.` with the prompt `What is this?`, expected `Felix`. The student
+answers **`This is `**, the same every time. (The older note that it answers the empty string no
+longer holds.) Three separate causes:
+
+1. **The student echoes; the prompt has no effect.** The answer is the same with no prompt, with
+   `Who is this?`, and for names it was taught (`This is Aster.` gives `This is `);
+   `Felix is this.` gives `Felix is `. The actions are `idle enqueue enqueue enqueue enqueue
+   enqueue` with no `done`. The only legal actions are `enqueue`, `act` and `done`, and the motor
+   drives are ±8.96 and ±17.9, so nothing is close.
+2. **`MM_early.xml` allows six rounds** (`<attentionBudget>6</attentionBudget>`, since
+   `b6ee83f84e`, 2026-12-13; the other configurations allow 32). The reflex spends one idle round,
+   one `enqueue` per unit, and speaks one round late, so a six-unit sentence is cut after four
+   spoken units. In a copy of the configuration with 8 rounds the answer is `This is Felix.`; with
+   12, the whole echo and `done`. Neither is `Felix`.
+3. **The lesson teaches nothing.** Four more epochs of the Felix lesson, at 6 rounds and at 12,
+   leave actions and answers identical. Every update to `motor_network.temporal_selection` is
+   exactly zero: on the sentence the percept held at the close is the final `.`, which never
+   matches the answer, so the row is unsupported and masked; the single words are already
+   saturated (score 15.3).
+
+So there is no minimal bug to fix. A student that passes this case needs a way to answer with part
+of what it read, chosen by the question, and credit that reaches it; the round budget alone only
+changes which echo comes out. The chart and the grading are untouched.
+
+### Stage 5: two ways to lose, and the one that is fixed
+
+```bash
+… test/stage5_round_trace.py --trace <new file> --out <new dir> --stage5 bind --seed <trial> \
+    --epochs 1 --batch-size 4 --normalize-concepts --two-way-pump --unexplained-mass [--four-cortices]
+… test/stage5_round_trace.py --summarize <trace files>
+```
+
+`--seed` names a trial so that it can be replayed; every trial number below was drawn from
+`os.urandom` and none is fixed in a test. `--summarize` now also reports, for the held-out
+readings, the most roots held at once, whether a join precedes the last arrival, and what follows
+`bind`.
+
+**The premise that `bind`'s credit is small relative to the fillers does not hold**, and the last
+receipt's account (one near-tied choice) describes only one of two failures. `bind` is taken at
+most once per held-out sentence, at the closed root, and in the trial that resolved half it was
+taken on all 164 sentences. Sixteen fresh default trials on `4753b989ff`:
+
+| Outcome on `4753b989ff` (default) | Trials | Held out |
+|---|---|---|
+| resolved 32/32, correct 16 | 13 | joins as it reads (at most 2 roots), `bind` on 164 of 164 |
+| resolved 16/32, correct 8 | 1 (`672184320`) | **reads everything first** (up to 11 roots), `bind` on 164 of 164 |
+| resolved 0/32 | 2 (`334493414`, `786233367`) | joins as it reads, **`bind` never taken** (it loses the closed-root choice by 0.0002 and 0.0028) |
+
+Trials: `1289417388 1364270058 1483837753 202299658 650689057 672184320 839524344 907708946` and
+`888887471 334493414 1572290567 607911000 728430446 786233367 219196027 317463265` (the second
+eight ran in a detached worktree of `4753b989ff` alongside the fixed checkout).
+
+**Failure A, reading order (fixed).** Whether to join the two roots now or take the next word first
+costs the same on every round, so the learner settles the order by chance. In `672184320` it takes
+every word first and joins afterwards (992 joins, against 1128 where it joins as it reads). The
+tree holds `stmCapacity` = 8 roots; an arrival on a full tree discards the least recent root
+(`GraphPump.enqueue`, `bin/SentenceAttends.py`), the mask allows it (`room | evict`), and nothing
+priced it. Sentences of 9 and 11 units lose their first roots, the candidates' references come out
+null, and half the cases are unresolved. The fix is at the learning boundary only: a round whose
+arrival discards a root is charged `illegal_operator_cost` (0.25) on top of the round cost, as an
+edit that joins nothing already is. Execution, masks and evaluation are unchanged.
+`test_bind_and_birth_config_in_training_brick` now states the charge and fails without it
+(`tensor([0.0156, 0.0156])` against `tensor([0.2656, 0.0156])`).
+
+**Failure B, the closed-root tie (not fixed).** This is the near-tie of the last receipt, and it is
+as frequent after the fix as before. Every legal logit at that round lies within about 0.01, and
+`bind`'s lead there moves by ±0.005 through training in passing and failing trials alike; where it
+stands when training stops decides all 164 sentences.
+
+After the fix, fresh trials (default `1475800140 1573418223 1233656639 1667603097 600402890
+846843668 1326862127 1284404058` and `404172631 606251011 842201342 1409567009 297057520
+1262669096 1160755441`; four cortices `1402056891 874463557 624361074 771299075 326342985
+864919771 870935794 617920604`):
+
+| | Trials | 32/32 | Failure A | Failure B |
+|---|---|---|---|---|
+| `4753b989ff`, default | 16 | 13 | 1 | 2 |
+| fixed, default | 15 | 12 | 0 | 3 (`1475800140`, `1284404058`, `1262669096`) |
+| fixed, `--four-cortices` | 8 | 8 | 0 | 0 |
+| fixed, replay of `672184320` | 1 | 1 (was 16/32) | 0 | 0 |
+
+Every one of the 24 fixed readings joins as it reads and holds at most 2 roots. **The share of
+trials that resolve everything is not shown to improve** (13 of 16 before, 12 of 15 after):
+failure A is one trial in sixteen and failure B is the larger share. Seven of the fifteen default
+trials and the replay ran while test files in the checkout were being edited, so
+`identity_measurement`'s source check fired after their results were written; the library they had
+loaded was the fixed one. The eight default and eight four-cortices trials of the last batch ran
+on an unchanged checkout.
+
+A second change was tried for failure B and **withdrawn**: keeping the sentence's terminal label
+off a reservation that happens to be the sentence's last decision. With it, 3 of 8 fresh default
+trials and 6 of 8 four-cortices trials resolved (the rest failure B), which is worse, so the cause
+of B is not understood well enough to change the credit. Observations that bear on it, none acted
+on: the reservation lesson teaches `bind` at the isolated closed root toward the round cost
+(+0.0156) while the online target there is the round cost less the rebate (−0.234); credit to
+`bind` at other phases (a partial bind's +0.25, a terminal label of 5 to 22 clamped to +1) moves
+its closed-root price within a brick; and online terminal labels are unscaled where
+`DecisionBatch.returns` scales them.
+
+### Suites on the fixed checkout
+
+| Command | Result |
+|---|---|
+| `-m pytest test/test_identity_credit.py test/test_four_cortices.py test/test_stage5_boundary.py test/test_item10_direct_recall.py test/test_motor_cortex.py test/test_identity_corpus.py` | 77 passed (496.87 s) |
+| `-m pytest test/test_identity_credit.py` (final test file) | 18 passed |
+| `-m pytest test/test_push_gate.py test/test_doc_links.py test/test_document_covers.py test/test_item135_symbol_access.py` | 185 passed |
+
+**Follow-up (Alec, 2026-12-23).** Expected failures state future goals, so
+`test_question_conditioner_is_taught_by_supervised_answers` is now a strict `xfail` and the
+question of who writes the conditioner is raised to Gemini in `todo.md`.
+`test_compiled_understanding_captures_explicit_sentence_products` carries the suite's
+`intermittent` mark with its cause.
+`RUN_SLOW=1 … -m pytest test/test_output_walk.py`: 30 passed, 1 xfailed, 1 xpassed (the intermittent test passed on this run); the four gate files: 185 passed.
+
+**Direction (Alec, 2026-12-23): the charge on a dropped root is withdrawn.** `bin/SentenceAttends.py`
+and `test/test_identity_credit.py` are back at `4753b989ff`, so this branch changes no library
+file and needs no Metal gate. The reading-order failure is to be met by curriculum instead:
+sentences shorter than 8 words first, so that reductions are learned before STM forces them. The
+trial tables above remain as the measurement of what the charge did. For Felix, Alec names three
+sub-goals (a known intensity-modality object in the input; `this` bound to it temporarily; it bound
+to `Felix` permanently); the lesson is text only (`bin/TeachingMaterials.py:306`), so the first is
+already unmet.

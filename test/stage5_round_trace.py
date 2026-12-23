@@ -12,7 +12,7 @@ decides the measurement: the second round after a held-out sentence's last
     python test/stage5_round_trace.py --summarize <trace> [<trace> ...]
 """
 import argparse
-import json
+import collections, json
 from pathlib import Path
 import sys
 
@@ -90,6 +90,30 @@ def summarize(paths):
                 values.append(row[bind])
                 leads.append(row[bind] - max(others))
                 ranks.append(1 + sum(v > row[bind] for v in others))
+        # The order of a held-out reading: the most roots it holds at once
+        # (its arrivals less its joins so far; over ``stmCapacity`` the
+        # least recent root is discarded), whether a join precedes the last
+        # arrival, and what it takes after its ``bind`` (``!``: refused).
+        joins = range(layout.index('part'), layout.index('referentialIdentity') + 1)
+        most, order, after = 0, collections.Counter(), collections.Counter()
+        for call in held:
+            for lane in call['lanes']:
+                actions, failed = lane['actions'], lane['failed']
+                roots = joined = first_join = 0
+                last_push = max((i for i, a in enumerate(actions) if a == push), default=-1)
+                end = actions.index(bind) if bind in actions else len(actions)
+                for i, (a, f) in enumerate(zip(actions[:end], failed)):
+                    if a == push:
+                        roots += 1
+                    elif a in joins and not f:
+                        roots -= 1
+                        joined += 1
+                        first_join = first_join or i
+                    most = max(most, roots)
+                order['joins as it reads' if joined and first_join < last_push else
+                      'reads everything first' if joined else 'no join'] += 1
+                for a, f in zip(actions[end + 1:], failed[end + 1:]):
+                    after[layout[a] + ('!' if f else '')] += 1
         spread = [max(v for v in row if v > floor) - min(v for v in row if v > floor)
                   for call in held for lane in call['lanes'] for row in lane['logits'][1:]]
         print(json.dumps(dict(trace=str(path), training_calls=len(train), held_out_sentences=sum(len(c['lanes']) for c in held),
@@ -97,7 +121,9 @@ def summarize(paths):
                               bind_logit=[min(values), max(values)] if values else None,
                               bind_lead=[min(leads), max(leads)] if leads else None,
                               bind_rank=[min(ranks), max(ranks)] if ranks else None,
-                              widest_legal_logit_range=max(spread) if spread else None)))
+                              widest_legal_logit_range=max(spread) if spread else None,
+                              held_out_most_roots=most, held_out_order=dict(order),
+                              held_out_after_bind=dict(after.most_common(3)))))
 
 
 if __name__ == '__main__':
