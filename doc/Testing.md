@@ -16847,3 +16847,161 @@ Ran the full paired `default` vs `--four-cortices` (`summit`) sequential Metal s
 | `4_speed_fuse8` `exec` median (B1–B9) | `2.617 s` | **`1.962 s`** | **`-0.655 s`** |
 
 *Deadlock note (from earlier `45ce8aa516` attempt):* `2a_packed_wff_default` once hit a PyTorch MPS / Python GIL AB-BA deadlock after Brick 0 between `index_select_out_mps` (holding MPS `metal gpu stream`, waiting for GIL in `ConcretePyInterpreterVTable::incref`) and a prefetch worker thread (holding GIL in `MPSModule_recordEvent`, waiting for MPS stream). It did not recur on `6d2c5a9616`.
+
+## Brick growth, four cortices and the open bugs on ef93270c62 (claude/testing-brick-growth-and-four-cortices, 2026-12-22)
+
+Branch off `origin/main` at `ef93270c62`. Testing and bisection only: one
+test was corrected, no library code changed. CPU runs use
+
+```
+BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test .venv/bin/python -m pytest -q -p no:cacheprovider ...
+```
+
+### 1. What grows from brick to brick (rank 2 of the 200 words/s roadmap)
+
+The owner is the place rows of the basic percept bank. `Places.meet` admits
+one first-Pi row for each new place met (`Places.admit`,
+`BasicPercepts.reserve_place`), and `cs_lookup` in `bin/Spaces.py` hands every row of the
+bank to each sentence's lookup, so the sentence's `PerceptBank` has one row
+per place and form ever met. That row count `N` is an axis of five tensors
+the native scan carries every tick: the percept field and its delay
+(`[N, 48, 2]`, twice), two per-lane tables (`[48, N]`), and the presence of
+each row at each word (`[N, 48, W]`), with the bank's codes and row ids
+(`[N, 128]`, `[N]`). `W` is the padded count of word slots of the brick.
+
+Gate 5 command on ArborStudio (load 1.3 to 2.5), 18 bricks, with the shape of
+every scan argument written per brick:
+
+```
+MODEL_COMPILE=mlx-native MLX_MAX_FUSE_DISTANCE=8 BASICMODEL_MLX_SUPERSTEP=4 BASICMODEL_MLX_EVAL_EVERY=16 BASICMODEL_MLX_LAYOUT_CAPACITY=64 python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 1 --sigma-pi-cost-critic --bricks 18 --prewarm-native --require-warm
+```
+
+Steady over bricks 1 to 17: 169.1 words/s, with the shape log on. Execute is the brick's seconds
+less `outside_execute_s`.
+
+| brick | rows `N` | of them places | word slots `W` | execute s |
+|---|---|---|---|---|
+| 0 | 27 | 0 | 121 | 2.256 |
+| 1 | 302 | 224 | 153 | 2.521 |
+| 2 | 340 | 249 | 151 | 2.537 |
+| 3 | 419 | 314 | 151 | 2.613 |
+| 4 | 458 | 324 | 152 | 2.614 |
+| 5 | 464 | 327 | 152 | 2.616 |
+| 6 | 480 | 340 | 154 | 2.626 |
+| 7 | 497 | 353 | 155 | 2.662 |
+| 8 | 511 | 358 | 154 | 2.645 |
+| 9 | 523 | 368 | 190 | 2.814 |
+| 10 | 585 | 429 | 168 | 2.843 |
+| 11 | 630 | 470 | 164 | 2.839 |
+| 12 | 645 | 481 | 197 | 2.923 |
+| 13 | 682 | 518 | 170 | 2.929 |
+| 14 | 700 | 534 | 161 | 2.862 |
+| 15 | 708 | 541 | 154 | 2.798 |
+| 16 | 708 | 541 | 154 | 2.817 |
+| 17 | 709 | 541 | 156 | 2.808 |
+
+Least squares over the 18 bricks: execute = 1.739 + 0.000704 `N` + 0.00379
+`W` seconds (r² 0.967, rms 0.030 s; `N` alone gives r² 0.885). At brick 17
+the 541 place rows cost 0.38 s, the 140 forms learned since brick 0 cost
+0.10 s, and the 35 extra word slots 0.13 s. Over bricks 1 to 9, the gate's
+window, the place rows average 317 and cost 0.22 s a brick.
+
+Everything else looked at stays flat: the active inventory (8,124 rows from
+before brick 0), `active_words` 11, `backing_words` 33, the occurrence axis
+(8,261 to 8,337, following the brick's text, not its number), MLX peak
+(4,597.3 MiB from brick 0) and the allocator (2,798 to 2,904 MiB, 0.1 GiB
+over 18 bricks). The scan is not rebuilt (`rebuilt` false on every brick).
+
+The plateau is the corpus running out of new places, not a cap: the place
+table is bounded by `architecture.placeCapacity` (default 1,024), so a
+longer or more varied corpus keeps growing to about 3.17 s by the same fit.
+
+Not a regression. Places as first-Pi rows date from `22f24d659d`
+(2026-11-20), and the row list of `cs_lookup` from `b6ee83f84e`
+(2026-12-13); the growth is on `8ad2e4223e` as well (the previous receipt).
+
+What is not shown: the fit is of one run, and `N` rises with the brick
+number, so it does not separate the rows from anything else that rises with
+it. A timing run that withheld the forms absent from the brick's text removed
+only 7 to 12 of about 700 rows, so it tested nothing; withholding the places
+a brick cannot meet is the causal test, and it is a design change (which
+places a sentence may read), so it was not made here.
+
+### 2. Four cortices on CPU
+
+| check | default | `fourCortices` |
+|---|---|---|
+| `test/test_four_cortices.py` | | 5 passed |
+| Sigma/Pi coverage, dev4096 (`audit_pi_sigma_coverage`) | 0.9360 | 0.9356 |
+| `test_motor_cortex.py::test_silence_is_an_act_that_puts_out_zeros` | passes | fails: `assert 11.135 < 1.0` |
+| fresh `Teacher.py --target 1.0 --epochs 2` on `MM_early.xml` | passed, certified age 1.00 | exhausted at `one word`, 0/8, no age certified |
+
+Two blockers before Stage 3:
+
+1. Silence. A motor that has declined a word and makes its one `act` paints
+   nothing under four cortices: the answer costs 11.1 against silence, the
+   charge of an unpainted canvas, where the default paints zeros and costs
+   under 1. The Summit drive starts at zero and gates the stroke, so the
+   act puts out no stroke at all. That is the non-emission Alec ruled out
+   on 2026-12-22 ("we should not rely on the non-emission of action").
+2. Learning. The age-1.00 course reads all eight `one word` cases as `''`
+   on the first reading, and after each of two practice rounds says the
+   word five times (`AsterAsterAsterAsterAster` for `Aster`). Once the
+   drive is opened by answer error it presses on every round. Doubled
+   output is a reconstruction bug under the same day's ruling.
+
+The silence check was run by passing `architecture={"fourCortices": "true"}`
+to the test's own model; the course by adding
+`<fourCortices>true</fourCortices>` to a copy of `data/MM_early.xml`. Neither
+change is committed.
+
+### 3. The open bugs
+
+**(a) The transposition test: root cause found, first bad `0a0ed5424f`.**
+`test_output_percept_pyramid.py::test_returned_words_pay_for_a_transposition_with_the_same_byte_counts`
+gets six pushes for three units. The cut is right
+(`unit_spans_of_bytes(b'This That')` is `[(0, 4), (4, 5), (5, 9)]`) and the
+reading is handed the three units. The reading's actions are
+`0, 0, 0, 0, 1, 2`: the first unit is pushed four times, once for each of
+its bytes, and each push takes one letter. It is the first unit whatever the
+word: `This That`, `That This`, `This Milk`, `Milk This`, and with the
+nomination order swapped, six of six. A push is offered at the sentence's
+first round, when only the parts of the first word are on the field; its
+whole rises one pump later. Making the test look once before its first push
+gives three pushes, three acts and both words whole (also with two looks).
+
+`git bisect` over `204433af55..411e5a6562` with both ends checked first
+(passes, fails): `89e9cd9e20` passes, its child `0a0ed5424f` ("Keep
+activation on the graph between pumps and count time by the pump") fails
+with nine pushes, and the merge `8444a7c934` with six. The earlier
+single-run result `db559dd40d` was wrong. The fix belongs in the pump (a
+push should not be ready on a unit whose whole has not had its pump to
+rise) and is left to the implementer.
+
+**(b) `test_stream_brick_per_sentence_budget_forces_rollover`: a stale test, corrected.**
+The brick held one sentence a lane (`plan.count == [1, 1]`). Since
+`0c936c264f` (2026-12-18) a brick admits a sentence only if it can end by
+`refill_deadline` (5/8 of the brick's horizon) and an eighth of a budget:
+two sentences of 12 rounds need 24, a brick two deep allows 20, a brick
+three deep 30. The test now sets `sentences_per_brick = 3`; 1 passed.
+
+**(c) The two-word echo and the recall test.**
+`test_item17_echo.py`: 2 passed, 1 failed. `test_echo_a_sentence_of_two_words`
+fails before its own check: the age-1.75 course certifies 1.00 and stops at
+`Felix` (age 1.50), 10 of 11, `This is Felix.` answered `This `. That is the
+Felix stall, scoped to Item 0.5.
+
+`test_output_walk.py::test_resolved_recall_keeps_its_program_after_memory_advances`:
+5 failures in 30 runs on this main. Fourteen of the runs recorded the
+reading (3 failed). In every passing one each sentence's one unit is pushed
+once. In every failing one it is pushed once for each of
+its bytes (nine times for `12 plus 1`, eight for `3 plus 4`), the row ends
+with no sentence state, nothing enters the recall history, and the question
+about the past resolves to `identity:cold-memory`. It is the same symptom
+as (a), here by the draw.
+
+### Final checks
+
+```
+.venv/bin/python -m pytest -q test/test_doc_links.py test/test_document_covers.py
+```

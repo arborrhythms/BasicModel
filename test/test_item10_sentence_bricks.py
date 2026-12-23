@@ -458,7 +458,11 @@ def test_stream_brick_per_sentence_budget_forces_rollover(monkeypatch, tmp_path)
         model._stm_reducer().chooser.temperature = 0.0
         model.inputSpace.data.train_input = list(texts)
         ds = SentenceStreamDataset(texts, 2)
-        model.sentences_per_brick = 2
+        # A brick admits a sentence only if it can end by 5/8 of the brick's
+        # horizon and an eighth of a budget (``refill_deadline``, 0c936c264f).
+        # Two sentences of 12 rounds need 24; a brick two deep allows 20, a
+        # brick three deep 30, so the second sentence is admitted at depth 3.
+        model.sentences_per_brick = 3
         opt = model.getOptimizer()
         monkeypatch.setattr(model, '_place_observations', lambda *a, **kw: None)
         monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', False)
