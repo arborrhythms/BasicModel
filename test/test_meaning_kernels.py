@@ -433,7 +433,7 @@ def test_selected_walk_matches_live_gradients_and_steps_only_used_parameters(pai
                  'generate_unary_step', 'choose_generate'):
         setattr(language, name, MethodType(getattr(LanguageSpace, name), language))
     language._bounded_binary_reconstruction = LanguageSpace._bounded_binary_reconstruction
-    language.generate_policy_logits = lambda p,features=None: p.new_tensor([2., 1., 0., 3.]).expand(len(p), -1)
+    language.inverse_scores = lambda p,features=None: p.new_tensor([2., 1., 0., 3.]).expand(len(p), -1)
     words = torch.tensor([[[.1,.2,.3,.4,.1,.2,.3,.4,.5,.6,.7,.8],
                            [.7,.6,.5,.4,.2,.3,.4,.5,.6,.7,.8,.9]]], dtype=torch.float64)
     parent = binary[0].compose(words[:, 0], words[:, 1]) if compound else words[:, 0]

@@ -251,8 +251,7 @@ def _assert_output_owns_the_walk(m):
 
 
 def _dedicated_answer_parameters(m):
-    decoder={id(p) for p in m.languageSpace.generate_parameters()}
-    return [p for p in m.synthesis_parameters() if p.requires_grad and id(p) not in decoder]
+    return [p for p in m.synthesis_parameters() if p.requires_grad]
 
 
 def _answer_training_probe(m, opt, questions):
@@ -398,7 +397,7 @@ def test_available_input_targets_do_not_train_answer_modules_after_adam(eager_re
         got = _answer_training_probe(m, opt, supplied)
         assert got["changed"][got["active_index"]]
         _assert_output_owns_the_walk(m)
-        assert all(opt.state.get(p) for p in m.languageSpace.generate_parameters())
+        assert all(opt.state.get(p) for p in _dedicated_answer_parameters(m))
         for family, questions in (
                 ("present", (What.present(0), What.present(1))),
                 ("past", (What.past(1), What.past(2))),
@@ -599,7 +598,7 @@ def test_native_checkpoint_restores_active_answer_widths(tmp_path, legacy_only, 
             u = _capture_program_probe(m, ["1 plus 2", "3 plus 4"])
             m.reverseOutput(u, m.resolveAnswer(u, (What.supervised(0), What.supervised(1))))
             m.question_conditioners[str(concept_width)].weight.fill_(0.02)
-            m.languageSpace.generate_parameters()[0][1, 0] = 0.17
+            m.attention.router.operation_layer.chooser.menu_embedding[1, 0] = 0.17
             # The common decoder no longer constructs this legacy reader.
             from Spaces import OutputSpace
             OutputSpace.from_percepts(m.outputSpace, torch.zeros(2, *m.perceptualSpace.outputShape))
@@ -614,7 +613,7 @@ def test_native_checkpoint_restores_active_answer_widths(tmp_path, legacy_only, 
         folder.mkdir()
         fresh = _native_answer_model(folder, False, concept_width=concept_width)
         assert fresh.load_weights(str(path), strict=True)
-        for before, after in zip(m.languageSpace.generate_parameters(), fresh.languageSpace.generate_parameters(),
+        for before, after in zip(m.attention.router.operation_layer.chooser.parameters(), fresh.attention.router.operation_layer.chooser.parameters(),
                                  strict=True):
             torch.testing.assert_close(after, before, rtol=0, atol=0)
         for before, after in (

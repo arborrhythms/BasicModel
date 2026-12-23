@@ -165,7 +165,7 @@ def _build_model(kind):
 
 
 def _router_choosers(m):
-    ll = m.symbolSpace.languageLayer
+    ll = m.attention.router
     layers = [ll.operation_layer]
     assert layers, "no structured layers attached"
     return [type(l.chooser).__name__ for l in layers]

@@ -1,7 +1,7 @@
 """Snapshot scheduling and allocation for parallel WFF construction."""
 from typing import NamedTuple
 import torch
-from Memory import STMChunks as C, OCCURRENCE, SYMBOL, RELATION
+from Memory import STMChunks as C, OCCURRENCE, RELATION
 import UnaryHistory
 
 
@@ -36,7 +36,7 @@ def plan(model, chooser, tree, lang, scores, idle, enabled, binary, availability
     eligible = active[:, None] & (roots >= 0) & (position >= reserved[:, None])
     # Swap can target any existing pair, including an older root.
     eligible &= ~((binary >= 0) & chooser._pair_rewrite_rules[rule])[:, None]
-    flags = lang[17][:, :roots.size(1), 0]
+    flags = C.gather(tree[C.SCOPE], indices)[..., 0]
     leaf = C.gather(tree[C.HEADS], indices)[..., 0] == OCCURRENCE
     forced = bool(getattr(model._concept_owner().interpret, 'mandatory', True))
     reading = scope.unary_interpret
@@ -118,10 +118,7 @@ def wrap(model, grammar, edits):
     # Each physical unary node owns a separate relation record after the
     # binary journal. Its operand refers to the immutable old head.
     lang = list(columns)
-    pair = lang[25].size(1) - tree[C.ROWS].size(1) + dest
-    record = torch.stack((torch.stack((torch.full_like(op, SYMBOL), op), -1),
-                          C.gather(tree[C.HEADS], ids)), -2)
-    lang[25] = write_many(lang[25], pair, record, take)
+    pair = (2 * lang[1].size(1) if lang[1] is not None else 0) + dest
     changed = {C.CHILDREN: children, C.OPERATOR: op, C.ROWS: row, C.RULE: rules,
                C.HEADS: torch.stack((torch.full_like(ids, RELATION), pair), -1),
                C.REMEMBERED: torch.zeros_like(ids)}
@@ -133,14 +130,13 @@ def wrap(model, grammar, edits):
     positions = (tree[C.DEPTH][:, None] - 1 - torch.arange(k, device=ids.device)) % k
     out[C.ROOTS] = write_many(tree[C.ROOTS], positions, dest, take)
     # Treat each addressed scope row as a separate one-root clause.
-    state = lang[17]
-    sub = state[:, :k].reshape(b*k, 1, -1)
+    sub = C.gather(tree[C.SCOPE], ids).reshape(b*k, 1, -1)
     flat = local.flatten()
     result, _ = scope._apply_core(sub, scope.binary, scope.unary, scope.binary_determined,
         scope.unary_determined, scope.unary_interpret, scope.binary_same_reference,
         take.flatten(), torch.full_like(flat, 2), flat, torch.zeros_like(flat),
         torch.ones_like(flat), pair.flatten())
-    lang[17] = torch.cat((result.view(b, k, -1), state[:, k:]), 1)
+    out[C.SCOPE] = write_many(tree[C.SCOPE], dest, result.view(b, k, -1), take)
     history = lang[22][:, :k]
     lang[22] = torch.cat((torch.where(take, UnaryHistory.applied(history, local), history),
                           lang[22][:, k:]), 1)
@@ -168,7 +164,7 @@ def spill(grammar, push):
     out[C.RESERVED] = C.write(bank, used-1, torch.full_like(used, -1), load)
     lang = list(columns)
     saved = []
-    for i, store in zip((17, 22, 24), grammar[4]):
+    for i, store in zip((22, 24), grammar[4]):
         value = lang[i]
         last = C.gather(store, (used-1).clamp_min(0))
         store = C.write(store, used, value[:, roots.size(1)-1], save)
@@ -226,8 +222,7 @@ def start(grammar):
     tree = list(tree)
     tree[C.RESERVED] = torch.full_like(tree[C.ROWS], -1)
     lang = list(columns)
-    lang[25] = torch.cat((lang[25], lang[25].new_zeros(b, n, *lang[25].shape[2:])), 1)
-    spill = tuple(lang[i].new_zeros(b, n, *lang[i].shape[2:]) for i in (17, 22, 24))
+    spill = tuple(lang[i].new_zeros(b, n, *lang[i].shape[2:]) for i in (22, 24))
     return refresh(replace((*grammar[:4], spill, *grammar[5:]), tuple(tree), lang))
 
 

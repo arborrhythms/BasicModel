@@ -32,23 +32,20 @@ def test_generate_unary_calls_generate_face():
     assert not unavailable.any()
 
 
-def test_generate_chooser_belongs_to_output():
+def test_shared_chooser_belongs_to_reconstruction():
     from Models import BasicModel
     from Language import MLPTransformChooser
-    # The generate walk's choices are rows of the one chooser.
     chooser = MLPTransformChooser(d_model=2, n_copy=1, n_op=2)
-    chooser.extend(1, 3)
-    policy = SimpleNamespace(parameters=lambda: (chooser.generate_embedding,
-                                                 *module_weights(chooser.feature_projection)))
+    chooser.extend(1)
     reader = torch.nn.Linear(2, 1)
     reader.motor_network = None
-    language = SimpleNamespace(generate_parameters=policy.parameters)
-    model = SimpleNamespace(languageSpace=language, outputSpace=reader,
+    router = SimpleNamespace(operation_layer=SimpleNamespace(chooser=chooser))
+    model = SimpleNamespace(attention=SimpleNamespace(router=router), outputSpace=reader,
                             inputSpace=SimpleNamespace(look_network=None),
-        synthesis_parameters=lambda: tuple(policy.parameters()), conceptualSpaces=())
-    optimizer = SimpleNamespace(param_groups=[{'params': [*policy.parameters(), *reader.parameters()]}])
+                            synthesis_parameters=lambda: (), conceptualSpaces=())
+    optimizer = SimpleNamespace(param_groups=[{'params': [*chooser.parameters(), *reader.parameters()]}])
     owners = BasicModel.objective_parameter_groups(model, optimizer)
-    assert {id(p) for p in policy.parameters()} <= {id(p) for p in owners['output']}
+    assert {id(p) for p in chooser.parameters()} <= {id(p) for p in owners['reconstruction']}
     assert {id(p) for p in reader.parameters()} <= {id(p) for p in owners['output']}
     assert not {id(p) for p in owners['reconstruction']} & {id(p) for p in owners['output']}
 
@@ -106,8 +103,8 @@ def test_same_walk_infers_binary_and_unary_without_a_journal(monkeypatch, compil
     bias = torch.tensor([-1., -1., 0.], requires_grad=True)
     policy = SimpleNamespace(weight=weight)
     language = undeclared_arguments(SimpleNamespace(_generate_binary_ops=(conjunction,), _generate_unary_ops=(Reflection(0, 0),),
-        _generate_policy_width=2, decomposition_chooser=DecompositionChooser(),
-        generate_policy_logits=lambda top, features=None: top.detach() @ weight.T + bias))
+        _concept_width=2, decomposition_chooser=DecompositionChooser(),
+        inverse_scores=lambda top, features=None: top.detach() @ weight.T + bias))
     for name in ('reverse_binary_step', '_reverse_of_binary_op', '_finish_binary_inverse',
                  'generate_unary_step', 'choose_generate'):
         setattr(language, name, MethodType(getattr(LanguageSpace, name), language))

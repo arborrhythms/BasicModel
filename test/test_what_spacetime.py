@@ -198,7 +198,8 @@ class _TinyWhatModel(BasicModel):
     def __init__(self, memory=None, actions=()):
         super().__init__()
         self.symbolSpace = SimpleNamespace(
-            what_memory=memory, discourse=None, languageLayer=SimpleNamespace())
+            what_memory=memory, discourse=None)
+        self.attention = SimpleNamespace(router=SimpleNamespace())
         self._actions = list(actions)
         self.context_sizes = []
         self.calls = 0

@@ -142,7 +142,7 @@ class TestBasicModelGrammarConfiguration(unittest.TestCase):
         # Stage 3 (2026-05-27): the chart retired; the signal router
         # (``SymbolSubSpace.languageLayer``) carries the grammar reference
         # for diagnostics and gating.
-        self.assertIs(model.symbolSpace.languageLayer.grammar,
+        self.assertIs(model.attention.router.grammar,
                       Language.TheGrammar)
         # Post-2026-05-29 grammar-file refactor: ``load_from_grammar_file``
         # injects an ``S = S`` identity rule (method_name=None, arity=1,

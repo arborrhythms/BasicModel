@@ -529,42 +529,30 @@ class MTMIdentitySuperposition(nn.Module):
         symbols = cog_state.symbols
         B = min(int(symbols.shape[0]), self.batch_size)
         V_base = int(cog_state.effective_base)
-        if B == 0 or V_base == 0 or not bool(self.chain_active[:B].any()):
+        if B == 0 or V_base == 0:
             return cog_state
 
-        dev = symbols.device
-        dt = symbols.dtype
-        out = symbols.clone()
-        bind_start = cog_state.bind_range.start
-        bind_count = int(cog_state.bind_slots)
-
-        for s in range(B):
-            for k in range(self.max_chains):
-                if not bool(self.chain_active[s, k]):
-                    continue
-                valid = self.part_valid[s, k]
-                if not bool(valid.any()):
-                    continue
-                rows = self.part_concept_row[s, k][valid]
-                masses = self.part_mass[s, k][valid].to(device=dev, dtype=dt)
-                in_bounds = (rows >= 0) & (rows < V_base)
-                if not bool(in_bounds.any()):
-                    continue
-                rows = rows[in_bounds].to(device=dev)
-                masses = masses[in_bounds]
-
-                # 1. Measure chain weight from active references in CognitiveState.
-                part_acts = symbols[s, rows]  # [P_valid, 2]
-                chain_drive = (part_acts * masses[:, None]).amax(dim=0)  # [2]
-                seat = int(self.chain_bind_seat[s, k])
-                if 0 <= seat < bind_count:
-                    seat_act = symbols[s, bind_start + seat]
-                    chain_drive = torch.maximum(chain_drive, seat_act)
-                if float(chain_drive.abs().sum()) <= 0.0:
-                    continue
-
-                # 2. Co-activate all stitched S_0 participants inside CognitiveState.
-                coact = (float(gain) * chain_drive[None, :] * masses[:, None]).clamp(0.0, 1.0)
-                out[s, rows] = torch.maximum(out[s, rows], coact)
-
+        # Keep the complete [lane, chain, participant] slab in the graph.
+        # All drives read the incoming field, including overlapping chains.
+        rows = self.part_concept_row[:B].to(symbols.device)
+        valid = (self.chain_active[:B, :, None].to(symbols.device)
+                 & self.part_valid[:B].to(symbols.device) & (rows >= 0) & (rows < V_base))
+        index = rows.clamp(0, V_base - 1).flatten(1)[..., None].expand(-1, -1, 2)
+        activity = symbols[:B].gather(1, index).reshape(*rows.shape, 2)
+        mass = self.part_mass[:B].to(symbols)[..., None]
+        drive = (activity * mass).masked_fill(~valid[..., None], -torch.inf).amax(2)
+        count = int(cog_state.bind_slots)
+        if count:
+            seat = self.chain_bind_seat[:B].to(symbols.device)
+            address = seat.clamp(0, count - 1)[..., None].expand(-1, -1, 2)
+            held = cog_state.bind_slice[:B].gather(1, address)
+            drive = torch.where(((seat >= 0) & (seat < count))[..., None],
+                                torch.maximum(drive, held), drive)
+        live = valid.any(-1) & (drive.abs().sum(-1) > 0)
+        drive = torch.where(live[..., None], drive, 0.)
+        source = (float(gain) * drive[:, :, None] * mass).clamp(0., 1.)
+        source = source.masked_fill(~(valid & live[..., None])[..., None], -torch.inf)
+        out = symbols[:B].scatter_reduce(1, index, source.flatten(1, 2), 'amax')
+        if B < len(symbols):
+            out = torch.cat((out, symbols[B:]), 0)
         return cog_state.with_symbols(out)

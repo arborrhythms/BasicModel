@@ -15,7 +15,7 @@ def test_reconstruction_scope_follows_live_reading_and_grammar(synthesis, analys
     model = SimpleNamespace(word_brackets=True,
         perceptualSpace=SimpleNamespace(_meronomy=synthesis == 'meronomy'),
         wholeSpace=SimpleNamespace(analysis_mode=analysis),
-        symbolSpace=SimpleNamespace(languageLayer=SimpleNamespace(
+        attention=SimpleNamespace(router=SimpleNamespace(
             operation_layer=object() if grammar else None)))
     assert BasicModel._understanding_reconstruction_scope(model) == expected
 

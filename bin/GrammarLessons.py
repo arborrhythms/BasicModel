@@ -543,7 +543,7 @@ def generate_loss(language, programs, lessons, registry, word_code, *, errors=No
         return None
     values = torch.stack(values)
     target = torch.tensor(targets, device=values.device, dtype=torch.long)
-    _, logits = language.choose_generate(language.generate_policy_logits(values), return_logits=True)
+    _, logits = language.choose_generate(language.inverse_scores(values), return_logits=True)
     barred = torch.zeros_like(logits, dtype=torch.bool)
     for column, step in enumerate((symbolize, interpret)):
         if step is not None:
@@ -554,7 +554,7 @@ def generate_loss(language, programs, lessons, registry, word_code, *, errors=No
     session = local(layer.chooser)
     if session is not None:
         residual = torch.zeros_like(logits).scatter(1, target[:, None], 1.) - logits.softmax(-1)
-        choice_target(layer.chooser, values, layer._generate_rows, residual, session.q, generation=True)
+        choice_target(layer.chooser, values, language.inverse_rows(), residual, session.q, generation=True)
     errors.categorical('generate.choice', logits, target,
                        category='grammar', objective='output')
     return errors.total()

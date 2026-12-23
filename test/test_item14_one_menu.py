@@ -143,13 +143,13 @@ def test_the_generate_walks_choices_are_rows_of_the_one_chooser(built):
     assert not hasattr(Language, 'GeneratePolicy')
     assert not hasattr(language, 'generate_policy')
     choices = language._generate_choices
-    assert choices == len(ops._generate_rows) and choices > 1
+    assert choices == len(language.inverse_rows()) and choices > 1
     chooser = ops.chooser
     params = {id(p) for p in chooser.parameters()}
-    assert all(id(p) in params for p in language.generate_parameters())
-    top = torch.randn(3, language._generate_policy_width)
-    features = torch.randn(3, choices, Language.GENERATE_FEATURES)
-    logits = language.generate_policy_logits(top, features)
+    assert not hasattr(chooser, "generate_embedding")
+    assert torch.equal(language.inverse_rows()[:-1], ops._menu_rows[ops._reverse_menu_columns])
+    top = torch.randn(3, language._concept_width)
+    logits = language.inverse_scores(top)
     assert logits.shape == (3, choices)
     # A witnessed choice of the walk teaches the one chooser where it is
     # scored, by local proposals (``LocalLearning.choice_target``, as
@@ -160,10 +160,10 @@ def test_the_generate_walks_choices_are_rows_of_the_one_chooser(built):
     target = torch.arange(3) % choices
 
     def proposals():
-        scores = language.generate_policy_logits(top)
+        scores = language.inverse_scores(top)
         residual = torch.zeros_like(scores).scatter(1, target[:, None], 1.) - scores.softmax(-1)
         step = LocalTrainingStep(1.)
-        choice_target(chooser, top, ops._generate_rows, residual, step.q, generation=True)
+        choice_target(chooser, top, language.inverse_rows(), residual, step.q, generation=True)
         return step
 
     try:
@@ -181,7 +181,7 @@ def test_the_generate_walks_choices_are_rows_of_the_one_chooser(built):
             step = proposals()
             moved = {id(p): any(bool(c.ne(0).any()) for c in change.values())
                      for p, change in step.changes.items()}
-            assert moved.get(id(chooser.generate_embedding))
+            assert moved.get(id(chooser.tool_embedding))
             assert moved.get(id(trunk_weight(chooser)))
     finally:
         chooser.load_state_dict(kept)

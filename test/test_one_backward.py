@@ -156,16 +156,14 @@ def test_thought_and_generate_features_stay_detached_when_compose_is_live():
     layer=OperationSelectionLayer(d_model=4)
     # The generate walk's choices are rows of the same chooser, made with its
     # menu before any step of it.
-    layer.chooser.extend(0,2)
-    layer.configure_menu(layer._menu_rows,layer._look_menu_columns,
-                         torch.arange(2)+len(layer.chooser.tool_embedding))
+    layer.chooser.extend(2)
+    rows = torch.arange(2) + len(layer.chooser.tool_embedding)
     active=ConceptualMeaning.from_description(semantic)
     request=ConceptualMeaning.from_description(semantic*.7)
     logits=layer.thought_logits(active,(request,None))
     (-logits.log_softmax(-1)[0,0]).backward()
     assert semantic.grad is None
     assert any(p.grad is not None and p.grad.abs().sum()>0 for p in layer.parameters())
-    features=torch.ones(1,2,8,requires_grad=True)
     if layer.chooser.use_sigma_pi:
         # A row reaches its score through the chooser's ``tool_to_hidden``,
         # whose Sigma/Pi last stage starts at zero (the dense first layer
@@ -173,9 +171,13 @@ def test_thought_and_generate_features_stay_detached_when_compose_is_live():
         from chooser_fixtures import randomize_head
         randomize_head(layer.chooser.tool_to_hidden)
     layer.zero_grad(set_to_none=True)
-    layer.generate_logits(semantic[None],features).square().sum().backward()
-    assert semantic.grad is None and features.grad is None
-    assert layer.chooser.generate_embedding.grad.abs().sum()>0
+    from types import SimpleNamespace
+    from Language import OperatorControl
+    control = SimpleNamespace(language_layer=SimpleNamespace(operation_layer=layer),
+                              _generate_choices=2, _concept_width=4, inverse_rows=lambda: rows)
+    OperatorControl.inverse_scores(control, semantic[None]).square().sum().backward()
+    assert semantic.grad is None
+    assert layer.chooser.menu_embedding.grad.abs().sum()>0
 
 
 @pytest.mark.parametrize('width',[0,1])

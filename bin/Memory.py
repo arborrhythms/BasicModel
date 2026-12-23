@@ -124,9 +124,11 @@ class STMChunks:
     # 1). Set on the root alone; a node a rule or an arrival makes is cleared
     # when it is allocated, so a root rebuilt from the same parts is new.
     REMEMBERED = 23
+    SCOPE_WIDTH = 14
+    SCOPE = 25  # flags, reference, and twelve head/provenance coordinates
     REGION = 24  # half-open native interval, empty [0, 0)
     # Optional read-only columns in a WFF round. Not checkpoint fields.
-    TYPES, REACH, IDEA, READY = 25, 26, 27, 28
+    TYPES, REACH, IDEA, READY = 26, 27, 28, 29
     OCCURRENCE, SYMBOL, RELATION = OCCURRENCE, SYMBOL, RELATION
     IDENTITY_REF, ACTION = 4, 5
     FIELDS =('buffer', 'depth', 'rule', 'block_ends', 'concept_rows',
@@ -134,14 +136,14 @@ class STMChunks:
               'reserved', 'chunk_read', 'chunk_where', 'chunk_when', 'chunk_truth',
               'chunk_heads', 'chunk_percepts', 'chunk_percept_activity',
               'chunk_children', 'chunk_named', 'chunk_vine',
-              'chunk_operator', 'chunk_state', 'chunk_recency', 'chunk_remembered', 'chunk_region')
+              'chunk_operator', 'chunk_state', 'chunk_recency', 'chunk_remembered', 'chunk_region', 'chunk_scope')
     # Partition of batched STM fields into Idea (content/metadata) and
     # Relation (tree topology, vine stack, and relational structure) tensors.
     IDEA_FIELDS = ('buffer', 'rule', 'block_ends', 'concept_rows',
                    'concept_activations', 'chunk_identity', 'chunk_timeline',
                    'chunk_where', 'chunk_when', 'chunk_truth', 'chunk_percepts',
                    'chunk_percept_activity', 'chunk_named', 'chunk_operator',
-                   'chunk_state', 'chunk_recency', 'chunk_remembered', 'chunk_region')
+                   'chunk_state', 'chunk_recency', 'chunk_remembered', 'chunk_region', 'chunk_scope')
     RELATION_FIELDS = ('chunk_refs', 'chunk_heads', 'chunk_children', 'reserved',
                        'chunk_read', 'chunk_vine', 'depth')
     M0_FIELDS = IDEA_FIELDS
@@ -184,7 +186,7 @@ class STMChunks:
                 longs(fill=-1),
                 floats((STATE_WIRES,)),
                 floats(),
-                longs(), longs((2,)))
+                longs(), longs((2,)), torch.cat((longs((1,)), longs((1,), -1), longs((12,))), -1))
 
     @staticmethod
     def block_ends(batch, caps, device):
@@ -822,6 +824,94 @@ class STMChunks:
         return torch.where(place >= 0, roots.gather(1, place.clamp_min(0)), -1)
 
     @staticmethod
+    def scope(state):
+        """Newest-first clause view of the physical nodes, padded for the chooser."""
+        C = STMChunks
+        ids = C.stack_indices(state)
+        bank = state[C.SCOPE]
+        ids = torch.nn.functional.pad(ids, (0, bank.size(1) - ids.size(1)), value=-1)
+        empty = torch.cat((torch.zeros_like(bank[:, :1, :1]), -torch.ones_like(bank[:, :1, :1]),
+                           torch.zeros_like(bank[:, :1, 2:])), -1)
+        return torch.where((ids >= 0)[..., None], C.gather(bank, ids.clamp_min(0)), empty)
+
+    @staticmethod
+    def set_head_scope(state, value, gate):
+        """A deposit or a reduction initializes only its newly allocated root."""
+        C = STMChunks
+        out = list(state)
+        out[C.SCOPE] = C.write(state[C.SCOPE], C.at(state), value, gate)
+        return tuple(out)
+
+    @staticmethod
+    def with_scope(state, scope):
+        """Scatter only roots. Internal operands retain their original provenance."""
+        C = STMChunks
+        out = list(state)
+        bank = state[C.SCOPE]
+        ids = C.stack_indices(state)
+        dest = torch.where(ids >= 0, ids, bank.size(1))
+        src = scope[:, :ids.size(1)]
+        out[C.SCOPE] = torch.cat((bank, bank[:, :1]), 1).scatter(
+            1, dest[..., None].expand_as(src), src)[:, :bank.size(1)]
+        return tuple(out)
+
+    @staticmethod
+    def push_head(state, word, gate):
+        index = STMChunks.at(state)
+        word = torch.as_tensor(word, device=index.device).expand_as(index)
+        head = torch.stack((torch.full_like(index, OCCURRENCE), word), -1)
+        result = list(state)
+        result[STMChunks.HEADS] = STMChunks.write(state[STMChunks.HEADS], index, head, gate.reshape(-1))
+        return tuple(result)
+
+    @staticmethod
+    def record_arrival(events, position, order, depth, committed):
+        """One parse address per source position, even for several percepts.
+
+        An operator already refers to the first arrival. Replacing its stamp
+        would move its operand past the operator in program().
+        """
+        seen = events[..., 0] >= 0
+        first = committed & ~seen.gather(1, position[:, None]).squeeze(1)
+        stamp = torch.stack((order.amax(-1) + 1, seen.sum(-1), depth), -1)
+        return STMChunks.write(events, position, stamp, first)
+
+    @staticmethod
+    def stamp_head(state, position, column, applied, active, order):
+        """A swap advances the clock without allocating a relation."""
+        C = STMChunks
+        col = column.expand_as(applied)
+        order = C.write(order, col, order.amax(-1) + 1, applied)
+        head = torch.stack((torch.full_like(col, RELATION), 2 * col + 1), -1)
+        out = list(state)
+        out[C.HEADS] = C.write(state[C.HEADS], C.at(state, position), head, active)
+        return tuple(out), order
+
+    @staticmethod
+    def parse_roots(state):
+        ids = STMChunks.vine(state)
+        heads = STMChunks.gather(state[STMChunks.HEADS], ids.clamp_min(0))
+        return torch.where((ids >= 0)[..., None], heads, 0)
+
+    @staticmethod
+    def pairs(state, width):
+        """Project the final physical links once, including swaps and shared operands."""
+        C = STMChunks
+        heads, links, op = state[C.HEADS], state[C.CHILDREN], state[C.OPERATOR]
+        left = C.gather(heads, links[..., 0].clamp_min(0))
+        right = C.gather(heads, links[..., 1].clamp_min(0))
+        addr = heads[..., 1]
+        live = (heads[..., 0] == RELATION) & (links[..., 0] >= 0) & (addr < width) & (addr >= 0)
+        binary = live & (links[..., 1] >= 0)
+        operand = torch.where(binary[..., None],
+                              torch.stack((torch.full_like(addr, RELATION), addr - 1), -1), left)
+        parent = torch.stack((torch.stack((torch.full_like(op, SYMBOL), op), -1), operand), -2)
+        rows = torch.cat((torch.stack((left, right), -2), parent), 1)
+        dest = torch.cat((torch.where(binary, addr - 1, width), torch.where(live, addr, width)), 1)
+        table = heads.new_zeros(heads.size(0), width + 1, 2, 2)
+        return table.scatter(1, dest[..., None, None].expand_as(rows), rows)[:, :width]
+
+    @staticmethod
     def by_node(state, positional):
         """A newest-first vine view ``[B, stmCapacity, ...]`` laid on the
         tree's places ``[B, C, ...]``: each position's value at its node,
@@ -978,6 +1068,8 @@ class STMChunks:
             if selected is None:
                 selected = masks[ndim] = mask.reshape(*mask.shape, *([1] * (ndim - 2)))
             fill = -1 if field in STMChunks._MINUS else 0
+            if field == STMChunks.SCOPE:
+                fill = -(torch.arange(value.size(-1), device=value.device) == 1).long()
             if members is not None and field in members:
                 fill = members[field][:, None]
             result[field] = torch.where(selected, fill, value)
@@ -3936,9 +4028,7 @@ class ShortTermMemory(Memory, Layer):
         # Scope reserves 2 clause flags/references + 12 journal head fields;
         # whole provenance reserves 3 indices + 2 span endpoints. Prefix
         # views may expose the legacy widths, never shrink these owners.
-        from ChunkJournal import empty_scope
         self._scope_columns, self._whole_columns = 2, 3
-        self.register_buffer('_live_clause_state', empty_scope(self._live_buffer), persistent=False)
         nodes = self._init_nodes
         self.register_buffer('_live_wholes', torch.full((batch, nodes, 5), -1, dtype=torch.long), persistent=False)
         # One unary-history entry per node of the tree and depth per stream.
@@ -3971,8 +4061,6 @@ class ShortTermMemory(Memory, Layer):
             self.register_buffer('_live_' + name, value.to(dev), persistent=False)
         self._init_batch = self._active_batch = batch
         self._live_max_depth_host = 0
-        from ChunkJournal import empty_scope
-        self.register_buffer('_live_clause_state', empty_scope(self._live_buffer), persistent=False)
         # The tree's places, as at construction.
         nodes = self._init_nodes
         self.register_buffer('_live_wholes', torch.full(
@@ -4177,8 +4265,13 @@ class ShortTermMemory(Memory, Layer):
         self._assign_live(self, '_live_'+name, full)
 
     @property
+    def _live_clause_state(self):
+        """Compatibility view of physical slots, including inactive streams."""
+        return self._live_chunk_scope
+
+    @property
     def _clause_state(self):
-        return self._live_clause_state[:self._active_batch,:,:self._scope_columns]
+        return STMChunks.scope(self.state)[..., :self._scope_columns]
 
     @_clause_state.setter
     def _clause_state(self, value):
@@ -4186,7 +4279,8 @@ class ShortTermMemory(Memory, Layer):
             raise ValueError('STM clause scope exceeds its constructed provenance width')
         columns = value.shape[-1]
         padded = torch.nn.functional.pad(value,(0,14-columns))
-        self._set_member('clause_state',padded)
+        physical = STMChunks.with_scope(self.state, padded)[STMChunks.SCOPE]
+        self._set_member('chunk_scope', torch.where((self._depth == 0)[:, None, None], padded, physical))
         self._scope_columns = columns
 
     @property
@@ -4488,10 +4582,7 @@ class ShortTermMemory(Memory, Layer):
             self._coerce_order_rows(orders, batch, ideas.device),
             self._coerce_order_rows(grammar_orders, batch, ideas.device), rows,
             self._coerce_concept_activations(concept_activation, batch, ideas.device, ideas.dtype, rows))
-        moved = state[1] > self._depth
         self.set_state(state)
-        from ClauseScope import ClauseScope
-        self._clause_state = ClauseScope.push(self.ensure_clause_state(), moved, torch.full_like(rows,-1))
 
     @staticmethod
     def functional_push_step_masked(state, ideas, gate_b_1, inserted_orders, inserted_grammar_orders,
@@ -4893,7 +4984,7 @@ class MediumTermMemory(Memory):
         without touching durable LTM and queues a brick-boundary LTM search that
         increments ``use_count`` on matched rows for multi-brick triangulation.
         """
-        store = model.symbolSpace.ltm_store if getattr(model, 'symbolSpace', None) is not None else model.ltm
+        store = self.ideas(model)
         return store.recall_intension(
             cue, top_k=top_k, min_score=min_score, normalize=normalize,
             where=where, order=order, active_only=active_only,
@@ -4960,6 +5051,11 @@ class MediumTermMemory(Memory):
             del self._close_queue
         for store, stream, references in queue:
             self.close(store, stream=stream, references=references)
+
+    def ideas(self, model):
+        """Read and write the same working rows for the lifetime of a brick."""
+        cache = self.idea_cache
+        return cache.store if cache is not None and cache.open else model.ltm
 
     def resident_ideas(self, model):
         """One brick answered from MTM's resident rows of LTM (:mod:`MemoryCache`)."""

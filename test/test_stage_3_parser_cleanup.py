@@ -51,34 +51,16 @@ def test_chart_inside_helpers_gone():
         )
 
 
-# --- Gate 2: SymbolSpace has self.languageLayer ---------------------------
-
-def _bare_word_subspace_with_signal_router():
-    """Construct a minimal SymbolSubSpace-like with a LanguageLayer attached.
-
-    Stage 3 wires ``self.languageLayer`` directly on SymbolSubSpace (no
-    Chart indirection). This test verifies the attribute exists.
-    """
+def test_attention_owns_language_router():
+    from test_item11_joint_candidates import student
     from Language import LanguageLayer
-    layer = LanguageLayer(
-        n_input=4, n_output=4,
-        hidden_dim=16, feature_dim=8,
-        max_depth=3, temperature=1.0,
-    )
-    # Bare object with the attribute, mirroring the expected post-Stage-3
-    # SymbolSubSpace surface.
-    class _FakeWS:
-        languageLayer = layer
-    return _FakeWS()
-
-
-def test_word_subspace_has_language_layer_attribute():
-    ss = _bare_word_subspace_with_signal_router()
-    from Language import LanguageLayer
-    assert isinstance(ss.languageLayer, LanguageLayer), (
-        "SymbolSpace must expose self.languageLayer as a LanguageLayer "
-        "instance (Stage 3 promotion)."
-    )
+    model = student()
+    try:
+        assert isinstance(model.attention.router, LanguageLayer)
+        assert not hasattr(model.symbolSpace.subspace, 'languageLayer')
+        assert model.attention.router not in model.symbolSpace.subspace.layers
+    finally:
+        model.End()
 
 
 # --- Gate 3: Grammar.rule_probability + single-application gate ---------

@@ -9,7 +9,7 @@ def test_a_walk_can_choose_output_twice_after_assessment_opens_it(tmp_path, monk
     try:
         language = model.languageSpace
         assert 'act' in language.generate_operators
-        width = language._generate_policy_width
+        width = language._concept_width
         event = torch.rand(1, 2, width)
         ids = torch.tensor([[1, 2]])
         def walk():
@@ -46,7 +46,7 @@ def test_symbolize_then_interpret_change_an_object_reference_before_each_output(
         assert [references[i] for i in symbols[1:3]] == [('sym', obj) for word, obj in pairs]
         assert [references[i] for i in words[symbols[1:3]]] == [('sym', word) for word, obj in pairs]
         names = torch.stack((symbols, words))
-        event = torch.rand(1, 2, language._generate_policy_width)
+        event = torch.rand(1, 2, language._concept_width)
         def walk():
             with torch.no_grad():
                 return model._output_generate_walk(event, 6, basis=event,

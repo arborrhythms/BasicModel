@@ -22,74 +22,35 @@ class PackedParse(NamedTuple):
     active: torch.Tensor
 
 
-def push(state, word, gate):
-    index = STMChunks.at(state)
-    word = torch.as_tensor(word, device=index.device).expand_as(index)
-    head = torch.stack((torch.full_like(index, OCCURRENCE), word), -1)
-    result = list(state)
-    result[STMChunks.HEADS] = STMChunks.write(state[STMChunks.HEADS], index, head, gate.reshape(-1))
-    return tuple(result)
-
-
-def record_arrival(events, position, order, depth, committed):
-    """One parse address per source position, even for several percepts.
-
-    An operator already refers to the first arrival. Replacing its stamp
-    would move its operand past the operator in program().
-    """
-    seen = events[..., 0] >= 0
-    first = committed & ~seen.gather(1, position[:, None]).squeeze(1)
-    stamp = torch.stack((order.amax(-1) + 1, seen.sum(-1), depth), -1)
-    return STMChunks.write(events, position, stamp, first)
+push = STMChunks.push_head
+record_arrival = STMChunks.record_arrival
 
 
 def _apply_core(before, after, applied, kind, local_op, position, stack_arity,
                 column, pairs, order, symbols, binary_operators, unary_operators):
     """Pure-tensor core of STMParse.apply for whole-region compilation."""
     active = applied & ((kind == 1) | (kind == 2))
-    bind = (stack_arity == 1) if stack_arity is not None else torch.zeros_like(active)
-    binary = (kind == 1) & ~bind
     pos = torch.where(kind == 2, position, 0)
-    left_at = STMChunks.at(before, torch.where(binary, 1, pos))
-    right_at = STMChunks.at(before)
-    left = STMChunks.gather(before[STMChunks.HEADS], left_at.clamp_min(0))
-    right = STMChunks.gather(before[STMChunks.HEADS], right_at.clamp_min(0))
-    col = column.expand_as(left_at)
+    col = column.expand_as(applied)
     # Both catalog reads are legal even when only the other kind applies.
     def operator(table):
         if table.numel() == 0:
-            return torch.zeros_like(left_at)
+            return torch.zeros_like(col)
         return table[local_op.clamp(0, table.numel() - 1)]
     op = symbols[torch.where(kind == 2, operator(unary_operators), operator(binary_operators))]
-    children = torch.stack((left, right), -2)
-    pairs = STMChunks.write(pairs, 2 * col, children, active & binary)
-    operand = torch.where(binary[:, None], torch.stack((torch.full_like(col, RELATION), 2 * col), -1), left)
-    parent = torch.stack((torch.stack((torch.full_like(op, SYMBOL), op), -1), operand), -2)
-    pairs = STMChunks.write(pairs, 2 * col + 1, parent, active)
-    order = STMChunks.write(order, col, order.amax(-1) + 1, applied)
+    result, order = STMChunks.stamp_head(after, pos, col, applied, active, order)
+    result = list(result)
     target = STMChunks.at(after, pos)
-    head = torch.stack((torch.full_like(col, RELATION), 2 * col + 1), -1)
-    result = list(after)
-    result[STMChunks.HEADS] = STMChunks.write(after[STMChunks.HEADS], target, head, active)
-    # A swap exchanged the two sides of one binary node in the tree; its
-    # pair record, two rows before its head's, follows them.
-    changed = (before[STMChunks.CHILDREN] != after[STMChunks.CHILDREN]).any(-1)
-    swapped = applied & (kind == 3) & changed.any(-1)
-    node = changed.long().argmax(-1)
-    named = STMChunks.gather(after[STMChunks.HEADS], node[:, None])[:, 0]
-    swapped = swapped & (named[:, 0] == RELATION)
-    row = (named[:, 1] - 1).clamp_min(0)
-    sides = STMChunks.gather(pairs, row[:, None])[:, 0]
-    pairs = STMChunks.write(pairs, row, sides.flip(-2), swapped)
+    result[STMChunks.OPERATOR] = STMChunks.write(after[STMChunks.OPERATOR], target, op, active)
+    # Legacy standalone callers request an immediate snapshot.
+    if pairs.size(1):
+        pairs = STMChunks.pairs(result, pairs.size(1))
     return tuple(result), pairs, order
 
 
 def apply(before, after, choice, column, pairs, order, symbols, binary_operators, unary_operators,
           *, _regions=None):
-    """Write op(L,R) or op(L); a swap exchanges the two sides of the pair
-    record of the binary node STMChunks.apply_choice swapped. A swap creates
-    no parse node.
-    """
+    """Compatibility snapshot for standalone readers of the old API."""
     col = column if torch.is_tensor(column) and column.device == pairs.device else torch.as_tensor(column, device=pairs.device)
     fn = _apply_core
     if _regions is not None and not torch.compiler.is_compiling():
@@ -104,11 +65,7 @@ def apply(before, after, choice, column, pairs, order, symbols, binary_operators
               symbols, binary_operators, unary_operators)
 
 
-def roots(state):
-    """The vine's entries from the head to the end, padded with empty references."""
-    indices = STMChunks.vine(state)
-    heads = STMChunks.gather(state[STMChunks.HEADS], indices.clamp_min(0))
-    return torch.where((indices >= 0)[:, :, None], heads, 0)
+roots = STMChunks.parse_roots
 
 
 def copy_pairs(pairs, roots, words, names, order):
@@ -148,9 +105,28 @@ def copy_pairs(pairs, roots, words, names, order):
         if tag != SYMBOL:
             raise ValueError('parse contains an empty operand')
         return tag, value
-    for row in sorted(reachable, key=lambda row: (turns[row // 2], row % 2)):
-        compact.append(tuple(reference(head) for head in records[row]))
-        translated[row] = len(compact) - 1
+    # Parallel unary nodes have physical addresses beyond the turn window.
+    # Visit those dependencies before their consumer, preserving turn order
+    # for ordinary independent applications. Shared operands are emitted once.
+    def priority(row):
+        return (turns[row // 2], row % 2) if row < 2 * n_turns else (n_turns + 1, row)
+    for row in sorted(reachable, key=priority):
+        todo = [(row, False)]
+        visiting = set()
+        while todo:
+            index, ready = todo.pop()
+            if index in translated:
+                continue
+            if ready:
+                compact.append(tuple(reference(head) for head in records[index]))
+                translated[index] = len(compact) - 1
+                visiting.remove(index)
+                continue
+            if index in visiting:
+                raise ValueError('cyclic parse reference')
+            visiting.add(index)
+            todo.append((index, True))
+            todo.extend((value, False) for tag, value in reversed(records[index]) if tag == RELATION)
     head = None
     for root in reversed(heads):
         root = reference(root)

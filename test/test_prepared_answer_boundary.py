@@ -143,7 +143,7 @@ def test_prepared_answer_generates_more_words_than_the_captured_input(tmp_path, 
                 scores[:, -1] = 0
                 scores[:, choice] = 1
                 return scores
-            language.generate_policy_logits = fixed
+            language.inverse_scores = fixed
             codes = torch.cat((leaves, halves))[None].expand(2, -1, -1)
             bank = _with_identity_bank(model, understanding, codes)
             construction = standalone_answer(model, understanding, held, bank)
@@ -274,7 +274,7 @@ def test_percept_answer_keeps_live_meaning_and_reaches_its_operator(tmp_path, mo
             scores[:, index] = (top-.5).norm(dim=-1) - threshold
             return scores
 
-        monkeypatch.setattr(language, "generate_policy_logits", one_split)
+        monkeypatch.setattr(language, "inverse_scores", one_split)
         held = _given_idea(held, state)
         construction = standalone_answer(model, understanding, held, bank)
         assert (construction.concepts.abs().amax(-1) > 0).sum(-1).tolist() == [2, 2]

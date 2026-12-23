@@ -193,10 +193,10 @@ def test_complete_grammar_householder_temporal_verb_learns_without_solve(monkeyp
     _populate_test_config()
 
     teacher_model = LanguageSpace.temporal_verb(
-        SimpleNamespace(_symbol_space=None, _generate_policy_width=4, parameters=lambda: []), dim=4, reflections=4
+        SimpleNamespace(_symbol_space=None, _concept_width=4, parameters=lambda: []), dim=4, reflections=4
     )
     student_model = LanguageSpace.temporal_verb(
-        SimpleNamespace(_symbol_space=None, _generate_policy_width=4, parameters=lambda: []), dim=4, reflections=4
+        SimpleNamespace(_symbol_space=None, _concept_width=4, parameters=lambda: []), dim=4, reflections=4
     )
     with torch.no_grad():
         teacher_model.gains.copy_(torch.tensor([1.4, 0.7, 1.2, 0.8]))

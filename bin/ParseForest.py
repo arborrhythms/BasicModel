@@ -32,11 +32,12 @@ class ParseForest:
     read as a leaf contributes its own percept at its traversal position.
     The sentence holds the runs before its first leaf, after its last
     and between roots."""
-    def __init__(self, actions, records, words, pairs, roots, columns, language, runs=None):
+    def __init__(self, actions, records, words, pairs, roots, columns, language, runs=None, *, depths=None):
         from PartsOfSpeech import operation_name
         self.actions = actions
         self.steps = [tuple(row) for row in records]
         self.columns = columns
+        self.depths = depths
         self.word_actions = {word: at for at, (kind, _, word) in enumerate(self.steps) if kind == 0}
         self.operands = [()] * len(self.steps)
         self.parents = [None] * len(self.steps)

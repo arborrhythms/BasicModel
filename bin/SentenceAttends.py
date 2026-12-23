@@ -610,8 +610,8 @@ class LookInputs(NamedTuple):
         ``own`` ``[B, O]`` (``None`` on a path with no bank), the trace
         ``memory``, the ``observed`` and ``previous`` fields and the
         ``current`` one, each ``[B, V, 2]``."""
-        from CognitiveState import CognitiveState
-        state = CognitiveState(symbols=current, primed=memory, observed=observed, previous=previous,
+        from Attention import Attention
+        state = Attention.state(symbols=current, primed=memory, observed=observed, previous=previous,
                                opened=current if opened is None else opened)
         return cls(state if own is None else state.with_percepts(own),
                    where, observations, history, own is not None,
@@ -1332,14 +1332,12 @@ class Attends:
                         torch._dynamo.maybe_mark_dynamic(stm[slot], 2)
                 stm = kernels.get('reset_stm', STMChunks.soft_reset_rows)(stm, mask)
         if lang is not None and len(lang) >= 31:
-            scope = self.model.languageSpace.clause_scope
             wholes = ShortTermMemory.functional_wholes_reset(lang[7], mask)
-            clause_state = scope.reset(lang[17], mask)
             unary_history = torch.where(mask[:, None], -1, lang[22])
             occupation_words = torch.where(mask[:, None, None], 0., lang[24])
             id_cursor = torch.where(mask, 0, lang[30])
             lang = (
-                *lang[:7], wholes, *lang[8:17], clause_state, *lang[18:22],
+                *lang[:7], wholes, *lang[8:22],
                 unary_history, lang[23], occupation_words, *lang[25:30],
                 id_cursor,
             )
@@ -1499,6 +1497,13 @@ class Attends:
             if bind_scorer is not None:
                 from IdentityCredit import open_links
                 pool_carry = open_links(pool_carry, bind_links)
+                # Only the source and address travel with a reserved MTM slot.
+                # The value and order are already in bind_links.
+                tree, lang, feedback = grammar[2]
+                from ChunkJournal import open_bindings
+                sources = open_bindings(pool_carry[4])
+                lang = (*lang[:20], sources, *lang[21:])
+                grammar = (*grammar[:2], (tree, lang, feedback), *grammar[3:])
         else:
             pool_carry = None
         s.quantize_unidentified = (pool_carry is None)
@@ -1804,20 +1809,9 @@ class Attends:
                     from SensoryCortex import local_position
                     place = local_position(ascent[5], place)
                 grammar = GraphTree.finish(self.model, grammar, carry.node, place, ascent, carry.seed)
-            field = ascent[0]
-            eligible = cur_live & ~state.accepted & active[:, None]
-            if self.supplied is not None:
-                eligible = eligible & (s.word_slots == self._supplied(state)[:, None])
-            peak = s.owner.select_concept(field, ascent[6], ascent[5], eligible,
-                                          located=s.bank.native_width is not None)
-            snapshot_tree = WffCompiler.view(grammar[2][0], carry.compilation.cache) if parallel else grammar[2][0]
-            step = incoming.turn.expand_as(active) if stream_carry is None else stream_carry[-1]
-            leaf = GraphPump.propose(self, ascent, peak, snapshot_tree, arrive[0],
-                                     GraphPump.pump_time(self.model, step))
-            scheduled = self._choose_round(state, incoming, inputs, snapshot_tree, slots, grammar,
-                buffer, pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live,
-                concept_ready=(peak.row >= 0) & (step > 0), leaf=leaf,
-                intake_ready=step > 0)
+            eligible, peak, snapshot_tree, step, leaf, scheduled = self.model.Summit(
+                self, ascent, state, incoming, inputs, slots, grammar, buffer, carry,
+                parallel, stream_carry, arrive, active, cur_live, pool_carry, rem_carry)
             rounds, left, kind, rows, rule, pushing, tree, step_failed, reverse, encoded, acting_now = scheduled[:11]
             turn = state.taken.reshape(1)
             if local_costs:
@@ -1900,7 +1894,6 @@ class Attends:
                 buffer = buffer._replace(surface=surface)
             closing = (rule >= 0) & ~(cur_live & ~state.accepted).any(-1)
             if not parallel:
-                origin_scope = grammar[2][1][17]
                 if bind_scorer is not None and pool_carry is not None and state.chooser.r_reduce:
                     from ChunkJournal import bind_available
                     selected = ((rule >= 0) & (rule < state.chooser.r_reduce)
@@ -1925,7 +1918,7 @@ class Attends:
                 binding = ((node >= 0) & (rule >= 0) & (rule < state.chooser.r_reduce)
                            & state.chooser._bind_rules[rule.clamp(0, state.chooser.r_reduce-1)].bool())
                 order = (operand(STMChunks.ROWS)[:, None] >= tree_state[STMChunks.BLOCK_ENDS]).sum(1)
-                from ChunkJournal import record_graph_bind
+                from ChunkJournal import bind_source
                 identity = STMChunks.gather(tree_state[STMChunks.IDENTITY], at)
                 reserved = pool_carry[4]
                 content = operand(STMChunks.BUFFER)
@@ -1934,9 +1927,9 @@ class Attends:
                 published = binding & (pool_carry[4] & ~reserved).any(1)
                 missed = missed + (binding & ~published).long()
                 _, lang, feedback = grammar[2]
-                records, values = record_graph_bind(lang[20], lang[19], column, origin_scope,
-                                                    identity, order, content, published)
-                lang = (*lang[:19], values, records, *lang[21:])
+                sources = bind_source(lang[20], pool_carry[4] & ~reserved, column, identity,
+                                      operand(STMChunks.SCOPE))
+                lang = (*lang[:20], sources, *lang[21:])
                 grammar = (*grammar[:2], (tree_state, lang, feedback), *grammar[3:])
             history = inputs.history
             # Keep the common history clock. No occurrence action
@@ -2094,7 +2087,7 @@ class Attends:
                 swapped = (rule >= 0) & state.chooser._pair_rewrite_rules[rule.clamp_min(0)]
                 grammar = WffRound.refresh(grammar)
                 generation = carry.compilation.cache.generation
-                syntax = WffRound.snapshot(grammar[2][0], grammar[2][1][17], generation,
+                syntax = WffRound.snapshot(grammar[2][0], STMChunks.scope(grammar[2][0]), generation,
                                            s.owner.interpret.mandatory, open_cues(self.model.languageSpace))
                 # Turnover also closes an exhausted lane, even when
                 # its final legal edit wasn't a separate done command.
@@ -2365,6 +2358,10 @@ class Attends:
             final_tree = STMChunks.restore_responses(opening_tree, grammar[2][0], self.present)
             grammar = (*grammar[:2], (final_tree, *grammar[2][1:]), *grammar[3:])
         self._placement = None
+        if bind_scorer is not None and final_pool_carry is not None:
+            tree, lang, feedback = grammar[2]
+            lang = (*lang[:19], final_pool_carry[1], lang[20], final_pool_carry[2], *lang[22:])
+            grammar = (*grammar[:2], (tree, lang, feedback), *grammar[3:])
         close_state(grammar)
         self._field_count = 0
 
@@ -3195,31 +3192,9 @@ class Attends:
         cognitive, held_stack, record = self._round_view(
             state, rounds, inputs, held_stack, buffer, pool_carry, words_left, direct=leaf is not None)
         if concept_ready is not None:
-            # The pump has already read its active percept window. Only the
-            # separate look network consumes the padded percept projection.
-            encoded = s.attention_network.encoding(cognitive, held_stack, include_percepts=False, leaf=leaf)
-            prepared = ()
-            if getattr(s.attention_network, 'downward', None) is not None:
-                net = s.attention_network
-                units = None if torch.compiler.is_compiling() else getattr(net, '_compiled_units', None)
-                if summit is None:
-                    hidden = net.units(encoded) if units is None else units(net, encoded)
-                else:
-                    session = getattr(self.model, '_inverse_session', None)
-                    submit = session.expectation if net.training and session is not None and session.active else None
-                    hidden = summit(*cognitive.conceptual_fields(), encoded, submit, open_rows,
-                                    beta=self.model.expectation_beta,
-                                    alpha=float(getattr(self.model, 'attention_alpha', 0.0)))
-                if summit is not None:
-                    field = net.encoding._geometry.take(inputs.current.transpose(0, 1))
-                    contact, emphasis, heads = net.downward.read(hidden, field.transpose(0, 1), self._downward_basis)
-                    highlight = (heads, emphasis)
-                else:
-                    read = None if torch.compiler.is_compiling() else getattr(net, '_compiled_downward', None)
-                    contact, emphasis = (read or type(net).downward_read)(
-                        net, hidden, encoded.fields, self._downward_basis)
-                    highlight = (emphasis,)
-                prepared = (hidden, contact) if critic else (None, hidden, contact)
+            encoded, prepared, highlight, hidden = self.model.attention.read(
+                self, cognitive, held_stack, leaf, inputs, open_rows, critic)
+            net = s.attention_network
             if summit is not None:
                 if net.critic.forest and held_stack is not None and done_open is not None:
                     done_open = done_open & (held_stack[STMChunks.DEPTH] <= 1)
@@ -3291,7 +3266,7 @@ class Attends:
                 # edits. Do not offer done before it is publishable.
                 import WffRound
                 ready_close = WffRound.snapshot(
-                    held_stack, grammar[2][1][17], rounds.turn,
+                    held_stack, STMChunks.scope(held_stack), rounds.turn,
                     s.owner.interpret.mandatory, open_cues(language)).well_formed
                 options['pipeline'] += (True, ready_close)
                 push_open = push_open & words_left

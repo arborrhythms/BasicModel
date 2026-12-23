@@ -1,113 +1,20 @@
-"""B>=2 per-row isolation for CategoryStack and ReconstructionStack.
-
-Task 1 of the microbatch AR refactor (see
-basicmodel/doc/specs/2026-04-22-microbatch-ar-refactor-design.md).
-
-These tests run with stacks constructed directly (no full SymbolSpace), since
-the stacks themselves are simple data structures whose batched semantics can
-be tested in isolation.
-"""
-import os
-import sys
-
-import pytest
+"""Lane isolation and gradient flow for detached teachers and live choices."""
 import torch
-
-os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
-os.environ.setdefault("BASICMODEL_DEVICE", "cpu")
-
-_BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'bin')
-if _BIN not in sys.path:
-    sys.path.insert(0, _BIN)
-
-from Language import CategoryStack, ReconstructionStack
+from Language import SentenceTrace
 
 
-# -- CategoryStack --------------------------------------------------------------
-
-def test_category_stack_b2_isolation():
-    s = CategoryStack(dim=4, batch=2, max_depth=8)
-    v0 = torch.tensor([1., 0., 0., 0.])
-    v1 = torch.tensor([0., 1., 0., 0.])
-    s.push(0, v0)
-    s.push(1, v1)
-    s.push(0, v1)
-    assert s.depth(0) == 2
-    assert s.depth(1) == 1
-    top0 = s.pop(0)
-    assert torch.equal(top0, v1)
-    assert s.depth(0) == 1
-    assert s.depth(1) == 1  # untouched
+def test_resize_invalidates_old_lanes():
+    trace = SentenceTrace()
+    trace.store_words(torch.tensor([[17]]))
+    trace.ensure_batch(3)
+    assert trace.words() == (None, None)
+    trace.store_words(torch.tensor([[2], [3], [4]]))
+    trace.clear_rows(1, 2)
+    assert trace.words()[0].tolist() == [[2], [-1], [4]]
 
 
-def test_category_stack_flatten_per_row():
-    s = CategoryStack(dim=4, batch=2, max_depth=8)
-    s.push(0, torch.zeros(4))
-    s.push(0, torch.ones(4))
-    s.push(1, torch.full((4,), 2.0))
-    f0 = s.flatten(0)
-    f1 = s.flatten(1)
-    assert f0.shape == (8,)
-    assert f1.shape == (4,)
-    assert torch.equal(f0[:4], torch.zeros(4))
-    assert torch.equal(f0[4:], torch.ones(4))
-    assert torch.equal(f1, torch.full((4,), 2.0))
-
-
-def test_category_stack_grad_flows_per_row():
-    """Gradient through flatten(b) must reach the pushed vec for that row."""
-    s = CategoryStack(dim=4, batch=2, max_depth=8)
-    v = torch.randn(4, requires_grad=True)
-    s.push(1, v)
-    out = s.flatten(1).sum()
-    out.backward()
-    assert v.grad is not None
-    assert torch.any(v.grad != 0)
-
-
-def test_category_stack_ensure_batch_grows_and_clears():
-    s = CategoryStack(dim=4, batch=1, max_depth=8)
-    s.push(0, torch.ones(4))
-    assert s.depth(0) == 1
-    s.ensure_batch(3)
-    # ensure_batch reallocates fresh storage; depths are zero per row.
-    assert s.depth(0) == 0
-    assert s.depth(1) == 0
-    assert s.depth(2) == 0
-
-
-# -- ReconstructionStack ---------------------------------------------------
-
-def test_reconstruction_stack_b2_isolation():
-    s = ReconstructionStack(batch=2, max_depth=8)
-    s.push(0, rule_id=7, word_id=42)
-    s.push(1, rule_id=3, word_id=99)
-    assert s.depth(0) == 1 and s.depth(1) == 1
-    rule, word = s.peek(0)
-    assert rule == 7 and word == 42
-    s.pop(1)
-    assert s.depth(0) == 1 and s.depth(1) == 0
-
-
-def test_reconstruction_stack_pop_returns_tuple():
-    s = ReconstructionStack(batch=2, max_depth=8)
-    s.push(0, rule_id=2, word_id=5)
-    s.push(0, rule_id=4, word_id=11)
-    assert s.pop(0) == (4, 11)
-    assert s.pop(0) == (2, 5)
-    assert s.depth(0) == 0
-
-
-def test_reconstruction_stack_ensure_batch_grows():
-    s = ReconstructionStack(batch=1, max_depth=4)
-    s.push(0, rule_id=1, word_id=1)
-    s.ensure_batch(3)
-    assert s.depth(0) == 0
-    assert s._entries.shape == (3, 4, 2)
-
-
-def test_reconstruction_stack_owns_detached_sentence_teacher():
-    s = ReconstructionStack(batch=2, max_depth=16)
+def test_sentence_trace_owns_detached_sentence_teacher():
+    s = SentenceTrace(batch=2)
     s.begin_sentence()
     word_ids = torch.tensor([[11, 12, -1], [21, -1, -1]])
     word_mask = word_ids >= 0
@@ -143,8 +50,8 @@ def test_reconstruction_stack_owns_detached_sentence_teacher():
     assert torch.count_nonzero(stored_step[0]) > 0
 
 
-def test_reconstruction_stack_clear_row_masks_all_teacher_artifacts():
-    s = ReconstructionStack(batch=2, max_depth=16)
+def test_sentence_trace_clear_row_masks_all_teacher_artifacts():
+    s = SentenceTrace(batch=2)
     s.begin_sentence()
     s.store_words(torch.tensor([[1, 2], [3, 4]]))
     s.store_word_parts(
@@ -169,8 +76,8 @@ def test_reconstruction_stack_clear_row_masks_all_teacher_artifacts():
     assert bool(s.reduction_trace()[0][1][1])
 
 
-def test_reconstruction_stack_fixed_choices_are_mapped_and_row_scoped():
-    s = ReconstructionStack(batch=2, max_depth=16)
+def test_sentence_trace_fixed_choices_are_mapped_and_row_scoped():
+    s = SentenceTrace(batch=2)
     s.prepare_choices(
         2, 5, device="cpu", unary_rule_ids=(3, 4),
         binary_rule_ids=(7, 8, 9))
@@ -205,8 +112,8 @@ def test_reconstruction_stack_fixed_choices_are_mapped_and_row_scoped():
     assert int(arities[1, 3]) == 1
 
 
-def test_reconstruction_stack_choice_write_is_fullgraph_visible():
-    s = ReconstructionStack(batch=2, max_depth=16)
+def test_sentence_trace_choice_write_is_fullgraph_visible():
+    s = SentenceTrace(batch=2)
     s.prepare_choices(
         2, 4, device="cpu", unary_rule_ids=(2,),
         binary_rule_ids=(5, 6))

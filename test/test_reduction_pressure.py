@@ -279,7 +279,7 @@ def test_reduction_cost_default_and_xml_override_and_the_retired_pressure():
     model = _build('<reductionCost>0.75</reductionCost>')
     try:
         assert model.languageSpace.reduction_cost == .75
-        assert not hasattr(model.symbolSpace.languageLayer.operation_layer, 'reduce_pressure')
+        assert not hasattr(model.attention.router.operation_layer, 'reduce_pressure')
     finally:
         model.End()
         model.symbolSpace.soft_reset()

@@ -116,4 +116,4 @@ Comparing the current tree against the earliest handwritten baseline (`d5191b79a
    - Move **`STM`**, **`MTM`**, **`ClauseScope`**, **`ChunkJournal`**, and **`STMParse`** into **`Attention`**; leave **`LTM`** on **`Model`** (not needed inter-sentence).
    - Fold `ClauseScope` flags (per-slot parse helpers, like parts of speech) and any necessary `ChunkJournal` per-slot metadata directly into the STM slot tensor, eliminating unnecessary 74-column per-step LTM transaction replay.
    - Use **`MTM`** as the one-step bidirectional **read+write** cache communicating with `Model.ltm` at brick boundaries.
-   - Keep `STMParse` aligned with the STM forest (one shared per-lane pair table referenced by every STM root's `HEADS`, or unified directly with `STMChunks`'s tree representation).
+   - Use `STMChunks` as the only live parse. A physical node carries its clause flags, reference, head provenance, operator and child links. At sentence close, derive the roots from the vine and the pairs from those links. Keep `copy_pairs` compaction at the host boundary.

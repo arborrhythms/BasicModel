@@ -59,7 +59,7 @@ def test_repeated_inverse_states_preserve_walk_choices_gradients_and_optimizer_s
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     op = Unary(-1.)
     owner = language((op,)*9)
-    owner.generate_policy_logits = lambda value,features=None: value.new_tensor([0.]*9+[1.]).expand(len(value), -1)
+    owner.inverse_scores = lambda value,features=None: value.new_tensor([0.]*9+[1.]).expand(len(value), -1)
     from generation_fixtures import undeclared_arguments
     undeclared_arguments(owner)
     model = SimpleNamespace(languageSpace=owner)
@@ -156,7 +156,7 @@ def test_rejected_unary_leaves_its_existing_optimizer_momentum_untouched(monkeyp
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     selected, rejected = Unary(-1.), Unary(.5)
     owner = language((selected, rejected))
-    owner.generate_policy_logits = lambda x,features=None: x.new_tensor([0., 0., 1.]).expand(len(x), -1)
+    owner.inverse_scores = lambda x,features=None: x.new_tensor([0., 0., 1.]).expand(len(x), -1)
     from generation_fixtures import undeclared_arguments
     undeclared_arguments(owner)
     model = SimpleNamespace(languageSpace=owner)

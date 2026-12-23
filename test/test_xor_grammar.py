@@ -187,11 +187,11 @@ class TestXORGrammarLanguageLayerIntegration(unittest.TestCase):
         router (LanguageLayer) directly on SymbolSubSpace."""
         ss = self.model.symbolSpace
         self.assertIsNotNone(ss, "SymbolSpace must be built")
-        self.assertIsNotNone(ss.languageLayer)
+        self.assertIsNotNone(self.model.attention.router)
         # router_kind is no longer a meaningful attribute (the chart
         # vs. signal dispatch is gone), but the languageLayer is.
         from Language import LanguageLayer
-        self.assertIsInstance(ss.languageLayer, LanguageLayer)
+        self.assertIsInstance(self.model.attention.router, LanguageLayer)
 
     def test_signal_router_has_grammar_ops_attached(self):
         # Space-role-free contract: grammar rules collapse to a single reduction
@@ -200,7 +200,7 @@ class TestXORGrammarLanguageLayerIntegration(unittest.TestCase):
         # present by op-class.
         from Language import NotLayer, ConjunctionLayer, DisjunctionLayer
         ss = self.model.symbolSpace
-        router = ss.languageLayer
+        router = self.model.attention.router
         self.assertIsNotNone(
             router, "LanguageLayer must be built")
         self.assertFalse(
@@ -232,7 +232,7 @@ class TestXORGrammarLanguageLayerIntegration(unittest.TestCase):
 
     def test_signal_router_rule_ids_match_grammar(self):
         ss = self.model.symbolSpace
-        router = ss.languageLayer
+        router = self.model.attention.router
         TheGrammar = self._Language.TheGrammar
         not_id = next(i for i, r in enumerate(TheGrammar.rules)
                       if r.method_name == "not")

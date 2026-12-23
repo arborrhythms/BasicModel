@@ -21,7 +21,7 @@ def test_incomplete_forest_keeps_its_slots_for_reconstruction():
 
 
 def test_parallel_completion_guards_memory_without_serial_depths():
-    model = SimpleNamespace(word_brackets=False, symbolSpace=SimpleNamespace(languageLayer=SimpleNamespace(
+    model = SimpleNamespace(word_brackets=False, attention=SimpleNamespace(router=SimpleNamespace(
         _last_derivation={'complete': torch.tensor([True, False])})))
     assert BasicModel._compose_completed_rows(model).tolist() == [True, False]
     # A previous serial sentence has a different batch width. Parallel

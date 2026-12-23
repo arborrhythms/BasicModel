@@ -462,3 +462,201 @@ class BracketKeys:
     def superposition_scale(temperature):
         """Attention-only logit scale; compose exploration does not use it."""
         return 1.0 - min(1.0, max(0.0, float(temperature or 0.0)))
+
+
+class SummitDecision(NamedTuple):
+    """One round's selection and the unchanged snapshot used by descent."""
+    eligible: torch.Tensor
+    peak: object
+    snapshot_tree: object
+    step: torch.Tensor
+    leaf: object
+    scheduled: tuple
+
+
+class Attention(nn.Module):
+    """One model-level owner of the operator kernels, chooser and critic.
+
+    CognitiveState travels in the lane carry. Storing it on the module
+    would leak observations across concurrent walks and captured steps.
+    """
+
+    def __init__(self):
+        super().__init__()
+        from Language import SentenceTrace
+        self.trace = SentenceTrace()
+        self.syntax = nn.ModuleDict()
+        self.network = None
+
+    def build_router(self, symbols, grammar, size):
+        from Language import LanguageLayer, TheXMLConfig, _assert_retired_chart_knobs_absent
+        _assert_retired_chart_knobs_absent()
+        self.router = LanguageLayer(
+            n_input=size, n_output=size, hidden_dim=symbols._resolve_hidden_dim(size),
+            feature_dim=symbols.muxedSize, max_depth=max(size - 1, 1),
+            temperature=float(TheXMLConfig.get("architecture.composeTemperature", 0.0)))
+        self.router.grammar = grammar
+
+    def bind(self, symbols, stm):
+        from Language import OperatorControl
+        self.control = OperatorControl(symbols, stm=stm, router=self.router)
+
+    def attach_operators(self, symbols):
+        """Wire the loaded grammar by arity after home-space kernels exist."""
+        from Language import (TheGrammar, GRAMMAR_LAYER_CLASSES, _dispatch_method_name_for_rule,
+                              _BinaryGrammarOpAdapter, _UnaryGrammarOpAdapter)
+        router = self.router
+        # Group: (space_role, arity) -> list of (rule_id, layer, rule_name)
+        #
+        # Only compose rules (rules_upward) participate in the
+        # forward-direction wiring: each one becomes an op the router
+        # can dispatch in ``compose()``. Generate rules (rules_downward
+        # — bodies like ``S, S = lower(S)``) describe the *reverse*
+        # operation of the same op, not a separate op. Their arity counts
+        # the LHS multi-output -- e.g. ``S, S = lower(S)`` has body arity
+        # 1 but the underlying layer is binary, so attaching it again as
+        # a unary op would call ``LowerLayer.forward(x)`` with one
+        # argument and trip the layer's binary kernel.
+        by_space_role_arity = {}
+        field_expressions = []
+        n_upward = len(TheGrammar.rules_upward)
+        for rule_id in range(n_upward):
+            rule = TheGrammar.rules_upward[rule_id]
+            space_role = rule.space_role
+            arity = int(rule.arity)
+            if arity not in (1, 2):
+                continue
+            rule_name = rule.method_name
+            # Declared field expressions also have nodes of their own arity in STM.
+            stm_field = getattr(rule, 'stm_field', False)
+            if (not rule_name or (rule.mandatory and rule_name != 'interpret')
+                    or (getattr(GRAMMAR_LAYER_CLASSES.get(rule_name), 'field_only', False)
+                        and not stm_field)):
+                continue
+            layer = symbols._resolve_rule_layer(
+                space_role, _dispatch_method_name_for_rule(rule))
+            if layer is None:
+                continue
+            for candidate in getattr(layer, 'candidates', (layer,)):
+                if stm_field:
+                    field_expressions.append(((space_role, arity), (rule_id, candidate, rule_name)))
+                else:
+                    by_space_role_arity.setdefault((space_role, arity), []).append(
+                        (rule_id, candidate, rule_name))
+
+        # plan \xa76: collapse CS and SS into a single reduction space_role in CS.
+        # Instead of attaching one layer per (space_role, arity), aggregate every
+        # entry of a given arity ACROSS space_roles into a single attach call under
+        # the conceptual reduction space_role 'CS'. ``op_space_roles`` / ``op_names`` still
+        # carry the .grammar-declared metadata, so the merged binary layer
+        # (OperationSelectionLayer) keeps each op's original space_role
+        # tag for lift/lower (CS<->SS) role identification; ops, rule_ids,
+        # op_names and op_space_roles are concatenated in lockstep so op order
+        # stays aligned with rule_id order. Group by arity only, with a
+        # stable (space_role, original-order) ordering for determinism.
+        REDUCE_SPACE_ROLE = 'CS'
+        by_arity = {}
+        # Local binary indices occur in stored programs. Append the newly
+        # admitted field rules after the existing catalogue.
+        groups = sorted(by_space_role_arity.items())
+        groups.extend((key, (entry,)) for key, entry in field_expressions)
+        for (space_role, arity), entries in groups:
+            for rule_id, layer, name in entries:
+                if arity == 2:
+                    op = _BinaryGrammarOpAdapter(layer)
+                else:
+                    op = _UnaryGrammarOpAdapter(layer)
+                by_arity.setdefault(arity, {
+                    "ops": [], "rule_ids": [], "op_names": [],
+                    "op_space_roles": [],
+                })
+                bucket = by_arity[arity]
+                bucket["ops"].append(op)
+                bucket["rule_ids"].append(rule_id)
+                bucket["op_names"].append(name)
+                # preserve the op's *original* space_role letter as the role label
+                bucket["op_space_roles"].append(space_role)
+        for arity, bucket in sorted(by_arity.items()):
+            if arity == 1:
+                router.attach_unary_ops(
+                    ops=bucket["ops"], rule_ids=bucket["rule_ids"],
+                    op_names=bucket["op_names"], op_space_roles=bucket["op_space_roles"],
+                    space_role=REDUCE_SPACE_ROLE)
+            else:
+                router.attach_layer_ops(
+                    ops=bucket["ops"], rule_ids=bucket["rule_ids"],
+                    op_names=bucket["op_names"], op_space_roles=bucket["op_space_roles"],
+                    space_role=REDUCE_SPACE_ROLE)
+
+        if router.operation_layer is None:
+            router.attach_unary_ops(ops=(), rule_ids=(), space_role='CS')
+
+        # plan \xa76: plumb the conceptual-reduction round floor onto the
+        # router. bindingDepth lives on the model (Models.py), not on
+        # SymbolSubSpace, and is not cleanly reachable here within ~2 attribute
+        # hops -- so leave the LanguageLayer default of 1. ``max(1, N-1) ==
+        # N-1`` reproduces the pre-collapse round count, making the floor a
+        # harmless no-op until/unless a host wires bindingDepth through.
+        _co = getattr(symbols, 'bindingDepth', None)
+        if _co is not None:
+            router.subsymbolic_order = int(_co)
+
+    @staticmethod
+    def state(**fields):
+        from CognitiveState import CognitiveState
+        return CognitiveState(**fields)
+
+    def read(self, walk, cognitive, held_stack, leaf, inputs, open_rows, critic):
+        """Coactivate the current field before the cortex reads it."""
+        cognitive = walk.model.mtm.summit_coactivate(cognitive)
+        net = self.network
+        summit = getattr(net, 'cortex', None)
+        highlight = ()
+        # The pump has already read its active percept window. Only the
+        # separate look network consumes the padded percept projection.
+        encoded = net.encoding(cognitive, held_stack, include_percepts=False, leaf=leaf)
+        prepared = ()
+        hidden = None
+        if getattr(net, 'downward', None) is not None:
+            units = None if torch.compiler.is_compiling() else getattr(net, '_compiled_units', None)
+            if summit is None:
+                hidden = net.units(encoded) if units is None else units(net, encoded)
+            else:
+                session = getattr(walk.model, '_inverse_session', None)
+                submit = session.expectation if net.training and session is not None and session.active else None
+                hidden = summit(*cognitive.conceptual_fields(), encoded, submit, open_rows,
+                                beta=walk.model.expectation_beta,
+                                alpha=float(getattr(walk.model, 'attention_alpha', 0.0)))
+            if summit is not None:
+                field = net.encoding._geometry.take(inputs.current.transpose(0, 1))
+                contact, emphasis, heads = net.downward.read(hidden, field.transpose(0, 1), walk._downward_basis)
+                highlight = (heads, emphasis)
+            else:
+                read = None if torch.compiler.is_compiling() else getattr(net, '_compiled_downward', None)
+                contact, emphasis = (read or type(net).downward_read)(
+                    net, hidden, encoded.fields, walk._downward_basis)
+                highlight = (emphasis,)
+            prepared = (hidden, contact) if critic else (None, hidden, contact)
+        return encoded, prepared, highlight, hidden
+
+    def step(self, walk, ascent, state, incoming, inputs, slots, grammar, buffer,
+                carry, parallel, stream_carry, arrive, active, cur_live, pool_carry, rem_carry):
+        """Choose on the incoming STM. Descent commits the next attention."""
+        import GraphPump
+        import WffCompiler
+        s = walk._walk_state
+        field = ascent[0]
+        eligible = cur_live & ~state.accepted & active[:, None]
+        if walk.supplied is not None:
+            eligible = eligible & (s.word_slots == walk._supplied(state)[:, None])
+        peak = s.owner.select_concept(field, ascent[6], ascent[5], eligible,
+                                      located=s.bank.native_width is not None)
+        snapshot_tree = WffCompiler.view(grammar[2][0], carry.compilation.cache) if parallel else grammar[2][0]
+        step = incoming.turn.expand_as(active) if stream_carry is None else stream_carry[-1]
+        leaf = GraphPump.propose(walk, ascent, peak, snapshot_tree, arrive[0],
+                                 GraphPump.pump_time(walk.model, step))
+        scheduled = walk._choose_round(state, incoming, inputs, snapshot_tree, slots, grammar,
+            buffer, pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live,
+            concept_ready=(peak.row >= 0) & (step > 0), leaf=leaf,
+            intake_ready=step > 0)
+        return SummitDecision(eligible, peak, snapshot_tree, step, leaf, scheduled)

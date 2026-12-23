@@ -82,7 +82,7 @@ class TestSoftRuleProbsGradReachesRouter(unittest.TestCase):
         self.assertFalse(
             ss._grammar_is_default_only,
             "MM_xor_loopback must be a FULL-ROUTER grammar (compose fires).")
-        D = ss.languageLayer.feature_dim
+        D = model.attention.router.feature_dim
         x = torch.rand(2, 4, D, requires_grad=True)
         ss.compose(x)
         rp = ss.routing_state.rule_probs
@@ -144,7 +144,7 @@ class TestSoftRuleProbsGradReachesRouter(unittest.TestCase):
 
         # Bind the SymbolSubSpace aggregator methods to a stand-in carrying
         # this router (the methods only need ``self.languageLayer``).
-        stub = types.SimpleNamespace(languageLayer=router)
+        stub = types.SimpleNamespace(_attention=types.SimpleNamespace(router=router))
         stub._synthesize_rule_probs_soft = types.MethodType(
             SymbolSubSpace._synthesize_rule_probs_soft, stub)
         stub._map_op_columns = types.MethodType(
@@ -187,7 +187,7 @@ class TestSoftRuleProbsGradReachesRouter(unittest.TestCase):
             ss._grammar_is_default_only,
             "model.xml must be a default-only grammar (no router).")
         self.assertFalse(
-            bool(getattr(ss.languageLayer, "_last_space_role_routings", {})),
+            bool(getattr(model.attention.router, "_last_space_role_routings", {})),
             "default-only path must leave _last_space_role_routings empty.")
         rbt = ss._default_compose_rules()
         with torch.enable_grad():

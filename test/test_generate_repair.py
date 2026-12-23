@@ -14,8 +14,8 @@ def controlled_walk(monkeypatch, mode):
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     binary, unary = (1, 2) if mode == 'resets' else (0, 3)
     owner = SimpleNamespace(_generate_binary_ops=(SimpleNamespace(meaning_layout=None),)*binary,
-        _generate_unary_ops=(SimpleNamespace(meaning_layout=None),)*unary, _generate_policy_width=2)
-    owner.generate_policy_logits = lambda x,features=None: x.new_zeros(len(x), binary+unary+1)
+        _generate_unary_ops=(SimpleNamespace(meaning_layout=None),)*unary, _concept_width=2)
+    owner.inverse_scores = lambda x,features=None: x.new_zeros(len(x), binary+unary+1)
     from Language import LanguageSpace
     owner.parts_of_speech = SimpleNamespace(_space=None)
     owner.choose_generate = MethodType(LanguageSpace.choose_generate, owner)
@@ -112,7 +112,7 @@ def test_native_walk_below_bound_matches_frozen_103c(monkeypatch, tmp_path):
         exec(compile(source.read_text(), str(source), 'exec'), namespace)
         old = namespace['_output_generate_walk']
         language = model.languageSpace
-        width = language._generate_policy_width
+        width = language._concept_width
         event = torch.zeros(1, 8, width)
         event[0, 0] = .5
         options = dict(basis=event[:, :1], basis_valid=torch.ones(1, 1, dtype=torch.bool),
@@ -123,6 +123,8 @@ def test_native_walk_below_bound_matches_frozen_103c(monkeypatch, tmp_path):
             with monkeypatch.context() as patch:
                 patch.setattr(Generative,'inverse_menu',lambda *a,**k:native(*a,**k)[:3])
                 patch.setattr(Generative,'InverseMenuRead',lambda *a:None)
+                # The frozen fixture predates the common inverse menu.
+                patch.setattr(language, "generate_policy_logits", language.inverse_scores, raising=False)
                 before = old(model, event, 144, **options)
             after = Models.BasicModel._output_generate_walk(model, event, 144, **options)
         assert before[1].item() == 1 and not before[2].item()

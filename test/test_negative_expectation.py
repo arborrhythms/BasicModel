@@ -111,7 +111,7 @@ def test_native_unlabelled_batch_trains_the_same_chooser(tmp_path, monkeypatch, 
         assert result is not None
     # Bound declaratives use compose and global expectation, with no separate policy.
     assert not hasattr(model, 'selected_thought_choosers')
-    chooser = model.symbolSpace.languageLayer.operation_layer
+    chooser = model.attention.router.operation_layer
     assert chooser.chooser.mlp[-1].weight.norm() > 0
     assert not model.__dict__.get("_selected_thought_policy_records")
     assert not hasattr(model, '_expectation_policy_loss')

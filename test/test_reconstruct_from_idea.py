@@ -64,7 +64,7 @@ def test_reconstruct_from_idea_defaults_off():
 def test_clear_grammar_cache_erases_router_route():
     model = _forward(_build())
     ss = model.symbolSpace
-    ll = ss.languageLayer
+    ll = model.attention.router
 
     ss.current_rules = {"SS": [[1]]}
     ss.generate_rules = {"SS": [[2]]}
@@ -91,8 +91,8 @@ def test_reconstruct_from_idea_rebuilds_after_clearing():
     ss = model.symbolSpace
     ss.current_rules = {"SS": [[1]]}
     ss.generate_rules = {"SS": [[2]]}
-    if ss.languageLayer is not None:
-        ss.languageLayer._last_space_role_routings = {"SS": {"stale": True}}
+    if model.attention.router is not None:
+        model.attention.router._last_space_role_routings = {"SS": {"stale": True}}
 
     fired = {"n": 0}
     orig = ss.generate
@@ -101,8 +101,8 @@ def test_reconstruct_from_idea_rebuilds_after_clearing():
         fired["n"] += 1
         assert ss.current_rules == {}
         assert ss.generate_rules == {}
-        if ss.languageLayer is not None:
-            assert ss.languageLayer._last_space_role_routings == {}
+        if model.attention.router is not None:
+            assert model.attention.router._last_space_role_routings == {}
         return orig(target, *args, **kwargs)
 
     ss.generate = _wrapped

@@ -54,7 +54,7 @@ class DecoderMarginProbe:
 
     @staticmethod
     def margins(entry):
-        logits = entry['language'].generate_policy_logits(entry['parent'])
+        logits = entry['language'].inverse_scores(entry['parent'])
         row = entry['row']
         return logits[:, row['stop_index']:row['stop_index']+1]-logits[:, row['binary_indices']]
 

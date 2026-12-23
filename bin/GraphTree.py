@@ -2,7 +2,6 @@
 from typing import NamedTuple
 
 import torch
-import STMParse
 from Memory import STMChunks as C
 
 
@@ -66,10 +65,8 @@ def attach(model, chooser, rule, column, grammar, inputs):
             contracts = attachment_tables(before[C.BLOCK_ENDS])
         for t in (before[C.PERCEPTS], before[C.PERCEPT_ACTIVITY]):
             torch._dynamo.maybe_mark_dynamic(t, 2)
-        # The completed operation journal is as long as this brick's drain.
-        # Parse nodes have two slots per operation. Even pass-through
-        # columns returned by _attach_tree participate in Dynamo guards.
-        widths = (lang[0].size(1), lang[1].size(1), lang[25].size(1))
+        # Dynamic word and choice windows are guarded even when passed through.
+        widths = (lang[0].size(1), lang[1].size(1))
         for item in lang:
             if torch.is_tensor(item) and item.ndim > 1 and item.size(1) in widths:
                 torch._dynamo.maybe_mark_dynamic(item, 1)
@@ -113,12 +110,12 @@ def observe(model, chooser, rule, column, grammar, *, rounds_left, closing):
     took = rule >= 0
     binary = rule < chooser.r_reduce
     local = torch.where(binary, rule, rule - chooser.r_reduce).clamp_min(0)
-    slots = torch.where(closing, language.clause_scope.slots(lang[17], tree[C.DEPTH]), tree[C.BUFFER].size(1))
+    slots = torch.where(closing, language.clause_scope.slots(C.scope(tree), tree[C.DEPTH]), tree[C.BUFFER].size(1))
     with torch.no_grad():
         return language.choose_operation(
             tree, took, slots=slots, allowance=slots, sample=False, rounds_left=rounds_left, closing=closing,
             op_prior=model._chunk_structural_prior(lang[7], len(rule), tree[C.BUFFER]),
-            reference_scope=lang[17] if getattr(model, '_sentence_ends', False) else None,
+            reference_scope=C.scope(tree) if getattr(model, '_sentence_ends', False) else None,
             form_spans=lang[7], previous_unary=lang[22], occupation=lang[24], lesson_slot=column,
             only_rule=(torch.where(took, torch.where(binary, 1, 2), 0), local), observe=True), lang[7][:, :, 1]
 
@@ -169,7 +166,8 @@ def _attach_tree(model, chooser, rule, column, before, lang, contracts):
     # order. A mandatory interpreter already performed the first two.
     from Memory import OCCURRENCE
     from ClauseScope import ClauseScope
-    flags = lang[17][:, 0, 0]
+    scope = C.scope(before)
+    flags = scope[:, 0, 0]
     leaf = C.gather(before[C.HEADS], top.clamp_min(0))[:, 0] == OCCURRENCE
     forced = bool(getattr(owner.interpret, 'mandatory', True))
     symbolized = (flags & ClauseScope.SYMBOLIZED_LEAF) != 0
@@ -203,23 +201,22 @@ def _attach_tree(model, chooser, rule, column, before, lang, contracts):
     # semantic row that the next ascent will write into its new node.
     if not getattr(model, 'parallel_wff', False):
         choice = choice._replace(identity=C.gather(before[C.IDENTITY], top.clamp_min(0)))
-    choice = language.clause_scope.check_sentence(lang[17], choice)
+    choice = language.clause_scope.check_sentence(scope, choice)
     tree = C.apply_choice(before, choice, contracts=contracts)
     root = C.at(tree)
     applied = choice.applied & (swap | (root != top))
     node = torch.where(applied, torch.where(swap, target, root), -1)
     choice = choice._replace(applied=applied)
     columns = list(lang)
-    tree, columns[25], columns[27] = STMParse.apply(
-        before, tree, choice, column, lang[25], lang[27], language.parts_of_speech._operation_symbols,
-        language._parse_binary_operators, language._parse_unary_operators)
+    tree, columns[27] = C.stamp_head(tree, choice.position, column, applied, applied & ~swap, lang[27])
     columns[29] = C.write(lang[29], column, tree[C.DEPTH], applied)
     columns[1:6], columns[14], columns[15], columns[16] = model._tensor_record_operation(
         lang[1:6], lang[14], lang[15], lang[16], column, choice,
         language._cs_binary_rule_ids, language._cs_unary_rule_ids)
     pair = applied & (arity == 2)
     columns[12:14] = model._tensor_record_operands(lang[12], lang[13], column, before, pair)
-    columns[17], ended = language.clause_scope.apply(lang[17], choice, column)
+    scope, ended = language.clause_scope.apply(scope, choice, column)
+    tree = C.set_head_scope(tree, scope[:, 0], applied & ~swap)
     columns[18] = C.write(lang[18], column, ended, applied)
     columns[22] = language.update_unary_history(lang[22], choice)
     from PartsOfSpeech import update_flow
@@ -269,5 +266,4 @@ def close(path, present):
     live = torch.nn.functional.pad(stack[:, :3], (0, 0, 0, max(0, 3 - stack.size(1))))
     columns[10] = C.write(lang[10], slot, live.flatten(1), present)
     columns[11] = C.write(lang[11], slot, torch.where(tree[C.DEPTH] > 0, tree[C.DEPTH], -1), present)
-    columns[26] = C.write(lang[26], slot, STMParse.roots(tree), present)
     return tree, tuple(columns), feedback

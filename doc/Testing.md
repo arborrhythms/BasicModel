@@ -18939,3 +18939,93 @@ trial tables above remain as the measurement of what the charge did. For Felix, 
 sub-goals (a known intensity-modality object in the input; `this` bound to it temporarily; it bound
 to `Felix` permanently); the lesson is text only (`bin/TeachingMaterials.py:306`), so the first is
 already unmet.
+
+## Item 0.9 Attention ownership and legacy retirement
+
+Implementation `c2b75ac609` on `codex/item09-attention-replaces-language-space`, 2026-12-23.
+The audit started at `03c88f4501`. The rebase onto `a4fc758e24` changed only the
+[plan](plans/2026-12-23-attention-replaces-language-space.md) and the work list.
+
+### Caller matrix
+
+The inventory below distinguishes registration in `MM_early.xml` from actual
+execution. A configured grammar can select a kernel absent from this inventory.
+
+| Component | Caller and disposition |
+| --- | --- |
+| `LanguageSpace` | `SentenceAttends`, `Models` and grammar lessons read the rule inventory, legality and costs. `attention.control` owns this live logic as `OperatorControl`. The import alias and unregistered model handle support incremental migration. |
+| `SymbolSubSpace.languageLayer`, `LanguageLayer` | Removed the symbol-owned module and its second registration in `layers`. `Attention.build_router` registers the router. Legacy compose and replay borrow it. `SymbolSpace.forward` returns the field or snapshot. |
+| `OperationSelectionLayer`, `MLPTransformChooser` | `_choose_round`, thought selection and grammar lessons use `attention.router.operation_layer`. Standalone inversion in `Models` and `MemoryIndex` reuses operator identities and the terminal `done` row. No private generation table, feature projection, score API or terminal target writer remains. |
+| `AttentionNetwork`, cortex, critic, `CognitiveState` | `BasicModel.Summit` calls `Attention.step`. `Attention.read` co-activates MTM participants before encoding and cortex reads. Each lane carries its own immutable state. The four-cortex test checks ascent, co-activation, descent, registration and equality of the next opening with the preceding registration. |
+| `SyntacticLayer`, unary and binary adapters | Live grammar dispatch through `attention.syntax.CS` and `attention.syntax.SS`. Host aliases provide geometry and lookup. Adapters expose the same kernels to the router. |
+| Operator subclasses | 20 binary and 17 unary entries across 30 implementation types. The active menu includes arithmetic, Boolean, identity, mereological, binding, surface, marker, modifier, lift, lower, measure and symbol operations. The inverse catalog uses 18 types including name and symbol references. Base classes such as `ChartArithmeticLayer` and `WitnessFieldLayer` supply inherited behavior. `VerbLayer`, `ChangeLayer`, `IntersectionLayer`, `UnionLayer`, `PrepositionLayer` and other registry alternatives remain grammar-selectable. |
+| `DecompositionChooser`, `RuleCodebook` | Inverse reconstruction still calls the fixed residual chooser. Direct `RuleCodebook` construction is test-only. Explicit replay accepts the compatibility object. |
+| `CategoryStack`, `ReconstructionStack` | Category history had reset and test callers only. Removed both stacks and the derivation push API. `SentenceTrace` retains the live word, leaf, reduction and choice records used by sentence boundaries, reconstruction and local learning. Tests cover lane resets, detached targets and live choice gradients. |
+| `PartsOfSpeech` | `ClauseRow.attach_clause_index` binds the graph allocator. The chooser and `TreeRead` retain 81 order-one argument identities and 30 order-two operators. `ArgumentSeats` is a read-only view. Per-operation use counts serve diagnostics only. Membership comes from the native graph. |
+| Output error | `GraphPump` and `Articulation` keep motor credit and the content/location pyramid. The supervised test opens the motor lesson and checks proposals and parameter changes with and without labels. |
+
+### Checkpoint and CPU receipts
+
+The original state had 137 entries under each of
+`symbolSpace.subspace.languageLayer.operation_layer.*` and
+`symbolSpace.subspace.layers.0.operation_layer.*`. Both map to
+`attention.router.operation_layer.*`. The new router has 132 entries.
+`symbolSpace.languageSpace.*` maps to `attention.control.*` (5 entries),
+`attention_network.*` to `attention.network.*` (27), and the two
+`syntacticLayer` dispatchers to `attention.syntax.*` (91). Migration shifts
+the remaining symbol layer indices together, retains inverse-only seats and
+renames the optimizer manifest without reordering slots. A file generated
+with the original code reloaded with `strict=True, require_match=True` (729
+state entries). The new file also reloaded during Teacher assessment.
+
+CPU used `.venv/bin/python -m pytest` with `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test`.
+
+- The eight requested files plus `test_item09_attention.py` produced **248 passes** in 260.55 s. The built-in slow gate excluded five output cases. The full-graph walk passed separately with `RUN_SLOW=1` alongside five graph argument checks (6/6). The remaining four slow cases belong to Claude. No new skips, fixed seeds, xfails or relaxed tolerances.
+- The overlapping component run passed **116/116** in 46.60 s, covering ownership, MTM, four cortices, symbol access, chooser, credit, sentence trace and microbatch isolation. Another 22/22 passed for compose records, reconstruction scope and spacetime.
+- The wider regression run had 122 passes, nine existing skips and three failures. The frozen 103c harness required the old scorer spelling. A test-only adapter restored that comparison (7/7 in `test_generate_repair.py`). Two failures reproduced on `03c88f4501` and this branch. `test_normal_controller_policy_sees_all_mandatory_roles` returned unchanged zero logits. `test_the_words_left_row_teaches_attention_what_cannot_run` reached 0.19098758697509766 against the unchanged strict bound of 0.125.
+- `Teacher.py --model data/MM_early.xml --gate --epochs 2 --min-age 1.00` passed at **1.00** in 113.82 s including candidate reload. One word 8/8, recognise a form 8/8, echo 19/19, Felix 10/11.
+- `test/check_ring_parity.py --engine resident-cpu --rounds 32 --unexplained-mass --audit-sigma-steps 128` exited 0 with exact sequential tick parity across two bricks. Metal throughput, graph counts and warm rebuilds await Gemini's live ArborStudio gates.
+
+## Item 0.9 Attention memory and sentence close
+
+[Design ruling 5](plans/2026-12-23-attention-replaces-language-space.md#5-design-rulings-alec-2026-12-23)
+landed in `c06073ed8b` on `3f38293e9a`. Attention registers STM and MTM once.
+The model retains durable LTM. The existing MTM resident cache answers reads,
+accepts writes, settles successful bricks and discards refused writes. A miss
+can bring a row into the next brick.
+
+Each physical STM node carries the 10-bit flags, reference and 12 provenance
+fields. A swap changes child links. The Pump keeps no parallel pairs or roots
+table and no 74-column transaction per choice. A bind retains its source in
+14 integers per MTM reservation and uses the pool's value and order. At close,
+the reading adapter projects immutable views for existing consumers. Standalone
+journal tools retain the old API.
+
+The full-graph CPU test extracts reversed child links and vine roots without
+scalar reads. Host `copy_pairs` compacts reachable dependencies, including
+parallel unary nodes. A parent-checkout reproduction exposed a separate
+memory-load error. Replaying a single push per word lost multiple percept
+deposits and could yield negative depth. The native forest now uses physical
+depths sent in the existing close transfer.
+
+- Strict reload passed for the pre-Attention and `3f38293e9a` one-stream models
+  (729 state entries each) and the earlier 16-stream Teacher checkpoint with
+  its saved `student.xml` (1,098 entries, age 1.00).
+- CPU `Teacher.py --model data/MM_early.xml --gate --epochs 2 --min-age 1.00`
+  passed after reload in 100.14 s. One word and form recognition each scored
+  8/8, echo 19/19 and Felix 10/11.
+- **274 passed in 92.78 s** on CPU with compilation and AMP off, autoload
+  disabled and one OMP/MKL thread. This run covered memory cache, MTM
+  superposition and triangulation, Stage 5 boundary, four cortices,
+  Item 0.9 Metal diagnostics, Attention and slot tests, identity credit,
+  journal origins, push gate, document links and covers, and symbol access.
+- **87 more passed in 69.37 s** across parallel WFF, STM chunks and parse,
+  tree, clause scope, push compilation, relative sentence ends, reference
+  grammar and two standalone journal/parse compatibility checks. The
+  post-receipt document, push and symbol checks passed 186/186.
+- `test/check_ring_parity.py --engine resident-cpu --rounds 32 --unexplained-mass --audit-sigma-steps 128`
+  exited 0 with exact sequential tick parity for both bricks in each mode.
+  Default replay processed 10 and 13 words, Summit (`--four-cortices`) 16
+  and 17. All four reported zero graphs. These runs cover CPU only.
+- Gemini still needs to run the live ArborStudio age and speed gates before
+  integration. Metal throughput and warm rebuilds remain unverified here.

@@ -96,7 +96,7 @@ def unfold_idea(language, basis, idea, limit, *, work=None, activation=None,
             break
         from Language import LanguageSpace
         action = int(LanguageSpace.choose_generate(language,
-            language.generate_policy_logits(top,menu.features).masked_fill(~legal, -torch.inf)))
+            language.inverse_scores(top).masked_fill(~legal, -torch.inf)))
         if action < len(binary):
             operations.append(('binary', action))
             if action in determined:
