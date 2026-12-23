@@ -25,7 +25,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 import torch
-from torch import nn
+from TemporaryPools import BindSymbolLinks
 
 
 def _fit_vector(vec: Any, width: int, *, device, dtype) -> torch.Tensor:
@@ -58,13 +58,15 @@ def pi_compatibility(mention: torch.Tensor, chains: torch.Tensor) -> torch.Tenso
     return torch.where(valid, cos, 0.).to(mention.dtype)
 
 
-class MTMIdentitySuperposition(nn.Module):
+class MTMIdentitySuperposition(BindSymbolLinks):
     """Per-stream MTM ``S_0``/``S_1`` superposition, online type-raising, and summit co-activation."""
 
     def __init__(
         self,
         batch_size: int = 1,
         *,
+        bind_slots: int = 8,
+        where_wires: int = 12,
         max_chains: int = 16,
         max_participants: int = 8,
         width: int = 16,
@@ -73,7 +75,8 @@ class MTMIdentitySuperposition(nn.Module):
         device=None,
         dtype: torch.dtype = torch.float32,
     ):
-        super().__init__()
+        super().__init__(batch_size, bind_slots=bind_slots, max_members=max_participants,
+                         where_wires=where_wires, width=width, device=device, dtype=dtype)
         B = max(1, int(batch_size))
         M = max(2, int(max_chains))
         P = max(2, int(max_participants))
@@ -111,37 +114,53 @@ class MTMIdentitySuperposition(nn.Module):
         if new_b == self.batch_size and target_dev == self.chain_features.device:
             return
         keep = min(self.batch_size, new_b)
-        neg_one = ('chain_last_tick', 'chain_bind_seat', 'part_concept_row', 'part_tick')
-        for name, buf in list(self.named_buffers()):
-            shape = (new_b, *buf.shape[1:])
-            if buf.dtype == torch.long:
-                fresh = torch.full(shape, -1 if name in neg_one else 0, dtype=buf.dtype, device=target_dev)
-            else:
-                fresh = torch.zeros(shape, dtype=buf.dtype, device=target_dev)
-            fresh[:keep].copy_(buf[:keep].to(device=target_dev, dtype=buf.dtype))
-            self.register_buffer(name, fresh, persistent=False)
+        super().resize_streams(new_b, device=target_dev)
         self._token_chain = (self._token_chain[:keep] + [{} for _ in range(max(0, new_b - keep))])
         self._handles = (self._handles[:keep] + [{} for _ in range(max(0, new_b - keep))])
         self._mentions = (self._mentions[:keep] + [[] for _ in range(max(0, new_b - keep))])
         self.batch_size = new_b
 
     @torch.no_grad()
-    def reset(self, stream: Optional[int] = None) -> None:
-        neg_one = ('chain_last_tick', 'chain_bind_seat', 'part_concept_row', 'part_tick')
+    def reset(self, stream=None):
+        if torch.is_tensor(stream) and stream.dtype == torch.bool:
+            stream = stream.nonzero().flatten()
+        super().reset(stream)
         if stream is None:
-            for name, buf in self.named_buffers():
-                buf.fill_(-1 if name in neg_one else 0)
-            self._token_chain = [{} for _ in range(self.batch_size)]
-            self._handles = [{} for _ in range(self.batch_size)]
-            self._mentions = [[] for _ in range(self.batch_size)]
-            return
-        s = int(stream)
-        if 0 <= s < self.batch_size:
-            for name, buf in self.named_buffers():
-                buf[s].fill_(-1 if name in neg_one else 0)
-            self._token_chain[s].clear()
-            self._handles[s].clear()
-            self._mentions[s].clear()
+            indices = range(self.batch_size)
+        elif isinstance(stream, int):
+            indices = (stream,)
+        else:
+            indices = torch.arange(self.batch_size)[torch.as_tensor(stream, device='cpu')].flatten().tolist()
+        for i in indices:
+            self._token_chain[i].clear()
+            self._handles[i].clear()
+            self._mentions[i].clear()
+
+    def _clear_mask(self, mask):
+        # A recycled seat cannot keep stitched participants of its former identity.
+        n = len(mask)
+        seat = self.chain_bind_seat[:n]
+        retired = (seat >= 0) & mask.gather(1, seat.clamp(0, self.bind_slots - 1))
+        for name, buf in self.named_buffers():
+            if name.startswith(('chain_', 'part_')):
+                buf[:n].masked_fill_(retired if buf.ndim == 2 else retired[..., None], self._empty(name))
+        super()._clear_mask(mask)
+
+    def _clear_slot(self, s, slot):
+        mask = torch.zeros_like(self.sigma_active)
+        mask[s, slot] = True
+        self._clear_mask(mask)
+
+    def _seat_prototype(self, stream, chain):
+        # Member zero is the only prototype used by the pump. Keep occurrence
+        # evidence and provenance on the other members intact.
+        seat = int(self.chain_bind_seat[stream, chain])
+        if 0 <= seat < self.bind_slots and self.sigma_ledger[stream, seat]:
+            tick = self.chain_last_tick[stream, chain]
+            if tick > self.sigma_tick[stream, seat, 0]:
+                self.sigma_intension[stream, seat, 0].copy_(self.chain_features[stream, chain])
+                self.sigma_tick[stream, seat, 0].copy_(tick)
+                self.sigma_order[stream, seat].copy_(self.chain_order[stream, chain])
 
     def snapshot(self) -> dict[str, Any]:
         import copy
@@ -182,8 +201,33 @@ class MTMIdentitySuperposition(nn.Module):
         free = (~self.chain_active[s]).nonzero(as_tuple=False).flatten()
         if free.numel() > 0:
             return int(free[0].item())
-        # Evict stalest chain if full
-        return int(self.chain_last_tick[s].argmin().item())
+        # Prefer unseated descriptions over live ledger identities.
+        age = self.chain_last_tick[s].masked_fill(self.chain_bind_seat[s] >= 0, torch.iinfo(torch.long).max)
+        k = int(age.argmin())
+        self.chain_bind_seat[s, k] = -1
+        return k
+
+    def _read_seats(self, s):
+        """At a symbolic read, expose each pump identity once to host choosers.
+
+        The participant lists carry no independent lifetime for a seated
+        identity. No host-side enumeration runs in the compiled pump.
+        """
+        live = self.sigma_ledger[s] & ~self.sigma_scheduled_delete[s]
+        for seat in live.nonzero().flatten().tolist():
+            active = self.chain_active[s] & (self.chain_bind_seat[s] == seat)
+            if active.any():
+                k = int(active.long().argmax())
+            else:
+                k = self._alloc_chain(s)
+                self.part_valid[s, k].zero_()
+                self.part_mass[s, k].zero_()
+                self.chain_active[s, k] = True
+                self.chain_bind_seat[s, k] = seat
+            self.chain_features[s, k].copy_(self.sigma_intension[s, seat, 0])
+            self.chain_last_tick[s, k].copy_(self.sigma_tick[s, seat, 0])
+            self.chain_order[s, k].copy_(self.sigma_order[s, seat])
+
 
     @torch.no_grad()
     def _add_participant(
@@ -239,6 +283,7 @@ class MTMIdentitySuperposition(nn.Module):
         dev = self.chain_features.device
         dt = self.chain_features.dtype
         feat = _fit_vector(features, self.width, device=dev, dtype=dt)
+        self._read_seats(s)
         active = self.chain_active[s]
         bias = float(self.novel_bias if novel_bias is None else novel_bias)
         bias_t = torch.tensor(max(1e-6, bias), device=dev, dtype=torch.float32)
@@ -281,7 +326,15 @@ class MTMIdentitySuperposition(nn.Module):
         chain_probs, novel_prob = self.score_candidates(s, feat, tick=tick, novel_bias=novel_bias)
 
         created_chain = -1
-        if float(novel_prob) >= float(novel_threshold):
+        seated = self.chain_active[s] & (self.chain_bind_seat[s] == bind_seat) & (bind_seat >= 0)
+        if seated.any():
+            k = int(seated.long().argmax())
+            if tick >= self.chain_last_tick[s, k]:
+                self.chain_features[s, k].copy_(feat)
+                self.chain_order[s, k] = max(0, int(order))
+                self.chain_last_tick[s, k] = int(tick)
+            chain_probs[k] += novel_prob
+        elif float(novel_prob) >= float(novel_threshold):
             k = self._alloc_chain(s)
             self.chain_active[s, k] = True
             self.chain_last_tick[s, k] = int(tick)
@@ -313,11 +366,13 @@ class MTMIdentitySuperposition(nn.Module):
                     old = self.chain_features[s, k]
                     self.chain_features[s, k].copy_(old + mass * (feat - old))
                     self.chain_last_tick[s, k] = int(tick)
-                if bind_seat >= 0 and int(self.chain_bind_seat[s, k]) < 0:
+                if bind_seat >= 0 and created_chain < 0 and not seated.any() and k == int(chain_probs.argmax()):
                     self.chain_bind_seat[s, k] = int(bind_seat)
                 if concept_row >= 0:
                     self._add_participant(s, k, concept_row=concept_row, mass=mass, tick=tick)
 
+        for k in range(self.max_chains):
+            self._seat_prototype(s, k)
         mention_idx = len(self._mentions[s])
         self._mentions[s].append({
             'tick': int(tick),

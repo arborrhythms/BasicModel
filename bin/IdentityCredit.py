@@ -41,6 +41,11 @@ def teach(step, critic, index, features, target, active):
             step.simplex.add(critic.cost_sigma)
 
 
+def option_cost(inner, round_cost):
+    """Detached option target. Only the caller pays for issuing the instruction."""
+    return inner.detach().float() + round_cost
+
+
 def outcome(error, cost, rebate, alpha=.5):
     if not rebate > cost >= 0:
         raise ValueError('helpful use must have negative cost')
@@ -230,7 +235,7 @@ def open_links(carry, links, superposition=None):
     valid = links.sigma_ledger[:b] & ~links.sigma_scheduled_delete[:b]
     seats = (links.sigma_occ[:b, :, 1:] == -1).sum(-1)
     ticks = links.sigma_tick[:b, :, 0].clone()
-    if superposition is not None:
+    if superposition is not None and superposition is not links:
         # Explicit host chains can name a live seat. Unseated and retired
         # chains never enter the menu. Keep the latest prototype per seat.
         sup = superposition
@@ -355,34 +360,34 @@ def publish_links(links, carry, scorer, step):
         history = torch.cat((prior[:, :, None], evidence), 2).cummax(2).values
         dispute = history.amin(-1)
         spike = (dispute[..., 1:] - dispute[..., :-1]).clamp(0., 1.)
-        mass = torch.zeros_like(links.sigma_weight)
-        mass[:b] = dest * links.sigma_weight[:b]
-        error = torch.zeros_like(mass)
-        error[:b] = spike
-        links.settle_links(error, mass, step=step)
+        # The answer and dispute are evidence for the same choice. Defer
+        # the pending edges so neither the scorer nor the witness is taught twice.
+        links.link_dispute[:b].copy_(torch.where(links.link_pending[:b], spike, 0.))
     stage(links, step, apply)
 
 @torch.no_grad()
 def settle_bind(step, critic, witness, active, error, *, cost, rebate, links=None):
-    """Settle a retained reservation once, against the frozen decision.
-
-    A successful publication earns the existing local rebate. A bad answer
-    costs the operator its own share of the error. Only the edges used by
-    this reading receive the answer, never unrelated siblings.
-    """
-    error = error.detach().float().clamp(0., 1.)
-    # Online pages are episode-major, the same order as OnlineCredit.address.
-    target = outcome(error.flatten(), cost, rebate, alpha=rebate)
-    # Negative Sigma weights select the opposite pole. A normalized bid
-    # is nonnegative, so a signed refund can only cancel its cost.
-    if critic.normalized:
-        target = target.clamp_min(0.)
-    teach(step, critic, critic.names.index('bind'), witness.detach(), target, active)
-    if links is not None and hasattr(links, '_scorer'):
-        n = error.size(-1)
+    """Settle a packed choice once, using one price for both levels."""
+    labels = error.detach().float().clamp(0., 1.)
+    routed = links is not None and hasattr(links, '_scorer')
+    if routed:
+        n = labels.shape[-1]
+        labels = labels.reshape(-1, n)
         pending = links.link_pending[:n]
-        mass = (links.sigma_weight[:n] * pending).sum(-1)
-        labels = error.reshape(-1, n)
-        lane = torch.arange(n, device=error.device)[:, None, None]
         episode = links.link_episode[:n].clamp(0, len(labels) - 1)
-        links.route(mass, labels[episode, lane], cost=cost, rebate=rebate, step=step, pending=True)
+        lane = torch.arange(n, device=labels.device)[:, None, None]
+        address = episode * n + lane
+        spike = torch.where(pending, links.link_dispute[:n], 0.)
+        dispute = labels.new_zeros(labels.numel()).scatter_reduce(
+            0, address.flatten(), spike.flatten(), 'amax').view_as(labels)
+        labels = torch.maximum(labels, dispute)
+    inner = outcome(labels, 0., rebate)
+    target = option_cost(inner.flatten(), cost)
+    # A normalized Sigma cannot represent a negative price. A signed
+    # correction may cancel the bid, never invert its evidence pole.
+    teach(step, critic, critic.names.index('bind'), witness.detach(),
+          target.clamp_min(0.) if critic.normalized else target, active)
+    if routed:
+        mass = (links.sigma_weight[:n] * pending).sum(-1)
+        links.route(mass, inner[episode, lane], cost=cost, rebate=rebate,
+                    step=step, pending=True, settled=True)

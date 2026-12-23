@@ -351,6 +351,20 @@ class Decision(NamedTuple):
     negative: torch.Tensor | None = None
     logits: torch.Tensor | None = None
 
+    # [page, delegation, (menu address, realized inner cost)]. Negative
+    # addresses are padding. A simultaneous action retains its own target.
+    options: torch.Tensor | None = None
+
+    def prices(self, actions, goals, base):
+        from IdentityCredit import option_cost
+        ordinary = goals[:, None].expand_as(actions)
+        if self.options is None:
+            return ordinary
+        addresses, costs = self.options.unbind(-1)
+        match = (actions[:, :, None] == addresses[:, None]) & (addresses[:, None] >= 0)
+        inner = torch.where(match, costs[:, None], 0.).sum(-1)
+        return torch.where(match.any(-1), option_cost(inner, base), ordinary)
+
     def rows(self, indices):
         return Decision(*(None if x is None else x.index_select(0, indices) for x in self))
 
@@ -419,7 +433,7 @@ class OnlineCredit(NamedTuple):
         return (episode.clamp(0, len(self.pending.cost) // batch - 1) * batch
                 + torch.arange(batch, device=episode.device))
 
-    def bootstrap(self, session, network, turn, episode, active, q, legal):
+    def bootstrap(self, session, network, turn, episode, active, q, legal, *, observed=None):
         prior = self.pending.rows(self.address(episode))
         if self.live_logs is not None:
             prior = prior._replace(logs=self.live_logs)
@@ -427,12 +441,18 @@ class OnlineCredit(NamedTuple):
         # actual step cost, without borrowing a non-adjacent successor.
         replace = active & legal.any(1) & prior.active & (prior.episode == episode)
         linked = replace & (prior.turn + 1 == turn)
+        if observed is not None and 'look' in network.critic.names:
+            # The field requested at t is measured at t+1, before rollover.
+            watching = linked & (prior.action == network.critic.names.index('look'))
+            option = torch.stack((torch.where(watching, prior.action, -1), observed.detach()), 1)[:, None]
+            prior = prior._replace(options=option if prior.options is None else
+                                   torch.cat((prior.options, option), 1))
         best = q.masked_fill(~legal, torch.inf).amin(1)
         session.cost_credit(network, prior._replace(active=replace),
                             prior.target(torch.where(linked, best, 0.)))
 
     def record(self, turn, features, action, cost, episode, active, motor,
-               concurrent=None, nodes=None, *, write_if=None, receipt=None):
+               concurrent=None, nodes=None, *, write_if=None, receipt=None, options=None):
         slot = self.address(episode)
         old = self.pending
         if write_if is not None:
@@ -452,7 +472,7 @@ class OnlineCredit(NamedTuple):
                 return bank.index_copy_(0, slot, new)
             return bank.index_copy(0, slot, new)
         arrivals = Decision(features, action, cost, episode, active, motor, turn.expand_as(action),
-                            old.state[slot, :width], linked, concurrent, *(receipt or ()))
+                            old.state[slot, :width], linked, concurrent, *(receipt or ()), options=options)
         logs = self.live_logs
         if logs is not None:
             logs = torch.where(active[:, None, None], receipt[0].detach(), logs)

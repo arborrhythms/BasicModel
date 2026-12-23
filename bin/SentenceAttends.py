@@ -1638,6 +1638,10 @@ class Attends:
                 n = net.width + len(net.motor.query.rf_indices) + 1
                 viterbi_carry = viterbi_carry._replace(
                     motor_sum=inputs.current.new_zeros(B_init * segments, n, dtype=torch.float32))
+            delegated = (getattr(net, 'cortex', None) is None and s.has_act) or rem_carry is not None
+            if delegated:
+                blank = inputs.current.new_full((B_init * segments, 2, 2), -1, dtype=torch.float32)
+                viterbi_carry = viterbi_carry._replace(pending=viterbi_carry.pending._replace(options=blank))
             session.begin_online(net, B_init * segments)
             if parallel:
                 viterbi_carry = viterbi_carry.parallel(STMChunks.entries(grammar[2][0]))
@@ -1819,13 +1823,16 @@ class Attends:
                 episode = stream_carry[0] if stream_carry is not None else chosen.new_zeros(len(chosen))
                 # Sample the current field now. Price the action only once
                 # the graph has checked its scope, type and available seats.
-                mental = None
+                mental = observed_cost = None
                 if world_attention and s.attention_network.downward is not None:
                     geo = s.attention_network.encoding._geometry
                     observed = geo.take(inputs.current.transpose(0, 1)).transpose(0, 1)
-                    mental = immediate * carry.mental_error(observed, geo.live)
+                    observed_cost = carry.mental_error(observed, geo.live)
+                    mental = immediate * observed_cost
                 cursor = stream_carry[-1] if stream_carry is not None else turn
-                viterbi_carry.bootstrap(session, s.attention_network, cursor, episode, active, q, legal)
+                viterbi_carry.bootstrap(session, s.attention_network, cursor, episode, active, q, legal,
+                                        observed=observed_cost)
+                remember_option = None
             elif viterbi_carry is not None:
                 v_values, v_costs = viterbi_carry
                 if rounds.value is not None:
@@ -1844,7 +1851,7 @@ class Attends:
             writing = active if getattr(s.attention_network, 'cortex', None) is not None else issuing
             motor_args = (self, committed_inputs, snapshot_tree, buffer, encoded, acting_now, cur_live, writing)
             buffer, motor_feedback, motor_trace = GraphPump.act(*motor_args)
-            if local_costs and motor_trace is not None:
+            if local_costs and motor_trace is not None and viterbi_carry.motor_sum is not None:
                 viterbi_carry = viterbi_carry.accumulate_motor(
                     episode, encoded, motor_trace, writing)
             # The push and rule masks select the writes on each stream.
@@ -2057,6 +2064,10 @@ class Attends:
                     # ``rounds`` stands after this round's choice.
                     rem_round = torch.where(slot_mask, (rounds.turn - 1).reshape(-1)[:1], rem_round)
                     after = F.pad(slot_mask, (1, 0))
+                    if local_costs:
+                        prior_loss = rem_loss.gather(1, rem_count[:, None].clamp_max(rem_cap)).squeeze(1)
+                        remember_option = (torch.where(remembering, chosen, -1),
+                                           joined['loss'].detach() - prior_loss)
                     rem_loss = torch.where(after, joined['loss'].detach()[:, None].to(rem_loss), rem_loss)
                     if local_costs and critic:
                         rem_birth = _keep(rem_birth, scheduled[11][3].detach())
@@ -2077,10 +2088,18 @@ class Attends:
                 cost = immediate + failures.float() * self.model.languageSpace.illegal_operator_cost
                 if mental is not None:
                     cost = cost + mental
+                options = None
+                if delegated:
+                    missing = torch.full_like(chosen, -1)
+                    memory = remember_option or (missing, cost)
+                    motor = (missing, cost)
+                    if motor_trace is not None and viterbi_carry.motor_sum is None:
+                        motor = (torch.where(motor_feedback[:, -1] > 0, scheduled[11][4], -1), motor_trace)
+                    options = torch.stack((torch.stack(memory, 1), torch.stack(motor, 1)), 1)
                 if not parallel:
                     viterbi_carry = viterbi_carry.record(cursor, features, chosen, cost, episode,
                                                         active & legal.any(1), scheduled[11][4],
-                                                        receipt=scheduled[11][5])
+                                                        receipt=scheduled[11][5], options=options)
             slots = (word_at, closed + closing.long(), failed_ops)
             command = GraphPump.Descent(self, inputs, committed_inputs, previous_stm, buffer,
                                         issuing, tree, enabled_tree, ascent[5], held=ascent[8] if len(ascent) > 8 else (),
@@ -2109,7 +2128,7 @@ class Attends:
                     viterbi_carry = WffRound.credit(self.model.languageSpace, state.chooser,
                         viterbi_carry, cursor, features, chosen, cost, episode, active,
                         scheduled[11][4], immediate, pushing, edits, grammar, node, rule, write_if=write_if,
-                        receipt=scheduled[11][5])
+                        receipt=scheduled[11][5], options=options)
             if getattr(s.attention_network, 'downward', None) is not None:
                 net = s.attention_network
                 command = GraphPump.highlight(command, scheduled[-1],

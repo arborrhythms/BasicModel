@@ -221,6 +221,7 @@ class BindSymbolLinks(nn.Module):
         for name in ('link_valid', 'link_is_fresh', 'link_settled', 'link_pending'):
             self.register_buffer(name, torch.zeros(dims, device=device, dtype=torch.bool), persistent=False)
         self.register_buffer('link_episode', torch.zeros(dims, device=device, dtype=torch.long), persistent=False)
+        self.register_buffer('link_dispute', torch.zeros(dims, device=device), persistent=False)
         self.register_buffer('link_mass_accum', torch.zeros(dims, device=device), persistent=False)
         self.register_buffer('link_target_features', torch.zeros((*dims, 14), device=device,
                                                                  dtype=witness_dtype()), persistent=False)
@@ -231,6 +232,11 @@ class BindSymbolLinks(nn.Module):
         self.register_buffer("sigma_presented", torch.zeros((B, Kb), device=device, dtype=torch.bool), persistent=False)
         self.register_buffer("sigma_refcount", torch.zeros((B, Kb), device=device, dtype=torch.long), persistent=False)
         self.register_buffer("sigma_scheduled_delete", torch.zeros((B, Kb), device=device, dtype=torch.bool), persistent=False)
+
+    @staticmethod
+    def _empty(name):
+        return -1 if name in ('sigma_occ', 'sigma_tick', 'sigma_order', 'chain_last_tick',
+                              'chain_bind_seat', 'part_concept_row', 'part_tick') else 0
 
     @torch.no_grad()
     def resize_streams(self, batch: int, device=None) -> None:
@@ -243,7 +249,7 @@ class BindSymbolLinks(nn.Module):
         for name, buf in list(self.named_buffers()):
             shape = (new_b, *buf.shape[1:])
             if buf.dtype == torch.long:
-                fill = -1 if name in ("sigma_occ", "sigma_tick", "sigma_order") else 0
+                fill = self._empty(name)
                 fresh = torch.full(shape, fill, dtype=buf.dtype, device=target_dev)
             else:
                 fresh = torch.zeros(shape, dtype=buf.dtype, device=target_dev)
@@ -254,11 +260,10 @@ class BindSymbolLinks(nn.Module):
     @torch.no_grad()
     def reset(self, streams: Optional[torch.Tensor | list[int]] = None) -> None:
         """Reset all (or indexed) streams back to zero membership."""
-        neg_one_bufs = ("sigma_occ", "sigma_tick", "sigma_order")
         if streams is None:
             self._expire_links(self.sigma_active)
             for name, buf in self.named_buffers():
-                buf.fill_(-1 if name in neg_one_bufs else 0)
+                buf.fill_(self._empty(name))
             return
         if torch.is_tensor(streams) and streams.dtype == torch.bool:
             self._clear_mask(streams.to(self.sigma_active).reshape(-1, 1).expand(-1, self.bind_slots))
@@ -268,7 +273,7 @@ class BindSymbolLinks(nn.Module):
         selected[idx] = True
         self._expire_links(selected)
         for name, buf in self.named_buffers():
-            buf[idx] = -1 if name in neg_one_bufs else 0
+            buf[idx] = self._empty(name)
 
     def snapshot(self) -> dict[str, torch.Tensor]:
         """Clone the runtime buffers, to put one understanding's bindings back with ``restore()``."""
@@ -404,7 +409,7 @@ class BindSymbolLinks(nn.Module):
         stage(self, step, attach)
 
     @torch.no_grad()
-    def route(self, mass, error, *, cost, rebate, step=None, pending=False):
+    def route(self, mass, error, *, cost, rebate, step=None, pending=False, settled=False):
         """Distribute actual query mass over the hub, including its original member."""
         from IdentityCredit import outcome, stage
         def apply():
@@ -415,7 +420,7 @@ class BindSymbolLinks(nn.Module):
             mu = torch.zeros_like(w)
             mu[:n] = mass[..., None] * w[:n] / w[:n].sum(-1, keepdim=True).clamp_min(1.e-12)
             signal = torch.zeros_like(w)
-            prices = outcome(error, cost, rebate)
+            prices = error if settled else outcome(error, cost, rebate)
             signal[:n] = prices if pending else prices[..., None]
             self.settle_links(signal, mu, step=step)
             if pending:
@@ -711,7 +716,9 @@ class BindSymbolLinks(nn.Module):
         """Clear selected slots, including every member and its provenance."""
         self._expire_links(mask)
         for name, buf in self.named_buffers():
-            fill = -1 if name in ("sigma_occ", "sigma_tick", "sigma_order") else 0
+            if not name.startswith(("sigma_", "link_")):
+                continue
+            fill = self._empty(name)
             buf[:len(mask)].masked_fill_(mask.view(*mask.shape, *([1] * (buf.ndim - 2))), fill)
 
     @torch.no_grad()

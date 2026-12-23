@@ -348,6 +348,9 @@ def act(reader, inputs, tree, buffer, encoded, acting, live, active):
         _, code, query, displacement = result
         if summit is None:
             session.record_stroke(s.motor_network, encoded, code, feedback, query, displacement)
+            # Reuse the issued query, not a second motor decision.
+            from LocalLearning import stroke_residual
+            trace = stroke_residual(s.motor_network, code, feedback, query, displacement).square().mean(1)
         else:
             motor = s.motor_network
             target = torch.nn.functional.normalize(code[:, :query.size(1)].float(), dim=1)

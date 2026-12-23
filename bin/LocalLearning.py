@@ -217,6 +217,17 @@ def _stroke_mean(values):
 
 
 @torch.no_grad()
+def stroke_residual(motor, code, feedback, query, place):
+    import torch.nn.functional as F
+    accepted = feedback[:, -1:] > 0
+    target = F.pad(code.float(), (0, max(0, query.size(1)-code.size(1))))[:, :query.size(1)]
+    # Use the same explicit reduction tree for both journal layouts.
+    norm = _stroke_sum(target.square().T)
+    err = (target / norm.sqrt().clamp_min(1.e-12)[:, None] - query) * accepted
+    residual = (feedback[:, :-2] - place * motor.where_scale - motor.where_bias) * accepted
+    return torch.cat((err, residual), 1)
+
+
 def stroke_target(motor, encoded, code, feedback, submit, *, prediction=None):
     """Bind the committed stroke to its STM address. Silence has no target."""
     import torch.nn.functional as F
@@ -226,15 +237,11 @@ def stroke_target(motor, encoded, code, feedback, submit, *, prediction=None):
     query, place = query.contiguous(), place.contiguous()
     code, feedback = code.contiguous(), feedback.contiguous()
     accepted = feedback[:, -1:] > 0
-    target = F.pad(code.float(), (0, max(0, query.size(1)-code.size(1))))[:, :query.size(1)]
-    # Use the same explicit reduction tree for both journal layouts.
-    norm = _stroke_sum(target.square().T)
-    err = (target / norm.sqrt().clamp_min(1.e-12)[:, None] - query) * accepted
-    residual = (feedback[:, :-2] - place * motor.where_scale - motor.where_bias) * accepted
+    error = stroke_residual(motor, code, feedback, query, place)
+    residual = error[:, query.size(1):]
     submit(motor.where_bias, _stroke_mean(residual))
     submit(motor.where_scale, _stroke_mean(residual * place))
     submit(motor.select_bias, ((1-feedback[:, -1:])*accepted).mean().expand_as(motor.select_bias))
-    error = torch.cat((err, residual), 1)
     sparse = getattr(motor, 'sparse', None)
     if sparse is not None:
         fields = sparse.field_input(encoded.fields).contiguous()
@@ -517,8 +524,14 @@ class LocalTrainingStep:
         features = decision.state
         dx = features.new_zeros(len(features), width)
         lane = torch.arange(len(actions), device=actions.device)[:, None].expand_as(actions).flatten()
-        targets = (torch.stack((price, goals), 1).flatten()
-                   if td.reservations is not None and decision.concurrent is None else goals.index_select(0, lane))
+        if decision.options is not None:
+            targets = decision.prices(actions, goals, td.base)
+            if td.reservations is not None and decision.concurrent is None:
+                targets = torch.stack((torch.where(local_bind, price, targets[:, 0]), targets[:, 1]), 1)
+            targets = targets.flatten()
+        else:
+            targets = (torch.stack((price, goals), 1).flatten()
+                       if td.reservations is not None and decision.concurrent is None else goals.index_select(0, lane))
         actions, take = actions.flatten(), take.flatten()
         if free(take):
             # Eager CPU can avoid all work on unused parallel WFF slots.
