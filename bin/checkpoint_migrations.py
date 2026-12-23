@@ -1180,8 +1180,19 @@ def remap_optimizer_state_by_name(
     )
 
 
-def attention_key(name):
+def _legacy_router(state, prefix=''):
+    markers = ('symbolSpace.subspace.languageLayer.', 'symbolSpace.languageSpace.',
+               'attention_network.', 'symbolSpace.subspace.layers.0.operation_layer.')
+    prefixes = tuple(prefix + marker for marker in markers)
+    return any(key.startswith(prefixes) for key in state)
+
+
+def attention_key(name, *, legacy_router=True):
     """Map both old router registrations to the same physical owner."""
+    if name.startswith(('stm.', 'mtm.')):
+        return 'attention.' + name
+    if not legacy_router:
+        return name
     match = re.match(r'conceptualSpaces\.\d+\.syntacticLayer\.(.+)', name)
     if match:
         return 'attention.syntax.CS.' + match[1]
@@ -1202,15 +1213,12 @@ def attention_key(name):
 def migrate_attention_state(state, model, prefix=''):
     """Rewrite a private load mapping before recursive module shape checks."""
     import torch
-    if not any(key.startswith((prefix + 'symbolSpace.subspace.languageLayer.',
-                               prefix + 'symbolSpace.languageSpace.',
-                               prefix + 'attention_network.',
-                               prefix + 'symbolSpace.subspace.layers.0.operation_layer.'))
-               for key in state):
+    legacy = _legacy_router(state, prefix)
+    if not legacy and not any(key.startswith((prefix + 'stm.', prefix + 'mtm.')) for key in state):
         return
     # Renumber the remaining ModuleList entries simultaneously. A file
     # need not serialize the old children in construction order.
-    moves = [(key, prefix + attention_key(key[len(prefix):]))
+    moves = [(key, prefix + attention_key(key[len(prefix):], legacy_router=legacy))
              for key in state if key.startswith(prefix)]
     moved = [(new, state.pop(old)) for old, new in moves if old != new]
     for key, value in moved:
@@ -1242,6 +1250,7 @@ def migrate_attention_checkpoint(saved, model):
         migrate_attention_state(state, model)
         return state
     out = dict(saved, state_dict=dict(saved['state_dict']))
+    legacy = _legacy_router(saved['state_dict'])
     migrate_attention_state(out['state_dict'], model)
 
     def rename(value):
@@ -1249,7 +1258,7 @@ def migrate_attention_checkpoint(saved, model):
             return {k: rename(v) for k, v in value.items()}
         if isinstance(value, (tuple, list)):
             return type(value)(rename(v) for v in value)
-        return attention_key(value) if isinstance(value, str) else value
+        return attention_key(value, legacy_router=legacy) if isinstance(value, str) else value
 
     if OPTIMIZER_PARAM_NAMES_KEY in out:
         out[OPTIMIZER_PARAM_NAMES_KEY] = rename(out[OPTIMIZER_PARAM_NAMES_KEY])

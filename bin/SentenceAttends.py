@@ -1332,14 +1332,12 @@ class Attends:
                         torch._dynamo.maybe_mark_dynamic(stm[slot], 2)
                 stm = kernels.get('reset_stm', STMChunks.soft_reset_rows)(stm, mask)
         if lang is not None and len(lang) >= 31:
-            scope = self.model.languageSpace.clause_scope
             wholes = ShortTermMemory.functional_wholes_reset(lang[7], mask)
-            clause_state = scope.reset(lang[17], mask)
             unary_history = torch.where(mask[:, None], -1, lang[22])
             occupation_words = torch.where(mask[:, None, None], 0., lang[24])
             id_cursor = torch.where(mask, 0, lang[30])
             lang = (
-                *lang[:7], wholes, *lang[8:17], clause_state, *lang[18:22],
+                *lang[:7], wholes, *lang[8:22],
                 unary_history, lang[23], occupation_words, *lang[25:30],
                 id_cursor,
             )
@@ -1499,6 +1497,13 @@ class Attends:
             if bind_scorer is not None:
                 from IdentityCredit import open_links
                 pool_carry = open_links(pool_carry, bind_links)
+                # Only the source and address travel with a reserved MTM slot.
+                # The value and order are already in bind_links.
+                tree, lang, feedback = grammar[2]
+                from ChunkJournal import open_bindings
+                sources = open_bindings(pool_carry[4])
+                lang = (*lang[:20], sources, *lang[21:])
+                grammar = (*grammar[:2], (tree, lang, feedback), *grammar[3:])
         else:
             pool_carry = None
         s.quantize_unidentified = (pool_carry is None)
@@ -1889,7 +1894,6 @@ class Attends:
                 buffer = buffer._replace(surface=surface)
             closing = (rule >= 0) & ~(cur_live & ~state.accepted).any(-1)
             if not parallel:
-                origin_scope = grammar[2][1][17]
                 if bind_scorer is not None and pool_carry is not None and state.chooser.r_reduce:
                     from ChunkJournal import bind_available
                     selected = ((rule >= 0) & (rule < state.chooser.r_reduce)
@@ -1914,7 +1918,7 @@ class Attends:
                 binding = ((node >= 0) & (rule >= 0) & (rule < state.chooser.r_reduce)
                            & state.chooser._bind_rules[rule.clamp(0, state.chooser.r_reduce-1)].bool())
                 order = (operand(STMChunks.ROWS)[:, None] >= tree_state[STMChunks.BLOCK_ENDS]).sum(1)
-                from ChunkJournal import record_graph_bind
+                from ChunkJournal import bind_source
                 identity = STMChunks.gather(tree_state[STMChunks.IDENTITY], at)
                 reserved = pool_carry[4]
                 content = operand(STMChunks.BUFFER)
@@ -1923,9 +1927,9 @@ class Attends:
                 published = binding & (pool_carry[4] & ~reserved).any(1)
                 missed = missed + (binding & ~published).long()
                 _, lang, feedback = grammar[2]
-                records, values = record_graph_bind(lang[20], lang[19], column, origin_scope,
-                                                    identity, order, content, published)
-                lang = (*lang[:19], values, records, *lang[21:])
+                sources = bind_source(lang[20], pool_carry[4] & ~reserved, column, identity,
+                                      operand(STMChunks.SCOPE))
+                lang = (*lang[:20], sources, *lang[21:])
                 grammar = (*grammar[:2], (tree_state, lang, feedback), *grammar[3:])
             history = inputs.history
             # Keep the common history clock. No occurrence action
@@ -2083,7 +2087,7 @@ class Attends:
                 swapped = (rule >= 0) & state.chooser._pair_rewrite_rules[rule.clamp_min(0)]
                 grammar = WffRound.refresh(grammar)
                 generation = carry.compilation.cache.generation
-                syntax = WffRound.snapshot(grammar[2][0], grammar[2][1][17], generation,
+                syntax = WffRound.snapshot(grammar[2][0], STMChunks.scope(grammar[2][0]), generation,
                                            s.owner.interpret.mandatory, open_cues(self.model.languageSpace))
                 # Turnover also closes an exhausted lane, even when
                 # its final legal edit wasn't a separate done command.
@@ -2354,6 +2358,10 @@ class Attends:
             final_tree = STMChunks.restore_responses(opening_tree, grammar[2][0], self.present)
             grammar = (*grammar[:2], (final_tree, *grammar[2][1:]), *grammar[3:])
         self._placement = None
+        if bind_scorer is not None and final_pool_carry is not None:
+            tree, lang, feedback = grammar[2]
+            lang = (*lang[:19], final_pool_carry[1], lang[20], final_pool_carry[2], *lang[22:])
+            grammar = (*grammar[:2], (tree, lang, feedback), *grammar[3:])
         close_state(grammar)
         self._field_count = 0
 
@@ -3258,7 +3266,7 @@ class Attends:
                 # edits. Do not offer done before it is publishable.
                 import WffRound
                 ready_close = WffRound.snapshot(
-                    held_stack, grammar[2][1][17], rounds.turn,
+                    held_stack, STMChunks.scope(held_stack), rounds.turn,
                     s.owner.interpret.mandatory, open_cues(language)).well_formed
                 options['pipeline'] += (True, ready_close)
                 push_open = push_open & words_left

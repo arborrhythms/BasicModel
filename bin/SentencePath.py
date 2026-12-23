@@ -243,7 +243,8 @@ def not_trying(language, observation, count, like):
 def load_cost(model, observation, like):
     """The working-memory load left, charged at every recorded step.
 
-    Each composed program is replayed on its stack depth: a word pushes
+    A native forest records physical depth at each event. For older
+    programs without those stamps, a word pushes
     one, a binary rewrite (but a bind) takes one. At each step the depth
     held, as a fraction of the allowance, is charged; the sum is linear in
     what is left and in the steps it is left for, under ``reductionCost``.
@@ -257,6 +258,12 @@ def load_cost(model, observation, like):
     cost = like.new_zeros(len(like))
     for row, program in enumerate(observation.get('entries', ())):
         if program is None:
+            continue
+        # A word can deposit multiple percepts and a rewrite can retain a
+        # root. Replaying just the word count can even give negative depth.
+        depths = getattr(getattr(program, 'action_index', None), 'depths', None)
+        if depths is not None:
+            cost[row] = sum(depths)
             continue
         depth = total = 0
         for kind, local, _ in steps(program):

@@ -1,8 +1,7 @@
-"""Grammar provenance for the shared chunks, in the existing scope and journal.
+"""STM head provenance and the MTM bind projection for sentence close.
 
-There is no identity value bank here. Current values and alternative timelines
-are ordinary STM chunks; old numerical operands are the operation journal.
-Only a kept Reading is translated to the closing transaction's host record.
+The standalone journal API remains for older reading tools. The live Pump
+stores one source per MTM reservation and never replays a transaction.
 """
 from collections import namedtuple
 import torch
@@ -20,7 +19,7 @@ _CoreChoice = namedtuple('_CoreChoice', (
 # The first two scope columns remain ClauseScope's flags/reference. The rest
 # describe grammatical heads, not a second store of their numerical values.
 IDENTITY, VERB, OBJECT, RESOLVED, WORD, SOURCE, LEAVES, TIMELINE, MODAL, EVENT, UNLOWERED, ORIGIN = range(2, 14)
-SCOPE_WIDTH = 14
+SCOPE_WIDTH = chunks.SCOPE_WIDTH
 # refs[2], transaction[6], timeline[4], two operands' provenance[12],
 # and one publication-kind code. The last code recovers opening/equality/part values
 # from the numerical journal even after their working chunk is evicted.
@@ -60,11 +59,54 @@ def publication_value(kind, operands, result, prior):
     return torch.where(kind == 5, torch.maximum(operands[..., 0, :], operands[..., 1, :]), value)
 
 
+def open_bindings(reserved):
+    return reserved.new_full((*reserved.shape, SCOPE_WIDTH), -1, dtype=torch.long)
+
+
+def bind_source(sources, fresh, column, identity, scope):
+    """Attach the occurrence to its reservation, even if the leaf is later evicted."""
+    source = torch.cat((column.reshape(-1, 1).expand(len(identity), 1), identity[:, None], scope[:, 2:]), 1)
+    return torch.where(fresh[..., None], source[:, None], sources)
+
+
+def close_bindings(lang, buffer):
+    """One immutable reading view from MTM. No deferred reads, writes or refreshes."""
+    values, sources, orders = lang[19:22]
+    b, turns = lang[1].shape
+    d = buffer.size(-1)
+    # Older reading consumers address operations by choice column.
+    width = turns if sources.size(1) else 1
+    records = lang[1].new_full((b, width, REFERENCE_WITNESS), -1)
+    records[..., 2:12] = 0
+    points = buffer.new_zeros(b, width, d)
+    if sources.size(1):
+        column, identity, meta = sources[..., 0], sources[..., 1], sources[..., 2:]
+        dest = torch.where(column >= 0, column, turns)
+        empty = torch.full_like(identity, -1)
+        zero = torch.zeros_like(identity)
+        event = torch.stack((identity, empty, empty, empty, empty, zero,
+                             orders, meta[..., TIMELINE-2], zero, zero), -1)
+        refs = meta[..., WORD-2:WORD-1].expand(-1, -1, 2)
+        row = torch.cat((refs, event, meta, meta, torch.full_like(identity[..., None], 3)), -1)
+        def project(bank, entries):
+            return torch.cat((bank, bank[:, :1]), 1).scatter(
+                1, dest[..., None].expand_as(entries), entries.to(bank))[:, :turns]
+        records = project(records, row)
+        points = project(points, values)
+    frame = torch.cat((points, points, points, torch.zeros_like(points), points.new_zeros(b, width, 3)), -1)
+    relations = lang[1].new_zeros(b, 1, 2, dtype=torch.bool)
+    return (*lang[:19], frame.expand(-1, turns, -1), records.expand(-1, turns, -1),
+            relations.expand(-1, turns, -1), *lang[22:])
+
+
 def bind_available(tree, records, reserved):
     """A repeated head or exhausted pool cannot start another transaction."""
     top = chunks.at(tree)
     identity = chunks.gather(tree[chunks.IDENTITY], top.clamp_min(0))
-    prior = (records[..., 2] == identity[:, None]) & (records[..., REFERENCE_WITNESS-1] == 3)
+    if records.size(-1) == SCOPE_WIDTH:
+        prior = records[..., 1] == identity[:, None]
+    else:  # standalone legacy journal API
+        prior = (records[..., 2] == identity[:, None]) & (records[..., REFERENCE_WITNESS-1] == 3)
     return (top >= 0) & (identity > 0) & ~prior.any(1) & ~reserved.all(1)
 
 
@@ -595,7 +637,7 @@ class ChunkJournal(nn.Module):
         """Apply one kept operation inside a trial and journal its transaction."""
         device = scope.device
         regions = self.__dict__.get('_compiled_regions') if _regions is None else _regions
-        fn = (regions['chunk_journal_apply']
+        fn = (regions.get('chunk_journal_apply', self._apply_core)
               if regions is not None and not torch.compiler.is_compiling()
               else self._apply_core)
         full_values, local_values, local_columns = values
@@ -876,6 +918,11 @@ def capture(owner, state, scope, records, values, *, batch, positions, columns, 
     timeline[:, 2] = action_at(timeline[:, 2] - 1) + 1
     timeline = torch.where(journalled[:, None], timeline, 0)
     width = values.shape[-1]//3
+    if row.size(-1) == REFERENCE_WITNESS:
+        return dict(identity_ids=identity_ids, identity_origins=origins, identity_values=pair[:, 0],
+                    identity_actions=events, identity_leaves=leaves, timeline_actions=timeline,
+                    timeline_values=pair[:, 1], operation_resolved=journalled[:, None].expand(-1, 2),
+                    operation_orders=selected.new_full((len(selected), 2), -1))
     writes = selected[:, IDEA_WRITES:IDEA_WRITES+18].reshape(-1, 3, 6).clone()
     restore = journalled & (writes[:, 0, 0] >= 0)
     earlier = action_at(writes[:, 0, 5])
