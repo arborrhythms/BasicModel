@@ -17892,3 +17892,174 @@ and Brick 1 `Pump clocks` actions already diverge at **tick 1** (right after
 the opening `[76, 76]`), indicating a discrete operator-choice divergence
 between sequential and replay at the start of Brick 1 rather than accumulated
 drift on the flipped lane itself.
+
+## Trained silence, Stage 5 spread and Item 0.9 audits on 98cd4b8e98 (claude/item09-verification-and-stage5, 2026-12-23)
+
+Testing only, on `origin/main` `98cd4b8e98`; no library or test code changed. Local runs use
+`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test`.
+
+### Trained silence and two-head certification
+
+`.venv/bin/python bin/Teacher.py --model data/MM_early.xml --output <dir> --gate --epochs 2 --min-age 1.00 [flags]`,
+then `.venv/bin/python test/check_trained_silence.py <dir>`:
+
+| course flags | gate | one word | recognise a form | echo | Felix | silence check |
+|---|---|---|---|---|---|---|
+| `--four-cortices` | passed, exit 0 | 8/8 | 8/8 | 19/19 | 10/11 | exit 0: `7` returned `''` after 12 lessons, echo 19/19 |
+| `--four-cortices --attention-heads 2` | passed, exit 0 | 8/8 | 8/8 | 19/19 | 10/11 | exit 0: `7` returned `''`, echo 19/19 |
+| none (default) | passed, exit 0 | 8/8 | 8/8 | 19/19 | 10/11 | exit 1 at the script's first line, see below |
+
+The two-head student's XML carries `<fourCortices>true</fourCortices>` and
+`<attentionHeads>2</attentionHeads>`. The courses took 167 to 192 s each here with six other jobs
+running (3.6 to 3.7 GB peak); the silence check 32 s (3.0 GB).
+
+The default student cannot be given to the committed check: it begins with
+`assert model.attention_network.cortex is not None`, so it is a four-cortices check only. Run
+from a scratch copy with that one line removed, the default student echoes `7` before the
+lessons and returns `''` for `7` after them, but then echoes **0 of 19**: twelve lessons of
+silence on one digit silence every word. That is the behaviour recorded for the four-cortices
+speaker on `a781589b1d`, which `2bc876b678` fixed for the Summit motor only. Trained silence is
+therefore verified for four cortices, with one and two heads, and fails on the default path.
+
+### `test_reference_close.py`: the four failures are a future-work certificate, not Item 0.9
+
+`.venv/bin/python -m pytest -q -p no:cacheprovider test/test_reference_close.py`: 21 passed,
+4 skipped (`phase artifact absent: mtm_reidentification (no producing lesson registered)`).
+With `-p no:phase_artifacts`: 21 passed, 4 failed, all
+`test_reidentification_revises_the_earlier_ambiguous_binding[0..3]` at
+`test/test_reference_close.py:240`.
+
+- What fails: in the `revisable` document (a kind minted, the same kind bound, the kind with
+  one colour, the kind with the other colour) the test wants the second mention to move to the
+  fourth mention's individual once the colours show there are two. The references come back
+  `48, 48, 48, 54`: the first and third agree, the second stays with the first, the fourth is
+  new. Nothing revises the second mention. The sibling test
+  `test_same_kind_fourth_close_preserves_mints_and_revises_ambiguous_binding` passes because it
+  only counts the individuals (two), which is already true.
+- Where it belongs: [`doc/FutureWork.md`](FutureWork.md), "Re-identification in MTM (future
+  work, Alec, 2026-10-21)", which says of this test "Its certificate exists and is skipped until
+  the mechanism does". The phase is declared in `test/fixtures/phase-artifacts.json` with no
+  producer. It is not an Item 0.9 item and not a regression: the same four fail on `d97d8a49a3`
+  and earlier.
+- No minimal fix: the mechanism the entry describes (each occurrence keeps its chosen
+  antecedent, a revision moves the site and what chose it, direct dependents are reconsidered
+  once) does not exist in `ReferenceClose`. Making the test pass means building it.
+
+### The three `outside_execute_s` hot spots
+
+Read from Codex's saved profile of a warm four-cortices brick on ArborStudio
+(`/tmp/int-arbor-mlx-sweep/prof/brick-3.prof`, 4.434 s; read with `pstats`, nothing run there)
+and from the code on `98cd4b8e98`. The timings are that Metal brick's; I ran no MLX here.
+
+**`NativeScan.py:1101(_execute)`, 0.119 s self, one call.** This is not Python overhead to trim.
+
+- Its Python-visible callees add up to under 1 ms: the two 439-item generator expressions (port
+  conversion at `:1105`, `0.0002 s`; DLPack import at `:1114`, `0.0008 s`), `_method`,
+  `_keep_cache`, the clocks. MLX entry points do not appear in the profile at all, so the time
+  inside `mx.from_dlpack` (439 calls), `_run_steps`, `mx.eval`, `mx.contiguous` and
+  `mx.clear_cache` is counted as `_execute`'s own. The 0.119 s is MLX work.
+- The profile's accounting around this frame is not self-consistent (`_execute` is 0.166 s
+  cumulative while its callee `torch.mps.synchronize` is 0.202 s, and `scan` holds 1.94 s as its
+  own), so shares inside it should not be read finely.
+- `torch.mps.synchronize()` (`:1109`, 0.202 s) waits for MPS work queued before the handoff. It
+  cannot be dropped while inputs arrive as MPS tensors: DLPack shares the storage, not the
+  command order. It goes away only when the inputs are already MLX arrays (the resident path).
+- Safe reductions here are about the handoff, not the function body: fewer ports (439 arrays
+  are imported, and every live output exported, per call), and keeping the MLX cache between
+  bricks where memory allows (`mx.clear_cache()` at `:1149` runs every brick under
+  `KEEP_CACHES=0`, the setting the sweep had to keep because `KEEP_CACHES=1` ran out of memory).
+
+**`MLXTraining.py:256(__torch_dispatch__)`, 8,963 calls, 0.028 s self, 0.171 s cumulative.**
+
+| inside it | calls | cumulative |
+|---|---|---|
+| running the operator itself (`_ops.py:910`) | 4,934 | 0.068 s |
+| looking up argument nodes (`:291`) | 28,495 | 0.023 s |
+| `_map` over arguments and results (`:139`) | 4,964 | 0.022 s |
+| `torch.empty_strided` for pointwise results | 3,874 | 0.007 s |
+| `_record_result` | 8,808 | 0.006 s |
+| `_argument_layout` | 8,428 | 0.005 s |
+| `call_function` (graph node) | 8,962 | 0.004 s |
+
+- The page is recorded again on every brick, although the compiled method is reused (0 warm
+  rebuilds): 8,962 graph nodes are built per brick to arrive at a signature that matches the
+  cached one. That is the whole 0.171 s. Skipping the recording would need a guarantee that the
+  Python control flow of the brick is unchanged, which nothing here provides; that is a design
+  question for Item 0.9, not a safe trim.
+- The safe trim is the 4,934 operator calls (40% of the time). The 3,874 pointwise instructions
+  already avoid running anything: their result layout is computed by `_pointwise_spec` and an
+  empty tensor stands in. The other 4,934 run the operator, on the real tensors for views
+  (`:314`) and on `meta` tensors for everything else (`:327-330`, with two `_map` passes). Giving
+  the most frequent of those kinds the same layout-only treatment removes the operator call and
+  both `_map` passes for them. Which kinds are most frequent is not in this profile; a count of
+  `op` by `_result_kind` over one brick would say.
+
+**`MemberCut.py:80(observe_ordered)`, one call, 0.092 s self, 0.137 s cumulative.**
+
+- It ran on the host path: its caller is `MemberCut.observe` directly, not the `member_scan`
+  operator, so `packet.mlx_page.resident` was false at that call (`bin/MemberCut.py:285-286`).
+  The loop ran 2,112 units, each a dozen separate tensor operations issued from Python
+  (`torch.where` 10,560 calls, `norm` 4,224, `index_select`, `sum`, `clamp_min`, `reciprocal`
+  2,112 each, plus two matrix products and the arithmetic, which the profile counts as the
+  function's own time). About 65 µs per unit.
+- The reduction that matters is to have this call take the `member_scan` path the compiled page
+  already knows how to split (`NativeScan.split_members`), or to run it off the brick thread as
+  Codex's audit lists it. Why the page was not resident at this call is the thing to find.
+- One exact, bit-safe trim inside the loop: `away.norm(dim=-1, keepdim=True)` and
+  `drawn.norm(dim=-1, keepdim=True)` (`:99-100`) go through the Python `Tensor.norm` wrapper
+  (4,224 calls, 0.017 s cumulative in the profile). `torch.linalg.vector_norm(x, dim=-1,
+  keepdim=True)` is the same kernel: on CPU the two were bit-identical over 150 random tensors of
+  three shapes, at 5.2 µs against 6.5 µs a call. That is worth about a tenth of this function,
+  no more.
+- The second matrix product per unit (`x = (weight @ codes) / denominator` after the codes
+  move) cannot be folded into the first without changing the order of the floating-point sums,
+  so it is not a safe trim under the parity check.
+
+### Stage 5 over sixteen draws: all or nothing, 13 of 16 resolve everything
+
+`MemberCut._generator` still seeds itself from the operating system on `98cd4b8e98`, so each run
+below is one draw of both the trial number and the member codes. Eight trial numbers were drawn
+with `secrets.randbelow(2**31)` at the start of the round, except the last, which is the trial
+used so far. Each was run once in each mode, unchanged script, from an export of `98cd4b8e98`:
+
+`test/identity_measurement.py --out <dir> --stage5 bind --seed <trial> --epochs 1 --batch-size 4 --normalize-concepts --two-way-pump --unexplained-mass [--four-cortices]`
+
+494 training and 52 held-out documents per run; resolved / correct out of 52:
+
+| trial | four cortices | default (two-way) |
+|---|---|---|
+| 535266793 | 52 / 28 | 52 / 28 |
+| 498469177 | 52 / 28 | 52 / 28 |
+| 392209423 | 52 / 28 | 52 / 28 |
+| 521935351 | **0 / 0** | 52 / 28 |
+| 391565063 | 52 / 28 | **0 / 0** |
+| 1794548522 | 52 / 28 | 52 / 28 |
+| 406817701 | 52 / 28 | 52 / 28 |
+| 1066858470 | 52 / 28 | **0 / 0** |
+| draws that resolve all 52 | 7 of 8 | 6 of 8 |
+| mean resolved / correct | 45.5 / 24.5 | 39.0 / 21.0 |
+
+No run raised (0 errors in all sixteen; the `ReferenceClose` raise of the earlier rounds did not
+occur). Runs took 600 to 1,100 s each, six at a time on four fast cores.
+
+- **The outcome has two values.** Every run is either 52 resolved with 28 correct, split the same
+  way each time (pronoun 32, determiner 8, determiner conflict 4, same kind 8), or 0 resolved.
+  Nothing in between appeared in sixteen runs. Means and medians therefore say little; the
+  number to track is the share of draws that resolve.
+- **That share is 13 of 16 (81%).** By mode it is 7 of 8 and 6 of 8. Eight draws cannot separate
+  the modes: the 95% interval for 7 of 8 is roughly 53% to 98%, for 6 of 8 roughly 41% to 93%.
+  The failures fall on different trials in the two modes, so no trial number is bad in itself.
+- **What a failed draw looks like.** All three give `missing_reason = no_individual_request` on
+  all 196 readings, and in all three the reader never chooses `recall` on a held-out sentence.
+  The thirteen that resolve choose `recall` exactly once per held-out sentence (164 times).
+  Every run, good or bad, has the same 1,292 pushes and 164 `impliesFragment`; they differ in
+  which rule follows the pushes and which one fills the remaining rounds, and those differ
+  between good runs too. So one learned habit decides the whole measurement: whether the reader
+  ends each sentence's joins with a `recall`. With no `recall` there is no request for an
+  individual and nothing to bind.
+- **For a bar.** A single run passes with probability about 0.8 whatever the commit. A fair
+  Stage 5 bar on this evidence is a count over draws (for example at least 6 of 8 resolving, each
+  at 52 / 28), not one trial; and the thing to fix is the missing `recall`, which is a training
+  outcome over 494 documents rather than a property of the held-out cases.
+- This does not use a pinned generator: pinning the member cut makes a pair repeatable but adds
+  no draws, and the spread asked for is the spread over draws.
