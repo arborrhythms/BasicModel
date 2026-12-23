@@ -78,7 +78,7 @@ def _build_model_and_data(model_path: Path, dataset: str, seed: int, cut_cache: 
 
     def _ensure_cut(model):
         model._install_unit_span_fn()
-        if cut_cache is None:
+        if cut_cache is None or model.wholeSpace is None:
             return
         cache_path = Path(cut_cache)
         t_cut0 = time.perf_counter()
@@ -171,7 +171,8 @@ def _build_model_and_data(model_path: Path, dataset: str, seed: int, cut_cache: 
             util.init_device(target_device)
         model.to(target_device)
         TheData.toDevice()
-        model.wholeSpace._predicate_masks()
+        if model.propertySpace is not None:
+            model.propertySpace._predicate_masks()
         model._install_unit_span_fn()
     else:
         TheData.load(dataset)
