@@ -397,14 +397,17 @@ def test_local_bridge_cached_y_and_local_session_with_sigmapi_predictors(tmp_pat
                     assert all(not p.requires_grad for p in layer_m.parameters())
                     assert session.predictors.get(layer_m.sigma.weight) is layer_m.sigma
         from GradientProjection import receipt as projection_receipt
-        before_weights = [p.detach().clone() for p in session.predictors]
+        # The operator critic learns in the same local session; over sparse
+        # ports (c0875b13ed) its weights are the ports' and not dense learners.
+        learners = [*session.predictors, *model.attention_network.critic.parameters()]
+        before_weights = [p.detach().clone() for p in learners]
         model.runEpoch(optimizer=opt, batchSize=2, split='train', max_batches=1)
         proj = projection_receipt(model)
         assert isinstance(proj, dict)
         # Zero-autograd SigmaPi4Layer weights must not be Adam-owned projection targets.
         dense_ids = {id(p) for p in session.predictors}
         assert all(id(p) not in dense_ids for p in opt.param_groups[0]['params'])
-        after_weights = [p.detach() for p in session.predictors]
+        after_weights = [p.detach() for p in learners]
         assert all(torch.isfinite(a).all() for a in after_weights)
         assert any(not torch.equal(b, a) for b, a in zip(before_weights, after_weights))
         for layer_m in model.modules():
