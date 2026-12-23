@@ -60,13 +60,12 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 
 ## Execution Tiers (WFF Descent vs. Thinking Operators)
 
-The canonical 3-tier classification lives in [OperationSeats.py](../bin/OperationSeats.py) (`OperatorTier`) and is checked against [complete.grammar](../data/complete.grammar) by [test_operator_tiers.py](../test/test_operator_tiers.py).
+The canonical 2-tier classification lives in [OperationSeats.py](../bin/OperationSeats.py) (`OperatorTier`) and is checked against [complete.grammar](../data/complete.grammar) by [test_operator_tiers.py](../test/test_operator_tiers.py).
 
 | Tier | Enum | Role | Operators |
 | --- | --- | --- | --- |
-| **Tier 1** | `WFF_DESCENT` | Extensional / WFF operators only. Live in the STM AST/WFF and execute automatically in lock-step with Descent (`apply()` / `visualize()` under the operator node; order-2 graph nodes above order-1 POS word classes). | `intersection`, `union`, `conjunction`, `disjunction`, `not`, `non`, `overlap`, `underlap`, `complement`, `connected`, `part`, `whole`, `internalIdentity`, `externalIdentity`, `referentialIdentity`, `implies`, `modifier`, `surface`, `project`, `equal`, `generic`, `assertPart`, `boundary`, `is-a`, `has-a`, `define`, `nothing`, `everything`, `add`, `subtract`, `multiply`, `divide` |
-| **Tier 2** | `THOUGHT_DESCENT` | Thinking operators (not interleaved in the WFF). Orchestrate traversal, order, or mode to produce the final `CognitiveState`, which then undergoes Descent (and Ascent when computing model error). | `symbolize`, `interpret`, `sign`, `lift`, `lower`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `extend`, `intend`, `imagine`, `measure`, `infer`, `inferBackward`, `intuit`, `noun`, `verb` |
-| **Tier 3** | `SUMMIT_CONTROL` | Thinking/control operators performed at Summit (sensory cursor, STM vine, MTM/LTM memory, motor strokes, delimiters, halt), decoupled from order-2 POS verb seats. | `look`, `enqueue`, `dequeue`, `apply`, `swap`, `pending`, `marker`, `remember`, `recall`, `bind`, `act`, `done`, `Delimiter1`–`Delimiter16` |
+| **WFF** | `WFF` | Extensional operators executed automatically in lock-step with Descent (`apply()` / `visualize()` under the operator node; order-2 graph nodes above order-1 POS word classes). | `intersection`, `union`, `conjunction`, `disjunction`, `not`, `non`, `overlap`, `underlap`, `complement`, `connected`, `part`, `whole`, `internalIdentity`, `externalIdentity`, `referentialIdentity`, `implies`, `modifier`, `surface`, `project`, `equal`, `generic`, `assertPart`, `boundary`, `is-a`, `has-a`, `define`, `nothing`, `everything`, `add`, `subtract`, `multiply`, `divide` |
+| **Thinking** | `THINKING` | Thinking operators executed at Summit to transform `CognitiveState`, STM, MTM, LTM, or motor state before final Descent (and Ascent when computing model error), decoupled from order-2 POS verb seats. | `symbolize`, `interpret`, `sign`, `lift`, `lower`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `extend`, `intend`, `imagine`, `measure`, `infer`, `inferBackward`, `intuit`, `noun`, `verb`, `look`, `enqueue`, `dequeue`, `apply`, `swap`, `pending`, `marker`, `remember`, `recall`, `bind`, `act`, `done` |
 
 ## Review: active code vs. grammar gaps
 
