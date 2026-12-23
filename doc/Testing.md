@@ -18082,3 +18082,24 @@ Ran the `make submit` gates (`make age_gate speed_gate`) on `ArborStudio.local` 
 - **Four packed Inductor bricks at `0.35` (`2_packed_wff`):** already verified passing on both default (`58.17 w/s` steady, `29` cold graphs `< 44`, `0` warm graphs; [receipt](#2_packed_wff)) and Summit (`73.02 w/s` steady, `0` warm graphs; [receipt](#arborstudio-paired-unconditional-summit-evaluation-6d2c5a9616)).
 - **Note on `test/sweep_mlx_flags.py`:** contains `288` cases (`4×4×2×3×3`); not run in full here (targeted `KEEP_CACHES=0` sweep already ran at `41c10f96f8`, peaking at `281.73 w/s` steady).
 - **Note on `ArborStudio.local`:** prior detached HEAD before syncing to `origin/main` was unpushed commit `01c91b4b19` (*"Align the space definitions and diagram with Alec's PropertySpace directive"*, touching `doc/FormalSpec.md`, `doc/Spaces.md`, `doc/diagrams/gen_diagrams.py`, `doc/diagrams/vector_spaces.svg`). Left untouched for review.
+
+## Item 0.9 PropertySpace verification
+
+On 2026-12-23 the local CPU run passed all 185 tests in
+`test_push_gate.py`, `test_doc_links.py`, `test_document_covers.py` and
+`test_item135_symbol_access.py`. Regenerating `vector_spaces.svg` reproduced
+the checked-in figure. The documentation and diagram in candidate
+`01c91b4b19` match `815fd480fa`. The latter also includes the Item 1.0
+receipt and milestone update. The architecture flag remains planned.
+
+ArborStudio ran `make speed_gate` with four cortices, B=48, S=4, a fresh
+draw per run and the unchanged 240.75 w/s floor. The first run exited 2
+at 227.35 w/s with no warm rebuilds. The shared checkout changed during
+rehearsal and another benchmark overlapped the end of measurement.
+
+After the other benchmark finished, an isolated worktree at `01c91b4b19`
+passed (exit 0). B0 reached 296.91 w/s. B1–B9 processed 8,859 words in
+35.198 s (**251.69 w/s**) with zero graphs, program rebuilds or warm MLX
+rebuilds. Mean execution took 1.921 s per brick and work outside execution
+took 1.990 s. Peak MLX memory was 4,051.6 MiB. The best remains 253.42 w/s.
+No scan or accumulation changes required a new parity run.
