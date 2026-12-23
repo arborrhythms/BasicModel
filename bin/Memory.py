@@ -4842,22 +4842,11 @@ class MediumTermMemory(Memory):
         )
         object.__setattr__(self, 'idea_cache', None)
         self.resident_rows = int(TheXMLConfig.space('SymbolSpace', 'residentIdeas', default=4096))
-        from TemporaryPools import BindSymbolLinks
         from MTMSuperposition import MTMIdentitySuperposition
-        self.bind_links = BindSymbolLinks(
-            batch_size=max(1, int(streams)),
-            bind_slots=min(8, max(2, int(capacity))),
-            max_members=8,
-            width=max(1, int(concept_dim)),
-            where_wires=WHERE_WIRES,
-            when_wires=4,
-        )
-        self.superposition = MTMIdentitySuperposition(
-            batch_size=max(1, int(streams)),
-            max_chains=min(16, max(4, int(capacity))),
-            max_participants=8,
-            width=max(1, int(concept_dim)),
-        )
+        self.identity = MTMIdentitySuperposition(
+            batch_size=max(1, int(streams)), bind_slots=min(8, max(2, int(capacity))),
+            where_wires=WHERE_WIRES, max_chains=min(16, max(4, int(capacity))),
+            max_participants=8, width=max(1, int(concept_dim)))
 
         # Non-owning module alias. Release before recycling a ledger ID.
         object.__setattr__(self.reference_ledger, '_binding_roots', self.bind_links)
@@ -4976,12 +4965,17 @@ class MediumTermMemory(Memory):
     def accesses(self, value):
         self.reference_ledger.accesses = value
 
+    @property
+    def bind_links(self):
+        return self.identity
+
+    @property
+    def superposition(self):
+        return self.identity
+
     @torch.no_grad()
     def resize_streams(self, batch, device=None):
-        if hasattr(self, 'bind_links') and self.bind_links is not None:
-            self.bind_links.resize_streams(batch, device=device)
-        if hasattr(self, 'superposition') and self.superposition is not None:
-            self.superposition.resize_streams(batch, device=device)
+        self.identity.resize_streams(batch, device=device)
 
     def query(self, model, cue, *, top_k=None, min_score=0.0, normalize=True,
               where=None, order=None, active_only=True,
@@ -5113,15 +5107,22 @@ class MediumTermMemory(Memory):
 
     def state(self):
         saved = self.reference_ledger.state()
-        saved['identity_graph'] = {k: v.cpu() for k, v in self.bind_links.snapshot().items()}
-        if getattr(self, 'superposition', None) is not None:
-            saved['mtm_superposition'] = self.superposition.snapshot()
+        snapshot = self.identity.snapshot()
+        saved['identity_graph'] = snapshot.pop('buffers')
+        saved['identity_metadata'] = snapshot
         return saved
 
     def restore(self, state, *, device=None):
         graph = None if state is None else state.get('identity_graph')
+        legacy = (state or {}).get('mtm_superposition') or {}
+        metadata = (state or {}).get('identity_metadata', legacy)
         if graph is not None:
-            for key, buf in self.bind_links.named_buffers():
+            graph = {**legacy.get('buffers', {}), **graph}
+            for key, buf in self.identity.named_buffers():
+                if key == 'link_dispute' and key not in graph:
+                    graph[key] = torch.zeros_like(graph['sigma_weight'], dtype=buf.dtype)
+                if key not in graph and key.startswith(('chain_', 'part_')) and not metadata:
+                    graph[key] = buf.new_full((len(graph['sigma_weight']), *buf.shape[1:]), self.identity._empty(key))
                 if key not in graph or graph[key].shape[1:] != buf.shape[1:] or graph[key].dtype != buf.dtype:
                     raise ValueError('invalid identity graph column ' + key)
             if any(len(value) != len(graph['sigma_weight']) for value in graph.values()):
@@ -5130,13 +5131,14 @@ class MediumTermMemory(Memory):
         self.__dict__.pop('_tree_store', None)
         self.reference_ledger.restore(state, device=device)
         if graph is None:
-            self.bind_links.reset()
+            self.identity.reset()
         else:
-            self.bind_links.resize_streams(len(graph['sigma_weight']), device)
-            self.bind_links.restore(graph)
-        if getattr(self, 'superposition', None) is not None:
-            sup_state = None if state is None else state.get('mtm_superposition')
-            self.superposition.restore(sup_state, device=device)
+            self.identity.resize_streams(len(graph['sigma_weight']), device)
+            self.identity.restore(dict(token_chain=[], handles=[], mentions=[]) | metadata | {'buffers': graph})
+            if legacy:
+                for stream in range(self.identity.batch_size):
+                    for chain in range(self.identity.max_chains):
+                        self.identity._seat_prototype(stream, chain)
 
     def __getattr__(self, name):
         try:

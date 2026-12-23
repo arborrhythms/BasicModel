@@ -1092,8 +1092,8 @@ def test_normal_boundary_execution_uses_the_thought_registry_and_common_context(
     model.what_thinking_detach = "episode"
     from Language import OperationSelectionLayer
     model.shared_grammar = OperationSelectionLayer(d_model=space.outputShape[-1])
-    object.__setattr__(model, 'languageSpace', SimpleNamespace(
-        language_layer=SimpleNamespace(operation_layer=model.shared_grammar)))
+    router = SimpleNamespace(operation_layer=model.shared_grammar)
+    model.attention = SimpleNamespace(router=router, control=SimpleNamespace(language_layer=router))
     with torch.no_grad():
         neutral_head(model.shared_grammar.chooser)
     model.eval()

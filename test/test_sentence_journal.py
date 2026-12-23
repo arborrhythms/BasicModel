@@ -7,16 +7,40 @@ import torch
 from Models import BasicModel
 
 
-def test_no_numerical_frames_without_a_sentence_closing_reader(tmp_path):
-    from test_reverse_traversal import _traversal_model, _run
+def test_no_numerical_frames_without_a_sentence_closing_reader(tmp_path, eager_reading, monkeypatch):
+    from test_reverse_traversal import _traversal_model
+    from test_compiled_word_chunk import _stage_fullgraph_tensor_peer
+    from Models import TensorPeerWhilePipeline
+    from Memory import STMChunks as C
+    from GraphTree import _attach_tree
     model = _traversal_model(tmp_path)
     try:
-        # Disable the consumer during the run. _run's normal boundary
-        # enables it inside the context and clears it on exit.
+        # Outside a sentence the peer pipeline carries words but schedules
+        # no grammar rounds. Submit one real binary choice to its carry so
+        # this probe still exercises the journal writer without a reader.
+        run = TensorPeerWhilePipeline.run_cs_lanes_banked
+
+        def compose(pipeline, *args, **kwargs):
+            tree, sub, sym, lang, feedback, trips = run(pipeline, *args, **kwargs)
+            column = torch.zeros_like(tree[C.DEPTH])
+            for value in (1., 2.):
+                tree, _ = C.deposit(tree, torch.full_like(tree[C.BUFFER][:, 0], value), column == 0)
+            rules = model.attention.control._compose_binary_rules
+            index = next(i for i, r in enumerate(rules) if r.method_name == 'sum')
+            tree, lang, node, pair, *_ = _attach_tree(
+                model, model._stm_reducer(), column + index, column, tree, lang, None)
+            assert pair.all() and (node >= 0).all()
+            return tree, sub, sym, lang, feedback, trips
+
+        monkeypatch.setattr(TensorPeerWhilePipeline, 'run_cs_lanes_banked', compose)
+        # Stop at the journal producer. The output head consumes the end
+        # field, which is deliberately absent with sentence closing off.
         with model._sentence_run():
             model._sentence_ends = False
             model._sentence_reconstruction = False
-            _run(model, ['1 plus 2', '3 plus 4'])
+            _stage_fullgraph_tensor_peer(model, ['1 plus 2', '3 plus 4'])
+            with torch.no_grad():
+                model._forward_body(model._staged_in_sub, return_sentence_state=True)
         trace = model._reconstruction_stack()
         assert not getattr(model, '_sentence_ends', False)
         assert trace._choice_mask.any(), 'the probe must perform an operation'
@@ -38,7 +62,7 @@ def test_program_reads_the_journal_by_its_column_and_keeps_value_gradients():
     clock_reads = []
     model = SimpleNamespace(_reconstruction_stack=lambda: trace,
         inputSpace=SimpleNamespace(), symbolSpace=SimpleNamespace(ltm_store=SimpleNamespace(names_issued=torch.tensor(7))),
-        languageSpace=SimpleNamespace(_compose_binary_rules=(SimpleNamespace(method_name='sum'),)),
+        attention=SimpleNamespace(control=SimpleNamespace(_compose_binary_rules=(SimpleNamespace(method_name='sum'),))),
         conceptualSpace=SimpleNamespace(stm=SimpleNamespace(
             strata=SimpleNamespace(capture=lambda *args, after: clock_reads.append(after)))))
     program = (torch.tensor([[2, 3]]),
@@ -100,8 +124,8 @@ def test_program_keeps_the_identity_leaf_stamp_before_reference_resolution():
     model=SimpleNamespace(_reconstruction_stack=lambda:trace,inputSpace=SimpleNamespace(),
         symbolSpace=SimpleNamespace(ltm_store=SimpleNamespace(names_issued=torch.tensor(7)),
                                     _word_reference_orders=torch.tensor([[0,2]])),
-        languageSpace=SimpleNamespace(resolve_lexical_references=resolve,
-            _compose_binary_rules=(SimpleNamespace(method_name='sum'),)),
+        attention=SimpleNamespace(control=SimpleNamespace(resolve_lexical_references=resolve,
+            _compose_binary_rules=(SimpleNamespace(method_name='sum'),))),
         _concept_owner=lambda: owner,
         conceptualSpace=SimpleNamespace(stm=SimpleNamespace(
             strata=SimpleNamespace(capture=lambda *args, after: clock_reads.append(after)))))
@@ -174,7 +198,7 @@ def test_incomplete_stream_keeps_a_scoring_journal_but_cannot_admit_a_reading():
     host = SimpleNamespace(_open_sentence_slot=0, _tensor_pushed_ideas=words,
         _concept_owner=lambda: SimpleNamespace(mtm=SimpleNamespace(entries={})),
         inputSpace=inp, symbolSpace=SimpleNamespace(ltm_store=SimpleNamespace(names_issued=torch.tensor(7))),
-        languageSpace=SimpleNamespace(resolve_lexical_references=resolve),
+        attention=SimpleNamespace(control=SimpleNamespace(resolve_lexical_references=resolve)),
         _word_symbol_rows=lambda: rows, _word_symbol_concept_ids=lambda: rows,
         _answer_leaf_slab=lambda _: words, _word_lexical_forms=lambda *args: [(), ()],
         _parse_program=lambda _: program, _reconstruction_stack=lambda: trace,

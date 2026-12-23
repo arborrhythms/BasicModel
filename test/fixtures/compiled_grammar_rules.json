@@ -49,6 +49,7 @@
    "internalIdentity_argout1 -> internalIdentity.forward(internalIdentity_argin1, internalIdentity_argin2)",
    "externalIdentity_argout1 -> externalIdentity.forward(externalIdentity_argin1, externalIdentity_argin2)",
    "referentialIdentity_argout1 -> referentialIdentity.forward(referentialIdentity_argin1, referentialIdentity_argin2)",
+   "project_argout1 -> project.forward(project_argin1)",
    "interpret_argin1 -> interpret.reverse(interpret_argout1)",
    "symbolize_argin1 -> symbolize.reverse(symbolize_argout1)",
    "part_argin1,part_argin2 -> part.reverse(part_argout1)",
@@ -870,6 +871,30 @@
      "S",
      "S",
      "REL"
+    ]
+   ],
+   [
+    "project",
+    "project",
+    1,
+    "project_argout1",
+    [
+     "project_argin1"
+    ],
+    1,
+    [],
+    null,
+    null,
+    [
+     "symbol"
+    ],
+    false,
+    null,
+    null,
+    "project",
+    [
+     "S",
+     "I1"
     ]
    ],
    [
@@ -1831,7 +1856,8 @@
    "(('connected_argin1', 'connected_argin2'), 'connectedReverse', ('connected_argout1',))",
    "(('internalIdentity_argin1', 'internalIdentity_argin2'), 'internalIdentityReverse', ('internalIdentity_argout1',))",
    "(('externalIdentity_argin1', 'externalIdentity_argin2'), 'externalIdentityReverse', ('externalIdentity_argout1',))",
-   "(('referentialIdentity_argin1', 'referentialIdentity_argin2'), 'referentialIdentityReverse', ('referentialIdentity_argout1',))"
+   "(('referentialIdentity_argin1', 'referentialIdentity_argin2'), 'referentialIdentityReverse', ('referentialIdentity_argout1',))",
+   "(('project_argin1',), 'projectReverse', ('project_argout1',))"
   ],
   "anchors": {
    "partof": "part",

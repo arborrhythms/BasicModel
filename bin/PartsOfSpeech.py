@@ -1,6 +1,5 @@
 """Formal argument concepts learned from kept word members in conceptual space."""
 
-from collections import Counter
 from collections.abc import Mapping
 from contextlib import contextmanager
 import math
@@ -62,6 +61,25 @@ def flow_mask(rule):
     return 1 << (head - 1) if head else 0
 
 
+class ArgumentIndex(Mapping):
+    """Read-only catalogue positions, derived from the grammar's tuple."""
+
+    def __init__(self, names):
+        self.names = names
+
+    def __getitem__(self, name):
+        try:
+            return self.names.index(name)
+        except ValueError:
+            raise KeyError(name) from None
+
+    def __iter__(self):
+        return iter(self.names)
+
+    def __len__(self):
+        return len(self.names)
+
+
 class ArgumentSeats(Mapping):
     """Read-only grammar-order view of the allocator's formal arguments."""
 
@@ -81,6 +99,28 @@ class ArgumentSeats(Mapping):
         return len(self.names)
 
 
+class OperationCounts(Mapping):
+    """Reporting view of the grammar-aligned counter column."""
+
+    def __init__(self, names, counts):
+        self.names = names
+        self.counts = counts
+
+    def __getitem__(self, name):
+        return int(self.counts[self.names.index(name)]) if name in self.names else 0
+
+    def __setitem__(self, name, value):
+        if type(value) is not int or value < 0:
+            raise ValueError('invalid kept operation count')
+        self.counts[self.names.index(name)] = value
+
+    def __iter__(self):
+        return (name for name, n in zip(self.names, self.counts.tolist()) if n)
+
+    def __len__(self):
+        return int(self.counts.count_nonzero())
+
+
 class PartsOfSpeech(nn.Module):
     """Declared argument concepts in the native concept hierarchy.
 
@@ -94,13 +134,13 @@ class PartsOfSpeech(nn.Module):
         self.arguments = tuple(arguments)
         if len(set(self.arguments)) != len(self.arguments):
             raise ValueError('formal argument names must be unique')
-        self.index = {name: i for i, name in enumerate(self.arguments)}
+        self.index = ArgumentIndex(self.arguments)
         self.operations = tuple(dict.fromkeys(name.rsplit('_argin', 1)[0]
             for name in self.arguments if '_argin' in name))
         # Reporting only. Occupation, fit and chooser reads use native seats.
-        self.uses = Counter()
+        self.register_buffer('_usage', torch.zeros(len(self.operations), dtype=torch.long), persistent=False)
+        self.register_buffer('_unbound_ids', torch.empty(0, dtype=torch.long), persistent=False)
         self._space = None
-        self.concepts = {}
         self._revision = 0
         self.frozen = False
         self.register_buffer('_value_arguments', torch.empty(0, 0), persistent=False)
@@ -109,6 +149,22 @@ class PartsOfSpeech(nn.Module):
         self._value_start = self._value_width = 0
         if space is not None:
             self.bind(space)
+
+    @property
+    def uses(self):
+        return OperationCounts(self.operations, self._usage)
+
+    @property
+    def concepts(self):
+        if self._space is not None:
+            return ArgumentSeats(self.arguments, self._space)
+        return dict(zip(self.arguments, self._unbound_ids.tolist()))
+
+    @concepts.setter
+    def concepts(self, values):
+        if self._space is not None or set(values) != set(self.arguments):
+            raise ValueError('only unbound grammar seats may be initialized')
+        self._unbound_ids = self._usage.new_tensor([values[name] for name in self.arguments])
 
     def bind(self, space):
         import weakref
@@ -125,7 +181,6 @@ class PartsOfSpeech(nn.Module):
         # Binding fills those fixed slices without moving their boundaries.
         space.prebuild_formal_arguments(self.arguments)
         self._space = weakref.ref(space)
-        self.concepts = ArgumentSeats(self.index, self._space)
         self._argument_rows = torch.tensor([space._concept_row_of(self.concepts[name])
             for name in self.arguments], device=space.similarity_codebook.W.device, dtype=torch.long)
         from OperationSeats import OperationSeats
@@ -211,7 +266,7 @@ class PartsOfSpeech(nn.Module):
         return space
 
     def members(self, argument):
-        if argument not in self.index:
+        if argument not in self.arguments:
             raise ValueError(f'undeclared formal argument: {argument}')
         from ConceptHierarchy import members
         return members(self.owner, self.concepts[argument])
@@ -293,7 +348,7 @@ class PartsOfSpeech(nn.Module):
     def add(self, word, argument, order=None):
         if self.frozen or int(word) <= 0:
             return
-        if argument not in self.index:
+        if argument not in self.arguments:
             raise ValueError(f'undeclared formal argument: {argument}')
         # The flat chart still counts kept operation uses. Its formal seats
         # share order zero with the words and cannot collect lower members.
@@ -363,11 +418,11 @@ class PartsOfSpeech(nn.Module):
             raise ValueError(f'undeclared kept operation: {name}')
         for i, carried in enumerate(operands):
             argument = f'{name}_argin{i+1}'
-            if argument not in self.index:
+            if argument not in self.arguments:
                 raise ValueError(f'undeclared formal argument: {argument}')
             for word in carried:
                 self.add(word, argument)
-        self.uses[name] += 1
+        self._usage[self.operation_index(name)].add_(1)
         self._revision += 1
 
     @contextmanager
@@ -591,7 +646,7 @@ class PartsOfSpeech(nn.Module):
             arguments=tuple(intern(name) for name in self.arguments),
             concepts={intern(name): value for name, value in sorted(self.concepts.items())},
             operations=tuple(intern(name) for name in self.operations),
-            uses={intern(name): count for name, count in sorted(self.uses.items())}))
+            uses={intern(name): count for name, count in sorted(zip(self.operations, self._usage.tolist())) if count}))
 
     def set_extra_state(self, value):
         from IndependentComponents import _unpack_state
@@ -603,7 +658,7 @@ class PartsOfSpeech(nn.Module):
         if any(name not in self.operations or type(count) is not int or count < 0
                for name, count in state['uses'].items()):
             raise ValueError('invalid kept operation counts')
-        self.uses = Counter(state['uses'])
+        self._usage.copy_(self._usage.new_tensor([state['uses'].get(name, 0) for name in self.operations]))
         self._revision += 1
 
 

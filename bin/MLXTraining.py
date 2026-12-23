@@ -697,6 +697,9 @@ def run(model, call):
     from HostReads import accelerator_rules
     whole = getattr(model._mlx_runtime, 'backend', None) in ('mlx-brick', 'inductor-brick')
     page = Page(model._mlx_runtime)
+    clock = getattr(model, 'when_encoding', None)
+    if clock is not None and call['batch_override'][0].device.type == 'mps':
+        clock.prepare_fine_phases(call['batch_override'][0].device)
     if whole:
         # The symbol address directory is a topology/admission input.
         # Its CPU lookup cannot run against deferred FX placeholders.

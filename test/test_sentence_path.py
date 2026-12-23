@@ -80,7 +80,7 @@ def test_retained_named_transient_captures_its_concept_not_its_mtm_address():
         _concept_owner=lambda: SimpleNamespace(mtm=pool,
             _concept_row_of=lambda cid: 0 if cid == 17 else None),
         inputSpace=SimpleNamespace(_ar_word_concept_ids=torch.tensor([[17]])),
-        symbolSpace=SimpleNamespace(ltm_store=SimpleNamespace(names_issued=torch.tensor(7))), languageSpace=SimpleNamespace(),
+        symbolSpace=SimpleNamespace(ltm_store=SimpleNamespace(names_issued=torch.tensor(7))), attention=SimpleNamespace(control=SimpleNamespace()),
         conceptualSpace=SimpleNamespace(stm=SimpleNamespace(strata=strata)))
     positions = torch.tensor([[0]])
     values = torch.ones(1, 1, 4)

@@ -98,7 +98,7 @@ def test_checked_executor_is_masked_throughout_each_sentence_path(monkeypatch, p
         model.answers_text = True
         # Every built model has a language space; this one, as with every
         # operator running, answers by the walk, not by one output.
-        object.__setattr__(model, "languageSpace", SimpleNamespace(answers_once=lambda: False))
+        model.attention = SimpleNamespace(control=SimpleNamespace(answers_once=lambda: False))
         monkeypatch.setattr(model, "_materialize_answer_idea", injected_query)
         call = lambda: model.reverseOutput(
             understanding, AnswerDerivation(None, sentence_states=understanding.sentence_states)

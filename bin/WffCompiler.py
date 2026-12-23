@@ -16,6 +16,8 @@ class State(NamedTuple):
     bindings: torch.Tensor
     proposals: tuple | None
     packet_overflow: torch.Tensor
+    query: object = None
+    examination: object = None
 
     def reset(self, mask):
         cache = self.cache
@@ -23,7 +25,9 @@ class State(NamedTuple):
                       cache.ready & ~mask[:, None], cache.generation + mask.long())
         proposals = None if self.proposals is None else tuple(
             torch.where(mask.reshape(-1, *([1]*(x.ndim-1))), torch.zeros_like(x), x) for x in self.proposals)
-        return self._replace(cache=cache, overflow=self.overflow & ~mask, proposals=proposals,
+        return self._replace(cache=cache, query=None if self.query is None else self.query.reset(mask),
+                             examination=None if self.examination is None else self.examination.reset(mask),
+                             overflow=self.overflow & ~mask, proposals=proposals,
                              bindings=torch.where(mask[:, None], -1, self.bindings))
 
 
@@ -98,7 +102,7 @@ def _write_column(bank, value, live, address):
     return bank
 
 
-def evaluate(request: Request, state: State, codes, capacity, pool=None, scorer=None, composer=None, write_if=None) -> Effects:
+def evaluate(request: Request, state: State, codes, capacity, pool=None, scorer=None, composer=None, write_if=None, superposition=None) -> Effects:
     """Only an explicit read or a well-formed close can produce effects."""
     from OrderContract import rule_id
     syntax = request.syntax
@@ -145,10 +149,11 @@ def evaluate(request: Request, state: State, codes, capacity, pool=None, scorer=
         retained = (slots >= 0).any(1)
         private = select_pool(retained, state.proposals, pool)
         temporal = Temporal(binding, slots, tree[C.WHERE], tree[C.TRUTH],
-                            orders, scorer, private, reachable)
+                            orders, scorer, private, reachable, superposition)
     # A bind without an identity writer passes through both operand lanes.
+    project = tree[C.RULE] == rule_id('project')
     f = Formula(links, op, tree[C.RULE] == rule_id('not'), valid, values, generation,
-                None if composer is None else composer.weight, binding if temporal is None else None)
+                None if composer is None else composer.weight, (binding | project) if temporal is None else project)
     address = Address(target, generation)
     if (temporal is None and composer is not None and not torch.compiler.is_compiling()
             and not torch.is_grad_enabled() and not free(target)):
@@ -181,7 +186,7 @@ def evaluate(request: Request, state: State, codes, capacity, pool=None, scorer=
     if composer is not None:
         kids = C.gather(links, target.clamp_min(0))
         learned = result.complete & ~C.gather(cache.ready, target.clamp_min(0))
-        learned &= (kids[:, 0] >= 0) & ~C.gather(binding | f.negate, target.clamp_min(0))
+        learned &= (kids[:, 0] >= 0) & ~C.gather(binding | project | f.negate, target.clamp_min(0))
         witness = (C.gather(result.values, kids.clamp_min(0)), C.gather(op, target.clamp_min(0)),
                    kids[:, 1] >= 0, C.gather(values, target.clamp_min(0)), learned)
     return Effects(work, result.idea, publish, committed, witness)
@@ -206,3 +211,34 @@ def projection(model, current, codes, idea, publish):
     if not torch.is_grad_enabled():
         return evidence.masked_fill_(~publish[:, None, None], 0.).to(current)
     return torch.where(publish[:, None, None], evidence.to(current), 0.)
+
+
+def serial(before, tree, state, node, codes, composer=None):
+    """Carry one serial edit in the same cache as an addressed WFF read.
+
+    A leaf is a new receipt even if it reused a seat. A replacement or
+    a swap dirties its ancestors in that stream only.
+    """
+    from OrderContract import rule_id
+    from WffFrontier import incremental
+    from TemporaryPools import BindSymbolLinks
+    cache = state.cache
+    links = tree[C.CHILDREN]
+    held = C.held(tree)
+    changed = (links != before[C.CHILDREN]).any(-1) | (tree[C.RULE] != before[C.RULE])
+    changed |= (tree[C.ROWS] != before[C.ROWS]) | (tree[C.TIMELINE] != before[C.TIMELINE])
+    changed |= (tree[C.BUFFER] != before[C.BUFFER]).any(-1) | (tree[C.TRUTH] != before[C.TRUTH]).any(-1)
+    dirty = (BindSymbolLinks.closure(links).bool() & changed[:, None]).any(-1)
+    leaf = held & (links[..., 0] < 0)
+    values = tree[C.BUFFER].clamp(0, 1)[..., None] * tree[C.TRUTH][:, :, None, :]
+    ready = (cache.ready & held & ~dirty) | leaf
+    values = torch.where(leaf[..., None, None], values, cache.idea)
+    width = values.size(-2)
+    basis = codes[:, :width]
+    op = torch.nn.functional.pad(basis[tree[C.ROWS].clamp(0, len(basis)-1)], (0, width-basis.size(1)))
+    rule = tree[C.RULE]
+    passthrough = (rule == rule_id('bind')) | (rule == rule_id('project'))
+    formula = Formula(links, op, rule == rule_id('not'), held, values, cache.generation,
+                      None if composer is None else composer.weight, passthrough)
+    ready, values, _ = incremental(formula, node.clamp_min(0), node >= 0, ready, values)
+    return state._replace(cache=Cache(values, ready, cache.generation))

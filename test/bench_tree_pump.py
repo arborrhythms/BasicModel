@@ -18,6 +18,22 @@ from SentenceAttends import Attends
 from test_item10_sentence_bricks import _install_space_cut
 
 
+def audit_critic(model, previous):
+    """Boundary-only measurements. Match identities across compaction by durable name."""
+    critic = model.attention.network.critic
+    counts = critic.coverage.detach().cpu()
+    store = model.ltm
+    names = frozenset(store.row_names[:len(store)].tolist())
+    prior_counts, prior_names = previous
+    delta = counts - prior_counts
+    coverage = {name: int(count) for name, count in zip(critic.names, delta.tolist(), strict=True)
+                if count}
+    return (counts.clone(), names), dict(device=str(critic.coverage.device), coverage=coverage,
+        unobserved=[name for name, count in zip(critic.names, counts.tolist(), strict=True) if not count],
+        occupied=len(names), retained=len(names & prior_names), admitted=len(names - prior_names),
+        departed=len(prior_names - names))
+
+
 def retention(device):
     """Boundary-only diagnostic. Count each Python-visible backing store once."""
     import gc
@@ -150,6 +166,8 @@ def main(native=None, warming=False):
                         help='Compatibility spelling. Dispatch always stays on device.')
     parser.add_argument('--assess-every', type=int, help='Check fixed held-out two-form reading every N packed bricks')
     parser.add_argument('--bricks', type=int, default=2)
+    parser.add_argument('--audit-critic', action='store_true',
+                        help='report operator coverage and retained LTM names across brick boundaries')
     parser.add_argument('--audit-retention', action='store_true',
                         help='inventory live tensor storage before/after GC at the brick break')
     parser.add_argument('--host-profile', type=Path,
@@ -422,6 +440,9 @@ def run(args, parser, native, warming):
             print('CONFIG', type(attention.critic if attention.sigma_pi_critic else attention.encoder if args.predictors else attention.first).__name__,
                   'viterbi', attention.viterbi_credit, 'noBackprop', model.no_backprop, 'critic', attention.sigma_pi_critic,
                   'cut', model.local_boundary_cut, flush=True)
+            critic_history = []
+            if args.audit_critic:
+                critic_history.append(audit_critic(model, (0, frozenset()))[0])
             if args.batch_size > model._concept_owner().nStreams:
                 model.resize_streams(args.batch_size)
             model._batch_size_calibrated = True
@@ -739,6 +760,8 @@ def run(args, parser, native, warming):
                 if args.host_profile:
                     args.host_profile.mkdir(parents=True, exist_ok=True)
                     trace.dump_stats(str(args.host_profile / f'brick-{len(results)}.prof'))
+                if args.audit_critic:
+                    critic_history[0], report['critic'] = audit_critic(model, critic_history[0])
                 if args.audit_retention:
                     report['retention'] = retention(device)
                 report['active_inventory'] = getattr(owner, '_active_inventory_rows', None)
