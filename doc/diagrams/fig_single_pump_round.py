@@ -64,13 +64,13 @@ def make():
         "Top-down writing / response (imagination).",
         "attention(): H heads → CS + Language op.",
         "look(): projects CS → Sensory Cortex.",
-        "act(): projects CS → Motor (non-blocking)."))
+        "act(): outward TD/BU → Motor (after meet)."))
     message(2, 3, 438, "cortex", PURP, "arrp")
     message(4, 3, 438, "STM / MTM", PURP, "arrp")
     message(3, 1, 486, "attention(): H heads (idea, order)", PURP, "arrp")
     message(3, 4, 534, "Language op", ORG, "arro")
     message(1, 0, 582, "look(): expectation", DARK_TEAL, "arrt")
-    message(1, 5, 630, "act(): motor write (non-blocking)", RED_DK, "arrr")
+    message(1, 5, 630, "act(): outward TD/BU (non-blocking)", RED_DK, "arrr")
 
     stage(672, 108, "3   Rollover", ("Proprioception & reset",), GRY_L, BLUE, (
         "Attention outputs enter proprioception.",

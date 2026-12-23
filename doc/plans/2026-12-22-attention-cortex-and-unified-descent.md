@@ -8,13 +8,13 @@ The cognitive pump has a clean partition with **zero** direct bypass from Attent
 
 - **`attention()`** highlights **the graph (`CS`)** via `H` attention heads (default `H = 1`, each `(idea, order)`) and emits the operation choice to **Language Cortex** (`Operator*`).
 - **`look()`** highlights **input (`Sensory Cortex / PS`)**: the downward projection of current cognitive contents (`CS`) into Sensory Cortex — *what we expect in virtue of our current cognitive contents* (producing `.what` and `.where`).
-- **`act()`** highlights **motor output (`Motor Cortex / MC`)**: the symmetric downward projection of current cognitive contents (`CS`) into Motor Cortex — *what we do in virtue of our current cognitive contents* (non-blocking stroke writes; physical production drains asynchronously; zero drive = silence).
+- **`act()`** highlights **motor output (`Motor Cortex / MC`)**: the **outward** projection of highlighted cognitive contents from the **co-emergent (TD/BU) graph** into Motor Cortex — *what we do in virtue of our current cognitive contents* — executed **after** Ascent and Descent meet (no descent of its own). Operating on the co-emergent `z(I, O)` graph allows `act()` to express **both** reflexes from the environment (bottom-up) and intensional thought (top-down), symmetric with how `look()` incorporates both at Sensory Cortex. (Non-blocking stroke writes; physical production drains asynchronously; zero drive = silence.)
 
 The three bounded cortices sit symmetrically around `CS` and the temporary memory stores (`STM`, `MTM`):
 
 - **Sensory Cortex (`PS`):** Bounded input buffer (`≤ 64` located occurrences per lane) combining world observations with `look()`'s downward projection from `CS`. Read by **Ascent**.
 - **Attention Cortex (`AC`):** Fixed-width up-front narrowing layer written by **Ascent** from the full Conceptual State (`CS`, including paired `(for, against)` lanes, bias/edge-mass residual, and surprise). Read by **`attention()`**.
-- **Motor Cortex (`MC`):** Non-blocking accumulating output stroke canvas written by `act()`'s downward projection from `CS`. External output drains asynchronously from `MC` without blocking cognitive pumps; completed stroke location, strength, and canvas fill return on the next round via **Proprioception**.
+- **Motor Cortex (`MC`):** Non-blocking accumulating output stroke canvas written by `act()`'s **outward** projection of the co-emergent (TD/BU) graph (`CS → MC`) after Ascent and Descent meet. External output drains asynchronously from `MC` without blocking cognitive pumps; completed stroke location, strength, and canvas fill return on the next round via **Proprioception**.
 
 ```text
 World + Proprioception ──► Sensory Cortex ──► [ Ascent ] ──► Attention Cortex
@@ -22,8 +22,8 @@ World + Proprioception ──► Sensory Cortex ──► [ Ascent ] ──► A
                                │ look() (CS → PS)                   ▼
                           [ CS (Graph) ] ◄── attention() heads ── Attention (+ STM, MTM)
                                │                                    │
-                               │ act() (CS → MC, non-blocking)      ├──► Language Cortex (Operator*)
-                               ▼                                    │
+                               │ act() (outward TD/BU CS → MC,      ├──► Language Cortex (Operator*)
+                               ▼        non-blocking, after meet)   │
                           Motor Cortex ──(async drain)──► World     │
                                │                                    │
                                └──────► Proprioception (t + 1) ◄────┘
@@ -66,9 +66,10 @@ Each operation has one sharply defined output interface:
    - **Language Cortex (`Operator*`):** `OperatorCritic` emits the discrete operation choice (`enqueue`, grammar/tree edits, `bind`, `query`, `imagine`, `done`, etc.). Both the emitted head(s) and the operation choice are placed into Proprioception at Rollover for round `t + 1`.
 2. **`look()` → Sensory Cortex (`CS → PS`):**
    - Projects current highlighted cognitive contents (`CS`) downward into Sensory Cortex, producing `.what` and `.where` expectations (*what we expect in virtue of our current cognitive contents*).
-3. **`act()` → Motor Cortex (`CS → MC`, non-blocking):**
-   - Projects current highlighted cognitive contents (`CS`) downward into Motor Cortex (*what we do in virtue of our current cognitive contents*), writing prepared strokes/drives non-blockingly while physical output drains asynchronously (retiring duplicate `SparseMotor` encoders over `SharedEncoding`).
-   - Silence remains explicit: zero drive outputs zeros (`unpaintedCharge` governs untouched vs. active attempts), with no involuntary scribbling on reading-only ticks.
+3. **`act()` → Motor Cortex (outward TD/BU `CS → MC`, non-blocking, after Ascent and Descent meet):**
+   - Projects the highlighted cognitive contents of the **co-emergent (TD/BU) graph** outward into Motor Cortex (*what we do in virtue of our current cognitive contents*) — with **no descent of its own**.
+   - Taking place **after** Ascent and Descent meet lets `act()` express both environmental reflexes (bottom-up) and intensional thought (top-down), symmetric with how `look()` incorporates both at Sensory Cortex.
+   - Writes prepared strokes/drives non-blockingly while physical output drains asynchronously (retiring duplicate `SparseMotor` encoders over `SharedEncoding`). Silence remains explicit: zero drive outputs zeros (`unpaintedCharge` governs untouched vs. active attempts), with no involuntary scribbling on reading-only ticks.
 
 ## 4. Three-Stage Cognitive Round & Parallel Ascent / Descent
 
@@ -78,7 +79,7 @@ See [single_pump_round.svg](../diagrams/single_pump_round.svg):
 2. **Descent** *(Attention: `attention()`, `look()`, `act()`, `Operator*`)* — Top-down writing/response phase (imagination).
    - `attention()` reads **Attention Cortex** (plus `STM`/`MTM`), highlights `CS` via `H` `(idea, order)` head(s), and emits the **Language Cortex** operation choice (`Operator*` edits on `STM`/`MTM`).
    - `look()` projects current `CS` downward to **Sensory Cortex** (`.what` / `.where` expectation).
-   - `act()` projects current `CS` downward non-blockingly to **Motor Cortex**.
+   - `act()` projects the **co-emergent (TD/BU) graph** outward non-blockingly to **Motor Cortex** **after** Ascent and Descent meet (no descent of its own; reflexes + intensional thought).
 3. **Rollover** *(Proprioception & reset)* — Writes `attention()` outputs (`H` heads, Language Cortex op choice) and motor feedback into Proprioception for round `t + 1`, seals completed output, and resets only finished lanes.
 
 **Parallelism & Open-Awareness Opening:**
@@ -91,4 +92,4 @@ See [single_pump_round.svg](../diagrams/single_pump_round.svg):
 |---|---|---|
 | **1 — Proprioception-only control** | Remove 3-bit `control_phase` (`AttentionNetwork.py:810`) and direct `encoded.proprio` bypass; add `(e_mind, e_world)` and loop flags cleanly through Order-0 Proprioception. | Fresh cold-start loop and `age 1.00` Teacher gates pass without regressions; `0` side-channel reads in `AttentionNetwork`. |
 | **2 — Attention Cortex (`AC`) prototype** | Write Canopy + Surprise topographic slots (`O(V)`) plus sparse `AttentionRF.Ports` (`K = 8`) into fixed-width `AC` during Ascent. Narrow `OperatorCritic`, `OnlineCredit`, and `LTM` birth witnesses to `AC` (plus `STM`/`MTM`). Tune filling ratio empirically. | `B=48 S=4` packed Inductor (`2_packed_wff`) passes all 4 bricks cleanly under the `0.35` MPS watermark; `mlx-native` peak drops well below `4.5 GiB` with zero warm rebuilds. |
-| **3 — Clean `attention()` / `look()` / `act()` partition** | Replace `Downward` + separate `.where` routing with `H` `(idea, order)` head(s) (default `H = 1`) on `CS` + Language Cortex op choice; implement `look()` (`CS → PS`) and non-blocking `act()` (`CS → MC`); retire duplicate `SparseMotor` encoder. | Spatial zoom-in and pure spatial saccade checks pass; reading-only ticks emit exact zero strokes (silence-as-zeros gate); motor drain never blocks cognitive ticks. |
+| **3 — Clean `attention()` / `look()` / `act()` partition** | Replace `Downward` + separate `.where` routing with `H` `(idea, order)` head(s) (default `H = 1`) on `CS` + Language Cortex op choice; implement `look()` (`CS → PS`) and post-meet non-blocking outward `act()` (co-emergent TD/BU `CS → MC`); retire duplicate `SparseMotor` encoder. | Spatial zoom-in and pure spatial saccade checks pass; reading-only ticks emit exact zero strokes (silence-as-zeros gate); motor drain never blocks cognitive ticks; reflex + intensional `act()` tests pass. |

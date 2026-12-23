@@ -45,7 +45,7 @@
 <text x='774' y='489.0' text-anchor='start' font-size='16' fill='#2c3e50'>Top-down writing / response (imagination).</text>
 <text x='774' y='515.0' text-anchor='start' font-size='16' fill='#2c3e50'>attention(): H heads → CS + Language op.</text>
 <text x='774' y='541.0' text-anchor='start' font-size='16' fill='#2c3e50'>look(): projects CS → Sensory Cortex.</text>
-<text x='774' y='567.0' text-anchor='start' font-size='16' fill='#2c3e50'>act(): projects CS → Motor (non-blocking).</text>
+<text x='774' y='567.0' text-anchor='start' font-size='16' fill='#2c3e50'>act(): outward TD/BU → Motor (after meet).</text>
 <path d='M 432 438 L 536 438' fill='none' stroke='#8e44ad' stroke-width='2.3' marker-end='url(#arrp)'/>
 <text x='484.0' y='430' text-anchor='middle' font-size='13.5' fill='#8e44ad' font-weight='bold'>cortex</text>
 <path d='M 636 438 L 536 438' fill='none' stroke='#8e44ad' stroke-width='2.3' marker-end='url(#arrp)'/>
@@ -57,7 +57,7 @@
 <path d='M 326 582 L 232 582' fill='none' stroke='#12695d' stroke-width='2.3' marker-end='url(#arrt)'/>
 <text x='279.0' y='574' text-anchor='middle' font-size='13.5' fill='#12695d' font-weight='bold'>look(): expectation</text>
 <path d='M 326 630 L 728 630' fill='none' stroke='#922b21' stroke-width='2.3' marker-end='url(#arrr)'/>
-<text x='527.0' y='622' text-anchor='middle' font-size='13.5' fill='#922b21' font-weight='bold'>act(): motor write (non-blocking)</text>
+<text x='527.0' y='622' text-anchor='middle' font-size='13.5' fill='#922b21' font-weight='bold'>act(): outward TD/BU (non-blocking)</text>
 <rect x='24' y='672' width='1132' height='108' fill='#f2f3f4' fill-opacity='1.0' rx='9' stroke='#2980b9' stroke-width='1.5'/>
 <text x='40' y='721.0' text-anchor='start' font-size='20' fill='#2980b9' font-weight='bold'>3   Rollover</text>
 <text x='40' y='741.0' text-anchor='start' font-size='13' fill='#2980b9'>Proprioception &amp; reset</text>
