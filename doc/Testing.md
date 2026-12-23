@@ -17005,3 +17005,172 @@ as (a), here by the draw.
 ```
 .venv/bin/python -m pytest -q test/test_doc_links.py test/test_document_covers.py
 ```
+
+### Pump intake, Summit silence and bracket-scoped places (a781589b1d)
+
+The first contact is lane-local, including rollover. It supplies an idle
+grammar tick before intake. A word with a live whole no longer competes
+against its own individual bytes for the same slot. The output trace also
+showed an independent cursor problem. A delimiter spoke with strength
+0.99999976 alongside a residual four-byte word of strength 1.31e-8.
+Taking the maximum spelling length reserved three spurious NUL bytes.
+The cursor now advances by the winning stroke. A supplied Summit act is
+replayed as motor pressure, independent of the grammatical draw. This
+lets a declined word address a zero while an untouched canvas still pays
+the unpainted charge.
+
+Place publication now carries the text bracket in the same break packet.
+The packed bank intersects those addresses with the current delivery
+before expanding conjunction dependencies. Old checkpoints without an
+index and non-text rows are retained conservatively. The synthetic
+541-row index test keeps three matching rows plus three unindexed rows
+with physical addresses intact. This measures filtering, not Metal speed.
+
+The fresh four-cortex Teacher gate passed after reload at 1.00 in
+167.44 s, peak 2850.38 MiB including children. Delayed recall 8/8,
+form recognition 8/8, echo 19/19, Felix 10/11. The first diagnostic
+with only a push guard still failed transposition, recall and the new
+Summit silence case. A stale rerun was stopped during development.
+
+CPU replay used MLX on its CPU stream, unfused. Moving the frozen control
+map to ATen by itself left the Brick 0 Downward Sigma correction difference
+at 0.0279007 and Brick 1 Pi weights at 0.0808945. That experiment was
+reverted. Near cancellation, normalizing the signed hidden difference by
+energy down to 1e-6 gives high gain. The subsequent inverse of a
+near-zero matrix amplifies the discrepancy again. The bounded version
+uses a unit energy floor for this Sigma update and a unit ridge for its
+inverse. This changes learning for weak modes. It leaves the comparison
+thresholds intact.
+
+The first paired arm (1faa01bbf2) recovered both lost references at
+unchanged Summit budget. Over 494 training documents and 52 held out it
+scored 52 resolved and 28 correct in 577.53 s, zero execution errors,
+4852.56 MiB peak. Pronoun 32/16, determiner 8/4, conflict 4/4, same kind
+8/4. Held-out actions 25×1148, 27×964, 32×164, 35×164, 57×1292 and
+76×164 (opening idle), total 3896. This intermediate run preceded the
+bounded learning change.
+
+Reproduction from the BasicModel root with the virtual environment active.
+The trial identifiers reproduce the reported workloads, not unit test seeds.
+For MLX on CPU, select the CPU device and stream in both replay subprocesses
+before importing the model. Use new destination paths on each run.
+
+```bash
+export BASICMODEL_DEVICE=cpu OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+export BASIC_AUTOLOAD=0 MODEL_COMPILE=none MODEL_AMP=off PYTHONPATH=bin:test
+export RUN_SLOW=1 RUN_SLOW_FRACTION=1 RUN_LARGE=1 TORCHINDUCTOR_COMPILE_THREADS=1
+python -m pytest -q --tb=short test/test_{four_cortices,attention_rf,motor_cortex,output_percept_pyramid,output_walk,metal_gates,resident_mlx,viterbi_sigmapi,inverse_sigma_pi,item135_symbol_access,doc_links,document_covers}.py
+out=$(mktemp -d)
+python bin/Teacher.py --model data/MM_early.xml --output "$out/age" --gate --epochs 2 --min-age 1.00 --four-cortices
+run_bind() {
+  python test/identity_measurement.py --out "$out/$1" --stage5 bind --seed 1066858470 --epochs 1 --batch-size 4 --normalize-concepts --two-way-pump --unexplained-mass "${@:2}"
+}
+run_bind default
+run_bind summit --four-cortices
+mkdir "$out/cpu"
+cat > "$out/cpu/sitecustomize.py" <<'PYTHON'
+import mlx.core as mx
+mx.set_default_device(mx.cpu)
+mx.set_default_stream(mx.default_stream(mx.cpu))
+assert mx.default_device() == mx.cpu
+PYTHON
+PYTHONPATH="$out/cpu:$PYTHONPATH" python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128 --unfused-mlx --out /tmp/codex-parity-check
+```
+
+#### Replay isolation and follow-up checks
+
+The exact CPU command exited 1 at 5696.47 MiB on 170649443a. Comparing
+the recorded histories, both engines issued the same commands and pushes
+for 44 and 64 turns. The opening adds one sample to Sigma 0 and two to
+each upper bank. No additional drain sample was observed. One active
+predicate now controls both work and sample collection. A stopped lane
+cannot supply evidence even while its closed bit is pending. The Metal
+extra tick could not be reproduced locally, so its cause remains open.
+
+| CPU unfused MLX vs sequential | Brick 0 | Brick 1 |
+|---|---:|---:|
+| Sigma 0 samples, both engines | 45 | 65 |
+| Other eight banks and Sigma 1 cursor, both engines | 46 | 66 |
+| Reconstruction ATen | 0.6926095486 | 0.8916445971 |
+| Reconstruction MLX CPU | 0.6926096678 | 0.8916445971 |
+| Downward Sigma RF correction max difference | 5.63e-8 | 5.22e-8 |
+| Downward Pi RF correction max difference | 0 | 8.39e-10 |
+| Downward Pi RF published max difference | 0 | 0 |
+| Largest published weight difference (order 0 candidate against) | 2.86e-7 | 2.81e-7 |
+| Sigma 1 accumulated x max difference | 9.54e-7 | 2.62e-6 |
+| Place differences | 0 | 0 |
+
+Strict failures remain on Brick 0 reconstruction and both parameter
+digests (50 and 58 different tensors including audit intermediates).
+Brick 1 precommit Sigma 0 x still differs by 0.115385. A comparison
+before the intake changes had Brick 1 reconstruction 0.54271626.
+The changed decisions therefore need evaluation beyond cross-engine
+agreement. Do not infer equivalent learning from matched clocks.
+
+The initial 12-file run had 354 passed, 9 failed in 575.09 s.
+Both silence variants passed the zero-output and untouched-canvas checks
+but the loud control repeated the prior beta instead of the current alpha.
+Initial temporal drives now draw in separate halves of the same weak
+range. The fresh Teacher rerun passed 1.00 again, 8/8, 8/8, 19/19 and
+10/11 respectively, 84.66 s and 3538.56 MiB peak. Six of seven failed
+output-walk cases reproduced directly on a781589b1d in 23.75 s. Two
+access SubSpace._concept_ids, two expect generate-policy updates, one
+expects optimizer groups and one imports the absent _stage_packed. The
+remaining conditioning case passed on the parent.
+
+On 170649443a, Summit repeated 52/28 with 3896 actions (21×164,
+32×164, 36×964, 56×1148, 57×1292 and 76×164), 384.22 s and 5605.03 MiB
+peak. The paired default run failed at the first held-out batch after
+494 training documents. A dummy reused a handle excluded from its
+candidate menu, which triggered the self-dependency check. The retained
+handle now has to remain eligible. The cycle rejection remains in force.
+
+The rerun on 66514890ae added test/test_reference_close.py to the pytest
+command above. The requested files had 357 passes and six failures,
+zero skips. Including reference close, 378 passed, six failed and four
+trained-phase cases were gated in 428.66 s, peak 4552.08 MiB. The six
+failures matched the six on the unmodified parent. The conditioning case
+passed on rerun. Both silence variants, transposition and resolved recall
+passed. No Metal timing was taken locally.
+
+Antigravity should repeat the [paired hardware gates](#arborstudio-paired-unconditional-summit-evaluation-6d2c5a9616)
+with the same watermark and compare the new Pump clocks lines to Scan
+clocks. Preserve both traces if the sample offset differs. Run the
+following on ArborStudio in a clean shell with the Metal environment,
+without the CPU sitecustomize override.
+
+```bash
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35
+root=$(mktemp -d)
+for schedule in default summit; do
+  args=()
+  if [ "$schedule" = summit ]; then args+=(--four-cortices); fi
+  for mode in native unfused; do
+    flags=()
+    if [ "$mode" = unfused ]; then flags+=(--unfused-mlx); fi
+    python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128 "${args[@]}" "${flags[@]}" --out "$root/$schedule-$mode"
+  done
+done
+```
+
+#### Final paired CPU bind receipt
+
+Both arms on 66514890ae used trial 1066858470 at B=4 with 494 training
+documents and 52 held out, zero execution errors. Each family cell gives
+resolved / correct. The timings include training and assessment.
+
+| Schedule | Pronoun | Determiner | Conflict | Same kind | All | Actions | Seconds | Peak MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Default | 32/16 | 8/4 | 4/4 | 8/4 | 52/28 | 6480 | 551.98 | 5399.42 |
+| Four cortices | 32/16 | 8/4 | 4/4 | 8/4 | 52/28 | 3896 | 378.21 | 5605.09 |
+
+Default histogram 20×964, 28×164, 32×164, 36×3732, 57×1292, 76×164.
+Summit histogram 21×964, 27×164, 32×164, 52×1148, 57×1292, 76×164.
+The unchanged two-turn-per-unit plus eight budget saved 39.88% of actions.
+
+The supplemental command
+`RUN_TRAINED=1 python -m pytest -q -rs test/test_reference_close.py::test_reidentification_revises_the_earlier_ambiguous_binding`
+reported four automatic skips because mtm_reidentification has no
+registered producing lesson. Calling the four test bodies directly
+without a trained fixture failed their identity assertions on both
+a781589b1d and 66514890ae. This is separate from the Stage 5 bind gate.
