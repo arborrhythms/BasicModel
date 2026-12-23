@@ -7,16 +7,40 @@ import torch
 from Models import BasicModel
 
 
-def test_no_numerical_frames_without_a_sentence_closing_reader(tmp_path):
-    from test_reverse_traversal import _traversal_model, _run
+def test_no_numerical_frames_without_a_sentence_closing_reader(tmp_path, eager_reading, monkeypatch):
+    from test_reverse_traversal import _traversal_model
+    from test_compiled_word_chunk import _stage_fullgraph_tensor_peer
+    from Models import TensorPeerWhilePipeline
+    from Memory import STMChunks as C
+    from GraphTree import _attach_tree
     model = _traversal_model(tmp_path)
     try:
-        # Disable the consumer during the run. _run's normal boundary
-        # enables it inside the context and clears it on exit.
+        # Outside a sentence the peer pipeline carries words but schedules
+        # no grammar rounds. Submit one real binary choice to its carry so
+        # this probe still exercises the journal writer without a reader.
+        run = TensorPeerWhilePipeline.run_cs_lanes_banked
+
+        def compose(pipeline, *args, **kwargs):
+            tree, sub, sym, lang, feedback, trips = run(pipeline, *args, **kwargs)
+            column = torch.zeros_like(tree[C.DEPTH])
+            for value in (1., 2.):
+                tree, _ = C.deposit(tree, torch.full_like(tree[C.BUFFER][:, 0], value), column == 0)
+            rules = model.attention.control._compose_binary_rules
+            index = next(i for i, r in enumerate(rules) if r.method_name == 'sum')
+            tree, lang, node, pair, *_ = _attach_tree(
+                model, model._stm_reducer(), column + index, column, tree, lang, None)
+            assert pair.all() and (node >= 0).all()
+            return tree, sub, sym, lang, feedback, trips
+
+        monkeypatch.setattr(TensorPeerWhilePipeline, 'run_cs_lanes_banked', compose)
+        # Stop at the journal producer. The output head consumes the end
+        # field, which is deliberately absent with sentence closing off.
         with model._sentence_run():
             model._sentence_ends = False
             model._sentence_reconstruction = False
-            _run(model, ['1 plus 2', '3 plus 4'])
+            _stage_fullgraph_tensor_peer(model, ['1 plus 2', '3 plus 4'])
+            with torch.no_grad():
+                model._forward_body(model._staged_in_sub, return_sentence_state=True)
         trace = model._reconstruction_stack()
         assert not getattr(model, '_sentence_ends', False)
         assert trace._choice_mask.any(), 'the probe must perform an operation'
