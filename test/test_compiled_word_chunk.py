@@ -418,6 +418,25 @@ def _tiny_canonical_model(
     return model
 
 
+def _prime_sentence_field(model, samples):
+    """Read ``samples`` once through the model's own sentence driver.
+
+    Since 1.8 §68.89 the answer head reads the field the driver publishes; a
+    model that has never read has none, so a probe of the standalone kernel
+    (:func:`_stage_fullgraph_tensor_peer`) reads once first, then starts clean.
+    """
+    peer = getattr(model, '_tensor_peer_while_eager', False)
+    model._tensor_peer_while_eager = True
+    try:
+        with torch.no_grad():
+            model(model.inputSpace.prepInput(samples))
+    finally:
+        model.End()
+        model.symbolSpace.soft_reset()
+        model._tensor_peer_while_eager = peer
+        model._staged_in_sub = None
+
+
 def _stage_fullgraph_tensor_peer(model, samples):
     """Mirror runBatch's eager sentence staging for a focused graph probe."""
     model.begin_reading()
