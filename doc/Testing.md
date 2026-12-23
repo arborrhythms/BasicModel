@@ -19506,3 +19506,74 @@ with and without `--four-cortices`. Each trial uses a new output path.
   parameter difference was 9.1552734375e-5 in precommit Π order 2 y.
   Both bricks had zero order 0 Σ support flips and matching strokes,
   ring and MTM. No tolerance changes. Strict parity remains open.
+
+### Item 0.9 Attention integration and Metal retention (2026-12-23)
+
+Integration base `ecbc843874`. Includes the delegated credit and explicit
+projection branch through `a6d7f33100` and the Attention phase branch
+through `da392f8504`. The new changes are:
+
+- `c59ad8013` gathers learned ports from settled orders, keeping original
+  slot positions even for duplicate, vacant and newly published addresses.
+  The narrow reduction and full candidate projection finish before the
+  Summit. Credit reuses the gathered values exactly once. The full-field
+  fallback covers simulated views. The opt-in schedule still waits for
+  cross-order MTM coactivation. No concurrent GPU execution is claimed.
+- `fbd948a4f` removes model-internal reads of both compatibility properties.
+  The remaining external properties stay read-only while curriculum callers
+  migrate. Argument positions now derive from the grammar tuple. The signed
+  thought-controller test had initialized both opposing poles identically,
+  cancelling all scores. It now exercises a single pole through the trunk
+  and head with the same mandatory-role assertions.
+
+#### Distinguishing arithmetic from decisions
+
+For trial 1977459634, the differing `consume` records were
+`[1,0,0,26,26]` and `[2,0,0,26,26]`. Column 0 is the interval index.
+Column 1 was false, so neither call suppressed an interval. An isolated
+26-entry CPU replay confirmed bit-identical output and coverage for these
+indices with push off. Turning push on changed the output as expected.
+The observed mismatch is inert in this call. The eight-value norm result
+and the subsequent small weighted-product error are consistent with
+rounding. The later reconstruction difference and same-engine variability
+have not been attributed fully. Strict Metal parity stays open.
+
+#### ArborStudio retention and credit
+
+A B=48 S=4 four-cortex MLX-native run on `da392f8504` with the added
+unobserved-label report used fresh trial 1939493338, 16 bricks,
+`--prewarm-native --require-warm --audit-critic --audit-retention` and
+paired member draws. The two passes matched all 16 critic reports and
+each processed 15,692 words, crediting 81,200 events across 32 of 95
+labels. All prior durable names survived each boundary. Occupied names
+grew from 316 to 3,856. Replay MLX peak stayed at 4,021.35 MiB for all
+16 bricks. Python-visible storage after collection ended at 2,990.67 MiB
+on both passes while LTM grew. This measures repeatability at matched
+work, not a bound on an indefinitely growing store. The instrumented
+replay reported 107.28 w/s with zero rebuilds on a shared host.
+
+On the candidate `fbd948a4f`, all seven MPS phase tests passed in
+9.26 s. The controlled terminal-credit test checks every row of the
+lesson's four-cortex critic, including idle, before and after publication.
+It does not imply that the benchmark curriculum selected every row.
+
+#### Local CPU checks for the integration
+
+- 275 tests passed in 140.12 s with incremental AC enabled, including
+  Attention, hierarchy, slots, four cortices, local credit, identity,
+  projection, checkpoint migration, memory and resident MLX fixtures.
+- 161 tests passed in 42.65 s with `RUN_SLOW=1` across sentence journals,
+  lexical references, thought controllers, generation, taxonomy and
+  closing fixtures. The no-reader probe also failed at `ecbc843874`.
+  With closing disabled there are no grammar rounds or output end field.
+  At `5d979a1e0` the probe submits a real binary sum to the peer carry
+  before checking the existing choice mask and empty frame assertions.
+- The CPU age gate passed 1.00 through save and restore. The incremental
+  vs whole-field resident CPU comparison was exact for two bricks on
+  trial 1327895525, including the learned-port change.
+- Default trial 1067068228 and four-cortex trial 991219359 both passed
+  exact two-brick sequential parity with `test/check_ring_parity.py
+  --engine resident-cpu --rounds 32 --unexplained-mass
+  --audit-sigma-steps 128`.
+- The push gate, document links, covers and symbol checks passed 187
+  tests in 19.37 s.
