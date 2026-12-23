@@ -68,6 +68,45 @@ def load(path):
     return layout, calls
 
 
+def action_budget(layout, held):
+    """Account for held-out work through done, including refused actions.
+
+    Column numbers distinguish the marker variants. A trace ending without
+    done need not have exhausted its budget, so report that fact directly.
+    """
+    bind, done = layout.index('bind'), layout.index('done')
+    labels = {i: f'{i}:{name}' for i, name in enumerate(layout)}
+    columns, tail = collections.Counter(), collections.Counter()
+    finished = unfinished = bound = failed = failed_tail = 0
+    for call in held:
+        for lane in call['lanes']:
+            seen = ended = False
+            for action, refused in zip(lane['actions'], lane['failed'], strict=True):
+                if action < 0:
+                    break
+                # Older files omit auxiliary menu columns from the header.
+                label = labels.get(action, f'{action}:unlabelled')
+                columns[label] += 1
+                failed += bool(refused)
+                if seen:
+                    tail[label] += 1
+                    failed_tail += bool(refused)
+                if action == bind and not refused:
+                    seen = True
+                if action == done:
+                    ended = True
+                    break
+            bound += seen
+            if ended:
+                finished += 1
+            else:
+                unfinished += 1
+    return dict(turns=sum(columns.values()), done=finished, without_done=unfinished,
+                successful_bind_lanes=bound, after_successful_bind=sum(tail.values()),
+                failed=failed, failed_after_successful_bind=failed_tail,
+                columns=dict(columns), tail_columns=dict(tail))
+
+
 def summarize(paths):
     floor = float('-inf')
     for path in paths:
@@ -116,7 +155,7 @@ def summarize(paths):
                     after[layout[a] + ('!' if f else '')] += 1
         spread = [max(v for v in row if v > floor) - min(v for v in row if v > floor)
                   for call in held for lane in call['lanes'] for row in lane['logits'][1:]]
-        print(json.dumps(dict(trace=str(path), training_calls=len(train), held_out_sentences=sum(len(c['lanes']) for c in held),
+        print(json.dumps(dict(trace=str(path), work=action_budget(layout, held), training_calls=len(train), held_out_sentences=sum(len(c['lanes']) for c in held),
                               binds_in_training=binds, held_out_sentences_with_bind=taken,
                               bind_logit=[min(values), max(values)] if values else None,
                               bind_lead=[min(leads), max(leads)] if leads else None,
