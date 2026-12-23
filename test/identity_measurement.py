@@ -93,6 +93,24 @@ def summarize(results):
     return dict(documents=len(results), errors=sum(r.get('error') is not None for r in results), groups=summary)
 
 
+def supplied_answers(doc, label):
+    """The answer the output side is given for each sentence of ``doc``, or ``None``.
+
+    Only a pronoun whose referent is named by a kind word of the same
+    document is answered, with that word. The reader is never told which
+    earlier mention it is: the word reaches the model as an output target
+    alone, the way a math lesson's answer does.
+    """
+    answers = [None] * len(doc['sentences'])
+    probe = label['probe']
+    if probe and probe.get('informative'):
+        mentions = {m['id']: m for m in label['mentions']}
+        mention = mentions[probe['mention']]
+        if mention['entity'] in {m['form'] for m in label['mentions'] if m['id'] != mention['id']}:
+            answers[mention['sentence']] = mention['entity']
+    return answers
+
+
 def control_observation(label, policy):
     """Evaluator sanity controls. These are never native-model observations."""
     entities=list(dict.fromkeys(m['entity'] for m in label['mentions']))
@@ -355,7 +373,8 @@ def run(args):
     source=source_snapshot(ROOT)
     corpus_before={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in DEST.glob('*') if p.is_file()}
     texts,labels=load_split(args.split)
-    train_texts,_=load_split(args.train_split)
+    train_texts,train_labels=load_split(args.train_split)
+    supervise=bool(getattr(args,'supervise_answers',False))
     if stage:
         texts = [doc for doc in texts if labels[doc['id']]['family'] in
                  ('pronoun', 'determiner', 'determiner_conflict', 'same_kind')]
@@ -453,6 +472,13 @@ def run(args):
                             addresses.append(dict(document=doc['id'],sentence=sid,document_key=doc['id'],
                                                   sentence_index=sid,split=split))
                     data.source_addresses={split:addresses}
+                    answered=supervise and training
+                    if answered:
+                        # One answer per address, then a silent row for a lane
+                        # whose document has already ended.
+                        data.text_answers={split:[answer for doc in batch for answer in
+                                                  supplied_answers(doc,train_labels[doc['id']])]+[None]}
+                    data.has_supervised_outputs=answered
                     captured={}; error=None
                     try:
                         max_sents=max(len(doc['sentences']) for doc in batch)
@@ -464,7 +490,9 @@ def run(args):
                                 inputs=model.inputSpace.prepInput(step_texts)
                                 model.runBatch(train=training,optimizer=optimizer,batchNum=offset//args.batch_size,
                                     batchSize=B,split=split,batch_override=(inputs,torch.empty(B,0,device=device)),source_rows=step_rows,
-                                    questions=tuple(What.present(b,split=split) for b in range(B)))
+                                    questions=(tuple(What.supervised(step_rows[b][0] if step_rows[b] else len(addresses),split=split)
+                                                     for b in range(B)) if answered else
+                                               tuple(What.present(b,split=split) for b in range(B))))
                                 if s_idx+1<max_sents:
                                     model.flush_word_buffers(); model.dispatch_sentence_soft_reset([False]*B)
                                     model.dispatch_soft_reset(); model.post_tick_compact()
@@ -499,6 +527,7 @@ def run(args):
     controls={name:summarize([score_document(labels[d['id']],control_observation(labels[d['id']],name))
                             for d in texts]) for name in ('oracle','recent')}
     report=dict(stage5=stage, protocol='native text; no forced reading, binding label supervision or rule retirement',
+        supervised_answers=supervise,
         seed=args.seed, split=args.split, selected=len(texts), train_split=args.train_split,
         epochs=args.epochs, length_order=bool(getattr(args, 'length_order', True)), training_documents=trained, requested_training_documents=len(train_texts)*args.epochs,
         failure=failure, corpus_sha256=corpus_before, seconds=time.monotonic()-start,
@@ -527,6 +556,8 @@ if __name__=='__main__':
     parser.add_argument('--epochs',type=int,default=0)
     parser.add_argument('--train-split',choices=('train','biased_train'),default='train')
     parser.add_argument('--train-limit',type=int)
+    parser.add_argument('--supervise-answers', action='store_true',
+                        help='supply each training pronoun sentence its referent word as the output answer; evaluation is never answered')
     parser.add_argument('--length-order', action=argparse.BooleanOptionalAction, default=True,
                         help='teach shorter documents first (default); --no-length-order keeps the generator order')
     args = parser.parse_args()
