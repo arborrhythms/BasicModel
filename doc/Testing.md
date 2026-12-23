@@ -18197,3 +18197,20 @@ Each arm drew a fresh trial and shared it only within its pair.
 
 Both opened with [76, 76]. The previously reported Metal flip was absent
 on CPU. Its cause remains open.
+
+### ArborStudio `make age_gate speed_gate` & `mlx-brick` parity for `codex/item09-verb-and-dispatch` (`757ec842d9`, 2026-12-23)
+
+Integrated `origin/codex/item09-verb-and-dispatch` (`0a323d720b`..`757ec842d9`) via candidate branch `int/codex-item09-verb-and-dispatch`:
+
+- **Local CPU tests:** `263 passed` in `155.20 s` (`test_item09_dispatch.py`, `test_item09_verb.py`, `test_property_space_gate.py`, `test_meaning_kernels.py`, `test_sigma4_pi4.py`, `test_sweep_basis_action.py`, `test_item18_operators_a.py`, `test_push_gate.py`, `test_doc_links.py`, `test_document_covers.py`, `test_item135_symbol_access.py`).
+- **ArborStudio `make age_gate`:** **PASS** (`104.34 s`, `achieved_age=1.0`, `speed=1.376`, `chart_speed=4.390`, `one word 8/8`, `recognise a form 8/8`, `test_echo_a_word_with_its_own_look 19/19`, `Felix 10/11`).
+- **ArborStudio `make speed_gate`:** **PASS** (`exit 0`, `0` graphs, `0` program rebuilds, `0` warm MLX rebuilds):
+  - `B0`: `299.05 w/s` (`993` words in `3.320 s`, `rebuilt=False`)
+  - **`STEADY` (`B1–B9`):** **`258.57 w/s`** (`8,859` words in `34.262 s`; overall `232.51 w/s` across `9,852` words in `42.373 s`)
+  - `B1–B9` avg `exec=1.919 s`, avg `out=1.888 s` (down `0.134 s` from `2.022 s` on `cea8250d97`), max `mlx_pk=4,051.6 MiB`, max `alloc=3,015.4 MiB`, max `drv=8,045.4 MiB`
+  - Ratcheted `SPEED_GATE_BEST_WPS` in `Makefile` from `253.42` to **`258.57`** (95% floor `245.64 w/s`).
+- **ArborStudio `mlx-brick` ring parity (`test/check_ring_parity.py --engine mlx-brick --rounds 32 --unexplained-mass --audit-sigma-steps 128`):**
+  - **Default (`trial 1249073653`, `exit 1`):** Brick 0 `entry_rng`, `actions`, and `draws` match (`scores max_abs=6.33e-8`), but `Brick 0 precommit.pump.exit_rng` diverges (`changed=3`, `max_abs=238.0`), carrying identically into `Brick 1 precommit.pump.entry_rng` (`changed=3`, `max_abs=238.0`). Brick 1 `first_choice`: `tick=1, lane=0, sequential=39, replay=23, score_delta=1.12e-8, same_legal=True, same_draw=False, first_draw_change=0, replay_draw_at_sequential_ticks=[]`.
+  - **Four cortices (`trial 532385644`, `exit 1`):** Same mechanism: Brick 0 `entry_rng`, `actions`, and `draws` match (`scores max_abs=1.27e-7`), `Brick 0 precommit.pump.exit_rng` diverges (`changed=3`, `max_abs=169.0`), matching `Brick 1 precommit.pump.entry_rng` (`changed=3`, `max_abs=169.0`). Brick 1 `first_choice`: `tick=1, lane=0, sequential=20, replay=49, score_delta=2.14e-8, same_legal=True, same_draw=False, first_draw_change=0, replay_draw_at_sequential_ticks=[]`.
+  - **Diagnosis:** Brick 0 on Metal exits with a diverged MPS RNG state (`exit_rng`), causing Brick 1's first exponential draw (`first_draw_change=0`) to differ under identical legal menus and ~1e-8 score deltas.
+
