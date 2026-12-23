@@ -72,7 +72,8 @@ def combine(left, right, operation, *, boundary=None, bearers=None):
     shared = graph_intersection(left, right).squeeze(2)
     if operation == 'connected' and boundary is not None:
         joined = graph_union(shared, boundary).squeeze(2)
-        return torch.where(shared.ne(0).any(-1, keepdim=True), joined, boundary)
+        contact = torch.where(shared.ne(0).any(-1, keepdim=True), joined, boundary)
+        return torch.where(boundary.ne(0).any(-1, keepdim=True), contact, shared)
     return shared
 
 
@@ -338,6 +339,10 @@ def answer(inventory, read, down, up, *, boundary=None):
         if key >= 0:
             other = combine(q.left, profile, name, boundary=boundary, bearers=q.bearers)
             result = torch.where((op == key)[:, None, None], other, result)
+    # Restrict a candidate part or whole on its own seats. An unrelated
+    # row opposed by the reference does not become a new candidate.
+    unrelated = self_only[:, None] & ~q.left.ne(0).any(-1)
+    result = result.masked_fill(unrelated[..., None], 0.)
     next_query = q._replace(left=carry.left, pending=carry.pending)
     return next_query, torch.where(complete[:, None, None], result, 0.)
 

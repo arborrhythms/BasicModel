@@ -203,3 +203,21 @@ def test_field_commands_hold_independent_operands_across_ticks():
     q, result = answer(inv, read, read.source, read.source)
     assert not q.pending.any()
     assert result.tolist() == [[[0., 1.], [0., 1.]], [[1., 0.], [1., 0.]]]
+
+
+def test_contact_and_candidate_domains_preserve_opposition():
+    from IntensionProjection import Inventory, Query, Read, answer
+    from OrderContract import rule_id
+    left = torch.tensor([[[1., 0.], [0., 0.], [0., 1.]]])
+    right = torch.tensor([[[1., 0.], [0., 1.], [0., 0.]]])
+    inv = Inventory(torch.eye(3), torch.zeros(3, dtype=torch.long),
+                    torch.ones(3, dtype=torch.bool), torch.arange(3), torch.tensor([[0, 1]]))
+    ready = torch.tensor([True])
+    for name in ('part', 'whole', 'connected', 'underlap', 'overlap'):
+        q = Query(left, right, left.maximum(right), torch.tensor([rule_id(name)]),
+                  torch.tensor([0]), ready)
+        read = Read(right, ready, ~ready, ~ready, ready, q)
+        _, value = answer(inv, read, right, right)
+        assert value[0, 0].tolist() == [1., 0.]
+        assert value[0, 2].tolist() == [0., 1.]
+        assert value[0, 1, 1].item() == int(name not in ('part', 'whole'))
