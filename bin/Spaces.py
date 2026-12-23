@@ -15528,7 +15528,10 @@ class ConceptualSpace(Space):
         sigma.enable_stated()
         if not sigma.negation.scale:
             sigma.enable_four_route()
-        if self.proprioceptive_rows and hasattr(sigma, 'candidate_weight'):
+        # With Summit these are ordinary inputs from the first encounter.
+        # Legacy readers have a separate encoder and start these rows silent.
+        if (self.proprioceptive_rows and hasattr(sigma, 'candidate_weight')
+                and not TheXMLConfig.get('architecture.fourCortices', default=False)):
             first_proprio = self.proprioceptive_input(0)
             with torch.no_grad():
                 sigma.candidate_weight[:, first_proprio:].zero_()
@@ -15552,6 +15555,9 @@ class ConceptualSpace(Space):
         if held is None:
             from Proprioception import SEATS
             held = SEATS if bool(TheXMLConfig.get('architecture.useProprioception', default=True)) else 0
+            if held and TheXMLConfig.get('architecture.fourCortices', default=False):
+                from Proprioception import summit_width
+                held += summit_width(self.concept_dim, int(TheXMLConfig.get('architecture.attentionHeads', default=1)))
             object.__setattr__(self, '_proprioceptive_rows', held)
         return held
 

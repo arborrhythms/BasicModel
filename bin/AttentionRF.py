@@ -150,8 +150,15 @@ class Cortex(nn.Module):
     regions = 16
     width = 2 * regions * 4 + 32 + 32 + 8
 
+    # Preserve the ordered frontier alongside pooled STM content. These
+    # columns are part of root_view itself. Pooling them with arbitrary
+    # code coordinates erases whether an operand actually exists.
+    frontier = slice(160, 176)
+
     def __init__(self, encoding):
         super().__init__()
+        self.node_width = getattr(encoding, 'node_width', 0)
+        self.stack = getattr(encoding, 'stack', (0, 0))
         self.rows = encoding.rows
         self.canopy = encoding.order_caps[-1]
         self.read = ports(2 * self.rows, 32)
@@ -193,8 +200,18 @@ class Cortex(nn.Module):
         if stm is None or stm.size(1) == 0:
             roots = field.new_zeros(len(field), 32)
         else:
-            roots = torch.nn.functional.pad(stm.float(), (0, (-stm.size(1)) % 32))
-            roots = roots.unflatten(1, (32, -1)).amax(-1)
+            width = self.regions
+            roots = torch.nn.functional.pad(stm.float(), (0, (-stm.size(1)) % width))
+            content = roots.unflatten(1, (width, -1)).amax(-1)
+            count, dim = self.stack
+            if self.node_width and count:
+                records = stm[:, :(count + 1)*self.node_width].unflatten(1, (count + 1, self.node_width))
+                live = records[..., dim].float()
+                occupied = torch.cat((live[:, -1:], live[:, :min(count, width - 1)]), 1)
+                occupied = torch.nn.functional.pad(occupied, (0, width - occupied.size(1)))
+            else:
+                occupied = torch.zeros_like(content)
+            roots = torch.cat((occupied, content), -1)
         return torch.cat((canopy, surprise, learned, roots, encoded.tail.detach().float()), 1)
 
 
@@ -216,11 +233,62 @@ class SummitMotor(nn.Module):
         result = self.query.project(hidden).tanh()
         return result[:, :-WHERE_WIRES], result[:, -WHERE_WIRES:]
 
-    def teach(self, pending, answer, submit):
+    def teach(self, pending, answer, submit, total=None):
         hidden = pending.state[:, :self.drive.inputs]
+        if total is not None:
+            # Settle once, from the same final answer error for all writes.
+            mean = total[:, :-1] / total[:, -1:].clamp_min(1.)
+            hidden = mean[:, :self.drive.inputs]
         charge = pending.terminal(answer).clamp(0., 1.)
+        if total is not None:
+            residual = mean[:, self.drive.inputs:]
+            self.query.learn(hidden, residual * (charge * pending.active)[:, None], submit)
         gain = self(hidden)
         # Answer error opens a silent head. Reading alone never supplies a
         # positive target. Keep this update out of operator TD credit.
         error = torch.where(charge > 0, charge * (1 - gain), -gain)
         self.drive.learn(hidden, (error * pending.active)[:, None], submit)
+
+
+class SummitHeads(Downward):
+    """One signed idea and one continuous order per head, in physical code space."""
+
+    def __init__(self, inputs, dim, orders, heads):
+        if min(dim, orders, heads) < 1:
+            raise ValueError('Summit requires positive attentionHeads, dimension and orders')
+        super().__init__(inputs, heads * (dim + 1))
+        self.heads, self.dim, self.orders = heads, dim, orders
+
+    def emit(self, hidden):
+        from LookNetwork import sigma_pi_read
+        raw = sigma_pi_read(self, hidden.float()).float().view(len(hidden), self.heads, -1)
+        return raw[..., :-1].tanh(), raw[..., -1].sigmoid() * (self.orders - 1)
+
+    def project(self, idea, order, basis):
+        """Linear interpolation between adjacent orders. No winner across heads."""
+        levels = torch.arange(self.orders, device=order.device)
+        mix = (1 - (order[..., None] - levels).abs()).relu()
+        scores = torch.cat([(idea @ codes.T) * mix[..., i:i+1]
+                            for i, codes in enumerate(basis)], -1)
+        return torch.stack((scores.relu(), (-scores).relu()), -1).amax(1).clamp_max(1.)
+
+    def encode(self, idea, order):
+        return torch.cat(((idea + 1.) * .5, order[..., None] / max(1, self.orders-1)), -1).flatten(1)
+
+    def read(self, hidden, current, basis):
+        with torch.autocast(hidden.device.type, enabled=False):
+            idea, order = self.emit(hidden)
+            focus = self.project(idea, order, basis)
+            # Observe the actual signed CS at each order, not a copy of the
+            # command. Project once per order, without a B x V x D expansion.
+            signed = current.float()[..., 0] - current.float()[..., 1]
+            pieces = signed.split([len(b) for b in basis], 1)
+            centres = torch.stack([(x @ b) / x.abs().sum(1, keepdim=True).clamp_min(1.)
+                                   for x, b in zip(pieces, basis, strict=True)], 1)
+            mass = torch.stack([x.abs().sum(1) for x in pieces], 1)
+            levels = torch.arange(self.orders, device=order.device)
+            mix = (1 - (order[..., None] - levels).abs()).relu()
+            observed = mix * mass[:, None, :]
+            level = (observed * levels).sum(-1) / observed.sum(-1).clamp_min(1.e-12)
+            contact = self.encode(mix @ centres, level)
+            return contact, focus, self.encode(idea, order)

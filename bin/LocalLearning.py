@@ -602,8 +602,12 @@ class LocalTrainingStep:
         binds = torch.nn.functional.pad(chooser._bind_rules, (0, chooser.r_apply))
         lookup = binds.new_zeros(len(network.critic.names)).scatter(0, chooser._rule_menu_columns, binds)
         kept = state.active & lookup[state.action.clamp_min(0)] & (state.cost < base + penalty)
-        root, pending, pair = state.state[..., -3:].bool().unbind(-1)
-        closed = root & ~pending & ~pair
+        if getattr(network, 'cortex', None) is not None:
+            frontier = state.state[..., network.cortex.frontier]
+            closed = (frontier[..., 1] > 0) & (frontier.sum(-1) == 1)
+        else:
+            root, pending, pair = state.state[..., -3:].bool().unbind(-1)
+            closed = root & ~pending & ~pair
         return kept.float() * (1 - 2 * closed.float()) * penalty
 
     def reservation_credit(self, critic, state, charge, base):
@@ -622,8 +626,14 @@ class LocalTrainingStep:
 
     def _teach_reservations(self, critic, example, kept, base):
         from IdentityCredit import teach
-        root = torch.ones_like(example[:, -3:-2])
-        isolated = torch.cat((example[:, :-3], root, torch.zeros_like(example[:, -2:])), 1)
+        if getattr(critic, 'phase_width', 3):
+            root = torch.ones_like(example[:, -3:-2])
+            isolated = torch.cat((example[:, :-3], root, torch.zeros_like(example[:, -2:])), 1)
+        else:
+            from AttentionRF import Cortex
+            isolated = example.clone()
+            isolated[:, Cortex.frontier] = 0.
+            isolated[:, Cortex.frontier.start + 1] = 1.
         teach(self, critic, critic.names.index('bind'), isolated,
               torch.full_like(kept, base, dtype=torch.float32), kept)
 
@@ -635,7 +645,10 @@ class LocalTrainingStep:
         from ViterbiCredit import OnlineCredit
         if isinstance(state, OnlineCredit):
             if getattr(network, 'cortex', None) is not None:
-                network.motor.teach(state.pending, parts[..., 2], self.answer)
+                if state.motor_sum is not None:
+                    network.motor.teach(state.pending, parts[..., 2], self.answer, state.motor_sum)
+                # Motor loss belongs only to the motor head.
+                parts = parts[..., :2]
             weight = float(TheXMLConfig.get('architecture.inverseChainWeight', default=0.))
             return state.close(self, network, parts.float().sum(-1), weight)
         horizon = max(1, int(TheXMLConfig.get('architecture.attentionBudget', default=64)))

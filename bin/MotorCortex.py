@@ -317,7 +317,7 @@ class MotorNetwork(nn.Module):
         stroke_where = grid_fallback + offset
         return stroke_where
 
-    def junctions(self, encoded, tree, canvas, acting, articulation, grid, capacity, *, witness=False, summit=None):
+    def junctions(self, encoded, tree, canvas, acting, articulation, grid, capacity, *, witness=False, summit=None, acquired=None):
         """Read the graph's native addresses at issue time, before imagination."""
         from Articulation import Temporal
         from GraphPump import bottom_rows
@@ -339,6 +339,14 @@ class MotorNetwork(nn.Module):
         if temporal:
             # The output has a place of its own. Only the reconstruction
             # keeps the places of the input.
+            if summit is not None:
+                # Advance on a new source occurrence, never on another
+                # tick of pressure at the same source. The delayed source
+                # stays fixed even as the prompt advances.
+                from Proprioception import last_stroke
+                fresh = articulation.current_drive() & acquired
+                cursor = torch.where((fresh | (canvas[3] == 0))[:, None],
+                                     cursor, last_stroke(canvas))
             unsaid = articulation.unsaid(tree)
             articulation, where = articulation.from_tree(tree), cursor
             rows, _, local = bottom_rows(slot[:0], articulation, capacity)

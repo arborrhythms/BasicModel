@@ -523,6 +523,8 @@ def execute(args, sequential):
             str(args.rounds),'--bricks',str(args.bricks),
             '--seed',str(args.trial),'--sigma-pi-cost-critic',
             '--two-way-pump' if args.two_way_pump else '--no-two-way-pump']
+    if args.four_cortices:
+        argv.append('--four-cortices')
     if args.dynamic_cutoff and dynamic:
         argv.append('--dynamic-cutoff')
     if args.pack_drain or (args.compare_drain and not sequential):
@@ -563,6 +565,7 @@ def main():
     drain.add_argument('--pack-drain', action='store_true')
     drain.add_argument('--compare-drain', action='store_true',
                        help='compare ordinary sequential admission to the packed replay with identical RNG streams')
+    p.add_argument('--four-cortices', action='store_true')
     p.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=False)
     p.add_argument('--parallel-wff', action='store_true')
     p.add_argument('--unexplained-mass', action='store_true')

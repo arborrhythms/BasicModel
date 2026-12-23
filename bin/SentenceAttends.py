@@ -1623,6 +1623,10 @@ class Attends:
             viterbi_carry = OnlineCredit.empty(inputs.current, B_init * segments,
                                               net.critic.inputs, net.width if net.downward is not None else 0,
                                               critic=net.critic, batch=B_init)
+            if getattr(net, 'cortex', None) is not None and s.has_act:
+                n = net.width + len(net.motor.query.rf_indices) + 1
+                viterbi_carry = viterbi_carry._replace(
+                    motor_sum=inputs.current.new_zeros(B_init * segments, n, dtype=torch.float32))
             session.begin_online(net, B_init * segments)
             if parallel:
                 viterbi_carry = viterbi_carry.parallel(STMChunks.entries(grammar[2][0]))
@@ -1824,8 +1828,12 @@ class Attends:
             # Act on the same tree Attention read, before simultaneous
             # enqueue and grammar writes can replace its operands.
             issuing = active & ~rounds.closed
-            motor_args = (self, committed_inputs, snapshot_tree, buffer, encoded, acting_now, cur_live, issuing)
-            buffer, motor_feedback = GraphPump.act(*motor_args)
+            # Closing suppresses the next request, not the current motor write.
+            writing = active if getattr(s.attention_network, 'cortex', None) is not None else issuing
+            motor_args = (self, committed_inputs, snapshot_tree, buffer, encoded, acting_now, cur_live, writing)
+            buffer, motor_feedback, motor_trace = GraphPump.act(*motor_args)
+            if local_costs and motor_trace is not None:
+                viterbi_carry = viterbi_carry.accumulate_motor(episode, encoded, motor_trace, writing)
             # The push and rule masks select the writes on each stream.
             pushed = {}
             column = (rounds.turn - 1).expand_as(rule)
@@ -2091,7 +2099,7 @@ class Attends:
             if getattr(s.attention_network, 'downward', None) is not None:
                 net = s.attention_network
                 command = GraphPump.highlight(command, scheduled[-1],
-                                              net.encoding._geometry, issuing)
+                                              net.encoding._geometry, issuing, heads=scheduled[-2] if net.cortex is not None else None)
             inputs, buffer, expected, focus, latch = self.model.reverse(command, field=None)
             if not self.model.training and len(scheduled) > 11 and scheduled[11] is not None and 'visualize' in enabled_tree:
                 # Explicit replay inspects the committed entry with its
@@ -2153,17 +2161,19 @@ class Attends:
                     completed = GraphPump.seal(carry.completed, canvas, loop_state[-1][0], finished)
                     outgoing = outgoing._replace(completed=completed)
                 outgoing = outgoing.reset(reset, None if programs else GraphPump.opening(self.model, s, inputs, next_live))
-            pending = None
+            pending = errors = None
             if getattr(s.attention_network, 'cortex', None) is not None:
                 # Graph intake has no buffered word. Report the unclaimed
                 # peak through Order 0, never across an episode boundary.
                 pending = active & (peak.row >= 0) & ~pushing
+                errors = GraphPump.discrepancies(ascent[5].values.detach().amax(2), carry.expected,
+                                                 self.model.expectation_beta, active & (step > 0))
                 if stream_carry is not None:
                     pending = pending & ~reset
             rounds = GraphPump.register(self, rounds, state, inputs, buffer, outgoing, active,
                               cur_live if next_live is None else next_live,
                               None if stream_carry is None else stream_carry[-1],
-                              idea=command.idea, latch=latch, pending=pending)
+                              idea=command.idea, latch=latch, pending=pending, errors=errors)
             scheduled = (rounds, outgoing)
             return (scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts,
                     prediction, slots, buffer, pool_carry, rem_carry, viterbi_carry, stream_carry)
@@ -2752,6 +2762,9 @@ class Attends:
             state.keys, state.history.actions.shape[1], operators,
             pipeline=(getattr(getattr(model, 'attention_network', None), 'idle_head', None) is not None
                       or getattr(getattr(model, 'attention_network', None), 'sigma_pi_critic', False)))
+        if getattr(net, 'cortex', None) is not None:
+            self._compose_rounds = self._compose_rounds._replace(
+                seats=F.pad(self._compose_rounds.seats, (0, net.field_width + 2)))
         # A record that nothing reads (§19.125): each reading's .where
         # wires and code on the .what columns, at its bracket in the bank.
         from Places import readings
@@ -3050,7 +3063,8 @@ class Attends:
             # register() has already written the last accepted motor
             # junctions. A quiet pump leaves no stale stroke to replay.
             record = rounds.seats
-            cog = cog.with_proprioception(seated(record))
+            if getattr(s.attention_network, 'cortex', None) is None:
+                cog = cog.with_proprioception(seated(record))
             if not torch.compiler.is_compiling():
                 self.proprioception = record
         return (cog if direct else cog.for_attention()), held_stack, record
@@ -3172,12 +3186,19 @@ class Attends:
                     session = getattr(self.model, '_inverse_session', None)
                     submit = session.expectation if net.training and session is not None and session.active else None
                     hidden = summit(*cognitive.conceptual_fields(), encoded, submit, open_rows)
-                read = None if torch.compiler.is_compiling() else getattr(net, '_compiled_downward', None)
-                contact, emphasis = (read or type(net).downward_read)(
-                    net, hidden, encoded.fields, self._downward_basis)
+                if summit is not None:
+                    field = net.encoding._geometry.take(inputs.current.transpose(0, 1))
+                    contact, emphasis, heads = net.downward.read(hidden, field.transpose(0, 1), self._downward_basis)
+                    highlight = (heads, emphasis)
+                else:
+                    read = None if torch.compiler.is_compiling() else getattr(net, '_compiled_downward', None)
+                    contact, emphasis = (read or type(net).downward_read)(
+                        net, hidden, encoded.fields, self._downward_basis)
+                    highlight = (emphasis,)
                 prepared = (hidden, contact) if critic else (None, hidden, contact)
-                highlight = (emphasis,)
             if summit is not None:
+                if net.critic.forest and held_stack is not None and done_open is not None:
+                    done_open = done_open & (held_stack[STMChunks.DEPTH] <= 1)
                 attention = net.decide(encoded, None, None, *prepared)
             elif critic:
                 from Proprioception import control_phase
@@ -3199,7 +3220,7 @@ class Attends:
         else:
             attention = committed[0]._replace(encoded=s.attention_network.encoding(cognitive))
         encoded = attention.encoded
-        if record is not None:
+        if record is not None and summit is None:
             from Proprioception import seated
             rounds = rounds._replace(seats=seated(record)[..., 0].to(rounds.seats))
         scores = attention.scores
