@@ -45,8 +45,8 @@ def model_for(cs, store=None, grammar_file='complete.grammar'):
     model = BasicModel()
     model.spaces = []
     model.shared_grammar = OperationSelectionLayer(d_model=cs.outputShape[-1])
-    object.__setattr__(model, 'languageSpace', SimpleNamespace(
-        language_layer=SimpleNamespace(operation_layer=model.shared_grammar)))
+    router = SimpleNamespace(operation_layer=model.shared_grammar)
+    model.attention = SimpleNamespace(router=router, control=SimpleNamespace(language_layer=router))
     model.attention_budget = 64
 
     model.eval()

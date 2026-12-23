@@ -101,7 +101,7 @@ def test_reading_nonoperation_has_empty_rows_and_no_row_zero_gradient(kind):
     language = SimpleNamespace(_compose_unary_rules=(SimpleNamespace(method_name='generic'),),
                                _compose_binary_rules=(SimpleNamespace(method_name="conjunction"),))
     owner = SimpleNamespace(symbolSpace=SimpleNamespace(ltm_store=SimpleNamespace(names_issued=0)), _reconstruction_stack=lambda: journal,
-                            _concept_owner=lambda: None, languageSpace=language,
+                            _concept_owner=lambda: None, attention=SimpleNamespace(control=language),
                             conceptualSpace=SimpleNamespace(stm=SimpleNamespace(
                                 strata=SimpleNamespace(capture=lambda *args, **kwargs: None))))
     actions = ([[0, -1, 0], [2, 0, -1], [0, -1, 1]] if kind == 0 else

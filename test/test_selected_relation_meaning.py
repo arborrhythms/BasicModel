@@ -251,7 +251,7 @@ def test_capture_does_not_invent_anchoring_for_an_unresolved_word():
             _ar_word_concept_rows=torch.tensor([[-1, 7]])),
         perceptualSpace=SimpleNamespace(
             _forward_input={"word_texts": [["wholeOf", "wholeOf"]]}),
-        languageSpace=SimpleNamespace(_surface_anchors={"wholeof": "whole"}),
+        attention=SimpleNamespace(control=SimpleNamespace(_surface_anchors={"wholeof": "whole"})),
     )
 
     assert BasicModel._word_lexical_forms(owner, 1, 2) == ((None, None),)
@@ -414,7 +414,7 @@ def test_program_concepts_do_not_mistake_an_unpromoted_handle_for_a_concept(monk
     actual_refs = torch.tensor([[[a[1], transient]]])
     journal = SimpleNamespace(_choice_refs=actual_refs,
         _choice_values=torch.stack((leaves[0], leaves[1], entry.end_state[0]))[None,None])
-    host = SimpleNamespace(_concept_owner=lambda:cs, languageSpace=language,
+    host = SimpleNamespace(_concept_owner=lambda:cs, attention=SimpleNamespace(control=language),
         symbolSpace=SimpleNamespace(ltm_store=SimpleNamespace(names_issued=torch.tensor(7))), _reconstruction_stack=lambda:journal,
         inputSpace=SimpleNamespace(_ar_word_concept_ids=torch.tensor([[a[1],b[1] if word_available else -1]])),
         conceptualSpace=SimpleNamespace(stm=SimpleNamespace(strata=SimpleNamespace(capture=lambda *args, **kwargs:None))))

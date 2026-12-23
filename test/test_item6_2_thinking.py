@@ -50,8 +50,8 @@ def world(grammar_file='complete.grammar'):
     install(model)
     object.__setattr__(cs, '_model', model)
     model.shared_grammar = OperationSelectionLayer(d_model=cs.outputShape[-1])
-    object.__setattr__(model, 'languageSpace', SimpleNamespace(
-        language_layer=SimpleNamespace(operation_layer=model.shared_grammar)))
+    router = SimpleNamespace(operation_layer=model.shared_grammar)
+    model.attention = SimpleNamespace(router=router, control=SimpleNamespace(language_layer=router))
     return model, registry, store, refs
 
 

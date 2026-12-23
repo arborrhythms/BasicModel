@@ -100,13 +100,12 @@ def test_completed_program_offers_the_same_controller_without_inventing_holes(mo
     store = LTM0(cs.nDim, capacity=16)  # the world's concept width (_D)
     memory = WhatInteractionMemory(batch=1, capacity=64, detach_mode="episode")
     object.__setattr__(model, "conceptualSpace", cs)
-    object.__setattr__(model, "languageSpace", language)
     object.__setattr__(model, "grammatical_thoughts", registry)
     object.__setattr__(model, "symbolSpace", SimpleNamespace(
         grammatical_thoughts=registry, what_memory=memory, ltm_store=store))
     from Language import OperationSelectionLayer
     model.shared_grammar = OperationSelectionLayer(d_model=cs.outputShape[-1])
-    model.attention = SimpleNamespace(router=SimpleNamespace(operation_layer=model.shared_grammar))
+    model.attention = SimpleNamespace(control=language, router=SimpleNamespace(operation_layer=model.shared_grammar))
     from clock_fixtures import install
     install(model)
     model.eval()

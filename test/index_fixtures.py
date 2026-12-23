@@ -12,8 +12,8 @@ def terminal_model_index(model, references):
     from MemoryIndex import configure_model_index
     from Queries import _existing_row
     from ClauseRow import predicate_relation
-    model.languageSpace = SimpleNamespace(
-        language_layer=getattr(getattr(model, 'languageSpace', None), 'language_layer', None),
+    model.attention.control = SimpleNamespace(
+        language_layer=model.attention.router,
         _generate_binary_ops=(), _generate_unary_ops=(),
         inverse_scores=lambda values,features=None: values.new_zeros(len(values), 1))
     space = model.conceptualSpace

@@ -76,7 +76,7 @@ def _chain(monkeypatch, budget):
     monkeypatch.setattr(Generative, 'inverse_menu', menu)
     model = BasicModel()
     model._configure_generate_budget(budget)
-    model.languageSpace = language
+    model.attention = SimpleNamespace(control=language)
     model.conceptualSpace = SimpleNamespace(stm=SimpleNamespace(capacity=3))
     return model, calls
 

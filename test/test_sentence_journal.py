@@ -38,7 +38,7 @@ def test_program_reads_the_journal_by_its_column_and_keeps_value_gradients():
     clock_reads = []
     model = SimpleNamespace(_reconstruction_stack=lambda: trace,
         inputSpace=SimpleNamespace(), symbolSpace=SimpleNamespace(ltm_store=SimpleNamespace(names_issued=torch.tensor(7))),
-        languageSpace=SimpleNamespace(_compose_binary_rules=(SimpleNamespace(method_name='sum'),)),
+        attention=SimpleNamespace(control=SimpleNamespace(_compose_binary_rules=(SimpleNamespace(method_name='sum'),))),
         conceptualSpace=SimpleNamespace(stm=SimpleNamespace(
             strata=SimpleNamespace(capture=lambda *args, after: clock_reads.append(after)))))
     program = (torch.tensor([[2, 3]]),
@@ -100,8 +100,8 @@ def test_program_keeps_the_identity_leaf_stamp_before_reference_resolution():
     model=SimpleNamespace(_reconstruction_stack=lambda:trace,inputSpace=SimpleNamespace(),
         symbolSpace=SimpleNamespace(ltm_store=SimpleNamespace(names_issued=torch.tensor(7)),
                                     _word_reference_orders=torch.tensor([[0,2]])),
-        languageSpace=SimpleNamespace(resolve_lexical_references=resolve,
-            _compose_binary_rules=(SimpleNamespace(method_name='sum'),)),
+        attention=SimpleNamespace(control=SimpleNamespace(resolve_lexical_references=resolve,
+            _compose_binary_rules=(SimpleNamespace(method_name='sum'),))),
         _concept_owner=lambda: owner,
         conceptualSpace=SimpleNamespace(stm=SimpleNamespace(
             strata=SimpleNamespace(capture=lambda *args, after: clock_reads.append(after)))))
@@ -174,7 +174,7 @@ def test_incomplete_stream_keeps_a_scoring_journal_but_cannot_admit_a_reading():
     host = SimpleNamespace(_open_sentence_slot=0, _tensor_pushed_ideas=words,
         _concept_owner=lambda: SimpleNamespace(mtm=SimpleNamespace(entries={})),
         inputSpace=inp, symbolSpace=SimpleNamespace(ltm_store=SimpleNamespace(names_issued=torch.tensor(7))),
-        languageSpace=SimpleNamespace(resolve_lexical_references=resolve),
+        attention=SimpleNamespace(control=SimpleNamespace(resolve_lexical_references=resolve)),
         _word_symbol_rows=lambda: rows, _word_symbol_concept_ids=lambda: rows,
         _answer_leaf_slab=lambda _: words, _word_lexical_forms=lambda *args: [(), ()],
         _parse_program=lambda _: program, _reconstruction_stack=lambda: trace,

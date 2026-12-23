@@ -208,8 +208,8 @@ def _open_reference_mask(meaning, registry, clause=None):
 def _reading_references(model, selected_words, selected_ids, action_index, selected_leaf_orders, *, admit):
     """Resolve lexical aliases against a captured action index, without replay."""
     reference_ids = reference_orders = None
-    resolve = getattr(getattr(model, 'languageSpace', None),
-                      'resolve_lexical_references', None)
+    language = getattr(getattr(model, 'attention', None), 'control', None)
+    resolve = getattr(language, 'resolve_lexical_references', None)
     owner = getattr(model, '_concept_owner', None)
     interpreter = getattr(owner() if callable(owner) else None, 'interpret', None)
     interpret_forced = bool(getattr(interpreter, 'mandatory', True))
@@ -218,7 +218,7 @@ def _reading_references(model, selected_words, selected_ids, action_index, selec
         options = dict(leaf_orders=selected_leaf_orders, admit=admit)
         if not interpret_forced:
             from Interpret import leaf_readings
-            readings = leaf_readings(model.languageSpace, action_index, len(selected_words), forced=False)
+            readings = leaf_readings(language, action_index, len(selected_words), forced=False)
             options['interpreted'] = tuple(value != 'no_op' for value in readings)
         from Language import LanguageSpace
         if getattr(resolve, '__func__', None) is LanguageSpace.resolve_lexical_references:
@@ -2531,8 +2531,8 @@ class BaseModel(Mereology, nn.Module):
             # commit maps surviving introductions to actual transient seats.
             _pool = self._concept_owner().mtm
             _trial_ids = _stage_words * (4 + 2*self.conceptualSpace.stm.capacity)
-            self.languageSpace.chunk_journal.trial_base = int(_pool.transient_ids[-1])+1
-            self.languageSpace.chunk_journal.trial_limit = int(_pool.transient_ids[-1])+1+_trial_ids
+            self.attention.control.chunk_journal.trial_base = int(_pool.transient_ids[-1])+1
+            self.attention.control.chunk_journal.trial_limit = int(_pool.transient_ids[-1])+1+_trial_ids
             if self.word_brackets and self.serial_object_meta:
                 # Sentence traversal and grammatical workspace are distinct.
                 _occ_capacity = int(self.occurrence_capacity)
@@ -2752,14 +2752,14 @@ class BaseModel(Mereology, nn.Module):
             getattr(getattr(self, 'outputSpace', None), '_vocabulary', None)]))
         if expectation & output:
             raise RuntimeError('expectation and answer share an optimizer parameter')
-        language = getattr(self, 'languageSpace', None)
+        language = getattr(getattr(self, 'attention', None), 'control', None)
         layer = getattr(getattr(self, 'attention', None), 'router', None)
         operation = getattr(layer, 'operation_layer', None)
         # The shared tree read has no parameters. Each consumer owns
         # the weights it applies to the readout.
         attention = parameters([look])
         shared_menu = parameters([getattr(operation, 'chooser', None)])
-        compose = shared_menu | parameters([getattr(self, 'attention_network', None)])
+        compose = shared_menu | parameters([getattr(getattr(self, 'attention', None), 'network', None)])
         decoder = parameters([getattr(op, 'gl', op) for op in
             (*getattr(language, '_generate_binary_ops', ()),
              *getattr(language, '_generate_unary_ops', ()))])
@@ -4400,7 +4400,7 @@ class BaseModel(Mereology, nn.Module):
             for key, value in self.omission.state_dict().items():
                 state.setdefault('omission.' + key, value.clone())
         look, motor = look_and_act_networks(self)
-        if getattr(self, 'attention_network', None) is not None:
+        if getattr(getattr(self, 'attention', None), 'network', None) is not None:
             # Proprioception holds the place of the last stroke, which
             # ``act`` reads on its rows.
             from AttentionNetwork import saved_percepts
@@ -4625,7 +4625,7 @@ class BaseModel(Mereology, nn.Module):
                 module.validate_extra_state(state[name + '._extra_state'])
             if isinstance(module, (ColumnDictionary, IndependentComponents, ReferenceClose, PartsOfSpeech, VerbGroups, IntuitionLayer, BasicPercepts)):
                 component_metadata.add(name + '._extra_state')
-        critic = getattr(getattr(self, 'attention_network', None), 'critic', None)
+        critic = getattr(getattr(getattr(self, 'attention', None), 'network', None), 'critic', None)
         if critic is not None:
             critic.align(state, 'attention.network.critic.')
         model_state = dict(self.state_dict())
@@ -5849,7 +5849,7 @@ class BasicModel(BaseModel):
 
     def _selected_thought_chooser(self, meaning, *, device=None, dtype=None):
         """Thought and composition use exactly the same operation scorer."""
-        language = getattr(self, 'languageSpace', None)
+        language = getattr(getattr(self, 'attention', None), 'control', None)
         symbol = getattr(self, 'symbolSpace', None)
         layer = getattr(getattr(getattr(self, 'attention', None), 'router', None), 'operation_layer', None)
         if layer is None:
@@ -6665,7 +6665,7 @@ class BasicModel(BaseModel):
         from Interpret import leaf_readings
         computed = tuple(None if entry is None else dict(
             forced=entry.interpret_forced,
-            decisions=leaf_readings(self.languageSpace, entry, len(entry.leaves),
+            decisions=leaf_readings(self.attention.control, entry, len(entry.leaves),
                                    forced=entry.interpret_forced)) for entry in entries)
         self.__dict__['_last_leaf_readings_cache'] = computed
         return computed
@@ -7232,7 +7232,7 @@ class BasicModel(BaseModel):
         from VerbLearning import observe_temporal_verb
 
         verb_dim = None if verb is None else int(verb.shape[-1])
-        verb_model = self.languageSpace.temporal_verb(dim=int(before.shape[-1]), verb_dim=verb_dim)
+        verb_model = self.attention.control.temporal_verb(dim=int(before.shape[-1]), verb_dim=verb_dim)
         result = observe_temporal_verb(verb_model, before, after, verb=verb, mask=mask, optimizer=optimizer)
         self.temporal_verb_model = verb_model
         records = self.__dict__.setdefault("_recorded_temporal_verbs", [])
@@ -8192,7 +8192,7 @@ class BasicModel(BaseModel):
         from RootExecution import RootExecutor
         if not isinstance(ticks, int) or ticks < 1:
             raise ValueError('root execution requires a positive tick budget')
-        self.root_executor = RootExecutor.from_language(self.languageSpace)
+        self.root_executor = RootExecutor.from_language(self.attention.control)
         self.root_ticks = ticks
         self.concurrent_roots = bool(concurrent)
 
@@ -8282,7 +8282,7 @@ class BasicModel(BaseModel):
         self._compiled_sentence_regions.update(
             pump_deposit=_compile_region(GraphPump.deposit),
             bind_round=_compile_region(IdentityCredit.bind_round, static=True))
-        critic = getattr(getattr(self, 'attention_network', None), 'critic', None)
+        critic = getattr(getattr(getattr(self, 'attention', None), 'network', None), 'critic', None)
         import GraphTree, LocalLearning, ContinuousBrick
         self._compiled_sentence_regions.update(
             pump_start=_compile_region(ContinuousBrick.start, dynamic=True),
@@ -8296,7 +8296,7 @@ class BasicModel(BaseModel):
             sigma_updates=_compile_region(LocalLearning.sigma_updates, dynamic=True if packed_wff else None),
             round_masks=_compile_region(SentenceAttends.round_masks),
             enqueue_read=_compile_region(GraphPump.responses))
-        network = getattr(self, 'attention_network', None)
+        network = getattr(getattr(self, 'attention', None), 'network', None)
         if network is not None:
             network._compiled_units = _compile_region(type(network).units, static=True)
             if network.downward is not None:
@@ -8307,7 +8307,7 @@ class BasicModel(BaseModel):
             encoding._compiled_roots = _compile_region(type(encoding).root_view, static=True)
         if critic is not None:
             critic._compiled_cost = _compile_region(type(critic).evaluate, static=True)
-        _lang = getattr(self, "languageSpace", None)
+        _lang = getattr(getattr(self, 'attention', None), 'control', None)
         if _lang is not None and hasattr(_lang, "sync_enabled_tree_ops"):
             _lang.sync_enabled_tree_ops()
         _journal = None if _lang is None else getattr(_lang, "chunk_journal", None)
@@ -8364,8 +8364,8 @@ class BasicModel(BaseModel):
         # sweep is an idempotent no-op when already coherent. The per-call
         # re-home in ``_stm_reducer`` stays host-only (a ``torch.device``
         # compare is not traceable).
-        if hasattr(self, "languageSpace") and hasattr(self.languageSpace, "sync_enabled_tree_ops"):
-            self.languageSpace.sync_enabled_tree_ops()
+        if hasattr(self, "attention") and hasattr(self.attention.control, "sync_enabled_tree_ops"):
+            self.attention.control.sync_enabled_tree_ops()
         self.to(str(TheDevice.get()))
         # The strict gate holds where the forward traces end to end. A
         # FULL-ROUTER grammar (anything beyond the default-only
@@ -8637,7 +8637,7 @@ class BasicModel(BaseModel):
                 derived.begin_forward()
                 seen_books.add(id(cb))
         components = getattr(self._concept_owner(), 'components', None)
-        language = getattr(self, 'languageSpace', None)
+        language = getattr(getattr(self, 'attention', None), 'control', None)
         eligible = any(getattr(rule, 'determiner_mode', None) in ('mint', 'bind') or
             bool(getattr(rule, 'reference_roles', ())) for rule in (
             *getattr(language, '_compose_binary_rules', ()),
@@ -8836,7 +8836,7 @@ class BasicModel(BaseModel):
             carriers['image_field'] = replace(field, evidence=field.evidence.clone())
         records = tuple(getattr(self, '_sentence_understandings', {}).values())
         motor_cortex = (self._kept_field_at_done(records[-1].sentence)
-                        if records and self.languageSpace.motor_output_enabled() else None)
+                        if records and self.attention.control.motor_output_enabled() else None)
         return Understanding(
             perceptual_context=perceptual,
             conceptual_state=conceptual,
@@ -8986,7 +8986,7 @@ class BasicModel(BaseModel):
         _ltm_store = getattr(self.symbolSpace, 'ltm_store', None)
         if _ltm_store is not None and hasattr(_ltm_store, '_occupied_names'):
             _ltm_store._occupied_names()
-        _pos = getattr(getattr(self, 'languageSpace', None), 'parts_of_speech', None)
+        _pos = getattr(getattr(getattr(self, 'attention', None), 'control', None), 'parts_of_speech', None)
         if _pos is not None and hasattr(_pos, 'prepare_values'):
             _pos.prepare_values()
         for _space in getattr(self, 'conceptualSpaces', ()):
@@ -9003,7 +9003,7 @@ class BasicModel(BaseModel):
             if _alloc is not None and hasattr(_space, 'nVectors'):
                 from FieldProjection import seated_names
                 names_at, _ = seated_names(_alloc, int(_space.nVectors), ref_source)
-                if getattr(self.languageSpace, 'project_enabled', False):
+                if getattr(self.attention.control, 'project_enabled', False):
                     from IntensionProjection import prepare_contacts
                     prepare_contacts(_space, names_at, int(_space.nVectors))
                 _l0 = _alloc.layer(0)
@@ -9224,7 +9224,7 @@ class BasicModel(BaseModel):
         stm_mod = getattr(owner, "stm", None)
         if stm_mod is None or getattr(stm_mod, "_live_buffer", None) is None:
             raise RuntimeError("transmit_symbols requires an initialized STM")
-        lang = getattr(self, "languageSpace", None)
+        lang = getattr(getattr(self, 'attention', None), 'control', None)
         lang_layer = None if lang is None else getattr(lang, "language_layer", None)
         op_layer = None if lang_layer is None else getattr(lang_layer, "operation_layer", None)
         if lang is None or op_layer is None:
@@ -9707,7 +9707,7 @@ class BasicModel(BaseModel):
         # answer seed; its numerical root alone loses those operands.
         # Recover only its actual selected completed field; this performs no
         # extra parse, learned classification, thought execution or LTM write.
-        language = getattr(self, "languageSpace", None)
+        language = getattr(getattr(self, 'attention', None), 'control', None)
         # Where the answer is one output (no generate rule and no thought
         # operator runs) it is the field reversed once (Output.single_output):
         # no meaning is made for each word read and no walk is prepared.
@@ -10531,7 +10531,7 @@ class BasicModel(BaseModel):
         capacity = stack_references.numel()
         reference_names = None
         owner = self._concept_owner()
-        if getattr(self.languageSpace, 'name_action', None) is not None:
+        if getattr(self.attention.control, 'name_action', None) is not None:
             from OutputOccurrences import symbol_references
             # Each operand's reference, its symbol and the symbol's word.
             capacity *= 3
@@ -10543,7 +10543,7 @@ class BasicModel(BaseModel):
             max(0, owner._concept_source_order(ref)) for ref in reference_table[1:]])
         if budget != self._walk_budget():
             from GenerateOccupation import bank as _gen_bank
-            _fb = _gen_bank(self.languageSpace)
+            _fb = _gen_bank(self.attention.control)
             walk_fn = lambda *a, **kw: self._output_generate_walk(*a, **dict(kw, forecast_bank=_fb))
         else:
             walk_fn = self._compiled_output_walk()
@@ -10667,7 +10667,7 @@ class BasicModel(BaseModel):
             return construction
         grounded_speech = getattr(self, 'event_level_speech', False)
         if explicit_motor or (derivation.sentence_states
-                              and (grounded_speech or self.languageSpace.answers_once())):
+                              and (grounded_speech or self.attention.control.answers_once())):
             from Output import single_output, with_field
             if field is None:
                 field = self._kept_field_at_done(understanding.sentence_records[-1].sentence)
@@ -10771,12 +10771,12 @@ class BasicModel(BaseModel):
         """Whether an answer reads the field at ``done``
         (:meth:`SentenceAttends.Attends.field_at_done`): where answers are
         supervised and the answer is one output or carries its values."""
-        return bool(self.languageSpace.motor_output_enabled()) or (
-            self._has_answer_supervision() and (self.answers_intensity or self.languageSpace.answers_once()))
+        return bool(self.attention.control.motor_output_enabled()) or (
+            self._has_answer_supervision() and (self.answers_intensity or self.attention.control.answers_once()))
 
     def _unread_output_field(self, sid):
         opened = self._sentence_open_fields.get(sid)
-        if self.languageSpace.motor_output_enabled():
+        if self.attention.control.motor_output_enabled():
             from Understanding import MotorCortex
             return MotorCortex.silent(opened)
         return opened
@@ -12606,7 +12606,7 @@ class BasicModel(BaseModel):
         basic = owner.basic_percepts
         if ws is not None:
             basic.bind(ws.subspace.what)
-        language = getattr(self, 'languageSpace', None)
+        language = getattr(getattr(self, 'attention', None), 'control', None)
         anchors = getattr(language, '_surface_anchors', {})
         if pool_readings is None:
             columns, basic_rows, boundary_percepts = self._legacy_serial_word_rows(
@@ -13788,7 +13788,7 @@ class BasicModel(BaseModel):
 
     def _parse_program(self, sentence=None):
         """The chooser's event stamps and execution columns beside its parse."""
-        trace, language = self._reconstruction_stack(), self.languageSpace
+        trace, language = self._reconstruction_stack(), self.attention.control
         rule_ids = getattr(trace, '_choice_rule_ids', None)
         if rule_ids is None or getattr(trace, '_parse_pairs', None) is None:
             return None
@@ -14041,10 +14041,10 @@ class BasicModel(BaseModel):
                 from ParseForest import ParseForest
                 pairs, roots, choices, event_depths = host_parse_lists
                 action_index = ParseForest(acts[:L], host_actions_list[b][:L], source_positions[:n],
-                    pairs[b], roots[b], choices[b][:L], self.languageSpace,
+                    pairs[b], roots[b], choices[b][:L], self.attention.control,
                     runs=None if host_runs is None else host_runs[b], depths=event_depths[b][:L])
             else:
-                action_index = ReadingIndex(acts[:L], n, self.languageSpace,
+                action_index = ReadingIndex(acts[:L], n, self.attention.control,
                     records=host_actions_list[b][:L])
             reference_ids, reference_orders, interpret_forced = _reading_references(
                 self, selected_words, selected_ids, action_index, selected_leaf_orders, admit=admit)
@@ -14059,12 +14059,12 @@ class BasicModel(BaseModel):
                     return None
                 return action_rows(table[b:b+1], columns[b:b+1, :L], operations[b:b+1, :L], fill=fill)[0]
 
-            form_bank = getattr(self.languageSpace, '_form_wholes', None)
+            form_bank = getattr(self.attention.control, '_form_wholes', None)
             forms = {}
             if form_bank is not None:
                 from FormCentroids import form_witnesses
                 forms = form_witnesses(action_index, form_bank, b, source_positions[:n], leaf_slab,
-                                       selected_leaf_orders, identity_record.get('timeline_actions'), self.languageSpace)
+                                       selected_leaf_orders, identity_record.get('timeline_actions'), self.attention.control)
             entry = Reading(
                 held_initial=(None if getattr(self, '_sentence_initial_concepts', None) is None else
                               self._sentence_initial_concepts.for_stream(b)),
@@ -14111,7 +14111,7 @@ class BasicModel(BaseModel):
             current = self.symbolSpace.ltm_store.names_issued
             if current is not issued or stamp is None or torch.compiler.is_compiling() or current._version != stamp:
                 name_floor = int(current)
-            self.conceptualSpace.stm.strata.capture(entry, self.languageSpace, b, after=name_floor)
+            self.conceptualSpace.stm.strata.capture(entry, self.attention.control, b, after=name_floor)
             entries.append(entry)
         if closing_depths is not None:
             return tuple(entries), depths
@@ -14127,7 +14127,7 @@ class BasicModel(BaseModel):
 
     def _generate_walk_width(self):
         """Concept width consumed by the answer's generate chooser."""
-        language = getattr(self, "languageSpace", None)
+        language = getattr(getattr(self, 'attention', None), 'control', None)
         return int(getattr(language, "_concept_width", 0) or -1)
 
     def _output_generate_walk(self, event, budget, stamped_events=False,
@@ -14160,7 +14160,7 @@ class BasicModel(BaseModel):
         for a pair that fits the parent.
         """
         del targets, stamped_events, structural_context
-        language = self.languageSpace
+        language = self.attention.control
         B, N, D = event.shape
         cw = int(getattr(language, '_concept_width', D))
         T = int(budget)
@@ -14495,7 +14495,7 @@ class BasicModel(BaseModel):
         @wraps(fn)
         def with_forecast(*args, **kwargs):
             from GenerateOccupation import bank
-            current = bank(self.languageSpace)
+            current = bank(self.attention.control)
             return fn(*args, **dict(kwargs, forecast_bank=current))
         self.__dict__["_output_walk_compiled"] = with_forecast
         return with_forecast
@@ -15210,9 +15210,9 @@ class BasicModel(BaseModel):
             teacher_words.append(words_view)
         from GrammarLessons import compose_loss, generate_loss
         self._grammar_lesson_errors = {'compose': Error(), 'generate': Error()}
-        costs = {"compose": compose_loss(self.languageSpace, teacher_words, lessons,
+        costs = {"compose": compose_loss(self.attention.control, teacher_words, lessons,
                                        errors=self._grammar_lesson_errors['compose'], streams=streams),
-                 "generate": generate_loss(self.languageSpace, teacher_words, lessons,
+                 "generate": generate_loss(self.attention.control, teacher_words, lessons,
                                self.grammatical_thoughts, self._grammar_target_word,
                                word_code_by_stream=lambda word,b:self._grammar_target_word(word,stream=b),
                                errors=self._grammar_lesson_errors['generate'])}
@@ -15282,7 +15282,7 @@ class BasicModel(BaseModel):
         from GrammarLessons import ComposeLessonStates
         annotations = getattr(self.inputSpace.data, 'grammar_lessons', {}).get(split, ())
         self._late_grammar_targets = bool(training and self.grammar_lesson_weight > 0 and any(annotations))
-        self.languageSpace._compose_lesson_states = (ComposeLessonStates()
+        self.attention.control._compose_lesson_states = (ComposeLessonStates()
             if training and trial_mode != 'predict' and self.grammar_lesson_weight > 0
             and any(lesson and lesson.get('waits', False) for lesson in annotations) else None)
         self._sentence_ends = (self.word_brackets and  getattr(language, 'operation_layer', None) is not None)
@@ -15372,9 +15372,9 @@ class BasicModel(BaseModel):
             self._sentence_run_active = False
             self._sentence_codes_snapshotted = False
             self._open_sentence_slot = None
-            self.languageSpace._compose_lesson_states = None
-            self.languageSpace._reference_bank = None
-            self.languageSpace._compose_primed_bank = None
+            self.attention.control._compose_lesson_states = None
+            self.attention.control._reference_bank = None
+            self.attention.control._compose_primed_bank = None
 
     def _run_sentence_batch(self, *args, **kwargs):
         """One public batch: one read of each sentence, kept when it is not a prediction."""
@@ -16480,7 +16480,7 @@ class BasicModel(BaseModel):
         # These owners do not go through Space.End's plain tensor cleanup.
         for owner, names in (
                 (self.symbolSpace, ('_word_reference_presences',)),
-                (self.languageSpace, ('_form_wholes',)),
+                (self.attention.control, ('_form_wholes',)),
                 (getattr(self, '_sentence_order_zero_reverse', None),
                  ('_radix_activity', '_reconstruction_percepts'))):
             for name in names:
@@ -19785,7 +19785,7 @@ class BasicModel(BaseModel):
         """
         from Language import sentence_relative_mask
         stm = getattr(getattr(self, 'conceptualSpace', None), 'stm', None)
-        scope = getattr(getattr(self, 'languageSpace', None), 'clause_scope', None)
+        scope = getattr(getattr(getattr(self, 'attention', None), 'control', None), 'clause_scope', None)
         clause_state = getattr(stm, '_clause_state', None)
         if scope is not None and torch.is_tensor(clause_state) and clause_state.shape[0] == B:
             return scope.slots(clause_state, stm._depth) == 3
@@ -20950,7 +20950,7 @@ class BasicModel(BaseModel):
                 or tuple(active.shape) != tuple(slab.shape[:2])):
             return False
         reducer = self._stm_reducer()
-        language = getattr(self, "languageSpace", None)
+        language = getattr(getattr(self, 'attention', None), 'control', None)
         n_rules = int(getattr(language, "_n_rules", 0) or 0)
         return (
             reducer is not None

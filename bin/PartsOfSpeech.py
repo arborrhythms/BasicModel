@@ -61,6 +61,25 @@ def flow_mask(rule):
     return 1 << (head - 1) if head else 0
 
 
+class ArgumentIndex(Mapping):
+    """Read-only catalogue positions, derived from the grammar's tuple."""
+
+    def __init__(self, names):
+        self.names = names
+
+    def __getitem__(self, name):
+        try:
+            return self.names.index(name)
+        except ValueError:
+            raise KeyError(name) from None
+
+    def __iter__(self):
+        return iter(self.names)
+
+    def __len__(self):
+        return len(self.names)
+
+
 class ArgumentSeats(Mapping):
     """Read-only grammar-order view of the allocator's formal arguments."""
 
@@ -115,7 +134,7 @@ class PartsOfSpeech(nn.Module):
         self.arguments = tuple(arguments)
         if len(set(self.arguments)) != len(self.arguments):
             raise ValueError('formal argument names must be unique')
-        self.index = {name: i for i, name in enumerate(self.arguments)}
+        self.index = ArgumentIndex(self.arguments)
         self.operations = tuple(dict.fromkeys(name.rsplit('_argin', 1)[0]
             for name in self.arguments if '_argin' in name))
         # Reporting only. Occupation, fit and chooser reads use native seats.
@@ -138,7 +157,7 @@ class PartsOfSpeech(nn.Module):
     @property
     def concepts(self):
         if self._space is not None:
-            return ArgumentSeats(self.index, self._space)
+            return ArgumentSeats(self.arguments, self._space)
         return dict(zip(self.arguments, self._unbound_ids.tolist()))
 
     @concepts.setter
@@ -247,7 +266,7 @@ class PartsOfSpeech(nn.Module):
         return space
 
     def members(self, argument):
-        if argument not in self.index:
+        if argument not in self.arguments:
             raise ValueError(f'undeclared formal argument: {argument}')
         from ConceptHierarchy import members
         return members(self.owner, self.concepts[argument])
@@ -329,7 +348,7 @@ class PartsOfSpeech(nn.Module):
     def add(self, word, argument, order=None):
         if self.frozen or int(word) <= 0:
             return
-        if argument not in self.index:
+        if argument not in self.arguments:
             raise ValueError(f'undeclared formal argument: {argument}')
         # The flat chart still counts kept operation uses. Its formal seats
         # share order zero with the words and cannot collect lower members.
@@ -399,7 +418,7 @@ class PartsOfSpeech(nn.Module):
             raise ValueError(f'undeclared kept operation: {name}')
         for i, carried in enumerate(operands):
             argument = f'{name}_argin{i+1}'
-            if argument not in self.index:
+            if argument not in self.arguments:
                 raise ValueError(f'undeclared formal argument: {argument}')
             for word in carried:
                 self.add(word, argument)

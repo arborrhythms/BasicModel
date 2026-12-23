@@ -105,3 +105,21 @@ def test_coactivation_fullgraph_handles_overlaps_empty_lanes_and_bind_seats():
     assert out.symbols[0, 3].tolist() == [0., 1.]
     assert torch.equal(out.symbols[1], cog.symbols[1])
     assert not cog.symbols[0, 2].any()
+
+
+def test_model_does_not_read_its_compatibility_properties():
+    """Keep aliases available to external callers during curriculum migration."""
+    import ast
+    from pathlib import Path
+    import Models
+    tree = ast.parse(Path(Models.__file__).read_text())
+    retired = {'languageSpace', 'attention_network'}
+    reads = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in retired:
+            reads.append(node.lineno)
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id in ('getattr', 'hasattr') and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant) and node.args[1].value in retired):
+            reads.append(node.lineno)
+    assert not reads

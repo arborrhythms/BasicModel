@@ -143,12 +143,12 @@ def test_typed_results_survive_resolve_and_reverse_without_execution(monkeypatch
         concept_ids=torch.tensor([part[1]]), activations=torch.ones(1),
         leaves=registry._payload(part)[None], actions=torch.tensor([[0, -1, 0]]),
         targets=torch.tensor([-1]), end_state=torch.zeros(3, width))
-    object.__setattr__(model, 'languageSpace', SimpleNamespace(
+    model.attention.control = SimpleNamespace(
         program_meaning=lambda item, _registry: query,
         # This adapter fixture stubs every numerical synthesis operation.
         generation_scope=nullcontext,
         # As with every operator running: the answer is not one output.
-        answers_once=lambda: False))
+        answers_once=lambda: False)
     from Memory import ShortTermMemory
     object.__setattr__(model.conceptualSpace, 'stm', ShortTermMemory(concept_dim=width))
     from clock_fixtures import for_stm
