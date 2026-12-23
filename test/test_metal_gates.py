@@ -520,6 +520,9 @@ def test_sigma_sample_audit_finds_a_cancelled_change_before_a_flip():
     diff = parameter_errors({key: data}, {key: other}, [key])[key]
     assert diff['first_change']['index'] == (0, 1, 0)
     assert diff['first_flip']['index'] == (2, 0, 1)
+    assert diff['first_flip']['prior_peak'] == .25
+    assert diff['first_flip']['prior_same_lane_peak'] == 0.
+    assert diff['total_support_flips'] == diff['first_flip']['flips_at_tick'] == 1
 
 
 def test_reverse_paste_bounds_byte_and_time_products_in_offset_order():

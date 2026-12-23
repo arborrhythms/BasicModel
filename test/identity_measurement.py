@@ -365,7 +365,8 @@ def run(args):
     if args.train_limit is not None: train_texts=train_texts[:args.train_limit]
     args.out.mkdir(parents=True,exist_ok=True)
     results=[]; observed=[]; start=time.monotonic(); trained=0; failure=None
-    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
+    from MemberCut import measurement_draws
+    with measurement_draws(args.seed), tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as patch:
         if stage:
             from bench_sentence_speed import _build_model_and_data
             from test_item10_sentence_bricks import _install_space_cut

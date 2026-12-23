@@ -40,8 +40,25 @@ unit, the count of each member percept in the unit, the property rows that
 hold the unit, the unit's code and the rows' weights, and it teaches the
 children their members. Nothing here knows what the members are.
 """
+from contextlib import contextmanager
+from contextvars import ContextVar
+from random import Random
+
 import torch
 from torch import nn
+
+
+_trial = ContextVar("member_cut_trial", default=None)
+
+
+@contextmanager
+def measurement_draws(seed):
+    """Give each new member stream an independent, replayable trial substream."""
+    token = _trial.set(Random(seed))
+    try:
+        yield
+    finally:
+        _trial.reset(token)
 
 
 def byte_counts(surface, spans):
@@ -203,7 +220,7 @@ class MemberCut(nn.Module):
 
         def held(name, value):
             self.register_buffer(name, value)
-        # The draws take a generator of their own, started from fresh entropy,
+        # The draws take a generator of their own, independent of model draws,
         # so that they leave the draws of the rest of the model as they are.
         self._generators = {}
         held('codes', torch.zeros(members, dimension, device=device))
@@ -221,12 +238,16 @@ class MemberCut(nn.Module):
         held('admitted', torch.zeros(members, dtype=torch.bool, device=device))
 
     def _generator(self, device):
-        """The generator of the draws on ``device``, seeded once from entropy."""
+        """The generator of the draws on ``device``, seeded once per stream."""
         device = torch.device(device)
         key = str(device)
         if key not in self._generators:
             generator = torch.Generator(device=device)
-            generator.seed()
+            trial = _trial.get()
+            if trial is None:
+                generator.seed()
+            else:
+                generator.manual_seed(trial.getrandbits(63))
             self._generators[key] = generator
         return self._generators[key]
 

@@ -17740,3 +17740,122 @@ that hit an MPS OOM was retried in Wave 2 at `0.55/0.45`.
   `pk=5,097.6 MiB`).
 - `SPEED_GATE_BEST_WPS` in `Makefile` stays `249.11` because `make speed_gate`
   measures the 10-brick `B=48 S=4` `0.35`-watermark configuration.
+
+## Member streams, answer policy and radix staging (98cd4b8e98)
+
+CPU only, one OpenMP thread, fp32. The Stage 5 runner now scopes member-stream
+initialization to the measurement. Each private stream takes a distinct draw
+from a local RNG derived from the trial. Ordinary training still draws entropy.
+The regression replays a freshly drawn trial, changes it, checks distinct cuts
+and verifies that the process-wide torch RNG is untouched.
+
+### Output-walk ownership
+
+Both parameterizations failed on the clean base (2 failed in 8.80 s). The old
+bd09012195 test asserted optimizer membership. The current fixture renders
+`output:single`, has no sampled walk and had no A proposals. Its reader cut
+each entire sentence as one unit, leaving neither target word in the lexicon.
+The fixture now declares both forms first. A scored single-word target already
+in the vocabulary teaches terminal emission at its lexical code, weighted by
+the realized answer cost. This supplies no derivation for multiword targets and
+admits no vocabulary. Observe only the generate rows of the shared menu head
+alongside the dedicated parameters. Its initially null tool projection gives
+zero embedding correction on the first update, while those rows can move.
+The false arm now requires an empty mask, no A proposals and no generation
+weight changes. Data.what explicitly withholds supervision on that split.
+
+### Radix staging
+
+PartSpace encodes one document clock per stream and broadcasts the band.
+A contiguous what/where/when layout takes one concatenation instead of a
+zero-padded carrier followed by indexed writes. The fallback retains arbitrary
+where selectors. The reference test compares values and input/grid gradients
+bitwise on serial and batched words, including invalid offsets.
+
+A local CPU microbenchmark alternated old and new calls 12 times each after
+checking bit equality, with no grad, random fp32 input [48,128,32,64], a
+1,024-address text registry, 24 where wires, four time wires and offsets
+drawn from [-1,1024). Median time fell from 63.951 to 34.391 ms (46.2%).
+This measures only constituent stamping. The 247.30 words/s Metal rate is the
+parent receipt. Rerun `make speed_gate` on ArborStudio and require zero warm
+rebuilds before assigning a throughput gain.
+
+### First differing observation
+
+Run from the repository root with MLX set to the CPU device before import
+of the model for local comparisons. For ArborStudio use the native Metal
+environment, repeat with `--four-cortices` and also remove `--unfused-mlx`
+for fused replay. Use a fresh output path for every invocation.
+
+```sh
+python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 \
+  --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --audit-frames \
+  --sigma-order 1 --audit-sigma-steps 128 --unfused-mlx --out "$OUT"
+```
+
+The opening Sigma window normalizes each reading by its own evidence mass,
+then reduces normalized current inputs by a two-column GEMM. Its recorded
+mean already differs at sample zero before the accumulator adds later ticks.
+Two scratch trials replaced the mean with explicit balanced fp32 additions
+on small windows, then also fixed the pole/row sum used for the inherited
+divisor. The table gives maximum absolute differences between sequential
+and unfused MLX CPU replay. No tolerance or support rule changed.
+
+| Variant | B0 steps[0,13,0] sequential / replay | B0 max steps | B1 max steps | B1 max sigma.1.x |
+|---|---|---:|---:|---:|
+| Base | 0.02685970627 / 0.02685973421 | 5.96046e-8 | 8.67993e-7 | 2.62260e-6 |
+| Ordered mean | 0.02685971186 / 0.02685972676 | 2.04891e-8 | 8.67993e-7 | 2.62260e-6 |
+| Ordered mean and mass | 0.02685971186 / 0.02685972676 | 1.86265e-8 | 8.67993e-7 | 2.62260e-6 |
+
+Ordered accumulation alone does not restore parity. In all three runs the
+Brick 1 maximum in sigma.1.x was the delayed row 8158, pole 0, peak sample
+15. The signed per-step differences sum to -2.47639e-6, leaving -1.46218e-7
+from accumulation. There was no sigma.1 support flip in the CPU traces.
+The parent Metal 39/35 flips therefore remain open. The first small difference
+alone does not establish causation. Neither experimental tree ships. The
+audit now reports total flips across the bank and the peak drift before
+the first flip both globally and on its own row and pole. Check those
+before attributing a discrete change to rounding elsewhere in the bank.
+
+### Reproducibility check
+
+Two fresh processes on trial 936260157 produced identical observations and
+results except elapsed seconds. Both trained on four documents and evaluated
+four, with zero errors, zero resolved and zero correct. Held-out counts were
+26 × 116, 35 × 20, 57 × 132 and 76 × 12 (column × count). This small check
+establishes repeatability for this prefix only. It does not certify learning
+or agreement between different trials.
+
+```sh
+export BASICMODEL_DEVICE=cpu OMP_NUM_THREADS=1 BASIC_AUTOLOAD=0 MODEL_COMPILE=none MODEL_AMP=off
+for n in 1 2; do
+  python test/identity_measurement.py --stage5 bind --seed "$trial" --epochs 1 \
+    --batch-size 4 --two-way-pump --four-cortices --normalize-concepts \
+    --train-limit 4 --limit 4 --out "$OUT/stage$n"
+done
+```
+
+### CPU verification
+
+With the environment above and `PYTHONPATH=bin:test RUN_SLOW=1 RUN_SLOW_FRACTION=1`:
+
+```sh
+python -m pytest -q test/test_item09_outside.py test/test_output_walk.py \
+  test/test_radix_recon_render.py test/test_item135_symbol_access.py \
+  test/test_doc_links.py test/test_document_covers.py -k 'not test_output_walk or runbatch'
+python -m pytest -q test/test_resident_mlx.py test/test_metal_gates.py
+```
+
+184 passed, 27 unrelated output-walk tests deselected in 90.09 s. The second
+command passed 96 in 67.55 s. No skips in either final run. The preliminary
+run with slow tests disabled omitted the three radix render tests, all three
+also passed separately in 22.70 s.
+
+Final CPU ring replay exited 1 as on the base. Reconstruction differed on
+brick 0 and parameters differed on both bricks. Sample counts matched 46/46
+and 66/66, with zero support flips across all sigma.1 steps on both bricks.
+Both maxima and first differing coordinates matched the base. Comparing each
+engine to its own baseline, only member codes, mean and centroid hashes
+changed. Ring parity saves independent member entropy per run and restores
+it within the pair. The Stage 5 trial scope applies only to identity
+measurement. Neither the speed gate nor Metal parity was run locally.

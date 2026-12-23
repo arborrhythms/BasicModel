@@ -15886,12 +15886,14 @@ class BasicModel(BaseModel):
             _answer_authority = _answer_target is not None
             _scored_target = _answer_target if _answer_authority else (
                 None if _answer_mask is not None else outputTensor)
+            answer_costs = None
             try:
                 if self._answer_target_texts is not None and _answer_mask.any():
                     costs = self._output_target_cost(self._last_answer_construction, self._answer_target_texts)
                     lossOut = costs[_answer_mask].mean()
                     output_errors.error('answer.pyramid', costs, 1., mask=_answer_mask,
                         category='prediction', objective='output')
+                    answer_costs = costs
                     output_weight = 1.0
                 elif (getattr(self.inputSpace.data,
                             "has_supervised_outputs", True)
@@ -15921,6 +15923,9 @@ class BasicModel(BaseModel):
                     "output_loss_exception",
                     f"supervised output loss zeroed by "
                     f"{type(_out_exc).__name__}: {_out_exc}")
+            if (train and answer_costs is not None and optimizer.active
+                    and self.answer_synthesis and self._last_output_walk_trace is None):
+                optimizer.terminal_targets(self._answer_target_texts, answer_costs)
             self.record_loss(
                 "output", lossOut,
                 weight=output_weight,
