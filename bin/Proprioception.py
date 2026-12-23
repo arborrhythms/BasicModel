@@ -376,16 +376,27 @@ class CarriedState(torch.nn.Module):
         if not torch.is_tensor(heads):
             if not heads or all(head in (0, -1) for head in heads):
                 return
-            additional = len(heads) if torch.is_tensor(tick) and tick.ndim else 1
-            self.reserve_heads(len(heads), additional)
-            heads = torch.as_tensor(heads, dtype=self._heads.dtype, device='cpu').to(
-                self._heads.device, non_blocking=True)
+            if not torch.is_tensor(tick) and not isinstance(tick, int):
+                tick = torch.as_tensor(tick, dtype=self._heads.dtype, device='cpu')
+            distinct = torch.is_tensor(tick) and tick.numel() > 1
+            self.reserve_heads(len(heads), len(heads) if distinct else 1)
+            heads = torch.as_tensor(heads, dtype=self._heads.dtype, device='cpu')
+            if distinct and tick.device.type == 'cpu':
+                # Pack independent clocks and their addresses in one transfer.
+                packet = torch.stack((tick.to(heads), heads))
+                tick, heads = packet.to(self._heads.device, non_blocking=True).unbind()
+            else:
+                heads = heads.to(self._heads.device, non_blocking=True)
         if heads.ndim != 1:
             raise ValueError('sentence heads require one name per stream')
         from TemporalHeads import publish
         # A scalar fill needs no separate host upload beside the head vector.
-        tick = (self._heads.new_full((), tick) if isinstance(tick, int) else
-                torch.as_tensor(tick, dtype=self._heads.dtype, device=self._heads.device))
+        if isinstance(tick, int):
+            tick = self._heads.new_full((), tick)
+        elif torch.is_tensor(tick):
+            tick = tick.to(self._heads)
+        else:
+            tick = torch.as_tensor(tick, dtype=self._heads.dtype, device=self._heads.device)
         self._heads.copy_(publish(self._heads, tick, heads.to(self._heads)))
 
     def root_at(self, stream, tick):
