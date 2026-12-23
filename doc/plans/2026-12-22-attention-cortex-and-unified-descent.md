@@ -67,7 +67,7 @@ The input to the Summit Attention network is **Attention Cortex** (narrowed `CS`
    - Combine two full-graph pathways into a compact fixed-width representation (`D_ac ≈ 128–256` dims/slots):
      1. **Canopy + Surprise topographic selection (`O(V)`, zero wide weights):** Score every node in `CS` by local discrepancy (bias/edge-mass residual, TD/BU mismatch, and `(for, against)` conflict, optionally damped by habituation) and gather the top-`K_s` surprising nodes across any order alongside top-`K_c` high-order canopy slots. Surprise naturally pulls Attention downward to whichever order currently needs scrutiny.
      2. **Learned sparse receptive fields (`AttentionRF.Ports`, `K = 8` + wide nursery):** A compact bank of sparse units ranging over all of `CS` so low-surprise but control-critical proprioceptive or conceptual nodes (e.g., `words_left`, `unit_pending`, `motor_fill`, active goals) are surfaced reliably from Tick 1 without dense matrices.
-   - Downstream `OperatorCritic`, `OnlineCredit`, and `LTM` birth witnesses read **only** Attention Cortex (plus `STM`/`MTM` if kept separate) — hundreds of columns instead of `34,730`.
+   - **Sparsity boundary (`CS → AC` only):** `K = 8` sparse receptive fields + wide-RF candidates (`Ports` / `SparsePi4`) are required **only** on the wide `CS → AC` input pathway. Downstream Summit heads (`OperatorCritic`, `H` Attention Head(s), `SummitMotor`), `OnlineCredit`, and `LTM` birth witnesses read **only** Attention Cortex (plus `STM`/`MTM` if kept separate) — hundreds of columns instead of `34,730` — and may remain **dense** (`< 0.5 MiB`) unless profiling shows sparsity is still needed.
    - *Open tuning for the prototype:* The exact filling ratio (canopy vs. surprise/bias vs. sparse learned `Ports` slots) and whether `STM`/`MTM` enter Attention Cortex directly are intentionally left lightweight for empirical prototyping.
 
 ## 3. Unconditional Summit Outputs, Silence & Local Credit Guardrails
@@ -82,7 +82,7 @@ Unifying `attention()`, `look()`, and `act()` into **one unconditional Summit ne
 **Key guardrails:**
 - **Reflexes + intensional thought preserved:** Because Attention Cortex reads A's **co-emergent (TD/BU) graph**, the Summit Motor head expresses both bottom-up environmental reflexes and top-down intensional thought — symmetric with how `look()`'s expectation incorporates both at Sensory Cortex.
 - **Explicit zero-output silence:** Because Motor Cortex is written unconditionally every tick, maintain an explicit silent dead-zone / near-zero cold-start so reading-only ticks emit exact zeros (no canvas scribbling). `unpaintedCharge` still penalizes an entirely silent sentence when speech/action is required.
-- **Independent local credit per head:** Share the narrow Attention Cortex input, but preserve separate local update targets for the three heads (**motor loss → Motor head**; **world/control credit → Attention head(s)**; **TD(0) operator credit → Language Cortex**) so operator add/drop invariance stays intact.
+- **Independent local credit per head:** Share the narrow Attention Cortex input (dense Summit heads over `~200`-dim `AC` cost `< 0.5 MiB` and avoid cold-start port-discovery lag unless profiling shows sparsity is still needed), while preserving separate local update targets for the three heads (**motor loss → Motor head**; **world/control credit → Attention head(s)**; **TD(0) operator credit → Language Cortex**) so operator add/drop invariance stays intact.
 
 ## 4. Expected Performance & Memory Gains
 
