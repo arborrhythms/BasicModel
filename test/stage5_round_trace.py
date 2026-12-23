@@ -1,0 +1,129 @@
+"""Run the unchanged Stage 5 measurement and record every compose round.
+
+A read-only wrapper around ``identity_measurement.run``: it adds a tap on
+``Attends._run_compose_loop`` that writes, for each live lane of each call in
+training and held out, the actions taken, whether each ran, and the policy
+logits of the round. Nothing is supplied to the model. ``--summarize`` reads
+such traces back and prints, per run, the logit of ``bind`` at the round that
+decides the measurement: the second round after a held-out sentence's last
+``enqueue``.
+
+    python test/stage5_round_trace.py --trace <new file> --out <new dir> --stage5 bind --seed <trial> ...
+    python test/stage5_round_trace.py --summarize <trace> [<trace> ...]
+"""
+import argparse
+import json
+from pathlib import Path
+import sys
+
+
+def install(path):
+    from SentenceAttends import Attends
+    sink = open(path, 'x')
+    inner = Attends._run_compose_loop
+    named = []
+
+    def traced(reader):
+        result = inner(reader)
+        history = reader._compose_rounds.history
+        model = reader.model
+        if not named:
+            language = model.languageSpace
+            layout = (['look', 'done'] + [kind for kind, _ in language._fragment_kinds]
+                      + [rule.method_name for rule in language._compose_binary_rules]
+                      + [rule.method_name for rule in language._compose_unary_rules]
+                      + [language.ENQUEUE_OPERATOR] + list(language.TREE_OPERATORS))
+            sink.write(json.dumps(dict(actions=layout)) + '\n')
+            named.append(True)
+        actions, failed = history.action.T.tolist(), history.failed.T.tolist()
+        logits = history.logits.transpose(0, 1).detach().float().cpu()
+        lanes = []
+        for lane, live in enumerate(reader.present.tolist()):
+            if not live:
+                continue
+            count = 0
+            for action in actions[lane]:
+                if action < 0:
+                    break
+                count += 1
+                if action == 1:
+                    break
+            lanes.append(dict(lane=lane, actions=actions[lane][:count],
+                              failed=[int(f) for f in failed[lane][:count]],
+                              logits=[[float('%.6g' % v) for v in row] for row in logits[lane, :count].tolist()]))
+        sink.write(json.dumps(dict(train=bool(model.training), lanes=lanes)) + '\n')
+        sink.flush()
+        return result
+    Attends._run_compose_loop = traced
+
+
+def load(path):
+    layout, calls = None, []
+    for line in open(path):
+        record = json.loads(line)
+        if 'actions' in record:
+            layout = record['actions']
+        else:
+            calls.append(record)
+    return layout, calls
+
+
+def summarize(paths):
+    floor = float('-inf')
+    for path in paths:
+        layout, calls = load(path)
+        bind, push = layout.index('bind'), layout.index('enqueue')
+        train = [c for c in calls if c['train']]
+        held = [c for c in calls if not c['train']]
+        binds = sum(a == bind for c in train for lane in c['lanes'] for a in lane['actions'])
+        values, leads, ranks, taken = [], [], [], 0
+        for call in held:
+            for lane in call['lanes']:
+                taken += bind in lane['actions']
+                pushes = [i for i, a in enumerate(lane['actions']) if a == push]
+                if not pushes or pushes[-1] + 2 >= len(lane['logits']):
+                    continue
+                row = lane['logits'][pushes[-1] + 2]
+                others = [v for j, v in enumerate(row) if j != bind and v > floor]
+                if row[bind] == floor or not others:
+                    continue
+                values.append(row[bind])
+                leads.append(row[bind] - max(others))
+                ranks.append(1 + sum(v > row[bind] for v in others))
+        spread = [max(v for v in row if v > floor) - min(v for v in row if v > floor)
+                  for call in held for lane in call['lanes'] for row in lane['logits'][1:]]
+        print(json.dumps(dict(trace=str(path), training_calls=len(train), held_out_sentences=sum(len(c['lanes']) for c in held),
+                              binds_in_training=binds, held_out_sentences_with_bind=taken,
+                              bind_logit=[min(values), max(values)] if values else None,
+                              bind_lead=[min(leads), max(leads)] if leads else None,
+                              bind_rank=[min(ranks), max(ranks)] if ranks else None,
+                              widest_legal_logit_range=max(spread) if spread else None)))
+
+
+if __name__ == '__main__':
+    if '--summarize' in sys.argv:
+        summarize(sys.argv[sys.argv.index('--summarize') + 1:])
+        raise SystemExit
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--trace', type=Path, required=True)
+    parser.add_argument('--split', choices=('eval', 'reversed_eval'), default='eval')
+    parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--unexplained-mass', action='store_true')
+    parser.add_argument('--stage5', choices=('cost', 'bind'), required=True)
+    parser.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument('--four-cortices', action='store_true')
+    parser.add_argument('--attention-heads', type=int, default=None)
+    parser.add_argument('--normalize-concepts', action='store_true')
+    parser.add_argument('--seed', type=int)
+    parser.add_argument('--batch-size', type=int, default=4)
+    parser.add_argument('--limit', type=int)
+    parser.add_argument('--epochs', type=int, default=0)
+    parser.add_argument('--train-split', choices=('train', 'biased_train'), default='train')
+    parser.add_argument('--train-limit', type=int)
+    args = parser.parse_args()
+    if args.seed is None:
+        import secrets
+        args.seed = secrets.randbits(32)
+    install(args.trace)
+    import identity_measurement
+    identity_measurement.run(args)

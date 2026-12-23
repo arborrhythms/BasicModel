@@ -18063,3 +18063,226 @@ occur). Runs took 600 to 1,100 s each, six at a time on four fast cores.
   outcome over 494 documents rather than a property of the held-out cases.
 - This does not use a pinned generator: pinning the member cut makes a pair repeatable but adds
   no draws, and the spread asked for is the spread over draws.
+
+## Generate-policy credit, the Stage 5 coin flip and default-path silence on 7b65a73a41 (claude/item09-policy-stage5-silence-diagnostics, 2026-12-23)
+
+Testing only, on `origin/main` `7b65a73a41`. No library code and no existing test changed; two
+diagnostic scripts were added ([`test/stage5_round_trace.py`](../test/stage5_round_trace.py),
+[`test/audit_trained_silence.py`](../test/audit_trained_silence.py)). Local runs use
+`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test`.
+
+### `test_runbatch_trains_generate_policy_from_output`: fixed by `9954b81936`, and what it now proves
+
+`.venv/bin/python -m pytest test/test_output_walk.py -q -k test_runbatch_trains_generate_policy_from_output`:
+2 passed, on eight separate runs. The whole file: 26 passed, 5 skipped (`slow -- set RUN_SLOW=1`).
+The failure recorded on `d97d8a49a3` is gone on `7b65a73a41`; `9954b81936` removed it.
+
+Which half of `9954b81936` did it, from a scratch worktree with each half taken from the commit
+or from its parent:
+
+| library (`bin/`) | `test/test_output_walk.py` | `[True]` | `[False]` |
+|---|---|---|---|
+| `9954b81936` | `9954b81936` | pass | pass |
+| `9954b81936` | parent | fail | fail |
+| parent | parent | fail | fail |
+| parent | `9954b81936` | fail | pass |
+
+With the parent library and only one of the four changed library files taken from the commit,
+`[True]` still fails in each case (`LocalLearning.py`, `Spaces.py`, `MemberCut.py`: no answer
+proposal; `Models.py` alone: `'LocalLearningSession' object has no attribute 'terminal_targets'`).
+So the pass needs `LocalLearning.py` and `Models.py` together, and the changed fixture.
+
+- **The answer's error really did not reach the generate policy.** Under the two-way pump the
+  answer is rendered by the motor (`output:single`) and `_last_output_walk_trace` is `None`: no
+  generate walk is taken, so there is no walk to credit. That is the first of the two readings
+  the earlier receipt left open. The test was looking in the right place.
+- **The path that carries it now.** `BasicModel.runBatch` (`bin/Models.py:15889` to `15928`)
+  keeps the answer costs and, when training with answer synthesis and no walk trace, calls
+  `LocalLearningSession.terminal_targets` (`bin/LocalLearning.py:1049`). For each single-word
+  answer already in the lexicon it forms `-softmax(generate logits)` with one added at STOP,
+  scales it by that stream's answer cost, and submits it through `choice_target` to the
+  generate rows of the shared menu head, as the answer's proposal (`A`).
+- **The fixture changed with it, and in two ways that matter.** (1) It now admits `one` and
+  `three` first (`nominated_forms`), because the reader otherwise cuts each utterance as one unit
+  and neither answer is a known word. (2) It adds the generate rows of
+  `layer.chooser.menu_head` to the parameters it watches. A probe on `7b65a73a41` shows only
+  those rows carry the proposal: one commit, `A` absolute sum 3154.82 on the menu-head rows,
+  exactly 0 on `chooser.generate_embedding`, and no `A` entry at all on the four
+  `feature_projection` parameters. Of the six watched tensors only the menu-head rows changed.
+- **The `[False]` case was reversed, not kept.** Before `9954b81936` both cases asserted that the
+  answer moves the policy. Now `[False]` (`has_supervised_outputs=False`) asserts an empty answer
+  mask, no `A` proposal and no change. That follows `Data.what` refusing labels on an unsupervised
+  split, but it is a different claim from the one the test made at `bd09012195`.
+- **What is still not covered.** `terminal_targets` skips any answer of more than one word and any
+  word not yet admitted, so a multi-word answer under the two-way pump still gives the generate
+  policy nothing. The five parameters `LanguageSpace.generate_parameters()` returns are not moved
+  by any answer in this fixture.
+- **Minimal recommendation.** No fix is needed for the test. If the dedicated generate parameters
+  are meant to learn from answers, that needs its own test: the present one would pass with them
+  frozen. A multi-word answer case would state the remaining gap.
+
+`RUN_SLOW=1 .venv/bin/python -m pytest test/test_output_walk.py -q`: 27 passed, 4 failed. The four
+are behind the slow gate and so are not in the ordinary count; I did not bisect them:
+
+| test | failure |
+|---|---|
+| `test_output_ignores_input_derivation_on_conceptual_slots` | `AttributeError: 'SubSpace' object has no attribute '_concept_ids'` |
+| `test_question_conditioner_optimizer_steps_both_widths` | `assert 0 == 1`: the conditioner weight is in no optimizer group (the local session has none) |
+| `test_compiled_understanding_captures_explicit_sentence_products` | the same `_concept_ids` error, raised inside the compiled forward (`bin/SentenceField.py:37`) |
+| `test_packed_recall_observes_captured_sentence_programs` | `ImportError: cannot import name '_stage_packed' from 'test_reverse_traversal'` |
+
+### Stage 5: one near-tied choice decides all 52 documents
+
+`.venv/bin/python test/stage5_round_trace.py --trace <file> --out <dir> --stage5 bind --seed <trial> --epochs 1 --batch-size 4 --normalize-concepts --two-way-pump --unexplained-mass [--four-cortices]`
+runs `test/identity_measurement.py` unchanged and also records every compose round, in training
+and held out. 494 training and 52 held-out documents per run; resolved / correct of 52:
+
+| trial | mode | result | held-out `bind` | `bind` logit at the deciding round | lead over the best other action | rank |
+|---|---|---|---|---|---|---|
+| 391565063 | default | 52 / 28 | 164 of 164 | not recorded finely | | |
+| 1066858470 | default | 52 / 28 | 164 of 164 | not recorded finely | | |
+| 535266793 | default | 52 / 28 | 164 of 164 | -0.00024 | +0.00030 | 1 |
+| 535266793, run again | default | 52 / 28, every action of all 276 calls identical | 164 of 164 | -0.00024 | +0.00030 | 1 |
+| 521935351 | four cortices | 52 / 28 | 164 of 164 | not recorded finely | | |
+| 300800505 | default | 52 / 28 | 164 of 164 | -0.00024 | +0.00259 | 1 |
+| 1386014470 | default | 52 / 28 | 164 of 164 | -0.00023 | +0.00355 | 1 |
+| 792674102 | default | 52 / 28 | 164 of 164 | -0.00019 | +0.00611 | 1 |
+| **2078061394** | default | **0 / 0** | 0 of 164 | -0.01185 | **-0.00214** | 14 |
+| 791901888 | four cortices | 52 / 28 | 164 of 164 | -0.01237 | +0.00043 | 1 |
+| 875878388 | four cortices | 52 / 28 | 164 of 164 | -0.00047 | +0.01111 | 1 |
+| 1887214225 | four cortices | 52 / 28 | 164 of 164 | -0.00049 | +0.01281 | 1 |
+
+Eleven distinct draws, ten resolve everything (default 6 of 7, four cortices 4 of 4), one
+resolves nothing; no errors. The first three trials and 521935351 are the ones that failed on
+`98cd4b8e98`. They do not fail now, because since `9954b81936` the member draws come from the
+trial number: an old trial number is a new draw. The seven new trial numbers were drawn with
+`secrets.randbelow(2**31)`. Runs took 640 to 1,065 s, four to eight at a time.
+
+- **A trial now replays exactly.** Trial 535266793 run twice gave the same action in every round
+  of all 235 training and 41 held-out calls. The run-to-run variation of the earlier rounds is
+  gone; what remains is variation between draws.
+- **Correction to the earlier receipts: the action is `bind`, not `recall`.** The action the good
+  draws take once per held-out sentence is action 32, the compose rule `bind` (`data/complete.grammar`).
+  `recall`, `is-a`, `has-a` and `define` are thought rules and are not on this menu. The earlier
+  scratch driver named the compose actions from the wrong list. Menu order: `look`, `done`, 18
+  fragments, 20 binary rules, 17 unary rules, `enqueue` (57), 18 tree operators; 76 is the idle
+  column.
+- **Held out, every sentence follows one script.** The reader is greedy (`Attention.stage_choices`
+  takes the argmax when the temperature is 0). Each sentence: open, `enqueue`, then `enqueue` and
+  one binary rule in turn, one more binary rule, then either `bind` and a filler to the cap, or
+  the filler alone. The rules differ between draws (`whole`, `modifier`, `internalIdentity`,
+  `surface`, `externalIdentity`, `part`; fillers `connected`, `surface`, `lower`, `marker`,
+  `measure`, `implies`, `underlap`). They do not matter to the score. Whether `bind` is taken does.
+- **The deciding round does not look at the sentence.** At the second round after a sentence's
+  last `enqueue`, the logit of `bind` and its lead are the same to five digits on all 164
+  held-out sentences of a run (the table gives one number per run because the minimum and the
+  maximum agree). So one comparison is made 164 times with one outcome. That is why a run is 52
+  of 52 or 0 of 52 and never between.
+- **That comparison is a near tie.** `bind` wins by 0.0003 to 0.013 in the good draws and loses by
+  0.002 in the bad one, among 39 legal actions whose median logit at that round is about -0.016
+  (lowest -0.05 to -0.29). The widest spread of legal logits at any round of any run is 0.23 to
+  0.37. `bind` sits at one of two levels there: about -0.0002 to -0.0005 (five draws) or about
+  -0.012 (two draws). The bad draw, 2078061394, is at the low level and loses. Trial 791901888 is
+  at the same low level and passes only because every other action was 0.0004 lower still. So
+  two of the seven finely recorded draws did not learn `bind` at that state, and one of the two
+  passed by luck.
+- **Training looks the same in good and bad draws.** Training draws each action at
+  `composeTemperature` 2 (`data/model.xml:132`). With logits this close that is a uniform draw:
+  the mean probability of the action taken is 0.026, about 1 in 38, from the first batch to the
+  last, in every run. `bind` is taken and runs 301 to 457 times in training in every run, 437
+  times in the bad one. Its lead in the rounds where it is legal goes above and below zero
+  throughout training in good and bad draws alike. I found no training event that separates them
+  and no point in the 494 documents where they part: the curriculum order is the same, each
+  run's action sequence differs from the first batch because it is sampled, and the first
+  observable difference that predicts the outcome is the sign of `bind`'s lead at the deciding
+  round after training.
+- **What I did not establish.** Which update puts `bind` at the high or the low level at that
+  state, and when. The trace cannot name the reader's state in training (random exploration rarely
+  reaches the held-out script's state), so I could not follow that one logit through training.
+  A probe of the fixed held-out script at intervals during training would show it, at the cost
+  of evaluating mid-training.
+- **Where the fix belongs: learning.** Evaluation reports faithfully what the policy prefers, and
+  the multi-draw count should stay. The representation is not at fault in the sense of a bad
+  cut: the choice is the same for every sentence. The policy is nearly flat after 494 documents:
+  the credit `bind` earns moves its logit by about 0.01, and the greedy reader then needs that
+  0.01 to beat 38 other actions, several of which drift by as much. Three things would each make the outcome
+  stop being a coin flip, for Alec and Codex to choose between: a larger or accumulated credit
+  for the rule that closes a sentence with a reference request; a penalty for filling the
+  remaining rounds with rules that fail or change nothing, so that the filler falls below `bind`;
+  or more training before the measurement. None should pin a generator.
+- **For reporting.** `test/stage5_round_trace.py --summarize <traces>` prints `bind`'s logit, lead
+  and rank at the deciding round. The lead is a continuous measure of how close a draw came, where
+  resolved / correct only says which side it fell. A bar such as "lead above 0.01 on every draw"
+  would show progress that 10 of 11 against 13 of 16 cannot.
+
+### Default-path silence: one shared weight silences every word
+
+`.venv/bin/python bin/Teacher.py --model data/MM_early.xml --output <dir> --gate --epochs 2 --min-age 1.00 [--four-cortices]`:
+both students passed the gate at age 1.00 (exit 0, 153 s and 149 s of course time).
+`.venv/bin/python test/check_trained_silence.py <dir>`: exit 0 on the four-cortices student
+(`7` returned `''`, echo 19 of 19); exit 1 on the default student at
+`assert model.attention_network.cortex is not None`, as recorded before.
+
+`.venv/bin/python test/audit_trained_silence.py <dir>` gives the same twelve lessons of `7` with
+the answer `''` without that assertion, then puts each moved parameter back alone, and keeps each
+alone:
+
+| | default | four cortices |
+|---|---|---|
+| `7` echoed before the lessons | yes | yes |
+| echo before the lessons | 19 / 19 | 19 / 19 |
+| `7` silent after 12 lessons | yes | yes |
+| echo after 12 lessons | **0 / 19** | 19 / 19 |
+| parameters moved | 22 | 17 |
+| the one that carries the silence | `motor_network.temporal_selection` `[8, 2]`: 1 element, by 0.008776 (0.61 of the tensor's norm) | `attention_network.motor.content` `[4096]`: 2 elements, largest 0.016 |
+| that one put back, all else kept | `7` echoed again, echo 19 / 19 | `7` echoed again, echo 19 / 19 |
+| that one kept, all else put back | `7` silent, echo 0 / 19 | `7` silent, echo 19 / 19 |
+| any other single parameter put back | no change (silent, 0 / 19), all 21 | no change (silent, 19 / 19), all 16 |
+
+- **Root cause: shared weight, by construction.** On the default path a silence lesson is taught in
+  `Articulation.Temporal.loss` (`bin/Articulation.py:331` to `362`). With no cortex,
+  `temporal_silence = silence`, so the error `-sigmoid(scores)` is added to
+  `motor_network.temporal_selection` at the row of the temporal context. That row is indexed by
+  context (present or previous source), not by the word read. Lowering it lowers the selection of
+  the present source for every word, so twelve lessons on `7` silence all 19 echo words. One
+  element of an 8 by 2 tensor is the whole effect, in both directions.
+- **Both effects arrive at the same lesson.** With the score read after each lesson
+  (`audit_trained_silence.py <dir> interleave`), the default student echoes `7` and 19 of 19
+  through lesson 7, and from lesson 8 on `7` is silent and echo is 0 of 19. There is no lesson at
+  which `7` is silent and the others still speak.
+- **Why four cortices is spared.** `fb71ac5d52` routes a lone word's silence away from that weight
+  (`temporal_silence = silence & competing`) to `SummitMotor.teach`, which lowers
+  `motor.content` at the address of the word that was read (`bin/AttentionRF.py`). The default
+  path has no such addressed inhibitor: `motor.content` is installed only when a cortex exists
+  (`bin/AttentionNetwork.py:899`).
+- **So of the three candidate causes** it is shared weight interference, and the reason it is
+  shared is the missing per-source address that the Summit motor has. It is not a fault of
+  `check_trained_silence.py`: with its assertion removed the script's own two assertions report
+  the failure correctly (`result['passed'] == 1` holds, `score['passed'] == 19` does not).
+- **Minimal recommendation.** A decision first: is the default path still meant to learn silence?
+  If not, keep the check's assertion and say so in its docstring. If so, the default path needs
+  an addressed inhibitor of its own, keyed by the percept read as `motor.content` is, and the
+  lone-word case must stop writing to `temporal_selection`; then drop the assertion so the check
+  covers both. Either change touches the motor path and needs `make submit` on ArborStudio.
+
+### CPU verification on `7b65a73a41`
+
+`.venv/bin/python -m pytest test/<file> -q -p no:cacheprovider`, one file at a time:
+
+| file | passed | failed | skipped |
+|---|---|---|---|
+| `test_push_gate.py` | 11 | 0 | 0 |
+| `test_doc_links.py` | 160 | 0 | 0 |
+| `test_document_covers.py` | 12 | 0 | 0 |
+| `test_item135_symbol_access.py` | 2 | 0 | 0 |
+| `test_motor_cortex.py` | 12 | 0 | 0 |
+| `test_four_cortices.py` | 18 | 0 | 0 |
+| `test_output_walk.py` | 26 | 0 | 5 |
+
+241 passed, 0 failed, 5 skipped (the slow gate).
+
+**Brick 1 `first_flip` was not run.** Every replay engine of `test/check_ring_parity.py` runs
+its replay half on MLX (`MODEL_COMPILE` is `mlx`, `mlx-native` or `mlx-brick`), and this
+checkout's `.venv` has no `mlx` package (`ModuleNotFoundError: No module named 'mlx'`). I did not
+install one. Whether the tick-1 `Pump clocks` divergence at Brick 1 reproduces on CPU unfused MLX
+is therefore still open from here.
