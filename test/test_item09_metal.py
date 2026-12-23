@@ -33,3 +33,18 @@ def test_disabled_benchmark_uses_same_device_cut(monkeypatch):
     raw = torch.tensor([[97, 32, 98, 46, 0], [32, 99, 32, 32, 100]])
     expected = PropertySpace._device_unit_tiling(enabled, raw, padded=True)
     torch.testing.assert_close(Meronomy.percept_span_table(raw), expected, rtol=0, atol=0)
+
+
+def test_hardware_cases_share_the_run_trial(tmp_path):
+    import secrets
+    from item10_graduation import cases
+    from learning_factorial import cells
+
+    trial = str(secrets.randbits(32))
+    jobs = {name: command for name, _, command in cases(tmp_path, trial)}
+    assert {'hubs', 'placement', 'factorial', 'baseline', 'candidate'} <= jobs.keys()
+    for command in jobs.values():
+        for flag in ('--seed', '--trial'):
+            if flag in command:
+                assert command[command.index(flag) + 1] == trial
+    assert {key for key, _ in cells()} == {f'1{i:03b}' for i in range(8)}

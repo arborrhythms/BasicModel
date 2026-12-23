@@ -9,9 +9,9 @@ import sys
 
 
 def cases(root, trial):
-    # Replay the published divergence trial. Learning arms use fresh paired entropy.
+    # Pair all arms within one fresh run.
     parity = ['test/check_ring_parity.py', '--batch-size', '2', '--depth', '2',
-              '--rounds', '32', '--trial', '1958787893']
+              '--rounds', '32', '--trial', str(trial)]
     for engine, flags in (
         ('mlx-native', '--dynamic --parallel-wff --compare-drain --audit-learning '
                        '--sigma-order 0 --audit-sigma-steps 256 --audit-coverage'),
@@ -27,7 +27,7 @@ def cases(root, trial):
         '--audit-sigma-steps', '256', '--audit-coverage', '--out', str(root/'historical-drain')]
 
     bench = ['test/bench_tree_pump.py', '--batch-size', '48', '--sentences-per-brick', '4',
-             '--seed', '1', '--sigma-pi-cost-critic']
+             '--seed', str(trial), '--sigma-pi-cost-critic']
     warm = ['--prewarm-native', '--require-warm']
     native = dict(MODEL_COMPILE='mlx-native', MLX_MAX_FUSE_DISTANCE='8',
                   BASICMODEL_MLX_SUPERSTEP='4', BASICMODEL_MLX_EVAL_EVERY='16',
@@ -60,15 +60,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', required=True, type=Path)
     parser.add_argument('--dry-run', action='store_true')
+    parser.add_argument('--only', nargs='+', help='Run selected hardware cases in suite order')
     args = parser.parse_args()
     root = args.out.resolve()
     trial = str(secrets.randbits(32))
+    jobs = list(cases(root, trial))
+    if args.only:
+        unknown = set(args.only) - {name for name, _, _ in jobs}
+        if unknown:
+            parser.error(f'Unknown cases: {sorted(unknown)}')
+        jobs = [job for job in jobs if job[0] in args.only]
     if not args.dry_run:
         if os.getenv('BASICMODEL_DEVICE') != 'mps' or os.getenv('MODEL_AMP') != 'bf16':
             parser.error('ArborStudio requires explicit MPS bf16')
         root.mkdir(parents=True, exist_ok=False)
     results = {}
-    for name, settings, command in cases(root, trial):
+    for name, settings, command in jobs:
         print(name, settings, *command, flush=True)
         if args.dry_run:
             continue
