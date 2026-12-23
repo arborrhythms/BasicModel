@@ -18,3 +18,4 @@ typst
 tylax
 nbclient
 ipykernel
+mlx; sys_platform == "darwin"
