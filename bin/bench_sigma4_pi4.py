@@ -8,7 +8,7 @@ peak MPS memory, and compile time across:
   - Pi4 (factor-only CGLS)
   - SelectedSigma (unit_solve) vs SparseSigma4 (CGLS)
   - SparsePiLDU (unit_solve) vs SparsePi4 (CGLS)
-  - MeaningAction (naive=True solve_ex) vs MeaningAction (Householder PCG)
+  - SigmaPiVerb tied inverse and masked round-trip error
   - SigmaPi4Stack
 
 Run on ArborStudio.local (MPS):
@@ -363,65 +363,34 @@ def bench_sparse_ldu(device: torch.device, compile_mode: bool) -> list[dict]:
 
 
 def bench_meaning_action(device: torch.device, compile_mode: bool) -> list[dict]:
-    from MeaningKernels import MeaningAction
+    from MeaningKernels import SigmaPiVerb
 
     rows = []
     for size, batch, label in ((64, 16, "action-64"), (256, 8, "action-256")):
-        torch.manual_seed(3)
-        act_naive = MeaningAction(2 * size, capacity=8, reflections=4).to(device)
-        act_naive.naive = True
-        act_pcg = MeaningAction(2 * size, capacity=8, reflections=4).to(device)
-        act_pcg.load_state_dict(act_naive.state_dict())
-        act_pcg.naive = False
+        action = SigmaPiVerb(2 * size, capacity=8, reflections=4).to(device)
         with torch.no_grad():
-            act_naive.readout.normal_(0.0, 0.5)
-            act_naive.groups.vectors.normal_(0.0, 1.0)
-            act_pcg.load_state_dict(act_naive.state_dict())
+            action.readout.normal_(0., .5)
+            action.groups.vectors.normal_()
+            before = torch.rand(batch, 2 * size, device=device)
+            before.masked_fill_(torch.rand_like(before) < .2, 0.)
+            verb = torch.randn_like(before)
+            group = torch.arange(batch, device=device) % 8
+            after = action(before, verb, group=group)
+            restored = action(after, verb, group=group, inverse=True)
+            error = float((restored - before).norm() / before.norm().clamp_min(1e-8))
+        after.requires_grad_()
 
-        val = (torch.rand(batch, 2 * size, device=device) * 0.4 + 0.3).requires_grad_(True)
-        # Mask out 20% of coordinates cleanly
-        with torch.no_grad():
-            mask = torch.rand_like(val) > 0.2
-            val.data.mul_(mask)
-        verb = torch.randn(batch, 2 * size, device=device)
-        group = torch.arange(batch, device=device) % 8
-        with torch.no_grad():
-            r_ref = act_naive(val, verb, group=group, inverse=True)
-            r_pcg = act_pcg(val, verb, group=group, inverse=True)
-            rel_err = float((r_pcg - r_ref).norm() / r_ref.norm().clamp_min(1e-8))
+        def reverse():
+            _zero_grads(after, *action.parameters())
+            return action(after, verb, group=group, inverse=True).sum()
 
-        def run_naive():
-            _zero_grads(val, *act_naive.parameters())
-            return act_naive(val, verb, group=group, inverse=True).sum()
-
-        def run_pcg():
-            _zero_grads(val, *act_pcg.parameters())
-            return act_pcg(val, verb, group=group, inverse=True).sum()
-
-        candidates = [
-            ("MeaningAction (Householder PCG-10)", run_pcg, round(rel_err, 7)),
-        ]
-        if not compile_mode:
-            candidates.insert(0, ("MeaningAction (naive solve_ex)", run_naive, None))
-        for name, fn, err in candidates:
-            try:
-                stats = _bench_fn(fn, device, compile_inductor=compile_mode)
-                rows.append({
-                    "group": "meaning_action",
-                    "shape": label,
-                    "backend": "inductor" if compile_mode else "eager",
-                    "variant": name,
-                    "rev_rel_err": err,
-                    **stats,
-                })
-            except Exception as exc:
-                rows.append({
-                    "group": "meaning_action",
-                    "shape": label,
-                    "backend": "inductor" if compile_mode else "eager",
-                    "variant": name,
-                    "error": repr(exc)[:180],
-                })
+        row = dict(group="meaning_action", shape=label, variant="SigmaPiVerb tied inverse",
+                   backend="inductor" if compile_mode else "eager", rev_rel_err=error)
+        try:
+            row.update(_bench_fn(reverse, device, compile_inductor=compile_mode))
+        except Exception as exc:
+            row["error"] = repr(exc)[:180]
+        rows.append(row)
     return rows
 
 
