@@ -267,62 +267,6 @@ def linear_cgls_solve_free(W: torch.Tensor, b: torch.Tensor, *,
     return _LinearCGLS.apply(W, b, x_mask, int(steps), float(damping))
 
 
-def householder_masked_pcg(apply_basis, w: torch.Tensor, chart: torch.Tensor,
-                           present: torch.Tensor, *, steps: int = 10) -> torch.Tensor:
-    """Solve-free Householder-preconditioned CG for coordinate-masked SPD actions.
-
-    Solves ``A_M x = chart`` where ``A_M(x) = Q diag(exp(w)) Q^T x`` on
-    ``present`` coordinates and identity on ``~present`` coordinates, using
-    preconditioner ``P^{-1}(r) = where(present, Q diag(exp(-w)) Q^T r_p, r)``
-    with only Householder reflector applications (no ``[size, size]`` matrix
-    materialization and no ``torch.linalg.solve_ex``).
-    A step is taken only while it lowers the preconditioned residual
-    ``r . P^{-1} r``. With ``k`` absent coordinates the iteration is exact
-    after ``k + 1`` steps; past that the residual is rounding noise, which
-    the preconditioner would amplify by ``exp(|w|)`` into the answer. A row
-    that stops improving keeps its answer for the remaining steps.
-    """
-    tiny = torch.finfo(chart.dtype).tiny
-    exp_pos = w.exp()[..., None, :]
-    exp_neg = (-w).exp()[..., None, :]
-
-    def apply_A(v: torch.Tensor) -> torch.Tensor:
-        vp = torch.where(present, v, torch.zeros_like(v))
-        hv = apply_basis(vp, transpose=True)
-        out = apply_basis(hv * exp_pos, transpose=False)
-        return torch.where(present, out, v)
-
-    def apply_precond(r: torch.Tensor) -> torch.Tensor:
-        rp = torch.where(present, r, torch.zeros_like(r))
-        hr = apply_basis(rp, transpose=True)
-        out = apply_basis(hr * exp_neg, transpose=False)
-        return torch.where(present, out, r)
-
-    # Exact in 0 steps when all coordinates are present or w == 0.
-    x = apply_precond(chart)
-    r = chart - apply_A(x)
-    z = apply_precond(r)
-    p = z
-    rz = (r * z).sum(dim=-1, keepdim=True)
-    live = torch.ones_like(rz, dtype=torch.bool)
-    for _ in range(int(steps)):
-        Ap = apply_A(p)
-        pAp = (p * Ap).sum(dim=-1, keepdim=True)
-        ok = live & (pAp > tiny) & (rz > tiny)
-        alpha = torch.where(ok, rz / torch.where(ok, pAp, 1.0), 0.0)
-        x_new = x + alpha * p
-        r_new = r - alpha * Ap
-        z_new = apply_precond(r_new)
-        rz_new = (r_new * z_new).sum(dim=-1, keepdim=True)
-        live = ok & (rz_new < rz)
-        beta = torch.where(live, rz_new / torch.where(live, rz, 1.0), 0.0)
-        x = torch.where(live, x_new, x)
-        r = torch.where(live, r_new, r)
-        p = torch.where(live, z_new + beta * p, p)
-        rz = torch.where(live, rz_new, rz)
-    return x
-
-
 # ---------------------------------------------------------------------------
 # Dense / rectangular 4-value Pi4 and Sigma4 (noise helper kept on SigmaPi4)
 # ---------------------------------------------------------------------------
@@ -1805,7 +1749,6 @@ __all__ = [
     "SparsePi4",
     "SparseSigma4",
     "cgls_solve_free",
-    "householder_masked_pcg",
     "smooth_lanes",
     "unit_apply_t",
 ]

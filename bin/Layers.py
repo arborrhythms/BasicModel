@@ -3293,8 +3293,8 @@ class GrammarLayer(Layer):
                 self.meaning_layout = (form_width, code_width)
                 width = code_width - form_width
                 if self.rule_name in ('change', 'modifier'):
-                    from MeaningKernels import MeaningAction
-                    self.meaning_action = MeaningAction(width,
+                    from MeaningKernels import SigmaPiVerb
+                    self.meaning_action = SigmaPiVerb(width,
                         capacity=int(TheXMLConfig.space('ConceptualSpace', 'verbGroups')),
                         reflections=int(TheXMLConfig.space('ConceptualSpace', 'verbBasisReflections')),
                         fit=float(TheXMLConfig.space('ConceptualSpace', 'verbGroupFit')),
@@ -20775,7 +20775,6 @@ _SIGMA_PI4_EXPORTS = frozenset({
     'SparsePi4',
     'SparseSigma4',
     'cgls_solve_free',
-    'householder_masked_pcg',
     'unit_apply_t',
 })
 

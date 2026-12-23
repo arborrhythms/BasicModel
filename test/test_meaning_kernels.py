@@ -82,19 +82,18 @@ def test_inverse_action_compiles_through_nested_control_flow_with_its_gradient()
         torch.testing.assert_close(found, wanted, atol=1e-9, rtol=1e-9)
 
 
-def test_inverse_action_reports_an_unsuccessful_solve(monkeypatch):
+def test_inverse_action_never_calls_a_linear_solver(monkeypatch):
     action = action_with_basis(4)
-    # Only the naive inverse (architecture.naive) solves; the default inverse
-    # is solve-free (660704b675), so the failed solve is the naive path's.
-    action.naive = True
-    solve = torch.linalg.solve_ex
-    def unsuccessful(*args, **kwargs):
-        value, info = solve(*args, **kwargs)
-        return value, torch.ones_like(info)
-    monkeypatch.setattr(torch.linalg, 'solve_ex', unsuccessful)
-    with pytest.raises(RuntimeError, match='inverse is singular'):
-        action(torch.full((1, 4), .3), torch.full((1, 4), .4), inverse=True,
-               object_value=torch.full((1, 4), .2), object_present=torch.ones(1, dtype=torch.bool))
+    def unexpected(*args, **kwargs):
+        raise AssertionError('verb inverse attempted a linear solve')
+    monkeypatch.setattr(torch.linalg, 'solve_ex', unexpected)
+    monkeypatch.setattr(torch.linalg, 'solve', unexpected)
+    x = torch.full((1, 4), .3)
+    args = dict(object_value=torch.full_like(x, .2), object_present=torch.ones(1, dtype=torch.bool))
+    with torch.no_grad():
+        action.readout.fill_(.4)
+    y = action(x, x, **args)
+    torch.testing.assert_close(action(y, x, inverse=True, **args), x)
 
 
 def test_an_explicit_numerical_width_does_not_inherit_a_paired_layout(paired):

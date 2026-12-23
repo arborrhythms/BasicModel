@@ -22,7 +22,6 @@ from Layers import (
     SparseSigma4,
 )
 from Legacy import GivensButterflyOrthogonal, SequentialHouseholder
-from MeaningKernels import MeaningAction
 
 
 def _device():
@@ -229,52 +228,32 @@ def test_sparse_pi4_and_sparse_sigma4_match_v3_without_unit_solve(monkeypatch):
     assert sig4.value.grad is not None and torch.isfinite(sig4.value.grad).all()
 
 
-def _pcg_and_naive_actions(size, dtype):
-    act_pcg = MeaningAction(2 * size, capacity=4, reflections=4).to(dtype)
-    act_pcg.naive = False
-    act_ref = MeaningAction(2 * size, capacity=4, reflections=4).to(dtype)
-    act_ref.naive = True
-    with torch.no_grad():
-        act_pcg.readout.normal_(0.0, 0.6)
-        act_pcg.groups.vectors.normal_(0.0, 1.0)
-        act_ref.load_state_dict(act_pcg.state_dict())
-    raw_val = (torch.rand(3, 2 * size) * 0.4 + 0.3).to(dtype)
-    # Test coordinate masking by zeroing some input entries
-    raw_val[1, 2] = 0.0
-    raw_val[1, size + 5] = 0.0
-    return act_pcg, act_ref, raw_val, torch.randn(3, 2 * size).to(dtype)
-
-
-def test_meaning_action_householder_pcg_matches_naive_solve_ex(monkeypatch):
-    size = 8
-    group = torch.tensor([0, 1, 2], dtype=torch.long)
-
-    # The whole spectrum, gains from exp(-4) to exp(4): the two solvers of one
-    # system agree. Double precision, because at that condition neither
-    # solver holds the bar in single precision.
-    act_pcg, act_ref, raw_val, verb = _pcg_and_naive_actions(size, torch.float64)
-    fwd = act_pcg(raw_val, verb, group=group, inverse=False)
-    torch.testing.assert_close(act_pcg(fwd, verb, group=group, inverse=True),
-                               act_ref(fwd, verb, group=group, inverse=True), rtol=1e-4, atol=1e-4)
-
-    # The way back returns what went in where the way out stays inside the
-    # cube: a gain of at most e on a chart of norm about one keeps every
-    # coordinate clear of the rails, where single precision holds no value.
-    act_pcg, act_ref, raw_val, verb = _pcg_and_naive_actions(size, torch.float32)
-    with torch.no_grad():
-        verb = verb / F.linear(verb, act_pcg.readout).abs().max().clamp_min(1.0)
-    fwd = act_pcg(raw_val, verb, group=group, inverse=False)
-    inv_pcg = act_pcg(fwd, verb, group=group, inverse=True)
-    inv_ref = act_ref(fwd, verb, group=group, inverse=True)
-    torch.testing.assert_close(inv_pcg, inv_ref, rtol=1e-4, atol=1e-4)
-    torch.testing.assert_close(inv_pcg, raw_val, rtol=1e-4, atol=1e-4)
-
+@pytest.mark.parametrize('dtype', (torch.float64, torch.float32))
+def test_delayed_verb_masked_inverse_matches_independent_bisection(monkeypatch, dtype):
+    from MeaningKernels import SigmaPiVerb
     _forbid_solves(monkeypatch)
-    fwd_g = fwd.detach().clone().requires_grad_(True)
-    inv_live = act_pcg(fwd_g, verb, group=group, inverse=True)
-    inv_live.sum().backward()
-    assert torch.isfinite(act_pcg.readout.grad).all()
-    assert torch.isfinite(act_pcg.groups.vectors.grad).all()
+    action = SigmaPiVerb(16, capacity=4).to(dtype)
+    with torch.no_grad():
+        action.readout.normal_(0., .6)
+        action.groups.vectors.normal_()
+    x = torch.rand(3, 16, dtype=dtype)
+    x[1, 2], x[1, 13], x[2, 4] = 0., 0., 1.
+    verb = torch.randn_like(x)
+    group = torch.tensor([0, 1, 2])
+    y = action(x, verb, group=group).detach()
+    lo, hi = torch.zeros_like(y), torch.ones_like(y)
+    with torch.no_grad():
+        for _ in range(56):
+            mid = (lo + hi) / 2
+            lower = action(mid, verb, group=group) < y
+            lo, hi = torch.where(lower, mid, lo), torch.where(lower, hi, mid)
+    actual = action(y, verb, group=group, inverse=True)
+    torch.testing.assert_close(actual, (lo+hi)/2, rtol=1e-4, atol=1e-4)
+    torch.testing.assert_close(actual, x, rtol=1e-4, atol=1e-4)
+    assert torch.equal(actual[x == 0], x[x == 0])
+    actual.sum().backward()
+    assert torch.isfinite(action.readout.grad).all()
+    assert torch.isfinite(action.groups.vectors.grad).all()
 
 
 # ---------------------------------------------------------------------------

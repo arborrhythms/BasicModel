@@ -246,8 +246,13 @@ class MeaningBasis(nn.Module):
         return householder(vectors), support
 
 
-class MeaningAction(nn.Module):
-    """Gain on each lane, in a carried phrase basis or the verb's group basis."""
+class SigmaPiVerb(nn.Module):
+    """Read a delayed state x and a phrase to predict the present.
+
+    The verb selects a convex sum of identity and a quadratic product
+    (x² or 1-(1-x)²). Its two evidence lanes share the coefficients but
+    neither supplies the other's state. The same weights read backwards.
+    """
     def __init__(self, width, *, capacity=24, reflections=4, fit=.1, modifier=False):
         super().__init__()
         if width <= 0 or width % 2:
@@ -259,11 +264,6 @@ class MeaningAction(nn.Module):
         # module through the phrase's retained source reference.
         object.__setattr__(self, 'object_basis', None)
         self.modifier = modifier
-        try:
-            from util import TheXMLConfig
-            self.naive = bool(TheXMLConfig.get('architecture.naive', default=False))
-        except Exception:
-            self.naive = False
 
     def bind_basis(self, basis):
         object.__setattr__(self, 'object_basis', basis)
@@ -275,11 +275,6 @@ class MeaningAction(nn.Module):
             torch._assert_async(~present.any(), 'a phrase carries an undeclared object basis')
             return None, None
         return value, present
-
-    def spectrum(self, verb):
-        raw = F.linear(verb, self.readout)
-        sparse = raw.sign() * (raw.abs() - .1).clamp_min(0)
-        return (raw + (sparse-raw).detach()).clamp(-4, 4)
 
     def basis(self, value, *, object_value=None, group=None, object_present=None):
         size = self.readout.shape[0]
@@ -297,79 +292,47 @@ class MeaningAction(nn.Module):
                 support = torch.where(object_present[..., None], support, True)
         return q, support
 
-    def _basis_action(self, chart, *, object_value=None, group=None,
-                      object_present=None, transpose=False):
-        # Forward action needs Q times two vectors, not every column of Q.
-        # Each saved intermediate is [..., 2, size], instead of [..., size,
-        # size]. The inverse below still constructs its restricted SPD solve.
+    def coefficients(self, verb, *, object_value=None, group=None, object_present=None):
+        # Retain the phrase/group basis as the coordinate system of the
+        # verb only. No change of basis or solve on a masked state.
+        object_value, object_present = self._carried_object(object_value, object_present)
+        raw = F.linear(verb, self.readout)
         if self.modifier:
-            group = torch.zeros((), dtype=torch.long, device=chart.device)
-        result = chart
+            group = torch.zeros((), dtype=torch.long, device=verb.device)
+        projected = raw
         if group is not None:
             vectors = self.groups.vectors.index_select(0, group.clamp(0, self.groups.capacity-1).reshape(-1))
             vectors = vectors.reshape(*group.shape, *self.groups.vectors.shape[1:])
-            selected = householder_action(chart, vectors, transpose=transpose)
-            result = torch.where((group >= 0)[..., None, None], selected, chart)
+            selected = householder_action(raw.unsqueeze(-2), vectors).squeeze(-2)
+            projected = torch.where((group >= 0)[..., None], selected, raw)
         if object_value is not None:
-            vectors, _ = self.object_basis.read(object_value)
-            selected = householder_action(chart, vectors, transpose=transpose)
-            result = selected if object_present is None else torch.where(
-                object_present[..., None, None], selected, result)
-        return result
+            vectors, support = self.object_basis.read(object_value)
+            selected = householder_action(raw.unsqueeze(-2), vectors).squeeze(-2) * support
+            projected = selected if object_present is None else torch.where(
+                object_present[..., None], selected, projected)
+        # Keep the slope strictly positive even at the endpoints.
+        bounded = projected.clamp(-4, 4)
+        return bounded / (1 + bounded.abs())
 
     def forward(self, value, verb, *, object_value=None, group=None,
                 object_present=None, inverse=False):
-        from Layers import cube_chart, cube_unchart
-        object_value, object_present = self._carried_object(object_value, object_present)
-        # Unknown groups and absent objects have exactly the identity basis.
-        # Eager evaluation need not build a dense matrix for that masked path.
-        # The compiled path retains the tensor-only general expression.
-        neutral_basis = object_value is None and group is None
-        if not self.modifier and neutral_basis:
-            w = self.spectrum(verb)
-            lanes = value.unflatten(-1, (2, -1))
-            chart = cube_chart(lanes, bounded=False)
-            result = torch.where(lanes != 0, cube_unchart(chart * ((-w if inverse else w).exp()[..., None, :])), 0.).flatten(-2)
-            return exact_initial(value, result, (w == 0).all(-1, keepdim=True))
-        if inverse and self.naive:
-            q, allowed = self.basis(value, object_value=object_value, group=group,
-                                    object_present=object_present)
-        else:
-            allowed = torch.ones_like(value[..., :self.readout.shape[0]], dtype=torch.bool)
-            if object_value is not None:
-                allowed = object_value.unflatten(-1, (2, self.readout.shape[0])).ne(0).any(-2)
-                if object_present is not None:
-                    allowed = torch.where(object_present[..., None], allowed, True)
-        w = self.spectrum(verb) * allowed
-        size = w.shape[-1]
-        lanes = value.unflatten(-1, (2, size))
-        present = lanes.ne(0)
-        chart = torch.where(present, cube_chart(lanes, bounded=False), 0.)
-        basis = dict(object_value=object_value, group=group, object_present=object_present)
+        from Layers import assert_cube
+        assert_cube(value)
+        w = self.coefficients(verb, object_value=object_value, group=group,
+                              object_present=object_present).unsqueeze(-2)
+        x = value.unflatten(-1, (2, -1))
         if inverse:
-            if self.naive:
-                # Debug-only naive path: dense SPD matrix + torch.linalg.solve_ex.
-                action = (q * w.exp()[..., None, :]) @ q.transpose(-1, -2)
-                mask = present[..., :, None] & present[..., None, :]
-                restricted = torch.where(mask, action[..., None, :, :], 0.) + torch.diag_embed((~present).to(value))
-                solved, info = torch.linalg.solve_ex(restricted, chart[..., None], check_errors=False)
-                torch._assert_async((info == 0).all(), 'meaning action inverse is singular')
-                changed = solved[..., 0]
-            else:
-                from SigmaPi4 import householder_masked_pcg
-                changed = householder_masked_pcg(
-                    lambda v, transpose=False: self._basis_action(v, transpose=transpose, **basis),
-                    w,
-                    chart,
-                    present,
-                    steps=10,
-                )
+            # Rationalized small root of y = (1+w)x - wx². This form
+            # remains defined at w=0 and avoids cancellation near zero.
+            # Reflect the upper half to retain exact ones at the rail.
+            upper = x > .5
+            y = torch.where(upper, 1 - x, x)
+            k = torch.where(upper, -w, w)
+            root = 2 * y / (1 + k + ((1 + k).square() - 4 * k * y).sqrt())
+            result = torch.where(upper, 1 - root, root)
         else:
-            projected = self._basis_action(chart, transpose=True, **basis)
-            changed = self._basis_action(projected*w.exp()[..., None, :], **basis)
-        result = torch.where(present, cube_unchart(changed), 0.).flatten(-2)
-        result = torch.where(allowed[..., None, :].expand_as(lanes).flatten(-2), result, value)
-        return exact_initial(value, result, (w == 0).all(-1, keepdim=True))
+            result = x + w * (x * (1 - x))
+        return assert_cube(result.flatten(-2))
 
     def teacher(self, before, observed, verb, **basis):
         """Score both directions of one observed transition with the same verb weights."""
@@ -378,6 +341,10 @@ class MeaningAction(nn.Module):
         forward = distance(self(before, verb, **basis), observed, before)
         backward = distance(self(observed, verb, inverse=True, **basis), before, observed)
         return (forward + backward) * .5
+
+
+# Older callers import the grammar operator by its former name.
+MeaningAction = SigmaPiVerb
 
 
 class HouseholderTemporalVerb(nn.Module):

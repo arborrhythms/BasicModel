@@ -2843,13 +2843,20 @@ composition.
 **Operations on meaning, centroids on form**. Every
 grammar and logical operation acts on the meaning block, in conceptual space
 (`GrammarLayer.compose_blocks`). The logical operations keep the
-exact rules above. `MeaningAction` is the learned map $Q\,\mathrm{diag}(e^{w})\,Q^{\top}$
-on each lane, split between operators ("MeaningAction has to be an operator so that verbs can actually choose it"):
-`change(NP, VP)`, the verb phrase's action on its subject, and `modifier`
-apply the gain $w$ read from the phrase or the modifier word, `modifier` in
-one shared basis; `verb(VP, NP)` gives the verb phrase its basis $Q$, the
-Householder reflections read from the noun phrase's meaning, and the phrase
-keeps its gain. A phrase made by `preposition` modifies a verb phrase by the
+exact rules above. `SigmaPiVerb` reads the delayed state $x$ at $T-1$ and
+predicts the present at $T_0$. Each lane reads the same verb coefficients
+independently. The product $x(1-x)$ and the weighted sum $x+w x(1-x)$
+preserve absence and unit evidence. Equivalently this mixes identity with
+$x^2$ for a negative coefficient or $1-(1-x)^2$ for a positive one.
+The verb readout in the phrase basis gives $r$ (bounded to $[-4,4]$),
+with $w=r/(1+|r|)$. The slope stays positive. The inverse takes the
+smaller quadratic root on the lower half and uses symmetry on the upper
+half. Both directions score the same observed pair.
+
+`change(NP, VP)` applies the phrase to its subject. `verb(VP, NP)` supplies
+the object basis through its retained reference. A group supplies the
+fallback basis and `modifier` shares one basis. The reflections act only
+on verb coefficients. A phrase made by `preposition` modifies a verb phrase by the
 same `verb` operation. `add`, `subtract`, `multiply` and `divide` compute in
 the atanh/tanh chart, on concept points only, never on codes ("arithmetic do not operate on the codes: that would break codebook lookup").
 Every other grammatical
@@ -3351,7 +3358,7 @@ raises. Free generation checks each candidate in its own proposed object's
 basis and verb group. A proposed verb phrase supplies its object through the
 bounded native decomposition over supplied concepts; a lexical verb has no
 object. Kept and free paths share the declared verb-group lookup. Missing
-objects and unknown groups follow MeaningAction's identity-basis rule. Pair
+objects and unknown groups follow SigmaPiVerb's identity-basis rule. Pair
 ranking, the selected inverse and recomposition use the same proposed context,
 without reading an input journal, live STM or desired output. The proposals are
 temporary tensors of the walk and allocate no memory row.
@@ -3638,7 +3645,7 @@ substrate declarations; the default keeps the parallel body.
 The operators `data/complete.grammar` keeps, and the rule of each, are in
 [Language](Language.md#the-operators). Among them, the four
 connectives become two, `intersection` and `union`; `change`, `verb` and `modifier`
-share `MeaningAction` ("Operations on meaning, centroids on form" above);
+share `SigmaPiVerb` ("Operations on meaning, centroids on form" above);
 `lift` and `lower` take one operand; `marker` (below) takes the place of
 `compound_unary`; and in thought `define` writes two relations, `part` each
 way, and `isWhole(a, b)` is `isPart(b, a)`.

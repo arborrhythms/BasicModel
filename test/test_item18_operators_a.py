@@ -234,7 +234,15 @@ def test_69_76_78_split_keeps_the_fixed_action_and_its_reverse(monkeypatch):
             ('object', phrase, (1, 2), dict(object_value=obj, object_present=torch.tensor([True]), group=torch.tensor([0]))),
             ('group', v, (1, 1), dict(group=torch.tensor([0])))):
         parent = change.compose_blocks(change.compose, left, current, counts=counts, action_context=context)
-        torch.testing.assert_close(parent, torch.tensor(fixture[name+'_parent'], dtype=torch.float64), rtol=0, atol=1e-15)
+        # The form centroid stays fixed. Check the new temporal relation
+        # independently with the dense phrase basis and expanded polynomial.
+        expected = torch.tensor(fixture[name+'_parent'], dtype=torch.float64)
+        from test_sweep_basis_action import dense_action
+        basis = dict(context)
+        if 'object_value' in basis:
+            basis['object_value'] = obj[:, 12:]
+        expected[:, 12:] = dense_action(change.meaning_action, left[:, 12:], current[:, 12:], **basis)
+        torch.testing.assert_close(parent, expected, rtol=0, atol=1e-15)
         reverse = change.reverse_blocks(parent, current, counts=counts, action_context=context)
         for value, expected in zip(reverse, fixture[name+'_reverse']):
             torch.testing.assert_close(value, torch.tensor(expected, dtype=torch.float64), rtol=0, atol=1e-15)

@@ -28,17 +28,12 @@ def test_reflection_action_matches_dense_product_and_all_gradients(transpose):
 
 
 def dense_action(action, value, verb, **basis):
-    from Layers import cube_chart, cube_unchart
     q, allowed = action.basis(value, **basis)
-    w = action.spectrum(verb) * allowed
-    lanes = value.unflatten(-1, (2, -1))
-    present = lanes.ne(0)
-    chart = torch.where(present, cube_chart(lanes, bounded=False), 0.)
-    projected = (q.transpose(-1, -2)[..., None, :, :] @ chart[..., None])[..., 0]
-    changed = (q[..., None, :, :] @ (projected*w.exp()[..., None, :])[..., None])[..., 0]
-    result = torch.where(present, cube_unchart(changed), 0.).flatten(-2)
-    result = torch.where(allowed[..., None, :].expand_as(lanes).flatten(-2), result, value)
-    return MeaningKernels.exact_initial(value, result, (w == 0).all(-1, keepdim=True))
+    raw = torch.nn.functional.linear(verb, action.readout)
+    weight = ((q @ raw.unsqueeze(-1)).squeeze(-1) * allowed).clamp(-4, 4)
+    w = (weight / (1 + weight.abs())).unsqueeze(-2)
+    x = value.unflatten(-1, (2, -1))
+    return ((1+w)*x - w*x.square()).flatten(-2)
 
 
 @pytest.mark.parametrize('modifier', [False, True])
