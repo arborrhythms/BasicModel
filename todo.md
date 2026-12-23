@@ -170,6 +170,7 @@ Standing rules:
   - Open bugs & test hygiene moved to [FutureWork (Claude)](doc/FutureWork.md#deferred-bugs-and-test-hygiene-from-items-10-and-05-assigned-to-claude-2026-12-20).
 
 - **0.9. [Intension/Extension Duality, Explicit `project()` (`k:k`) & Imagination](doc/plans/2026-12-21-intension-extension-duality-and-imagination.md)** *(next item after Item 1.0 closes)*:
+  - [ ] [Build the Attention Cortex during Ascent, choose grammar once at the Summit and execute the tree during Descent](doc/plans/2026-12-23-ascent-summit-and-tree-descent.md). Preserve lag-one timing and verify serial parity and GPU overlap.
   - [ ] Align word-tree and object-tree orders (`k:k` above flat lexical leaves) across `interpret()` / `symbolize()`; unify serial and parallel evaluation on canonical `STMChunks[IDEA]` / `STMChunks[READY]`.
   - [ ] Add explicit unary **`project()`** (`1 → 1`, `orders="k:k"`) with per-lane `(for, against)` von Neumann neighbor projection (top-`m`, no `WorldReceipts` writes, zero work on seated concepts, enabling `symbolize(project(x))` and `imagine(project(x))`).
   - [ ] Wire two-tick static-shape separate-operand descent for `graph_intersection` / `graph_union` and mereological extensions (`part`, `whole`, `overlap`, `underlap`, `complement`, `connected`, identities), plus empty-extension **Project → Imagine → Examine** with waking `alpha = 0` isolation and predicate-override conflict handling.
