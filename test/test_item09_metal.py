@@ -109,3 +109,22 @@ def test_pi_journal_separates_sample_changes_from_sum_rounding():
     assert error[key]['peak_index'] == [1]
     assert error[key]['sum_of_sample_deltas'] == 0.
     assert error[key]['accumulation_delta'] == .125
+
+
+def test_invalid_pi_and_contender_audits_fail_before_starting_workers(tmp_path, monkeypatch, capsys):
+    import sys
+    import pytest
+    from check_ring_parity import main
+
+    for options, diagnostic in [
+        (['--audit-pi-order', '2'], 'requires --audit-sigma-steps'),
+        (['--audit-contenders', '12', '15'], 'and --audit-coverage'),
+        (['--audit-coverage', '--audit-contenders', '1', '1'], 'distinct nonnegative'),
+        (['--audit-coverage', '--audit-contenders', '-1', '0'], 'distinct nonnegative'),
+    ]:
+        out = tmp_path / 'audit'
+        monkeypatch.setattr(sys, 'argv', ['check_ring_parity', '--out', str(out), *options])
+        with pytest.raises(SystemExit) as error:
+            main()
+        assert error.value.code == 2 and diagnostic in capsys.readouterr().err
+        assert not out.exists()

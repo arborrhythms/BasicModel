@@ -387,21 +387,24 @@ def execute(args, sequential):
                 note('consume', (index, pushed, covered, (own > 0).sum(1), (out > 0).sum(1)), -1)
                 return out, covered
 
-            # Observe the two contenders from the published drain failure.
+            # Observe the requested contenders without changing the decision.
             # Keep raw scores out of the decision path and the digest.
             from Spaces import ConceptualSpace
             strongest = ConceptualSpace.strongest_concept
 
             def competition(evidence, rows, ids, live, capacity, *, support=None):
                 peak = strongest(evidence, rows, ids, live, capacity, support=support)
-                if support is not None and evidence.size(0) and evidence.size(2) >= 2:
+                first, second = args.audit_contenders
+                if support is not None and evidence.size(0) and evidence.size(2) > max(first, second):
                     valid = (rows >= 0) & (rows < capacity)
                     if valid.ndim == 1:
                         valid = valid[:, None]
-                    score = evidence[..., :2, :].detach().clamp_min(0).sum(-1)
+                    pair = torch.stack((evidence[:, :, first], evidence[:, :, second]), 2)
+                    score = pair.detach().clamp_min(0).sum(-1)
                     power = score.masked_fill(~valid[..., None], 0.).amax(0)
-                    note('competition', (*live[:, :2].float().unbind(1), *power.unbind(1),
-                                         *support[:, :2].unbind(1), peak.place.float()), -1)
+                    note('competition', (live[:, first].float(), live[:, second].float(),
+                                         *power.unbind(1), support[:, first], support[:, second],
+                                         peak.place.float()), -1)
                 return peak
 
             ConceptualSpace.strongest_concept = staticmethod(competition)
@@ -562,6 +565,7 @@ def execute(args, sequential):
                     raise RuntimeError('no coverage gates observed')
                 competition = learning.pop(journal + 'competition', None)
                 if competition is not None:
+                    gates['contenders'] = args.audit_contenders
                     gates['competition'] = competition[:count].cpu().tolist()
                 phase = 'sequential' if sequential else 'replay'
                 (args.out / f'{phase}-coverage-{len(records)}.json').write_text(json.dumps(gates))
@@ -693,6 +697,8 @@ def main():
         'recorded', 'reference', 'reference-brick', 'resident-cpu', 'stages-cpu', 'scan-cpu', 'mlx-native', 'mlx-brick', 'inductor-round', 'inductor-brick'))
     p.add_argument('--audit-coverage', action='store_true',
                    help='journal per-lane illumination and overlap decisions alongside order-zero samples')
+    p.add_argument('--audit-contenders', type=int, nargs=2, metavar=('FIRST', 'SECOND'),
+                   help='two zero-based candidate places to inspect with --audit-coverage')
     p.add_argument('--audit-frames', action='store_true',
                    help='compare orders.0 samples, proposals, gains and signed banks before support selection')
     p.add_argument('--audit-learning', action='store_true',
@@ -710,6 +716,11 @@ def main():
     p.add_argument('--trial',type=int)
     p.add_argument('--mode',choices=('sequential','replay'))
     args = p.parse_args()
+    if args.audit_contenders is not None:
+        if not args.audit_coverage or min(args.audit_contenders) < 0 or len(set(args.audit_contenders)) != 2:
+            p.error('--audit-contenders needs two distinct nonnegative places and --audit-coverage')
+    else:
+        args.audit_contenders = [0, 1]
     if args.audit_pi_order is not None and not args.audit_sigma_steps:
         p.error('--audit-pi-order requires --audit-sigma-steps')
     if args.unfused_mlx and args.engine not in ('mlx-native', 'mlx-brick'):
