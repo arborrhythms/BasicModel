@@ -19029,3 +19029,16 @@ depths sent in the existing close transfer.
   and 17. All four reported zero graphs. These runs cover CPU only.
 - Gemini still needs to run the live ArborStudio age and speed gates before
   integration. Metal throughput and warm rebuilds remain unverified here.
+
+### ArborStudio `make age_gate speed_gate` for `codex/item09-attention-replaces-language-space` (`570bb81136`, 2026-12-23)
+
+Integrated `origin/codex/item09-attention-replaces-language-space` (`c2b75ac609`..`a01445be99`) via candidate branch `int/codex-item09-attention` (`570bb81136`):
+
+- **Local CPU test run & 1-line fix:** Initial run gave `255 passed, 1 failed, 6 skipped` in `205.35 s` (`test_output_walk.py::test_reverseoutput_evaluation_uses_its_policy_with_input_trace_present` hit `RuntimeError: size 64 vs 0` at `bin/Models.py:13793` because `c06073ed8b` emits empty `[B, 0, 2, 2]` `trace._parse_pairs`). Guarded with `if trace._parse_pairs.size(1):` in `bin/Models.py:13792`; re-run passed (`1 passed in 5.56 s`).
+- **ArborStudio `make age_gate` (`570bb81136`):** **PASS** (`99.47 s`, `achieved_age=1.0`, `speed=1.350`, `chart_speed=4.778`, `one word 8/8`, `recognise a form 8/8`, `test_echo_a_word_with_its_own_look 19/19`, `Felix 10/11`).
+- **ArborStudio `make speed_gate` (`570bb81136`):** **PASS** (`0` graphs, `0` program rebuilds, `0` warm MLX rebuilds):
+  - `B0`: **`300.20 w/s`** (`993` words in `3.308 s`, `rebuilt=False`)
+  - **`STEADY` (`B1–B9`):** **`257.83 w/s`** (`8,859` words in `34.360 s`; floor `246.08 w/s`; overall `228.31 w/s` across `9,852` words in `43.152 s`)
+  - `B1–B9` avg `exec=1.894 s`, avg `out=1.924 s`, max **`mlx_pk=3,950.0 MiB`** (`-101.5 MiB` vs `4,051.5 MiB` on `053e76d7ef`), max `alloc=3,019.7 MiB`, max **`drv=7,934.0 MiB`** (`-119.6 MiB` vs `8,053.6 MiB`)
+  - `SPEED_GATE_BEST_WPS` remains `259.03`.
+
