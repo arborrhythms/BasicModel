@@ -337,7 +337,7 @@ def main():
                     buffers[f'{name}.place_rows.bits'] = (torch.stack([
                         torch.cat((plus, minus)) for _, (plus, minus) in places]).cpu().view(torch.int32) if places else
                         torch.empty(0, 2 * WHERE_WIRES, dtype=torch.int32, device='cpu'))
-                if type(module).__name__ == 'WholeSpace' and not hasattr(module, '_standalone_bytes_seen'):
+                if type(module).__name__ == 'PropertySpace' and not hasattr(module, '_standalone_bytes_seen'):
                     seen = torch.zeros(256, dtype=torch.bool, device='cpu')
                     seen[list(getattr(module, '_standalone_run_bytes', ()))] = True
                     buffers[f'{name}._standalone_bytes_seen'] = seen

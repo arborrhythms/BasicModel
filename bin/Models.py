@@ -134,7 +134,7 @@ from Spaces import ActiveEncoding, WhereEncoding, WhenEncoding, WhatEncoding, Ev
 from Spaces import Basis, Tensor, Codebook, Embedding
 from Spaces import (SubSpace, SubSpaceView, guard_peer_views, Space, InputSpace,
                     PartSpace, ModalSpace, ConceptualSpace, PropertySpace,
-                    WholeSpace, OutputSpace, ShortTermMemory)
+                    OutputSpace, ShortTermMemory)
 from Attention import BracketKeys
 # ``normalize_codebook_mode`` moved onto ``Space`` as a staticmethod
 # (2026-05-21) so the parsing logic stays namespaced; callers below
@@ -12462,7 +12462,7 @@ class BasicModel(BaseModel):
                     continue
                 key = str(value)
                 word = owner.definitions.word(form=key)
-                wholes = set(ws.property_rows_for_bytes(key))
+                wholes = set(ws.property_rows_for_bytes(key)) if ws is not None else set()
                 ordered = [part for part in values if part >= 0]
                 current = set(self.perceptualSpace.fuse_parts(ordered))
                 if word is None:
@@ -12559,7 +12559,7 @@ class BasicModel(BaseModel):
 
         spaces = list(getattr(self, "conceptualSpaces", None) or ())
         owner = spaces[0] if spaces else getattr(self, "conceptualSpace", None)
-        if owner is None or ws is None:
+        if owner is None:
             rows = torch.full(
                 active.shape, -1, dtype=torch.long, device=part_ids.device)
             isp._ar_word_concept_rows = rows
@@ -12588,7 +12588,8 @@ class BasicModel(BaseModel):
         parts = torch.where(part_mask.bool(), part_ids, -1)
         pool_readings = ps_fwd.get('pool_word_ids')
         basic = owner.basic_percepts
-        basic.bind(ws.subspace.what)
+        if ws is not None:
+            basic.bind(ws.subspace.what)
         language = getattr(self, 'languageSpace', None)
         if language is None:
             language = getattr(getattr(self, 'symbolSpace', None), 'languageSpace', None)
@@ -12689,18 +12690,21 @@ class BasicModel(BaseModel):
         ps = self.perceptualSpace
         boundary_percepts = sorted(boundary_percepts)
         part_vectors = basic.boundary_rows(part_codes, valid=roles == 0, role=0, candidates=boundary_percepts)
-        whole_vectors = basic.boundary_rows(whole_codes, valid=roles == 1, role=1, candidates=boundary_percepts)
         # These are exact selected prototype reads, never a vocabulary scan.
         # The compiler sees the small sentence bank; sparse encoder gradients
         # and indexed Sigma gradients are formed outside the while-loop HOP.
         isp._ar_part_reference_vectors = F.pad(
             part_vectors[..., :int(ps.nWhat)],
             (0, max(0, int(ps.nWhat) - int(part_vectors.shape[-1]))))
-        isp._ar_whole_reference_vectors = F.pad(
-            whole_vectors[..., :int(ws.nWhat)],
-            (0, max(0, int(ws.nWhat) - int(whole_vectors.shape[-1]))))
+        if ws is None:
+            isp._ar_whole_reference_vectors = part_vectors[..., :0]
+        else:
+            whole_vectors = basic.boundary_rows(whole_codes, valid=roles == 1, role=1, candidates=boundary_percepts)
+            isp._ar_whole_reference_vectors = F.pad(
+                whole_vectors[..., :int(ws.nWhat)],
+                (0, max(0, int(ws.nWhat) - int(whole_vectors.shape[-1]))))
         isp._ar_order_zero_reading = owner.order_zero_reading(rows, isp._ar_basic_percept_ids)
-        primitive_counts = ws._staged_word_primitive_counts
+        primitive_counts = getattr(ws, "_staged_word_primitive_counts", None)
         if torch.is_tensor(primitive_counts):
             # Reference ids name basic percepts; the staged witness names
             # bytes. Read their live property definitions before gathering.
@@ -14555,8 +14559,8 @@ class BasicModel(BaseModel):
         # (pure tensor reads inside the compiled body). byte mode parks
         # None (uniform-region pooling needs no spans).
         _ss = getattr(self, "wholeSpace", None)
+        analysis_input = concepts_in
         if _ss is not None:
-            analysis_input = concepts_in
             if delivered is not None and torch.is_tensor(analysis_input):
                 # No observed byte lies beyond the admitted extent. Keep two
                 # zeros so a trailing pad run cannot become a singleton.
@@ -14630,7 +14634,10 @@ class BasicModel(BaseModel):
             _spans_full = getattr(_ss, "_staged_unit_spans", None)
             ps._staged_unit_spans = _spans_full
             ps._physical_slots = getattr(self.inputSpace, '_sentence_slots', None) is not None
-            ps._staged_unit_bytes = analysis_input if _ss is not None else None
+            ps._staged_unit_bytes = analysis_input
+            if _ss is None and self.word_brackets and torch.is_tensor(analysis_input):
+                from Meronomy import percept_span_table
+                ps._staged_unit_spans = percept_span_table(ps._stem_bytes(analysis_input.shape[0]))
             ps._staged_delimiter_values = (_ss.delimiter_values(analysis_input.device)
                                            if hasattr(_ss, 'delimiter_values') else None)
             if getattr(self, '_delivery_seated', None) is None and hasattr(ps, 'seat_bytes'):
@@ -17900,7 +17907,7 @@ class BasicModel(BaseModel):
         obj_input   = self._obj_size("InputSpace")
         obj_percept = self._obj_size("PartSpace")
         obj_concept = self._obj_size("ConceptualSpace")
-        obj_symbol  = self._obj_size("WholeSpace")
+        obj_symbol  = self._obj_size("PropertySpace")
         obj_output  = self._obj_size("OutputSpace")
 
         # Every interior space carries the canonical (nWhere=4, nWhen=4)
@@ -17912,7 +17919,7 @@ class BasicModel(BaseModel):
         input_event   = self._resolve_dim("InputSpace",      1)
         percept_event = self._resolve_dim("PartSpace", input_event)
         concept_event = self._resolve_dim("ConceptualSpace", percept_event)
-        symbol_event  = self._resolve_dim("WholeSpace",   concept_event)
+        symbol_event  = self._resolve_dim("PropertySpace",   concept_event)
         # The task head consumes terminal CS directly.  An omitted OutputSpace
         # width therefore inherits the conceptual event, not WholeSpace's
         # native property width.
@@ -17927,7 +17934,7 @@ class BasicModel(BaseModel):
         nvec_input   = self._nvec("InputSpace",      nInput)
         nvec_percept = self._nvec("PartSpace", nPercepts)
         nvec_concept = self._nvec("ConceptualSpace", nConcepts)
-        nvec_whole_properties = self._nvec("WholeSpace", nSymbols)
+        nvec_whole_properties = self._nvec("PropertySpace", nSymbols)
         nvec_output  = self._nvec("OutputSpace",     nOutput)
         self.nConceptCodes = self._concept_inventory_rows(nvec_concept, self._layer_reservations(TheGrammar))
         # Symbols are downstream references into the conceptual inventory;
@@ -18095,7 +18102,7 @@ class BasicModel(BaseModel):
             # construction sizes the WS output at concept width, ballooning a
             # wide-symbol config. Applies to both grammar and plain paths.
             try:
-                _ws_od = int(TheXMLConfig.space("WholeSpace", "nOutputDim"))
+                _ws_od = int(TheXMLConfig.space("PropertySpace", "nOutputDim"))
             except (KeyError, TypeError, ValueError):
                 _ws_od = 0
             if _ws_od > 0:
@@ -18548,7 +18555,7 @@ class BasicModel(BaseModel):
             sub = getattr(space, 'subspace', None)
             if sub is not None:
                 sub.normalizer = self.environment.normalizer
-            if (space is not self.symbolSpace and (not isinstance(space, WholeSpace)) and (getattr(space, 'symbolSpace', None) is None) and hasattr(space, 'attach_symbolSpace')):
+            if (space is not self.symbolSpace and (not isinstance(space, PropertySpace)) and (getattr(space, 'symbolSpace', None) is None) and hasattr(space, 'attach_symbolSpace')):
                 space.attach_symbolSpace(self.symbolSpace)
 
         # Precompute partition boundaries for partitioned symbolSum
@@ -23389,8 +23396,9 @@ class BasicModel(BaseModel):
                 isp._ar_word_object_orders = object_orders
 
         percept_dim = int(ps.subspace.muxedSize)
-        whole_dim = int(ws.subspace.muxedSize)
-        whole_locations = int(ws.inputShape[0])
+        whole_dim = int(ws.subspace.muxedSize) if ws is not None else 0
+        whole_locations = int(ws.inputShape[0]) if ws is not None else 0
+        whole_what = int(ws.nWhat) if ws is not None else 0
         n_locations = int(cs.outputShape[0])
         reducer = self._stm_reducer()
         interpretation = self._concept_owner().interpret
@@ -23606,6 +23614,8 @@ class BasicModel(BaseModel):
             local_ids = _gather_word(part_ids, index)
             local_mask = _gather_word(part_mask, index)
             local_offsets = _gather_word(part_offsets, index)
+            if ws is None:
+                return ps.synthesize_word_parts(local_ids, local_mask, local_offsets), zero_whole
             local_properties = _gather_word(
                 word_property_weights, index).reshape(
                     B, whole_locations, int(word_property_weights.shape[-1]))
@@ -23634,10 +23644,11 @@ class BasicModel(BaseModel):
             evidence, evidence_mask = cs.percept_code_evidence(
                 part_sources[-1], whole_sources[-1],
                 _gather_word(part_reference_vectors, index).squeeze(1),
-                _gather_word(whole_reference_vectors, index).squeeze(1),
+                _gather_word(whole_reference_vectors, index).squeeze(1) if ws is not None else None,
                 local_roles, row_gate.reshape(B),
-                part_n_what=int(ps.nWhat), whole_n_what=int(ws.nWhat),
-                whole_presence=_gather_word(whole_reference_presence, index).squeeze(1))
+                part_n_what=int(ps.nWhat), whole_n_what=whole_what,
+                whole_presence=(_gather_word(whole_reference_presence, index).squeeze(1)
+                                if ws is not None else None))
             from AttentionObjective import tolerate_heterogeneity
             lanes = torch.stack((evidence.clamp_min(0), (-evidence).clamp_min(0)), -1)
             lanes = tolerate_heterogeneity(lanes, getattr(self, 'het_tolerance', 1.))
@@ -23647,9 +23658,8 @@ class BasicModel(BaseModel):
                 row_gate, percept, torch.zeros_like(percept))
             next_percept_slab = self._tensor_write_word_column(
                 current_cs_sub[1], index, percept)
-            next_whole = torch.where(
-                row_gate.unsqueeze(-1),
-                whole_sources[-1], current_cs_sub[2])
+            next_whole = (torch.where(row_gate.unsqueeze(-1), whole, current_cs_sub[2])
+                          if ws is not None else current_cs_sub[2].clone())
 
             (event, orders, row, activation,
              _unused_symbol, _unused_validity,
@@ -23657,7 +23667,7 @@ class BasicModel(BaseModel):
                 part_sources, whole_sources, row, order,
                 row_gate.reshape(B),
                 staged_rows=lookup_rows, staged_atoms=isp._ar_concept_lookup_atoms,
-                part_n_what=int(ps.nWhat), whole_n_what=int(ws.nWhat),
+                part_n_what=int(ps.nWhat), whole_n_what=whole_what,
                 percept_evidence=evidence, evidence_mask=evidence_mask,
                 order_zero_reading=local_reading)
             next_sub = torch.where(
@@ -23670,7 +23680,8 @@ class BasicModel(BaseModel):
                 torch.where(row_gate.reshape(B, 1, 1, 1),
                             torch.stack(part_sources, dim=1), current_cs_sub[3]),
                 torch.where(row_gate.reshape(B, 1, 1, 1),
-                            torch.stack(whole_sources, dim=1), current_cs_sub[4]),
+                            torch.stack(whole_sources, dim=1), current_cs_sub[4])
+                if ws is not None else current_cs_sub[4].clone(),
                 torch.where(row_gate, local_codes, current_cs_sub[5]),
                 torch.where(row_gate, local_roles, current_cs_sub[6]),
                 torch.where(row_gate.unsqueeze(-1), evidence, current_cs_sub[7]),
@@ -24613,7 +24624,8 @@ class BasicModel(BaseModel):
         stm.set_state(tuple(value.clone() for value in final_stm))
         # PS/WS callbacks are side-effect free inside the HOP. Publish the
         # terminal live WS fold once at its owner boundary.
-        ws.commit_event(final_whole)
+        if ws is not None:
+            ws.commit_event(final_whole)
         cs.CSsub.commit_event(cs, final[6])
         cs.commit_symbolic_peer_results(
             final[7], symbol_event=final[7].detach(),

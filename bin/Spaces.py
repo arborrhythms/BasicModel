@@ -8086,7 +8086,7 @@ class Space(SpaceCarrierMixin, nn.Module):
         #   * Other space_roles keep the strict read (model.xml supplies the value).
         if section == "PartSpace":
             self._codebook = "none"
-        elif section == "WholeSpace":
+        elif section in ("PropertySpace", "WholeSpace"):
             # #13 second half (WS <codebook> removal / quantize hardwire):
             # ATTEMPTED and REVERTED 2026-06-10. The original deferral
             # blamed the snap (pre-snap-z, backlog #16) -- but the attempt
@@ -8954,7 +8954,7 @@ class Space(SpaceCarrierMixin, nn.Module):
         """
         batch = symbols.shape[0]
         nActive = self.outputShape[0]
-        assert list(symbols.shape) == [batch, nActive, TheXMLConfig.space("WholeSpace", "nDim") + self.muxedSize - self.nWhat], "Incorrect input size for dereference"
+        assert list(symbols.shape) == [batch, nActive, TheXMLConfig.space("PropertySpace", "nDim") + self.muxedSize - self.nWhat], "Incorrect input size for dereference"
         objects = torch.zeros(batch, nActive, self.muxedSize, device=TheDevice.get())
         for b in range(batch):
             for s in range(nActive):
@@ -9100,7 +9100,7 @@ def resolve_lexer():
     # prefer the new spelling, fall back to the deprecated <lexer>.
     for _key in ("analyzer", "lexer"):
         try:
-            _v = TheXMLConfig.space("WholeSpace", _key)
+            _v = TheXMLConfig.space("PropertySpace", _key)
         except (KeyError, TypeError, ValueError):
             _v = None
         if _v:
@@ -9112,7 +9112,7 @@ def resolve_lexer():
     # (grammatical/meronomy) leave the lexer at raw -- the analyzer cuts the raw
     # surface, the synthesizer makes the wholes.
     try:
-        _a = TheXMLConfig.space("WholeSpace", "analysis")
+        _a = TheXMLConfig.space("PropertySpace", "analysis")
     except (KeyError, TypeError, ValueError):
         _a = None
     if _a in ("raw", "byte", "word", "sentence"):
@@ -13681,7 +13681,7 @@ class ConceptualSpace(Space):
         # seat. Explicit nVectors bounds win; non-codebook towers inherit their
         # declared input/output inventory. One pair of buffers holds both towers.
         part_cap = int(TheXMLConfig.space('PartSpace', 'nVectors', 0) or self.inputShape[0])
-        whole_cap = int(TheXMLConfig.space('WholeSpace', 'nVectors', 0) or self.nVectors)
+        whole_cap = int(TheXMLConfig.space('PropertySpace', 'nVectors', 0) or self.nVectors)
         # One 32-bit mask represents all destinations in a block of 32.
         # Each concept can reach every block in both constructed towers, so
         # this fixed capacity represents the same complete bipartite relation.
@@ -13746,7 +13746,7 @@ class ConceptualSpace(Space):
         # geometry setting): the length of a property row's centroid there.
         _radius = float(TheXMLConfig.space(section, "admissionRadius"))
         self.admission_radius = (_radius if _radius else
-            float(TheXMLConfig.space("WholeSpace", "lbgThreshold")) ** 0.5)
+            float(TheXMLConfig.space("PropertySpace", "lbgThreshold")) ** 0.5)
         # ``chunk_prior`` is built lazily by ``ensure_chunk_prior`` (only a
         # grammar with a ``chunk`` reduce candidate needs it), so configs
         # without one keep their state_dict keys.
@@ -13855,12 +13855,15 @@ class ConceptualSpace(Space):
                 raise ValueError("native locations cannot be truncated to conceptual locations")
             return F.pad(event, (0, 0, 0, N - have)), have
         parts, n_parts = fit(part_event)
-        wholes, n_wholes = fit(whole_event)
         p = self.matched_code_evidence(parts, part_references, part_n_what)
-        w = self.matched_code_evidence(wholes, whole_references, whole_n_what)
         roles = reference_roles.unsqueeze(1)
         locations = torch.arange(N, device=parts.device).reshape(1, N, 1)
         part_valid = torch.logical_and(roles == 0, locations < n_parts)
+        if whole_references is None:
+            mask = part_valid & active_rows.reshape(B, 1, 1)
+            return torch.where(mask, p, torch.zeros_like(p)), mask
+        wholes, n_wholes = fit(whole_event)
+        w = self.matched_code_evidence(wholes, whole_references, whole_n_what)
         whole_valid = torch.logical_and(roles == 1, locations < n_wholes)
         if whole_presence is not None:
             # Staging distinguishes observed property absence (0) from an
@@ -22104,7 +22107,7 @@ class PropertySpace(Space):
         if weights is None:
             self.member_cut = None
             return
-        section = 'WholeSpace'
+        section = self.config_section
         self.member_cut = MemberCut(
             256, weights.shape[0], weights.shape[1],
             dimension=int(TheXMLConfig.space(section, 'codeDimension')),
@@ -22175,7 +22178,7 @@ class PropertySpace(Space):
         if cut is None or not 0 <= int(row) < cut.tally.numel():
             return None
         row = int(row)
-        section = 'WholeSpace'
+        section = self.config_section
         if (int(cut.child[row, 0]) >= 0
                 or float(cut.tally[row]) < float(TheXMLConfig.space(section, 'lbgMinCount'))
                 or not float(cut.separation()[row]) > float(TheXMLConfig.space(section, 'lbgThreshold'))):
@@ -22258,7 +22261,7 @@ class PropertySpace(Space):
             self._prime_predicate_masks()
             cut = getattr(self, 'member_cut', None)
             if cut is not None:
-                section = 'WholeSpace'
+                section = self.config_section
                 for row in cut.pending(float(TheXMLConfig.space(section, 'lbgMinCount')),
                                        float(TheXMLConfig.space(section, 'lbgThreshold'))):
                     self.maybe_split_property_row(row)
@@ -22606,7 +22609,7 @@ class PropertySpace(Space):
         idx = u.detach().long().clamp(0, 255)
         if not admitted:
             self.admit_property_bytes(idx)
-        spans = WholeSpace._stage_type_run_spans(self, IS_concepts, padded=padded)
+        spans = PropertySpace._stage_type_run_spans(self, IS_concepts, padded=padded)
         fine = self._device_unit_tiling(idx, padded=padded)
         object.__setattr__(self, "_staged_unit_spans", fine)
         # The coarser rungs of the ladder: the runs between the delimiters
@@ -22740,7 +22743,7 @@ class PropertySpace(Space):
 
     def _stage0_carrier(self, IS_concepts, spans):
         """Compatibility wrapper that commits diagnostic property metadata."""
-        carrier, width, membership = WholeSpace.compute_stage0_carrier(
+        carrier, width, membership = PropertySpace.compute_stage0_carrier(
             self, IS_concepts, spans)
         if membership is not None:
             object.__setattr__(

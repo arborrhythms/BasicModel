@@ -317,6 +317,20 @@ def percept_spans(byte_seq):
     return sorted(word_spans(byte_seq)+number_spans(byte_seq)+primitive)
 
 
+def percept_span_table(raw):
+    """Device counterpart of percept_spans for a property-free PartSpace."""
+    letter = ((raw >= 65) & (raw <= 90)) | ((raw >= 97) & (raw <= 122))
+    digit = (raw >= 48) & (raw <= 57)
+    # Match chr(byte).isspace() over the complete byte alphabet.
+    space = ((raw >= 9) & (raw <= 13)) | ((raw >= 28) & (raw <= 32)) | (raw == 133) | (raw == 160)
+    live = (raw != 0) & ~space
+    kind = torch.where(live, torch.where(letter, 1, torch.where(digit, 2, 3)), 0)
+    change = kind[:, 1:] != kind[:, :-1]
+    edge = torch.ones_like(live[:, :1])
+    return span_table(live & torch.cat((edge, change), 1),
+                      live & torch.cat((change, edge), 1), padded=True)
+
+
 def words(byte_seq, separators=_WORD_SEPARATORS):
     """The word strings -- :func:`word_spans` materialized to content."""
     bs = _as_bytes(byte_seq)

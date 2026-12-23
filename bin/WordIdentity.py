@@ -217,7 +217,8 @@ class WordIdentity(nn.Module):
         surface, units = fi['sentence_bytes'], fi['unit_spans']
         longest = min(fi['unit_longest'], surface.shape[1])
         from Spaces import _analysis_property_signature
-        chart, discard = _analysis_property_signature(model.wholeSpace, device=surface.device)
+        chart, discard = ((None, None) if model.wholeSpace is None else
+                          _analysis_property_signature(model.wholeSpace, device=surface.device))
         words, seats, forms, spans, visible, properties = read_units(
             self, table, surface, units, longest, chart, discard)
         fi.update(pool_visible=visible, pool_concept_rows=seats, pool_word_ids=words,
@@ -1024,7 +1025,8 @@ def read_units(identity, table, surface, units, longest, chart, discard):
                       admit=False).reshape_as(lengths)
     forms = read
     words, seats = identity.read_forms(forms)
-    properties = reading_property_signatures(surface, units, chart, discard, latin1_text=False)
+    properties = (torch.zeros_like(lengths) if chart is None else
+                  reading_property_signatures(surface, units, chart, discard, latin1_text=False))
     return words, seats, forms, units, visible, properties
 
 

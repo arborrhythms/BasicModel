@@ -1,7 +1,7 @@
 """Measure a prepared corpus through the native loader and packed cursor.
 
 This is a data/capacity measurement, not a training or acquisition result.
-The schedule uses the configured native WholeSpace's initial tiling. It is
+The schedule uses the configured native PropertySpace's initial tiling. It is
 not a claim about a later learned tiling or checkpoint.
 """
 import argparse
@@ -20,14 +20,14 @@ def initial_counter(config):
     from types import SimpleNamespace
     from util import init_config, TheXMLConfig, ProjectPaths
     from WordIdentity import resolve_identity_layout
-    from Spaces import WholeSpace, InputSpace, _ladder_periods
+    from Spaces import PropertySpace, InputSpace, _ladder_periods
     from architecture import canonical_shape
     init_config(path=str(config), defaults_path=str(Path(ProjectPaths.DATA_DIR) / 'model.xml'))
     cfg = TheXMLConfig.data
     resolve_identity_layout(cfg)
-    section = cfg['WholeSpace']
-    whole = WholeSpace([section['nInput'], section['nInputDim']],
-                       [section['nVectors'], section['nDim'] - sum(canonical_shape('WholeSpace'))],
+    section = cfg.get('PropertySpace') or cfg['WholeSpace']
+    whole = PropertySpace([section['nInput'], section['nInputDim']],
+                       [section['nVectors'], section['nDim'] - sum(canonical_shape('PropertySpace'))],
                        [section['nOutput'], section['nOutputDim']])
     proxy = SimpleNamespace(_unit_span_fn=whole.unit_spans_of_bytes)
     @lru_cache(maxsize=16384)
@@ -35,7 +35,7 @@ def initial_counter(config):
         return InputSpace.sentence_unit_count(proxy, text, trailing_space=True)
     return count, dict(config=str(Path(config).resolve()),
         config_sha256=hashlib.sha256(Path(config).read_bytes()).hexdigest(),
-        tiling='native initial WholeSpace, no boundary updates',
+        tiling='native initial PropertySpace, no boundary updates',
         whole_space=section,
         when_ladder_periods=_ladder_periods(cfg['SymbolSpace']['ltmCapacity']),
         byte_capacity=int(cfg['InputSpace']['nOutput']),

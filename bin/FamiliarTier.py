@@ -498,12 +498,15 @@ def open_sentence(model, sid, present, *, device_rows=False, return_evidence=Fal
     brackets = torch.where(mask[..., None], spans, 0)
     native, raw = ps._forward_input, model._staged_concepts_in
     whole_spans = getattr(ws, '_staged_word_property_spans', None)
-    analysed, _ = ws.concept_evidence_layout(raw, ws.inputShape[0])
-    whole_spans = analysed if whole_spans is None else whole_spans.reshape(raw.shape[0], -1, 2)
+    primitive = None
+    if ws is not None:
+        primitive = ws.subspace.what.primitive_properties
+        analysed, _ = ws.concept_evidence_layout(raw, ws.inputShape[0])
+        whole_spans = analysed if whole_spans is None else whole_spans.reshape(raw.shape[0], -1, 2)
     ps.set_sentence_bank(None)
     bank = owner.cs_lookup((native.get('native_indices', native['indices']),
         native.get('native_part_spans', native['part_spans']),
-        ws.subspace.what.primitive_properties, raw, whole_spans), brackets)
+        primitive, raw, whole_spans), brackets)
     # A row's image, where the batch has one, joins the one PerceptBank.
     from ImagePercepts import attach as attach_image
     bank = attach_image(model, sid, bank)

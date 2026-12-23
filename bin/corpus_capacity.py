@@ -27,7 +27,8 @@ def allocation_plan(config, output):
     init_config(path=str(config), defaults_path=str(Path(ProjectPaths.DATA_DIR) / 'model.xml'))
     cfg = TheXMLConfig.data
     resolve_identity_layout(cfg)
-    arch, ps, cs, ws = (cfg[key] for key in ('architecture', 'PartSpace', 'ConceptualSpace', 'WholeSpace'))
+    arch, ps, cs = (cfg[key] for key in ('architecture', 'PartSpace', 'ConceptualSpace'))
+    ws = cfg.get('PropertySpace') or cfg['WholeSpace']
     if arch['conceptBinding'] != 'aligned' or not arch['serialObjectMeta']:
         raise ValueError('this allocation plan requires the aligned serial corpus architecture')
     capacity, stages = cfg['SymbolSpace']['ltmCapacity'], max(1, arch['bindingDepth'])
@@ -97,7 +98,7 @@ def measure(config, forms, output):
     from util import TheXMLConfig, init_config, ProjectPaths
     from WordIdentity import resolve_identity_layout, WordIdentity
     from Layers import RadixLayer
-    from Spaces import WholeSpace, _ladder_periods
+    from Spaces import PropertySpace, _ladder_periods
     from architecture import canonical_shape
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
@@ -105,14 +106,14 @@ def measure(config, forms, output):
     init_config(path=str(config), defaults_path=str(Path(ProjectPaths.DATA_DIR) / 'model.xml'))
     cfg = TheXMLConfig.data
     resolve_identity_layout(cfg)
-    ps, ws = cfg['PartSpace'], cfg['WholeSpace']
+    ps, ws = cfg['PartSpace'], cfg.get('PropertySpace') or cfg['WholeSpace']
     width = ps['identityPairDim'] + ps['propertyDim']
     store = RadixLayer(width, initial_cap=ps['nVectors'], word_bounded=True)
     bank = WordIdentity(store, pair_dim=ps['identityPairDim'], ones=ps['identityOnes'],
                         property_width=ps['propertyDim'])
     store.identity = bank
-    whole = WholeSpace([ws['nInput'], ws['nInputDim']],
-                       [ws['nVectors'], ws['nDim'] - sum(canonical_shape('WholeSpace'))],
+    whole = PropertySpace([ws['nInput'], ws['nInputDim']],
+                       [ws['nVectors'], ws['nDim'] - sum(canonical_shape('PropertySpace'))],
                        [ws['nOutput'], ws['nOutputDim']])
     bank.refresh_property_fills(whole.subspace.what.primitive_properties)
     pointers = store._basis.W.data_ptr(), store._basis.fixed_row_codes.data_ptr()

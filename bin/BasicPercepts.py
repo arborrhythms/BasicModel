@@ -2840,7 +2840,8 @@ class BasicPercepts(nn.Module):
             spelled = learned = parts[:, :0]
             known, width = None, text.shape[1]
         own = torch.cat((parts, runs, spelled), 1)
-        context = torch.cat((whole_spans.to(device), brackets, learned), 1)
+        context = torch.cat((brackets, learned) if whole_spans is None else
+                            (whole_spans.to(device), brackets, learned), 1)
         spans, _own, counts = merge_occurrences(own, context)
         stream_occurrences = 0
         # The row metadata from the delivery bounds the device table.

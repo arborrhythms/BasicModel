@@ -63,7 +63,7 @@ from Layers import (
 from Spaces import ActiveEncoding, WhereEncoding, WhenEncoding, WhatEncoding, EventEncoding, WordEncoding
 from Spaces import Basis, Tensor, Codebook, Embedding, fold_content_apply
 from Spaces import (SubSpace, SubSpaceView, Space, InputSpace, PartSpace,
-                    ModalSpace, ConceptualSpace, WholeSpace, OutputSpace,
+                    ModalSpace, ConceptualSpace, PropertySpace, OutputSpace,
                     LanguageOperationChoice)
 
 import xml.etree.ElementTree as _ET
@@ -14883,7 +14883,7 @@ class SymbolSpace(Space):
         # carry contract). ``attach_symbolSpace`` uses object.__setattr__ -> no
         # nn.Module cycle.
         for _sp in (perceptualSpace, conceptualSpace, wholeSpace):
-            if (_sp is not None and (not isinstance(_sp, WholeSpace)) and hasattr(_sp, 'attach_symbolSpace')):
+            if (_sp is not None and (not isinstance(_sp, PropertySpace)) and hasattr(_sp, 'attach_symbolSpace')):
                 _sp.attach_symbolSpace(self)
 
     # ``forward_concept_to_symbol`` below reads the symbols' two lanes from
