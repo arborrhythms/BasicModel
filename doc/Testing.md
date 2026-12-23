@@ -16817,3 +16817,33 @@ The 3,896 actions are 39.88% below the historical 6,480. The historical
 trial differed, so this does not isolate the effect of the cap. Two
 same-kind cases remain unresolved relative to the 52/28 reference.
 Keep Summit opt-in pending recovery and Metal verification.
+
+## ArborStudio paired Unconditional Summit evaluation (6d2c5a9616)
+
+Ran the full paired `default` vs `--four-cortices` (`summit`) sequential Metal suite on `ArborStudio.local` (`MPS bf16`, `OMP_NUM_THREADS=1`, `PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35`, `LOW=0.30`, `PYTHONPATH=/private/tmp/arbor-mx:bin:test`, logs in `/tmp/int-arbor-uncond-summit/`, quiet host load avg `2.07–2.93`).
+
+| Gate | Exit | Elapsed | Result |
+|---|---:|---:|---|
+| `1_metal_gates` (`MODEL_COMPILE=none`, `test_metal_gates.py` + `test_four_cortices.py`) | 0 | 20 s | **PASS** — **`40 passed in 19.16s`**. |
+| `2a_packed_wff_default` (`inductor`, `B=48 S=4`, 4 bricks, seed `747447410`) | 1 | 54 s | FAIL on Brick 3 — `bin/FieldReverse.py:881` (`code = amounts @ prototypes`): `MPS backend out of memory (8.18 + 1.59 GiB > 9.83 GiB, 98.00 MiB request)`. B0 `32.36 w/s` (`29` graphs, `alloc=3,106.6`, `drv=9,356.0`), B1 `62.79 w/s` (`0` graphs, `drv=9,404.0`), B2 `47.23 w/s` (`0` graphs, `drv=9,600.0`). |
+| `2b_packed_wff_summit` (`--four-cortices`) | 0 | 49 s | **PASS — ALL 4 BRICKS CLEARED.** B0 `46.24 w/s` (`24` cold graphs `< 44`, `sched=90`, `comp=149`, `wff=17/17`, `alloc=3,096.7`, `drv=9,356.0`), B1 `96.72 w/s` (`0` graphs, `drv=9,412.0`), B2 `57.12 w/s` (`0` graphs, `drv=9,414.0`), B3 `49.01 w/s` (`0` graphs, `alloc=3,311.2`, `drv=9,618.0`). Steady B1–B3: **`73.02 w/s`** (`1,320` words in `18.078 s`, `0` warm graphs/rebuilds). |
+| `3a_profile_b16_default` (`inductor`, `B=16 S=4`, 2 bricks, seed `1894309717`, `--profile-rounds`) | 0 | 33 s | **PASS** — B1 **`40.06 w/s`** / `7.98 sent/s` (`6.641 s`, `sched=156`, `0` warm graphs, `alloc=1,502.9`, `drv=7,780.0`, `recon=0.635260`, Core 3 = **`656.38 ms`**: `choose=323.58`, `corr=156.21`, `cred=176.59`, `cost_inv=6.67`, `commit=23.31`). |
+| `3b_profile_b16_summit` (`--four-cortices`) | 0 | 33 s | **PASS** — B1 **`61.10 w/s`** / **`11.92 sent/s`** (**`+52.5%`**, `5.368 s`, `sched=120`, `0` warm graphs, `alloc=1,523.7`, `drv=7,782.0`, `recon=0.667640`, Core 3 = **`636.95 ms`**: `choose=407.41`, `corr=111.59` [`-28.6%`], `cred=117.95` [`-33.2%`], `cost_inv=7.20`, `commit=23.08`). |
+| `4a_speed_fuse8_default` (`mlx-native`, `FUSE=8`, `SUPERSTEP=4`, `EVAL_EVERY=16`, `LAYOUT_CAPACITY=64`, `B=48 S=4`, 10 bricks) | 0 | 197 s | **PASS** — `0` warm rebuilds, `B0 205.15 w/s` (`3.890 s`, `159` ticks, `exec=2.260 s`), **steady B1–B9 `177.57 w/s`** (`165.10–187.17 w/s`, `7,241` words in `40.779 s`, `mlx_pk=4,494.5 MiB`, `alloc=2,798–2,962 MiB`, `drv=8,101–8,117 MiB`). |
+| `4b_speed_fuse8_summit` (`--four-cortices`) | 0 | 208 s | **PASS** — `0` warm rebuilds, **`B0 293.74 w/s`** (`3.381 s`, `119` ticks, `exec=1.612 s`, `scan_ms=13.54`), **steady B1–B9 `245.73 w/s`** (**`+68.16 w/s` / `+38.4%`**, range `224.75–262.54 w/s`, `8,859` words in `36.052 s`, `1,920` sentences vs `1,570`, **`mlx_pk=4,182.3 MiB` [`-312.2 MiB`]**, `alloc=2,848–3,026 MiB`, `drv=8,028–9,054 MiB`). |
+| `5a_parity_default` (+ `5a_ss1`, `5a_fuse8`, `5a_unfused`) | 1 | 65–129 s | FAIL — **`SigmaPiOperator.py:1035` assertion and `+45/+65` `sigma.0.count` doubling are CLEARED across all four modes.** Uniform `+1` remains across all 9 banks (`sigma.0..4`, `pi.0..3`, `sigma.1.cursor`: B0 `45/46`, `46/47`; B1 `65/66`, `66/67`) plus `sigma.1.x` divergence (`max_abs=7.48`). |
+| `5b_parity_summit` (`--four-cortices`) | 1 | 82 s | FAIL — same uniform `+1` across all 9 banks (B0 `45/46`, `46/47`; B1 `49/50`, `50/51`) plus `sigma.1.x` divergence (`max_abs=9.32`). |
+
+### Side-by-side summary (`default` vs `--four-cortices`)
+
+| Metric | `default` | `--four-cortices` (Summit) | Delta |
+|---|---:|---:|---:|
+| `2_packed_wff` (`inductor`, `B=48 S=4`, 4 bricks) | FAIL (B3 OOM) | **PASS** (`73.02 w/s` steady) | cleared B3 OOM |
+| `3_profile_b16` B1 `words/s` / `sent/s` | `40.06` / `7.98` | **`61.10` / `11.92`** | **`+52.5%`** |
+| `3_profile_b16` Core 3 (`corr` / `cred`) | `656.38 ms` (`156.21` / `176.59`) | **`636.95 ms`** (`111.59` / `117.95`) | `-28.6%` / `-33.2%` |
+| `4_speed_fuse8` `B0` `words/s` (`ticks`) | `205.15` (`159`) | **`293.74`** (`119`) | **`+43.2%`** |
+| `4_speed_fuse8` steady B1–B9 `words/s` | `177.57` | **`245.73`** | **`+68.16 w/s` (`+38.4%`)** |
+| `4_speed_fuse8` `mlx_pk` MiB | `4,494.5` | **`4,182.3`** | **`-312.2 MiB`** |
+| `4_speed_fuse8` `exec` median (B1–B9) | `2.617 s` | **`1.962 s`** | **`-0.655 s`** |
+
+*Deadlock note (from earlier `45ce8aa516` attempt):* `2a_packed_wff_default` once hit a PyTorch MPS / Python GIL AB-BA deadlock after Brick 0 between `index_select_out_mps` (holding MPS `metal gpu stream`, waiting for GIL in `ConcretePyInterpreterVTable::incref`) and a prefetch worker thread (holding GIL in `MPSModule_recordEvent`, waiting for MPS stream). It did not recur on `6d2c5a9616`.
