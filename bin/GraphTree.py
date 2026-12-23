@@ -250,6 +250,11 @@ def finish(model, grammar, node, place, ascent, seed):
     codes = owner.similarity_codebook.lookup_rows(peak.row.clamp_min(0), streams=True)
     old = C.gather(tree[C.BUFFER], node.clamp_min(0))
     value = torch.cat((codes.to(old), old[:, codes.size(1):]), 1)
+    # A responding seat whose code is still empty names the node but says
+    # nothing about it. The head's carried content stays until a seat with
+    # content answers; otherwise every later join, and the sentence object
+    # a bind reserves, reads an empty operand.
+    value = torch.where(codes.ne(0).any(-1, keepdim=True), value, old)
     tree = C.put(tree, node, {C.ROWS: peak.row, C.BUFFER: value, C.TRUTH: peak.evidence,
                               C.ACTIVATIONS: peak.evidence.sum(-1)}, (node >= 0) & (peak.row >= 0))
     return (*grammar[:2], (tuple(tree), lang, feedback), *grammar[3:])
