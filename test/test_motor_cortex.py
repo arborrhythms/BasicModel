@@ -349,6 +349,8 @@ def test_an_untaught_drive_starts_with_variance_above_indifference(tmp_path, mon
             assert bool((drive > 0).any()) and float(drive.var()) > 0
             # The stroke's power is ``tanh(score).relu()``: there is one.
             assert bool(((drive / SELECTION_SCALE).tanh().relu() > 0).any())
+        now, prior = motor.temporal_selection.detach().unbind(1)
+        assert (now > prior).all()
         assert not bool(peers.any())
     finally:
         model.End()

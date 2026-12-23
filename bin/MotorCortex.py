@@ -207,7 +207,12 @@ class MotorNetwork(nn.Module):
         selection = torch.zeros(self.rows, 2)
         selection[:, 0] = torch.rand(self.rows) * DRIVE_START
         self.selection = nn.Parameter(selection)
-        self.temporal_selection = nn.Parameter(torch.rand(8, 2) * DRIVE_START)
+        # A fresh motor must not randomly repeat the preceding sentence
+        # instead of the word it just acquired. Both sources start above
+        # indifference, in separate halves of the same weak drive range.
+        temporal = torch.rand(8, 2)
+        temporal[:, 0].add_(1.)
+        self.temporal_selection = nn.Parameter(temporal * (DRIVE_START / 2))
         self.select_bias = nn.Parameter(torch.full((1,), 3.0))
         self.emit_bias = nn.Parameter(torch.full((1,), -10.0))
         # Temporal contrast across opening/delayed frames on unit-normalized coordinates.
