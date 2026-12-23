@@ -21,7 +21,7 @@ Current countdown milestone: **Item 1.0** (engineering, speed, local-learning gr
 
 - **Baseline & branching:** Branch every task directly off `origin/main` (one task per branch).
 - **Compute split:** Codex runs CPU-only sweeps (`BASICMODEL_DEVICE=cpu`, local Mac, respecting [Testing](doc/Testing.md) worker and memory caps). Antigravity owns GPU / MPS Inductor (`MODEL_COMPILE=inductor`, `bf16`) and native MLX runs on `ArborStudio.local`.
-- **Delegation (Alec, 2026-12-20):** Codex owns active implementation and Item 1.0 engineering; Claude is reserved for testing, assessment, and deferred test hygiene (with Claude's in-flight `claude/attention-stage-a` regression fixes tracked until resolved).
+- **Delegation (updated Alec, 2026-12-22):** Codex owns active implementation and moves directly into Item 0.9 once the current Item 1.0 PRs land; Claude runs continuous testing over the most recent branches (bisecting commit history when regressions appear) and drops effort on obsolete work and non-production legacy checkpoints.
 - **Standing constraints:** No fixed random seeds, no skipped or `xfail` tests, no loosened tolerances, zero new `_concept_row_of(` calls outside `CONCEPTUAL` ([test_item135_symbol_access.py](test/test_item135_symbol_access.py)), and **never stage or delete** untracked iCloud duplicate `* 2.*` files (`bin/Spaces 2.py`, `doc/Glossary 2.md`, `test/test_item135_sigma_lanes 2.py`).
 
 ### Stage 5 — learn to reduce the forest before binding
