@@ -17668,3 +17668,36 @@ the remaining `outside_execute_s` hotspots split into four optimization paths:
   - `MemberCut.py:80(observe_ordered)`: `0.092 s` self / `0.137 s` cum (`1` call)
   - `Models.py:6760(_prime_sentence_symbols)`: `0.311 s` cum (`1` call)
   - `Models.py:10893(_embed_answer_texts)`: `0.280 s` cum (`1` call)
+
+## ArborStudio make speed_gate & parity check (item10-clean-close)
+
+Verified candidate `5fc8c55331` (merging Claude `fd48cfd964` + Codex
+`2bc876b678` + `d97d8a49a3` sweep audit) on `ArborStudio.local` (raw logs in
+`/tmp/int-arbor-clean-close/`). Local CPU verification on `8d0dbbeda0` passed
+`174 passed in 261.22s` (`0` failures) across the four-cortex, attention,
+motor, output-pyramid, metal-gates, resident-MLX, Viterbi, inverse-SigmaPi,
+push-gate, and symbol-access suites.
+
+### `make speed_gate` (`1_speed_gate`, exit `0`, `188 s`)
+
+- **Gate floor:** `236.65 w/s` (`0.95 * 249.11 w/s`), `--require-warm` (`0` warm rebuilds).
+- **Result:** **PASS** — **`STEADY 247.30 w/s`** (`8,859` words in `35.823 s` across 9 steady bricks `B1–B9`), **`B0 294.59 w/s`** (`3.371 s`, `exec=1.609 s`, `out=1.762 s`), `0` graphs, `0` program rebuilds, **`0` warm MLX rebuilds** (`rehearsal 84.87 w/s`, `9` cold rebuilds), max `mlx_pk=4,051.6 MiB`.
+- Per-brick `B1–B9`: `exec` avg `1.918 s`, `out` avg `2.062 s` (`B1 267.79`, `B2 251.46`, `B3 229.98`, `B4 254.51`, `B5 244.43`, `B6 251.66`, `B7 244.69`, `B8 241.91`, `B9 242.38 w/s`). `SPEED_GATE_BEST_WPS` remains `249.11` in `Makefile`.
+
+### Metal `mlx-brick` parity (`2_parity_default`, `3_parity_summit`)
+
+`3a01b80676` **cleared the uniform `+1` sample count across all 9 banks on
+Metal** in both modes:
+
+| Arm | Brick | `Scan clocks` `opening` / `increments` | `Pump clocks` `turn` / `samples` (seq vs replay) | `Sigma 1 samples` | Brick `precommit.sigma.1.steps` `max_abs` |
+| --- | --- | --- | --- | --- | --- |
+| `default` | 0 | `[2, 3×8]` / `[43×9]` (`ticks=74`) | `44/46` vs `44/46` (exact) | `46` (exact, err `2.79e-6`) | `3.17e-8` (`same_support=True`) |
+| `default` | 1 | `[2, 3×8]` / `[63×9]` (`ticks=82`) | `64/66` vs `64/66` (exact) | `66` (exact) | `0.8145` (1-ULP seed `[0,13,0]` `0.0280914009` vs `0.0280914083`) |
+| `summit` | 0 | `[2, 3×8]` / `[43×9]` (`ticks=47`) | `44/46` vs `44/46` (exact) | `46` (exact, err `2.01e-6`) | `3.91e-8` (`same_support=True`) |
+| `summit` | 1 | `[2, 3×8]` / `[47×9]` (`ticks=51`) | `48/50` vs `48/50` (exact) | `50` (exact) | `0.4925` (1-ULP seed `[0,13,0]` `0.0261823516` vs `0.0261823423`) |
+
+- **`Ring divergence`:**
+  - `default`: `[(0, 'reconstruction'), (0, 'strokes'), (0, 'parameters'), (1, 'reconstruction'), (1, 'strokes'), (1, 'parameters')]` (exit `1`, `68 s`).
+  - `summit` (`--four-cortices`): `[(0, 'strokes'), (0, 'parameters'), (1, 'reconstruction'), (1, 'strokes'), (1, 'parameters')]` (exit `1`, `69 s`) — Brick 0 `reconstruction` now matches.
+- **Brick 0 Downward Sigma RF** (`attention_network.downward.stages.0.sigma.rf_weights`): `3.00e-11` (`default`) / `1.64e-9` (`summit` `precommit.Q`).
+- Remaining strict parity gap is **not** sample counting: Brick 0 `sigma.1.steps` differs by 1–4 ULPs (`3.17e-8` / `3.91e-8`, same support), and on Brick 1 that 1-ULP rounding difference flips a discrete threshold (`support_flips=39` / `35` in `sigma.1.x`, diverging `pump.0.actions` and downstream parameters).
