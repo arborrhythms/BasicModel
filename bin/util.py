@@ -2101,9 +2101,15 @@ class XMLConfig:
         """
         total = 0
         for s in ("InputSpace", "PartSpace", "ConceptualSpace",
-                  "WholeSpace", "OutputSpace"):
+                  "OutputSpace"):
             try:
                 total += self.space(s, "nVectors")
+            except KeyError:
+                pass
+        for s in ("PropertySpace", "WholeSpace"):
+            try:
+                total += self.space(s, "nVectors")
+                break
             except KeyError:
                 pass
         return total
@@ -2163,20 +2169,27 @@ class XMLConfig:
         downstream symptom -- ``int + list`` from arithmetic on the
         list -- is opaque, so we surface a pointed error here instead).
         """
-        # Try space-specific section first (top-level)
-        if space_name in self._data:
-            space = self._data[space_name]
-            if isinstance(space, dict) and key in space:
-                v = space[key]
-                if isinstance(v, list):
-                    raise ValueError(
-                        f"Config key {key!r} in section {space_name!r} "
-                        f"is duplicated (parsed as {v!r}). Each scalar "
-                        f"config key may appear at most once per space "
-                        f"section. Remove the duplicate <{key}> tag(s) "
-                        f"in the model XML."
-                    )
-                return v
+        # Try space-specific section first (top-level). PropertySpace and
+        # legacy WholeSpace name the same property-analysis section.
+        lookup_names = (space_name,)
+        if space_name == "PropertySpace":
+            lookup_names = ("PropertySpace", "WholeSpace")
+        elif space_name == "WholeSpace":
+            lookup_names = ("WholeSpace", "PropertySpace")
+        for _sname in lookup_names:
+            if _sname in self._data:
+                space = self._data[_sname]
+                if isinstance(space, dict) and key in space:
+                    v = space[key]
+                    if isinstance(v, list):
+                        raise ValueError(
+                            f"Config key {key!r} in section {_sname!r} "
+                            f"is duplicated (parsed as {v!r}). Each scalar "
+                            f"config key may appear at most once per space "
+                            f"section. Remove the duplicate <{key}> tag(s) "
+                            f"in the model XML."
+                        )
+                    return v
         # Fall back to architecture-level default. The architecture section
         # itself may be absent in a partial/stale global config; that must
         # NOT shadow a supplied ``default`` (the docstring contract is "raises

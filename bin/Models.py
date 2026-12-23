@@ -133,8 +133,8 @@ from typing import List
 from Spaces import ActiveEncoding, WhereEncoding, WhenEncoding, WhatEncoding, EventEncoding
 from Spaces import Basis, Tensor, Codebook, Embedding
 from Spaces import (SubSpace, SubSpaceView, guard_peer_views, Space, InputSpace,
-                    PartSpace, ModalSpace, ConceptualSpace, WholeSpace,
-                    OutputSpace, ShortTermMemory)
+                    PartSpace, ModalSpace, ConceptualSpace, PropertySpace,
+                    WholeSpace, OutputSpace, ShortTermMemory)
 from Attention import BracketKeys
 # ``normalize_codebook_mode`` moved onto ``Space`` as a staticmethod
 # (2026-05-21) so the parsing logic stays namespaced; callers below
@@ -2441,7 +2441,8 @@ class BaseModel(Mereology, nn.Module):
             object.__setattr__(_cs, '_basic_percepts', self.perceptualSpace.basic_percepts)
             object.__setattr__(self.perceptualSpace.basic_percepts, '_active_sentence_bank_fn',
                                self.perceptualSpace.sentence_bank)
-            _cs.basic_percepts.bind(self.wholeSpace.subspace.what)
+            if self.propertySpace is not None:
+                _cs.basic_percepts.bind(self.propertySpace.subspace.what)
             _cs.install_order_zero()
             # The definition store is a module of the space from its
             # construction, so a captured forward never sees it added.
@@ -5571,6 +5572,14 @@ class BasicModel(BaseModel):
         self._query_ready_rows = None
         self.register_buffer('_answer_silence_mask', None, persistent=False)
 
+    @property
+    def wholeSpace(self):
+        return getattr(self, 'propertySpace', None)
+
+    @wholeSpace.setter
+    def wholeSpace(self, value):
+        self.propertySpace = value
+
     def _assert_queries_outside_sentence(self):
         if torch.compiler.is_compiling() or self._query_sentence_depth:
             raise RuntimeError("queries cannot execute inside a sentence path")
@@ -8602,9 +8611,9 @@ class BasicModel(BaseModel):
         if (whole := getattr(self, "wholeSpace", None)) is not None:
             whole.subspace.what.begin_forward()
         identity = getattr(getattr(self.perceptualSpace, 'percept_store', None), 'identity', None)
-        if identity is not None and identity.property_width:
-            identity.refresh_property_fills(self.wholeSpace.subspace.what.primitive_properties)
-            identity.basic.bind(self.wholeSpace.subspace.what)
+        if identity is not None and identity.property_width and whole is not None:
+            identity.refresh_property_fills(whole.subspace.what.primitive_properties)
+            identity.basic.bind(whole.subspace.what)
         seen_books = set()
         for cs in getattr(self, 'conceptualSpaces', ()):
             cb = cs.similarity_codebook
@@ -17711,6 +17720,7 @@ class BasicModel(BaseModel):
         self.opening_everything = TheXMLConfig.get("architecture.openingEverything", default=True)
         self.world_model_inversion = TheXMLConfig.get("architecture.worldModelInversion", default=True)
         # Summit issues perception and motor commands alongside grammar.
+        self.property_space = bool(TheXMLConfig.get("architecture.propertySpace", default=True))
         self.rounds_per_unit = 2 if TheXMLConfig.get("architecture.fourCortices", default=False) else 4
         self.two_way_pump = (TheXMLConfig.get("architecture.twoWayPump", default=False)
                              or TheXMLConfig.get("architecture.fourCortices", default=False))
@@ -18176,9 +18186,12 @@ class BasicModel(BaseModel):
                 # never allocates a dense 1M x ConceptDim gradient/moment set.
                 cs.similarity_codebook.sparse_lookup_grad = True
             if t == 0:
-                self.wholeSpace = WholeSpace(ws_in, stage_space_symbol, ws_out)
-                self.wholeSpace.is_last = True
-                self.wholeSpace.quantize = False
+                if self.property_space:
+                    self.propertySpace = PropertySpace(ws_in, stage_space_symbol, ws_out)
+                    self.propertySpace.is_last = True
+                    self.propertySpace.quantize = False
+                else:
+                    self.propertySpace = None
             # ConceptualSpace.wholeSpace_ref resolves to model.wholeSpace via @property.
             self.conceptualSpaces.append(cs)
 
@@ -18221,12 +18234,13 @@ class BasicModel(BaseModel):
         # with the meronomy off). PS/extent tower: bound OBJECT ids are
         # references; WS/intent tower: bound WORD ids (WS also
         # self-installs at table creation; this is idempotent).
-        _law_ss = self.wholeSpace
+        _law_ss = self.propertySpace
         _law_get = lambda: self._concept_owner()._definition_index()
         if getattr(self, 'perceptualSpace', None) is not None:
             self.perceptualSpace.install_reference_update_law(
                 _law_get, side='object')
-        _law_ss.install_reference_update_law(_law_get, side='word')
+        if _law_ss is not None:
+            _law_ss.install_reference_update_law(_law_get, side='word')
 
         # §5 intent priming (GrammarOpsPass; author 2026-06-11): wire
         # both codebook towers' row selection to the single current
@@ -18235,7 +18249,8 @@ class BasicModel(BaseModel):
         # byte-identical to the unprimed path.
         if getattr(self, 'perceptualSpace', None) is not None:
             self.perceptualSpace.install_intent_priming()
-        _law_ss.install_intent_priming()
+        if _law_ss is not None:
+            _law_ss.install_intent_priming()
 
         # VQ-VAE EMA / growing-codebook knob overrides per space.
         # Each Space's ``subspace.what`` may carry an internal
@@ -18247,8 +18262,10 @@ class BasicModel(BaseModel):
         for _sect, _sp in (
             ("PartSpace", self.perceptualSpace),
             ("ConceptualSpace", self.conceptualSpace),
-            ("WholeSpace", self.wholeSpace),
+            ("PropertySpace", self.propertySpace),
         ):
+            if _sp is None:
+                continue
             _cb = getattr(getattr(_sp, 'subspace', None), 'what', None)
             _vq = getattr(_cb, 'vq', None) if _cb is not None else None
             if _vq is None:
@@ -18273,7 +18290,7 @@ class BasicModel(BaseModel):
         # configs temporarily retain their separate ``analysis_store`` update
         # path for checkpoint compatibility; it is never involved in aligned
         # concept-capacity growth.
-        for _ws_stage in [self.wholeSpace]:
+        for _ws_stage in ([self.propertySpace] if self.propertySpace is not None else []):
             _ws_codebooks = [getattr(
                 getattr(_ws_stage, 'subspace', None), 'what', None)]
             pass
@@ -18318,7 +18335,8 @@ class BasicModel(BaseModel):
         # ref below is structural (vocabulary ownership), not forward
         # input, and is kept.
         # The shared WholeSpace delegates vocabulary ownership to PartSpace.
-        object.__setattr__(self.wholeSpace, 'perceptualSpace_ref', self.perceptualSpace)
+        if self.propertySpace is not None:
+            object.__setattr__(self.propertySpace, 'perceptualSpace_ref', self.perceptualSpace)
 
         # Task G auto-META on word learning: the auto-bind moved from
         # PartSpace to ConceptualSpace. Each ``cs`` already has
@@ -18350,8 +18368,8 @@ class BasicModel(BaseModel):
                 default=1.0))
             object.__setattr__(cs, '_ltm_consolidation', True)
 
-        for sp in [self.wholeSpace]:
-            if not bool(isinstance(sp, WholeSpace)):
+        for sp in ([self.propertySpace] if self.propertySpace is not None else []):
+            if not bool(isinstance(sp, PropertySpace)):
                 object.__setattr__(sp, 'terminalConceptualSpace_ref',
                                    self.conceptualSpace)
 
@@ -18485,7 +18503,8 @@ class BasicModel(BaseModel):
 
         self.spaces.extend([self.inputSpace, self.perceptualSpace])
         self.spaces.extend(list(self.conceptualSpaces))
-        self.spaces.extend(list([self.wholeSpace]))
+        if self.propertySpace is not None:
+            self.spaces.append(self.propertySpace)
         self.spaces.extend([self.outputSpace])
         self.spaces.append(self.symbolSpace)
 
@@ -18499,7 +18518,7 @@ class BasicModel(BaseModel):
                 (f'conceptualSpaces.{i}', space)
                 for i, space in enumerate(self.conceptualSpaces)
             ],
-            ('wholeSpace', self.wholeSpace),
+            *([('propertySpace', self.propertySpace)] if self.propertySpace is not None else []),
             ('outputSpace', self.outputSpace),
             ('symbolSpace', self.symbolSpace),
         ]
@@ -18818,7 +18837,7 @@ class BasicModel(BaseModel):
 
         all_spaces = ([self.inputSpace, self.perceptualSpace]
                       + list(self.conceptualSpaces)
-                      + list([self.wholeSpace])
+                      + ([self.propertySpace] if self.propertySpace is not None else [])
                       + [self.outputSpace])
         self.any_invertible = any(
             s.invertible if hasattr(s, "invertible") else False
@@ -18906,15 +18925,18 @@ class BasicModel(BaseModel):
         owner = self._concept_owner()
         if not owner._sparse_active():
             return None
-        ws, raw = self.wholeSpace, self._staged_concepts_in
-        positions, extents = ws.concept_evidence_layout(raw, int(ws.inputShape[0]))
+        ws, raw = self.propertySpace, self._staged_concepts_in
+        if ws is not None:
+            positions, extents = ws.concept_evidence_layout(raw, int(ws.inputShape[0]))
+            primitive = getattr(ws.subspace.what, 'primitive_properties', None)
+        else:
+            positions, extents, primitive = None, None, None
         from PerceptProperties import uniform_spans
         if part_ids is None:
             part_ids = torch.empty(raw.shape[0], 0, device=raw.device, dtype=torch.long)
         if part_spans is None:
             part_spans = uniform_spans(raw.shape[0], raw.shape[-1],
                                        part_ids.shape[1], device=raw.device)
-        primitive = getattr(ws.subspace.what, 'primitive_properties', None)
         percepts = (part_ids, part_spans, primitive, raw, positions)
         self._perceptual_reading = None
         self._reading_heads = None
@@ -25378,7 +25400,7 @@ class BasicModel(BaseModel):
         """
         if slab is None or not torch.is_tensor(slab) or slab.dim() != 3:
             return slab
-        cb = getattr(self.wholeSpace.subspace, 'what', None)
+        cb = getattr(getattr(self.propertySpace, 'subspace', None), 'what', None)
         cb_is_projection = (cb is not None
                             and type(cb).__name__ == 'ProjectionBasis')
         if not cb_is_projection:
@@ -25922,7 +25944,8 @@ class BasicModel(BaseModel):
             else:
                 B = 1
                 device = TheDevice.get()
-        self.symbolic_state = self.wholeSpace.empty_state(batch=B).to(device)
+        self.symbolic_state = (self.propertySpace.empty_state(batch=B).to(device)
+                               if self.propertySpace is not None else None)
 
         # Stem: InputSpace forward only (``[B, N, D]``). PartSpace
         # now runs inside the recurrent cell (it takes the C→P feedback

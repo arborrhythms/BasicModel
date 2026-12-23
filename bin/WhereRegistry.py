@@ -312,9 +312,11 @@ def text_extent(model):
 
 def install_where_registry(model):
     parts = model.perceptualSpace.subspace.what
-    whole = model.wholeSpace.subspace.what
+    whole = model.propertySpace.subspace.what if model.propertySpace is not None else None
 
     def capacity(basis):
+        if basis is None:
+            return 0
         return int(getattr(basis, 'lexicon_capacity', getattr(basis, 'nVectors', 0)))
 
     input_extent = text_extent(model)
@@ -379,13 +381,15 @@ def install_where_registry(model):
     registry.operations_origin = (0, 0, int(own_origin[2]) + int(own_shape[2]))
     registry.grid  # Built here, so a captured reader meets a plain attribute.
     parts.where_offset = registry.slices['parts'][0]
-    whole.where_offset = registry.slices['wholes'][0]
+    if whole is not None:
+        whole.where_offset = registry.slices['wholes'][0]
     for basis in (parts, whole):
         if callable(getattr(basis, 'freeze_capacity', None)) and not getattr(basis, '_capacity_frozen', False):
             basis.freeze_capacity('perceptual nVectors')
     import weakref
-    for space in (model.inputSpace, model.perceptualSpace, model.wholeSpace, model.symbolSpace, *model.conceptualSpaces):
-        object.__setattr__(space, '_address_model', weakref.ref(model))
+    for space in (model.inputSpace, model.perceptualSpace, model.propertySpace, model.symbolSpace, *model.conceptualSpaces):
+        if space is not None:
+            object.__setattr__(space, '_address_model', weakref.ref(model))
     object.__setattr__(model.perceptualSpace, '_where_registry', registry)
     # One owner; compatibility carriers refer to the same ladders even when
     # their content-only layout has no muxed tail. Their nWhere/nWhen stays 0.

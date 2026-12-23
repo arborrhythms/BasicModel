@@ -21642,14 +21642,17 @@ def _word_punct_spans(is_word, is_punct):
     return out
 
 
-class WholeSpace(Space):
-    """Whole-percept property analysis alongside PartSpace.
+class PropertySpace(Space):
+    """Top-down property analysis alongside PartSpace (WholeSpace).
 
-    The learned primitive-property table is the only WholeSpace inventory.
-    Word and object concepts live in ConceptualSpace.
+    The learned primitive-property table is the only PropertySpace inventory.
+    Word and object concepts live in ConceptualSpace. Gated behind
+    ``architecture.propertySpace`` (default ``true``); when ``false`` no
+    PropertySpace module is constructed and property analysis adds zero
+    runtime or graph work.
     """
-    name = "Whole percepts"
-    config_section = "WholeSpace"
+    name = "Property percepts"
+    config_section = "PropertySpace"
 
     def _register_requirements(self):
         """Property inventory capacity is independent of the live field width."""
@@ -23480,3 +23483,7 @@ def pooled_over_readings(field, owner):
             keep = at[..., None] | bracket[None] | ~wide[None] | ~of_places[None]
             evidence = evidence * keep[..., None].to(evidence)
     return evidence.amax(2)
+
+
+# Backwards-compatibility alias for historical WholeSpace references.
+WholeSpace = PropertySpace

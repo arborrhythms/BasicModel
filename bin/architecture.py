@@ -60,6 +60,7 @@ _CANONICAL_SHAPE = {
     # .when as coordinates (Alec, 2026-09-14; doc/Architecture.md,
     # "Concepts are opaque; percepts and symbols are located").
     "ConceptualSpace": (0, 0),
+    "PropertySpace":   (WHERE_WIRES, WHEN_WIRES),
     "WholeSpace":   (WHERE_WIRES, WHEN_WIRES),
     # Exception: the terminal output carries no positional encoding -- the
     # answer has no .where/.when (see module docstring).

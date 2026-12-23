@@ -327,6 +327,8 @@ def prepare_host(owner, device):
 
 def candidates(whole_space, bank, *, owner=None):
     """Snapshot the same native properties for the free dictionary search."""
+    if whole_space is None:
+        return None
     basis = getattr(getattr(whole_space, 'subspace', None), 'what', None)
     properties = getattr(basis, 'primitive_properties', None)
     if properties is None or bank.meaning_start is None or whole_space.held_at_zero:
@@ -366,7 +368,9 @@ def candidates(whole_space, bank, *, owner=None):
 
 
 def stage(whole_space, *, basic=None, word_rows=None, candidates=None):
-    """Read the existing WholeSpace table once outside the compose loop."""
+    """Read the existing PropertySpace table once outside the compose loop."""
+    if whole_space is None:
+        return None
     counts = getattr(whole_space, '_staged_word_primitive_counts', None)
     basis = getattr(getattr(whole_space, 'subspace', None), 'what', None)
     properties = getattr(basis, 'primitive_properties', None)
