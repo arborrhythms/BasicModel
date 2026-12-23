@@ -401,10 +401,11 @@ def stage_input(model):
     max_units = unit_counts.amax() if B else unit_counts.new_zeros(())
     stream_plan = getattr(model, '_active_stream_plan', None)
     packed = 1 if stream_plan is None else max(1, int(stream_plan.max_packed))
-    budget = min(model.attention_budget * packed, 4 * W + 8 * packed)
+    rate = getattr(model, 'rounds_per_unit', 4)
+    budget = min(model.attention_budget * packed, rate * W + 8 * packed)
     if stream_plan is not None and stream_plan.round_bound:
         budget = min(budget, stream_plan.round_bound)
-    actual_budget = (4 * max_units + 8 * packed).clamp_max(budget)
+    actual_budget = (rate * max_units + 8 * packed).clamp_max(budget)
     # The pump admits the readings inside a tile, which the tiles do not count.
     actual_budget = torch.where(max_units > 0, budget, actual_budget)
     if stream_plan is not None:

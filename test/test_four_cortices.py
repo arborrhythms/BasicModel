@@ -255,3 +255,41 @@ def test_ports_project_and_learn_under_bf16_autocast():
     assert y.shape == (3, 8) and y.dtype == torch.float32 and torch.isfinite(y).all()
     for param, delta in updates.values():
         assert delta.dtype == param.dtype and torch.isfinite(delta).all()
+
+
+def test_ports_replace_candidate_columns_under_autocast():
+    from AttentionRF import ports
+    bank = ports(16, 8)
+    x = torch.rand(2, 16, dtype=torch.float32)
+    with torch.autocast(x.device.type, dtype=torch.bfloat16):
+        candidate = x @ bank.candidate_weight.T
+        y = bank.project(x)
+    assert candidate.dtype == torch.bfloat16 and y.dtype == x.dtype
+    assert torch.equal(y[:, bank.seats], candidate.float())
+
+
+def test_summit_admission_and_live_clock_agree():
+    from StreamBrick import sentence_limits, stream_sentence_limit, stream_round_budget
+    for rate in (2, 4):
+        plan = SimpleNamespace(rounds_per_unit=rate, count=torch.tensor([2, 1]),
+                               starts=torch.tensor([[0, 3], [0, 0]]), max_packed=2,
+                               ends=torch.tensor([[3, 7], [7, 0]]))
+        caps = sentence_limits(plan, 128)
+        assert caps.tolist() == [[rate*3+8, rate*4+8], [rate*7+8, 0]]
+        assert caps[0].sum() == stream_round_budget(128, 7, 2, rate)
+        for slot in (0, 1):
+            assert torch.equal(caps[:, slot], stream_sentence_limit(
+                128, plan, torch.full((2,), slot)))
+
+
+def test_summit_forest_covers_each_frontier_before_content_credit():
+    from AttentionNetwork import SparseCritic
+    from AttentionRF import Cortex
+    critic = SparseCritic(('bind', 'enqueue'), Cortex.width + 8, 8,
+                          field_width=8, forest=True, phase_width=0)
+    assert critic.forest
+    bit = torch.arange(3)
+    patterns = (torch.arange(8)[:, None] >> bit) % 2
+    assert torch.equal(critic.cost_pi[:, :, :3], (2. * patterns - 1).expand(3, -1, -1))
+    assert torch.count_nonzero(critic.cost_pi[:, :, 3:]) == 0
+

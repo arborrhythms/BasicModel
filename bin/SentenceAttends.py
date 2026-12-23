@@ -1694,7 +1694,16 @@ class Attends:
                     live_tick = _pending_mask(step).any() if pending is None else pending
                     for op in sample_ops:
                         op.sample_live = live_tick
-                return pack(_body_step(step, write_if=write_if, first=first))
+                # Only the sensory ascent owns an observation. Auxiliary
+                # reads (e.g. held percepts and motor calibration) use the
+                # same weights, but must not teach a second encounter.
+                observations = []
+                try:
+                    return pack(_body_step(step, write_if=write_if, first=first,
+                                           observation=(sample_ops, observations)))
+                finally:
+                    for op, samples in observations:
+                        op.samples = samples
 
         def _write_receipt(turn, column, value):
             # Under autocast an arrival may hand a half-width value to a
@@ -1750,7 +1759,7 @@ class Attends:
                                 lane_active_hist, lane_seg_hist, next_sent_rounds)
             return rounds, inputs, grammar, slots, buffer, stream_carry, next_cur_live
 
-        def _body_step(loop_state, *, write_if=None, has_stroke=True, first=None):
+        def _body_step(loop_state, *, write_if=None, has_stroke=True, first=None, observation=None):
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry, viterbi_carry, stream_carry = loop_state
             cur_live = (
                 current_live(stream_carry[0])
@@ -1782,6 +1791,11 @@ class Attends:
             inputs, ascent = self._pump_up(state, incoming, inputs, carry, grammar[2][0], cur_live,
                 None if stream_carry is None else stream_carry[0], active,
                 (carry.seed, place))
+            if observation is not None:
+                banks, observations = observation
+                for op in banks:
+                    observations.append((op, op.samples))
+                    op.samples = None
             if not parallel:
                 if s.bank.indexed is not None:
                     from SensoryCortex import local_position

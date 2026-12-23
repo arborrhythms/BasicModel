@@ -378,11 +378,14 @@ class CarriedState(torch.nn.Module):
                 return
             additional = len(heads) if torch.is_tensor(tick) and tick.ndim else 1
             self.reserve_heads(len(heads), additional)
-            heads = self._heads.new_tensor(heads)
+            heads = torch.as_tensor(heads, dtype=self._heads.dtype, device='cpu').to(
+                self._heads.device, non_blocking=True)
         if heads.ndim != 1:
             raise ValueError('sentence heads require one name per stream')
         from TemporalHeads import publish
-        tick = torch.as_tensor(tick, dtype=self._heads.dtype, device=self._heads.device)
+        # A scalar fill needs no separate host upload beside the head vector.
+        tick = (self._heads.new_full((), tick) if isinstance(tick, int) else
+                torch.as_tensor(tick, dtype=self._heads.dtype, device=self._heads.device))
         self._heads.copy_(publish(self._heads, tick, heads.to(self._heads)))
 
     def root_at(self, stream, tick):

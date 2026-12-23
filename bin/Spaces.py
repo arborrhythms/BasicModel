@@ -16965,7 +16965,12 @@ class ConceptualSpace(Space):
         # parameter gradient. All streams can read this layout together,
         # each gathering its own row addresses. Otherwise the original
         # accumulation order for shared LDU parameter gradients is kept.
-        batched = getattr(getattr(self, 'order_zero', None), '_inverse_local', False)
+        sigma = getattr(self, 'order_zero', None)
+        op = getattr(getattr(sigma, '_graph_matrix', None), 'op', None)
+        # One bounded pump observation is a mean across the whole batch,
+        # even if the trace is collected with gradient tracking enabled.
+        batched = (getattr(sigma, '_inverse_local', False) or
+                   getattr(op, 'sample_live', None) is not None)
         if not partitioned and getattr(self, 'normalize_percepts', False):
             from SigmaPiOperator import divider
             values, _ = divider(values, bias=getattr(self, 'normalization_bias', False))

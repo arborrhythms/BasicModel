@@ -303,10 +303,16 @@ class SparseCritic(OperatorCritic):
             # Give every bid access to the same ordered STM frontier.
             # Keep the remaining ports free to price content and focus.
             from AttentionRF import Cortex
-            offset = torch.arange(4)
-            ids[:, :4] = Cortex.frontier.start + offset
+            # Eight products cover the eight settings of the proposed
+            # leaf and first two resident roots. A fourth bit would enter
+            # every product negatively, suppressing an entire larger forest.
+            offset = torch.arange(3)
+            ids[:, :3] = Cortex.frontier.start + offset
             product = torch.arange(hidden)[:, None]
-            self.cost_pi[:, :, :4] = ((product >> offset) % 2) * 2. - 1.
+            self.cost_pi[:, :, :3] = ((product >> offset) % 2) * 2. - 1.
+            # Begin with the same partition for each bid. Content and
+            # contact ports remain connected and can specialize on credit.
+            self.cost_pi[:, :, 3:].zero_()
         self.pi = Ports(inputs, ids, self._parameters.pop("cost_pi"))
         # Each bid sums its own products, never the competing bids.
         cols = torch.arange(K).expand(n, K).clone()
