@@ -59,7 +59,8 @@ def test_model_calls_the_symbolic_loop_as_forward():
     src = (_BIN / "Models.py").read_text()
     assert "languageSpace.compose(" not in src
     assert "languageSpace.generate(" not in src
-    assert "languageSpace.forward(" in src
+    assert "languageSpace.forward(" not in src
+    assert "attention.control.forward(" in src
 
 
 def test_forward_equals_compose_on_a_live_snapshot(eager_reading):
@@ -398,7 +399,7 @@ def _stage_tensor_peer(m, samples):
 
 
 @pytest.mark.slow
-def test_provenance_and_chunk_proposals_ride_the_fullgraph_word_loop():
+def test_provenance_and_chunk_proposals_ride_the_fullgraph_word_loop(monkeypatch):
     """Alec (2026-09-11): compilation is essential, with fullgraph.  The
     STM provenance slab, the chunk licensing and the phrase proposals are
     loop-carried tensors: one graph, and the compiled forward's explicit
@@ -406,6 +407,11 @@ def test_provenance_and_chunk_proposals_ride_the_fullgraph_word_loop():
     m = _chunk_forced_ladder()
     cs = m._concept_owner()
     samples = ["12 plus 1", "34 plus 4"]
+    from test_compiled_word_chunk import _prime_sentence_field
+    from test_item10_sentence_bricks import _install_space_cut
+    _install_space_cut(monkeypatch, m)
+    _prime_sentence_field(m, samples)
+    cs._clear_chunk_proposals()
 
     def run(fn):
         _stage_tensor_peer(m, samples)

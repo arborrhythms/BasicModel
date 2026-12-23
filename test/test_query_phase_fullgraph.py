@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from Models import _ensure_grad_anchors
-from test_compiled_word_chunk import _stage_fullgraph_tensor_peer, _tiny_canonical_model
+from test_compiled_word_chunk import _prime_sentence_field, _stage_fullgraph_tensor_peer, _tiny_canonical_model
 
 
 @pytest.mark.slow
@@ -12,6 +12,9 @@ def test_query_mask_preserves_real_fullgraph_forward_backward_across_lengths(tmp
     torch.manual_seed(313)
     model = _tiny_canonical_model(tmp_path, monkeypatch)
     _ensure_grad_anchors(torch.device("cpu"))
+    from test_item10_sentence_bricks import _install_space_cut
+    _install_space_cut(monkeypatch, model)
+    _prime_sentence_field(model, ["alpha beta gamma delta", "epsilon zeta"])
     model._compiled_word_loop_fullgraph = True
     raw = _stage_fullgraph_tensor_peer(
         model, ["alpha beta gamma delta", "epsilon zeta"]

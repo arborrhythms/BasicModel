@@ -19352,6 +19352,158 @@ needed reconciliation.
   8,859 words in 35.085 s with zero graphs, program rebuilds or MLX
   rebuilds. This cleared the 246.08 w/s floor. The best remains 259.03 w/s.
 
+## Stage 5 length-ordered curriculum, Felix prerequisites and the stale kernel tests on a152229d74 (claude/item09-stage5-curriculum-and-felix-subgoals, 2026-12-23)
+
+Base `a152229d74` (`origin/main`). CPU only, every command with
+
+```bash
+BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test .venv/bin/python
+```
+
+No seed is fixed in a test, no tolerance is loosened, and `bin/IdentityCredit.py`,
+`bin/AttentionNetwork.py`, `bin/MTMSuperposition.py` and `bin/MLX*.py` are untouched. The only
+library files changed are `bin/AssessmentStages.py` and `bin/TeachingMaterials.py` (new stages and
+lessons; nothing on the reading or learning path).
+
+### Stage 5 taught shortest first
+
+`test/identity_corpus.py` gains `reading_units(sentence)` (its words and the spaces between them,
+which is what STM holds a root for) and `curriculum(texts)`, a stable sort of the documents by
+their longest sentence. `test/identity_measurement.py` and `test/stage5_round_trace.py` teach in
+that order by default; `--no-length-order` keeps the generator's staged order. Evaluation is
+unchanged. `test_curriculum_teaches_sentences_that_fit_in_stm_before_those_that_do_not` states
+the order.
+
+**"Shorter than 8" is in reading units, and it is a small share of the corpus.** A 5-word sentence
+is 9 units and already overflows the 8-root STM if read whole. Of the 494 training documents, 104
+fit (100 of 3 units, 4 of 7); 176 are 9 units, 86 are 11, 64 are 17 and 64 are 25. The generator's
+order had the 17- and 25-unit lessons in the first half; the new order puts them last. Every one
+of the 52 Stage 5 evaluation documents has a sentence of 9 or 11 units, so the `< 8` bucket holds
+no resolution case; held out there are 92 sentences under 8 units and 72 of 8 or more.
+
+```bash
+… test/stage5_round_trace.py --trace <new file> --out <new dir> --stage5 bind --seed <trial> \
+    --epochs 1 --batch-size 4 --normalize-concepts --two-way-pump --unexplained-mass \
+    [--no-length-order] [--four-cortices]
+… test/stage5_round_trace.py --summarize <trace files>
+```
+
+`--summarize` now also reports `held_out_by_units` (sentences, those with `bind`, those joined as
+read and the most roots held, for `< 8` and `>= 8` units) and `resolution_by_units` (documents,
+cases, resolved, correct by the document's longest sentence, when `results.json` is beside the
+trace). Twenty-four fresh trials, six per cell, trial numbers from `os.urandom`, all run from one
+frozen worktree of this change four at a time, each completing with its source check intact:
+
+| | Trials | 32/32 (correct 16) | 0/32, `bind` never taken | 16/32, reads everything first |
+|---|---|---|---|---|
+| default, generator order | 6 | 4 | 2 | 0 |
+| default, shortest first | 6 | 3 | 3 | 0 |
+| `--four-cortices`, generator order | 6 | 5 | 1 | 0 |
+| `--four-cortices`, shortest first | 6 | 6 | 0 | 0 |
+
+| Cell | Trial | Resolved | Correct | Reading order (164) | Most roots | `bind` lead | `bind` rank | `bind` in `< 8` | `bind` in `>= 8` |
+|---|---|---|---|---|---|---|---|---|---|
+| default, generator | `1053262047` | 32/32 | 16 | joins as it reads | 2 | +0.0041 | 1 | 92/92 | 72/72 |
+| | `106787957` | 32/32 | 16 | joins as it reads | 2 | +0.0062 | 1 | 92/92 | 72/72 |
+| | `1160637357` | 32/32 | 16 | joins as it reads | 2 | +0.0069 | 1 | 92/92 | 72/72 |
+| | `1370851238` | 32/32 | 16 | joins as it reads | 2 | +0.0059 | 1 | 92/92 | 72/72 |
+| | `391009765` | 0/32 | 0 | joins as it reads | 2 | −0.0173 | 37 | 0/92 | 0/72 |
+| | `90828840` | 0/32 | 0 | joins as it reads | 2 | −0.0024 | 2 | 0/92 | 0/72 |
+| default, shortest first | `1552511907` | 32/32 | 16 | joins as it reads | 2 | +0.0026 | 1 | 92/92 | 72/72 |
+| | `174329202` | 32/32 | 16 | joins as it reads | 2 | +0.0001 | 1 | 92/92 | 72/72 |
+| | `607711182` | 32/32 | 16 | joins as it reads | 2 | +0.0001 | 1 | 92/92 | 72/72 |
+| | `177907638` | 0/32 | 0 | joins as it reads | 2 | −0.0099 | 19 | 0/92 | 0/72 |
+| | `1859246653` | 0/32 | 0 | joins as it reads | 2 | −0.0014 | 3 | 0/92 | 0/72 |
+| | `652427330` | 0/32 | 0 | joins as it reads | 2 | −0.0389 | 35 | 0/92 | 0/72 |
+| four cortices, generator | `1106957000` | 32/32 | 16 | joins as it reads | 2 | +0.0116 | 1 | 92/92 | 72/72 |
+| | `1748131520` | 32/32 | 16 | joins as it reads | 2 | +0.0124 | 1 | 92/92 | 72/72 |
+| | `233978923` | 32/32 | 16 | joins as it reads | 2 | +0.0053 | 1 | 92/92 | 72/72 |
+| | `737771839` | 32/32 | 16 | joins as it reads | 2 | +0.0142 | 1 | 92/92 | 72/72 |
+| | `817044816` | 32/32 | 16 | joins as it reads | 2 | +0.0147 | 1 | 92/92 | 72/72 |
+| | `1280456488` | 0/32 | 0 | joins as it reads | 2 | −0.0416 | 38 | 0/92 | 0/72 |
+| four cortices, shortest first | `10001031` | 32/32 | 16 | joins as it reads | 2 | +0.0123 | 1 | 92/92 | 72/72 |
+| | `1070566964` | 32/32 | 16 | joins as it reads | 2 | +0.0095 | 1 | 92/92 | 72/72 |
+| | `1333208423` | 32/32 | 16 | joins as it reads | 2 | +0.0100 | 1 | 92/92 | 72/72 |
+| | `1479910736` | 32/32 | 16 | joins as it reads | 2 | +0.0129 | 1 | 92/92 | 72/72 |
+| | `65097936` | 32/32 | 16 | joins as it reads | 2 | +0.0123 | 1 | 92/92 | 72/72 |
+| | `927168753` | 32/32 | 16 | joins as it reads | 2 | +0.0118 | 1 | 92/92 | 72/72 |
+
+By length, resolution is `< 8`: 0 documents, 0 cases in every trial; `>= 8`: 52 documents, 32
+cases, with the resolved and correct counts of the trial's row.
+
+**The ordering is not shown to help, and this sample cannot show whether it prevents Failure A.**
+Failure A (reading everything first) did not occur in any of the 12 trials taught in the
+generator's order, so there was nothing for the new order to remove; it occurred once in 16 on
+`4753b989ff`. Failure B (`bind` loses the closed-root choice and is never taken) is the only
+failure seen and is as frequent either way: 3 of 12 in the generator's order, 3 of 12 shortest
+first. Accuracy when `bind` runs is 16 of 32, chance, in all 18 such trials. Whether shortest
+first lowers the rate of Failure A needs on the order of a hundred trials per arm at that base
+rate, or a harder test of it (a corpus whose sentences under 8 units are a larger share).
+
+### Three prerequisites of `This is Felix.` / `What is this?`
+
+`bin/AssessmentStages.py` gains three stages in the sensorimotor band, before the chart's `Felix`
+row (age 1.5), and the rule as code: `indexical_perceive` (1.25), `indexical_bind` (1.35),
+`indexical_name` (1.45); `INDEXICALS` (`this`, `that`, `here`, `there`); and
+`unperceived_indexicals(case)`, the frames of a case that use an indexical with no scalar or scene
+in the same input (a prompt is asked of the case's own input). `bin/TeachingMaterials.py` gains
+`indexical_lessons()` (the three lessons, each name's object a distinct intensity, refusing any
+frame the rule rejects), `object_levels()`, `show_objects()`, and `practice()` now carries the
+three lessons ahead of `Felix`. The stage catalog grows from 31 to 34. `data/lessons/age-chart.json`
+is unchanged and no echo or Felix assertion is touched.
+
+`test/test_indexical_prerequisites.py`, each on a fresh `data/MM_early.xml` student:
+
+| Test | Result | What it shows |
+|---|---|---|
+| `test_every_indexical_of_the_prerequisites_has_a_perception` | passes | The rule holds for every case of the three stages in all three splits and for every lesson; a bare `This is Felix.` / `What is this ?` is rejected by it; the stages precede `Felix` in age and the lessons precede it in `practice()`. |
+| `test_perceive_recognizes_a_known_intensity_object` | passes | Before it is shown, an intensity in the input is recognized as nothing; once shown (`show_objects`), the same intensity is recognized as that object; a different intensity is not, and seeing it does not make it known. |
+| `test_this_is_bound_to_the_perceived_object_in_mtm` | **strict `xfail`** | Unbuilt runtime step. Reading `this.` together with a known object recognizes nothing (`GroundedSequence.observed` gives a cue only for a word alone or an object alone) and writes no MTM bind link (`mtm.bind_links.link_valid` stays empty); no word is treated as an indexical anywhere in `bin/`. With `--runxfail` it fails at `assert None == 341`, the first line that asks for the binding. |
+| `test_the_object_keeps_its_name_after_sleep_and_reload` | passes | Two objects are named by the paired lesson (which sleeps on its premises); each word has exactly its object and each object its word; shown alone through `InputSpace` each object is answered with its name and an unnamed object with nothing; all of it again after `save_checkpoint` and a reload into a new model. |
+
+Two things the passing tests do not claim. An object becomes known only by being declared
+(`ScalarPercepts.declare`, what `show_objects` and the paired lesson use): four training
+presentations of the intensity alone leave it unrecognized. And the name is bound by the paired
+word-and-object lesson, not by reading the sentence `This is Felix.` with the object in view: asked
+`What is this?` with the named object in the input, a student still answers `What`. The chart's own
+Felix case is text only, so by the rule it points at nothing; the chart was not to be changed.
+
+```bash
+… -m pytest test/test_indexical_prerequisites.py test/test_assessment_stages.py test/test_graded_lessons.py \
+    test/test_identity_corpus.py test/test_grounded_number_lesson.py -rxX     # 50 passed, 1 skipped, 1 xfailed (57.84 s)
+… bin/Teacher.py --model data/MM_early.xml --gate --epochs 2 --min-age 1.00 --output <new dir>
+```
+
+The gate **passed**: achieved age 1.00, `one word` 8/8, `recognise a form` 8/8,
+`test_echo_a_word_with_its_own_look` 19/19, `Felix` 10/11 (unchanged: `This is Felix.` answered
+`This is`), 236.75 s.
+
+### The two stale standalone-kernel tests: the hook is repaired, the tests still fail
+
+`test/test_compiled_word_chunk.py` gains `_prime_sentence_field(model, samples)`, the driver read
+that `20afbb946e` gave the output-walk tests, and both tests use it together with the space cut
+their multi-word sentences need. Neither then passes, for reasons that are not test hooks:
+
+| Test | On `a152229d74` | With the hook repaired |
+|---|---|---|
+| `test_meronomy_ladder.py::test_provenance_and_chunk_proposals_ride_the_fullgraph_word_loop` | `'SubSpace' object has no attribute '_concept_ids'` | `assert [0, 0] == [1, 1]`: the kernel publishes no chunk proposal for `12 plus 1` / `34 plus 4`, with or without the space cut. The model's own forward publishes none either. |
+| `test_query_phase_fullgraph.py::test_query_mask_preserves_real_fullgraph_forward_backward_across_lengths` | same error | The model's own forward on `alpha beta gamma delta` raises `ValueError: parse operator does not match its numerical journal` (`bin/ParseForest.py:60`, from `_capture_reading_programs`) on the tiny canonical model with the space cut. Without the cut the whole sentence is one unit and the kernel's trip count is 1 where the test expects 4. |
+
+```bash
+RUN_SLOW=1 … -m pytest test/test_meronomy_ladder.py test/test_query_phase_fullgraph.py   # 3 failed, 24 passed, 1 skipped
+… -m pytest test/test_meronomy_ladder.py test/test_query_phase_fullgraph.py              # 22 passed, 6 skipped
+```
+
+The counts are the same as on `a152229d74`; the third failure,
+`test_utility_state_and_predicates_round_trip_a_checkpoint` (`assert 0 > 0`), is there before and
+after and was not looked at. The same family fails in `test_compiled_word_chunk.py` itself (8
+failed, 6 passed, 3 skipped under `RUN_SLOW=1` on `a152229d74`), including
+`test_tensor_peer_complete_forward_is_one_graph_across_runtime_lengths`, which asks for the same
+trip counts. Whether the per-word kernel loop and its chunk proposals are still a contract is a
+question for whoever owns the compiled path; the tests were not rewritten to pass.
+
+`… -m pytest -q test/test_push_gate.py test/test_doc_links.py test/test_document_covers.py test/test_item135_symbol_access.py`: 186 passed.
+
 ### Item 0.9 delegated credit and explicit projection (2026-12-23)
 
 Branch `codex/item09-hierarchical-credit-and-projection` started from
