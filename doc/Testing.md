@@ -19577,3 +19577,29 @@ It does not imply that the benchmark curriculum selected every row.
   --audit-sigma-steps 128`.
 - The push gate, document links, covers and symbol checks passed 187
   tests in 19.37 s.
+- A further 26 selected-relation and presentation memory checks passed
+  in 136.23 s with slow tests enabled. Counts across suites overlap.
+
+#### ArborStudio merge gates for PR 12
+
+The isolated checkout of `origin/codex/item09-attention-phases-and-metal`
+was at `fbd948a4f2916a4cdf9f0eb64b30abf886e9a351`. The only later
+changes are the slow journal test and receipts. Both live make targets
+used the installed ArborStudio virtualenv with `-o requirements.txt` to
+avoid reinstalling dependencies in the shared environment.
+
+| Check | Result |
+| --- | --- |
+| `make age_gate` | Exit 0, age 1.00 after reload, 180.22 s reported |
+| `make speed_gate`, four cortices B=48 S=4 | Exit 0, brick 0 at 293.42 w/s, then 8,859 words in 35.767 s across nine bricks, **247.69 w/s steady** |
+| Rebuilds | 0 graphs, 0 program rebuilds, 0 MLX rebuilds |
+| Speed threshold | Passed 246.08 w/s. Best stays 259.03 w/s, ratio 0.95 |
+
+The small lesson tests 93 named bids. A separate check on the actual
+`BasicModel_dev4096.xml` four-cortex benchmark model passed **95/95**
+on CPU and MPS. At the initial critic audit, before timed training, send
+one terminal action per row through `OnlineCredit` and `LocalTrainingStep`
+with the benchmark operation layer. Coverage was unchanged before
+publication, advanced exactly once for every row afterwards and all
+critic parameters were finite. These are credit-routing checks. Natural
+selection in the 16-brick corpus covered 32 of those 95 labels.
