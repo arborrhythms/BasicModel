@@ -5,7 +5,7 @@ from Layers import SymbolExpectation
 from SymbolField import replay_transitions
 from architecture import WHEN_WIRES, WHERE_WIRES
 from part_fixtures import native_store
-from training_fixtures import train_to_plateau
+from training_fixtures import BudgetedAdam, train_to_plateau
 
 
 def _replay(predictor, store, links, optimizer):
@@ -67,7 +67,9 @@ def test_recalled_sequence_runs_from_the_first_symbol(path, signs):
         store.keep_transitions(0, before)
     store.end_transitions(0)
     assert len(store.parts.transition_rows()) == links
-    optimizer = torch.optim.Adam(predictor.parameters(), lr=.015)
+    # The predictor's products are budgeted: their exponents step on the
+    # budget, not by Adam's fixed step an exponent (Alec, 2026-12-22).
+    optimizer = BudgetedAdam(predictor, lr=.015)
     train_to_plateau(_replay(predictor, store, links, optimizer), predictor)
     seed = keys.new_zeros(1, length, 2)
     seed[0, 0, 0] = 1.

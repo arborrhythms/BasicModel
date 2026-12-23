@@ -2422,13 +2422,13 @@ class Attends:
 
     @torch.no_grad()
     def _answer_returns(self, construction, charge):
-        """Compare the final answer to the motor prefix before each draw.
+        """Compare the final answer to the untouched canvas.
 
         Use the same decoder and the same relative answer error. Only
-        grading runs here, after the answer has been rendered. A prefix
-        is fixed before a draw and gives its cost baseline. Once the last
-        stroke is painted its eventual error no longer rewards later
-        actions for earlier strokes.
+        grading runs here, after the answer has been rendered: the error
+        of all the strokes together, against the canvas before any of
+        them. Once the last stroke is painted its eventual error no longer
+        rewards later actions for earlier strokes.
         """
         from Output import single_output, with_field
         from Understanding import MotorCortex
@@ -2472,16 +2472,19 @@ class Attends:
         # Until a push publishes the reading, a stroke can replace
         # untouched noise without using a single input word.
         unobserved = Attends._unread_text(self, action)
-        for length in range(int(total.max())):
-            used = (before == length) & (total > length) & available[:, None] & sampled
-            if not bool(used.any()):
-                continue
-            prefix = field.scaled_at_locations((slots < length)[None])
+        # The answer is one thing, said by all the sentence's strokes
+        # together, and its error is found once, at the sentence's end
+        # (Alec, 2026-12-22). Every round up to the last stroke answers for
+        # that one error, against the canvas no stroke had touched: no
+        # stroke is graded apart from the rest.
+        used = (before < total) & available[:, None] & sampled
+        if bool(used.any()):
+            prefix = field.scaled_at_locations((slots < 0)[None])
             # Numeric scoring reads the attached field directly.
             rendered = single_output(self.model, construction.derivation, prefix) if spells else construction
             error = self.model._output_target_cost(with_field(self.model, rendered, prefix), values)
             base = (scale * error)[:, None]
-            if length == 0 and spells:
+            if spells:
                 base = torch.where(painted & ~unobserved, base, base.clamp_max(float(scale)))
                 used = used & ~(painted & unobserved)
             delta = torch.where(used, charge.float()[:, None] - base, delta)
