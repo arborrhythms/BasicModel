@@ -58,6 +58,16 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `boundary` | S2 and percept cover. The least whole holding both with no third part between. | [test_boundary_thought_finds_contiguous_whole_and_rejects_intruder](../test/test_item125_state_and_personalities.py) |
 | `synthesize` | Percept cover. Two parts added; analysis recovers them. | [test_synthesis_analysis_recomposes_the_percept](../test/test_operator_catalogue.py) |
 
+## Execution Tiers (WFF Descent vs. Thinking Operators)
+
+The canonical 3-tier classification lives in [OperationSeats.py](../bin/OperationSeats.py) (`OperatorTier`) and is checked against [complete.grammar](../data/complete.grammar) by [test_operator_tiers.py](../test/test_operator_tiers.py).
+
+| Tier | Enum | Role | Operators |
+| --- | --- | --- | --- |
+| **Tier 1** | `WFF_DESCENT` | Extensional / WFF operators only. Live in the STM AST/WFF and execute automatically in lock-step with Descent (`apply()` / `visualize()` under the operator node; order-2 graph nodes above order-1 POS word classes). | `intersection`, `union`, `conjunction`, `disjunction`, `not`, `non`, `overlap`, `underlap`, `complement`, `connected`, `part`, `whole`, `internalIdentity`, `externalIdentity`, `referentialIdentity`, `implies`, `modifier`, `surface`, `project`, `equal`, `generic`, `assertPart`, `boundary`, `is-a`, `has-a`, `define`, `nothing`, `everything`, `add`, `subtract`, `multiply`, `divide` |
+| **Tier 2** | `THOUGHT_DESCENT` | Thinking operators (not interleaved in the WFF). Orchestrate traversal, order, or mode to produce the final `CognitiveState`, which then undergoes Descent (and Ascent when computing model error). | `symbolize`, `interpret`, `sign`, `lift`, `lower`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `extend`, `intend`, `imagine`, `measure`, `infer`, `inferBackward`, `intuit`, `noun`, `verb` |
+| **Tier 3** | `SUMMIT_CONTROL` | Thinking/control operators performed at Summit (sensory cursor, STM vine, MTM/LTM memory, motor strokes, delimiters, halt), decoupled from order-2 POS verb seats. | `look`, `enqueue`, `dequeue`, `apply`, `swap`, `pending`, `marker`, `remember`, `recall`, `bind`, `act`, `done`, `Delimiter1`–`Delimiter16` |
+
 ## Review: active code vs. grammar gaps
 
 1. **`swap` has no generate operator.** Generate drops rules that keep their pair.
