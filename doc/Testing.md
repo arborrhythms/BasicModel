@@ -17701,3 +17701,42 @@ Metal** in both modes:
   - `summit` (`--four-cortices`): `[(0, 'strokes'), (0, 'parameters'), (1, 'reconstruction'), (1, 'strokes'), (1, 'parameters')]` (exit `1`, `69 s`) — Brick 0 `reconstruction` now matches.
 - **Brick 0 Downward Sigma RF** (`attention_network.downward.stages.0.sigma.rf_weights`): `3.00e-11` (`default`) / `1.64e-9` (`summit` `precommit.Q`).
 - Remaining strict parity gap is **not** sample counting: Brick 0 `sigma.1.steps` differs by 1–4 ULPs (`3.17e-8` / `3.91e-8`, same support), and on Brick 1 that 1-ULP rounding difference flips a discrete threshold (`support_flips=39` / `35` in `sigma.1.x`, diverging `pump.0.actions` and downstream parameters).
+
+## ArborStudio KEEP_CACHES=0 MLX batch/brick sweep (98cd4b8e98)
+
+Follow-up sweep on `ArborStudio.local` (Apple M4 Max, 32-core GPU, 36 GiB
+unified memory, MLX `0.33.0`, `--four-cortices`, 6 bricks `B0` + `B1–B5`,
+`BASICMODEL_MLX_KEEP_CACHES=0`, `SUPERSTEP=4`, `EVAL_EVERY=16`,
+`LAYOUT_CAPACITY=64`, `FUSE=8`, `300 s` cap per arm; raw logs in
+`/tmp/int-arbor-mlx-sweep-kc0/`). Wave 1 ran at watermark `0.35/0.30`; any arm
+that hit an MPS OOM was retried in Wave 2 at `0.55/0.45`.
+
+| Arm | Watermark | Key flags | Outcome | Steady w/s | B0 w/s | Avg B1–B5 `exec` / `out` | Max `mlx_pk` | Max `alloc` / `drv` | Warm rebuilds |
+| --- | --- | --- | --- | ---: | ---: | --- | ---: | --- | ---: |
+| `0_baseline` *(ref `d97d8a49a3`)* | `0.35/0.30` | `mlx-native`, `B=48 S=4` | PASS | 256.57 | 302.03 | `1.884 s` / `1.952 s` | 3,634.3 MiB | — | `0` |
+| `1_mlx_brick_w35` | `0.35/0.30` | `mlx-brick`, `B=48 S=4` | `GATE_TIMEOUT` (`300 s`, rehearsal `b=0..2` at `20.12`/`12.30`/`11.29 w/s`) | — | — | — | 5,097.6 MiB | `2,914.7` / `9,625.3 MiB` | — |
+| `2_b64_s4_w35` | `0.35/0.30` | `mlx-native`, `B=64 S=4` | MPS OOM (`9.40 + 0.26 > 9.83 GiB`, `84 s`) | — | — | — | 4,893.0 MiB | `3,752.9` / `9,626.5 MiB` | — |
+| `3_b96_s4_w35` | `0.35/0.30` | `mlx-native`, `B=96 S=4` | MPS OOM (`9.37 + 0.38 > 9.83 GiB`, `45 s`) | — | — | — | 6,336.1 MiB | `4,857.4` / `9,575.9 MiB` | — |
+| `4_b48_s6_w35` | `0.35/0.30` | `mlx-native`, `B=48 S=6` | PASS (`149 s`) | 250.98 | 313.85 | `2.921 s` / `2.882 s` | 3,819.2 MiB | `3,216.5` / `9,118.7 MiB` | `0` |
+| `2_b64_s4_w55` | `0.55/0.45` | `mlx-native`, `B=64 S=4` | PASS (`136 s`) | 263.12 | 320.98 | `2.377 s` / `2.596 s` | 4,921.8 MiB | `3,751.5` / `10,208.9 MiB` | `0` |
+| `3_b96_s4_w55` | `0.55/0.45` | `mlx-native`, `B=96 S=4` | **PASS (`171 s`)** | **281.73** | **348.65** | `3.408 s` / `3.544 s` | 7,583.7 MiB | `5,219.9` / `14,596.7 MiB` | `0` |
+
+### Takeaways
+
+- **`KEEP_CACHES=0` unlocked all three larger `mlx-native` shapes:** `B=48 S=6`
+  fits inside the `0.35` MPS watermark (`250.98 w/s`, `-2.2%` vs `S=4`), while
+  `B=64 S=4` (`263.12 w/s`, `+2.6%`) and **`B=96 S=4` (`281.73 w/s`, `+9.8%`,
+  `B0 348.65 w/s`)** pass cleanly with **`0` warm rebuilds** at watermark
+  `0.55/0.45` (both OOM at `0.35` with `9.37–9.40 GiB` MPS allocated vs the
+  `9.83 GiB` cap).
+- **Both `exec` and `out` still scale nearly linearly with `B`:** doubling
+  `B=48 → 96` takes `1.81×` `execute_s` (`1.884 s → 3.408 s`) and `1.82×`
+  `outside_execute_s` (`1.952 s → 3.544 s`). `outside_execute_s` remains
+  **~51%** of brick wall time even at `B=96`, confirming that compiling/moving
+  the host work identified in `brick-3.prof` is the main path from
+  `281.73 w/s` toward `500 w/s`.
+- **`mlx-brick` (`B=48 S=4`) timed out at `300 s` during rehearsal** (each of
+  bricks `0`–`2` rebuilt in `49–86 s`, `20.12`/`12.30`/`11.29 w/s`,
+  `pk=5,097.6 MiB`).
+- `SPEED_GATE_BEST_WPS` in `Makefile` stays `249.11` because `make speed_gate`
+  measures the 10-brick `B=48 S=4` `0.35`-watermark configuration.
