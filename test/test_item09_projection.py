@@ -221,3 +221,38 @@ def test_contact_and_candidate_domains_preserve_opposition():
         assert value[0, 0].tolist() == [1., 0.]
         assert value[0, 2].tolist() == [0., 1.]
         assert value[0, 1, 1].item() == int(name not in ('part', 'whole'))
+
+
+def test_projected_stream_contributes_no_world_error_alongside_waking_stream(monkeypatch):
+    from types import SimpleNamespace as NS
+    import GraphPump
+    import Salience
+    from Spaces import ConceptualSpace
+
+    rows = torch.arange(3)
+    active = torch.tensor([True, True])
+    projected = torch.tensor([True, False])
+    source = torch.ones(3, 2, 1, 2)
+    source[..., 1] = 0.
+    receipts = []
+    owner = NS(order_zero=NS(nOutput=3))
+    model = NS(training=True, no_backprop=True, languageSpace=NS(TREE_OPERATORS=()),
+               _inverse_session=NS(active=True, receipts=receipts))
+    reader = NS(model=model, _walk_state=NS(owner=owner, bank=NS(row_ids=rows)))
+    before = NS(observed=None, current=source.squeeze(2).transpose(0, 1))
+    def descend(space, fields, *, learning, **kwargs):
+        learning.append((space, 1, (rows, source, rows, source, rows, source, None, None)))
+        return fields
+    monkeypatch.setattr(Salience, 'imagine', descend)
+    monkeypatch.setattr(Salience, 'past', lambda *a, **kw: None)
+    monkeypatch.setattr(Salience, 'rows_asked_lanes', lambda *a, **kw: source)
+    monkeypatch.setattr(GraphPump, 'advance', lambda *a: None)
+    monkeypatch.setattr(GraphPump, 'altered_rows', lambda tick: None)
+    tick = GraphPump.Descent(reader, before, before, None, None, active, rows[:2], (),
+                             NS(values=source), source=source, query=NS(active=projected))
+    with torch.no_grad():
+        GraphPump.manifest(ConceptualSpace.descend(owner, tick))
+    upper, lower = [r[2] for r in receipts]
+    for residual in (upper[1], upper[5], lower[1], lower[3], lower[4]):
+        assert not residual[:, 0].any() and residual[:, 1].any()
+    assert source[:, 0, :, 0].eq(1).all()
