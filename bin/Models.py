@@ -17702,7 +17702,8 @@ class BasicModel(BaseModel):
                                       TheXMLConfig.get("architecture.training.continuousRefill", default=False)))
         self.opening_everything = TheXMLConfig.get("architecture.openingEverything", default=True)
         self.world_model_inversion = TheXMLConfig.get("architecture.worldModelInversion", default=True)
-        self.two_way_pump = TheXMLConfig.get("architecture.twoWayPump", default=False)
+        self.two_way_pump = (TheXMLConfig.get("architecture.twoWayPump", default=False)
+                             or TheXMLConfig.get("architecture.fourCortices", default=False))
         self.parallel_wff = TheXMLConfig.get("architecture.parallelWff", default=False)
         self.wff_assignments = int(TheXMLConfig.get("architecture.wffAssignments", default=8))
         if not 1 <= self.wff_assignments <= 16:
@@ -22901,7 +22902,8 @@ class BasicModel(BaseModel):
                     handoff(self,reading)
                     self._attention_meters = meters_for(reading)
                 if self._sentence_reconstruction:
-                    charge_reading(getattr(looks, 'prediction', None))
+                    rc = getattr(looks, 'reconstruction_cortex', None)
+                    charge_reading(None if rc is None else rc.prediction)
                 # With no walk (``attentionBudget`` 0) no operation is chosen:
                 # no word is looked at, so none arrives and none is composed.
                 # The field as it stands at done, which the single output

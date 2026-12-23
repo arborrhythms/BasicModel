@@ -16221,3 +16221,136 @@ Ran all 5 sequential Metal gates on `ArborStudio.local` (`MPS bf16`,
 | `3_parity_sigma_steps` (`mlx-brick`, trial `1958787893`, `--audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128`) | 1 | 70 s | 2.20–2.52 | FAIL — Same `mlx-brick` count mismatch persists on Metal even with integer sample clocks: Brick 0 `precommit.sigma.0.count` `45` vs `90` (`+45`), Brick 1 `sigma.0.count` `65` vs `130` (`+65`), and `sigma.1..4.count` / `pi.0..3.count` / `sigma.1.cursor` `46` vs `47` (Brick 0) and `66` vs `67` (Brick 1) (`+1`) — contrasting with Codex's unfused MLX CPU check (`45/46`, `65/66`), isolating the bug to MLX Metal / fused scan execution. |
 | `4_profile_b16` (`inductor`, `B=16 S=4`, 2 bricks, seed `1894309717`, `--profile-rounds`) | 0 | 37 s | 2.52–2.53 | **PASS** — `0` warm graphs, Brick 1 **`40.69 w/s`** / **`8.11 sent/s`** (`6.538 s`, bitwise-identical `input_reconstruction=0.635260`, `alloc=1,502.9 MiB`, `driver=7,780.0 MiB`). Core 3 (`_choose_round 325.18 + corrections 157.15 + _online_credit 176.99`) = **`659.32 ms`** (**`3.8×` faster** than `a563ea7c94`'s `2,491.45 ms`; `cost_pi_inverse=6.75 ms`, `commit=23.59 ms`). |
 | `5_speed_fuse8` (`mlx-native`, `MLX_MAX_FUSE_DISTANCE=8`, `SUPERSTEP=4`, `EVAL_EVERY=16`, `LAYOUT_CAPACITY=64`, `B=48 S=4`, 10 bricks, `--prewarm-native --require-warm`) | 0 | 196 s | 2.48–2.76 | **PASS** — `0` warm graphs, **`0` warm rebuilds** across all 10 warm bricks: **`B0 204.98 w/s`** (`3.893 s`), **`177.50 w/s` steady B1–B9** (range `165.34–186.63 w/s`, `+18.1 w/s` over loaded `3008da40d0`), `alloc=2,798.2–2,962.1 MiB`, `driver=8,101.3–8,117.4 MiB`, `mlx_pk=4,494.5 MiB`. |
+
+## Packed WFF snapshots, shared scan time and four cortices
+
+Base `e25a8bf25f`. These CPU checks use one thread. The [previous Metal run](#arborstudio-re-verification-de6790a7ad) remains the hardware baseline.
+
+### Packed WFF memory
+
+Only the ordered reading assessor requests the syntax tree archive. Training
+used to reserve a copy of every STM column for every lane and segment, even
+though publication reads the live tree. Training now retains the publication,
+root, binding and statistics records without that archive. Direct callers of
+`WffCompiler.start` still get the archive by default. The publication test
+compares every remaining tensor exactly.
+
+The same Gate 2 corpus and replay arguments ran twice with compilation off
+and without the warm check. A TorchDispatch observer tracked unique, still
+live storage via weak references at non-aliasing single-tensor allocations
+of at least 8 MiB and at TREE. These are sampled large-buffer totals in MiB,
+not allocator totals. The two runs agreed on all 398 completed sentences,
+2,048 words, WFF counts and reconstruction.
+
+| Brick | TREE both | Peak before | Peak after | WFF published/attempted | Input reconstruction |
+|---|---:|---:|---:|---:|---:|
+| 0 | 3139.43 | 3967.42 | 3889.78 | 78/78 | 0.6811903119087219 |
+| 1 | 3195.99 | 5062.00 | 4630.00 | 48/48 | 0.6162896752357483 |
+| 2 | 3216.54 | 5104.90 | 4670.65 | 131/131 | 0.6884801387786865 |
+| 3 | 3317.83 | 5081.11 | 4643.86 | 37/37 | 0.6868636608123779 |
+
+Brick 2 saved 434.25 MiB including a 394 MiB CPU allocation corresponding
+to the 400 MiB Metal request. At start the sample fell from 4039.14 to
+3604.89 MiB, at open look from 4656.87 to 4222.62 and at reading charge
+from 4891.10 to 4456.85. The remaining peak included the legacy wide
+AttentionRF workspace. TREE grew just 20.55 MiB from B1 to B2. The
+8 GiB Metal number is at the failed allocation *inside* B2. B1 driver
+memory includes cached resources and cannot be treated as live tensors.
+These results bound one transient and show no corresponding multi-GiB
+retention on CPU. They do not establish driver reclamation on Metal.
+Peak process RSS fell from 5903.92 to 5551.34 MiB. Instrumented throughput
+fell from 4.433 to 3.531 words/s under varying contention. Both reported
+1/0/0/0 graphs with compilation off.
+
+### Native sample clocks
+
+The located opening precedes the repeated step. Sigma 0 begins at 2,
+other sampled banks at 3. In the pump each subsequent live tick must
+produce exactly one event per bank with the same live predicate. Capture
+checks that invariant. Only one int32 elapsed count now crosses the
+superstep boundary. Add the distinct opening offsets once at exit.
+Generic scans retain independent clocks. The independent sample journal
+cursor remains a cross-check.
+
+Trial 1958787893 matched sequential execution exactly on both staged CPU
+bricks. Isolated compiled MLX CPU clock checks passed 6/6 across default
+fusion and `MLX_MAX_FUSE_DISTANCE=8` (74 and 82 scheduled ticks with
+superstep 4 plus 74 with superstep 1). The reported Metal discrepancy has
+not reproduced locally. The first replay-only diagnostic lacked the
+sequential weight snapshots removed after comparison, so the full
+comparison below regenerates both arms.
+
+Native unfused MLX CPU replay with CPU bf16 autocast recorded 43 and
+63 increments on **every** bank over 74 and 82 scheduled ticks. Totals
+were 45/46 then 65/66, with Sigma 1 cursor 46 then 66. Full parity
+**failed** on reconstruction and parameters on both bricks (4506.50 MiB
+peak RSS). Reconstruction was 0.6927105188369751 vs 0.6927105784416199
+and 0.5424270629882812 vs 0.5424271821975708. No tolerance changed.
+
+### Four-cortex prototype
+
+`architecture.fourCortices` defaults to false. Enable it with
+`--four-cortices` on the pump benchmark. It selects the two-way schedule.
+Use a fresh model because the critic and birth witness shapes differ.
+
+* AC reads 16 highest-order and 16 all-order patches, each retaining two
+  poles, address and strength. Surprise uses deviation from priming,
+  conflicting evidence and excess pole mass as a local residual estimate.
+  Another 32 learned K=8 ports with a wide nursery, 32 STM maxima and
+  eight context coordinates bring the width to 200. The critic, online
+  decisions and birth witnesses use that plus the compact field readout.
+  There are no phase bits, raw proprioception shortcut or legacy phase
+  priors on this path. Pending intake is an unclaimed graph peak.
+* Summit writes independent continuous pressure and motor coordinates
+  through the existing canvas interpreter. Zero drive is exact silence.
+  The legacy act address is reserved but cannot win grammar selection.
+  Answer charge can train a silent pressure head independently of the
+  grammar action. The canvas defers physical production.
+* PS applies the conjunction at contact. RC keeps only the opening
+  inverse for reconstruction. Later encounters do not enrich RC.
+  This prototype retains the existing downward field basis. It does
+  not establish learning parity or replace the external motor interpreter.
+
+### CPU regression receipts
+
+The attention RF, online and identity credit, resident MLX, Metal gates,
+data ownership, symbol access, parallel WFF, two-way pump and four-cortex
+suites passed **178/178** (107.72 s, 4700.61 MiB peak RSS). The first
+run exposed a one-column field credit shift in a legacy fixture. Both
+critic layouts now locate the end of the field using the actual phase
+width. The focused cortex and field credit recheck passed 6/6.
+Document links and covers passed **171/171** (21.38 s).
+
+Two fresh B=2 S=2 training smoke runs with the prototype and 32 rounds
+per commit each completed six sentences and 23 words in 75/83 scheduled
+ticks. Initial reconstruction was 0.6518903375 / 0.3196819723 (3701.67
+MiB peak RSS). After the pending-peak and independent motor credit checks
+a fresh run reported 0.6614117622 / 0.5837409496 (4778.72 MiB, 3.730
+words/s overall). These independent draws are smoke tests only.
+
+### Antigravity verification for the four-cortex branch
+
+Run the five controls sequentially with the prototype off. Verify four
+packed bricks below the 0.35 limit, <44 cold and zero warm graphs, and
+compare sample journals independently of counts. If Gate 3 differs,
+repeat with fresh output directories, varying just one of
+`BASICMODEL_MLX_SUPERSTEP=1`, `MLX_MAX_FUSE_DISTANCE=8`, or
+`--unfused-mlx`. Compare the opening, increments and cursor in
+`replay.log`. Then repeat Gate 4 with `--four-cortices` for the
+prototype comparison.
+
+```bash
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+export PYTHONPATH=/private/tmp/arbor-mx:bin:test
+# 1_metal_gates
+MODEL_COMPILE=none python -m pytest -q test/test_metal_gates.py
+# 2_packed_wff
+MODEL_COMPILE=inductor python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 747447410 --sigma-pi-cost-critic --bricks 4 --dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm
+# 3_parity_sigma_steps
+MODEL_COMPILE=none python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128 --out "$(mktemp -d)/receipts"
+# 4_profile_b16
+MODEL_COMPILE=inductor python test/bench_tree_pump.py --batch-size 16 --sentences-per-brick 4 --seed 1894309717 --sigma-pi-cost-critic --bricks 2 --profile-rounds
+# 5_speed_fuse8
+MODEL_COMPILE=mlx-native MLX_MAX_FUSE_DISTANCE=8 BASICMODEL_MLX_SUPERSTEP=4 BASICMODEL_MLX_EVAL_EVERY=16 BASICMODEL_MLX_LAYOUT_CAPACITY=64 python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 1 --sigma-pi-cost-critic --bricks 10 --prewarm-native --require-warm
+```

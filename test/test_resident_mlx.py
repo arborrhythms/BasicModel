@@ -1,5 +1,6 @@
 """Directory reuse and publication can be tested on CPU without an MLX runtime."""
 import torch
+import pytest
 from BreakPacket import BreakPacket
 from CompiledBrick import Engine
 from MLXTraining import Page
@@ -1301,7 +1302,9 @@ def test_dlpack_contiguous_slice_still_has_offset(monkeypatch):
     assert _from_mlx(mx, plain).data_ptr() == plain.data_ptr()
 
 
-def test_native_clock_ports_keep_opening_counts_across_supersteps(monkeypatch):
+@pytest.mark.parametrize('samples,ticks,unroll,shared', [
+    (45, 50, 4, False), (45, 74, 4, True), (65, 82, 4, True), (45, 74, 1, True)])
+def test_native_clock_ports_keep_opening_counts_across_supersteps(monkeypatch, samples, ticks, unroll, shared):
     """Exercise compile_page, including its MLX lowering and unrolled scan."""
     import sys
     from types import SimpleNamespace
@@ -1331,7 +1334,7 @@ def test_native_clock_ports_keep_opening_counts_across_supersteps(monkeypatch):
     monkeypatch.setitem(sys.modules, 'mlx', SimpleNamespace(core=mx))
     monkeypatch.setitem(sys.modules, 'mlx.core', mx)
     monkeypatch.setattr(torch.Tensor, 'astype', torch.Tensor.to, raising=False)
-    monkeypatch.setenv('BASICMODEL_MLX_SUPERSTEP', '4')
+    monkeypatch.setenv('BASICMODEL_MLX_SUPERSTEP', str(unroll))
     banks = [Operator(torch.eye(3), lazy=True, record=True) for _ in range(9)]
     for bank in banks:
         bank.bounded_samples = True
@@ -1340,7 +1343,7 @@ def test_native_clock_ports_keep_opening_counts_across_supersteps(monkeypatch):
     cursor = torch.zeros(1, dtype=torch.long)
     def tick(state):
         turn, = state
-        live = (turn < 45).all()
+        live = (turn < samples).all()
         for op in banks:
             op.sample_live = live
             op.record_sample(x, x)
@@ -1355,13 +1358,17 @@ def test_native_clock_ports_keep_opening_counts_across_supersteps(monkeypatch):
                 for op in banks[1:]:
                     op.record_sample(x, x)
                 cursor.add_(1)
+                # One located observation plus first contact. Upper banks
+                # also own the separate opening observation above.
                 first = tick((torch.zeros_like(cursor),))
-                counted_scan(page, banks, tick, first, 50, None, standalone=False)
+                if shared:
+                    first = tick(first)
+                counted_scan(page, banks, tick, first, ticks, None, standalone=False, shared_tick=shared)
                 counts = torch.stack([op.sample_mass for op in banks])
-                packet.require((cursor == 46).all(), 'sample cursor')
+                packet.require((cursor == samples + 1).all(), 'sample cursor')
                 packet.before_step()
                 page.flush(packet, {})
             finally:
                 packet.mlx_page = None
-    assert counts.tolist() == [45] + [46] * 8
-    assert cursor.item() == 46
+    assert counts.tolist() == [samples] + [samples + 1] * 8
+    assert cursor.item() == samples + 1

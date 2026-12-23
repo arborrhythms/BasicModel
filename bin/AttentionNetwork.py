@@ -78,7 +78,7 @@ def saved_percepts(state, prefix='attention_network.'):
 class OperatorCritic(nn.Module):
     """Independent operator rows, including the final explicit idle command."""
 
-    def __init__(self, names, inputs, hidden=8, *, normalized=None, forest=False):
+    def __init__(self, names, inputs, hidden=8, *, normalized=None, forest=False, phase_width=3):
         super().__init__()
         from SigmaPiOperator import normalized_enabled
         self.normalized = normalized_enabled() if normalized is None else normalized
@@ -92,15 +92,17 @@ class OperatorCritic(nn.Module):
         powers = F.normalize(powers, p=1, dim=-1) * .5
         # Cover all eight conjunctions of the three control coordinates.
         # A zero Sigma keeps each new action neutral with a live Pi basis.
+        self.phase_width = phase_width
         phase = torch.arange(hidden)[:, None] // torch.tensor([4, 2, 1])
         # Unequal powers break the linear symmetry of complementary pairs.
-        powers[:, :, -3:] = ((phase % 2).float() * 2 - 1) * torch.empty(hidden, 3).uniform_(.5, 1.5)
+        if phase_width:
+            powers[:, :, -3:] = ((phase % 2).float() * 2 - 1) * torch.empty(hidden, 3).uniform_(.5, 1.5)
         # One equal share of the destination budget per operator, rounded
         # down to a power of two. A never-sampled operator must not quote a
         # zero price while every successful move has a positive cost.
         self.forest = forest and self.normalized
         self.shares = 1 << (n - 1).bit_length() if self.forest else 1
-        if self.forest:
+        if self.forest and phase_width:
             powers[:, :, -3:] = powers[:, :, -3:].sign()
         self.cost_pi = nn.Parameter(powers, requires_grad=False)
         self.cost_sigma = nn.Parameter(torch.zeros(n, 1, hidden), requires_grad=False)
@@ -156,7 +158,7 @@ class OperatorCritic(nn.Module):
 
     def memberships(self, state):
         from SigmaPi4 import smooth_lanes
-        if self.forest:
+        if self.forest and self.phase_width:
             # Boolean phases use both poles of the sigmoid rather than
             # encoding false as an undecided literal with membership 1/2.
             state = torch.cat((state[..., :-3], 8 * state[..., -3:].float() - 4), -1)
@@ -280,18 +282,19 @@ class OperatorCritic(nn.Module):
 
 
 class SparseCritic(OperatorCritic):
-    """K ports per product and per bid. The last three ports start on phase."""
-    def __init__(self, names, inputs, hidden, *, field_width, forest):
+    """K ports per product and per bid, with optional legacy phase inputs."""
+    def __init__(self, names, inputs, hidden, *, field_width, forest, phase_width=3):
         from AttentionRF import K, Ports
-        super().__init__(names, K, hidden, forest=forest)
+        super().__init__(names, K, hidden, forest=forest, phase_width=phase_width)
         self.inputs = inputs
         self.field_width = field_width
         n = len(self.names)
         rows = n * hidden
-        ids = torch.arange(rows * K).reshape(rows, K) % (inputs - 3)
+        ids = torch.arange(rows * K).reshape(rows, K) % (inputs - phase_width)
         if field_width:
-            ids[:, 4] = inputs - 3 - field_width + torch.arange(rows) % field_width
-        ids[:, -3:] = torch.arange(inputs-3, inputs)
+            ids[:, 4] = inputs - phase_width - field_width + torch.arange(rows) % field_width
+        if phase_width:
+            ids[:, -3:] = torch.arange(inputs-3, inputs)
         self.pi = Ports(inputs, ids, self._parameters.pop("cost_pi"))
         # Each bid sums its own products, never the competing bids.
         cols = torch.arange(K).expand(n, K).clone()
@@ -358,13 +361,13 @@ class SparseCritic(OperatorCritic):
         from SigmaPiOperator import cost_pi_inverse
         if not width:
             return self.cost_pi.new_empty(len(self.names), 0, self.hidden)
-        w = self.pi.matrix(self.inputs - width - 3, width)
+        w = self.pi.matrix(self.inputs - width - self.phase_width, width)
         return cost_pi_inverse(w.view(len(self.names), self.hidden, width))
 
     def seen_inverses(self, action, active):
         # Offline trajectory diagnostics expect a full input-shaped answer.
         # The online path consumes only the small field map above.
-        return F.pad(self.control(self.field_width), (0, 0, self.inputs-self.field_width-3, 3))
+        return F.pad(self.control(self.field_width), (0, 0, self.inputs-self.field_width-self.phase_width, self.phase_width))
 
     def selected(self, state, at):
         _, logs, p, n, z = self.evaluate(state)
@@ -445,11 +448,16 @@ class AttentionNetwork(nn.Module):
             nn.init.zeros_(layer.weight)
             return layer
         self.has_stm = bool(encoding.stm_width)
+        self.cortex = None
+        if self.sigma_pi_critic and TheXMLConfig.get('architecture.fourCortices', default=False):
+            from AttentionRF import Cortex, SummitMotor
+            self.cortex = Cortex(encoding)
+            self.motor = SummitMotor(self.cortex.width, encoding.concept_dim)
         if self.use_sigma_pi:
             # Production critic columns directly address SharedEncoding.
             total_in = encoding.fields_width + 8 + encoding.proprio_width + (encoding.stm_width or 0)
             if self.sigma_pi_critic:
-                self.width = total_in
+                self.width = total_in if self.cortex is None else self.cortex.width
             else:
                 self.encoder = sigma_pi_stack(total_in, self.width, self.width, live=True)
             self.stm_proj = None
@@ -515,11 +523,12 @@ class AttentionNetwork(nn.Module):
             names = operation_layer._rule_owner.rule_names
             if len(names) != menu_size:
                 raise ValueError('Attention menu and cost critic disagree')
-            # The critic reads the encoding (the focus idea of the last
-            # pump among proprioception's rows), the field and the phase.
-            self.critic = SparseCritic(names, self.width + self.field_width + 3,
+            # Only legacy critics append the three phase bits.
+            phase_width = 3 if self.cortex is None else 0
+            self.critic = SparseCritic(names, self.width + self.field_width + phase_width,
                 int(TheXMLConfig.training('sigmaPiCostHidden', 8)), field_width=self.field_width,
-                forest=(getattr(operation_layer._rule_owner, 'learned_legality', False)
+                phase_width=phase_width,
+                forest=(self.cortex is None and getattr(operation_layer._rule_owner, 'learned_legality', False)
                         and not TheXMLConfig.get('architecture.parallelWff', default=False)
                         and not operation_layer._rule_owner.motor_output_enabled()))
         # The neutral logit of the downward head (:meth:`emphasis`).
@@ -575,7 +584,7 @@ class AttentionNetwork(nn.Module):
         result.width = self.width
         result.viterbi_credit = self.viterbi_credit
         result.use_sigma_pi = self.use_sigma_pi
-        for name in ('has_stm', 'sigma_pi_critic', 'field_width', 'field_rank', 'field_delay'):
+        for name in ('cortex', 'has_stm', 'sigma_pi_critic', 'field_width', 'field_rank', 'field_delay'):
             if name in self.__dict__:
                 result.__dict__[name] = self.__dict__[name]
         for p_name, p in self._parameters.items():
@@ -676,6 +685,8 @@ class AttentionNetwork(nn.Module):
     def units(self, encoded):
         """Attention's hidden state ``h`` ``[B, width]`` from the round's
         shared encoding."""
+        if self.cortex is not None:
+            raise ValueError("Use the committed conceptual field for Summit Attention")
         if self.use_sigma_pi:
             from LookNetwork import sigma_pi_read
             w = self.critic.cost_pi if self.sigma_pi_critic else self.encoder.stages[0].pi.raw
@@ -784,6 +795,10 @@ class AttentionNetwork(nn.Module):
     def forward(self, cognitive_state, stm=None):
         """Read the live graph on cognition. Standalone callers may
         supply an unseated tree when the state has none."""
+        if self.cortex is not None:
+            encoded = self.encoding(cognitive_state, stm)
+            hidden = self.cortex(*cognitive_state.conceptual_fields(), encoded)
+            return self.decide(encoded, stm, hidden=hidden)
         if cognitive_state.tree is not None:
             return self.decide(self.encoding(cognitive_state), cognitive_state.tree.graph)
         return self.decide(self.encoding(cognitive_state, stm), stm)
@@ -799,15 +814,18 @@ class AttentionNetwork(nn.Module):
 
     def decide(self, encoded, stm, phase=None, hidden=None, contact=None):
         """Score a shared committed encoding without running the encoder twice."""
+        if self.cortex is not None and hidden is None:
+            raise ValueError('Summit requires the committed graph activation')
         units = None if torch.compiler.is_compiling() else getattr(self, '_compiled_units', None)
         h = hidden if hidden is not None else (self.units(encoded) if units is None else units(self, encoded))
         if self.sigma_pi_critic:
             if phase is None:
-                phase = h.new_zeros(len(h), 3)
+                phase = h.new_zeros(len(h), self.critic.phase_width)
             if self.downward is not None and contact is None:
                 contact = self.field_read(encoded.fields)
             contact = () if contact is None else (contact,)
-            state = torch.cat((h, *contact, phase.to(h)), 1).detach().float()
+            pieces = (h, *contact) if self.cortex is not None else (h, *contact, phase.to(h))
+            state = torch.cat(pieces, 1).detach().float()
             cost = None if torch.compiler.is_compiling() else getattr(self.critic, '_compiled_cost', None)
             q, *receipt = self.critic.evaluate(state) if cost is None else cost(self.critic, state)
             logits = -self.SIGMA_PI_LOGIT_SCALE * q

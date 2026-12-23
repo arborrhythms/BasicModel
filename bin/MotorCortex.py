@@ -317,7 +317,7 @@ class MotorNetwork(nn.Module):
         stroke_where = grid_fallback + offset
         return stroke_where
 
-    def junctions(self, encoded, tree, canvas, acting, articulation, grid, capacity, *, witness=False):
+    def junctions(self, encoded, tree, canvas, acting, articulation, grid, capacity, *, witness=False, summit=None):
         """Read the graph's native addresses at issue time, before imagination."""
         from Articulation import Temporal
         from GraphPump import bottom_rows
@@ -325,7 +325,7 @@ class MotorNetwork(nn.Module):
         from Proprioception import MotorJunctions
         from SentenceAttends import strongest
 
-        query, displacement = self._query(encoded)
+        query, displacement = self._query(encoded) if summit is None else summit.stroke(encoded)
         responses = canvas[0].size(-1)
         temporal = isinstance(articulation, Temporal)
         cursor = self._cursor(displacement, grid, canvas[3], canvas[0].size(1),

@@ -143,3 +143,84 @@ class Downward(nn.Module):
             h = stage.hidden(smooth_lanes(source.float()))
             stage.sigma.learn(h, dx.float(), submit)
             stage.pi.learn(source.float(), moved.float() * h.abs(), submit)
+
+
+class Cortex(nn.Module):
+    """Summit input in physical graph order. No raw sensory or control wires."""
+    regions = 16
+    width = 2 * regions * 4 + 32 + 32 + 8
+
+    def __init__(self, encoding):
+        super().__init__()
+        self.rows = encoding.rows
+        self.canopy = encoding.order_caps[-1]
+        self.read = ports(2 * self.rows, 32)
+        # Spread the initial narrow routes across orders. The nursery still
+        # sees both poles of every physical address at every update.
+        ids = self.read.rf_indices
+        ids.copy_((ids * (2 * self.rows) // ids.numel()).clamp_max(2 * self.rows - 1))
+        self.read.candidate_weight.copy_(self.read.seed(self.read.seats, ids, self.read.rf_weights))
+
+    def select(self, field, score, start):
+        # One winner per contiguous patch gives full coverage in linear time.
+        n = score.size(1)
+        patch = (n + self.regions - 1) // self.regions
+        padded = torch.nn.functional.pad(score, (0, patch*self.regions - n), value=-1.)
+        strength, at = padded.unflatten(1, (self.regions, patch)).max(-1)
+        at = at + patch * torch.arange(self.regions, device=field.device)
+        ix = (start + at).clamp_max(self.rows - 1)
+        poles = field.gather(1, ix[..., None].expand(-1, -1, 2))
+        address = (ix + 1).to(field) / self.rows
+        record = torch.cat((poles, address[..., None], strength[..., None]), -1)
+        return torch.where(strength[..., None] > 0, record, 0.).flatten(1)
+
+    def forward(self, current, prior, encoded, submit=None, active=None):
+        field = current.detach().float()
+        mass = field.sum(-1)
+        mismatch = (field - prior.detach().float()).abs().sum(-1)
+        score = mismatch + field.amin(-1) + (mass - 1.).relu()
+        canopy = self.select(field, mass[:, -self.canopy:], self.rows - self.canopy)
+        surprise = self.select(field, score, 0)
+        source = field.flatten(1)
+        learned = self.read.project(source)
+        if submit is not None:
+            # Learn the local discrepancy in each patch, independently of
+            # the operator menu. Empty / draining lanes contribute nothing.
+            target = surprise.view(len(field), self.regions, 4)[..., :2].flatten(1)
+            self.read.learn(source, (target - learned) * active[:, None], submit)
+        # Fold ordered STM features into fixed contiguous patches.
+        stm = encoded.stm
+        if stm is None or stm.size(1) == 0:
+            roots = field.new_zeros(len(field), 32)
+        else:
+            roots = torch.nn.functional.pad(stm.float(), (0, (-stm.size(1)) % 32))
+            roots = roots.unflatten(1, (32, -1)).amax(-1)
+        return torch.cat((canopy, surprise, learned, roots, encoded.tail.detach().float()), 1)
+
+
+class SummitMotor(nn.Module):
+    """Independent continuous pressure. The initial canvas stays exactly silent."""
+    def __init__(self, width, concept_dim):
+        super().__init__()
+        from architecture import WHERE_WIRES
+        self.query = ports(width, concept_dim + WHERE_WIRES)
+        self.drive = ports(width, 1)
+        self.drive.rf_weights.zero_()
+        self.drive.candidate_weight.zero_()
+
+    def forward(self, hidden):
+        return self.drive.project(hidden).squeeze(-1).clamp(0., 1.)
+
+    def stroke(self, hidden):
+        from architecture import WHERE_WIRES
+        result = self.query.project(hidden).tanh()
+        return result[:, :-WHERE_WIRES], result[:, -WHERE_WIRES:]
+
+    def teach(self, pending, answer, submit):
+        hidden = pending.state[:, :self.drive.inputs]
+        charge = pending.terminal(answer).clamp(0., 1.)
+        gain = self(hidden)
+        # Answer error opens a silent head. Reading alone never supplies a
+        # positive target. Keep this update out of operator TD credit.
+        error = torch.where(charge > 0, charge * (1 - gain), -gain)
+        self.drive.learn(hidden, (error * pending.active)[:, None], submit)

@@ -4,6 +4,21 @@ from typing import NamedTuple
 import torch
 
 
+class ReconstructionCortex(NamedTuple):
+    """The opening inverse, at the original occurrence addresses.
+
+    This is a single assignment per reading. Later sensory conjunctions
+    must never replace the reconstruction target or its prediction.
+    """
+    prediction: torch.Tensor
+
+
+def conjunction(evidence, request, beta):
+    """PS at the current encounter. Both operands remain independently readable."""
+    from SensoryField import combine_top_down, world_weight
+    return combine_top_down(evidence, request, world_weight(beta))
+
+
 class Index(NamedTuple):
     # A local codebook for this weight version. An occurrence is just an
     # address into it plus the two endpoints already owned by PerceptBank.
