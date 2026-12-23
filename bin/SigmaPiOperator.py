@@ -753,6 +753,16 @@ class Operator:
             x = m @ y.reshape(len(y), -1).to(m.dtype)
         return x.reshape(len(m), *y.shape[1:]).to(y)
 
+    @property
+    def observing(self):
+        """A prepared ring bank belongs to opening and live ascent only.
+
+        A retained accumulator is also used by replay, decoding and commit.
+        Its existence alone must never authorize another learning sample.
+        """
+        return self.samples is not None and (
+            not getattr(self, 'pump_only', False) or self.sample_live is not None)
+
     def record_sample(self, x, y):
         if not getattr(self, 'bounded_samples', False):
             self.samples.append((x, y))
@@ -803,7 +813,7 @@ class Operator:
             y = paired(self.weight[self.narrow:], x)
             if self.narrow:
                 y = torch.cat((gather_dot(self.indices, self.weights, x), y))
-        if self.samples is not None and not torch.compiler.is_compiling():
+        if not torch.compiler.is_compiling() and self.observing:
             # Keep a matched summary for each pole, never a full activation tape.
             self.record_sample(x.detach().reshape(len(x), -1, 2).mean(1),
                                y.detach().reshape(len(y), -1, 2).mean(1))
