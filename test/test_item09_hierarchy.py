@@ -119,3 +119,24 @@ def test_recycled_chain_drops_prior_symbolic_handle():
     assert not members.are_equated(0, 'first', 'third')
     assert not members.handle_distribution(0, 'first')['members']
     assert members.handle_distribution(0, 'second')['dominant'] == 'second'
+
+
+def test_look_owns_only_the_immediate_next_observation():
+    from types import SimpleNamespace
+    from ViterbiCredit import OnlineCredit
+    state = torch.rand(3, 5)
+    episode = torch.zeros(3, dtype=torch.long)
+    live = episode == 0
+    choices = torch.tensor([0, 1, 0])
+    step = OnlineCredit.empty(state, 3, 5, 0)
+    step = step.record(episode, state, choices, state[:, 0], episode, live, episode-1)
+    network = SimpleNamespace(critic=SimpleNamespace(names=('look', 'act')))
+    seen = []
+    session = SimpleNamespace(cost_credit=lambda net, prior, goal: seen.append(prior))
+    q = torch.rand(3, 2)
+    observed = torch.tensor([.25, .5, .75])
+    paid = step.bootstrap(session, network, torch.tensor([1, 1, 2]), episode, live, q, q.isfinite(),
+                          observed=observed)
+    assert paid.tolist() == [True, False, False]
+    price = seen[0].prices(choices[:, None], torch.ones(3), .125)
+    assert price.flatten().tolist() == [.375, 1., 1.]

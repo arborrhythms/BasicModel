@@ -1837,8 +1837,12 @@ class Attends:
                     observed_cost = carry.mental_error(observed, geo.live)
                     mental = immediate * observed_cost
                 cursor = stream_carry[-1] if stream_carry is not None else turn
-                viterbi_carry.bootstrap(session, s.attention_network, cursor, episode, active, q, legal,
-                                        observed=observed_cost)
+                settled_look = viterbi_carry.bootstrap(session, s.attention_network, cursor, episode,
+                                                        active, q, legal, observed=observed_cost)
+                if settled_look is not None:
+                    # The prior look owns this residual. The next operator
+                    # does not pay for the same observation a second time.
+                    mental = mental.masked_fill(settled_look, 0.)
                 remember_option = None
             elif viterbi_carry is not None:
                 v_values, v_costs = viterbi_carry

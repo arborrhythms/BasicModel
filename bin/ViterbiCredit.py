@@ -441,6 +441,7 @@ class OnlineCredit(NamedTuple):
         # actual step cost, without borrowing a non-adjacent successor.
         replace = active & legal.any(1) & prior.active & (prior.episode == episode)
         linked = replace & (prior.turn + 1 == turn)
+        watching = None
         if observed is not None and 'look' in network.critic.names:
             # The field requested at t is measured at t+1, before rollover.
             watching = linked & (prior.action == network.critic.names.index('look'))
@@ -450,6 +451,7 @@ class OnlineCredit(NamedTuple):
         best = q.masked_fill(~legal, torch.inf).amin(1)
         session.cost_credit(network, prior._replace(active=replace),
                             prior.target(torch.where(linked, best, 0.)))
+        return watching
 
     def record(self, turn, features, action, cost, episode, active, motor,
                concurrent=None, nodes=None, *, write_if=None, receipt=None, options=None):
