@@ -444,3 +444,114 @@ def test_ltm_birth_witness_survives_strict_reload_then_reset():
     assert torch.equal(b.ltm_choose_witness.values, a.ltm_choose_witness.values)
     b.reset()
     assert b.ltm_settled.all() and len(b.ltm_choose_witness.values) == 1
+
+
+@pytest.mark.parametrize("error", [0., 1.])
+@torch.no_grad()
+def test_output_prices_bind_and_only_current_antecedent(error):
+    from IdentityCredit import open_links, bind_round, publish_links, settle_bind
+    from MTMSuperposition import MTMIdentitySuperposition
+    links = BindSymbolLinks(1, bind_slots=3, max_members=3, width=5)
+    sup = MTMIdentitySuperposition(width=5)
+    scorer = BindTargetCritic()
+    critic = OperatorCritic(('bind', 'other'), 16, normalized=True, forest=True)
+    step = LocalTrainingStep(.01)
+    carry = open_links(links.initial_loop_carry(1, width=5, device=torch.device('cpu'),
+                                              dtype=torch.float32), links, sup)
+    for _ in range(2):
+        carry = bind_round(carry, scorer, torch.tensor([True]), torch.ones(1, 5),
+                           torch.zeros(1, links.where_wires), torch.tensor([[1., 0.]]),
+                           torch.ones(1, dtype=torch.long), superposition=sup)
+    publish_links(links, carry, scorer, step)
+    pending = links.link_pending.clone()
+    assert pending.sum() == 1
+    before = links.sigma_weight.clone()
+    old = scorer.cost_sigma.clone()
+    original = critic.cost_sigma.clone()
+    witness = torch.rand(1, 16)
+    witness[:, -3:] = torch.tensor([1., 0., 0.])
+    settle_bind(step, critic, witness, torch.tensor([True]), torch.tensor([error]),
+                cost=.015625, rebate=.25, links=links)
+    assert not links.link_pending.any()
+    assert (links.sigma_weight[pending] > before[pending]).item() == (error == 0.)
+    assert torch.equal(links.sigma_weight[:, 0, 0], before[:, 0, 0])
+    assert torch.equal(old, scorer.cost_sigma) and torch.equal(original, critic.cost_sigma)
+    step.publish_offline()
+    assert not torch.equal(old, scorer.cost_sigma)
+    assert not torch.equal(original[0], critic.cost_sigma[0])
+
+
+@torch.no_grad()
+def test_closed_bind_replaces_partial_lesson_and_ignores_terminal_sum(monkeypatch):
+    from ViterbiCredit import Decision
+    from util import TheXMLConfig
+
+    original = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *a, **kw:
+                        True if key == 'architecture.bindTargetCritic' else original(key, *a, **kw))
+    critic = OperatorCritic(('bind', 'motor'), 16, normalized=True, forest=True)
+    chooser = SimpleNamespace(_bind_rules=torch.tensor([True]), _pair_rewrite_rules=torch.tensor([False]),
+                              r_apply=0, _rule_menu_columns=torch.tensor([0]))
+    net = SimpleNamespace(critic=critic, operation_layer=chooser, field_width=0, downward=None)
+    step = LocalTrainingStep(.001)
+    step.begin_online(net, pages=1)
+    recorded = []
+    corrections = critic.corrections
+
+    def watch(features, action, target, active, **kw):
+        recorded.extend(zip(action[active].tolist(), target[active].tolist()))
+        return corrections(features, action, target, active, **kw)
+
+    monkeypatch.setattr(critic, 'corrections', watch)
+    zero = torch.zeros(1, dtype=torch.long)
+    one = zero + 1
+    for pending in (1, 0):
+        x = torch.rand(1, 16)
+        x[:, -3:] = torch.tensor([1., pending, 0.])
+        decision = Decision(x, zero, zero.float() + step._td.base, zero, one.bool(),
+                            one, zero, zero, zero.bool())
+        step.cost_credit(net, decision, torch.tensor([9.]))
+    price = step._td.base + step._td.penalty
+    step.finish_online(net, torch.zeros(1))
+    assert [goal for action, goal in recorded if action == 0] == [price, 0.]
+    assert [goal for action, goal in recorded if action == 1] == [9., 9.]
+
+
+@torch.no_grad()
+def test_packed_bind_routes_each_answer_to_its_own_episode():
+    from IdentityCredit import open_links, bind_round, publish_links, settle_bind
+    scorer = BindTargetCritic()
+    links = BindSymbolLinks(1, bind_slots=3, max_members=3, width=5)
+    carry = open_links(links.initial_loop_carry(1, width=5, device=torch.device('cpu'),
+                                              dtype=torch.float32), links)
+    for episode in (0, 0, 1):
+        carry = bind_round(carry, scorer, torch.tensor([True]), torch.ones(1, 5),
+                           torch.zeros(1, links.where_wires), torch.tensor([[1., 0.]]),
+                           torch.ones(1, dtype=torch.long), episode=torch.tensor([episode]))
+    step = LocalTrainingStep(.01)
+    publish_links(links, carry, scorer, step)
+    before = links.sigma_weight.clone()
+    critic = OperatorCritic(('bind',), 16, normalized=True, forest=True)
+    settle_bind(step, critic, torch.rand(2, 16), torch.tensor([True, True]),
+                torch.tensor([[0.], [1.]]), cost=.015625, rebate=.25, links=links)
+    assert links.sigma_weight[0, 0, 1] > before[0, 0, 1]
+    assert links.sigma_weight[0, 0, 2] < before[0, 0, 2]
+
+
+def test_partial_forest_cannot_reverse_the_closed_witness_or_swap_poles():
+    from LocalLearning import _protect_reservation
+
+    correction = torch.tensor([0., -1., 0.])
+    partial = torch.tensor([1., 2., -3.])
+    assert torch.equal(_protect_reservation(partial, correction), torch.tensor([1., 0., -3.]))
+    assert torch.equal(_protect_reservation(-partial, correction), -partial)
+    assert torch.equal(_protect_reservation(partial, torch.zeros_like(partial)), partial)
+
+    step = LocalTrainingStep(.5)
+    weights = torch.tensor([[1., -1., 0.], [1., -1., 0.]])
+    request = torch.tensor([[-4., 4., -1.], [-4., 4., -1.]])
+    step.q(weights, request)
+    step._bound_refund(weights, torch.tensor([True, False]))
+    prices = step.resolve()[weights]
+    assert torch.equal(prices[0], torch.zeros(3))
+    assert torch.equal(prices[1], weights[1] + .5 * request[1])

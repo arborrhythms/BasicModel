@@ -219,6 +219,16 @@ def _scan_draws(draws, count):
     return {key: torch.stack(rows) for key, rows in samples.items()}
 
 
+@lru_cache(maxsize=1024)
+def _dispatch_flags(op):
+    """Cache immutable dispatcher metadata only, never page tensors or draws."""
+    schema = op._schema
+    mutable = schema.is_mutable
+    alias = schema.arguments[0].alias_info if mutable and schema.arguments else None
+    return (torch.Tag.nondeterministic_seeded in op.tags, torch.Tag.inplace_view in op.tags,
+            mutable, alias is not None and alias.is_write)
+
+
 class Page(TorchDispatchMode):
     """Keep ordinary Python bookkeeping, replacing ATen evaluation by FX nodes.
 
@@ -288,10 +298,10 @@ class Page(TorchDispatchMode):
         # infer the backing meta device. Record the execution device.
         if self._fake is not None and kwargs.get('device') == torch.device('meta'):
             kwargs = dict(kwargs, device=next(iter(self.inputs.values())).device)
-        schema = op._schema
+        random, inplace_view, mutable, writes_first = _dispatch_flags(op)
         # Exploration draws and tensor literals are external input slots.
-        if torch.Tag.nondeterministic_seeded in op.tags:
-            if schema.is_mutable:
+        if random:
+            if mutable:
                 if op not in (torch.ops.aten.exponential_.default, torch.ops.aten.uniform_.default):
                     raise ValueError(f'unsupported random mutation {op}')
                 # Exploration is a real input port, even if its destination
@@ -316,10 +326,10 @@ class Page(TorchDispatchMode):
         a = tuple(self.node(x) if isinstance(x, torch.Tensor) else _map(self.node, x) for x in args)
         k = _map(self.node, kwargs) if kwargs else kwargs
         n = self.graph.call_function(op, a, k)
-        if torch.Tag.inplace_view in op.tags:
+        if inplace_view:
             return op(*args, **kwargs)
-        if schema.is_mutable:
-            if schema.arguments[0].alias_info and schema.arguments[0].alias_info.is_write:
+        if mutable:
+            if writes_first:
                 destination = args[0]
             elif op in (torch.ops.aten.mul.out, torch.ops.aten.sub.out, torch.ops.aten.cat.out):
                 # Pre-sized field tiles and the motor journal use out= views.
@@ -698,6 +708,14 @@ def run(model, call):
         model.languageSpace.enabled_tree_operators()
         model.languageSpace.parts_of_speech.prepare_values()
         model.present()
+        # ReferenceClose needs the revision of retained idea orders. A
+        # cold order lookup enumerates variable-length relation edges,
+        # which cannot be performed on the page's meta placeholders.
+        components = getattr(model._concept_owner(), 'components', None)
+        if components is not None:
+            store = components.reference_close.store
+            if store is not None:
+                store.prepare_observations()
         packet.mlx_page = page
     packet.mlx_scan = page
     try:

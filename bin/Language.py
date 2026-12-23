@@ -7127,6 +7127,9 @@ class OperationSelectionLayer(nn.Module):
         self.register_buffer('_unary_rule_index', torch.arange(self.r_apply), persistent=False)
         self.register_buffer('_pair_rewrite_rules', torch.tensor(self.pair_rewrites, dtype=torch.bool), persistent=False)
         self.register_buffer('_bind_rules', torch.tensor(self.bind_rules, dtype=torch.bool), persistent=False)
+        self.register_buffer('_needs_pair', F.pad(~self._bind_rules, (0, self.r_apply)), persistent=False)
+        self.register_buffer('_menu_swaps', F.pad(self._pair_rewrite_rules, (0, self.r_apply)), persistent=False)
+        self.register_buffer('_menu_binds', F.pad(self._bind_rules, (0, self.r_apply)), persistent=False)
         self.register_buffer('_unary_order_delta_rules', torch.tensor(self.unary_order_deltas, dtype=torch.long),
                              persistent=False)
         if sum(getattr(op, 'rule_name', None) == 'interpret' for op in declared) > 1:

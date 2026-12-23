@@ -152,3 +152,19 @@ def test_real_model_runs_with_unexplained_mass_enabled(tmp_path, monkeypatch, ea
             assert torch.isfinite(rec.idea_cost).all()
     finally:
         model.End()
+
+
+@pytest.mark.parametrize('rows', [0, 1, 7, 16])
+def test_ordered_reference_softmax_preserves_pairs_and_padding(rows):
+    from SigmaPiOperator import _ordered_softmax
+    logits = torch.randn(3, 2 * rows + 1)
+    result = _ordered_softmax(logits)
+    torch.testing.assert_close(result, logits.softmax(-1))
+    # Physically different occurrences of the same input must tie exactly.
+    repeated = logits[:, None].expand(-1, 2, -1).contiguous()
+    pair = _ordered_softmax(repeated)
+    assert torch.equal(pair[:, 0], pair[:, 1])
+    if rows:
+        masked = logits.clone()
+        masked[:, :-1] = -torch.finfo(masked.dtype).max
+        assert torch.equal(_ordered_softmax(masked)[:, -1], torch.ones(3))

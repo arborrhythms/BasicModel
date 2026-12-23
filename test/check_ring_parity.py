@@ -254,7 +254,7 @@ def execute(args, sequential):
             pump_trace.append((rounds.turn, rounds.history))
         return result
 
-    compiled = not sequential
+    compiled = not sequential or args.native_reference
     if compiled and args.unfused_mlx:
         # This worker is disposable. Keep the same page, Metal device,
         # lowering, draw order and superstep, changing only mx.compile.
@@ -365,7 +365,7 @@ def execute(args, sequential):
                 if journal + 'cursor' not in learning or journal + 'count' in learning:
                     return
                 row = torch.stack(columns, 1)
-                row = row.float() if label == 'competition' else row.long()
+                row = row.float() if label in ('competition', 'order_zero') else row.long()
                 key = journal + label
                 if key not in learning:
                     learning[key] = row.new_full((args.audit_sigma_steps, *row.shape), -1)
@@ -407,6 +407,22 @@ def execute(args, sequential):
                                          peak.place.float()), -1)
                 return peak
 
+            compose = ConceptualSpace._compose_at_rows
+
+            def order_zero(self, zero, caps, inventory, **kwargs):
+                result = compose(self, zero, caps, inventory, **kwargs)
+                first, second = args.audit_contenders
+                if len(zero) and zero.size(2) > max(first, second):
+                    # Preserve both poles of every input row, before and after
+                    # normalization and top-down combination. No host reads.
+                    columns = []
+                    for field in (zero, result[0][:len(zero)]):
+                        for place in (first, second):
+                            columns.append(field[:, :, place].detach().transpose(0, 1).flatten(1))
+                    note('order_zero', torch.cat(columns, 1).unbind(1), -1)
+                return result
+
+            ConceptualSpace._compose_at_rows = order_zero
             ConceptualSpace.strongest_concept = staticmethod(competition)
             Temporal.illuminate = lit
             BasicPercepts.consume = consumed
@@ -567,6 +583,9 @@ def execute(args, sequential):
                 if competition is not None:
                     gates['contenders'] = args.audit_contenders
                     gates['competition'] = competition[:count].cpu().tolist()
+                zero = learning.pop(journal + 'order_zero', None)
+                if zero is not None:
+                    gates['order_zero'] = zero[:count].reshape(count, zero.size(1), 2, 2, -1, 2).cpu().tolist()
                 phase = 'sequential' if sequential else 'replay'
                 (args.out / f'{phase}-coverage-{len(records)}.json').write_text(json.dumps(gates))
             total = learning[journal + 'x'].cpu()
@@ -657,7 +676,7 @@ def execute(args, sequential):
         argv.append('--parallel-wff')
     with patch.object(sys,'argv',argv), patch.object(Attends,'run',observed), \
             patch.object(MemberCut,'_generator',generator), patch.object(BasicModel,'runBatch',capture), \
-            patch.object(ContinuousBrick,'run',ticks if sequential else unexpected_vm):
+            patch.object(ContinuousBrick,'run',unexpected_vm if compiled else ticks):
         if args.cpu_bf16:
             if os.environ.get('BASICMODEL_DEVICE') != 'cpu':
                 raise ValueError('--cpu-bf16 requires BASICMODEL_DEVICE=cpu')
@@ -714,6 +733,8 @@ def main():
     p.add_argument('--audit-sigma-steps', type=int, default=0, metavar='CAPACITY',
                    help='record each selected Sigma input before accumulation, including opening')
     p.add_argument('--trial',type=int)
+    p.add_argument('--native-reference', action='store_true',
+                   help='compare mlx-brick directly to mlx-native instead of eager ticks')
     p.add_argument('--mode',choices=('sequential','replay'))
     args = p.parse_args()
     if args.audit_contenders is not None:
@@ -723,6 +744,8 @@ def main():
         args.audit_contenders = [0, 1]
     if args.audit_pi_order is not None and not args.audit_sigma_steps:
         p.error('--audit-pi-order requires --audit-sigma-steps')
+    if args.native_reference and args.engine != 'mlx-brick':
+        p.error('--native-reference requires --engine mlx-brick')
     if args.unfused_mlx and args.engine not in ('mlx-native', 'mlx-brick'):
         p.error('--unfused-mlx requires a native MLX engine')
     if args.audit_sigma_steps:
@@ -748,7 +771,8 @@ def main():
     print('trial',trial,flush=True)
     pages = []
     for mode in ('sequential','replay'):
-        backend = 'none' if mode == 'sequential' else (
+        reference = 'mlx-native' if args.native_reference else 'none'
+        backend = reference if mode == 'sequential' else (
             'mlx' if args.engine.startswith('reference') else args.engine)
         if backend == 'scan-cpu':
             backend = 'mlx-native'
@@ -772,7 +796,8 @@ def main():
         raise SystemExit(f'Unmatched admission prefixes {differences}')
     if differences:
         raise SystemExit(f'Ring divergence {differences}')
-    print('Exact sequential tick parity',len(pages[0]),'bricks')
+    label = 'mlx-native' if args.native_reference else 'sequential tick'
+    print(f'Exact {label} parity',len(pages[0]),'bricks')
 
 
 if __name__ == '__main__':

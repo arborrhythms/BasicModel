@@ -266,3 +266,50 @@ def test_summit_coactivation_transfers_activation_and_drives_sigma_learning():
     w_after_control = float(sigma.weight[0, 2 * 5].detach())
     assert w_after_stitched > w_before_stitched + 1e-3
     assert w_after_control == pytest.approx(w_before_control, abs=1e-6)
+
+
+def test_bind_features_keep_markov_and_typed_pi_per_lane():
+    from MTMSuperposition import MTMIdentitySuperposition
+    sup = MTMIdentitySuperposition(batch_size=2, width=2)
+    query = torch.eye(2)
+    chains = query.expand(2, -1, -1)
+    age = torch.tensor([[1, 2], [2, 1]])
+    types = torch.tensor([[True, True], [True, False]])
+    features = torch.compile(sup.bind_features, backend='eager', fullgraph=True)
+    prior, pi, joint = features(query, chains, age, types).unbind(-1)
+    torch.testing.assert_close(prior, sup.markov_prior(age))
+    assert torch.equal(pi, torch.tensor([[1., 0.], [0., 0.]]))
+    assert torch.equal(joint, prior * pi)
+
+
+@torch.no_grad()
+def test_seated_chain_supplies_the_witness_that_output_distills():
+    from IdentityCredit import BindTargetCritic, bind_round, open_links, publish_links, settle_bind
+    from AttentionNetwork import OperatorCritic
+    from LocalLearning import LocalTrainingStep
+    from MTMSuperposition import MTMIdentitySuperposition
+    from TemporaryPools import BindSymbolLinks
+
+    links = BindSymbolLinks(1, bind_slots=3, max_members=3, width=4)
+    sup = MTMIdentitySuperposition(width=4)
+    scorer = BindTargetCritic()
+    step = LocalTrainingStep(.01)
+    gate = torch.tensor([True])
+    one = gate.long()
+    where = torch.zeros(1, links.where_wires)
+    basis = torch.eye(4)
+    links.bind_batch(gate, one, one + 1, basis[:1], where, one)
+    sup.soft_bind(0, basis[1], tick=4, order=1, bind_seat=0)
+    carry = links.initial_loop_carry(1, width=4, device=basis.device, dtype=basis.dtype)
+    carry = bind_round(open_links(carry, links, sup), scorer, gate, basis[1:2], where,
+                       torch.tensor([[1., 0.]]), one, superposition=sup)
+    publish_links(links, carry, scorer, step)
+    witness = links.link_target_features[links.link_pending]
+    assert len(witness) == 1
+    assert witness[0, 5] == 1.
+    assert witness[0, 4] == sup.markov_prior(one).to(witness)[0]
+    before = links.sigma_weight.clone()
+    settle_bind(step, OperatorCritic(('bind',), 16, normalized=True, forest=True),
+                torch.rand(1, 16), gate, one.float(), cost=.015625, rebate=.25, links=links)
+    assert links.sigma_weight[0, 0, 2] < before[0, 0, 2]
+    assert step.changes[scorer.cost_sigma]['Q'].ne(0).any()

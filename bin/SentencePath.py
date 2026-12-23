@@ -19,6 +19,7 @@ class Path:
     construction: object = None
     output_trace: object = None
     attention_words: object = None
+    answer_error: torch.Tensor | None = None
 
 
 def semantic_clause(store, clause, original=None):
@@ -315,7 +316,8 @@ def finish(model, state, sid, active, *, trust):
             model._sentence_fields[sid] = tuple(preview)
             inputs = {row: field.query if field.query is not None else field.meaning
                       for row, field in enumerate(preview) if field is not None}
-            ready = tuple(row for row, field in enumerate(preview) if field is not None and bool(active[row]))
+            activity = active.tolist()
+            ready = tuple(row for row, field in enumerate(preview) if field is not None and activity[row])
             model._path_thinking = True
             images = model._sentence_closing_images(observation, active)
             # The reading prime belongs to composition. Thought now starts
@@ -357,7 +359,7 @@ def finish(model, state, sid, active, *, trust):
                            answer=answer_part(model.languageSpace, cost))
         attention = getattr(model, '_attention_words', None)
         return Path(state, rebuilt, observation, registry, parts, effects, before_output,
-                    construction, output_trace, attention)
+                    construction, output_trace, attention, None if cost is None else cost.detach())
     finally:
         if before is not None:
             before.restore()
