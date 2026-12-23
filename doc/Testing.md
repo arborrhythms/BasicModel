@@ -18103,3 +18103,17 @@ passed (exit 0). B0 reached 296.91 w/s. B1–B9 processed 8,859 words in
 rebuilds. Mean execution took 1.921 s per brick and work outside execution
 took 1.990 s. Peak MLX memory was 4,051.6 MiB. The best remains 253.42 w/s.
 No scan or accumulation changes required a new parity run.
+
+## ArborStudio `make age_gate speed_gate` for `int/property-space-gate` (`aaf1d64ebb`, 2026-12-23)
+
+Verified `architecture.propertySpace` gating (`default="true"`) and `WholeSpace` → `PropertySpace` rename/alias (`test/test_property_space_gate.py`, `bin/Spaces.py`, `bin/Models.py`, `bin/FormCentroids.py`, `bin/WhereRegistry.py`, `bin/util.py`, `bin/architecture.py`, `data/model.xsd`):
+
+- **Local CPU tests:** `test_property_space_gate.py`, `test_four_cortices.py`, `test_item135_symbol_access.py`, `test_doc_links.py`, `test_document_covers.py`, `test_push_gate.py` → **`206 passed in 79.01s`**.
+- **`make age_gate` (`ArborStudio.local`) — PASS (`exit 0`, `98.28 s`):**
+  - `achieved_age=1.0`, `speed=1.333`, `chart_speed=4.806`
+  - `one word`: `8/8`, `recognise a form`: `8/8`, `test_echo_a_word_with_its_own_look`: `19/19`, `Felix`: `10/11`
+- **`make speed_gate` (`ArborStudio.local`, `--four-cortices`) — PASS (`exit 0`, `0` graphs, `0` program rebuilds, `0` MLX rebuilds):**
+  - **`B0`:** `294.98 w/s` (`exec=1.607 s`, `out=1.759 s`, `mlx_pk=4,051.5 MiB`, `alloc=2,846.4 MiB`, `drv=8,052.9 MiB`)
+  - **`STEADY` (`B1–B9`):** **`249.76 w/s`** (`8,859` words in `35.470 s`; floor `240.75 w/s`; overall `225.81 w/s` across `9,852` words in `43.630 s`)
+  - `B1–B9` avg `exec=1.919 s`, avg `out=2.022 s`, max `mlx_pk=4,051.5 MiB`, max `alloc=3,013.6 MiB`, max `drv=8,038.6 MiB`
+  - `SPEED_GATE_BEST_WPS` remains `253.42`.
