@@ -111,6 +111,15 @@ STAGE_SPECS: tuple[StageSpec, ...] = (
     # Band: piaget_sensorimotor (0.75-1.75)
     StageSpec('object_permanence', 'piaget_sensorimotor', 0.75, 'Object permanence (occluded recall)',
               ('text', 'multimodal'), 'Piaget sensorimotor stage 4 (8-12 mo)', (4, 4, 1)),
+    # The three prerequisites of "This is Felix." / "What is this?" (Alec,
+    # 2026-12-23): an indexical needs an intensity-modality perception to
+    # associate it with, so each is met with the object in the input.
+    StageSpec('indexical_perceive', 'piaget_sensorimotor', 1.25, 'Perceive a known intensity object',
+              ('multimodal',), 'Felix prerequisite 1: recognize the object pointed to'),
+    StageSpec('indexical_bind', 'piaget_sensorimotor', 1.35, 'Bind an indexical to the perceived object (MTM)',
+              ('multimodal',), 'Felix prerequisite 2: "this" holds the object for the discourse'),
+    StageSpec('indexical_name', 'piaget_sensorimotor', 1.45, 'Name the perceived object (LTM)',
+              ('multimodal',), 'Felix prerequisite 3: the object keeps its name after sleep and reload'),
     StageSpec('magnitude_discrimination', 'piaget_sensorimotor', 1.5, 'Magnitude & brightness discrimination',
               ('text', 'multimodal'), 'Early ordinal intensity comparison', (4, 4, 1)),
     StageSpec('invisible_displacement', 'piaget_sensorimotor', 1.75, 'Invisible displacement',
@@ -181,6 +190,41 @@ STAGE_SPECS: tuple[StageSpec, ...] = (
 )
 
 SPEC_BY_NAME = {spec.name: spec for spec in STAGE_SPECS}
+
+#: The prerequisite stages of the chart's ``Felix`` row, in the order taught.
+INDEXICAL_PREREQUISITES = ('indexical_perceive', 'indexical_bind', 'indexical_name')
+#: Words that point: each is about something perceived, not something said.
+INDEXICALS = frozenset(('this', 'that', 'here', 'there'))
+#: The names of the Felix lesson and the intensity each one's object has.
+INDEXICAL_NAMES = ('Felix', 'Ciao', 'Aster', 'Beryl', 'Linden', 'Sorrel')
+INDEXICAL_LEVELS = tuple(round((15 + 30 * k) / 255.0, 6) for k in range(8))
+
+
+def indexicals_in(text) -> tuple[str, ...]:
+    """The indexical words of ``text`` (a string or an input frame), in order."""
+    if isinstance(text, dict):
+        text = text.get('text') or ''
+    words = (''.join(ch for ch in word if ch.isalpha()).lower() for word in (text or '').split())
+    return tuple(word for word in words if word in INDEXICALS)
+
+
+def perceived(frame) -> bool:
+    """Whether an input frame carries an intensity-modality perception."""
+    return isinstance(frame, dict) and (frame.get('scalar') is not None or bool(frame.get('scene')))
+
+
+def unperceived_indexicals(case) -> tuple:
+    """The frames of ``case`` that use an indexical with nothing perceived.
+
+    Alec's rule (2026-12-23): any indexical requires an intensity-modality
+    perception to associate it with. A prompt is asked of the case's own
+    input, so its indexicals need that frame's perception.
+    """
+    missing = [frame for frame in (*case.context, case.text) if indexicals_in(frame) and not perceived(frame)]
+    if indexicals_in(getattr(case, 'prompt', None)) and not perceived(case.text):
+        missing.append(case.prompt)
+    return tuple(missing)
+
 STAGE_NAMES = tuple(spec.name for spec in STAGE_SPECS)
 
 # Compact 5x7 glyphs centered into 8x8 scenes (x in 1..5, y in 0..6).
@@ -441,6 +485,15 @@ def stage_facts(stage: str) -> list[tuple]:
     if stage == 'object_permanence':
         return [(obj, loc, side, level)
                 for obj in range(4) for loc in range(4) for side in (0, 1) for level in (100, 150, 200, 240)]
+    if stage == 'indexical_perceive':
+        levels = range(len(INDEXICAL_LEVELS))
+        return [(seen, other) for seen in levels for other in levels if seen != other]
+    if stage == 'indexical_bind':
+        levels = range(len(INDEXICAL_LEVELS))
+        return [(first, second, asked, order) for first in levels for second in levels if first < second
+                for asked in (0, 1) for order in (0, 1)]
+    if stage == 'indexical_name':
+        return [(name, level) for name in range(len(INDEXICAL_NAMES)) for level in range(len(INDEXICAL_LEVELS))]
     if stage == 'magnitude_discrimination':
         return [(a, b) for a in range(1, 10) for b in range(1, 10)]
     if stage == 'invisible_displacement':
@@ -552,6 +605,30 @@ def _render_stage_fact(stage: str, fact: tuple, shape: tuple[int, int, int], rng
         rows.append(Example('object permanence (brightness)', 'how bright was it ?', level / 255.0, context=ctx))
         rows.append(Example('object permanence (side)', 'which side was it on ?',
                             'left' if side == 0 else 'right', context=ctx))
+        return rows
+
+    if stage == 'indexical_perceive':
+        seen, other = (INDEXICAL_LEVELS[i] for i in fact)
+        # Two objects are shown; the one shown again is answered with its own intensity.
+        ctx = (dict(text='', scalar=other), dict(text='', scalar=seen))
+        rows.append(Example('indexical perceive (known object)', dict(text='', scalar=seen), seen, context=ctx))
+        return rows
+
+    if stage == 'indexical_bind':
+        first, second, asked, order = fact
+        frames = [dict(text='this.', scalar=INDEXICAL_LEVELS[first]), dict(text='that.', scalar=INDEXICAL_LEVELS[second])]
+        # Either may be pointed to first, so recency does not answer.
+        ctx = tuple(reversed(frames)) if order else tuple(frames)
+        level = INDEXICAL_LEVELS[second if asked else first]
+        rows.append(Example('indexical bind (this or that)', dict(text='this or that ?', scalar=level),
+                            'that' if asked else 'this', context=ctx))
+        return rows
+
+    if stage == 'indexical_name':
+        name, level = INDEXICAL_NAMES[fact[0]], INDEXICAL_LEVELS[fact[1]]
+        ctx = (dict(text=f'This is {name}.', scalar=level),)
+        rows.append(Example('indexical name (asked)', dict(text='What is this ?', scalar=level), name, context=ctx))
+        rows.append(Example('indexical name (object alone)', dict(text='', scalar=level), name, context=ctx))
         return rows
 
     if stage == 'magnitude_discrimination':

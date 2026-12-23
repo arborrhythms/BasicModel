@@ -295,8 +295,68 @@ def completed_stages(directory):
     return completed
 
 
+def object_levels(names):
+    """An intensity for each name's object, all distinct: the object a
+    lesson points to when it says the name."""
+    names = tuple(names)
+    step = 235 // max(1, len(names))
+    if step < 1:
+        raise ValueError('more names than distinct intensities')
+    return {name: round((10 + step * index) / 255.0, 6) for index, name in enumerate(names)}
+
+
+def show_objects(model, levels):
+    """Make each intensity object known to ``model``: seat it once as a
+    concept of its own, as an explicit lesson does for a taught scalar.
+    Returns the objects' concepts in the order given."""
+    from ScalarPercepts import declare
+    owner = model._concept_owner()
+    with torch.no_grad():
+        objects = [declare(owner, level) for level in levels]
+        owner.admit_pending()
+    return objects
+
+
+def indexical_lessons(names=None):
+    """The three lessons taught before ``This is Felix.`` / ``What is this?``.
+
+    Alec's rule (2026-12-23): an indexical such as ``this`` needs an
+    intensity-modality perception to associate it with. So the object is in
+    the input of every frame that points, and the lessons come in the order
+    the sentence presupposes them (``AssessmentStages.INDEXICAL_PREREQUISITES``):
+    perceive the known object; hold it under ``this`` for the discourse (MTM);
+    keep its name (LTM).
+    """
+    from AssessmentStages import INDEXICAL_PREREQUISITES, unperceived_indexicals
+    from SyntheticMath import Example
+    if names is None:
+        names = sorted({q.answer for q in early_lessons('train')['one word']})
+    levels = object_levels(names)
+    perceive, bind, name_it = ([] for _ in INDEXICAL_PREREQUISITES)
+    for index, name in enumerate(names):
+        level, other = levels[name], levels[names[(index + 1) % len(names)]]
+        perceive.append(Example('indexical_perceive', dict(text='', scalar=level), level))
+        for order in (0, 1):
+            frames = (dict(text='this.', scalar=level), dict(text='that.', scalar=other))
+            context = frames[::-1] if order else frames
+            bind.append(Example('indexical_bind', dict(text='this or that ?', scalar=level), 'this', context=context))
+            bind.append(Example('indexical_bind', dict(text='this or that ?', scalar=other), 'that', context=context))
+        # The premise of naming: the word and the object, witnessed together.
+        name_it.append(Example('paired word and feeling', dict(text=name, scalar=level), None))
+        name_it.append(Example('indexical_name', dict(text='What is this ?', scalar=level), name,
+                               context=(dict(text=f'This is {name}.', scalar=level),)))
+    lessons = dict(zip(INDEXICAL_PREREQUISITES, (perceive, bind, name_it), strict=True))
+    for cases in lessons.values():
+        for case in cases:
+            if unperceived_indexicals(case):
+                raise ValueError(f'an indexical without a perception: {case}')
+    return lessons
+
+
 def practice():
     rows = defaultdict(list)
+    # The prerequisites of the Felix lesson come before it.
+    rows.update(indexical_lessons())
     names = sorted({q.answer for q in early_lessons('train')['one word']})
     def add(task,text,answer=None,prompt=None,context=()):
         rows[task].append(Question(text,text if answer is None else answer,prompt,context))
