@@ -461,3 +461,12 @@ def test_kept_journal_supplies_np_content_predicate_and_positional_provenance(mo
     restored.restore_runtime_state(f.store.state_dict())
     assert not hasattr(restored, 'refs') and 'refs' not in restored.state_dict()
     torch.testing.assert_close(restored.slots, f.store.slots, rtol=0, atol=0)
+
+
+def test_dummy_cannot_reintroduce_a_filtered_self_dependency():
+    from ReferenceClose import ReferenceClose
+    previous = ('new', 0)
+    handles = {1: previous}
+    identity = {'handle': 1}
+    assert ReferenceClose._dummy_reference(handles, identity, {previous: {}}) == previous
+    assert ReferenceClose._dummy_reference(handles, identity, {('new', 1): {}}) is None
