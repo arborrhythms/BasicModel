@@ -200,10 +200,29 @@ class MTMIdentitySuperposition(BindSymbolLinks):
         s = int(stream)
         free = (~self.chain_active[s]).nonzero(as_tuple=False).flatten()
         if free.numel() > 0:
-            return int(free[0].item())
-        # Prefer unseated descriptions over live ledger identities.
-        age = self.chain_last_tick[s].masked_fill(self.chain_bind_seat[s] >= 0, torch.iinfo(torch.long).max)
-        k = int(age.argmin())
+            k = int(free[0].item())
+        else:
+            # Prefer unseated descriptions over live ledger identities.
+            age = self.chain_last_tick[s].masked_fill(self.chain_bind_seat[s] >= 0, torch.iinfo(torch.long).max)
+            k = int(age.argmin())
+        # Symbolic references are host metadata. Retire them here, before a
+        # recycled slot acquires a different meaning, never in the scan.
+        tokens = self._token_chain[s]
+        for key in tuple(tokens):
+            if tokens[key] == k:
+                del tokens[key]
+        for record in self._handles[s].values():
+            members = record['members']
+            for key in tuple(members):
+                if members[key]['chain'] == k:
+                    del members[key]
+            if record['type_chain'] == k:
+                record['type_chain'] = -1
+            if len(members) <= 1:
+                record['type_raised'] = False
+                record['order'] = next((m['order'] for m in members.values()), 0)
+        for mention in self._mentions[s]:
+            mention['probs'][k] = 0
         self.chain_bind_seat[s, k] = -1
         return k
 

@@ -78,3 +78,44 @@ def test_option_prices_replace_only_the_delegating_witness():
         chosen, torch.ones(3), .125)
     assert torch.equal(result, torch.tensor([[.375, .625, 1.], [1., 1., .875], [1., .25, 1.]]))
     assert not result.requires_grad
+
+
+@torch.no_grad()
+def test_parallel_bind_settles_once_without_charging_its_neighbor(monkeypatch):
+    from types import SimpleNamespace
+    from AttentionNetwork import OperatorCritic
+    from LocalLearning import LocalTrainingStep
+    from ViterbiCredit import Decision
+    from util import TheXMLConfig
+    original = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kw:
+                        True if key == 'architecture.bindTargetCritic' else original(key, *args, **kw))
+    critic = OperatorCritic(('bind', 'act'), 16, normalized=True, forest=True)
+    chooser = SimpleNamespace(_bind_rules=torch.tensor([True]), _pair_rewrite_rules=torch.tensor([False]),
+                              r_apply=0, _rule_menu_columns=torch.tensor([0]))
+    net = SimpleNamespace(critic=critic, operation_layer=chooser, field_width=0, downward=None)
+    step = LocalTrainingStep(.001)
+    step.begin_online(net, pages=1)
+    base = step._td.base
+    recorded = []
+    correct = critic.corrections
+    def watch(features, action, target, active, **kw):
+        recorded.extend(zip(action[active].tolist(), target[active].tolist()))
+        return correct(features, action, target, active, **kw)
+    monkeypatch.setattr(critic, 'corrections', watch)
+    z = torch.zeros(1, dtype=torch.long)
+    decision = Decision(torch.rand(1, 16), z-1, z.float()+base, z, ~z.bool(), z+1, z, z,
+                        z.bool(), concurrent=torch.tensor([[0, 0]]), options=torch.tensor([[[1., .25]]]))
+    step.cost_credit(net, decision, torch.tensor([9.]))
+    step.finish_online(net, torch.ones(1))
+    assert sorted(recorded) == [(0, base + .5), (1, base + .25)]
+
+
+def test_recycled_chain_drops_prior_symbolic_handle():
+    from MTMSuperposition import MTMIdentitySuperposition
+    members = MTMIdentitySuperposition(max_chains=2, width=3)
+    for tick, token in enumerate(('first', 'second', 'third')):
+        members.bind_handle(0, token, token, features=torch.eye(3)[tick], tick=tick)
+    assert not members.are_equated(0, 'first', 'third')
+    assert not members.handle_distribution(0, 'first')['members']
+    assert members.handle_distribution(0, 'second')['dominant'] == 'second'

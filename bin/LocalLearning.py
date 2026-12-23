@@ -514,6 +514,19 @@ class LocalTrainingStep:
                 seen.index_copy_(0, at, taken | keep)
                 closed.index_copy_(0, at, previous | complete)
         actions, take = decision.witnesses()
+        if td.reservations is not None and decision.concurrent is not None:
+            # A parallel page can contain several bind edits but only one
+            # shared operator state. Settle its witness once per episode.
+            delegates = take & td.bind_menu[actions.clamp_min(0)]
+            rows, seen, closed = td.reservations
+            lanes = len(actions)
+            address = (decision.episode.clamp_min(0) % (len(rows) // lanes)) * lanes
+            address = address + torch.arange(lanes, device=actions.device)
+            issued = delegates.any(1)
+            rows.index_copy_(0, address, torch.where(issued[:, None], decision.state, rows.index_select(0, address)))
+            seen.index_copy_(0, address, issued | seen.index_select(0, address))
+            closed.index_copy_(0, address, issued | closed.index_select(0, address))
+            take = take & ~delegates
         if td.reservations is not None and decision.concurrent is None:
             # Only the grammar witness owns this price. Concurrent motor
             # targets retain their ordinary temporal return.

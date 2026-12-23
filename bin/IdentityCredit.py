@@ -65,6 +65,12 @@ def stage(owner, step, fn):
             if hasattr(owner, 'ltm_settled'):
                 settled = owner.ltm_settled.clone()
                 return lambda: owner.ltm_settled.copy_(settled)
+            from TemporaryPools import BindSymbolLinks
+            if isinstance(owner, BindSymbolLinks):
+                # Local proposals only change tensor columns. Keep the
+                # rollback copy on device, independent of checkpoint metadata.
+                saved = BindSymbolLinks.snapshot(owner)
+                return lambda: BindSymbolLinks.restore(owner, saved)
             saved = owner.snapshot()
             return lambda: owner.restore(saved)
         packet.on_rejection(owner, snapshot)
