@@ -455,7 +455,9 @@ def content(amounts, byte_codes, spellings, form_codes):
     B, P, _ = amounts.shape
     # Places last so an offset reads its own contiguous slice. Keep the
     # vocabulary summation in its original order, even across work blocks.
-    padded = F.pad(amounts, (0, 0, 0, L)).transpose(1, 2).contiguous()     # [B, 256, P + L]
+    # Pad directly into the byte-major layout instead of keeping two
+    # address-sized pages during the transpose.
+    padded = F.pad(amounts.transpose(1, 2), (0, L)).contiguous()
     if torch.compiler.is_compiling():
         cover = _form_cover(padded, spellings, P)
     else:
@@ -472,6 +474,8 @@ def content(amounts, byte_codes, spellings, form_codes):
                 else:
                     blocks.append(_form_cover(padded, forms, P))
             cover = torch.cat(blocks, 1)
+            del blocks
+    del padded
     return out + cover.transpose(1, 2) @ form_codes
 
 
@@ -630,6 +634,47 @@ def spelling_scores(held, kept, inventory):
                            torch.maximum(isolated, nested))
 
 
+def _paste_tiles(q_t, offsets, paste_idx, amounts, when, when_code):
+    """Paste consecutive offsets in order, bounding both product workspaces."""
+    B, E, L, channels = offsets.shape
+    A = q_t.size(1)
+    # matmul broadcasts q over the tile too. Include that copy and either
+    # right-hand side when sizing the largest individual temporary.
+    dim = max(channels, 0 if when is None else when.size(-1))
+    per_lane = max(1, A * E, A * dim, E * dim)
+    functional = torch.is_grad_enabled() or torch.compiler.is_compiling()
+    # At B48 even one byte offset can take 192 MiB. Slice the private
+    # destinations by lane too. No accumulator is shared between lanes.
+    lanes = max(1, (1 << 24) // per_lane)
+    if not functional and B > lanes:
+        for first in range(0, B, lanes):
+            sl = slice(first, first + lanes)
+            _paste_tiles(q_t[sl], offsets[sl], paste_idx, amounts[sl],
+                         None if when is None else when[sl],
+                         None if when_code is None else when_code[sl])
+        return amounts, when
+    tile = max(1, lanes // max(1, B))
+    for start in range(0, L, tile):
+        rhs = offsets[:, :, start:start + tile].permute(0, 2, 1, 3)
+        indices = paste_idx[start:start + tile].flatten()
+        pasted = torch.matmul(q_t[:, None], rhs).reshape(B, -1, channels).to(amounts)
+        address = indices[None, :, None].expand_as(pasted)
+        if functional:
+            amounts = amounts.scatter_add(1, address, pasted)
+        else:
+            amounts.scatter_add_(1, address, pasted)
+        del pasted
+        if when is not None:
+            time_rhs = rhs.sum(-1, keepdim=True) * when_code[:, None]
+            times = torch.matmul(q_t[:, None], time_rhs).reshape(B, -1, when.size(-1)).to(when)
+            if functional:
+                when = when.index_add(1, indices, times)
+            else:
+                when.index_add_(1, indices, times)
+            del time_rhs, times
+    return amounts, when
+
+
 def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_basic=None, concepts=None, prediction=None):
     """The input's reconstruction leaf by leaf (rule 79; §19.133): each
     reading's own concept goes back through the order-zero Sigma and the
@@ -768,23 +813,8 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
         if L:
             q_t = q.transpose(-2, -1)
             paste_idx = position[:, None] + index_range(A, value.device)[None, :]
-            # Bound both the shifted byte products and their gathered
-            # adjoints. A full B=16 address grid otherwise needs 512 MiB.
-            tile = L if torch.compiler.is_compiling() else max(1, (1 << 24) // max(1, B * A * 256))
-            for start in range(0, L, tile):
-                rhs = offsets[:, :, start:start + tile].permute(0, 2, 1, 3)
-                pasted = torch.matmul(q_t[:, None], rhs).reshape(B, -1, 256).to(amounts)
-                indices = paste_idx[start:start + tile].reshape(1, -1, 1)
-                # This is a private accumulator. Preserve the functional
-                # version for differentiation and compiled page capture.
-                if torch.is_grad_enabled() or torch.compiler.is_compiling():
-                    amounts = amounts.scatter_add(1, indices.expand_as(pasted), pasted)
-                else:
-                    amounts.scatter_add_(1, indices.expand_as(pasted), pasted)
-            if when is not None:
-                when_rhs = offsets.sum(-1).transpose(1, 2).unsqueeze(-1) * when_code[:, None, :, :]
-                when_all = torch.matmul(q_t[:, None], when_rhs)
-                when = when.index_add(1, paste_idx.flatten(), when_all.reshape(B, L * A, when.shape[-1]).to(when.dtype))
+            amounts, when = _paste_tiles(q_t, offsets, paste_idx, amounts, when, when_code)
+    del offsets
     # A percept said with no concept row (a delimiter held between two
     # readings) is pasted whole at its own start: each byte of its spelling.
     if said is not None:

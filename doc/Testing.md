@@ -15902,3 +15902,89 @@ Ran all 5 sequential Metal gates on `ArborStudio.local` (`MPS bf16`,
 | `3_parity_sigma_steps` (`mlx-brick`, trial `1958787893`, `--audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128`) | 1 | 320 s | 4.90–5.62 | FAIL — **DLPack `ValueError: Expected zero byte_offset` CLEARED.** Full parity audit ran and reproduced the `mlx-brick` sample-count mismatch: Brick 0 `precommit.sigma.0.count` `45` vs `90` (`+45`), `sigma.1..4.count` / `pi.0..3.count` / `sigma.1.cursor` `46` vs `47` (`+1`), Brick 1 `sigma.1..4.count` `66` vs `67` (`+1`). |
 | `4_profile_b16` (`inductor`, `B=16 S=4`, 2 bricks, seed `1894309717`, `--profile-rounds`) | 0 | 44 s | 5.62–5.71 | **PASS** — `0` warm graphs, Brick 1 **`32.84 w/s`** / **`6.54 sent/s`** (`8.099 s`, bitwise-identical `input_reconstruction=0.635260`). **`alloc=1,502.9 MiB`** (`-1,279.7 MiB` vs `87587e8c01`'s `2,782.6 MiB`), **`driver=7,780.0 MiB`** (`-848.0 MiB` vs `8,628.0 MiB`). Core 3 (`_choose_round 395.44 + corrections 191.53 + _online_credit 206.04`) = **`793.01 ms`** (`cost_pi_inverse=9.81 ms`, `commit=26.77 ms`, load `5.74`; vs `723.81 ms` on `87587e8c01` and `2,491.45 ms` on `a563ea7c94`). |
 | `5_speed_fuse8` (`mlx-native`, `MLX_MAX_FUSE_DISTANCE=8`, `SUPERSTEP=4`, `EVAL_EVERY=16`, `LAYOUT_CAPACITY=64`, `B=48 S=4`, 10 bricks, `--prewarm-native --require-warm`) | 0 | 258 s | 5.35–5.95 | **PASS** — `0` warm graphs, **`0` warm rebuilds** across all 10 warm bricks (`B0 187.74 w/s` [`4.251 s`], **`159.42 w/s` steady B1–B9**, range `143.78–170.03 w/s`). **`alloc=2,797.6–2,963.6 MiB`** (down **`-1.28 GiB`** from `4,078.4–4,241.3 MiB`), **`driver=8,081.3–8,125.6 MiB`** (down **`-1.02 GiB`** from `9,008.4–9,134.0 MiB`), **`mlx_pk=4,497.5 MiB`** (`-115.4 MiB` vs `4,612.9 MiB`). |
+
+## Packed reconstruction tiles and scan clocks
+
+CPU follow-up to [3008da40d0](#arborstudio-re-verification-3008da40d0), based on 3318a667eb.
+One thread, CPU, AMP and compilation off for the memory census. The packed
+command below used the supplied workload with the hardware warm gate omitted.
+A TorchDispatchMode tracked unique non-aliasing single tensor outputs of at
+least 8 MiB by weak storage identity at large allocations and at TREE.
+These MiB are sampled live storage across the worker, including the caller,
+not exclusive module sizes or driver memory. The comparison run already
+tiled offsets. The final run also splits eager private accumulators by lane,
+pads directly into byte-major layout and releases temporaries before decoding.
+
+| Brick | WFF | TREE | Overall peak | open_look / reconstruction | reverse_core | paste | charge before → after | Reconstruction both runs |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+|0|78/78|3139.43|3967.42|3520.17|3605.33|3371.12|3879.52 → 3687.47|0.6811903119087219|
+|1|48/48|3195.99|5062.00|4613.97|4613.97|4493.52|5023.83 → 4831.36|0.6162896752357483|
+|2|131/131|3216.54|5104.90|4656.87|4656.87|4536.42|5083.57 → 4891.10|0.6884801387786865|
+|3|37/37|3317.83|5081.11|4633.08|4633.08|4512.62|5065.11 → 4872.64|0.6868636608123779|
+
+The prior Metal request for 376 MiB was the full time product.
+The largest individual paste allocation fell from 192 to 64 MiB across
+the two CPU runs. Peak RSS fell from 6558.88 to 6358.44 MiB. The B2
+charge peak moved beyond paste to form coverage. The whole-brick B2 peak
+occurred in AttentionRF with a [384, 2, 34667] result. B1 to B2 retained
+20.55 MiB more at TREE. No evidence of successive retained full time pages
+or a separate large allocation in _sentence_open_fields. The larger B1
+working set persists through B3. Driver bytes exceeding live MPS bytes
+are consistent with allocator reuse or fragmentation but CPU cannot
+distinguish these. Verify the four Metal bricks separately.
+
+### Sample clock checks
+
+The opening is outside the recurrent body. GraphPump's located append
+is a learning receipt, separate from Operator.record_sample. The reference
+staged page and native page use the same tick budget. Native execution
+groups those ticks into supersteps and a remainder. The scan now adds
+one int32 vector of actual per-bank sample events per tick, avoiding
+floating scalar carry views. It retains opening counts, multiple events
+and independently masked drains. No count is inferred from the horizon.
+
+Trial 1958787893 with the parity arguments below plus --cpu-bf16.
+Each of scan-cpu, resident-cpu and stages-cpu matched sequential execution
+exactly on both bricks. Enabled the existing learning audit for resident-cpu.
+The compiled MLX CPU microcheck with superstep 4 gave 45/46 and cursor 46.
+The full native CPU replay used MLX 0.33 with fusion disabled after stopping
+a lengthy cold CPU compile. It matched the clocks both before and after
+the change. It did **not** reproduce the Metal count error.
+
+| Brick | Scan ticks | Initial zero / upper | Live increments | Final zero / upper | Cursor | Sequential reconstruction | MLX CPU replay |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+|0|74|2 / 3|43|45 / 46|46|0.6927105188369751|0.6927105784416199|
+|1|82|2 / 3|63|65 / 66|66|0.5424270629882812|0.5424271821975708|
+
+The full MLX CPU comparison still differed in reconstruction and parameter
+digests. Strokes, receipts and sample shapes matched. This rules out an
+unconditional extra iteration on CPU. Metal-specific count divergence and
+strict native parity remain open pending the recheck. No tolerance changed.
+
+142 CPU tests passed across attention_rf, online_credit, identity_credit,
+resident_mlx, metal_gates, item135_symbol_access and paired_host (56.72 s,
+4557.53 MiB peak). The paste tests compare exact values, exercise the B48
+layout on meta tensors, and compare fullgraph AOT gradients. The doc link
+and document cover suites passed 171 tests in 17.38 s.
+
+### Antigravity packed and clock recheck
+
+Run sequentially on ArborStudio. Require fewer than 44 cold graphs and
+zero warm graphs, record allocated and driver memory on all four bricks,
+and compare the complete parity receipts including step shapes and counts.
+
+```bash
+export BASICMODEL_DEVICE=mps MODEL_AMP=bf16 BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1
+export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+export PYTHONPATH=/private/tmp/arbor-mx:bin:test
+# 1_metal_gates
+MODEL_COMPILE=none python -m pytest -q test/test_metal_gates.py
+# 2_packed_wff
+MODEL_COMPILE=inductor python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 747447410 --sigma-pi-cost-critic --bricks 4 --dynamic-batch-rounds 120 --parallel-wff --pack-drain --require-warm
+# 3_parity_sigma_steps
+MODEL_COMPILE=none python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128 --out "$(mktemp -d)/receipts"
+# 4_profile_b16
+MODEL_COMPILE=inductor python test/bench_tree_pump.py --batch-size 16 --sentences-per-brick 4 --seed 1894309717 --sigma-pi-cost-critic --bricks 2 --profile-rounds
+# 5_speed_fuse8
+MODEL_COMPILE=mlx-native MLX_MAX_FUSE_DISTANCE=8 BASICMODEL_MLX_SUPERSTEP=4 BASICMODEL_MLX_EVAL_EVERY=16 BASICMODEL_MLX_LAYOUT_CAPACITY=64 python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 1 --sigma-pi-cost-critic --bricks 10 --prewarm-native --require-warm
+```

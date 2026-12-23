@@ -53,6 +53,11 @@ and Brick 1 (`0` warm graphs, `56.90 w/s`) then OOMs in Brick 2 at
 `bin/FieldReverse.py:786` (`7.98 + 1.59 GiB`), and `3_parity_sigma_steps`
 reproduces the `mlx-brick` `+45` `sigma.0.count` / `+1` `sigma.1..4` & `pi.0..3`
 step mismatch (`45/90`, `46/47`, `66/67`).
+[CPU follow-up and five Metal commands](doc/Testing.md#packed-reconstruction-tiles-and-scan-clocks)
+bound the eager paste product to 64 MiB at B48. All four CPU bricks
+completed and all three PyTorch replay modes matched exactly. Recheck
+the integer sample clocks on Metal. Native unfused MLX CPU counts matched
+but reconstruction and parameters still differed.
 
 - [ ] Run the graduation command and the [MLX flag matrix](test/sweep_mlx_flags.py) on ArborStudio. Require zero replay rebuilds, including the first measured brick (fixed `200 w/s` gate dropped by Alec, 2026-12-22; `192.16 w/s` steady accepted with throughput still tracked). Compare resident execution and publication at 128, 1024 and 0 MiB. Require exact place parity and verify the [ordered placement reduction](doc/Testing.md#dynamic-descent-and-opening-placement) on Metal. Use the frame audit to locate any surviving Brick 1 amplification. The first norm difference alone did not reproduce it on CPU.
 - [ ] Confirm both dynamic drain policies preserve occurrence selection, support, credit and publication. Check sample 5 lane 1 on the historical trial, then compare idle work, throughput and WFF completions on matched streams.

@@ -1299,3 +1299,69 @@ def test_dlpack_contiguous_slice_still_has_offset(monkeypatch):
             assert torch.equal(port.view(torch.int32), view.contiguous().view(torch.int32))
     plain = x.clone()
     assert _from_mlx(mx, plain).data_ptr() == plain.data_ptr()
+
+
+def test_native_clock_ports_keep_opening_counts_across_supersteps(monkeypatch):
+    """Exercise compile_page, including its MLX lowering and unrolled scan."""
+    import sys
+    from types import SimpleNamespace
+    from SigmaPiOperator import Operator, counted_scan
+
+    class ArrayType(type):
+        def __instancecheck__(cls, x):
+            return torch.is_tensor(x)
+
+    class Array(metaclass=ArrayType):
+        def __new__(cls, value, dtype=None):
+            return value.clone() if torch.is_tensor(value) else torch.tensor(value, dtype=dtype)
+
+    mx = SimpleNamespace(
+        array=Array, compile=lambda f: f, eval=lambda *args: None, async_eval=lambda *args: None,
+        from_dlpack=torch.from_dlpack, contiguous=lambda t: t.contiguous(),
+        get_peak_memory=lambda: 0, set_cache_limit=lambda _: 0, clear_cache=lambda: None,
+        int64=torch.int64, int32=torch.int32, float32=torch.float32, bool_=torch.bool,
+        zeros=lambda shape, dt: torch.zeros(shape, dtype=dt),
+        full=lambda shape, x, dt: torch.full(shape, x, dtype=dt),
+        take=lambda x, ids, axis: x.index_select(axis, ids), broadcast_to=torch.broadcast_to,
+        reshape=torch.reshape, stack=torch.stack, add=torch.add, all=torch.all,
+        less=torch.lt, where=torch.where, equal=torch.eq, bitwise_invert=torch.bitwise_not,
+        bitwise_or=torch.bitwise_or, bitwise_and=torch.bitwise_and, any=torch.any,
+        concatenate=torch.cat, sum=torch.sum, zeros_like=torch.zeros_like,
+        left_shift=torch.bitwise_left_shift, multiply=torch.mul, not_equal=torch.ne)
+    monkeypatch.setitem(sys.modules, 'mlx', SimpleNamespace(core=mx))
+    monkeypatch.setitem(sys.modules, 'mlx.core', mx)
+    monkeypatch.setattr(torch.Tensor, 'astype', torch.Tensor.to, raising=False)
+    monkeypatch.setenv('BASICMODEL_MLX_SUPERSTEP', '4')
+    banks = [Operator(torch.eye(3), lazy=True, record=True) for _ in range(9)]
+    for bank in banks:
+        bank.bounded_samples = True
+        bank.sample_live = bank.sample_mass = None
+    x = torch.rand(3, 2)
+    cursor = torch.zeros(1, dtype=torch.long)
+    def tick(state):
+        turn, = state
+        live = (turn < 45).all()
+        for op in banks:
+            op.sample_live = live
+            op.record_sample(x, x)
+        cursor.copy_(torch.where(live, cursor + 1, cursor))
+        return (turn + 1,)
+
+    packet = BreakPacket()
+    with packet.training_brick(1, 'cpu', queued=True):
+        with Page(Engine('mlx-brick')) as page:
+            packet.mlx_page = page
+            try:
+                for op in banks[1:]:
+                    op.record_sample(x, x)
+                cursor.add_(1)
+                first = tick((torch.zeros_like(cursor),))
+                counted_scan(page, banks, tick, first, 50, None, standalone=False)
+                counts = torch.stack([op.sample_mass for op in banks])
+                packet.require((cursor == 46).all(), 'sample cursor')
+                packet.before_step()
+                page.flush(packet, {})
+            finally:
+                packet.mlx_page = None
+    assert counts.tolist() == [45] + [46] * 8
+    assert cursor.item() == 46

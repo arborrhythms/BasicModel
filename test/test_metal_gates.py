@@ -520,3 +520,65 @@ def test_sigma_sample_audit_finds_a_cancelled_change_before_a_flip():
     diff = parameter_errors({key: data}, {key: other}, [key])[key]
     assert diff['first_change']['index'] == (0, 1, 0)
     assert diff['first_flip']['index'] == (2, 0, 1)
+
+
+def test_reverse_paste_bounds_byte_and_time_products_in_offset_order():
+    from torch.utils._python_dispatch import TorchDispatchMode
+    from FieldReverse import _paste_tiles
+
+    class Products(TorchDispatchMode):
+        def __init__(self):
+            self.sizes = []
+
+        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            out = func(*args, **(kwargs or {}))
+            if func == torch.ops.aten.bmm.default:
+                self.sizes.append(out.nbytes)
+            return out
+
+    # Exercise a partial final tile with a time code wider than a byte.
+    b, e, a, length = 4, 4, 1024, 17
+    q = torch.rand(b, e, a, device='cpu').transpose(1, 2)
+    offsets = torch.rand(b, e, length, 256, device=q.device)
+    codes = torch.rand(b, e, 512, device=q.device)
+    idx = torch.arange(length, device=q.device)[:, None] + torch.arange(a, device=q.device)
+    def blank(d):
+        return q.new_zeros(b, a + length, d)
+    def reference(rhs):
+        block = (q[:, None] @ rhs).flatten(1, 2)
+        return blank(block.size(-1)).index_add_(1, idx.flatten(), block)
+
+    with torch.no_grad(), Products() as audit:
+        actual = _paste_tiles(q, offsets, idx, blank(256), blank(512), codes)
+    assert len(audit.sizes) == 6 and max(audit.sizes) <= 64 * 2**20
+    byte = reference(offsets.transpose(1, 2))
+    time = reference(offsets.sum(-1).transpose(1, 2).unsqueeze(-1) * codes[:, None])
+    torch.testing.assert_close(actual, (byte, time), atol=0, rtol=0)
+
+    # Inspect the deployment layout without materializing the untiled
+    # 192 MiB single byte offset or the full time product.
+    def meta(*shape):
+        return torch.empty(*shape, device='meta')
+    with torch.no_grad(), Products() as audit:
+        _paste_tiles(meta(48, 4096, 8), meta(48, 8, 47, 256),
+                     torch.empty(47, 4096, device='meta', dtype=torch.long),
+                     meta(48, 4143, 256), meta(48, 4143, 10), meta(48, 8, 10))
+    assert audit.sizes and max(audit.sizes) <= 64 * 2**20
+
+
+def test_reverse_paste_preserves_functional_gradients():
+    from FieldReverse import _paste_tiles
+
+    def run(q, offsets, code):
+        idx = torch.arange(3, device=q.device)[:, None] + torch.arange(8, device=q.device)
+        return _paste_tiles(q, offsets, idx, q.new_zeros(2, 11, 256),
+                            q.new_zeros(2, 11, 4), code)
+
+    inputs = [torch.rand(*size, device='cpu', requires_grad=True)
+              for size in ((2, 8, 5), (2, 5, 3, 256), (2, 5, 4))]
+    eager = run(*inputs)
+    captured = torch.compile(run, fullgraph=True, backend='aot_eager')(*inputs)
+    torch.testing.assert_close(captured, eager, rtol=0, atol=0)
+    def grad(pair):
+        return torch.autograd.grad(sum(x.sum() for x in pair), inputs)
+    torch.testing.assert_close(grad(captured), grad(eager), rtol=0, atol=0)

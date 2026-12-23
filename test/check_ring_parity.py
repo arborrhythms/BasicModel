@@ -559,7 +559,7 @@ def main():
         if args.audit_sigma_steps < 1:
             p.error('positive Sigma journal capacity required')
         args.audit_learning = True
-    if args.audit_learning and args.engine not in ('scan-cpu', 'mlx-native', 'stages-cpu', 'mlx-brick'):
+    if args.audit_learning and args.engine not in ('scan-cpu', 'mlx-native', 'resident-cpu', 'stages-cpu', 'mlx-brick'):
         p.error('--audit-learning requires a native scan or resident brick')
     if args.dynamic_cutoff and not (args.dynamic or args.compare_admission):
         p.error('a dynamic execution is required for --dynamic-cutoff')
