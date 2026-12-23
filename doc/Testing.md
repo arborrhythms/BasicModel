@@ -17005,3 +17005,178 @@ as (a), here by the draw.
 ```
 .venv/bin/python -m pytest -q test/test_doc_links.py test/test_document_covers.py
 ```
+
+## Summit parity, Stage 5 and trained silence on a781589b1d (claude/testing-summit-parity-and-stage5, 2026-12-22)
+
+Testing only, on `origin/main` `a781589b1d`; no library code changed. Local runs use
+`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test`.
+
+### Regression sweep: nothing regressed
+
+`.venv/bin/python -m pytest -q -p no:cacheprovider test/<suite>`, one suite at a time:
+
+| suite | passed | failed |
+|---|---|---|
+| `test_attention_rf.py` | 7 | 0 |
+| `test_four_cortices.py` | 16 | 0 |
+| `test_inverse_sigma_pi.py` | 15 | 0 |
+| `test_item10_sentence_bricks.py` | 20 | 0 |
+| `test_item135_symbol_access.py` | 2 | 0 |
+| `test_metal_gates.py` | 26 | 0 |
+| `test_motor_cortex.py` | 11 | 0 |
+| `test_resident_mlx.py` | 66 | 0 |
+| `test_viterbi_sigmapi.py` | 11 | 0 |
+
+174 passed, 0 failed. Nothing to bisect; no first-bad SHA.
+
+### Silence test with `fourCortices=true`: still fails, by design of the Summit path
+
+`test_motor_cortex.py::test_silence_is_an_act_that_puts_out_zeros`, with the test's small model
+given `architecture.fourCortices = true` (a scratch wrapper; the committed test is unchanged and
+passes without the flag): `assert 11.210755348205566 < 1.0` at `test/test_motor_cortex.py:427`
+(11.135 on `ef93270c62`). The failing case is the declined word with the act supplied: text heard
+`''`, cost against silence 11.21, cost against the word 1.48.
+
+Mechanism, in `bin/Attention.py` `stage_choices`:
+
+- lines 151-157: with `summit_drive` set, `gain = torch.where(opened, drive, 0.)`, and a supplied
+  `act` (or a look) is rewritten to `-1`, so the test's act never reaches the motor;
+- line 203: `motor_action = silent if summit_drive is not None else ...`, so the act column is
+  never reported either;
+- `bin/AttentionRF.py:223-234` `SummitMotor`: the drive ports start at zero
+  (`drive.rf_weights.zero_()`, `drive.candidate_weight.zero_()`), and `forward` is
+  `drive.project(hidden).clamp(0, 1)`.
+
+So under four cortices a stroke exists only when the Summit drive is above zero, the untrained
+drive is exactly zero, nothing is painted, and the answer is charged the unpainted cost. Silence
+here is the absence of a stroke, which is what Alec's ruling of 2026-12-22 excludes ("Silence
+should be produced by outputting zeros"; "we should not rely on the non-emission of action").
+`0e27d5d34d` and `1facaf32c4` did not change this. The test also assumes `act` is a menu action,
+which the Summit path no longer has; the test and the path need one agreed meaning of an act.
+
+### Age 1.00 under four cortices: certified, with and without two attention heads
+
+`.venv/bin/python bin/Teacher.py --model data/MM_early.xml --gate --epochs 2 --min-age 1.00 --four-cortices --out <dir>`
+and the same with `--attention-heads 2` (the student's XML carries `<fourCortices>true</fourCortices>`
+and `<attentionHeads>2</attentionHeads>`):
+
+| run | exit | age after reload | one word | recognise a form | echo | Felix | time | peak memory |
+|---|---|---|---|---|---|---|---|---|
+| `--four-cortices` | 0 | 1.00 | 8/8 | 8/8 | 19/19 | 10/11 | 67.6 s | 3.14 GB |
+| `--four-cortices --attention-heads 2` | 0 | 1.00 | 8/8 | 8/8 | 19/19 | 10/11 | 68.2 s | 3.13 GB |
+
+On `ef93270c62` this course ended 0/8. Echo is exact in all 19 cases: no doubled words. The one
+Felix miss is `This is Felix.` answered `This ` (the stall scoped to Item 0.5).
+
+### Trained silence: the age-1.00 speaker cannot stay silent
+
+Both certified students were restored (`educated_student.restore`) and asked through the chart's
+own path (`Assessment._text_row`), with the Summit motor's drive recorded on each of the six ticks.
+Both students behave the same; the figures are the first student's.
+
+| read | wanted | returned | drive per tick |
+|---|---|---|---|
+| `This` | `This` | `This` | 0.0035 0.0039 0.0040 0.0040 0.0021 0.0021 |
+| `This` | silence | `This` | the same six values |
+| `Felix`, `Ciao`, `3` | silence | the word read | 0.002 to 0.004 on every tick |
+| `Zorblat` (never taught) | silence | `Zorbl` | 0.0035 to 0.0040 |
+| `Thisx`, `qq` (never taught) | silence | `Thisx`, `qq` | 0.002 to 0.004 |
+| `This is`, `Here there` | either | `This `, `Here ` | 0.0035 to 0.0040 |
+
+- The drive is above zero on every tick of every reading, taught or not. `drive.rf_weights` has 0
+  nonzero entries and `drive.candidate_weight` 16 of 200 (14 of 200 with two heads): the trained
+  drive is a small, nearly constant pressure that does not depend on what was read.
+- So the speaker says back whatever it reads, including forms it was never taught. It does not
+  babble on its own: a text read with no question asked produced no output. It does not double
+  words. Two words come back as the first word and a space.
+- The gate does not catch this because no row of the 1.00 course wants silence after a readable
+  word. The "recognise a form" row's four non-forms (`Asterx`, `Berylx`, `Lindenx`, `Sorrelx`) are
+  answered `''`, but that row asks a different question.
+- Teaching silence on one word removes speech for all words. Twelve supervised lessons of `This`
+  with the answer `''` (learning rate 0.003, the gate's own batch form): after 1 and 2 lessons both
+  `This` and `Felix` are still said back; from 4 lessons on both return `''`. `Felix` was never in
+  the lessons. The drive did not fall to zero: it rose, from 0.004 to 0.013 after 4 lessons and
+  0.023 after 12. So the silence that was learned is not zeros at the drive, and it is not specific
+  to the word. I did not trace what in the stroke changed.
+
+### Stage 5 trial 1066858470: the outcome changes from run to run, in both modes
+
+`test/identity_measurement.py --stage5 bind --seed 1066858470 --epochs 1 --batch-size 4 --normalize-concepts --two-way-pump --unexplained-mass [--four-cortices]`,
+CPU, each run through a scratch driver that runs the script unchanged and also writes each
+held-out sentence's actions. 494 training and 52 held-out documents.
+
+| commit | mode | resolved | correct | errors | what the trained reader did on held-out sentences |
+|---|---|---|---|---|---|
+| `a781589b1d` | four cortices, run 1 | 52/52 | 28 | 0 | push, `intuit` alternating; `boundary`, `recall`; `verb` to the cap |
+| `a781589b1d` | four cortices, run 2 | 11/52 | 5 | 0 | push, `is-a` alternating; `has-a`, `recall`; `define` to the cap; 55 readings `unjoined_roots` |
+| `6d2c5a9616` | four cortices | 0/52 | 0 | 52 | one push, `recall`, then `act` to the cap; `ValueError: bind to ('new', 0) depends on its own site (0,)` |
+| `a781589b1d` | legacy two-way, run 1 | 0/52 | 0 | 52 | `sign`, `interpret`, `recall`, `act`; the same `ValueError` (`bin/ReferenceClose.py:1343`) |
+| `a781589b1d` | legacy two-way, run 2 | 52/52 | 28 | 0 | push, `is-a` alternating; `non`, `recall`; `pending` to the cap |
+| `6d2c5a9616` | legacy two-way | 0/52 | 0 | 0 | push, `has-a` alternating; `is-a` to the cap; 196 readings `no_individual_request` |
+
+Per family, every 52/52 run is the same: pronoun 32 resolved 16 correct, determiner 8 and 4,
+determiner conflict 4 and 4, same kind 8 and 4.
+
+- The 50/52 recorded at `0e27d5d34d` did not reproduce in any of the six runs, so the two
+  unresolved same-kind cases could not be inspected as such. What the runs show instead is that
+  one trial number does not give one result: the script calls `torch.manual_seed(args.seed)`, yet
+  two runs of the same command on the same commit ended 52/52 and 11/52 (four cortices) and
+  crashed and 52/52 (legacy). A single run of this trial, in either mode, is not evidence for or
+  against a commit.
+- The round cap is not what separates good runs from bad. In every four-cortices run all 164
+  recorded held-out sentences ran to the cap `2*units+8` (18, 22, 26 or 30 rounds;
+  `bin/StreamBrick.py:318`) and none chose `done`; that includes the 52/52 run. The legacy runs
+  run to `4*units+8` (52 rounds for the 11-unit sentence) the same way. No sentence was cut off
+  before its joins: the joining actions finish by round 22 of 30 and the rest is one repeated
+  filler action.
+- What separates the runs is the habit the reader settles into during the 494 training documents:
+  which rule it applies after each push and which filler it repeats. A habit that leaves roots
+  unjoined, or that pushes once, gives no antecedent to bind (`unjoined_roots`,
+  `no_individual_request`, or the `ValueError` when a single-root reading is asked to bind to
+  itself). Nothing in these runs points at the Attention Cortex frontier or the two-way modulation
+  of `1facaf32c4` in particular: the legacy path, which has neither, shows the same spread.
+- Where the variation comes from is not found. Four short runs (`--train-limit 40 --limit 8
+  --four-cortices`, two of them with `PYTHONHASHSEED=0`) were identical to each other, so it is
+  not hash ordering and it does not show in 40 documents. Runs here were single-threaded.
+- The `ValueError` is a crash on a legal (if useless) reading, and takes the whole evaluation with
+  it: all 52 documents are counted as errors.
+
+### mlx-brick parity: first difference is the first Sigma 0 sample of brick 0
+
+Run on ArborStudio from an export of `a781589b1d`, with MLX held on the CPU by a `sitecustomize.py`
+that calls `mx.set_default_device(mx.cpu)`:
+
+`.venv/bin/python test/check_ring_parity.py --engine mlx-brick --batch-size 2 --depth 2 --rounds 32 --trial 1958787893 --unexplained-mass --audit-places --audit-frames --audit-sigma-steps 128 --unfused-mlx --out <dir>`
+with `--sigma-order 1` and again with `--sigma-order 0`. Both exit 1:
+`Ring divergence [(0, 'reconstruction'), (0, 'parameters'), (1, 'parameters')]`. Brick 0
+reconstruction is 0.6926095486 sequential and 0.6926096678 replayed.
+
+For the order-0 run the per-sample journal of each engine was also saved (a two-line scratch
+addition to the export's copy of the script) and compared sample by sample:
+
+| where | tensor | difference |
+|---|---|---|
+| brick 0, sample 0 (first live Sigma 0 sample, before any commit) | `precommit.sigma.0.steps`, rows 3, 12, 17, 24, pole 0 | one unit in the last place: 0.02849462256 against 0.02849462442 (4 of the 25 live rows) |
+| brick 0, sample 1 | same, rows 13, 15, 16, 20 | one unit in the last place |
+| brick 0, sample 2 onward | same, rows 4178, 4179 join | up to 7.7e-7, then up to 9.5e-7 at sample 3 |
+| brick 0, summed over 45 samples | `precommit.sigma.0.x`, row 4178 | 7.6e-6 (peak at sample 44: 0.5170621872 against 0.5170627236) |
+| brick 0, before commit | `precommit.pi.0.x` | 9.2e-5 on 14 entries |
+| brick 0, before commit | `precommit.frame.1.proposed.weight` | 3.4e-5 on 438 entries |
+| brick 0, before commit | `precommit.Q.attention_network.downward.stages.0.sigma.rf_weights` | 0.0279 on 375 entries |
+| brick 0, after commit | `attention_network.downward.stages.0.sigma.rf_weights` | 1.39e-5 on 375 entries |
+| brick 1, sample 0 | `precommit.sigma.0.steps` | 76 rows already differ; first support flip at sample 30, row 8 |
+
+- The first difference is in the sample handed to Sigma 0 on the first tick of brick 0, not in
+  Sigma's own update: no learning has happened yet, the journal's bias column is -1 (these are
+  percept rows), and no support differs. The values are small ratios, and the two engines round
+  them one unit apart. That is the pattern of the same division done two ways (for example a
+  divide against a multiply by the reciprocal); I did not trace it to a line.
+- Everything later follows from it in order: Sigma 0's accumulated sample, Pi's sample, the
+  proposed frame, the downward stage's correction, and the committed weights.
+- One step is not explained by rounding alone. Inputs that differ by about 1e-6 to 1e-4 give a
+  downward Sigma correction that differs by 0.028 before commit, a gain of several hundred or
+  more, while the committed weight differs by only 1.4e-5. Something in the correction divides by
+  a small number or crosses a threshold; that is the place to look for the "Brick 0 Downward
+  Sigma" discrepancy, and it is downstream of the first difference, not the origin.
+- The order-1 journal (the command as given) cannot show the origin: its first differing sample is
+  sample 0, row 13 of `precommit.sigma.1.steps`, already fed by the order-0 difference.
