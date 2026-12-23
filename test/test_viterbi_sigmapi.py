@@ -478,14 +478,17 @@ def test_viterbi_motor_credit_preserves_answer_returns_and_fallback(monkeypatch)
     path, history = _motor_viterbi_fixture(monkeypatch)
     difference, mask = path.clause_credit(0.)
     assert not hasattr(path, '_answer_construction')
-    torch.testing.assert_close(difference, torch.tensor([[-7., .5, 0.]]))
+    # The answer's error is found once, for both strokes together (Alec,
+    # 2026-12-22): 1 against the untouched canvas's 8. The second stroke is
+    # not graded apart, though by itself it made the answer worse.
+    torch.testing.assert_close(difference, torch.tensor([[-7., -7., 0.]]))
     assert path._viterbi_critic_loss is not None and torch.isfinite(path._viterbi_critic_loss).all()
 
     logits = torch.zeros(3, 3, requires_grad=True)
     probabilities = logits.softmax(-1).gather(1, history.action).T
     policy, _ = segment_score_function(probabilities, history.proposal.T, mask, difference)
     (policy.sum() + path._viterbi_critic_loss.sum()).backward()
-    assert logits.grad[0, 2] < 0 < logits.grad[1, 2]
+    assert logits.grad[0, 2] < 0 and logits.grad[1, 2] < 0
     assert not logits.grad[2].any()
     assert path._viterbi_values.grad is not None and torch.isfinite(path._viterbi_values.grad).all()
 
@@ -513,8 +516,8 @@ def test_viterbi_staged_motor_credit_routes_answer_and_stage_failures(monkeypatc
     # Stages 0 and 1 keep Bellman advantages without motor ans_delta, plus stage-specific failure penalty.
     torch.testing.assert_close(reshaped[0, :, 0], torch.tensor([1.5, 0.0, 0.0]))
     torch.testing.assert_close(reshaped[0, :, 1], torch.tensor([0.0, 0.0, 0.0]))
-    # Stage 2 (motor) receives ans_delta (-7.0, +0.5, 0.0) plus only stage-2 failure penalty (+1.5 at round 2).
-    torch.testing.assert_close(reshaped[0, :, 2], torch.tensor([-7.0, 0.5, 1.5]))
+    # Stage 2 (motor) receives ans_delta (-7.0, -7.0, 0.0) plus only stage-2 failure penalty (+1.5 at round 2).
+    torch.testing.assert_close(reshaped[0, :, 2], torch.tensor([-7.0, -7.0, 1.5]))
 
 
 
