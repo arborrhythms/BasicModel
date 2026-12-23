@@ -1,0 +1,90 @@
+# Item 0.9 — `Attention` Replaces `LanguageSpace` (Dual to `InputSpace`, Called in `Model.Summit()`)
+
+Status: **Design & Legacy-Removal Spec (Alec, 2026-12-23) — scheduled under Item 0.9.**
+
+Pairs with [FormalSpec §4](../FormalSpec.md), [Four Cortices](2026-12-22-attention-cortex-and-unified-descent.md), and [Ascent, Summit & Tree Descent](2026-12-23-ascent-summit-and-tree-descent.md).
+
+## 1. Architectural Motivation & Target Topology
+
+`LanguageSpace` was originally designed to hold STM and parts of speech. Now that:
+- `Model` (`BasicModel`) owns `stm`, `mtm`, and `ltm` directly,
+- parts of speech are formal argument and operator concepts inside the native concept graph, and
+- answers are rendered through the motor stack rather than a separate legacy generate walk,
+
+`LanguageSpace` is no longer a Space and must not live inside `SymbolSpace`.
+
+### Target Ownership & Boundaries
+
+| Owner | Responsibilities | Does NOT Own |
+| --- | --- | --- |
+| **`Model` (`BasicModel`)** | Owns `stm`, `mtm`, `ltm`, the Space stack (`inputSpace`, `partSpace`, gated `propertySpace`, `conceptualSpaces`, `symbolSpace`, `motorSpace`), and `attention`. Handles the symbolic subspace returned by `SymbolSpace.forward()`. Orchestrates the 3-phase cycle: `forward()` (Ascent) → `Summit()` → `reverse()` (Descent). | Chooser internals, attention cortex scoring, or `CognitiveState` mutation internals. |
+| **`Attention` (replaces `LanguageSpace`)** | Top-level non-Space module sitting **adjacent** to the percept/concept/symbol spaces and operating *on* the graph. Holds the **chooser** (`OperationSelectionLayer` / `MLPTransformChooser`), **attention networks** (`AttentionNetwork`, `AttentionRF` / `Cortex`, `OperatorCritic`), and **`CognitiveState`**. Called by `Model.Summit()` between `forward()` and `reverse()`. | `stm`, `mtm`, `ltm`, symbol graph weights, or `SymbolSubSpace` ownership. |
+| **`SymbolSpace` / `SymbolSubSpace`** | Pure symbol graph (principal pass-through symbols + multi-member symbols). Returns the symbolic subspace from `forward()` for `Model` to hand to `Attention` at `Summit()`. | `languageLayer`, chooser, grammar policy, or `PartsOfSpeech` bookkeeping. |
+
+### Input / Attention Duality
+
+`Attention` serves as the architectural dual to `InputSpace`:
+
+$$\text{attentionCortex} : \text{sensoryCortex} \;\;::\;\; \text{input} : \text{graphState}$$
+
+- **Ascent (`Model.forward()`):** `InputSpace` / `sensoryCortex` lifts external sensory input up through the Space stack to produce the active symbolic subspace (`graphState`).
+- **Summit (`Model.Summit()`):** `Model` hands the symbolic subspace from `SymbolSpace.forward()` to `Attention`, which updates `CognitiveState`, runs MTM summit co-activation, reads `attentionCortex`, and selects one legal operator/control action (plus attention head requests and motor drive).
+- **Descent (`Model.reverse()`):** `Model` executes the selected tree operation and descends downward projections back through the Space stack to `sensoryCortex` / `motorCortex`.
+
+## 2. Investigation & Legacy Inventory
+
+Before deleting or moving code, audit every component currently inside `bin/Language.py`, `bin/PartsOfSpeech.py`, `bin/Attention.py`, `bin/AttentionNetwork.py`, and `bin/Models.py` into four buckets:
+
+### Bucket A — Move into `Attention` (Out of `SymbolSubSpace` and `LanguageSpace`)
+1. **`OperationSelectionLayer` / `MLPTransformChooser`** (currently attached under `SymbolSubSpace.languageLayer.operation_layer` and referenced via checkpoint prefix `symbolSpace.subspace.languageLayer.operation_layer.*`).
+2. **`AttentionNetwork`, `Cortex` (`AttentionRF`), and `OperatorCritic`** (currently installed on `BasicModel.attention_network` by `AttentionNetwork.install(self)`).
+3. **`CognitiveState` ownership** (currently threaded as a transient value in `SentenceAttends.py` rather than held by `Attention`).
+4. **Legality, compose-round control, and cost accounting** (`learned_legality`, `illegal_operator_cost`, `not_trying_cost`, `reduction_cost`, `ComposeRounds`).
+
+### Bucket B — Audit `PartsOfSpeech` (`bin/PartsOfSpeech.py`) for Graph Integration
+`PartsOfSpeech` already declares formal arguments (`<op>_argin*` / `<op>_argout*` at order 1) and operators (at order 2) as native concepts in `ConceptualSpace`, with no word-by-role frequency table. Audit and clean up remaining non-graph residue:
+- Verify whether every declared argument/operator concept is read exclusively through the graph (`ConceptualSpace` / `SymbolSpace`) rather than host-side `PartsOfSpeech.concepts` dicts or `self.uses = Counter()`.
+- Verify whether `observe_kept`, `_place_groups`, `_occupied_field`, and `update_flow` are still required by active grammar/occupation rules or duplicate graph/STM state.
+- Move any remaining graph-side concept registration to `ConceptualSpace` / `SymbolSpace` initialization so `Attention` reads formal arguments and operators strictly as graph concepts.
+
+### Bucket C — Audit & Retire Legacy `LanguageSpace` / `LanguageLayer` Code
+Investigate each item in `bin/Language.py` (`15,214` lines) for active callers outside legacy tests:
+1. **Legacy generate-walk policy (`generate_policy_logits`, `generate_parameters()`, `chooser.generate_embedding`, `chooser.feature_projection`, `LocalLearningSession.terminal_targets`):**
+   - Under the two-way pump, answers render directly through the motor (`output:single`) and `_last_output_walk_trace` is `None`.
+   - Confirm whether any live path still runs a generate walk; if not, retire the generate-walk tensors and update `test/test_output_walk.py` accordingly.
+2. **Legacy grammar/stack classes in `bin/Language.py`:**
+   - `CategoryStack`, `ReconstructionStack`, `SyntacticLayer`, `DecompositionChooser`, `RuleCodebook`, `_BinaryGrammarOpAdapter`, `_UnaryGrammarOpAdapter`, and the ~30 standalone `*Layer` operator wrappers (`NotLayer`, `MeasureLayer`, `IntersectionLayer`, `VerbLayer`, `ModifierLayer`, `SurfaceLayer`, `PrepositionLayer`, `MarkerLayer`, `ChartArithmeticLayer`, `WitnessFieldLayer`, `BindLayer`, `ImpliesLayer`, etc.).
+   - Classify each as: (i) live operator kernel executed during `Model.reverse()` / Descent, (ii) compatibility shim for checkpoints/tests, or (iii) dead legacy code to move to `bin/Legacy.py` or delete.
+3. **Checkpoint key migration (`bin/checkpoint_migrations.py`):**
+   - Map `symbolSpace.subspace.languageLayer.operation_layer.*` and `attention_network.*` cleanly onto `attention.*` without breaking `Teacher.py --gate` reload or existing checkpoint tests.
+
+### Bucket D — Move `Model.Summit()` Orchestration into `BasicModel`
+- Extract a clean `BasicModel.Summit(...)` method called between `forward()` (Ascent) and `reverse()` (Descent):
+  1. Receives the symbolic subspace returned from `SymbolSpace.forward()`.
+  2. Updates `self.attention` (`CognitiveState` + MTM summit co-activation).
+  3. Invokes `self.attention.step(...)` to choose the legal operator/control action, attention requests, and motor drive.
+  4. Returns the Summit decision packet to `Model.reverse()` (Descent).
+
+## 3. Phased Execution Plan
+
+1. **Phase 1 — Audit & Inventory Receipt (read-only + doc):**
+   - Produce a caller matrix for every class/method in `bin/Language.py`, `bin/PartsOfSpeech.py`, and `SymbolSubSpace.languageLayer` (live training/eval callers vs test-only callers vs dead code).
+   - Confirm which `PartsOfSpeech` mechanisms are already in the graph vs still host-side.
+   - Record findings in [Testing.md](../Testing.md) and confirm the exact deletion list before removing any public class.
+2. **Phase 2 — Introduce `Attention` Module & `Model.Summit()`:**
+   - Create `bin/Attention.py` top-level `Attention(nn.Module)` owning `CognitiveState`, chooser (`OperationSelectionLayer`), and `AttentionNetwork` (`Cortex` + `OperatorCritic`).
+   - Detach `languageLayer` from `SymbolSubSpace` so `SymbolSpace.forward()` returns the symbolic subspace directly to `Model`.
+   - Wire `Model.Summit()` between `Model.forward()` and `Model.reverse()`, preserving the lag-one contract `C(t) ≡ A(t + 1)` and zero graph breaks / zero warm MLX rebuilds.
+   - Add temporary compatibility aliases (`model.languageSpace`, `model.attention_network`) only while migrating callers, with a ratchet test preventing new references.
+3. **Phase 3 — Remove Legacy `LanguageSpace` & `PartsOfSpeech` Residue:**
+   - Fold remaining `PartsOfSpeech` graph registration into `ConceptualSpace` / `SymbolSpace` and delete host-side duplicate tables.
+   - Delete or archive to `bin/Legacy.py` all confirmed dead generate-walk and grammar-wrapper classes from `bin/Language.py`.
+   - Remove temporary `languageSpace` / `languageLayer` compatibility aliases and add checkpoint migration coverage.
+
+## 4. Acceptance Checks
+
+1. `SymbolSpace` / `SymbolSubSpace` contains zero references to `languageLayer`, `OperationSelectionLayer`, `AttentionNetwork`, or `PartsOfSpeech`.
+2. `Model` owns `stm`, `mtm`, `ltm`, the Space stack, and `attention` (`Attention`), with `Model.Summit()` situated cleanly between `forward()` and `reverse()`.
+3. `Attention` owns `CognitiveState`, the chooser, and the attention networks, operating on the symbolic subspace passed from `Model`.
+4. `PartsOfSpeech` formal arguments and operators live natively in the graph with zero duplicate host-side word-by-role tables.
+5. Full CPU suite (`test_push_gate.py`, `test_doc_links.py`, `test_document_covers.py`, `test_item135_symbol_access.py`, `test_four_cortices.py`, `test_output_walk.py`) and live `ArborStudio.local` `make age_gate speed_gate` pass (`exit 0`, `0` graphs/program/MLX rebuilds, `STEADY >= 95%` of `SPEED_GATE_BEST_WPS`).
