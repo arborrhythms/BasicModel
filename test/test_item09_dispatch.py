@@ -6,14 +6,15 @@ def test_pump_witness_distinguishes_exploration_from_menu_changes():
     key = 'precommit.pump.0.'
     actions = key + 'actions'
     left = {actions: torch.tensor([[3], [1]]), key+'scores': torch.ones(2, 1, 3),
-            key+'logits': torch.ones(2, 1, 3), key+'draws': torch.ones(2, 1, 4)}
+            key+'legal': torch.ones(2, 1, 3, dtype=torch.bool), key+'draws': torch.ones(2, 1, 4)}
     right = {k: v.clone() for k, v in left.items()}
     right[actions][1] = 2
     right[key+'draws'][1, 0, 2] = .5
     witness = parameter_errors(left, right, [actions])[actions]['first_choice']
     assert witness == dict(tick=1, lane=0, sequential=1, replay=2,
-                           same_legal=True, score_delta=0., same_draw=False)
-    right[key+'logits'][1, 0, 1] = -torch.inf
+                           same_legal=True, score_delta=0., same_draw=False,
+                           first_draw_change=1, replay_draw_at_sequential_ticks=[])
+    right[key+'legal'][1, 0, 1] = False
     right[key+'draws'].copy_(left[key+'draws'])
     witness = parameter_errors(left, right, [actions])[actions]['first_choice']
     assert witness['same_draw'] and not witness['same_legal']

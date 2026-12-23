@@ -33,16 +33,23 @@ def parameter_errors(reference, actual, names):
             tick, lane = (left != right).nonzero()[0].tolist()
             choice = dict(tick=tick, lane=lane, sequential=int(left[tick, lane]),
                           replay=int(right[tick, lane]))
-            for field in ('scores', 'logits', 'draws'):
+            for field in ('scores', 'legal', 'draws'):
                 k = prefix + field
                 if all(k in run and len(run[k]) > tick for run in (reference, actual)):
                     a, b = (run[k][tick, lane].detach().cpu() for run in (reference, actual))
                     if field == 'scores':
                         choice['score_delta'] = float((a.double() - b.double()).abs().max())
-                    elif field == 'logits':
-                        choice['same_legal'] = torch.equal(a.isfinite(), b.isfinite())
+                    elif field == 'legal':
+                        choice['same_legal'] = torch.equal(a, b)
                     else:
                         choice['same_draw'] = torch.equal(a, b)
+                        if not choice['same_draw']:
+                            seq, replay = reference[k].cpu(), actual[k].cpu()
+                            overlap = min(len(seq), len(replay))
+                            choice['first_draw_change'] = int(
+                                (seq[:overlap] != replay[:overlap]).nonzero()[0, 0])
+                            matches = (seq == replay[tick]).flatten(1).all(1).nonzero().flatten()
+                            choice['replay_draw_at_sequential_ticks'] = matches.tolist()
             errors[name]['first_choice'] = choice
         if left.numel() == 1:
             errors[name].update(sequential=left.item(), replay=right.item())
@@ -455,8 +462,13 @@ def execute(args, sequential):
             radix = self.perceptualSpace.percept_store
             first_new = radix._size
         if args.audit_sigma_steps:
+            # At brick boundaries only. A shifted stream can precede
+            # both the first non-idle decision and the first Sigma flip.
+            rng = torch.mps.get_rng_state if next(self.parameters()).device.type == 'mps' else torch.get_rng_state
+            learning['pump.entry_rng'] = rng()
             with Exploration() as exploration:
                 result = run(self, *a, **kw)
+            learning['pump.exit_rng'] = rng()
         else:
             result = run(self, *a, **kw)
         if compiled:
@@ -489,7 +501,7 @@ def execute(args, sequential):
                 actions, pushed = history.action, history.push
                 key = f'pump.{index}.'
                 learning[key + 'scores'] = history.scores
-                learning[key + 'logits'] = history.logits
+                learning[key + 'legal'] = history.logits.isfinite()
                 # Associate draws only for a single unambiguous grammar stream.
                 shape = (*actions.shape[1:], history.scores.size(-1) + 1)
                 samples = [x for x in exploration.samples if x.shape == shape]
