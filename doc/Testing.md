@@ -17376,3 +17376,99 @@ Gated candidate merge `500323f43e` (`b9aeae72cc` `make speed_gate` + Codex `6b88
 | B9 | 2.149 | 2.033 | -116 |
 
 Packed bracket filtering trimmed `35–116 ms`/brick steadily across B1–B9 and lowered `mlx_pk` by `130.8 MiB` (`4,182.3 → 4,051.5 MiB`).
+
+## Stage 5 variance source and verification of 6b88924da9 on d97d8a49a3 (claude/item10-stage5-variance-and-verification, 2026-12-22)
+
+Testing only, on `origin/main` `d97d8a49a3`; no library code changed. Local runs use
+`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test`.
+
+### Stage 5 trial 1066858470: the source is the member cut's own generator
+
+`bin/MemberCut.py:223-231`, `MemberCut._generator`: the module keeps a private
+`torch.Generator` per device and starts it with `generator.seed()`, which takes its seed from
+the operating system. `test/identity_measurement.py:351` calls `torch.manual_seed(args.seed)`,
+which sets only the global generator, so the trial number never reaches this one. It feeds
+`_admit_mask` (`:352`, the random code each member gets on admission) and the per-unit draw of
+"one other member" (`:273`). Every other generator in `bin/` is started from a fixed number or
+from `torch.initial_seed()`; this is the only one started from entropy.
+
+How it was found. The measurement was run unchanged through a scratch driver that, after every
+`runBatch`, writes a digest of the chosen actions, of the three random states (torch, Python,
+NumPy) and of every parameter and buffer. Two runs of
+
+`test/identity_measurement.py --stage5 bind --seed 1066858470 --epochs 1 --batch-size 4 --normalize-concepts --two-way-pump --unexplained-mass --four-cortices`
+
+were compared step by step (one step is one batch of four documents):
+
+| first differs at | what |
+|---|---|
+| step 0 (documents 0-3) | `wholeSpace.member_cut.codes`, `.mean`, `.centroid`, `.side_sums`, `.side_tally` |
+| step 18 (documents 72-75) | `wholeSpace.member_cut.child`, `.parent`: the cut's tree takes a different shape |
+| step 20 (documents 80-83) | first parameter, `wholeSpace._owned_bases.what.primitive_properties.members`, with `what.W`, `byte_bits`, `observed` and the place cone bits |
+| step 21 (documents 84-87) | the global torch random state, and concept-space buffers (`order_zero._local_u`, `_local_v`, `ltm.slots`, `mtm.bind_links.sigma_evidence`) |
+| step 22 (documents 88-91) | the actions the reader chooses |
+
+The Python and NumPy random states never differ, and no step raised. So the two runs start
+with different member codes, behave the same for 88 documents, and part ways once the cut's
+tree differs. That is why the 40-document runs of the last round were identical and the
+494-document runs were not, and why `PYTHONHASHSEED` made no difference.
+
+Confirmation. In a second pair the driver replaced `MemberCut._generator` with one started from
+a fixed number (in the scratch driver only). Across all 276 steps of both runs every action
+digest, every parameter, every buffer but one and all three random states are equal, and both
+end the same: 0/52 resolved, held-out actions `{76: 164, 44: 3732}`. The one buffer that still
+differs, `conceptualSpaces.1._priming_bridge_src`, is created with `torch.empty`
+(`bin/Spaces.py:13690`) and is read only up to its filled count, so its digest covers
+uninitialised memory; it changes nothing downstream.
+
+What follows from it:
+
+- The member cut's entropy seed is deliberate under the rule of no fixed seeds in library code.
+  The measurement's claim of reproducibility (`identity_measurement.py:351`) is what is wrong:
+  one trial number is one draw of everything except the member codes.
+- The pinned pair's 0/52 is one more draw, not a verdict on `d97d8a49a3`. Together with the six
+  runs of the last round it says the outcome of this trial depends heavily on the member codes
+  drawn. A Stage 5 bar has to be stated over several draws, or the measurement has to hand the
+  member cut a generator derived from its own trial number (in the test, not the library).
+
+### Verification of the 6b88924da9 fixes
+
+| check | command (after the common prefix) | result |
+|---|---|---|
+| transposition cost | `test/test_output_percept_pyramid.py::test_returned_words_pay_for_a_transposition_with_the_same_byte_counts` | 1 passed |
+| intermittent letter push | `test/test_output_walk.py::test_resolved_recall_keeps_its_program_after_memory_advances`, 24 separate runs | 24 passed, 0 failed (was 5 of 30 failing) |
+| motor cortex | `test/test_motor_cortex.py` | 12 passed |
+| silence with `fourCortices=true` | `test_silence_is_an_act_that_puts_out_zeros` through the scratch wrapper that sets `architecture.fourCortices` | passed (11.21 against a bar of 1.0 on `a781589b1d`) |
+| four cortices | `test/test_four_cortices.py` | 17 passed |
+
+### Sweep of the active suites
+
+| suite | passed | failed | skipped |
+|---|---|---|---|
+| `test_attention_rf.py` | 8 | 0 | 0 |
+| `test_four_cortices.py` | 17 | 0 | 0 |
+| `test_inverse_sigma_pi.py` | 15 | 0 | 0 |
+| `test_item10_sentence_bricks.py` | 20 | 0 | 0 |
+| `test_item135_symbol_access.py` | 2 | 0 | 0 |
+| `test_metal_gates.py` | 26 | 0 | 0 |
+| `test_motor_cortex.py` | 12 | 0 | 0 |
+| `test_output_percept_pyramid.py` | 1 | 0 | 0 |
+| `test_output_walk.py` | 24 | 2 | 5 |
+| `test_resident_mlx.py` | 69 | 0 | 0 |
+| `test_viterbi_sigmapi.py` | 11 | 0 | 0 |
+
+205 passed, 2 failed, 5 skipped. The nine suites of the last round have no failure and nothing
+regressed since `a781589b1d`. `test_output_walk.py` was not in that sweep; its two failures are
+older than this round:
+
+- `test_runbatch_trains_generate_policy_from_output[True]` and `[False]` fail every time at
+  `test/test_output_walk.py:400`: no answer proposal (the `A` entry of `opt.changes`) is recorded
+  for any generate parameter of the language space.
+- First bad commit: `eadc4942f8` ("Default to local learning and the two-way pump from XML, CLI
+  and fresh reload", 2026-12-21), by `git bisect run` between `bd09012195` (2 passed) and
+  `9496fbbb76` (2 failed). It also fails on `8ad2e4223e`, `a563ea7c94`, `838d56d123`,
+  `e25a8bf25f`, `ef93270c62`, `a781589b1d` and each commit of `6b88924da9`'s branch.
+- So since the two-way pump became the default, the answer's error does not reach the generate
+  policy in this fixture, or the test looks for it where it no longer lands. Which of the two I
+  did not establish.
+- The five skips are the suite's own `slow -- set RUN_SLOW=1` gate, not new.
