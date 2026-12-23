@@ -17859,3 +17859,36 @@ engine to its own baseline, only member codes, mean and centroid hashes
 changed. Ring parity saves independent member entropy per run and restores
 it within the pair. The Stage 5 trial scope applies only to identity
 measurement. Neither the speed gate nor Metal parity was run locally.
+
+## ArborStudio speed_gate & parity check (item09-determinism-and-mlx-outside)
+
+Verified merge commit `5a713ffea9` (`41c10f96f8` + Codex `9954b81936`) on
+`ArborStudio.local` (raw logs in `/tmp/int-arbor-item09-radix/`). Local CPU
+verification passed **`328 passed, 5 skipped`** (`0` failures, `646.60 s`).
+
+### `make speed_gate` (`1_speed_gate`, exit `0`, `187 s`) — **NEW BEST**
+
+- **Result:** **PASS** — **`STEADY 253.42 w/s`** (`8,859` words in `34.958 s` across 9 steady bricks `B1–B9`), **`B0 295.94 w/s`** (`3.355 s`, `exec=1.612 s`, `out=1.743 s`), `0` graphs, `0` program rebuilds, **`0` warm MLX rebuilds** (`rehearsal 85.07 w/s`, `9` cold rebuilds), max `mlx_pk=4,051.6 MiB`.
+- **Delta vs `5fc8c55331` (`247.30 w/s`):** `+6.12 w/s` steady (`+4.31 w/s` vs prior best `249.11 w/s`). `execute_s` avg stayed flat (`1.918 s → 1.919 s`), while **`outside_execute_s` avg dropped from `2.062 s → 1.965 s` (`-97 ms`/brick, `-4.7%`)** from the vectorized radix staging in `bin/Spaces.py`.
+- Per-brick `B1–B9`: `B1 269.40`, `B2 248.87`, `B3 231.10`, `B4 255.04`, `B5 272.09`, `B6 258.64`, `B7 252.26`, `B8 249.69`, `B9 248.74 w/s`.
+- **Gate ratchet:** `SPEED_GATE_BEST_WPS` updated in `Makefile` from `249.11` to **`253.42`** (new `95%` floor = **`240.75 w/s`**).
+
+### Metal `mlx-brick` parity & `first_flip` diagnostics (`2_parity_default`, `3_parity_summit`)
+
+Clock/sample counts remained exact across all 9 banks (`default` `46/46` & `66/66`;
+`summit` `46/46` & `50/50`; `summit` Brick 0 `reconstruction` matches). Brick 0
+had **`total_support_flips=0`** in both modes (`sigma.1.steps` `max_abs`
+`3.17e-8` / `3.91e-8`, Downward Sigma RF `3.00e-11` / `1.64e-9` `precommit.Q`).
+
+| Arm | Brick | `total_support_flips` | `first_flip` `[tick, row, pole]` | `seq` / `replay` | `prior_peak` | `prior_same_lane_peak` | `flips_at_tick` | Brick 1 `Pump clocks` tick-1 actions (seq vs replay) |
+| --- | --- | ---: | --- | --- | ---: | ---: | ---: | --- |
+| `default` | 0 | `0` | — | — | — | — | — | exact (`[[76,76],[28,45],...]`) |
+| `default` | 1 | `459` | `[7, 14424, 0]` | `0.0` / `0.4500` | `4.10e-7` | **`0.0`** | `1` | `[55, 34]` vs `[57, 42]` |
+| `summit` | 0 | `0` | — | — | — | — | — | exact (`[[76,76],[28,45],...]`) |
+| `summit` | 1 | `252` | `[9, 14411, 0]` | `0.0` / `0.4500` | `7.63e-6` | **`0.0`** | `1` | `[34, 40]` vs `[38, 46]` |
+
+The `0.45` flip on Brick 1 has **`prior_same_lane_peak=0.0`** in both modes,
+and Brick 1 `Pump clocks` actions already diverge at **tick 1** (right after
+the opening `[76, 76]`), indicating a discrete operator-choice divergence
+between sequential and replay at the start of Brick 1 rather than accumulated
+drift on the flipped lane itself.
