@@ -15871,3 +15871,34 @@ MODEL_COMPILE=inductor python test/bench_tree_pump.py --batch-size 16 --sentence
 # 5_speed_fuse8
 MODEL_COMPILE=mlx-native MLX_MAX_FUSE_DISTANCE=8 BASICMODEL_MLX_SUPERSTEP=4 BASICMODEL_MLX_EVAL_EVERY=16 BASICMODEL_MLX_LAYOUT_CAPACITY=64 python test/bench_tree_pump.py --batch-size 48 --sentences-per-brick 4 --seed 1 --sigma-pi-cost-critic --bricks 10 --prewarm-native --require-warm
 ```
+
+## ArborStudio re-verification (3008da40d0)
+
+Fast-forwarded `origin/codex/fix-dlpack-offset-and-brick0-memory`
+(`9c5a2ec371`: offset-safe DLPack export/import, bounded LTM birth
+witness storage, lane-sized online credit logs, and unified single-lane
+CPU `PyramidMatch` reduction) and updated
+[single_pump_round.svg](diagrams/single_pump_round.svg) (`3008da40d0`).
+
+**CPU verification:** `test_attention_rf.py` passed **`7 passed in
+12.48s`** under default multi-threaded OpenMP (clearing the prior 1-ULP
+reduction difference on `test_tiled_pyramid_preserves_lane_reduction`).
+Full focused CPU suite (`OMP_NUM_THREADS=1`) passed **`288 passed in
+89.01s`** across `test_attention_rf.py`, `test_online_credit.py`,
+`test_identity_credit.py`, `test_resident_mlx.py`, `test_metal_gates.py`,
+`test_item135_symbol_access.py`, `test_doc_links.py`, and
+`test_document_covers.py`.
+
+Ran all 5 sequential Metal gates on `ArborStudio.local` (`MPS bf16`,
+`OMP_NUM_THREADS=1`, `PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35`, `LOW=0.30`,
+`PYTHONPATH=/private/tmp/arbor-mx:bin:test`, logs in
+`/tmp/int-arbor-dlpack-mem/`, host load avg `4.74–5.95` with a concurrent
+`r16-final-9b19e33644` CPU pytest sweep running 3 workers):
+
+| Gate | Exit | Elapsed | Load avg | Result |
+|---|---:|---:|---|---|
+| `1_metal_gates` (`MODEL_COMPILE=none`) | 0 | 20 s | 4.74–4.88 | **PASS** — **`24 passed in 18.29s`** (`atol=0, rtol=0`). |
+| `2_packed_wff` (`inductor`, `B=48 S=4`, 4 bricks, seed `747447410`) | 1 | 55 s | 4.88–4.90 | FAIL — **Brick 0 PASS** (`29` cold graphs < 44, `21.90 w/s`, `24.431 s`, `completed=106`, `wff=73/73`, `alloc=3,108.1 MiB`, `driver=9,356.0 MiB`) and **Brick 1 PASS** (**`0` warm graphs**, `56.90 w/s`, `9.788 s`, `completed=109`, `wff=51/51`, `alloc=3,164.0 MiB`, `driver=9,780.0 MiB`). **Brick 2 OOM** at `bin/FieldReverse.py:786` (`open_look` → `_reverse_core`, `when_all = torch.matmul(q_t[:, None], when_rhs)`): `7.98 GiB` allocated + `1.59 GiB` other > `9.83 GiB` limit (`376.00 MiB` request). |
+| `3_parity_sigma_steps` (`mlx-brick`, trial `1958787893`, `--audit-places --audit-frames --sigma-order 1 --audit-sigma-steps 128`) | 1 | 320 s | 4.90–5.62 | FAIL — **DLPack `ValueError: Expected zero byte_offset` CLEARED.** Full parity audit ran and reproduced the `mlx-brick` sample-count mismatch: Brick 0 `precommit.sigma.0.count` `45` vs `90` (`+45`), `sigma.1..4.count` / `pi.0..3.count` / `sigma.1.cursor` `46` vs `47` (`+1`), Brick 1 `sigma.1..4.count` `66` vs `67` (`+1`). |
+| `4_profile_b16` (`inductor`, `B=16 S=4`, 2 bricks, seed `1894309717`, `--profile-rounds`) | 0 | 44 s | 5.62–5.71 | **PASS** — `0` warm graphs, Brick 1 **`32.84 w/s`** / **`6.54 sent/s`** (`8.099 s`, bitwise-identical `input_reconstruction=0.635260`). **`alloc=1,502.9 MiB`** (`-1,279.7 MiB` vs `87587e8c01`'s `2,782.6 MiB`), **`driver=7,780.0 MiB`** (`-848.0 MiB` vs `8,628.0 MiB`). Core 3 (`_choose_round 395.44 + corrections 191.53 + _online_credit 206.04`) = **`793.01 ms`** (`cost_pi_inverse=9.81 ms`, `commit=26.77 ms`, load `5.74`; vs `723.81 ms` on `87587e8c01` and `2,491.45 ms` on `a563ea7c94`). |
+| `5_speed_fuse8` (`mlx-native`, `MLX_MAX_FUSE_DISTANCE=8`, `SUPERSTEP=4`, `EVAL_EVERY=16`, `LAYOUT_CAPACITY=64`, `B=48 S=4`, 10 bricks, `--prewarm-native --require-warm`) | 0 | 258 s | 5.35–5.95 | **PASS** — `0` warm graphs, **`0` warm rebuilds** across all 10 warm bricks (`B0 187.74 w/s` [`4.251 s`], **`159.42 w/s` steady B1–B9**, range `143.78–170.03 w/s`). **`alloc=2,797.6–2,963.6 MiB`** (down **`-1.28 GiB`** from `4,078.4–4,241.3 MiB`), **`driver=8,081.3–8,125.6 MiB`** (down **`-1.02 GiB`** from `9,008.4–9,134.0 MiB`), **`mlx_pk=4,497.5 MiB`** (`-115.4 MiB` vs `4,612.9 MiB`). |

@@ -42,16 +42,17 @@ Metal and check robustness across trials, especially the 16/32 pronouns.
 **Item 1.0 sign-off** · [Local-only training and ArborStudio verification](doc/Testing.md#item-10-local-only-training-and-resident-replay).
 Local learning is the default. Keep twoWayPump, parallel WFF and dynamic
 refill opt-in pending hardware verification. In the
-[ArborStudio re-verification (`87587e8c01`)](doc/Testing.md#arborstudio-re-verification-87587e8c01),
-`1_metal_gates` **passed** (`24/24` MPS Metal gates at `atol=0, rtol=0`),
-`4_profile_b16` **passed** (`35.57 w/s`, `3.4×` faster core credit+choose
-pole at `0.35` watermark, `0` warm graphs), and `5_speed_fuse8` **passed**
-(`160.15 w/s` steady B1–B9, `0` warm rebuilds, `mlx_pk=4,612.9 MiB` under
-load `5.4–5.9`). The [offset and storage CPU follow-up](doc/Testing.md#brick-0-witness-storage-and-dlpack-offsets)
-reduced tracked B48 live storage by 1,636 MiB and matched both staged parity bricks.
-Recheck native `3_parity_sigma_steps` for offset slices, `2_packed_wff` for
-the Brick 0 OOM and all warm graphs, and `5_speed_fuse8` for actual MLX peak.
-Retain the B16 chooser profile and exact motor checks in that run.
+[ArborStudio re-verification (`3008da40d0`)](doc/Testing.md#arborstudio-re-verification-3008da40d0),
+`1_metal_gates` **passed** (`24/24`, `atol=0, rtol=0`), `4_profile_b16`
+**passed** (`32.84 w/s`, `alloc=1,502.9 MiB` [`-1.28 GiB`], core 3 `793.01 ms`),
+`5_speed_fuse8` **passed** (`B0 187.74 w/s`, `159.42 w/s` steady B1–B9, `0` warm
+rebuilds, `alloc=2,798–2,964 MiB` [`-1.28 GiB`], `driver=8,081–8,126 MiB`
+[`-1.02 GiB`], `mlx_pk=4,497.5 MiB`), and DLPack `Expected zero byte_offset`
+**cleared**. Two blockers remain: `2_packed_wff` passes Brick 0 (`29` graphs)
+and Brick 1 (`0` warm graphs, `56.90 w/s`) then OOMs in Brick 2 at
+`bin/FieldReverse.py:786` (`7.98 + 1.59 GiB`), and `3_parity_sigma_steps`
+reproduces the `mlx-brick` `+45` `sigma.0.count` / `+1` `sigma.1..4` & `pi.0..3`
+step mismatch (`45/90`, `46/47`, `66/67`).
 
 - [ ] Run the graduation command and the [MLX flag matrix](test/sweep_mlx_flags.py) on ArborStudio. Require zero replay rebuilds, including the first measured brick (fixed `200 w/s` gate dropped by Alec, 2026-12-22; `192.16 w/s` steady accepted with throughput still tracked). Compare resident execution and publication at 128, 1024 and 0 MiB. Require exact place parity and verify the [ordered placement reduction](doc/Testing.md#dynamic-descent-and-opening-placement) on Metal. Use the frame audit to locate any surviving Brick 1 amplification. The first norm difference alone did not reproduce it on CPU.
 - [ ] Confirm both dynamic drain policies preserve occurrence selection, support, credit and publication. Check sample 5 lane 1 on the historical trial, then compare idle work, throughput and WFF completions on matched streams.
@@ -133,7 +134,8 @@ Standing rules:
 ### Active Items
 
 - **1.0.** [Graduation checklist](#assigned-to-codex-finish-item-10). Move to Done after CPU and ArborStudio sign-off.
-  - Latest status (`87587e8c01`, [ArborStudio receipt](doc/Testing.md#arborstudio-re-verification-87587e8c01)): `1_metal_gates` **PASS** (`24/24` MPS gates, `atol=0, rtol=0`), `4_profile_b16` **PASS** (`35.57 w/s` / `7.09 sent/s`, `7.478 s`, `0` warm graphs at `0.35` cap; `corrections` `883.89 → 162.22 ms` [`5.4×`], `_online_credit` `529.53 → 179.18 ms` [`3.0×`], `_choose_round` `1,078.03 → 382.41 ms` [`2.8×`]), `5_speed_fuse8` **PASS** (`B0 184.52 w/s`, **`160.15 w/s` steady B1–B9**, `0` warm rebuilds, `mlx_pk=4,612.9 MiB` under load `5.4–5.9`). Awaiting [Metal recheck](doc/Testing.md#brick-0-witness-storage-and-dlpack-offsets). On that revision `3_parity_sigma_steps` hit `bin/NativeScan.py:1179` `ValueError: Expected zero byte_offset` in `torch.from_dlpack(x)`, and `2_packed_wff` Brick 0 OOMed (`8.44 + 1.54 GiB > 9.83 GiB`, `bin/WffCompiler.py:205` / `BreakPacket._fold`). Prior `cadd8a61eb` receipt kept at [Testing](doc/Testing.md#arborstudio-re-verification-cadd8a61eb); Stage 5 paired CPU run (`0dbec83583`, [receipt](doc/Testing.md#paired-publication-and-antecedents)) passed both schedules at `52/52` resolved / `28/52` correct / `4/4` conflict.
+  - Latest status (`3008da40d0`, [ArborStudio receipt](doc/Testing.md#arborstudio-re-verification-3008da40d0)): `1_metal_gates` **PASS** (`24/24`, `18.29 s`, `atol=0, rtol=0`), `4_profile_b16` **PASS** (`32.84 w/s`, `0` warm graphs, `alloc=1,502.9 MiB` [`-1.28 GiB`], `driver=7,780.0 MiB`, core 3 `793.01 ms`), `5_speed_fuse8` **PASS** (`B0 187.74 w/s`, **`159.42 w/s` steady B1–B9**, `0` warm rebuilds, `alloc=2,798–2,964 MiB` [`-1.28 GiB`], `driver=8,081–8,126 MiB` [`-1.02 GiB`], `mlx_pk=4,497.5 MiB` under load `5.35–5.95` with concurrent CPU sweep). DLPack `byte_offset` crash **cleared**. Two blockers remain: `2_packed_wff` clears B0 (`29` graphs, `3,108 MiB`) and B1 (`0` warm graphs, `56.90 w/s`, `3,164 MiB`) then OOMs on B2 at `bin/FieldReverse.py:786` (`7.98 + 1.59 GiB > 9.83 GiB`, `376 MiB` request), and `3_parity_sigma_steps` reproduces `+45` `sigma.0.count` (`45` vs `90`) and `+1` `sigma.1..4` / `pi.0..3` (`46` vs `47`, `66` vs `67`) in `mlx-brick`. Stage 5 paired CPU run (`0dbec83583`, [receipt](doc/Testing.md#paired-publication-and-antecedents)) passed both schedules at `52/52` resolved / `28/52` correct / `4/4` conflict.
+  - [ ] **[Attention Cortex & Unified Descent](doc/plans/2026-12-22-attention-cortex-and-unified-descent.md)** (Alec, 2026-12-22; linked off Item 1.0 until 1.0 closes): remove 3-bit `control_phase`, treat proprioception purely as an Order-0 modality, narrow `CS` via **Attention Cortex** (written by Ascent: Canopy + Surprise + sparse `AttentionRF.Ports`), unify `Downward` + `.where` into `(idea, order)`, and fold non-blocking `MotorCortex` writes into Descent (three-stage round in [single_pump_round.svg](doc/diagrams/single_pump_round.svg)).
   - *Resolved on `1ab7a00d71`:* `native_observer` multi-sentence overwrite ([identity_measurement.py](test/identity_measurement.py)) and `compose.silence` zero-word loophole ([Models.py](bin/Models.py)). *Resolved on `3ce2ea52e1`:* `twoWayPump` delayed reconstruction error (`ReturnPath.request`), `world_weight(beta)` gating, `focus_idea` amplitude preservation, row-level `WorldReceipts` masking (keep `twoWayPump=false` opt-in until paired Stage 5 at `--batch-size 4` passes).
   - Pre-`close-item10` MLX/Metal facts kept in scope: `BASICMODEL_MLX_CACHE_LIMIT_MIB` (`128` vs `1024` vs `0`), `BASICMODEL_MLX_WIRED_LIMIT_MIB` (re-test standalone without `KEEP_CACHES=1`), `BASICMODEL_MPS_KEEP_CACHE=1 BASICMODEL_MLX_KEEP_CACHE=0` default (`4adbb3fdb3`), `SUPERSTEP=4, EVAL_EVERY=16, LAYOUT_CAPACITY=64` defaults (`96df00d439`), `profile.log` host callers (`WhereRegistry.py:155:point_band`, `WordSurfaces.py:107:spelling_sources`, `BasicPercepts.py:2087:_codes_for`, `BasicPercepts.py:2036:subspace_bounds`, `_spelling_geometry`, `QueryWork.__init__`), and ExecuTorch 1.6.0 `mlx` delegate check ([evidence](doc/Testing.md#executorch-160-mlx-delegate-interpretation-not-mxcompile)).
   - Open bugs & test hygiene moved to [FutureWork (Claude)](doc/FutureWork.md#deferred-bugs-and-test-hygiene-from-items-10-and-05-assigned-to-claude-2026-12-20).

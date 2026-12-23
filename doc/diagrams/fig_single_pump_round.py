@@ -13,76 +13,79 @@ FILENAME = "single_pump_round.svg"
 
 
 def make():
-    width, height = 1120, 876
-    lanes = ("Perception", "Concepts", "Attention", "STM", "Motor")
-    centers = [255 + 100 * i for i in range(len(lanes))]
+    width, height = 1180, 924
+    lanes = ("Sensory", "Concepts", "Attn Cortex", "Attention", "STM / MTM", "Motor")
+    centers = [232, 326, 432, 536, 636, 728]
     body = []
 
     def label(x, y, text, color=BLUE_DK, *, size=20, bold=False, anchor="start"):
         body.append(txt(x, y, escape(text), anchor=anchor, fs=size, fill=color, bold=bold))
 
-    def message(start, end, y, text, color, marker, *, size=14):
+    def message(start, end, y, text, color, marker, *, size=13.5):
         left, right = centers[start], centers[end]
-        body.append(ortho([(left, y), (right, y)], color, marker, sw=2.4))
-        label((left + right) / 2, y - 9, text, color, size=size, bold=True, anchor="middle")
+        body.append(ortho([(left, y), (right, y)], color, marker, sw=2.3))
+        label((left + right) / 2, y - 8, text, color, size=size, bold=True, anchor="middle")
 
     def stage(top, h, name, subtitles, fill, color, lines):
-        body.append(rect(24, top, 1072, h, fill, stroke=color, sw=1.5, rx=9))
+        body.append(rect(24, top, width - 48, h, fill, stroke=color, sw=1.5, rx=9))
         mid = top + h / 2
         if subtitles:
             total = len(subtitles)
             title_y = mid - 9 * total + 4
-            label(44, title_y, name, color, size=21, bold=True)
+            label(40, title_y, name, color, size=20, bold=True)
             for i, sub in enumerate(subtitles):
-                label(44, title_y + 20 + 18 * i, sub, color, size=13.5)
+                label(40, title_y + 20 + 18 * i, sub, color, size=13)
         else:
-            label(44, mid + 7, name, color, size=21, bold=True)
+            label(40, mid + 7, name, color, size=20, bold=True)
         for x in centers:
             body.append(line(x, top, x, top + h, stroke=GRY_MID, sw=1.3, dash="5 5"))
         for i, text in enumerate(lines):
-            label(706, mid + 5 + 26 * (i - (len(lines) - 1) / 2), text, size=16)
+            label(774, mid + 5 + 26 * (i - (len(lines) - 1) / 2), text, size=16)
 
-    body.append(rect(24, 110, 1072, 64, BLUE_L, stroke=BLUE, rx=9))
-    label(44, 150, "Opening", BLUE_DK, size=21, bold=True)
-    label(210, 149, "Initial Ascent runs with open-awareness Descent (O = (1, 1)), avoiding over-constraint.",
+    body.append(rect(24, 110, width - 48, 64, BLUE_L, stroke=BLUE, rx=9))
+    label(40, 150, "Opening", BLUE_DK, size=20, bold=True)
+    label(208, 149,
+          "Initial Ascent runs with open-awareness Descent (O = (1, 1)), avoiding over-constraint.",
           size=19)
 
-    label(44, 218, "Stage", GRY, size=20, bold=True)
+    label(40, 218, "Stage", GRY, size=19, bold=True)
     for x, name in zip(centers, lanes):
-        label(x, 218, name, GRY, size=17, bold=True, anchor="middle")
-    label(706, 218, "Effect on the lane", GRY, size=19, bold=True)
+        label(x, 218, name, GRY, size=16, bold=True, anchor="middle")
+    label(774, 218, "Effect on the lane", GRY, size=19, bold=True)
 
     stage(238, 136, "1   Ascent", ("Perception / Conception", "Symbolization"), TEAL_L, DARK_TEAL, (
         "Bottom-up reading / stimulus (cognition).",
         "Percepts + proprio lift via Π and Σ.",
-        "Parallel with Descent from tick t ≥ 1."))
+        "Writes narrowed state to Attention Cortex."))
     message(0, 1, 294, "percepts + proprio", DARK_TEAL, "arrt")
-    message(1, 2, 342, "graph + surprise", DARK_TEAL, "arrt")
+    message(1, 2, 342, "CS + surprise", DARK_TEAL, "arrt")
 
-    stage(388, 224, "2   Descent", ("Attention: Look, Act,", "Operator*"), PURP_L, PURP, (
+    stage(388, 270, "2   Descent", ("Attention: Look, Act,", "Operator*"), PURP_L, PURP, (
         "Top-down writing / response (imagination).",
         "Look: (idea, order) → .what / .where.",
-        "Act: prepared strokes to Motor Cortex.",
-        "Operator*: edits STM / MTM on cortices."))
-    message(2, 1, 436, "Look: (idea, order)", PURP, "arrp")
-    message(1, 0, 482, "expectation", DARK_TEAL, "arrt")
-    message(2, 4, 528, "Act: motor write", RED_DK, "arrr")
-    message(2, 3, 574, "Operator*: STM / MTM", ORG, "arro")
+        "Act: non-blocking write to Motor Cortex.",
+        "Operator*: runs on prepared cortices."))
+    message(2, 3, 438, "cortex", PURP, "arrp")
+    message(4, 3, 438, "STM / MTM", PURP, "arrp")
+    message(3, 1, 486, "Look: (idea, order)", PURP, "arrp")
+    message(1, 0, 534, "expectation", DARK_TEAL, "arrt")
+    message(3, 5, 582, "Act: motor write (non-blocking)", RED_DK, "arrr")
+    message(3, 4, 630, "Operator*: edits", ORG, "arro")
 
-    stage(626, 108, "3   Rollover", ("Proprioception & reset",), GRY_L, BLUE, (
-        "Write Attention outputs to proprioception.",
+    stage(672, 108, "3   Rollover", ("Proprioception & reset",), GRY_L, BLUE, (
+        "Attention outputs enter proprioception.",
         "Seal output; reset only finished lanes."))
-    message(4, 0, 688, "proprioceptive feedback for round t + 1", BLUE, "arrb", size=15)
+    message(5, 0, 734, "proprioceptive feedback (ops, head, stroke) for t + 1", BLUE, "arrb", size=14.5)
 
-    body.append(rect(24, 756, 1072, 64, GRN_L, stroke=GRN_DK, rx=9))
-    label(44, 796, "Brick boundary", GRN_DK, size=20, bold=True)
-    label(250, 795, "Check the transaction before updating weights and memory.", size=19)
+    body.append(rect(24, 802, width - 48, 64, GRN_L, stroke=GRN_DK, rx=9))
+    label(40, 842, "Brick boundary", GRN_DK, size=20, bold=True)
+    label(246, 841, "Check the transaction before updating weights and memory.", size=19)
 
-    label(width / 2, 852,
+    label(width / 2, 900,
           "Ascent (cognition) and Descent (imagination) run in parallel from t ≥ 1   ·   Tick 0 Descent is open awareness",
           GRY, size=17, anchor="middle")
     return spec_figure(width, height, "Single-pump cognitive round",
-                       "Ascent (cognition) and Descent (imagination) share the same sparse graph and weight version",
+                       "Three-cortex symmetry: Ascent writes Attention Cortex; Descent writes Sensory and Motor Cortices",
                        body)
 
 
