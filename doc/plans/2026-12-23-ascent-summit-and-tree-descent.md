@@ -1,15 +1,41 @@
 # Item 0.9 — Build the Attention Cortex during Ascent
 
-**Experiment withdrawn.** [Matched ArborStudio trials](../Testing.md#incremental-attention-and-lagged-sentence-execution-2026-12-23)
-measured 229.54 words/s with the lagged tree wave and 247.28 without it.
-The schedule below records the experiment. The independent order fold and
-same-sentence reduction with intake remain separate options.
+## Scheduling target
 
-Proposed execution schedule for [FormalSpec §4](../FormalSpec.md) and the
-[four cortices](2026-12-22-attention-cortex-and-unified-descent.md).
-The reference implementation constructs the Attention Cortex (AC) from the
-completed conceptual field. Move that work alongside the production of each
-order so Attention can begin immediately at the Summit.
+**Ascent prepares the decision.** While higher orders are still rising, process
+settled inputs into AC. Reduce surprise patches, gather learned ports and
+prepare independent STM context as soon as dependencies permit. Where
+cross-order MTM can still change a value, defer its final reduction or
+repair it before use. Summit should only finish dependent work and choose
+once. Measure how much work remains between the last graph order and that
+choice. An order loop that starts after the graph returns cannot demonstrate
+this saving. That is where the current opt-in fold runs in
+[SentenceAttends](../../bin/SentenceAttends.py), after cross-order
+coactivation in [Attention](../../bin/Attention.py).
+
+**Descent executes the STM formula.** Apply the ready WFF vector at its
+address and let the ordinary Σ/Π downward traversal perform the supported
+operator work as it reaches the relevant orders. Overlap any independent
+preparation with that traversal. First measure what remains after direct
+application. Avoid a separate tree walk for work the descent already does.
+The [operator tiers](2026-12-23-attention-replaces-language-space.md)
+distinguish WFF execution from explicit control decisions.
+
+In the current implementation, `GraphPump.apply` still evaluates the WFF
+before activation. `IntensionProcess.apply` adds an operand by default.
+`process` includes upward work by default, so calling it unchanged would
+repeat Ascent. `Salience.visualize` reads an already descended field.
+Treat upward composition as implicit in verb application where possible.
+An extra graph `merge` remains unproven. The reference ledger's `merge`
+identifies tokens and has a separate purpose.
+
+## Withdrawn experiment
+
+[Matched ArborStudio trials](../Testing.md#incremental-attention-and-lagged-sentence-execution-2026-12-23)
+measured 229.54 words/s with a lagged tree wave and 247.28 without it.
+The schedule below records that experiment. It did not isolate either
+early AC preparation during graph production or direct WFF execution
+within the downward pass.
 
 ## One round
 
