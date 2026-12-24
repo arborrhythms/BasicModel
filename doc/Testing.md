@@ -21046,3 +21046,164 @@ Live Metal runs on `ArborStudio.local` (`make -o .venv/.installed-bin age_gate s
   - Metal `age_gate`: **PASS** (`achieved_age = 1.0`, `169.12 s`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `next_barrier: age 1.5 Felix 10/11`).
   - Metal `speed_gate`: **PASS** (`STEADY 291.77 w/s` >= `290.98 w/s` floor, `283.38 w/s` overall, `9852` words in `34.767 s`, `0` graphs, `0` program_rebuilds, `0` mlx_rebuilds, `mlx_peak_mib = 3918.3`, `prepare_s = 0.011-0.014 s`).
   - Note: `SPEED_GATE_BEST_WPS` remains `306.29` (`95%` floor `290.98 w/s`).
+
+### Item 0.9 reconstruction cost and single-pump audits
+
+Base `ade1a47449`, branch `codex/item09-closeout-opt-parity-cleanup`.
+All paired trials used fresh draws shared within the pair. No acceptance
+threshold or default changed.
+
+#### Byte reconstruction on ArborStudio
+
+The ten-brick host profile (238.01 w/s with instrumentation) showed
+9,107 Page dispatch calls per warm brick and 89–143 calls to
+`FieldReverse._form_cover` (mean about 111). Admission did not consistently
+spike under profiling. I chose the repeated spelling work. `cf02cf6b0`
+computes the start products and the covering sums in two Metal kernels,
+tiling the temporary across batches. The byte order, shifted sum order
+and final matrix product are unchanged. Compiled, gradient-enabled and
+CPU paths retain the tensor implementation.
+
+M4 Max, `mlx-native`, bf16, B=48 S=4, four cortices, structural wholes,
+superstep 4, eval every 16, fuse distance 8, layout capacity 64, no cache
+retention and 0.35/0.30 watermarks. Used `test/bench_tree_pump.py` with
+`--bricks 10 --prewarm-native --require-warm --sigma-pi-cost-critic`,
+the same saved member streams and draw 1571353565. Excluded the first
+baseline (247.61 w/s) because another gate started. The clean pair ran
+candidate first and then the repeated baseline. The timed candidate
+preceded the shader guard for out-of-domain byte indices.
+
+| Run | Steady w/s | Warm s | Mean execute s | Mean outside s | Peak MLX MiB |
+|---|---:|---:|---:|---:|---:|
+| Parent | 272.0400 | 32.56506 | 1.92834 | 1.69000 | 3918.38 |
+| Ordered cover | 282.8298 | 31.32272 | 1.93441 | 1.54589 | 3918.33 |
+
+Both reported 8,859 warm words, zero new graphs, program rebuilds and
+MLX rebuilds. All ten input reconstruction values, lane counts, lane
+rounds and completed counts matched exactly. The gain was 3.97% in one
+pair. Admission CPU time was still 0.331 and 0.329 s at bricks 7 and 9
+in both runs. Neither run met the 290.98 w/s floor. This is an experiment,
+not speed-gate acceptance. Leave the 306.29 w/s record in place.
+
+#### Supported audit cells
+
+`f8ac8494d` crosses sensory field with activation placement. Projection
+runs in the pump. CPU B=2 S=2, two bricks, trial 4236451073, base,
+placement, sensory and combined each exited 0. The four current learning
+cells keep local learning and the cost critic enabled and vary bind target
+critic and concept normalization. Trial 3314250300 gave these CPU
+reconstruction pairs. All four exited 0.
+
+| Cell | Brick 0 | Brick 1 |
+|---|---:|---:|
+| 1100 | 0.66470933 | 0.86176765 |
+| 1101 | 0.66847217 | 0.85406375 |
+| 1110 | 0.67660630 | 0.60098422 |
+| 1111 | 0.67678285 | 0.84998798 |
+
+#### Strict ring investigation
+
+`resident-cpu` with 32 rounds, unexplained mass and 128 audited Sigma
+steps matched the sequential tick exactly for two bricks in both modes
+(default 4170361811, `--no-four-cortices` 2890374967).
+
+Against sequential MPS, default on ArborStudio (476893885) and
+`--no-four-cortices` on M2 (3594990530) both exited 1. Brick 0 differed
+in reconstruction and parameters, Brick 1 in parameters. Order-zero
+Sigma first differed at [0,3,0], 0.02849462442100048 against
+0.02849462255835533. Pi order 2 input differed at [0,31,0], with a
+peak of 1.9073486328125e-6. No audited support flips occurred.
+
+`a55d5b451` handles offset int64 scalars in the per-op debug bridge.
+On M2, trial 3026942544, `BASICMODEL_MLX_FIRST_DIFF=mps` first stopped at
+`aten.mm` on identical [8,5409] and [5409,124] inputs (where_296,
+view_152). Element 28 was 1.4154888049233705e-5 on MPS and
+1.4154887139739003e-5 on MLX. Peak absolute error was
+2.9103830456733704e-11. Tracing this product located the positive
+source panel in `SigmaPiOperator.paired` via `SparseGraph.forward`.
+This establishes arithmetic drift before the journal. It does not
+establish the cause of the historical sample-19 discrete difference.
+
+On ArborStudio with `--native-reference` the paired default (580316165)
+and `--no-four-cortices` (1126825896) runs exited 1 for reconstruction
+and parameters on both bricks, with and without `--unfused-mlx`. The
+first differing Pi order 2 input was [0,31,1] in both fused runs, peak
+1.9073486328125e-6. The first Sigma difference was again [0,3,0].
+Order-zero support flips were zero. All 45 default Brick 0 coverage
+records matched between engines, including sample 19 lane 1. Places
+12 and 15 both scored zero there and both engines selected place 2.
+Turning off fusion alone does not restore exact parity.
+
+| Native reference versus resident | Brick 0 reconstruction | Brick 1 reconstruction |
+|---|---|---|
+| Default | 0.6769996881 vs 0.6770043373 | 0.8593449593 vs 0.8593445420 |
+| `--no-four-cortices` | 0.6932945251 vs 0.6932774782 | 0.8894101381 vs 0.8894027472 |
+
+M2 diagnostic comparison, draw 2817431452, B=2 S=2, four cortices,
+two bricks with prewarming and shared member streams. Each measured
+brick had identical lane rounds and counts across engines. All four
+runs reported zero warm graph, program and MLX rebuilds. The only
+steady brick contained 17 words. This small comparison cannot establish
+production throughput or numerical acceptance.
+
+| PropertySpace | mlx-native w/s | mlx-brick w/s | Reconstruction difference |
+|---|---:|---:|---|
+| false | 10.0022 | 4.4643 | Brick 1, 5.96046448e-8 |
+| true | 6.1629 | 3.0315 | Brick 0, 1.19209290e-7 |
+
+#### Standalone graph fixtures
+
+Priming with one leaf per stream avoids an unrelated multi-role parse.
+The primer can raise both omission rates to 0.1. These complete-input
+fixtures set the omission limit to zero before priming. They supply the
+accepted leaves and positive evidence that the standalone scan otherwise
+lacks. Query and sentence probes use a common physical width, keeping
+the runtime trip assertions at four and seven. The backward probe
+differentiates the explicit end slots with respect to staged concept
+atoms and checks nonzero finite gradients. Public reports are detached
+by local learning. Empty loop carries receive fresh empty storage so
+their backward views need no symbolic checkpoint offset guard.
+
+The whitespace-property case explicitly enables PropertySpace. The
+forced digit case uses distinct digit leaves under a shared numeric
+whole. The standalone scan does not issue grammar. Its graph therefore
+calls the structural prior and provenance reduction explicitly after
+arrival, then checks the actual nominated pairs for 12 and 34, one
+proposal per lane and exact reuse after reset. This exercises a forced
+reduction, not autonomous operator selection. The paired chunk controls
+use the same fresh draw and supplied binary rules. The standalone
+profiler reads the current order-zero input.
+
+CPU with compile disabled, AMP off, autoload off, one OMP and MKL thread
+and `PYTHONPATH=bin:test`. The focused eight checks passed in 70.98 s.
+The Metal audit, admission, paired host, resident MLX, push gate, doc
+links and covers, symbol access, pyramid content and while-loop gradient
+files passed 307 tests in 118.84 s. The ordered cover comparison ran
+on CPU and local MPS with exact equality, including a tiled batch.
+
+At `ae7891059` the query, two meronomy cases and CPU word-chunk suite
+passed 17 tests in 82.11 s. The three MPS-only tests ran separately.
+The push, link, cover and symbol checks passed 188 tests in 28.25 s.
+
+The local M2 Inductor probe first passed the padded view and failed
+W16 and W64 on a scalar-gradient kernel with 31 inputs plus an output
+(`in_ptr30` exceeded Metal's 31 bindings). Reducing the fusion I/O
+budget to 12 and realization threshold to 4 still failed W16.
+`554e5b48aa` partitions the zero-valued MPS loop anchors across four
+independent scalars. With the ordinary compiler settings and
+`RUN_MPS_SLOW=1` all three passed in 114.60 s. This backward pass is
+an explicit PyTorch diagnostic. The model learns locally. A separate
+CPU B=2 S=2 run completed two bricks with Tensor.backward,
+torch.autograd.backward and torch.autograd.grad instrumented to raise
+on use. All six calls to the carry helper had gradients disabled.
+
+The post-change CPU rerun including the prepared-answer boundary had
+14 passes and 7 failures in 71.79 s. All seven failures are in
+`test_prepared_answer_boundary.py`. Running that file alone on a clean
+archive of `ade1a47449` reproduced 7 failures and 1 pass in 15.23 s.
+Its shared fixture in `test_output_path_supervised.py:183` reads
+`wholeSpace.subspace.muxedSize` when the structural whole has no
+property subspace. This separate fixture is still open.
+
+Final push, link, cover, symbol and while-loop gradient checks passed
+193 tests in 28.03 s.
