@@ -108,6 +108,17 @@ def discrepancies(observed, expected, beta, live):
     return torch.where(live[:, None], values, 0.).detach()
 
 
+def truth_discrepancies(observed, expected, live):
+    """Global ``[luminosity_error, reconstruction_error]`` magnitudes at this encounter."""
+    from SensoryField import truth_lane_errors
+    errors = truth_lane_errors(observed, expected)
+    values = torch.stack([
+        e.amax((0, 2)) if e.numel() else live.new_zeros((live.shape[0],), dtype=e.dtype)
+        for e in (errors.luminosity_error, errors.reconstruction_error)
+    ], -1)
+    return torch.where(live[:, None], values, 0.).detach()
+
+
 def focus_idea(emphasis, geometry, budget=FOCUS_BUDGET):
     """Attention's focus idea ``[B, rows, 2]``: of what it asks of each
     admitted concept row on each lane (``emphasis``), the ``budget``

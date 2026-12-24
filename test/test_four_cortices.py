@@ -108,7 +108,7 @@ def test_four_cortex_live_round(tmp_path, monkeypatch):
         for i in range(3, len(events)-1, 4):
             seats = events[i][1]
             assert torch.equal(seats, events[i+1][1])
-            assert torch.equal(seats[:, Proprioception.SEATS:-2], events[i-1][1])
+            assert torch.equal(seats[:, Proprioception.SEATS:-4], events[i-1][1])
             assert seats[:, :Proprioception.focus_seats().start].any()
         assert not events[3][1][:, -2:].any()
     finally:

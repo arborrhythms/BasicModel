@@ -115,6 +115,31 @@ def top_down_errors(bottom_up, top_down, b=1.0, alpha=0.0, mode='rational'):
     return mental, world
 
 
+class TruthLaneErrors(NamedTuple):
+    """Dual error on paired truth lanes ``[P+, P-]`` vs. attention ``[A+, A-]``.
+
+    ``luminosity = min(A, P)`` preserves reality under Open Attention
+    ``A = (1, 1)`` and Exact Attention ``A = P``, while limiting beliefs /
+    confirmation bias (``A < P``) collapse ``P`` and incur ``luminosity_error``.
+    ``reconstruction_error = (A - P)^2`` decomposes orthogonally as
+    ``luminosity_error + relu(A - P)^2``.
+    """
+    luminosity: torch.Tensor
+    luminosity_error: torch.Tensor
+    reconstruction_error: torch.Tensor
+
+
+def truth_lane_errors(evidence, attention) -> TruthLaneErrors:
+    """Compute ``(min(A, P), (min(A, P) - P)^2, (A - P)^2)`` per truth lane."""
+    a = attention.to(evidence).clamp(0., 1.)
+    luminosity = torch.minimum(a, evidence)
+    return TruthLaneErrors(
+        luminosity=luminosity,
+        luminosity_error=(luminosity - evidence).square(),
+        reconstruction_error=(a - evidence).square(),
+    )
+
+
 def world_weight(beta):
     """The world's weight ``b`` at which the rational blend with no
     attachment is ``I ((1 - beta) + beta O)``: ``(1 - beta) / beta``, and

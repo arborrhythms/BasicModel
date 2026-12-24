@@ -71,8 +71,8 @@ FOCUS_SEATS = 64
 
 
 def summit_width(dim, heads):
-    """The two discrepancy scalars follow all heads, after the fixed loop and latch rows."""
-    return (dim + 1) * heads + 2
+    """Mental, world, luminosity and reconstruction scalars follow all heads."""
+    return (dim + 1) * heads + 4
 
 
 def summit_record(core, heads, errors):

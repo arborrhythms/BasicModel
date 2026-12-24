@@ -2268,8 +2268,12 @@ class Attends:
                 # Graph intake has no buffered word. Report the unclaimed
                 # peak through Order 0, never across an episode boundary.
                 pending = active & (peak.row >= 0) & ~pushing
-                errors = GraphPump.discrepancies(ascent[5].values.detach().amax(2), carry.expected,
-                                                 self.model.expectation_beta, active & (step > 0))
+                obs = ascent[5].values.detach().amax(2)
+                live_err = active & (step > 0)
+                errors = torch.cat((
+                    GraphPump.discrepancies(obs, carry.expected, self.model.expectation_beta, live_err),
+                    GraphPump.truth_discrepancies(obs, carry.expected, live_err),
+                ), -1)
                 if stream_carry is not None:
                     pending = pending & ~reset
             rounds = GraphPump.register(self, rounds, state, inputs, buffer, outgoing, active,
@@ -2873,7 +2877,7 @@ class Attends:
                       or getattr(getattr(getattr(model, 'attention', None), 'network', None), 'sigma_pi_critic', False)))
         if getattr(net, 'cortex', None) is not None:
             self._compose_rounds = self._compose_rounds._replace(
-                seats=F.pad(self._compose_rounds.seats, (0, net.field_width + 2)))
+                seats=F.pad(self._compose_rounds.seats, (0, net.field_width + 4)))
         # A record that nothing reads (§19.125): each reading's .where
         # wires and code on the .what columns, at its bracket in the bank.
         from Places import readings
