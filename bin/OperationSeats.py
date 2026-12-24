@@ -53,9 +53,26 @@ OPERATOR_TIERS: dict[str, OperatorTier] = {
 }
 
 
+TWO_SLOT_OPERATORS = frozenset((
+    'extend', 'imagine', 'intersection', 'union', 'remember', 'bind',
+))
+
+assert TWO_SLOT_OPERATORS <= set(OPERATOR_TIERS), 'TWO_SLOT_OPERATORS must be a subset of OPERATOR_TIERS'
+
+
 def operator_tier(name: str) -> OperatorTier | None:
     """Return the :class:`OperatorTier` for ``name``, or ``None`` if unclassified."""
     return OPERATOR_TIERS.get(name)
+
+
+def operator_slot_budget(name: str) -> int:
+    """Return the pipeline slot budget (``1`` or ``2``) for a classified operator.
+
+    Raises ``KeyError`` for names outside :data:`OPERATOR_TIERS`.
+    """
+    if name not in OPERATOR_TIERS:
+        raise KeyError(f'unclassified operator: {name!r}')
+    return 2 if name in TWO_SLOT_OPERATORS else 1
 
 
 def is_wff_operator(name: str) -> bool:

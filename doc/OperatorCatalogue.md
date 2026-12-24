@@ -68,6 +68,15 @@ The canonical 2-tier classification lives in [OperationSeats.py](../bin/Operatio
 | **WFF** | `WFF` | Extensional operators executed automatically in lock-step with Descent (`apply()` / `visualize()` under the operator node; order-2 graph nodes above order-1 POS word classes). | `intersection`, `union`, `conjunction`, `disjunction`, `not`, `non`, `overlap`, `underlap`, `complement`, `connected`, `part`, `whole`, `internalIdentity`, `externalIdentity`, `referentialIdentity`, `implies`, `modifier`, `surface`, `project`, `equal`, `generic`, `assertPart`, `boundary`, `is-a`, `has-a`, `define`, `nothing`, `everything`, `add`, `subtract`, `multiply`, `divide` |
 | **Thinking** | `THINKING` | Thinking operators executed at Summit to transform `CognitiveState`, STM, MTM, LTM, or motor state before final Descent (and Ascent when computing model error), decoupled from order-2 POS verb seats. | `symbolize`, `interpret`, `sign`, `lift`, `lower`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `extend`, `intend`, `imagine`, `measure`, `infer`, `inferBackward`, `intuit`, `noun`, `verb`, `look`, `enqueue`, `dequeue`, `apply`, `swap`, `pending`, `marker`, `remember`, `recall`, `bind`, `act`, `done` |
 
+### Pipeline Slot Budgets
+
+For lane-pipelined Ascent/Descent and Thought scheduling, [OperationSeats.py](../bin/OperationSeats.py) exposes `TWO_SLOT_OPERATORS` and `operator_slot_budget(name)`.
+
+| Slot budget | Operators | Rationale |
+| --- | --- | --- |
+| **2 slots** | `extend`, `imagine`, `intersection`, `union`, `remember`, `bind` | `extend`/`imagine`/`intersection`/`union` use the two-tick `IntensionProjection` (`query.second`) state machine; `remember` and `bind` perform the heavy memory/superposition writes. |
+| **1 slot** | All other operators in `OPERATOR_TIERS` | Single-round execution within the standard Ascent/Thought/Descent cadence. |
+
 ## Review: active code vs. grammar gaps
 
 1. **`swap` has no generate operator.** Generate drops rules that keep their pair.
