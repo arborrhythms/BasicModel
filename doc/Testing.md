@@ -20257,3 +20257,15 @@ Integrated `origin/codex/item09-incremental-ac-and-sentence-pipeline` (`bf9aa37d
   - **`STEADY` (`B1–B9`):** **`257.99 w/s`** (`8,859` words in `34.339 s`; overall `227.60 w/s` across `9,852` words in `43.287 s`)
   - `B1–B9` avg `exec=1.949 s`, avg **`out=1.866 s`**, max `mlx_pk=3,957.7 MiB`, max `alloc=3,019.1 MiB`, max `drv=7,975.8 MiB`
   - `SPEED_GATE_BEST_WPS` remains `266.57` (floor `253.24 w/s`).
+
+### Item 0.9 final wrap-up: `GraphPump`/`GraphTree`/`SentenceAttends` migration, `trace_done_credit.py`, and paired `MTM_TREE=1` Metal run (`43e272a294`, 2026-12-23)
+
+Branch `int/item09-final-wrapup` off `origin/main` (`711773fd70`):
+
+- **Phase 3 `languageSpace` migration:** migrated all remaining `.languageSpace` reads in `bin/GraphPump.py` (2), `bin/GraphTree.py` (6), and `bin/SentenceAttends.py` (19, including 4 `getattr(..., 'languageSpace', None)`) onto `.attention.control`. Expanded `test/test_item09_attention.py::test_migrated_bin_modules_do_not_read_compatibility_aliases` to enforce zero `.languageSpace` reads in those three modules alongside the prior 12 (**`5 passed in 9.36s`**).
+- **Stage 5 `trace_done_credit.py` smoke check (`OnlineCredit.scale_terminal`, 16 train / 8 eval, `batch_size=4`, CPU):** `resolved=4/8`, `correct=2/8` (`>= 8` bucket), `bind` succeeded in `20/24` held-out sentences (`12/12` `< 8`, `8/12` `>= 8`), `done_taught: 0` (never sampled in 4 training bricks; `divide!` took all `148` failed tail turns).
+- **Deferred optional MTM follow-ups:** moved coupled two-timescale habituation on `OperatorCritic` and `0.1×–10×` reversible product-to-unity saturation to [FutureWork.md](FutureWork.md#optional-mtm-superposition-follow-ups-deferred-from-item-09).
+- **ArborStudio `make age_gate` (`43e272a294`):** **PASS** (`100.93 s`, `achieved_age=1.0`, `speed=1.326`, `chart_speed=4.429`, `one word 8/8`, `recognise a form 8/8`, `test_echo_a_word_with_its_own_look 19/19`, `Felix 10/11`).
+- **ArborStudio paired `B=48 S=4`, `fourCortices=true`, 10-brick `--prewarm-native --require-warm` (`43e272a294`, `0` graphs / `0` program rebuilds / `0` warm MLX rebuilds):**
+  - `make speed_gate` (`MTM_TREE=0`): **PASS** — `B0` **`310.78 w/s`** (`993` w / `3.195 s`), **`STEADY` `265.55 w/s`** (`8,859` w / `33.361 s`; floor `253.24 w/s`, best stays `266.57`), avg `exec=1.931 s`, avg **`out=1.775 s`**, max `mlx_pk=3,950.7 MiB`, max `alloc=3,016.3 MiB`, max `drv=7,991.9 MiB`.
+  - `BASICMODEL_MTM_TREE=1`: `B0` **`309.00 w/s`** (`993` w / `3.214 s`), **`STEADY` `259.29 w/s`** (`8,859` w / `34.166 s`; `-2.4%` vs `MTM_TREE=0`), avg `exec=1.953 s`, avg `out=1.843 s`, max `mlx_pk=3,962.1 MiB`, max `alloc=3,020.3 MiB`, max `drv=7,992.0 MiB`.
