@@ -328,7 +328,7 @@ def test_model_loop_inventory_matches_complete_grammar_and_chooser():
     assert rules('Synthesize') == rules('Analyze') == table['Percept synthesis and analysis']
     accepted_generate = set(("conjunction disjunction symbolize interpret part whole implies not non "
                              "lift lower add subtract multiply divide modifier surface swap marker").split())
-    accepted_compose = accepted_generate | set("overlap underlap complement connected internalIdentity externalIdentity referentialIdentity sign bind measure pending".split())
+    accepted_compose = accepted_generate | set("project overlap underlap complement connected internalIdentity externalIdentity referentialIdentity sign bind measure pending".split())
     assert rules('compose') == accepted_compose
     assert rules('generate') == accepted_generate == shared
     assert rules('compose') == shared | table['Additional compose rules']
@@ -391,6 +391,7 @@ def test_pending_preserves_the_operator_cue():
 LINKED_BEHAVIOR = {
     'boundary': 'test_boundary_thought_finds_contiguous_whole_and_rejects_intruder',
     'synthesize': 'test_synthesis_analysis_recomposes_the_percept',
+    'project': 'test_live_project_menu_in_serial_and_parallel',
     'symbolize interpret': 'test_the_same_two_take_a_word_to_its_object_and_an_object_to_its_word',
     'conjunction disjunction not non': 'test_35_operator_sets_use_the_common_two_lane_logic',
     'part whole': 'test_geometric_part_and_whole_restrict_the_first_operands_domain',

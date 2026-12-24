@@ -164,3 +164,46 @@ def test_examined_lane_is_isolated_while_waking_peer_uses_chain_both_ways():
     assert perceived.values[:, :, 0, 0].tolist() == [[.5, .75], [.625, .625]]
     assert perceived.values[:, :, 0, 0].argmax(0).tolist() == [1, 0]
     assert torch.equal(bank.values[0], torch.ones_like(bank.values[0]))
+
+
+@torch.no_grad()
+def test_active_links_preserve_summit_operator_prices_and_decisions():
+    from types import SimpleNamespace
+    from Attention import stage_choices
+    from AttentionNetwork import OperatorCritic
+    from AttentionRF import Cortex
+
+    n = 32
+    sup = MTMIdentitySuperposition(batch_size=n, max_chains=2, max_participants=2)
+    sup.chain_active[:, 0] = True
+    sup.part_valid[:, 0] = True
+    sup.part_mass[:, 0] = torch.tensor([1., .5])
+    sup.part_concept_row[:, 0] = torch.tensor([48, 3])
+    current = torch.rand(n, 64, 2)
+    current[:, 3] = 0.
+    current[:, 48, 0] = 1.
+    entry = CognitiveState.from_open(current)
+    old = sup.coactivate_at_summit(entry)
+    new = sup.attach(entry).ascend(entry)
+    assert (new.symbols[:, 3, 0] > entry.symbols[:, 3, 0]).all()
+    encoded = SimpleNamespace(stm=torch.rand(n, 19), tail=torch.rand(n, 8))
+    ac = Cortex(SimpleNamespace(rows=64, order_caps=(32, 32)))
+    expected = ac(*old.conceptual_fields(), encoded)
+    got = ac.finish(ac.ascend(*new.conceptual_fields(), routes=ac.prepare_routes()), encoded)
+    assert torch.equal(expected, got)
+    critic = OperatorCritic(('look', 'done', 'enqueue', 'bind', 'act'), got.shape[1],
+                            normalized=True, forest=True, phase_width=0)
+    live = torch.ones(n, dtype=torch.bool)
+
+    def decide(state):
+        q = critic.evaluate(state)[0]
+        scores = -q[:, :-1]
+        result = stage_choices(scores, torch.ones_like(scores, dtype=torch.bool),
+                               -q[:, -1:].expand(-1, 3), live, live, live,
+                               2, 3, 4, 5, 4, 0., summit_drive=torch.ones(n))
+        return q, result['action']
+
+    prices, actions = decide(got)
+    reference, choices = decide(expected)
+    assert torch.equal(prices, reference)
+    assert torch.equal(actions, choices)

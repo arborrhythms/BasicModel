@@ -115,7 +115,7 @@ Declared in [`complete.grammar`](../data/complete.grammar) and exposed by `Gramm
 | Arity `in → out` | Form | Examples |
 | --- | --- | --- |
 | `0 → 0` | `f()` | `look`, `enqueue`, `dequeue`, `remember`, `act`, `done` |
-| `1 → 1` | `O1 = f(I1)` | `symbolize`, `interpret`, `sign`, `not`, `non`, `pending`, `lift`, `lower`, `marker`, `measure`, `recall` |
+| `1 → 1` | `O1 = f(I1)` | `symbolize`, `interpret`, `project`, `sign`, `not`, `non`, `pending`, `lift`, `lower`, `marker`, `measure`, `recall` |
 | `2 → 1` | `O1 = f(I1, I2)` | `part`, `whole`, `implies`, `conjunction`, `disjunction`, `add`, `subtract`, `multiply`, `divide`, `modifier`, `surface`, `bind`, `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `referentialIdentity`, `synthesize` |
 | `1 → 2` | `I1, I2 = f(O1)` | Generate operands of `part`; `analyze` a synthesized percept |
 | `2 → 2` | `O1, O2 = f(I1, I2)` | `swap` (self-inverse) |
@@ -152,7 +152,7 @@ REL  → part(S, S) | whole(S, S) | implies(S, S)
      | internalIdentity(S, S) | externalIdentity(S, S) | referentialIdentity(S, S)
      | conjunction(REL, REL) | disjunction(REL, REL) | not(REL)
 X    → non(X) | lift(X) | lower(X) | measure(X)
-     | symbolize(X) | interpret(X) | sign(X) | marker(X)
+     | symbolize(X) | interpret(X) | project(X) | sign(X) | marker(X)
      | surface(S, X) | bind(X, S) | modifier(X, S)
 ```
 
