@@ -175,7 +175,7 @@ class Evaluation:
     def __init__(self, model, program, stream, *, trust=1., store=None, control=None):
         self.model, self.program, self.stream = model, program, stream
         self.trust = float(trust)
-        self.owner, self.language = model._concept_owner(), model.languageSpace
+        self.owner, self.language = model._concept_owner(), model.attention.control
         self.control = close_controls([program])[0] if control is None else control
         self.stack = []
         from ParseForest import native

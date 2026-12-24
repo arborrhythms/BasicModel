@@ -272,7 +272,7 @@ def training_program(xml, dataset, batch, depth, budget, path):
     model, _ = BaseModel.from_config(xml, data=TheData)
     try:
         if not (model.no_backprop
-                and model.attention_network.sigma_pi_critic and depth >= 1 and batch >= 1):
+                and model.attention.network.sigma_pi_critic and depth >= 1 and batch >= 1):
             raise ValueError('training export requires a sparse local pump with critic and a positive ring depth and batch size')
         model.train()
         if batch > model._concept_owner().nStreams:

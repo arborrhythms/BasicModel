@@ -138,7 +138,7 @@ def node_input(model, payload, index, rows, held):
         atom = torch.where(taking[:, None], idea.to(atom), atom)
     payload = (event, *payload[1:6], atom, *payload[7:])
     table = getattr(model, '_occupation_word_table', None)
-    if not torch.is_tensor(table) or not len(model.languageSpace._fragment_seats):
+    if not torch.is_tensor(table) or not len(model.attention.control._fragment_seats):
         return payload, None
     W = table.shape[1]
     words = held['run'][:, :W]
@@ -146,7 +146,7 @@ def node_input(model, payload, index, rows, held):
     ar = torch.arange(len(taking), device=table.device)
     slots = (index if torch.is_tensor(index) and index.ndim else
              torch.as_tensor(index, device=table.device).expand(len(taking))).clamp(0, W - 1)
-    node = occupation(model.languageSpace, table.detach(), words, held['kind'], taking)
+    node = occupation(model.attention.control, table.detach(), words, held['kind'], taking)
     return payload, (slots, torch.where(taking[:, None], node.to(table), table[ar, slots]))
 
 

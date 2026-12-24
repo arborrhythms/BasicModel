@@ -560,7 +560,7 @@ def held_context(owner, rule, reference=None, *, open=False, stream=0):
 
 def reading(model, program, field, row, positions, *, install=True, evaluation=None):
     """Extend the pinned STM tree once in its actual compose order."""
-    owner, language = model._concept_owner(), model.languageSpace
+    owner, language = model._concept_owner(), model.attention.control
     ids = field.concept_ids if field.concept_ids.ndim == 1 else field.concept_ids[:,row]
     valid = ids >= 0
     if _resident():
@@ -682,7 +682,7 @@ def understand(model, record, programs, *, trust=1.):
 
 def generated(model, actions, counts, depths, leaf_field, references, *, lexical_field=None):
     """Read the tree of this generate walk, never a compose tree or new walk."""
-    owner, language = model._concept_owner(), model.languageSpace
+    owner, language = model._concept_owner(), model.attention.control
     rules = (*language._generate_binary_rules,*language._generate_unary_rules)
     ops = (*language._generate_binary_ops,*language._generate_unary_ops)
     binary, stop = len(language._generate_binary_ops), len(ops)

@@ -384,7 +384,7 @@ def stage_input(model):
     chooser=model._stm_reducer()
     dim=int(chooser.d_model)
     model._attention_pole_representation=(dim == 2 and any(
-        getattr(module,"representation",None) == "poles" for module in model.languageSpace.modules()))
+        getattr(module,"representation",None) == "poles" for module in model.attention.control.modules()))
     keys=F.pad(slab.detach(),(0,max(0,dim-D)))[...,:dim]
     # Open awareness is a read, with neither an optimizer step nor an EMA
     # write. Narrowing's learned choice is outside this no-gradient read.

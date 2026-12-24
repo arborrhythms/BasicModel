@@ -678,7 +678,7 @@ class Page(TorchDispatchMode):
 def run(model, call):
     packet = model.environment.packet
     if not (model.no_backprop
-            and model.attention_network.sigma_pi_critic and getattr(model, '_packed_replay', None)
+            and model.attention.network.sigma_pi_critic and getattr(model, '_packed_replay', None)
             and not packet.eager):
         raise ValueError('compiled training requires noBackprop, sigmaPiCostCritic and a sentence ring')
     if getattr(model, '_mlx_runtime', None) is None:
@@ -708,8 +708,8 @@ def run(model, call):
         # On MPS a cold tree flag snapshot calls tolist() through a device
         # copy. Inside Page that copy has only placeholder storage, so it can
         # spuriously enable act and change the motor reconstruction RNG draw.
-        model.languageSpace.enabled_tree_operators()
-        model.languageSpace.parts_of_speech.prepare_values()
+        model.attention.control.enabled_tree_operators()
+        model.attention.control.parts_of_speech.prepare_values()
         model.present()
         # ReferenceClose needs the revision of retained idea orders. A
         # cold order lookup enumerates variable-length relation edges,
