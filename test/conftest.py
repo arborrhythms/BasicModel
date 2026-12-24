@@ -70,6 +70,19 @@ def reduced_evidence(monkeypatch):
 
 
 @pytest.fixture
+def property_wholes(monkeypatch):
+    """Learned property wholes (``architecture.propertySpace`` ``true``, as
+    MM_text_fixture.xml sets it). The default takes structural wholes from
+    PartSpace's enclosing chunks and builds no PropertySpace, so a case about
+    the property codebook, its evidence, or the sentence expectation sized
+    by its rows names the architecture it checks."""
+    from util import TheXMLConfig
+    get = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *args, **kwargs: (
+        True if key == 'architecture.propertySpace' else get(key, *args, **kwargs)))
+
+
+@pytest.fixture
 def educated_student():
     """``educated_student(age)``: a student ``Teacher`` educated to that age
     of the measured chart, restored from its certified checkpoint. A course

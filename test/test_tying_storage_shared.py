@@ -15,6 +15,7 @@ of the untied contract on the same fixture:
     decode's inverse map relies on (no SS orth_idx remapping).
 """
 
+import pytest
 import os
 import sys
 import unittest
@@ -55,6 +56,7 @@ def _build_model():
 class TestUntiedWordFlow(unittest.TestCase):
     """Word insertion is PS-local; the SS codebook never hears about it."""
 
+    @pytest.mark.usefixtures('property_wholes')
     def test_insert_grows_ps_only(self):
         model = _build_model()
         emb = model.perceptualSpace.vocabulary

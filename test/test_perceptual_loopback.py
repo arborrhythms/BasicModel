@@ -27,6 +27,7 @@ Tests in this file:
   * ``SubwholeSpace`` and its mode selector remain retired.
   * Lexicon ownership on WholeSpace (structural ref) unchanged.
 """
+import pytest
 import os
 import sys
 import unittest
@@ -126,7 +127,9 @@ class TestRecurrentCellAndOutputViews(unittest.TestCase):
         import warnings
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore")
-            cls.model = _fresh_model()
+            from property_wholes import property_wholes
+            with property_wholes():
+                cls.model = _fresh_model()
         cls.percep = cls.model.perceptualSpace
 
     def _one_input(self):
@@ -210,7 +213,9 @@ class TestLexiconOnSymbolSpace(unittest.TestCase):
         import warnings
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore")
-            cls.model = _fresh_model()
+            from property_wholes import property_wholes
+            with property_wholes():
+                cls.model = _fresh_model()
 
     def test_symbolic_perceptualSpace_ref_wired(self):
         sym = self.model.wholeSpace
@@ -242,7 +247,9 @@ class TestSubsymbolicSymbolicSplit(unittest.TestCase):
         import warnings
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore")
-            cls.model = _fresh_model()
+            from property_wholes import property_wholes
+            with property_wholes():
+                cls.model = _fresh_model()
 
     def test_s_has_syntactic_layer(self):
         for s in (self.model.symbolSpace,):

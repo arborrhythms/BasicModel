@@ -179,6 +179,7 @@ def test_native_omission_keeps_targets_off_the_reading_path(tmp_path, monkeypatc
 
 
 @pytest.mark.usefixtures('taught_models')
+@pytest.mark.usefixtures('property_wholes')
 def test_hidden_word_changes_only_loss_targets_through_the_close(tmp_path, monkeypatch):
     from test_compiled_word_chunk import _tiny_canonical_model
     from Omission import Draw
@@ -280,6 +281,7 @@ def test_hidden_word_changes_only_loss_targets_through_the_close(tmp_path, monke
     assert not torch.equal(captures[0]['target'], captures[1]['target'])
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_omission_target_one_matches_removing_omission_from_the_native_path(tmp_path, monkeypatch):
     from test_compiled_word_chunk import _tiny_canonical_model
     import Omission
@@ -330,6 +332,7 @@ def test_omission_target_one_matches_removing_omission_from_the_native_path(tmp_
         torch.testing.assert_close(value, states[1][0][name], rtol=0, atol=0, msg=name)
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_no_concluded_answer_has_no_occupied_role_or_surface(tmp_path, monkeypatch, eager_reading):
     from test_output_path_supervised import _native_answer_model
     from test_output_walk import _capture_program_probe, _stop

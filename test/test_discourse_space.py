@@ -1,4 +1,5 @@
 """Shared activation owner: local error, causal context and model lifecycle."""
+import pytest
 import sys
 import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'bin'))
@@ -77,6 +78,7 @@ class TestModelIntegration(_DiscourseTestBase):
     the sentence rep, observe() runs from runBatch (or directly).
     """
 
+    @pytest.mark.usefixtures('property_wholes')
     def test_discourse_layer_wired_when_sentenceExpectation_true(self):
         _reload_config()
         TheXMLConfig.set("architecture.training.sentenceExpectation", True)
@@ -93,6 +95,7 @@ class TestModelIntegration(_DiscourseTestBase):
             TheXMLConfig.set(
                 "architecture.training.sentenceExpectation", False)
 
+    @pytest.mark.usefixtures('property_wholes')
     def test_discourse_layer_absent_when_sentenceExpectation_false(self):
         # from_config reloads XML: put the explicit off value in the file,
         # rather than relying on a transient override of the former default.

@@ -73,6 +73,7 @@ import pytest
 import torch
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_model_owns_one_ladder_across_all_spaces(tmp_path):
     from test_packed_reconstruction_parity import build_model
     model = build_model(tmp_path, word_capacity=8)

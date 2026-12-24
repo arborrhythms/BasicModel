@@ -57,6 +57,7 @@ def _with_identity_bank(model, understanding, codes):
 
 
 @pytest.mark.parametrize("output_loop", [False, True])
+@pytest.mark.usefixtures('property_wholes')
 def test_realization_uses_a_held_derivation_without_running_resolution(
         tmp_path, monkeypatch, output_loop, eager_reading):
     model = _native_answer_model(tmp_path, output_loop)
@@ -106,6 +107,7 @@ def test_realization_uses_a_held_derivation_without_running_resolution(
         torch._dynamo.reset()
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_prepared_answer_generates_more_words_than_the_captured_input(tmp_path, eager_reading):
     """A fixed generate policy expands its answer; input actions supply no teacher.
 
@@ -160,6 +162,7 @@ def test_prepared_answer_generates_more_words_than_the_captured_input(tmp_path, 
         torch._dynamo.reset()
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_public_boundary_prepares_target_free_metadata_before_realization(tmp_path, eager_reading):
     model = _native_answer_model(tmp_path, False)
     model.eval()
@@ -180,6 +183,7 @@ def test_public_boundary_prepares_target_free_metadata_before_realization(tmp_pa
 
 
 @pytest.mark.parametrize("output_loop", [False, True])
+@pytest.mark.usefixtures('property_wholes')
 def test_prepared_concept_handoff_cuts_answer_state_gradient(tmp_path, monkeypatch, output_loop, eager_reading):
     from dataclasses import replace
     import Models
@@ -221,6 +225,7 @@ def test_prepared_concept_handoff_cuts_answer_state_gradient(tmp_path, monkeypat
         torch._dynamo.reset()
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_percept_answer_keeps_live_meaning_and_reaches_its_operator(tmp_path, monkeypatch, eager_reading):
     from dataclasses import replace
 

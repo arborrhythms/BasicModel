@@ -72,6 +72,7 @@ def accuracies(results):
     return [accuracy for accuracy, _ in results]
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_imagine_lights_each_entry_at_its_own_words(world):
     """What ``imagine`` makes of an entry that holds word percepts is those
     percepts again: the attended field holds exactly the entry's words, at

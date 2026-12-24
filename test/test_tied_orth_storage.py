@@ -15,6 +15,7 @@ PS-LOCAL storage permanently. The same file now pins the inverse:
   * ``WholeSpace.insert_paired_word`` no longer exists.
 """
 
+import pytest
 import os
 import sys
 import unittest
@@ -66,6 +67,7 @@ class TestPsLocalOrthStorage(unittest.TestCase):
         self.assertIs(store._basis, basis)
         self.assertIs(store._basis.W, basis.W)
 
+    @pytest.mark.usefixtures('property_wholes')
     def test_ps_storage_is_separate_from_ws_codebook(self):
         model = _make_plain_model()
         ws = model.wholeSpace
@@ -78,6 +80,7 @@ class TestPsLocalOrthStorage(unittest.TestCase):
             "PS lexicon storage and the SS codebook prototype must be "
             "SEPARATE memory (the tie is retired).")
 
+    @pytest.mark.usefixtures('property_wholes')
     def test_ws_write_does_not_leak_into_ps_rows(self):
         model = _make_plain_model()
         ws = model.wholeSpace

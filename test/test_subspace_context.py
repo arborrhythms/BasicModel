@@ -209,6 +209,7 @@ def test_last_svo_lives_on_wordspace_not_conceptualspace(model):
 
 # ---------- Task 9: Codebook as immutable property ----------
 
+@pytest.mark.usefixtures('property_wholes')
 def test_codebook_reference_is_immutable(model):
     with pytest.raises(AttributeError):
         model.wholeSpace.codebook = None

@@ -102,13 +102,14 @@ def test_single_descent_silent_start_and_live_seat_limit(tmp_path, monkeypatch):
     from test_item17_places import nominate
     from Assessment import begin_echo_lesson
     model = lesson(tmp_path, monkeypatch, 'look enqueue imagine act done',
-                   architecture_overrides={'attentionDownward': 'true'})
+                   # The bounded query directions are the legacy reader's field; Summit's heads replace them.
+                   architecture_overrides={'attentionDownward': 'true', 'fourCortices': 'false'})
     try:
         begin_echo_lesson(model, include_act=True)
         model.eval()
         nominate(model, ('alpha',))
         net = model.attention.network
-        assert net.field_width <= 64
+        assert net.cortex is None and net.field_width <= 64
         events = []
         def trace(name):
             original = getattr(pump, name)

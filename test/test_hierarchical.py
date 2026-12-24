@@ -162,6 +162,7 @@ class TestBackwardCompat(unittest.TestCase):
 
 class TestNativePasses(unittest.TestCase):
 
+    @pytest.mark.usefixtures('property_wholes')
     def test_ramsified_passes_have_native_reads_and_no_perceptual_folds(self):
         model = _make_model('RamsifiedModel.xml')
         try:

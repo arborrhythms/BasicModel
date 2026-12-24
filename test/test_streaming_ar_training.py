@@ -48,6 +48,7 @@ import pytest
 
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_mentalmodel_forward_populates_inputs_and_symbolic_state():
     """BasicModel.forward(inputData) populates the InputSpace terminal
     subspace and self.symbolic_state as a side effect — the post-refactor

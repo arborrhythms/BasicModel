@@ -739,6 +739,7 @@ class TestSSCodebookPairedInsertRetired(unittest.TestCase):
     """
 
 
+    @pytest.mark.usefixtures('property_wholes')
     def test_lexicon_insert_leaves_ws_codebook_untouched(self):
         model = _make_plain_model()
         ws = model.wholeSpace

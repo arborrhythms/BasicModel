@@ -14,6 +14,7 @@ asymmetric per space_role:
     The opt-out fixture derives that setting from data/XOR_pos.xml.
 """
 
+import pytest
 import os, sys, tempfile, unittest, warnings
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -40,6 +41,7 @@ def _build(cfg):
 
 class TestCodebookTiering(unittest.TestCase):
 
+    @pytest.mark.usefixtures('property_wholes')
     def test_ps_subsymbolic_ws_quantized_by_default(self):
         """MentalModel sets no <codebook> on PS/SS. PartSpace is
         subsymbolic (always resolves to "none"); WholeSpace inherits the
@@ -53,6 +55,7 @@ class TestCodebookTiering(unittest.TestCase):
         self.assertNotEqual(model.wholeSpace.codebook_mode, "none",
                             "WholeSpace codebook defaults to quantize")
 
+    @pytest.mark.usefixtures('property_wholes')
     def test_ws_codebook_none_opt_out_honored(self):
         """An explicit WholeSpace codebook opt-out remains honored."""
         tree = ET.parse(os.path.join(_DATA, "XOR_pos.xml"))

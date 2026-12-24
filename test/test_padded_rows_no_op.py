@@ -84,6 +84,7 @@ def test_valid_mask_cleared_on_subspace_reset():
 
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_symbolic_act_masking_zeros_invalid_cells():
     """WholeSpace.forward zeros `act` for invalid cells before VQ.
 

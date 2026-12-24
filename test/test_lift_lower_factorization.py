@@ -29,6 +29,7 @@ Tests in this file:
   * Fallback path: parameter-free construction routes to the static
     lattice kernel (unchanged from the post-2026-05-13 contract).
 """
+import pytest
 import os
 import sys
 import unittest
@@ -97,7 +98,9 @@ class TestSigmaSPiSRetired(unittest.TestCase):
         import warnings
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore")
-            cls.model = _fresh_model()
+            from property_wholes import property_wholes
+            with property_wholes():
+                cls.model = _fresh_model()
 
     def test_no_sigma_S_on_symbolic_space(self):
         for sym in [self.model.wholeSpace]:
@@ -122,7 +125,9 @@ class TestLiftLowerFactorization(unittest.TestCase):
         import warnings
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore")
-            cls.model = _fresh_model()
+            from property_wholes import property_wholes
+            with property_wholes():
+                cls.model = _fresh_model()
 
     def _make_lift(self):
         from Layers import ChangeLayer

@@ -329,6 +329,7 @@ def test_export_functional_pump_for_executorch_mlx():
 
 
 @torch.no_grad()
+@pytest.mark.usefixtures('property_wholes')
 def test_teacher_practice_reload(monkeypatch, tmp_path):
     from Models import BaseModel
     from data import Data
@@ -370,6 +371,7 @@ def test_teacher_practice_reload(monkeypatch, tmp_path):
 
 
 @torch.no_grad()
+@pytest.mark.usefixtures('property_wholes')
 def test_local_reciprocal_sleep(tmp_path, monkeypatch):
     import test_compiled_word_chunk as built
     from test_item16_naming import naming_model

@@ -184,6 +184,10 @@ def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, mo
         s, _ = STMChunks.deposit(stm.state, torch.randn(B, D), found, order=torch.zeros(B, dtype=torch.long))
         rows = torch.tensor([True, False])
 
+        # A sentence's opening snapshots the admitted geometry Summit reads; this round stands alone.
+        from ConceptGeometry import prepare_geometry
+        prepare_geometry(model, model._concept_owner())
+
         def fn(symbols, primed, chose, *tree):
             live, _ = CognitiveState.from_open(symbols, primed=primed).with_tree(tree)
             out = att_net(live)

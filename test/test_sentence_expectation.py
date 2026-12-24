@@ -173,6 +173,7 @@ def test_retired_scope_is_rejected_at_construction():
         SymbolExpectation(4, 8, 4, expectation_scope='symbols')
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_real_provisioning_is_not_an_external_prediction_stream(monkeypatch, eager_reading):
     from test_ltm_consolidation import _make_model, _SERIAL_CONFIG
 
@@ -195,6 +196,7 @@ def test_real_provisioning_is_not_an_external_prediction_stream(monkeypatch, eag
 
 
 @pytest.mark.usefixtures('eager_reading')
+@pytest.mark.usefixtures('property_wholes')
 def test_truth_ingestion_preserves_all_external_row_contexts_and_losses():
     from test_ltm_consolidation import _make_model, _SERIAL_CONFIG
     model = _make_model(_SERIAL_CONFIG)

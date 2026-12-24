@@ -467,6 +467,7 @@ def _conditioner_pair(m):
     return modules
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_question_conditioner_checkpoint_reloads_both_widths_strictly(tmp_path):
     """Codex item 5: reload both saved widths, including a checkpoint whose
     singular compatibility alias points to the last-created, wider module."""
@@ -908,6 +909,7 @@ def test_materialised_answer_uses_one_conditioning_application():
 
 
 @pytest.mark.usefixtures('eager_reading')
+@pytest.mark.usefixtures('property_wholes')
 def test_resolved_recall_keeps_its_program_after_memory_advances(tmp_path, monkeypatch):
     from What import What
     from test_meronomy_ladder import _build_ladder_variant

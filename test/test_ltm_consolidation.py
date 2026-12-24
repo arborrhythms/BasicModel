@@ -462,12 +462,14 @@ class TestSurviveResetAndPersistence(unittest.TestCase):
 # store-append.
 
 class TestDiscourseConsolidationWiring(unittest.TestCase):
+    @pytest.mark.usefixtures('property_wholes')
     def test_discourse_is_built(self):
         # sentenceExpectation builds symbolSpace.expectation.
         m = _make_model(_SERIAL_CONFIG)
         self.assertIsNotNone(m.symbolSpace.expectation,
                              "sentenceExpectation must build the discourse")
 
+    @pytest.mark.usefixtures('property_wholes')
     def test_discourse_wired_to_store_when_consolidated(self):
         # FU3 (Change 2): the discourse AR predictor is wired to read the
         # unified store (not its deque) when consolidated.
@@ -491,6 +493,7 @@ class TestDiscourseConsolidationWiring(unittest.TestCase):
 
 
 class TestStoreBackedChain(unittest.TestCase):
+    @pytest.mark.usefixtures('property_wholes')
     def test_get_stm_chain_reads_stream_oldest_first(self):
         # The stream's occurrence rows retain store order.
         from Memory import LTM0 as T
@@ -514,6 +517,7 @@ class TestStoreBackedChain(unittest.TestCase):
         self.assertAlmostEqual(t0, 0.5, places=5)
         self.assertAlmostEqual(t1, 0.6, places=5)
 
+    @pytest.mark.usefixtures('property_wholes')
     def test_get_stm_chain_reads_a_compressed_idea_as_one_vector(self):
         m = _make_model(_SERIAL_CONFIG)
         store, disc = m.symbolSpace.ltm_store, m.symbolSpace.expectation
@@ -531,6 +535,7 @@ class TestStoreBackedChain(unittest.TestCase):
         self.assertFalse(bool(payload[1:].any()))
         self.assertAlmostEqual(trust, .7, places=5)
 
+    @pytest.mark.usefixtures('property_wholes')
     def test_get_stm_chain_respects_n_window(self):
         m = _make_model(_SERIAL_CONFIG)
         store = m.symbolSpace.ltm_store

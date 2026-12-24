@@ -591,6 +591,7 @@ def test_tensor_peer_while_runs_symbolic_reference_transaction_and_releases_owne
 
 
 @pytest.mark.usefixtures('taught_models')
+@pytest.mark.usefixtures('property_wholes')
 def test_tensor_peer_ws_stages_distinct_word_local_property_views(
         tmp_path, monkeypatch):
     """WS stages each word's primitive observations for its learned read."""
