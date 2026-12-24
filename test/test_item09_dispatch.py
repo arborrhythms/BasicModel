@@ -27,7 +27,10 @@ def test_warm_recording_reuses_layout_without_reusing_storage(monkeypatch):
     def body(x):
         return (x.index_select(-1, ids), x.gather(1, ids.expand(5, 2)),
                 x @ x.T, x.to(torch.float64), x.any(1), x.new_zeros((4, 2)),
-                torch.scalar_tensor(1., dtype=x.dtype), x.clone(), x[:, :2])
+                torch.scalar_tensor(1., dtype=x.dtype), x.clone(), x[:, :2],
+                torch.cat((x, x), 1), torch.stack((x, x)), x.flip((1,)),
+                x.sum(), x.mean(0), x.argmax(-1), x.cumsum(1), x.amin(-1),
+                x.index_add(0, ids, x[:2]))
     expected = body(x)
     def record():
         with m.Page(None, resident=True):

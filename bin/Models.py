@@ -11361,9 +11361,10 @@ class BasicModel(BaseModel):
         from RoundTensors import outside_page
         with outside_page():
             # Keep positions integral. Upload the two real-valued features together.
-            addresses = torch.tensor(positions, dtype=torch.long, device=device)
+            addresses = torch.tensor(positions, dtype=torch.long, device='cpu').to(device, non_blocking=True)
             features = torch.tensor([(*r, *p) for r, p in zip(relations_batch, pressures, strict=True)],
-                                    dtype=torch.float64 if dtype == torch.float64 else torch.float32, device=device)
+                                    dtype=torch.float64 if dtype == torch.float64 else torch.float32,
+                                    device='cpu').to(device, non_blocking=True)
             pressure = features[:, -1:].float()
             encoder = encoders[0]
             if all(e is encoder for e in encoders):
@@ -14582,6 +14583,7 @@ class BasicModel(BaseModel):
         # None (uniform-region pooling needs no spans).
         _ss = getattr(self, "wholeSpace", None)
         analysis_input = concepts_in
+        finish_members = None
         if _ss is not None:
             if delivered is not None and torch.is_tensor(analysis_input):
                 # No observed byte lies beyond the admitted extent. Keep two
@@ -14697,7 +14699,7 @@ class BasicModel(BaseModel):
             stage_omission(self)
             concepts_in = self._staged_concepts_in
             self._observe_word_units(analysis_input if _ss is not None else concepts_in, _spans_full)
-            self._observe_property_units(_ss)
+            finish_members = self._observe_property_units(_ss)
             self._pad_staged_unit_maps(_ss)
             self._ensure_pid_byte_table()
         if target_only:
@@ -14724,7 +14726,11 @@ class BasicModel(BaseModel):
             else:
                 width = max(map(len, fi['word_intervals']), default=0)
                 isp._valid_len_host = min(isp._valid_len_host, width)
+        # Form admission and input staging do not read MemberCut. Join
+        # before any consumer of the new centroids or side tallies.
         stage_input(self)
+        if finish_members is not None:
+            finish_members()
         self._refresh_invalidated_form_charts()
         attention = self._attention_words
         self._attention_words = None
@@ -19481,8 +19487,7 @@ class BasicModel(BaseModel):
         n_what = int(getattr(ws, "nWhat", codes.shape[-1]) or codes.shape[-1])
         surface, spans = fi.get('sentence_bytes'), fi.get('unit_spans')
         if torch.is_tensor(surface) and torch.is_tensor(spans):
-            ws.observe_property_units(surface, spans, codes[..., :n_what])
-            return
+            return ws.observe_property_units(surface, spans, codes[..., :n_what], prefetch=True)
         texts = fi.get("word_texts")
         if not texts:
             return

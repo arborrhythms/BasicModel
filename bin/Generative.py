@@ -556,7 +556,9 @@ def primed_type_families(space, heat, *, limit):
             family = 0 if identity in nouns else 1 if identity in verbs else 2
             if family < 2 or space._row_order(row) > 0:
                 grouped[family].append(row)
-    members = tuple(torch.tensor(group, device=heat.device, dtype=torch.long) for group in grouped)
+    # A single transfer keeps family order and the stable row tie-break.
+    flat = torch.tensor([row for group in grouped for row in group], device='cpu', dtype=torch.long)
+    members = flat.to(heat.device, non_blocking=True).split([len(group) for group in grouped])
     rows = primed_family_rows(heat, members, int(limit))
     valid = rows >= 0
     if book.W.shape[0] > 0:

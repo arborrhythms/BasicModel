@@ -531,7 +531,7 @@ class WordIdentity(nn.Module):
         for size in sorted(groups):
             entries = groups[size]
             spellings.append(torch.tensor([list(raw) for raw, _, _ in entries],
-                                          dtype=torch.uint8, device=device))
+                                          dtype=torch.uint8, device='cpu').to(device, non_blocking=True))
             rows.extend(row for _, row, _ in entries)
             forms.extend(self.word_rows.get(raw, -1) for raw, _, _ in entries)
             ranks.extend(-1 if len(atom[1]) == 1 else added_rank[atom[1]] for _, _, atom in entries)
