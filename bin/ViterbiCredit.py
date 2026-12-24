@@ -355,9 +355,14 @@ class Decision(NamedTuple):
     # addresses are padding. A simultaneous action retains its own target.
     options: torch.Tensor | None = None
 
-    def prices(self, actions, goals, base):
+    def prices(self, actions, goals, base, *, terminal=None):
         from IdentityCredit import option_cost
         ordinary = goals[:, None].expand_as(actions)
+        if terminal is not None:
+            # The grammar witness owns one round of the answer budget.
+            # Keep the simultaneous motor return and explicit options whole.
+            grammar = goals - terminal + base * terminal
+            ordinary = torch.cat((grammar[:, None], ordinary[:, 1:]), 1)
         if self.options is None:
             return ordinary
         addresses, costs = self.options.unbind(-1)
@@ -448,10 +453,7 @@ class OnlineCredit(NamedTuple):
             option = torch.stack((torch.where(watching, prior.action, -1), observed.detach()), 1)[:, None]
             prior = prior._replace(options=option if prior.options is None else
                                    torch.cat((prior.options, option), 1))
-        # The normalized operator bank quotes one share of the physical
-        # cost. corrections() divides its label by shares, so a Bellman
-        # successor must leave menu units before adding this step's cost.
-        best = q.masked_fill(~legal, torch.inf).amin(1) * getattr(getattr(network, 'critic', None), 'shares', 1)
+        best = q.masked_fill(~legal, torch.inf).amin(1)
         session.cost_credit(network, prior._replace(active=replace),
                             prior.target(torch.where(linked, best, 0.)))
         return watching
@@ -503,10 +505,13 @@ class OnlineCredit(NamedTuple):
             with torch.autocast(pending.state.device.type, enabled=False):
                 logs = network.critic.memberships(pending.state)
             pending = pending._replace(logs=logs)
-        end = pending.terminal(self.scale_terminal(terminal))
+        end = residual = pending.terminal(self.scale_terminal(terminal))
         if self.chain is not None:
             end = end + inverse_weight * self.chain.loss(session, inverse_weight)
-        session.cost_credit(network, pending, pending.target(end))
+        if getattr(network.critic, 'forest', False) and pending.concurrent is None:
+            session.cost_credit(network, pending, pending.target(end), terminal=residual)
+        else:
+            session.cost_credit(network, pending, pending.target(end))
         if answer is None:
             session.finish_online(network)
         else:

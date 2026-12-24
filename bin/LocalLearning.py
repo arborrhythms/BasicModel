@@ -490,7 +490,7 @@ class LocalTrainingStep:
         active = mask.view(-1, *([1] * (price.ndim - 1)))
         delta.copy_(torch.where(active & crossing, -price / self.lr, delta))
 
-    def _online_credit(self, network, decision, goals):
+    def _online_credit(self, network, decision, goals, terminal=None):
         """Use each decision exactly once, with a legal successor or a terminal label."""
         from HostReads import free
         td = self._td
@@ -537,8 +537,8 @@ class LocalTrainingStep:
         features = decision.state
         dx = features.new_zeros(len(features), width)
         lane = torch.arange(len(actions), device=actions.device)[:, None].expand_as(actions).flatten()
-        if decision.options is not None:
-            targets = decision.prices(actions, goals, td.base)
+        if decision.options is not None or terminal is not None:
+            targets = decision.prices(actions, goals, td.base, terminal=terminal)
             if td.reservations is not None and decision.concurrent is None:
                 targets = torch.stack((torch.where(local_bind, price, targets[:, 0]), targets[:, 1]), 1)
             targets = targets.flatten()
@@ -594,11 +594,11 @@ class LocalTrainingStep:
                 network.downward.teach(decision.issuer, correction, lifted, submit)
 
     @torch.no_grad()
-    def cost_credit(self, network, tape, targets, *, bind_price=None):
+    def cost_credit(self, network, tape, targets, *, bind_price=None, terminal=None):
         """Teach the realized grammar and simultaneous motor decisions separately."""
         from ViterbiCredit import Decision
         if isinstance(tape, Decision):
-            return self._online_credit(network, tape, targets)
+            return self._online_credit(network, tape, targets, terminal)
         critic = network.critic
         if critic.normalized:
             self.simplex.add(critic.cost_sigma)

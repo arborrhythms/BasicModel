@@ -197,20 +197,3 @@ def test_done_beats_stalling_under_scaled_terminal():
     b_stall.bootstrap(session_stall, network, torch.tensor([1]), ep, live, q_next, q_next.isfinite())
     assert stall_targets[0].item() > done_now[0].item()
     assert torch.isclose(stall_targets[0], done_now[0] + c_step)
-
-
-def test_forest_bootstrap_converts_menu_shares_to_step_cost_units():
-    from types import SimpleNamespace
-    from ViterbiCredit import OnlineCredit
-    state = torch.rand(2, 5)
-    start = torch.zeros(2, dtype=torch.long)
-    live = start == 0
-    cost = torch.tensor([.02, .04])
-    network = SimpleNamespace(critic=SimpleNamespace(names=('look', 'done'), shares=64))
-    settled = []
-    session = SimpleNamespace(cost_credit=lambda net, pending, goal: settled.append(goal))
-    book = OnlineCredit.empty(state, 2, 5, 0).record(start, state, start, cost, start, live, start - 1)
-    successors = torch.tensor([[.125, .25], [.25, .375]])
-    legal = torch.tensor([[False, True], [True, True]])
-    book.bootstrap(session, network, torch.tensor([1, 2]), start, live, successors / 64, legal)
-    assert torch.equal(settled[0], cost + torch.tensor([.25, 0.]))
