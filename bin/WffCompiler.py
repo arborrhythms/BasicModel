@@ -176,6 +176,14 @@ def evaluate(request: Request, state: State, codes, capacity, pool=None, scorer=
     # on its generation.
     result_cache = Cache(result.cache.idea, torch.where(live[:, None], result.cache.ready, state.cache.ready),
                          state.cache.generation)
+    if temporal is None:
+        # The frontier returns the requested answer. A successful pure
+        # reduction also computed its descendants. Retain just that subtree,
+        # leaving sibling branches and failed requests untouched. Temporal
+        # choices still require their own reservation and settlement.
+        done = reachable & result.complete[:, None] & valid & ~result_cache.ready
+        result_cache = Cache(torch.where(done[..., None, None], result.values, result_cache.idea),
+                             result_cache.ready | done, result_cache.generation)
     work = state._replace(cache=result_cache, pinned=pinned, published=published,
                         packet_overflow=state.packet_overflow | overflow,
                         overflow=overflow, statistics=state.statistics + stats,
