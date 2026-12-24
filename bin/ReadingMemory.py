@@ -456,7 +456,7 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
     budget = min(capacity, model.attention_budget)
     left = bank.activity > 0
     own = bank.activity.clone()
-    attention = model.attention_network
+    attention = model.attention.network
 
     from Proprioception import record, seated, where_after
     now = model.conceptualSpace.stm.model_state.when_code

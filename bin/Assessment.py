@@ -603,7 +603,7 @@ def read_sentence(model, text, *, scalar=None, context=(), answer=False, trace=F
             result = original(*args, **kwargs)
             if kwargs.get('admit'):
                 record = model._trial_understanding(*args[:3])
-                records[:] = [(reading_forest(model.languageSpace, program,
+                records[:] = [(reading_forest(model.attention.control, program,
                     model._sentence_leaf_positions(record, row).tolist()),
                     _references(result['meanings'][row]))
                     for row, program in enumerate(result['entries'])]
@@ -637,7 +637,7 @@ def read_sentence(model, text, *, scalar=None, context=(), answer=False, trace=F
                     continue
                 word = owner.interpret.word_for_form(form)
                 objects = () if word is None else owner.interpret.denotations(word)
-                speech = model.languageSpace.parts_of_speech
+                speech = model.attention.control.parts_of_speech
                 fits = () if word is None else speech.similarities(word).detach().tolist()
                 arguments = sorted(zip(speech.arguments, fits), key=lambda item: (-item[1], item[0]))
                 attention = (None if reading is None else 'interpreted' if bool(reading.accepted[0, position])
@@ -859,7 +859,7 @@ ECHO_OPERATORS = ('look', 'enqueue', 'done', 'act')
 
 def begin_echo_lesson(model, *, include_act=True):
     """Open the motor echo grammar. Isolated nonmotor probes may opt out."""
-    language = model.languageSpace
+    language = model.attention.control
     targets = ECHO_OPERATORS if include_act else ECHO_OPERATORS[:-1]
     # A restored rule may be enabled while its compose-tree slot is closed.
     raised = tuple(name for name in targets if not bool(language.runs(name))

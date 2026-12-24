@@ -92,7 +92,7 @@ class Evaluation:
         value = publication_value(kind, operands, result, prior)
         where = concepts.where[index] if found else head.where
         when = concepts.when[index] if found else head.when
-        band = self.model.languageSpace.chunk_journal.percept_band
+        band = self.model.attention.control.chunk_journal.percept_band
         if band is not None and len(value) == band[2]:
             value = torch.cat((value[:band[0]],where,when,value[band[1]:]))
         values = concepts.values.clone(); values[index] = value

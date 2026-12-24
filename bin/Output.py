@@ -117,7 +117,7 @@ def single_output(model, derivation, field):
     percepts. Both use the same native percept spelling and placement, with
     gradients on the strengths that produced the answer.
     """
-    with model.languageSpace.generation_scope(), model._synthesis_guard():
+    with model.attention.control.generation_scope(), model._synthesis_guard():
         realized = model.reverse(model.conceptualSpace.subspace.carrier_like(), field=field)
     surface = realized.materialize()
     activity = realized._radix_activity

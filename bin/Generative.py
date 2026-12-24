@@ -422,7 +422,7 @@ def walk_bank(model,root,bank):
             forms=None if bank.forms is None else torch.cat((bank.forms,lexical.codes),1))
     from FormCentroids import candidates
     groups = None
-    language = model.languageSpace
+    language = model.attention.control
     speech = getattr(language, 'parts_of_speech', None)
     if speech is not None:
         speech.prepare_values()

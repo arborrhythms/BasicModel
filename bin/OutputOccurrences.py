@@ -35,7 +35,7 @@ def said_at(model, field):
 
 def realize(model, generation, *, answer=False):
     """Read spelling and the generated meaning through the common inverse."""
-    with model.languageSpace.generation_scope(), model._synthesis_guard():
+    with model.attention.control.generation_scope(), model._synthesis_guard():
         field = getattr(generation, 'native_field', None) or generation.realization_field or generation.field
         result = model.reverse(model.conceptualSpace.subspace.carrier_like(), field=said_at(model, field))
         reconstruction = generation.reconstruction_field

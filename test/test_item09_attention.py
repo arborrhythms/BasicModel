@@ -123,3 +123,27 @@ def test_model_does_not_read_its_compatibility_properties():
                 and isinstance(node.args[1], ast.Constant) and node.args[1].value in retired):
             reads.append(node.lineno)
     assert not reads
+
+
+def test_migrated_bin_modules_do_not_read_compatibility_aliases():
+    """Phase 3 ratchet for the 12 modules migrated onto attention.control/network."""
+    import ast
+    from pathlib import Path
+    bin_dir = Path(__file__).resolve().parents[1] / 'bin'
+    migrated = (
+        'Assessment.py', 'Comprehension.py', 'Extension.py', 'FragmentRead.py',
+        'Generative.py', 'HeldConcepts.py', 'MLXTraining.py', 'ModelAttention.py',
+        'Output.py', 'OutputOccurrences.py', 'PumpExport.py', 'ReadingMemory.py',
+    )
+    retired = {'languageSpace', 'attention_network'}
+    hits = []
+    for name in migrated:
+        tree = ast.parse((bin_dir / name).read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr in retired:
+                hits.append((name, node.lineno, node.attr))
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id in ('getattr', 'hasattr') and len(node.args) >= 2
+                    and isinstance(node.args[1], ast.Constant) and node.args[1].value in retired):
+                hits.append((name, node.lineno, node.args[1].value))
+    assert not hits, f'compatibility alias reads remain: {hits}'

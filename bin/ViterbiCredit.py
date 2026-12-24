@@ -480,13 +480,27 @@ class OnlineCredit(NamedTuple):
             logs = torch.where(active[:, None, None], receipt[0].detach(), logs)
         return self._replace(pending=Decision(*map(put, old, arrivals)), live_logs=logs)
 
+    @staticmethod
+    def scale_terminal(terminal):
+        """Compress raw nonnegative terminal loss smoothly into [0, 0.5).
+
+        Unscaled terminals (typically 2.8–11.9) saturate OperatorCritic's
+        1.0 clamp exclusively on the last decision (always ``done`` when
+        chosen), making ``done`` look maximally expensive relative to
+        stalling for extra rounds. Smoothly bounding terminal cost below
+        0.5 preserves monotonicity and leaves headroom for Bellman step
+        costs so stopping cleanly beats wasting tail turns.
+        """
+        t = terminal.float().clamp_min(0.)
+        return 0.5 * t / (1. + t)
+
     def close(self, session, network, terminal, inverse_weight, *, answer=None):
         pending = self.pending
         if self.live_logs is not None:
             with torch.autocast(pending.state.device.type, enabled=False):
                 logs = network.critic.memberships(pending.state)
             pending = pending._replace(logs=logs)
-        end = pending.terminal(terminal)
+        end = pending.terminal(self.scale_terminal(terminal))
         if self.chain is not None:
             end = end + inverse_weight * self.chain.loss(session, inverse_weight)
         session.cost_credit(network, pending, pending.target(end))

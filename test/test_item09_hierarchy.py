@@ -140,3 +140,60 @@ def test_look_owns_only_the_immediate_next_observation():
     assert paid.tolist() == [True, False, False]
     price = seen[0].prices(choices[:, None], torch.ones(3), .125)
     assert price.flatten().tolist() == [.375, 1., 1.]
+
+
+def test_online_credit_close_scales_large_terminal_below_clamp():
+    from types import SimpleNamespace
+    from ViterbiCredit import OnlineCredit
+    raw = torch.tensor([0., 0.2, 2.78, 11.85])
+    scaled = OnlineCredit.scale_terminal(raw)
+    assert scaled[0].item() == 0.
+    assert bool((scaled[1:] > scaled[:-1]).all())
+    assert bool((scaled < 0.5).all())
+
+    state = torch.rand(1, 5)
+    ep = torch.zeros(1, dtype=torch.long)
+    live = ep == 0
+    step_cost = torch.tensor([0.05])
+    book = OnlineCredit.empty(state, 1, 5, 0)
+    book = book.record(ep, state, torch.tensor([1]), step_cost, ep, live, ep - 1)
+    targets = []
+    network = SimpleNamespace(critic=SimpleNamespace(names=('look', 'done')))
+    session = SimpleNamespace(
+        cost_credit=lambda net, pending, goal: targets.append(goal.clone()),
+        finish_online=lambda net: None,
+    )
+    book.close(session, network, torch.tensor([10.0]), 0.)
+    assert len(targets) == 1
+    assert targets[0].item() < 0.55
+    assert targets[0].item() < 1.0
+
+
+def test_done_beats_stalling_under_scaled_terminal():
+    from types import SimpleNamespace
+    from ViterbiCredit import OnlineCredit
+    state = torch.rand(1, 5)
+    ep = torch.zeros(1, dtype=torch.long)
+    live = ep == 0
+    c_step = torch.tensor([0.05])
+    raw_terminal = torch.tensor([10.0])
+    network = SimpleNamespace(critic=SimpleNamespace(names=('look', 'done')))
+    done_now = []
+    session_now = SimpleNamespace(
+        cost_credit=lambda net, pending, goal: done_now.append(goal.clone()),
+        finish_online=lambda net: None,
+    )
+    b0 = OnlineCredit.empty(state, 1, 5, 0).record(ep, state, torch.tensor([1]), c_step, ep, live, ep - 1)
+    b0.close(session_now, network, raw_terminal, 0.)
+
+    stall_targets = []
+    session_stall = SimpleNamespace(
+        cost_credit=lambda net, pending, goal: stall_targets.append(goal.clone()),
+        finish_online=lambda net: None,
+    )
+    b_stall = OnlineCredit.empty(state, 1, 5, 0).record(ep, state, torch.tensor([0]), c_step, ep, live, ep - 1)
+    # Next step takes done whose optimal Q is done_now[0], so stalling pays an extra c_step.
+    q_next = torch.tensor([[1.0, float(done_now[0].item())]])
+    b_stall.bootstrap(session_stall, network, torch.tensor([1]), ep, live, q_next, q_next.isfinite())
+    assert stall_targets[0].item() > done_now[0].item()
+    assert torch.isclose(stall_targets[0], done_now[0] + c_step)
