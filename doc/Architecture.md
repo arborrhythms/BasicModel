@@ -181,7 +181,7 @@ remain the model's **typed addressable space**:
 | `STM` | the live short-term-memory rows |
 | `LTM` | the shared clause store (rows, references and trust) |
 | `PART` | the PartSpace codebook (part-percepts) |
-| `WHOLE` | the WholeSpace property codebook (whole-percepts only) |
+| `WHOLE` | the property codebook when PropertySpace is enabled |
 | `SYMBOL` | the symbols, rows of the Pi above order zero |
 
 `PART`/`WHOLE` appear whenever their tower has a codebook. Attending to a codebook or to LTM is recall; attending to the input
@@ -726,12 +726,15 @@ expectation and output terms
 ([Whole paths](#whole-paths-and-concept-episodes);
 [GradientFlow](GradientFlow.md)).
 
-`PartSpace` and `WholeSpace` both subclass `Space` directly: both views are
-perceptual, symmetric duals with the same `forward(in_sub, CS_out)` signature
-and no shared intermediate base class. At the corpus callosum, objects are
-analysed and synthesized by sending them back through the towers: wholes get
-split, parts get chunked. In symbolic "mode" the objects sent back are
-symbols. Terminologically there are objects and references; a reference is a
+`model.perceptualSpace` supplies the parts. `model.wholeSpace` returns the
+active source of whole evidence. By default, `WholeSpace` is a lightweight
+module that indexes proper containers in PartSpace. The two roles have
+separate address ranges even when they share an inventory. Setting
+`architecture.propertySpace=true` makes `model.wholeSpace` return
+`model.propertySpace` instead. Both providers implement the same byte cut
+and expose `forward(in_sub, cs_out=None)`.
+
+Terminologically there are objects and references; a reference is a
 *sign* (a quantized version of the referent) or a *symbol* (an unrelated
 version of the referent, of much lower dimensionality). `SymbolSpace` is the
 grammar/word space-role (abbrev `ss`; the WholeSpace stream is `ws`).
@@ -751,10 +754,11 @@ is released with the attended field; only scalar refinement history persists.
 
 | Space | Role | Owns | Notes |
 |-------|------|------|-------|
-| **InputSpace** | Lifts raw data into working dimensionality; surface tokenization | LiftingLayer; lexer wiring (text mode) | Reaches PS's lexicon via back-ref; no own lexicon |
-| **PartSpace** | Bottom-up ordered part synthesis | Radix parts, native codes and `<synthesis>` policy | A form's code is the set of its parts, the greatest of their codes in a parts half of 64 coordinates on two lanes. Recurrence forms parts; one lookup a sentence reads the percept bank. |
+| **InputSpace** | Stages sensory input | Input locations and timing | Text arrives as bytes. |
+| **PartSpace** | Chunks ordered constituents | Radix parts, native codes and ordered links | The lower bound is the coordinatewise maximum. The links preserve spelling and repetition. |
 | **ConceptualSpace** | STM container + main grammatical CPU + the layers of every order | STM (`ShortTermMemory`, depth ~8); the first Pi of basic percepts (`BasicPercepts` / `SparsePositivePi`), the Not and the stated Sigma of order zero (`order_zero`); above them the Pi of symbols (`SymbolTable.pi`), the Not and the Sigma of concepts (`ConceptStore`), stored in preallocated capacity; the relation store (`ConceptAllocator` + ordered records + `Consolidation`) | `forward(subspace, word_subspace=None)`: STM bookkeeping only. The layers read each reading once; grammar ops are dispatched via the signal router. |
-| **WholeSpace** | Top-down division by properties | The table of wholes (`PrimitiveProperties`) and `<analysis>` policy | A whole's code is the OR of the codes of the characters that belong to it, or the AND of other wholes; a percept's wholes half is the least of its wholes' codes, from all ones. A whole is read where a run lies. |
+| **WholeSpace** | Supplies structural upper bounds by default | Reverse index of constituent links | A proper container constrains each constituent once. With no container the bound stays at one. |
+| **PropertySpace** | Supplies upper bounds in property mode | Primitive property rows and analysis spans | Memberships can overlap. The model allocates this inventory only when enabled. |
 | **OutputSpace** | Final prediction | LinearLayer | nActive, nDim, nVectors |
 
 The native perception and conceptual carrier contract is:
@@ -1347,11 +1351,12 @@ run with empty grammar feedback. Only the arrival state and the forecast
 depend on earlier words. The percept pass is therefore parallel over a
 sentence's words in principle; the serial part of reading is the grammar.
 
-PS's `self.vocabulary` (Embedding) holds the per-word vectors keyed by
-MPHF, including the authoritative `key_to_index` forward map. Lookup
-chain: surface $\to$ MPHF $\to$ PS lexicon row. The lexicon keeps PS-local,
-untied storage. Decode (row $\to$ word) resolves through the inverse of
-`key_to_index`.
+On the meronomy path, the learned cut supplies units and PartSpace
+stages native constituent addresses, masks and offsets. The sentence loop
+reads the selected rows. `chunk_parts` takes the maximum of the active
+constituent codes. `FormLinks.spell` recovers the original bytes from
+ordered links, including repeated constituents. A spelling alone does
+not bind the form to a concept.
 
 **Category information rides the symbol machinery.** The live category
 codebook learns role participation for MetaSymbols, and the router uses that

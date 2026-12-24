@@ -31,7 +31,7 @@ Bidirectional attention — separating bottom-up **world-highlight** ($I$) from 
 
 ## 1. The Basic Model
 
-BasicModel organizes perception, thought and action into [Spaces](#spaces-and-memories). InputSpace receives sensory events. PartSpace and PropertySpace describe the same events through their parts and properties. ConceptualSpace forms concepts of increasing order, and SymbolSpace lets grammatical operations refer to them. Attention directs perception and action through these concepts. OutputSpace receives the resulting words and actions.
+BasicModel organizes perception, thought and action into [Spaces](#spaces-and-memories). InputSpace receives sensory events. PartSpace describes what makes up each percept. WholeSpace describes which larger chunks contain it, or which properties it has when PropertySpace is enabled. ConceptualSpace forms concepts of increasing order, and SymbolSpace lets grammatical operations refer to them. Attention directs perception and action through these concepts. OutputSpace receives the resulting words and actions.
 
 Each concept carries independent evidence for and against. Their difference gives its signed **luminosity**. The pair distinguishes a conflict from a lack of evidence even when both give zero luminosity.
 
@@ -46,8 +46,8 @@ The default reference configuration uses a single sparse graph with downward att
 | Space | Coordinates | Nature | Role |
 | --- | :---: | --- | --- |
 | Input Space | `.where`, `.when` | Extensional | Raw sensory stream stamped with place and onset |
-| PartSpace | `.where`, `.when` | Extensional | Bottom-up synthesis of ordered parts |
-| WholeSpace | `.where`, `.when` | Extensional | Enclosing chunks by default, or primitive properties through PropertySpace |
+| PartSpace | `.where`, `.when` | Extensional | Chunking of ordered constituents |
+| WholeSpace | Shares the percept’s location and time in structural mode | Extensional | Enclosing chunks by default, or primitive properties through PropertySpace |
 | Conceptual Space | One basis per order | Truth space | Holds concept codes and paired activations |
 | Symbol Space | References into conceptual orders | Symbolic host | Reads symbols and supports grammatical operations on located arguments |
 | Output Space | None (terminal) | Terminal | Emitted answer or action target |
@@ -65,25 +65,51 @@ The default reference configuration uses a single sparse graph with downward att
 
 Human experience has five dimensions in this model. Three locate an event in space (`.where`), one locates it in time (`.when`), and one expresses its modality (`.state`). What we perceive (`.what`) is the content experienced in those five dimensions.
 
-#### 2.1.1 `.what` — Parts and properties
+<a id="211-what--parts-and-properties"></a>
 
-PartSpace and WholeSpace supply the two bounds of the same percept. For
-example, a stored `at` can have `a` and `t` as constituents and `cat` as a
-containing form. A form never supplies its own proper container.
+#### 2.1.1 `.what` — Parts and wholes
 
-`architecture.propertySpace` defaults to `false`. [WholeSpace](Spaces.md#wholespace)
-then derives upper bounds from admitted chunks with no property table.
-Setting the flag to `true` selects [PropertySpace](Spaces.md#propertyspace)
-as the source of whole evidence. Both modes retain ordered byte links
-and the learned byte cut.
+A percept can be both a whole and a part. For example, `at` contains
+`a` and `t` and can itself be a constituent of `cat`. The first Π reads
+both bounds of a basic percept. [PartSpace](Spaces.md#partspace) supplies
+the lower bound and [WholeSpace](Spaces.md#wholespace) supplies the upper
+bound. Both are present in either configuration.
 
-##### 2.1.1.1 PartSpace (bottom-up synthesis)
+<a id="2111-partspace-bottom-up-synthesis"></a>
 
-PartSpace starts from zero and combines ordered elements into larger parts. It retains a record of the constituents and their order so that two arrangements can be decomposed exactly even when they share a code.
+##### 2.1.1.1 PartSpace (chunking)
 
-##### 2.1.1.2 PropertySpace (top-down analysis)
+For text, bytes are the leaves. The learned cut groups the stream into
+units. PartSpace combines the active constituents of each unit by
+coordinatewise maximum, starting from zero. Order and repetition live in
+the constituent links. For example, `aba` and `baa` can have the same
+lower bound. Following the links reconstructs each spelling exactly.
 
-PropertySpace starts from one and divides the field into maximal runs that share a property, such as being a letter, a capital, a digit or whitespace. Properties can overlap. The initial *C* belongs to both the three-letter run and the one-letter capital run.
+Recurrence can promote a chunk. Promotion alone assigns neither a word
+class nor a meaning. MTM can nominate a recurring form as a basic percept,
+and a definition can associate that form with a concept.
+
+<a id="2112-propertyspace-top-down-analysis"></a>
+
+##### 2.1.1.2 WholeSpace (enclosing chunks or properties)
+
+| `architecture.propertySpace` | Source of the upper bound |
+| --- | --- |
+| `false` (default) | WholeSpace reads proper containers from the constituent links of admitted chunks. |
+| `true` | [PropertySpace](Spaces.md#propertyspace) supplies memberships in property regions. For example, a taught capital letter can belong to both a letter run and a capital run. |
+
+In the default mode, admitting `cat` with `at` as a constituent makes
+`cat` a whole of `at`. A chunk never counts as its own proper whole.
+Starting from all ones, each distinct container clears its sparse
+coordinates. With no known container the upper bound stays at one.
+Combining parts by maximum retains only the coordinates cleared for
+every part. Different containers can share coordinates, so exact
+containment queries use stored addresses.
+
+Both modes learn the byte cut and reconstruct from ordered links. Together
+the two bounds provide evidence for learning categories at different
+levels of generality. A preference for a psychological **basic level**
+would require a behavioral comparison across those levels.
 
 <a id="where-when-and-state"></a>
 
@@ -118,7 +144,7 @@ Order zero is an **event space**. The shared mux supplies a **common sense** acr
 
 ##### 2.1.4.1 Inputs
 
-- **Words** arrive as lexical streams of characters, tokens and delimiters. Both perceptual towers read them.
+- **Text** arrives as bytes. The learned cut and ordered chunk links supply the units used for perception and orthographic reconstruction (§2.1.1).
 - **Intensity** carries graded magnitudes such as brightness or numeric quantities.
 - **Proprioception** is an **Order-0 modality on the graph** (with no direct side-channel bypass and no 3-bit `control_phase`), recording previous Summit outputs (`H` emitted `(idea, order)` head(s) and **Language Cortex** operation choice), motor feedback (`.where`, strength, `motor_room`, `motor_fill`), loop state (`did_not_run`, `words_left`, `unit_pending`), pump clock, global `(e_mind, e_world)`, and the `LATCH_ROWS` internal proprioceptive RNN rows. What attention highlights stands on the graph's nodes rather than as separate emitted percepts.
 
@@ -454,7 +480,7 @@ With parallel expression evaluation, constructing a well-formed formula (WFF) an
 
 ### 5.1 Spaces of the Basic Model
 
-![PartSpace and PropertySpace feed ConceptualSpace, which interacts with SymbolicSpace and OutputSpace](diagrams/vector_spaces.svg)
+![PartSpace and WholeSpace feed ConceptualSpace, which interacts with SymbolicSpace and OutputSpace](diagrams/vector_spaces.svg)
 
 ### 5.2 Ramified Orders of Concepts
 

@@ -24,11 +24,10 @@ DisCoCat enters one level later, when the language layer composes these
 ordered meanings according to typed grammar; it does not define the
 perceptual order.
 
-The perceptual side names the duality directly: `PartSpace` (bottom-up
-synthesis over atoms) and `WholeSpace` (top-down analysis over unity) both
-subclass `Space` and share one `forward(in_sub, cs_out)` signature. Objects
-are analysed and synthesized by sending them back through the towers: wholes
-get split, parts get chunked. For the object/reference (sign/symbol)
+`PartSpace` builds chunks from ordered constituents. By default,
+`WholeSpace` reads the same links in reverse to find enclosing chunks.
+With `architecture.propertySpace=true`, `PropertySpace` supplies the
+upper bound from property memberships instead. For the object/reference (sign/symbol)
 vocabulary, see [Spaces.md](Spaces.md) and [Philosophy.md](Philosophy.md).
 
 ## Asserted and geometric parthood
@@ -251,7 +250,7 @@ leading-bivector / paired-index layout caveat.
 **Reversing a join or a meet.** A max or a min is many-to-one.
 `UnionLayer.reverse(parent, basis=None)` and
 `IntersectionLayer.reverse(parent, basis=None)` take a codebook, typically
-`WholeSpace.subspace.what`: with one, `Ops.unionReverse` /
+`model.propertySpace.subspace.what` when enabled. With a basis, `Ops.unionReverse` /
 `Ops.intersectionReverse` walk its rows through `Ops._binary_op_recommend`
 for an operand pair whose join or meet approximates the parent; without one
 the reverse raises. The layer stores no reference to the codebook.
@@ -267,14 +266,12 @@ setting is read; its design is in
 
 Gated behind `<mereologyRaise>` (default off).
 
-The two towers stay **in-kind**: `PartSpace` *composes parts $\to$ parts*
-and `WholeSpace` *analyses wholes $\to$ wholes*, and the **concept is the
-cross-tower link**: the first Pi alone reads the codes, and an order-0
-concept reads the basic percepts' rows, each a row of the first Pi over its
-parts and its wholes, each a presence from 0 to 1 (see
-"Basic-percept premises" below). At init PartSpace
-has primitive parts and WholeSpace has supplied property rows defined over
-primitive input. The attended field binds their location and level.
+The first Pi ties the two bounds together. Each basic percept is a row
+over parts and wholes, with presence from 0 to 1. An order-zero concept
+reads these rows. The attended field supplies location and level. The
+structural upper bound starts unconstrained until larger chunks have
+been admitted. Property mode can also start with taught classes when
+`perceptsFromIgnoto=false`.
 
 An order is raised in two ways.
 
@@ -345,13 +342,12 @@ Atoms within a scalar are chunked into larger parts, which are codes.
 As built: the alphabet of intensity begins as its two endpoints and the
 ignoto and admits a level when it is met (`BasicPercepts.intensity_what`,
 `level_seat`); the members of the tree are admitted when met (`MemberCut`).
-Text is not yet built this way: every byte is present from construction and
-nine properties over the bytes are given (`_CANONICAL_PROPERTY_ROWS`), and
-the division of an ignoto by attention is not built.
+Text starts with byte leaves. Named byte classes require PropertySpace
+with `perceptsFromIgnoto=false`.
 
 ### Automatic analysis: dividing wholes {#lbg-division}
 
-Wholes are divided by dividing property rows on WholeSpace
+In property mode, PropertySpace divides property rows
 (`observe_property_units`, `maybe_split_property_row`, `give_to_children`),
 with the state held in `MemberCut` (`bin/MemberCut.py`), which knows nothing
 of bytes and serves any codebook whose properties have member percepts.
@@ -540,21 +536,17 @@ never by the number of constituents.
 
 ## Mereological Algorithm: Meronymic Synthesis and Analysis {#mereological-algorithm}
 
-> **Main algorithm.** One monotone synthesizer maps parts to wholes and one
+> **Mathematical model.** One monotone synthesizer maps parts to wholes and one
 > monotone analyzer maps wholes to parts. Together they build a codebook whose
 > part/whole codes carry a partial order by construction: a concept lattice.
 > The analyzer is the complement-mirror of the synthesizer, so the two are one
 > adjoint design rather than unrelated procedures.
 
-The live configuration surface is:
-
-```xml
-<PartSpace><synthesis>meronomy</synthesis></PartSpace>
-<WholeSpace><analysis>meronomy</analysis></WholeSpace>
-```
-
-PartSpace owns bottom-up synthesis and WholeSpace owns top-down analysis. The
-legacy front ends are listed under "Convergence and Supported Modes" below.
+The live model uses `meronomy` for chunking. The XML name
+`<WholeSpace>` remains the configuration section for analysis and cut
+settings. The architecture flag selects the whole provider. See
+[WholeSpace](Spaces.md#wholespace) for the structural implementation
+and [PropertySpace](Spaces.md#propertyspace) for property analysis.
 
 ### The Adjoint Operators
 
@@ -607,8 +599,8 @@ max/sums, and wholes building using min/products."
 
 **The layout** ("64 and 64 until proven that we need
 more"). A percept's code has a parts half, its place in the part-rooted
-tower of particles, and a wholes half, its place in the whole-rooted tower
-of properties, of 64 coordinates each, every value within 0 to 1, followed
+tower of particles, and a wholes half, its relation to enclosing chunks
+or properties, of 64 coordinates each, every value within 0 to 1, followed
 by its `.where` and its `.when`. The code is read for alone: zero is no
 evidence, and nothing in a code is evidence against. No coordinate is set
 aside for a length or a felt value.
@@ -770,14 +762,11 @@ The standalone synthesizer below takes its containment edges as given
 (`where_containment_edges`), so a test may build `abcd` locally as
 `ab join cd` and still recover the constraint involving `bc`.
 
-A contiguous event takes its actual mereology. A sentence or clause whose
-words form one run of the input is a whole in WholeSpace's sense: a maximal
-run whose parts are the words and whose `.where` is the bracket. Its form is
-the leaf-weighted centroid of its parts' forms (`compose_blocks`), drawn
-toward the mean of the WholeSpace properties that witness the run
-(`FormCentroids`). An event interrupted by another clause has no single run;
-its centroid is then a type over disjoint parts, where the mereology means
-less.
+A contiguous clause has a single input bracket. Its form can be
+represented by the leaf-weighted centroid of its constituents
+(`compose_blocks`). In property mode, property witnesses can contribute
+to this centroid (`FormCentroids`). A bracket alone does not establish
+that the clause is an admitted structural container.
 
 ### Synthesizer: Build, Then Project
 
@@ -818,50 +807,26 @@ cross-boundary `bc` relation projected to zero violations while remaining in
 
 ### Analyzer: the `1-x` Mirror
 
-The analyzer is meet-from-$\top$, reflected through `1-x`, and produces
-subordinate parts. It cuts a whole by boundary properties. A percept's wholes
-half is this analyzer's result: all ones under the class of all characters,
-cut down by each narrower whole it lies in. The first live
-approximation fixes word boundaries with `OR(space, punctuation)` via
-`char_class_region([WHITESPACE, PUNCT])`. The fuller design grows a composable,
-factorable basis of relational properties such as left/right-of-X and splits a
-newly promoted whole until it reaches the word level.
-
-`InputSpace` supplies both the atomic part view and the unity whole view.
-`PartSpace` tokenization is selected by `<synthesis>`; WholeSpace division is
-selected by `<analysis>`. `analysis=raw` preserves the whole byte buffer,
-`analysis=word` uses the word boundary detector, and `analysis=meronomy` routes
-the top-down role through the meronymic path.
+The complement construction describes the duality of the bounds.
+The default implementation gets the upper bound directly from stored
+links. Each proper container clears its own sparse coordinates from
+an all-ones vector. A maximum across constituent bounds preserves the
+cuts common to all constituents. Exact membership uses addresses
+because unrelated containers can clear the same coordinate.
 
 ### Convergence and Supported Modes
 
-With `subsymbolicOrder > 0`, synthesis chunks small parts upward and analysis
-splits large wholes downward, each pass feeding the next. The two towers meet
-at the basic level: the extent at which a part joined from below and a whole
-divided from above coincide and are both attested. That extent is a basic
-percept (`BasicPercepts`), a row of the first Pi over its parts and wholes,
-which becomes a row only when MTM nominates it on recurrence, never on a
-first reading. The level is
-not fixed in advance: it moves with evidence per domain, as Rosch's basic
-level moves toward the subordinate with expertise (see "Basic-percept
-premises" below).
+`meronomy` is the canonical mode. Both configurations learn where to
+cut the byte stream. The initial cut keeps a contiguous run of nonzero
+bytes together. A learned delimiter makes a unit of its own. The
+structural mode learns byte predicates alone. The optional property
+mode also admits predicates over property rows.
 
-`meronomy` is the only canonical mode on both sides:
-PartSpace synthesis is the fold ladder (units = the staged wholes, atoms =
-bytes with an ordered witness, rung 0 = the max over atoms, admission of
-recurring units at the boundary flush) and WholeSpace analysis is the
-descending tiling ladder (the four-class unit tiling with the digit singleton
-until the boundary predicates are learned). The analysis side's boundaries are
-learned predicates over the WholeSpace property rows (`begins_weight`,
-`ends_weight`, `atom_level`), initialised from the four classes or, under
-`<boundaryTypes>none</boundaryTypes>`, from a byte-complete cold start, and
-moved at each sentence boundary by the recurrence and density of the wholes
-each row's cut would yield (the memory-load criterion: whitespace turns on
-first). The other synthesis modes (`radix`, `lexicon`, `bpe`, `mphf`, `byte`)
-and analysis cuts (`byte`, `word`, `raw`, `sentence`, `grammatical`) are
-legacy front ends dispatched by `bin/Legacy.py`. The two towers mirror each
-other in the code: the parts half grows from all zeros by the OR of its
-parts, and the wholes half shrinks from all ones by the AND of its wholes.
+The first Pi reads both bounds of a basic percept. MTM can nominate a
+recurring form for a row. This operational rule leaves open which level
+of categorization a learner will prefer (see "Basic-percept premises"
+below).
+
 No percept is negated and nothing is read against a percept: a sign is the
 Not's, and a Sigma's weight above zero on a not-value is a denial.
 Rank is mereological level in both towers, and all ranks use the same
@@ -870,7 +835,7 @@ Rank is mereological level in both towers, and all ranks use the same
 ### Live Routing and Implementation Boundary
 
 The live reading boundary is `Models._lex_embed_stem`: InputSpace supplies the
-byte slab and WholeSpace stages the property-defined unit spans; PartSpace's
+byte slab and the active whole provider stages the learned unit spans. PartSpace’s
 meronomy ladder retains every unit's ordered byte witness and admits recurring
 units into the percept store. The compiled word loop consumes the staged part
 IDs, masks and offsets. Grammar operations consume object references above this
@@ -920,8 +885,8 @@ category or its declared relation kind is relative (`_relative_rule_id_set`).
 
 ## Basic-percept premises
 
-A basic percept is a percept with both parts and a whole, the extent at which
-synthesis and analysis meet (above); the name follows Rosch's basic level, the
+A basic percept combines parts and whole evidence. Its upper bound can
+remain unconstrained while the inventory grows. The name follows Rosch’s basic level, the
 level of categorization at which members share a shape and a configuration of
 parts, which is where part knowledge concentrates (Tversky and Hemenway
 1984). Basic percepts take over the tying of parts to wholes from the first

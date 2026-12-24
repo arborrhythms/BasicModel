@@ -385,14 +385,14 @@ def make_vector_spaces():
     for x, color, marker in [(245, BLUE, "arrb"), (715, GRN_DK, "arrg")]:
         body.append(ortho([(x, 199), (x, 240)], color, marker, sw=2.5))
         body.append(ortho([(x, 396), (x, 453)], color, marker, sw=2.5))
-    panel(22, 240, 446, "PartSpace (WholeSpace)", [
-        "Build ordered parts from zero.",
+    panel(22, 240, 446, "PartSpace", [
+        "Chunk bytes into larger forms.",
         "Keep the constituents, their order",
         "and their start and end positions."], BLUE_L, BLUE)
-    panel(492, 240, 446, "PropertySpace", [
-        "Divide the whole by property.",
-        "Keep each maximal run and its span.",
-        "Different properties can overlap."], GRN_L, GRN_DK)
+    panel(492, 240, 446, "WholeSpace", [
+        "Read enclosing chunks by default.",
+        "Enable PropertySpace to use",
+        "property regions instead."], GRN_L, GRN_DK)
     body.append(txt(480, 432, "Sensory Cortex", fs=21, bold=True))
     for x, label, offset in [(200, "attention", -72), (760, "expectation", 82)]:
         body.append(ortho([(x, 453), (x, 396)], PURP, "arrp", sw=2.5, dash="6 4"))
