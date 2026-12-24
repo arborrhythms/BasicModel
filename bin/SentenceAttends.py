@@ -2059,7 +2059,7 @@ class Attends:
                     # operator whose precondition fails.
                     rem_cap = rem_valid.shape[1]
                     chose_remember = tree == names.index('remember')
-                    remembering = (chose_remember & STMChunks.closed(stm, **open_cues(getattr(self.model, 'languageSpace', None))) & ~STMChunks.remembered(stm)
+                    remembering = (chose_remember & STMChunks.closed(stm, **open_cues(getattr(getattr(self.model, 'attention', None), 'control', None))) & ~STMChunks.remembered(stm)
                                    & (rem_count < rem_cap))
                     clause = STMChunks.clause(stm)
                     if getattr(self.model.attention.control, '_typed_orders', False):
@@ -2404,7 +2404,7 @@ class Attends:
         if capture is not None:
             capture.strokes = self._painted
         self.surface = buffer.surface
-        self._motor_output = self.model.languageSpace.motor_output_enabled()
+        self._motor_output = self.model.attention.control.motor_output_enabled()
         walk.accepted, walk.descended, walk.values = reading
         walk.history = self._look_inputs.history.occurrences
         # A captured forward exports fixed-width columns. The activity flags
@@ -2487,7 +2487,7 @@ class Attends:
             return None
         from Proprioception import operator_slots
         first_tree, _ = operator_slots(self.model, self.walk.chooser)
-        act = first_tree + self.model.languageSpace.TREE_OPERATORS.index('act')
+        act = first_tree + self.model.attention.control.TREE_OPERATORS.index('act')
         stages = self._compose_rounds.stages
         action = self.round_column('action')
         done = action.eq(1)
@@ -2526,7 +2526,7 @@ class Attends:
         # evidence for repeating that action.
         charge = getattr(self, '_answer_charge', None)
         if charge is not None:
-            missed = painted.any(1) & (charge.detach() >= self.model.languageSpace.not_trying_cost)
+            missed = painted.any(1) & (charge.detach() >= self.model.attention.control.not_trying_cost)
             eligible = eligible & ~missed[:, None]
         loss = -torch.where(eligible, logp_target, 0.).sum(1) / eligible.sum(1).clamp_min(1)
         return loss + pressure
@@ -2543,14 +2543,14 @@ class Attends:
         """
         from Output import single_output, with_field
         from Understanding import MotorCortex
-        scale = self.model.languageSpace.not_trying_cost
+        scale = self.model.attention.control.not_trying_cost
         field = getattr(construction, 'answer_field', None)
         delta = torch.zeros_like(self.round_column('action'), dtype=torch.float32)
         if not isinstance(field, MotorCortex):
             return delta
         from Proprioception import operator_slots
         first_tree, _ = operator_slots(self.model, self.walk.chooser)
-        act = first_tree + self.model.languageSpace.TREE_OPERATORS.index('act')
+        act = first_tree + self.model.attention.control.TREE_OPERATORS.index('act')
         action = self.round_column('action')
         failed = self.round_column('failed')
         stages = getattr(getattr(self, '_compose_rounds', None), 'stages', None)
@@ -2658,10 +2658,10 @@ class Attends:
                 seg_id = None
                 n_seg = 1
             step_cost = self._viterbi_step_costs[:self._round_count].transpose(0, 1) + float(round_cost)
-            learned_legality = getattr(self.model.languageSpace, 'learned_legality', False)
+            learned_legality = getattr(self.model.attention.control, 'learned_legality', False)
             if learned_legality and stages is None:
                 failed = self.round_column('failed') & (self.round_column('proposal') > 0)
-                step_cost = step_cost + failed.to(step_cost) * self.model.languageSpace.illegal_operator_cost
+                step_cost = step_cost + failed.to(step_cost) * self.model.attention.control.illegal_operator_cost
             values = self._viterbi_values[:self._round_count].transpose(0, 1)
             # ``credit[0]`` holds the terminal outcome difference (if any) without re-counting linear step costs.
             records = getattr(self, '_remember_records', None)
@@ -2670,7 +2670,7 @@ class Attends:
             if answer is not None:
                 ans_delta = self._answer_returns(answer_construction, answer.detach())
                 if normalize_answer:
-                    ans_delta = ans_delta * (2.0 / float(self.model.languageSpace.not_trying_cost))
+                    ans_delta = ans_delta * (2.0 / float(self.model.attention.control.not_trying_cost))
             if records is not None:
                 valid, loss, charge = records[REM_VALID][:, 0], records[REM_LOSS], records[-1]
                 remembered = loss[:, 1] - loss[:, 0]
@@ -2686,7 +2686,7 @@ class Attends:
                 delta = torch.stack((advantages, advantages, motor_adv), -1)
                 if learned_legality:
                     failures = stages.failed[:self._round_count].transpose(0, 1)
-                    delta = torch.where(failures, delta + self.model.languageSpace.illegal_operator_cost, delta)
+                    delta = torch.where(failures, delta + self.model.attention.control.illegal_operator_cost, delta)
                 mask = eligible[..., None] & (stages.logits[:self._round_count].transpose(0, 1).isfinite().sum(-1) > 1)
                 return delta.flatten(1), mask.flatten(1)
             if ans_delta is not None:
@@ -2702,18 +2702,18 @@ class Attends:
             cost = float(round_cost) * (self._stage_remaining - 1).clamp_min(0)
             delta = torch.stack((concept, concept, answer + cost), -1)
             failures = stages.failed[:self._round_count].transpose(0, 1)
-            penalty = self.model.languageSpace.illegal_operator_cost
+            penalty = self.model.attention.control.illegal_operator_cost
             delta = torch.where(failures, cost[..., None] + penalty, delta)
             mask = eligible[..., None] & (stages.logits[:self._round_count].transpose(0, 1).isfinite().sum(-1) > 1)
             return delta.flatten(1), mask.flatten(1)
-        if credit is None or not getattr(self.model.languageSpace, 'learned_legality', False):
+        if credit is None or not getattr(self.model.attention.control, 'learned_legality', False):
             return credit
         # SentencePath charges the integer failure count. Route each charge
         # to its own sampled decision, including failed no-ops. Supplied
         # choices have no policy gradient.
         difference, eligible = credit
         failed = self.round_column('failed') & (self.round_column('proposal') > 0)
-        return difference + failed.to(difference) * self.model.languageSpace.illegal_operator_cost, eligible
+        return difference + failed.to(difference) * self.model.attention.control.illegal_operator_cost, eligible
 
     def _clause_returns(self, round_cost, *, normalize_answer=False):
         construction = self.__dict__.pop('_answer_construction', None)
@@ -2749,7 +2749,7 @@ class Attends:
         if answer is not None:
             delta = self._answer_returns(construction, answer.detach())
             if normalize_answer:
-                delta = delta * (2.0 / float(self.model.languageSpace.not_trying_cost))
+                delta = delta * (2.0 / float(self.model.attention.control.not_trying_cost))
             if getattr(self._compose_rounds, 'stages', None) is not None:
                 self._stage_answer = delta
             if records is None:
@@ -2860,7 +2860,7 @@ class Attends:
         # tree's operators.
         from Proprioception import operator_slots
         first_tree, operators = operator_slots(model, state.chooser)
-        self._blink_column = (first_tree + model.languageSpace.TREE_OPERATORS.index('blink')
+        self._blink_column = (first_tree + model.attention.control.TREE_OPERATORS.index('blink')
                               if getattr(model, 'sensory_field_enabled', False) else None)
         self._compose_rounds = ComposeRounds.empty(
             state.keys, state.history.actions.shape[1], operators,
@@ -2879,7 +2879,7 @@ class Attends:
         compiling = torch.compiler.is_compiling()
         regions = None if compiling else getattr(model, '_compiled_sentence_regions', None)
         compiled_narrow = regions and getattr(model, '_compiled_narrow', True)
-        lang = getattr(model, 'languageSpace', None)
+        lang = getattr(getattr(model, 'attention', None), 'control', None)
         has_field_ops = True if compiling else (
             lang is not None and hasattr(lang, 'enabled_tree_operators')
             and any(name in lang.FIELD_OPERATORS for name in lang.enabled_tree_operators())
@@ -3078,7 +3078,7 @@ class Attends:
     def _rule_columns(self, chooser):
         """How many compose rules a round of this path's loop chooses among:
         every one the language space holds."""
-        language = getattr(self.model, 'languageSpace', None)
+        language = getattr(getattr(self.model, 'attention', None), 'control', None)
         if getattr(language, '_compose_binary_availability', None) is None:
             return 0
         return int(chooser.r_reduce + chooser.r_apply)
@@ -3185,7 +3185,7 @@ class Attends:
         live = s.live if cur_live is None else cur_live
         words_left = (live & ~state.accepted).any(-1)
         chooser = state.chooser
-        language = getattr(self.model, 'languageSpace', None)
+        language = getattr(getattr(self.model, 'attention', None), 'control', None)
         learned = bool(getattr(language, 'learned_legality', False))
         regions = None if torch.compiler.is_compiling() else getattr(s, 'regions', None)
         masks = (regions or {}).get('round_masks', round_masks)
@@ -3963,7 +3963,7 @@ class Attends:
         them as the opening read them."""
         opened = self._opening['field']
         s = self._walk_state
-        if self.model.languageSpace.motor_output_enabled():
+        if self.model.attention.control.motor_output_enabled():
             from Understanding import MotorCortex
             if self._painted is None:
                 return MotorCortex.silent(opened)

@@ -3118,3 +3118,8 @@ Just as `STMChunks` unified intra-sentence parsing into a single preallocated te
 2. **Automatic Ascent/Descent traversal of attached MTM edges:** attach the MTM snapshot once per tick so **Ascent** automatically co-activates stitched referents before Attention Cortex builds and **Descent** automatically expands named queries across temporary MTM edges in one `scatter_reduce` (requiring no Summit operator to traverse an already-bound identity).
 3. **Summit `THINKING` operators for structural mutation only:** reserve Summit actions (`bind`, `remember`, `recall`) for mutating MTM/LTM topology (creating/merging identity edges, promoting closed WFFs to LTM, pulling LTM subgraphs into MTM).
 4. **Uniform lifetime hierarchy & graduation:** unify STM (sentence lifetime), MTM (discourse/brick lifetime), and LTM (permanent lifetime) as one graph-integrated attachment mechanism; verify `BASICMODEL_MTM_TREE=1` Metal throughput and Stage 5 retention on `ArborStudio.local` before enabling by default.
+
+### Optional MTM Superposition Follow-Ups (Deferred from Item 0.9)
+
+- **Coupled two-timescale habituation on `OperatorCritic`:** track fast/slow habituation rates on repeated operator bids so chronic non-productive actions decay without hard masking.
+- **`0.1×–10×` reversible product-to-unity saturation:** evaluate bounded reversible scaling on MTM superposition product updates during multi-sentence chains.

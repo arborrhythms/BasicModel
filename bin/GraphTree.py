@@ -60,7 +60,7 @@ def attach(model, chooser, rule, column, grammar, inputs):
     kernel = (regions or {}).get('attach_tree', _attach_tree)
     contracts = None
     if kernel is not _attach_tree:
-        if getattr(model.languageSpace, '_typed_orders', False):
+        if getattr(model.attention.control, '_typed_orders', False):
             from OrderContract import attachment_tables
             contracts = attachment_tables(before[C.BLOCK_ENDS])
         for t in (before[C.PERCEPTS], before[C.PERCEPT_ACTIVITY]):
@@ -102,10 +102,10 @@ def observe(model, chooser, rule, column, grammar, *, rounds_left, closing):
     tree before the rule, its clause scope, unary history and occupation.
     Returns what :func:`observed` completes, or None where no lesson runs.
     """
-    lesson = getattr(model.languageSpace, '_compose_lesson_states', None)
+    lesson = getattr(model.attention.control, '_compose_lesson_states', None)
     if lesson is None or torch.compiler.is_compiling():
         return None
-    language = model.languageSpace
+    language = model.attention.control
     tree, lang, _ = grammar[2]
     took = rule >= 0
     binary = rule < chooser.r_reduce
@@ -137,13 +137,13 @@ def observed(model, chooser, rule, round_, missed):
     newest = (arguments['depth'] - 1).clamp_min(0)
     position = torch.where((kind == 2) | bind, newest, 0)
     route = dict(route, valid=took, kind=kind, op=local, bind=bind, position=position)
-    model.languageSpace._compose_lesson_states.record(slot, window, arguments, route,
+    model.attention.control._compose_lesson_states.record(slot, window, arguments, route,
                                                       applied=took & (missed == 0), arrivals=arrivals)
 
 
 def _attach_tree(model, chooser, rule, column, before, lang, contracts):
     """Update STM and its grammar journal without capturing the sensory carry."""
-    language = model.languageSpace
+    language = model.attention.control
     owner = model._concept_owner()
     binary = rule < chooser.r_reduce
     local = torch.where(binary, rule, rule - chooser.r_reduce).clamp_min(0)
@@ -249,7 +249,7 @@ def result_peak(field, inventory, seed, place):
 def finish(model, grammar, node, place, ascent, seed):
     """Write the next ascent's answer without disturbing the syntax."""
     tree, lang, feedback = grammar[2]
-    if getattr(model.languageSpace, 'project_enabled', False):
+    if getattr(model.attention.control, 'project_enabled', False):
         # The exact value lives beside the head. A responding neighbor is
         # never promoted to the identity of this composite.
         return grammar

@@ -378,7 +378,7 @@ def intent(tick):
     reader, inputs, before, previous_stm, _, active, tree, enabled = tick[:8]
     s = reader._walk_state
     owner = s.owner
-    names = reader.model.languageSpace.TREE_OPERATORS
+    names = reader.model.attention.control.TREE_OPERATORS
     # Ordinary activation directs the next encounter via this descent.
     source = inputs.current.transpose(0, 1).unsqueeze(2)
     highlight = tick.highlighted
@@ -507,7 +507,7 @@ def manifest(tick):
      source, seed, down, learning, _, highlight, sensed, _, located, query) = tick
     s = reader._walk_state
     owner = s.owner
-    names = reader.model.languageSpace.TREE_OPERATORS
+    names = reader.model.attention.control.TREE_OPERATORS
     rows = s.bank.row_ids
     known = Salience.past(owner, down[..., 0], held=None if sensed is None else (rows, sensed))
     bottom = Salience.rows_asked_lanes(owner.order_zero, rows, down, charted=True,
