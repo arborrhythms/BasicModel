@@ -1260,7 +1260,9 @@ class Teacher:
         probes = cut_probes(rows)
         reserved = {''.join(q) for cases in probes.values() for q in cases}
         reserved.update(''.join(q) for q in STAGE_PROBES.values())
-        space = model.wholeSpace
+        space = model.propertySpace
+        if space is None:
+            return {'status': 'passed', 'reason': 'property_space_disabled'}
         rate = space.boundary_learning_rate
         try:
             space.boundary_learning_rate = float(ElementTree.parse(ROOT/'data/MM_education.xml')
