@@ -14,7 +14,7 @@ def tile(units=40, members=12, rows=3, width=4):
 
 
 def test_the_cpu_recurrence_is_the_one_function():
-    tensors = tile()
+    tensors = [x.cpu() for x in tile()]
     for ours, theirs in zip(MemberCut.observe_ordered(tensors, .05, .99), MemberCut._observe_ordered(tensors, .05, .99)):
         assert torch.equal(ours, theirs)
 

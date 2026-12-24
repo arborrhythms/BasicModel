@@ -420,3 +420,10 @@ def test_default_summit_and_explicit_legacy_reader(tmp_path, monkeypatch):
                 assert net.cortex is None and model.rounds_per_unit == 4
         finally:
             model.End()
+
+
+def test_empty_sensory_order_has_zero_discrepancy():
+    from GraphPump import discrepancies
+    empty = torch.empty(0, 2, 2)
+    live = torch.tensor([True, False])
+    assert torch.equal(discrepancies(empty, empty, .5, live), empty.new_zeros((2, 2)))

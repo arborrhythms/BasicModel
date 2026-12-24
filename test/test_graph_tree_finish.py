@@ -18,7 +18,8 @@ def finished(monkeypatch, codes, rows):
     evidence = torch.tensor([[.5, 0.], [.25, 0.]])
     monkeypatch.setattr(GraphTree, 'result_peak', lambda *a: types.SimpleNamespace(row=rows, evidence=evidence))
     bank = types.SimpleNamespace(lookup_rows=lambda row, streams=False: codes)
-    model = types.SimpleNamespace(_concept_owner=lambda: types.SimpleNamespace(similarity_codebook=bank))
+    model = types.SimpleNamespace(languageSpace=types.SimpleNamespace(project_enabled=False),
+                                  _concept_owner=lambda: types.SimpleNamespace(similarity_codebook=bank))
     node = torch.tensor([1, 1])
     grammar = (None, None, (tuple(tree), (), None))
     ascent = (None,) * 7

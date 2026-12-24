@@ -316,7 +316,7 @@ def run(args, parser, native, warming):
                 config = config.replace(f'<{key}>true</{key}>', tag)
             else:
                 config = config.replace('<architecture>', '<architecture>' + tag)
-        elif enabled:
+        elif enabled and f'<{key}>true</{key}>' not in config:
             if f'<{key}>false</{key}>' in config:
                 config = config.replace(f'<{key}>false</{key}>', f'<{key}>true</{key}>')
             else:

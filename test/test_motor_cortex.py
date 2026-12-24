@@ -184,7 +184,9 @@ def test_act_accumulates_brush_strokes_across_rounds_and_the_output_earns_credit
 
     # The pump commits each stroke through GraphPump.act: the motor reads the
     # tree's native addresses (MotorNetwork.junctions), not live cognition.
-    model = _small_model(tmp_path, monkeypatch, rules="look done enqueue remember act")
+    # The scripted sequence requires the serial pump's four rounds per word.
+    model = _small_model(tmp_path, monkeypatch, rules="look done enqueue remember act",
+                         architecture={'fourCortices': 'false'})
     try:
         nominate(model, ("alpha", "beta"))
         assert len(_known_rows(model)) >= 2
