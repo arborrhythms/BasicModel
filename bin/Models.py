@@ -14695,8 +14695,9 @@ class BasicModel(BaseModel):
             ps._physical_slots = getattr(self.inputSpace, '_sentence_slots', None) is not None
             ps._staged_unit_bytes = analysis_input
             if _ss is None and self.word_brackets and torch.is_tensor(analysis_input):
-                ps._staged_unit_spans = cut.stage_units(
+                _spans_full = cut.stage_units(
                     ps._stem_bytes(analysis_input.shape[0]), padded=True)
+                ps._staged_unit_spans = _spans_full
             ps._staged_delimiter_values = (cut.delimiter_values(analysis_input.device)
                                            if hasattr(cut, 'delimiter_values') else None)
             if getattr(self, '_delivery_seated', None) is None and hasattr(ps, 'seat_bytes'):
@@ -14735,7 +14736,7 @@ class BasicModel(BaseModel):
             concepts_in = self._staged_concepts_in
             self._observe_word_units(analysis_input if _ss is not None else concepts_in, _spans_full)
             finish_members = self._observe_property_units(_ss)
-            self._pad_staged_unit_maps(_ss)
+            self._pad_staged_unit_maps(cut)
             self._ensure_pid_byte_table()
         if target_only:
             return in_sub

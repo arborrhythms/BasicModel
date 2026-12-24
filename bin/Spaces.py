@@ -20007,7 +20007,10 @@ class ConceptualSpace(Space):
         whole_band = fitted_wholes[0][..., int(whole_n_what):]
         has_part = (torch.arange(n_locations, device=rows.device)
                     < int(part_sources[0].shape[1])).reshape(1, n_locations, 1)
-        band = torch.where(has_part, part_band, whole_band)
+        # Structural containers have no independent WHERE/WHEN. The
+        # fitted part band already has zeros outside the part locations.
+        band = (part_band if whole_band.shape[-1] == 0 else
+                torch.where(has_part, part_band, whole_band))
         band = torch.where(active.reshape(B, 1, 1), band, torch.zeros_like(band))
         from OrderZero import read_word
         location_activations = read_word(
@@ -23235,6 +23238,7 @@ class WholeSpace(_BoundaryCut, nn.Module):
     """
 
     # The byte cut has no property table or independently trained codebook.
+    boundary_types = 'none'
     analysis_mode = 'meronomy'
 
     def __init__(self):
