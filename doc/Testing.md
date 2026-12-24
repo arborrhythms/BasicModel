@@ -21217,3 +21217,25 @@ Merged `fix/wholespace-review` (`42aee0ba08`: `max_wholes=8` cap in `ConceptualS
   - `age_gate`: **PASS** (`achieved_age = 1.0`, `177.79 s`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `next_barrier: age 1.5 Felix 10/11`).
   - `speed_gate`: **PASS** (**`STEADY 301.72 w/s`**, `+9.95 w/s` vs `291.77 w/s`, `291.89 w/s` overall, `9852` words in `33.752 s`, `0` graphs, `0` program_rebuilds, `0` mlx_rebuilds, `mlx_peak_mib = 3918.5`).
   - `SPEED_GATE_BEST_WPS` remains `306.29` (`95%` floor `290.98 w/s`).
+
+### Public-Debug Aging Harness Report (`feat/aging-harness`, `0d836d96e7`, 2026-12-23)
+
+Ran `test/aging_harness.py --model data/MM_early.xml --target 2.75 --epochs 2 --probe-beyond` on `ArborStudio.local` (strictly public `Teacher` / `Assessment` debug info; zero model internals touched; CPU unit & guard tests: `176 passed in 25.85 s`).
+
+- **Educate status:** `exhausted` at **certified age `1.0`** (`first_unmet = 'Felix'`, `attempts = {'one word': 1, 'test_echo_a_word_with_its_own_look': 1, 'Felix': 2}`).
+- **Baseline rows (0.70–2.75):**
+  - `0.70 one word`: `8/8 passed`
+  - `0.75 recognise a form`: `8/8 passed`
+  - `1.00 test_echo_a_word_with_its_own_look`: `19/19 passed`
+  - `1.50 Felix`: `10/11 failed` (`prompt_ignored:1`)
+  - `1.70 twenty words`: `20/20 passed`
+  - `1.75 test_echo_a_sentence_of_two_words`: `0/6 failed` (`nul_separator:6`)
+  - `2.00 Felix ran`: `0/2 failed` (`truncated_echo:2`)
+  - `2.25 what is cat ?`: `0/2 failed` (`truncated_echo:2`)
+  - `2.25 not`: `0/2 failed` (`truncated_echo:2`)
+  - `2.50 three-word lesson sentences`: `0/16 failed` (`truncated_echo:16`)
+  - `2.50 reading_two`: `0/4 failed` (`truncated_echo:4`)
+  - `2.75 This is Felix.`: `0/2 failed` (`prompt_ignored:2`)
+  - `2.75 cat is on mat`: `2/2 passed`
+- **Practice probes (+2 epochs each):**
+  - `Felix` `0/11` changed, `test_echo_a_sentence_of_two_words` `0/6` changed, `Felix ran` `0/2` changed, `what is cat ?` `0/2` changed, **`not` `2/2` changed** (still `0/2`), `three-word lesson sentences` `0/16` changed, `reading_two` `0/4` changed, `This is Felix.` `0/2` changed.
