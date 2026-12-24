@@ -271,3 +271,22 @@ def test_minimum_is_only_an_admission_floor(tmp_path, monkeypatch, floor, expect
     receipt = json.loads((out/'gate.json').read_text())
     assert receipt['next_barrier'] == dict(age=1.5, measures=['Felix'], status='failed')
     assert receipt['achieved_age'] == 1.
+
+
+def test_operator_age_table_matches_chart_and_execution_tiers():
+    from collections import Counter
+    import re
+    from Assessment import operator_order
+    from OperationSeats import OperatorTier, operator_tier
+    doc = (Path(__file__).resolve().parents[1]/'doc/ModelAge.md').read_text()
+    section = doc.split('### Current introduction schedule', 1)[1].split('### ', 1)[0]
+    found = []
+    for line in section.splitlines():
+        if not re.match(r'^\| [0-9]', line):
+            continue
+        age, wff, thinking = line.strip('|').split('|')
+        for cell, tier in ((wff, OperatorTier.WFF), (thinking, OperatorTier.THINKING)):
+            for name in re.findall(r'`([^`]+)`', cell):
+                assert operator_tier('lower' if name == 'lower_unary' else name) is tier
+                found.append((float(age), name))
+    assert Counter(found) == Counter(operator_order())

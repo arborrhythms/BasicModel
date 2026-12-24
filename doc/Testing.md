@@ -20228,6 +20228,18 @@ and counting answers. These are counts of input conflicts, not student
 failures. See the [assessment triage](ModelAge.md#next-barrier-and-assessment-triage).
 No ages or answer keys changed.
 
+### Uncapped assessment and operator schedule
+
+The saved 1.00 student reassessed on ArborStudio without a ceiling passed
+8/8, 8/8 and 19/19, then scored 10/11 at 1.50. The missing response was
+the text-only Felix naming question. This does not establish a developmental
+limit. At `fcc023aa1` the reload floor no longer caps instruction. The fresh
+uncapped run was stopped when the age-inappropriate task was identified.
+No completed acceptance result is claimed for that change. Keep early runs
+explicitly capped pending curriculum review. The CPU gate, documentation
+links and covers including the operator table check passed 188 tests in
+27.55 s. See the [prerequisite analysis](ModelAge.md#operator-ages-and-test-prerequisites).
+
 ### Earlier Stage 5 observations
 
 Before the deferral, `trace_bind_choice.py` and `stage5_round_trace.py`

@@ -26,7 +26,8 @@ Current countdown milestone: **Item 0.9** (transitioned from **Item 1.0** on 202
 
 ### Next barrier after 1.00
 
-- [x] Stop gate and reload at the requested complete age group (`ad6467513`). [Metal receipt](doc/Testing.md#age-ceiling-and-item-09-verification) shows 8/8 recall, 8/8 form recognition and 19/19 echo. Felix at 1.50 is unassessed.
+- [x] Measure the highest reproducible age in acceptance. Use 1.00 only as the reload floor. Reserve the [explicit ceiling](doc/Testing.md#age-ceiling-and-item-09-verification) for targeted runs. Uncapped assessment of the saved 1.00 student reached Felix at 1.50 and scored 10/11.
+- [ ] Use the [operator schedule and syntax audit](doc/ModelAge.md#operator-ages-and-test-prerequisites) to review each prompt and its context. Move the full Felix exchange out of early assessment before resuming unrestricted acceptance. Its placement remains unresolved. A chart opening is not evidence of mastery.
 - [ ] Isolate single-object perception and naming without a competing referent. The text-only Felix question lacks a perceived object. [Triage the chart and stage tasks](doc/ModelAge.md#next-barrier-and-assessment-triage) before treating a miss as the next learning barrier.
 - [ ] Disambiguate echo and counting in both practice and assessment. Run `test/audit_age_chart.py` to locate the conflicting presentations and decide whether to count punctuation.
 

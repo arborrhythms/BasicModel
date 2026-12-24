@@ -173,9 +173,68 @@ Assessed age tracks the highest row in [age-chart.json](../data/lessons/age-char
 | `1.75–5.00` (reading order / grammar) | **Partial** | `test_reading_pretraining.py` passes with held-out reading order; sentence-level `act()` emission remains open |
 | `6.00` (exclusive or) | **Pass** | Standing XOR gate ([test_mm_xor.py](../test/test_mm_xor.py)) |
 
+## Operator ages and test prerequisites
+
+A test belongs at the earliest stage where the student can understand the
+instruction, perform the intended operation and give the required response.
+List the operations needed for **each step**, including any supplied context.
+A task can introduce one new skill once its prerequisites have been demonstrated.
+If the age of a prerequisite is unknown, flag it for review.
+
+### Current introduction schedule
+
+These are the 55 names in the [chart](../data/lessons/age-chart.json)
+`opens` lists, grouped by [execution tier](../bin/OperationSeats.py).
+The numbers are curriculum settings, not child-development estimates.
+[Assessment](../bin/Assessment.py) reports the names associated with a
+passed age. The chooser can use operations earlier. A row's opening list
+does not tell us which operations the row tests.
+
+| Chart age | WFF operations | Thinking and control operations |
+| ---: | --- | --- |
+| 1.00 | `surface` | `enqueue`, `act` |
+| 1.50 | — | `symbolize`, `interpret` |
+| 1.75 | `modifier` | `bind`, `pending`, `swap`, `noun`, `verb` |
+| 2.00 | `not` | `recall`, `imagine` |
+| 2.50 | `part`, `whole` | — |
+| 2.75 | `add`, `conjunction`, `disjunction`, `intersection`, `union`, `nothing`, `everything` | `extend`, `intend`, `dequeue`, `remember`, `apply`, `cognize`, `conceptualize`, `visualize`, `parts`, `wholes` |
+| 3.00 | `subtract`, `complement`, `overlap`, `underlap`, `connected`, `boundary`, `internalIdentity`, `externalIdentity`, `referentialIdentity` | `measure` |
+| 3.75 | `non`, `define`, `is-a`, `has-a` | `lift`, `lower_unary`, `sign` |
+| 4.50 | `implies`, `multiply`, `divide` | `infer`, `intuit` |
+
+The initial echo lesson supplies `look`, `enqueue`, `done` and `act`.
+The grammar calls the `lower_unary` implementation `lower`. The registry
+also contains `assertPart`, `equal`, `generic`, `project`, `inferBackward`
+and `marker` without a chart age. The [grammar audit](plans/2026-12-23-operator-seat-audit.md)
+also includes `change`, `exist`, `gain`, `isEqual`, `isPart`, `isTrue`,
+`null`, `preposition`, `product`, `sum` and `synthesize` without ages.
+Do not assume these are available from birth.
+
+### Reading a test for its prerequisites
+
+| Presentation and intended task | Structure and demand | Placement decision |
+| --- | --- | --- |
+| Repeat “Felix” | Reproduce one form and stop. No referent is required. | Keep as a 1.00 echo. |
+| Repeat “This is Felix.” | Reproduce a sequence. The demonstrative can be copied without identifying an object. | Test ordered echo separately from comprehension. |
+| “This is Felix.” while pointing to an unfamiliar object | The demonstrative is the subject. The copula connects it to a proper name. Ground the point in perception, bind the referent and establish the naming relation. | Requires a perceived object and a new definition. Flag any placement before the chart introduces `define`. |
+| “What is this?” after that introduction | The interrogative requests the missing identification. Resolve the demonstrative again, retrieve the name and produce it. | The complete exchange inherits the definition step. On this schedule 3.75 is a lower bound for review, not a validated age. Text alone omits the pointing target. |
+| “What is this?” about an already named object | Same syntax. The naming relation already exists. The student must still locate the intended object, interpret the question and retrieve its name. | Evaluate separately from learning a name. The chart lacks a specific age for grounded pointing. |
+| “It barked” after two animals were introduced | Resolve the subject pronoun against two maintained identities using predicate knowledge. | Defer until single-reference resolution and the relevant predicate knowledge are established. |
+
+A useful check is to change the object while keeping the words fixed.
+If the expected answer changes, an echo test cannot measure the skill.
+Likewise, the word “is” alone cannot tell us whether a sentence defines
+a name, asserts membership or describes a property.
+
 ## Next barrier and assessment triage
 
-A gate stops at the requested age, including all its peer measures, on
+**Pending curriculum correction.** The current chart still presents the
+Felix exchange at 1.50. Use an explicit ceiling of 1.00 for early students
+until the inappropriate presentation is moved.
+
+Acceptance teaches and reassesses until a task stalls, a lesson is missing
+or the chart ends. Each assessment stops at the first incomplete age group,
+including its peer measures. Only an explicit `--target` caps the age on
 both the original student and reload. In `gate.json`, `next_barrier`
 identifies the first group above the certified age. **Unassessed** means
 the student has no score there. A failed or unavailable task has a
@@ -222,9 +281,13 @@ become chart prerequisites by appearing in the practice dictionary.
 
 ## Age admission
 
-Run `make age_gate` to check a fresh single-pump student against the historical 1.00
-certification. To choose a result directory or change the training
-budget, run the [Teacher](../bin/Teacher.py) directly.
+Run `make age_gate` to measure how far a fresh student gets. The 1.00
+minimum is a regression floor on reload. Training continues after that
+age with two attempts per unmet task. A passing gate can report an
+exhausted lesson. Check `achieved_age`, `next_barrier` and `scores` together.
+For measurement without a minimum, omit `--min-age 1.00` from the
+[Teacher](../bin/Teacher.py) command below. Use `--target 1.00` as well
+only for a deliberately capped diagnostic.
 
 ```sh
 .venv/bin/python bin/Teacher.py --gate --model data/MM_early.xml --min-age 1.00 --epochs 2 --output /tmp/age-run
