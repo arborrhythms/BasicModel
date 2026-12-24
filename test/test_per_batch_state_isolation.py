@@ -64,7 +64,7 @@ def _make_ws(batch=2, nSymbols=3, symbolDim=4, conceptDim=4, nPercepts=3):
     percept_space   = Spaces.PartSpace(inputShape, spaceShape, outputShape)
     concept_space   = Spaces.ConceptualSpace(inputShape, [nSymbols, conceptDim],
                                              [nSymbols, conceptDim])
-    symbolic_space  = Spaces.WholeSpace(inputShape, spaceShape, outputShape)
+    symbolic_space  = Spaces.PropertySpace(inputShape, spaceShape, outputShape)
     Language.TheGrammar._configured = False
     from memory_fixtures import working_symbol_store
     with pytest.MonkeyPatch.context() as patch:

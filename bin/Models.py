@@ -133,7 +133,7 @@ from typing import List
 from Spaces import ActiveEncoding, WhereEncoding, WhenEncoding, WhatEncoding, EventEncoding
 from Spaces import Basis, Tensor, Codebook, Embedding
 from Spaces import (SubSpace, SubSpaceView, guard_peer_views, Space, InputSpace,
-                    PartSpace, ModalSpace, ConceptualSpace, PropertySpace,
+                    PartSpace, ModalSpace, ConceptualSpace, PropertySpace, WholeSpace,
                     OutputSpace, ShortTermMemory)
 from Attention import BracketKeys
 # ``normalize_codebook_mode`` moved onto ``Space`` as a staticmethod
@@ -2142,7 +2142,7 @@ class BaseModel(Mereology, nn.Module):
         store = getattr(self.symbolSpace,"ltm_store",None)
         if store is not None:
             store.image_form_width = store.nDim if _derived is None else _derived.percept_event_width
-        if (_ws := getattr(self, "wholeSpace", None)) is not None:
+        if (_ws := getattr(self, "propertySpace", None)) is not None:
             # Same non-owning expansion seam for WholeSpace.insert_whole.
             object.__setattr__(_ws, "_model", self)
 
@@ -2403,7 +2403,7 @@ class BaseModel(Mereology, nn.Module):
         # cannot distinguish the legs.
         # Space construction (``self.create`` above) runs before this
         # knob is parsed, hence the post-hoc stamp.
-        if (_ss := getattr(self, "wholeSpace", None)) is not None:
+        if (_ss := getattr(self, "propertySpace", None)) is not None:
             object.__setattr__(_ss, '_symbolic_order', self.concept_order_limit)
             object.__setattr__(_ss, '_serial', self.word_brackets)
             object.__setattr__(_ss, '_priming_decay', self.priming_decay)
@@ -3548,7 +3548,7 @@ class BaseModel(Mereology, nn.Module):
 
     def _get_basis(self):
         """Return the WholeSpace property Basis, if available."""
-        ws = getattr(self, 'wholeSpace', None)
+        ws = getattr(self, 'propertySpace', None)
         if ws is None:
             return None
         return getattr(getattr(ws, 'subspace', None), 'basis', None)
@@ -3783,7 +3783,7 @@ class BaseModel(Mereology, nn.Module):
         Legacy configs retain the old WS envelope until explicitly migrated.
         """
         emb = self._get_embedding()
-        whole_space = getattr(self, 'wholeSpace', None)
+        whole_space = getattr(self, 'propertySpace', None)
         concept_space = getattr(self, 'conceptualSpace', None)
         conceptual_extras = (
             concept_space.vocab_extras() if concept_space is not None and hasattr(concept_space, 'vocab_extras') else None)
@@ -3955,7 +3955,7 @@ class BaseModel(Mereology, nn.Module):
 
         wholes = {}
         for i, ws in enumerate(list(
-                (self.wholeSpace,) if getattr(self, "wholeSpace", None) is not None else ())):
+                (self.propertySpace,) if getattr(self, "propertySpace", None) is not None else ())):
             entry = {}
             if hasattr(ws, 'property_extras'):
                 vocab_snapshot = ws.property_extras()
@@ -4245,7 +4245,7 @@ class BaseModel(Mereology, nn.Module):
             if callable(refresh):
                 refresh()
 
-        whole_spaces = list((self.wholeSpace,) if getattr(self, "wholeSpace", None) is not None else ())
+        whole_spaces = list((self.propertySpace,) if getattr(self, "propertySpace", None) is not None else ())
         whole_entries = extras.get("whole_properties") or {}
         for raw_i, entry in whole_entries.items():
             i = int(raw_i)
@@ -5160,7 +5160,7 @@ class BaseModel(Mereology, nn.Module):
         belongs to ConceptualSpace; WholeSpace receives property metadata.
         Retired WholeSpace word/META sidecars are discarded with a warning.
         """
-        whole_space = getattr(self, 'wholeSpace', None)
+        whole_space = getattr(self, 'propertySpace', None)
         concept_space = getattr(self, 'conceptualSpace', None)
         surface_owners = getattr(self, "conceptualSpaces", None) or [concept_space]
         for stage, payload in (extras.get("concept_word_surfaces") or {}).items():
@@ -5326,7 +5326,7 @@ class BaseModel(Mereology, nn.Module):
         ps_store = getattr(ps_space, "percept_store", None)
         if ps_store is None:
             return b""
-        ws = getattr(self, "wholeSpace", None)
+        ws = getattr(self, "propertySpace", None)
         return ps_store.reverse(vec, symbolic_space=getattr(self, 'conceptualSpace', None))
 
     def _decode_reconstructed_inputs(self, recon, originals):
@@ -5579,7 +5579,8 @@ class BasicModel(BaseModel):
 
     @property
     def wholeSpace(self):
-        return getattr(self, 'propertySpace', None)
+        properties = getattr(self, 'propertySpace', None)
+        return properties if properties is not None else getattr(self, '_structural_wholes', None)
 
     @wholeSpace.setter
     def wholeSpace(self, value):
@@ -6748,7 +6749,7 @@ class BasicModel(BaseModel):
         # codebook, and the terminal stamps its OWN unity selections on
         # both paths (per-stage on parallel, terminal-only on serial) --
         # the other stages' stamps are private-quantizer rows and dropped.
-        ws_c = getattr(self, "wholeSpace", None)
+        ws_c = getattr(self, "propertySpace", None)
         if ws_c is not None:
             idx = getattr(ws_c, "_stage0_indices", None)
             if torch.is_tensor(idx):
@@ -6768,7 +6769,7 @@ class BasicModel(BaseModel):
         if cs0 is not None:
             cs0.project_priming_to_towers(
                 getattr(self, "perceptualSpace", None),
-                getattr(self, "wholeSpace", None),
+                getattr(self, "propertySpace", None),
                 batch=self._priming_batch_size())
 
     def _prime_sentence_symbols(self, sid):
@@ -6880,7 +6881,7 @@ class BasicModel(BaseModel):
             surface_present=present, primitive_support=support)
         from FormCentroids import candidates as candidate_wholes
         self._sentence_primed_bank = replace(self._sentence_primed_bank,
-            form_wholes=candidate_wholes(self.wholeSpace, self._sentence_primed_bank, owner=owner))
+            form_wholes=candidate_wholes(self.propertySpace, self._sentence_primed_bank, owner=owner))
         self._sentence_priming_written = True
 
     @torch.no_grad()
@@ -6929,7 +6930,7 @@ class BasicModel(BaseModel):
 
         # 5. Run the consistency report and cache any clarification
         # messages on the model for the serve layer to expose.
-        basis = getattr(getattr(self.wholeSpace, 'subspace', None),
+        basis = getattr(getattr(self.propertySpace, 'subspace', None),
                         'basis', None)
         try:
             score, contradictions = truth_layer.consistency(
@@ -7889,7 +7890,7 @@ class BasicModel(BaseModel):
 
     def _enable_fullgraph_perception(self, compile_fn):
         """Compile the native word reads at their tensor-only boundaries."""
-        ps, ws = self.perceptualSpace, self.wholeSpace
+        ps, ws = self.perceptualSpace, self.propertySpace
         object.__setattr__(ps, 'chunk_parts', compile_fn(
             ps.chunk_parts, verbose=True, fullgraph=True))
         object.__setattr__(ws, 'compute_word_property_event', compile_fn(
@@ -8613,7 +8614,7 @@ class BasicModel(BaseModel):
         """Freeze meanings and centroids before the first lexical bank is staged."""
         if getattr(self, '_sentence_codes_snapshotted', False):
             return
-        if (whole := getattr(self, "wholeSpace", None)) is not None:
+        if (whole := getattr(self, "propertySpace", None)) is not None:
             whole.subspace.what.begin_forward()
         identity = getattr(getattr(self.perceptualSpace, 'percept_store', None), 'identity', None)
         if identity is not None and identity.property_width and whole is not None:
@@ -8878,18 +8879,19 @@ class BasicModel(BaseModel):
                     capacity = capacity[0], SlotCounts(capacity[1], slots)
                 self.inputSpace._staged_capacity = capacity
             self._delivery_seated = delivery[0]
-            ws = getattr(self, 'wholeSpace', None)
+            ws = self.wholeSpace
             # Property declaration changes the grouping used by the cut.
             # Admit only the bytes delivered to the analysis stem and take
             # the candidate observation after that declaration.
-            if hasattr(ws, 'admit_property_bytes'):
+            if hasattr(ws, 'boundary_observation'):
                 width = 1 << (delivery[2] + 1).bit_length()
                 if self.inputSpace.byte_mode:
                     width = min(width, self.inputSpace.outputShape[0])
                 surface = delivery[0][..., :width]
                 if getattr(self.inputSpace, '_sentence_slots', None) is not None:
                     surface = surface.flatten(0, 1)[:, None]
-                ws.admit_property_bytes(surface.long().clamp(0, 255))
+                if hasattr(ws, 'admit_property_bytes'):
+                    ws.admit_property_bytes(surface.long().clamp(0, 255))
                 cuts = None
                 if (not getattr(ws, '_online_learning_frozen', False)
                         and float(getattr(ws, 'boundary_learning_rate', 0.) or 0.) > 0.):
@@ -10386,7 +10388,7 @@ class BasicModel(BaseModel):
                     built += 1
             for width, module in table.items():
                 state.setdefault(f"{prefix}{width}{suffix}", torch.zeros_like(module.weight))
-            ws = getattr(self, "wholeSpace", None)
+            ws = getattr(self, "propertySpace", None)
             symbol_width = str(int(getattr(
                 getattr(ws, "subspace", None), "muxedSize", 0) or 0))
             alias_width = (symbol_width if symbol_width in table else
@@ -12159,7 +12161,13 @@ class BasicModel(BaseModel):
             return  # the canonical word boundary already calls interpret
         self.inputSpace._ar_word_concept_ids = None
         self._stage_mixing_grammar_leaf_mask()
-        ps, ws, owner = self.perceptualSpace, self.wholeSpace, self._concept_owner()
+        ps, ws, owner = self.perceptualSpace, getattr(self, 'propertySpace', self.wholeSpace), self._concept_owner()
+        def native_percepts():
+            if ws is None:
+                return ids, spans, None, raw, None
+            positions, _ = ws.concept_evidence_layout(raw, int(ws.inputShape[0]))
+            return ids, spans, getattr(ws.subspace.what, 'primitive_properties', None), raw, positions
+
         fi = getattr(ps, '_forward_input', None) or {}
         raw = self._staged_concepts_in
         ids = fi.get('native_indices', fi.get('indices'))
@@ -12194,9 +12202,7 @@ class BasicModel(BaseModel):
                     at = (~present).long().argsort(dim=1, stable=True)[:, :width]
                     brackets = bounds.gather(1, at[..., None].expand(-1, -1, 2))
                     self._reading_word_extents = torch.where(present.gather(1, at)[..., None], brackets, 0)
-                    positions, _ = ws.concept_evidence_layout(raw, int(ws.inputShape[0]))
-                    self._reading_word_percepts = (ids, spans,
-                        getattr(ws.subspace.what, 'primitive_properties', None), raw, positions)
+                    self._reading_word_percepts = native_percepts()
                 return
             extents, observations = reading
         else:
@@ -12223,9 +12229,7 @@ class BasicModel(BaseModel):
         if not width:
             return
         brackets = spans.new_tensor([row + [(0, 0)] * (width - len(row)) for row in extents])
-        positions, _ = ws.concept_evidence_layout(raw, int(ws.inputShape[0]))
-        self._reading_word_percepts = (ids, spans,
-            getattr(ws.subspace.what, 'primitive_properties', None), raw, positions)
+        self._reading_word_percepts = native_percepts()
         self._reading_word_extents = brackets
 
     def _legacy_word_witnesses(self, raw, ids, spans, attention):
@@ -12289,7 +12293,7 @@ class BasicModel(BaseModel):
             attention = getattr(self, '_attention_words', None)
             isp._ar_grammar_leaf_mask = leaves if attention is None else leaves & attention.accepted
             return
-        whole_space = getattr(self, 'wholeSpace', None)
+        whole_space = getattr(self, 'propertySpace', None)
         values = (whole_space.delimiter_values().to('cpu')
                   if hasattr(whole_space, 'delimiter_values') else torch.zeros(256, dtype=torch.bool))
         texts = percepts.get('word_texts')
@@ -12520,10 +12524,11 @@ class BasicModel(BaseModel):
         isp = getattr(self, "inputSpace", None)
         if isp is None:
             return None
-        ws = getattr(self, "wholeSpace", None)
+        ws = getattr(self, "propertySpace", None)
         if ws is not None:
             object.__setattr__(ws, "_staged_word_primitive_counts", None)
             object.__setattr__(ws, "_staged_word_property_spans", None)
+        isp._ar_structural_wholes = None
         isp._ar_word_concept_rows = None
         isp._ar_word_concept_ids = None
         isp._ar_word_concept_orders = None
@@ -12698,7 +12703,18 @@ class BasicModel(BaseModel):
         isp._ar_part_reference_vectors = F.pad(
             part_vectors[..., :int(ps.nWhat)],
             (0, max(0, int(ps.nWhat) - int(part_vectors.shape[-1]))))
-        if ws is None:
+        identity = getattr(getattr(ps, 'percept_store', None), 'identity', None)
+        structural = getattr(identity, 'structural_wholes', None)
+        if structural is not None:
+            events = structural.stage(identity, parts)
+            visible = active & (parts >= 0).any(-1) & (~part_mask.bool() | (parts >= 0)).all(-1)
+            if 'pool_visible' in ps_fwd:
+                exposed = ps_fwd['pool_visible'][:, :W]
+                visible = visible & F.pad(exposed, (0, W - exposed.shape[1]))
+            isp._ar_structural_wholes = torch.where(visible[..., None], events, 0.).to(part_vectors)
+            isp._ar_whole_reference_vectors = basic.boundary_rows(
+                whole_codes, valid=roles == 1, role=1, candidates=boundary_percepts)
+        elif ws is None:
             isp._ar_whole_reference_vectors = part_vectors[..., :0]
         else:
             whole_vectors = basic.boundary_rows(whole_codes, valid=roles == 1, role=1, candidates=boundary_percepts)
@@ -14568,10 +14584,11 @@ class BasicModel(BaseModel):
         # the spans on the shared WholeSpace for the stage-0 evidence
         # (pure tensor reads inside the compiled body). byte mode parks
         # None (uniform-region pooling needs no spans).
-        _ss = getattr(self, "wholeSpace", None)
+        _ss = getattr(self, "propertySpace", None)
         analysis_input = concepts_in
         finish_members = None
-        if _ss is not None:
+        cut = self.wholeSpace
+        if cut is not None:
             if delivered is not None and torch.is_tensor(analysis_input):
                 # No observed byte lies beyond the admitted extent. Keep two
                 # zeros so a trailing pad run cannot become a singleton.
@@ -14587,11 +14604,12 @@ class BasicModel(BaseModel):
                     _spans = _ss.stage_analysis_spans(analysis_input, padded=_pad_spans, admitted=True)
                 else:
                     _spans = _ss.stage_analysis_spans(analysis_input, padded=_pad_spans)
-            if hasattr(_ss, "observe_boundaries") and not target_only:
+            if hasattr(cut, "observe_boundaries") and not target_only:
                 if admitted and cuts[1] is not None:
-                    _ss._apply_boundary_observation(cuts[1])
+                    cut._apply_boundary_observation(cuts[1])
                 else:
-                    _ss.observe_boundaries(analysis_input)
+                    cut.observe_boundaries(analysis_input)
+        if _ss is not None:
             _kinds = getattr(_ss, "_staged_analysis_kinds", None)
             # Preserve the complete eager cut for diagnostics. The live
             # WS kernel has exactly inputShape[0] locations and already
@@ -14647,10 +14665,10 @@ class BasicModel(BaseModel):
             ps._physical_slots = getattr(self.inputSpace, '_sentence_slots', None) is not None
             ps._staged_unit_bytes = analysis_input
             if _ss is None and self.word_brackets and torch.is_tensor(analysis_input):
-                from Meronomy import percept_span_table
-                ps._staged_unit_spans = percept_span_table(ps._stem_bytes(analysis_input.shape[0]))
-            ps._staged_delimiter_values = (_ss.delimiter_values(analysis_input.device)
-                                           if hasattr(_ss, 'delimiter_values') else None)
+                ps._staged_unit_spans = cut.stage_units(
+                    ps._stem_bytes(analysis_input.shape[0]), padded=True)
+            ps._staged_delimiter_values = (cut.delimiter_values(analysis_input.device)
+                                           if hasattr(cut, 'delimiter_values') else None)
             if getattr(self, '_delivery_seated', None) is None and hasattr(ps, 'seat_bytes'):
                 # No delivery was seated before the sentence; its surfaces were read here.
                 ps.seat_bytes(getattr(self.inputSpace, '_analyse_surfaces', None) or ())
@@ -14777,7 +14795,7 @@ class BasicModel(BaseModel):
         self._staged_in_sub = None
         self._staged_concepts_in = None
         self._active_compiled_step = None
-        if (_ss := getattr(self, "wholeSpace", None)) is not None:
+        if (_ss := getattr(self, "propertySpace", None)) is not None:
             _ss._staged_analysis_spans = None
             _ss._staged_analysis_kinds = None
             _ss._staged_analysis_spans_full = None
@@ -16523,6 +16541,8 @@ class BasicModel(BaseModel):
             self._clear_recall_history()
         if not hard_eos:
             return
+        if any(hard_eos) and getattr(self, '_structural_wholes', None) is not None:
+            self._structural_wholes.Reset()
         links = getattr(getattr(self, 'mtm', None), 'bind_links', None)
         if links is not None and hasattr(links, '_scorer'):
             ended = [b for b, done in enumerate(hard_eos) if done and b < links.batch_size]
@@ -17747,7 +17767,7 @@ class BasicModel(BaseModel):
         self.opening_everything = TheXMLConfig.get("architecture.openingEverything", default=True)
         self.world_model_inversion = TheXMLConfig.get("architecture.worldModelInversion", default=True)
         # Summit issues perception and motor commands alongside grammar.
-        self.property_space = bool(TheXMLConfig.get("architecture.propertySpace", default=True))
+        self.property_space = bool(TheXMLConfig.get("architecture.propertySpace", default=False))
         self.rounds_per_unit = 2 if TheXMLConfig.get("architecture.fourCortices", default=True) else 4
         self.two_way_pump = (TheXMLConfig.get("architecture.twoWayPump", default=False)
                              or TheXMLConfig.get("architecture.fourCortices", default=True))
@@ -18221,6 +18241,12 @@ class BasicModel(BaseModel):
                     self.propertySpace.quantize = False
                 else:
                     self.propertySpace = None
+                    self._structural_wholes = WholeSpace()
+                    identity = getattr(self.perceptualSpace.percept_store, 'identity', None)
+                    self._structural_wholes.nWhat = self.perceptualSpace.basic_percepts.width
+                    object.__setattr__(self._structural_wholes, '_model', self)
+                    if identity is not None:
+                        object.__setattr__(identity, 'structural_wholes', self._structural_wholes)
             # ConceptualSpace.wholeSpace_ref resolves to model.wholeSpace via @property.
             self.conceptualSpaces.append(cs)
 
@@ -18407,7 +18433,7 @@ class BasicModel(BaseModel):
         # Stage-1.B paired-row contract this ref used to serve
         # (``insert_paired_word`` on PS-side OOV inserts) was RETIRED in
         # Step 3 of the 2026-06-10 symbolic-iteration plan.
-        terminal_ss = self.wholeSpace
+        terminal_ss = self.propertySpace
         emb = getattr(self.perceptualSpace, 'vocabulary', None)
         if terminal_ss is not None and isinstance(emb, Embedding):
             object.__setattr__(emb, 'wholeSpace_ref', terminal_ss)
@@ -18451,13 +18477,13 @@ class BasicModel(BaseModel):
         # compose/decompose routes through ``self.symbolSpace``.
         from Language import SymbolSubSpace
         self.ltm = SymbolSubSpace.build_ltm_store(
-            self.perceptualSpace, self.conceptualSpace, self.wholeSpace)
+            self.perceptualSpace, self.conceptualSpace, self.propertySpace)
         attention = self.attention
         self.symbolSpace = SymbolSpace(
             attention=attention,
             perceptualSpace=self.perceptualSpace,
             conceptualSpace=self.conceptualSpace,
-            wholeSpace=self.wholeSpace,
+            wholeSpace=self.propertySpace,
             nPercepts=nPercepts,
             nConcepts=nPercepts,
             nSymbols=nSymbols,
@@ -18710,7 +18736,7 @@ class BasicModel(BaseModel):
         2026-05-26-two-loop-pi-sigma-substrate.md). Reverse-pass
         consumers read the terminal C-space_role idea from
         ``self.conceptualSpace.stm.snapshot()``; ``symbol_states`` is
-        rebuilt by iterating ``[self.wholeSpace]`` directly.
+        rebuilt by iterating ``[self.propertySpace]`` directly.
         ``self.symbol_cache`` is a property returning the terminal
         WholeSpace's ``.subspace`` — same role as before, no longer
         a CachePoint module and no longer a per-stage list lookup.
@@ -19903,7 +19929,7 @@ class BasicModel(BaseModel):
         the per-stage ``_cs_cache`` / ``_ws_cache`` capture lists —
         no per-forward reallocation here either; the terminal C-space_role
         idea lives on ``stm`` (cleared above), and the terminal
-        symbolic subspace is the persistent ``self.wholeSpace
+        symbolic subspace is the persistent ``self.propertySpace
         .subspace`` (overwritten in place by each ``ws.forward``).
 
         Returns ``(stm, N_target, word_carrier, in_event)`` -- the
@@ -20021,7 +20047,7 @@ class BasicModel(BaseModel):
         move). ``None`` un-stamps (the law falls back to the legacy
         ``serial_mode`` read)."""
         for sp in (getattr(self, 'perceptualSpace', None),
-                   getattr(self, 'wholeSpace', None)):
+                   getattr(self, 'propertySpace', None)):
             if sp is not None:
                 sp.serial_pump = flag
 
@@ -20418,19 +20444,22 @@ class BasicModel(BaseModel):
         # or scheduler state is captured on that compatibility path.
         ps_input = (word_sub if torch.compiler.is_compiling()
                     else word_sub.view())
+        def whole_at_step():
+            if isinstance(ws, WholeSpace):
+                staged = getattr(isp, '_ar_structural_wholes', None)
+                if staged is not None:
+                    return ws.carrier(word_column(staged, p)[:, None])
+                return ws.carrier(word_sub.materialize().new_zeros(len(p), 1, ws.nWhat))
+            return (ws.forward(_unity) if _unity is not None else
+                    self._zero_symbol_subspace(ws, word_sub))
+
         if _peer_guard:
             with guard_peer_views(ps_input):
                 PS_base = ps.forward(ps_input)
-                WS_base = (
-                    ws.forward(_unity)
-                    if _unity is not None
-                    else self._zero_symbol_subspace(ws, word_sub))
+                WS_base = whole_at_step()
         else:
             PS_base = ps.forward(ps_input)
-            WS_base = (
-                ws.forward(_unity)
-                if _unity is not None
-                else self._zero_symbol_subspace(ws, word_sub))
+            WS_base = whole_at_step()
         PS_sub = PS_base
         # Retain one PartSpace result per word so post-loop loss/reverse
         # readers see a word-aligned slab instead of only the last iteration.
@@ -20912,7 +20941,7 @@ class BasicModel(BaseModel):
                 not in ("per-word", "both")):
             return False
         isp = self.inputSpace
-        ws = self.wholeSpace
+        ws = self.propertySpace
         cs = self.conceptualSpace
         stm = getattr(cs, "stm", None)
         if stm is None:
@@ -20935,13 +20964,16 @@ class BasicModel(BaseModel):
             getattr(isp, "_ar_part_reference_vectors", None),
             getattr(isp, "_ar_whole_reference_vectors", None),
             getattr(isp, "_ar_order_zero_reading", None),
-            getattr(isp, "_ar_whole_reference_presence", None),
             getattr(isp, "_sentence_end_mask", None),
             getattr(isp, "_sentence_present_mask", None),
-            getattr(ws, "_staged_word_primitive_counts", None),
             getattr(stm, "_buffer", None),
             getattr(stm, "_depth", None),
         )
+        if ws is None:
+            required += (getattr(isp, '_ar_structural_wholes', None),)
+        else:
+            required += (getattr(isp, '_ar_whole_reference_presence', None),
+                         getattr(ws, '_staged_word_primitive_counts', None))
         if not all(torch.is_tensor(value) for value in required):
             return False
         slab, active = required[:2]
@@ -21135,7 +21167,7 @@ class BasicModel(BaseModel):
 
     def _project_sentence_parameters(self, optimizer=None):
         with torch.no_grad():
-            subspace = getattr(self.wholeSpace, 'subspace', None)
+            subspace = getattr(self.propertySpace, 'subspace', None)
             primitives = getattr(getattr(subspace, 'what', None), 'primitive_properties', None)
             if primitives is not None:
                 primitives.project(optimizer=optimizer)
@@ -23235,7 +23267,7 @@ class BasicModel(BaseModel):
         width = int(width)
         isp = self.inputSpace
         ps = self.perceptualSpace
-        ws = self.wholeSpace
+        ws = self.propertySpace
         cs = self.conceptualSpace
         ss = self.symbolSpace
         stm = cs.CSLang
@@ -23316,9 +23348,12 @@ class BasicModel(BaseModel):
                 isp._ar_word_object_orders = object_orders
 
         percept_dim = int(ps.subspace.muxedSize)
-        whole_dim = int(ws.subspace.muxedSize) if ws is not None else 0
-        whole_locations = int(ws.inputShape[0]) if ws is not None else 0
-        whole_what = int(ws.nWhat) if ws is not None else 0
+        structural = getattr(isp, '_ar_structural_wholes', None)
+        has_wholes = ws is not None or structural is not None
+        whole_dim = int(ws.subspace.muxedSize) if ws is not None else (
+            int(structural.shape[-1]) if structural is not None else 0)
+        whole_locations = int(ws.inputShape[0]) if ws is not None else int(has_wholes)
+        whole_what = int(ws.nWhat) if ws is not None else whole_dim
         n_locations = int(cs.outputShape[0])
         reducer = self._stm_reducer()
         interpretation = self._concept_owner().interpret
@@ -23530,7 +23565,8 @@ class BasicModel(BaseModel):
             local_mask = _gather_word(part_mask, index)
             local_offsets = _gather_word(part_offsets, index)
             if ws is None:
-                return ps.chunk_parts(local_ids, local_mask, local_offsets), zero_whole
+                whole = _gather_word(structural, index) if structural is not None else zero_whole
+                return ps.chunk_parts(local_ids, local_mask, local_offsets), whole
             local_properties = _gather_word(
                 word_property_weights, index).reshape(
                     B, whole_locations, int(word_property_weights.shape[-1]))
@@ -23559,7 +23595,7 @@ class BasicModel(BaseModel):
             evidence, evidence_mask = cs.percept_code_evidence(
                 part_sources[-1], whole_sources[-1],
                 _gather_word(part_reference_vectors, index).squeeze(1),
-                _gather_word(whole_reference_vectors, index).squeeze(1) if ws is not None else None,
+                _gather_word(whole_reference_vectors, index).squeeze(1) if has_wholes else None,
                 local_roles, row_gate.reshape(B),
                 part_n_what=int(ps.nWhat), whole_n_what=whole_what,
                 whole_presence=(_gather_word(whole_reference_presence, index).squeeze(1)
@@ -23574,7 +23610,7 @@ class BasicModel(BaseModel):
             next_percept_slab = self._tensor_write_word_column(
                 current_cs_sub[1], index, percept)
             next_whole = (torch.where(row_gate.unsqueeze(-1), whole, current_cs_sub[2])
-                          if ws is not None else current_cs_sub[2].clone())
+                          if has_wholes else current_cs_sub[2].clone())
 
             (event, orders, row, activation,
              _unused_symbol, _unused_validity,
@@ -23596,7 +23632,7 @@ class BasicModel(BaseModel):
                             torch.stack(part_sources, dim=1), current_cs_sub[3]),
                 torch.where(row_gate.reshape(B, 1, 1, 1),
                             torch.stack(whole_sources, dim=1), current_cs_sub[4])
-                if ws is not None else current_cs_sub[4].clone(),
+                if has_wholes else current_cs_sub[4].clone(),
                 torch.where(row_gate, local_codes, current_cs_sub[5]),
                 torch.where(row_gate, local_roles, current_cs_sub[6]),
                 torch.where(row_gate.unsqueeze(-1), evidence, current_cs_sub[7]),
@@ -25329,7 +25365,7 @@ class BasicModel(BaseModel):
                   ``_cs_cache`` capture lists were retired by Stage
                   1.F of doc/plans/2026-05-26-two-loop-pi-sigma-
                   substrate.md — terminal STM owns the C-space_role idea
-                  and ``self.wholeSpace`` own the per-stage
+                  and ``self.propertySpace`` own the per-stage
                   symbolic state).
           head -> ``outputSpace``; result event ``[B, N, predDim]``.
 
@@ -25367,7 +25403,7 @@ class BasicModel(BaseModel):
         # Skip the detach for codebook-bearing slots (``getW`` returns
         # the 2-D Parameter, which detach would clobber).
         for sp in (self.perceptualSpace, self.conceptualSpace,
-                   self.wholeSpace):
+                   self.propertySpace):
             if sp is None:
                 continue
             sub = sp.subspace
@@ -25636,7 +25672,7 @@ class BasicModel(BaseModel):
         # atom-index path when no source text is reachable.
         per_leaf_text = None
         try:
-            sym_sub = self.wholeSpace.subspace
+            sym_sub = self.propertySpace.subspace
             in_sub = self.inputSpace.subspace
             # Spec doc/specs/2026-05-21-subspace-slot-architecture.md
             # Reader API: ``materialize(mode='what')`` is the per-batch
@@ -25708,7 +25744,7 @@ class BasicModel(BaseModel):
 
         cat_ids = None
         try:
-            sym_sub = self.wholeSpace.subspace
+            sym_sub = self.propertySpace.subspace
             what = getattr(sym_sub, 'what', None)
             cat_ids = getattr(what, 'category_ids', None) if what else None
         except Exception:
@@ -25848,7 +25884,7 @@ class BasicModel(BaseModel):
         Returns the WS-tower boosts (or ``None``).
         """
         ps = getattr(self, 'perceptualSpace', None)
-        ws = getattr(self, 'wholeSpace', None)
+        ws = getattr(self, 'propertySpace', None)
         if ps is not None and hasattr(ps, 'set_intent'):
             ps.set_intent(intent, gain=gain)
         ws_boosts = None

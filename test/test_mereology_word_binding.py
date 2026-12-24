@@ -1,6 +1,6 @@
 """Word/object binding and taxonomy belong to the native concept inventory."""
 import pytest
-from Spaces import WholeSpace, _concept_alloc_of
+from Spaces import PropertySpace, _concept_alloc_of
 from test_word_interpretation import _operator
 from nomination_fixtures import recurrent_word
 
@@ -42,5 +42,5 @@ def test_taxonomy_and_word_resolution_are_native_not_wholespace_forwarders(monke
     assert interpret.forward(word) == obj
     monkeypatch.setattr(cs, 'taxonomy_children', lambda *a: pytest.fail('taxonomy walk during translation'))
     assert cs.definitions.deref(word) == obj
-    assert not hasattr(WholeSpace, 'taxonomy_children')
-    assert not hasattr(WholeSpace, 'insert_meta')
+    assert not hasattr(PropertySpace, 'taxonomy_children')
+    assert not hasattr(PropertySpace, 'insert_meta')

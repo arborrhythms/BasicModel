@@ -19,7 +19,7 @@ import torch
 import Spaces
 from Layers import (PropertyTilingLayer, char_class_region,
                     LETTER, DIGIT, WHITESPACE, PUNCT, WORD)
-from Spaces import Codebook, WholeSpace
+from Spaces import Codebook, PropertySpace
 from Layers import RunStructureLayer
 from test_basicmodel import _populate_test_config
 
@@ -34,7 +34,7 @@ def _whole_space(nS=128):
         nInput=nP, nPercepts=nP, nConcepts=nS, nSymbols=nS,
         nWords=nS, nOutput=nS, nWhere=0, nWhen=0,
     )
-    return WholeSpace([nP, _D], [nS, _D], [nS, _D])
+    return PropertySpace([nP, _D], [nS, _D], [nS, _D])
 
 
 # "ab 12!" -> letters, space, digits, punctuation in one row.
@@ -134,28 +134,28 @@ _U = torch.tensor([[97, 98, 32, 49, 50, 32, 99, 100]])      # "ab 12 cd"
 
 
 def test_property_spans_letter_runs():
-    spans = WholeSpace.property_spans(None, _U, [LETTER])
+    spans = PropertySpace.property_spans(None, _U, [LETTER])
     assert spans[0].tolist() == [[0, 2], [6, 8]]             # "ab", "cd"
 
 
 def test_property_spans_digit_runs():
-    spans = WholeSpace.property_spans(None, _U, [DIGIT])
+    spans = PropertySpace.property_spans(None, _U, [DIGIT])
     assert spans[0].tolist() == [[3, 5]]                     # "12"
 
 
 def test_property_spans_or_union_runs():
-    spans = WholeSpace.property_spans(None, _U, [LETTER, DIGIT])
+    spans = PropertySpace.property_spans(None, _U, [LETTER, DIGIT])
     assert spans[0].tolist() == [[0, 2], [3, 5], [6, 8]]     # letters OR digits
 
 
 def test_property_spans_feed_run_structure():
-    spans = WholeSpace.property_spans(None, _U, [LETTER])
+    spans = PropertySpace.property_spans(None, _U, [LETTER])
     out = RunStructureLayer()(spans.to(torch.float32))
     assert int(out["n_runs"][0]) == 2                        # two letter runs
 
 
 def test_property_spans_none_passthrough():
-    assert WholeSpace.property_spans(None, None, [LETTER]) is None
+    assert PropertySpace.property_spans(None, None, [LETTER]) is None
 
 
 # -- A4: record_property_meronomy (run-span instances -> class TYPE + raise) --

@@ -130,7 +130,7 @@ def test_raw_analysis_layout_clips_regions_to_observed_input():
     raw = torch.zeros(4, 1, 4096, dtype=torch.long)
     for row, text in enumerate((b'hello world', b'bye', b'', b'a' * 600)):
         raw[row, 0, :len(text)] = torch.tensor(list(text), dtype=torch.long)
-    positions, extents = Spaces.WholeSpace.concept_evidence_layout(
+    positions, extents = Spaces.PropertySpace.concept_evidence_layout(
         SimpleNamespace(), raw, 8)
     expected = torch.zeros(4, 4096, 2, dtype=torch.long)
     for row, length in enumerate((11, 3, 0, 600)):

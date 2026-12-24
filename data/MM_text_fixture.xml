@@ -16,6 +16,7 @@
        production code. -->
   <architecture>
     <basicFullMatrices>true</basicFullMatrices>
+    <propertySpace>true</propertySpace>
     <!-- This fixture exercises the explicitly taught character classes. -->
     <perceptsFromIgnoto>false</perceptsFromIgnoto>
     <omissionTarget>1</omissionTarget>

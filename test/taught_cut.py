@@ -114,6 +114,8 @@ def teach(model):
 
 
 def _members(ws):
+    if not hasattr(ws.subspace, 'what') or not hasattr(ws.subspace.what, 'primitive_properties'):
+        return torch.empty((0, 256), dtype=torch.bool)
     return (ws.subspace.what.primitive_properties.coefficients().detach().to('cpu') > .5)
 
 

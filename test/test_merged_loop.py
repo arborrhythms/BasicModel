@@ -17,17 +17,17 @@ import warnings
 
 import torch
 
-from Spaces import WholeSpace
+from Spaces import PropertySpace
 
 
 def test_symbolicspace_empty_state_is_callable():
     """Used to seed ``ws`` in the unified loop."""
-    assert callable(getattr(WholeSpace, "empty_state", None))
+    assert callable(getattr(PropertySpace, "empty_state", None))
 
 
 def test_symbolicspace_empty_state_shape():
     """empty_state returns zeros of shape [batch, nOutput, nDim]."""
-    space = WholeSpace.__new__(WholeSpace)
+    space = PropertySpace.__new__(PropertySpace)
     space.outputShape = (5, 7)
     state = space.empty_state(batch=3)
     assert tuple(state.shape) == (3, 5, 7)

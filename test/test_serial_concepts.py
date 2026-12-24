@@ -34,8 +34,8 @@ def fixture():
         _staged_concepts_in=torch.tensor([[[120, 32, 99, 32, 121, 32, 99]]]))
     # As a built WholeSpace: the analysis's spans and the whole input's bracket.
     from types import MethodType
-    from Spaces import WholeSpace
-    model.wholeSpace.concept_evidence_layout = MethodType(WholeSpace.concept_evidence_layout, model.wholeSpace)
+    from Spaces import PropertySpace
+    model.wholeSpace.concept_evidence_layout = MethodType(PropertySpace.concept_evidence_layout, model.wholeSpace)
     return cs, rows, model
 
 

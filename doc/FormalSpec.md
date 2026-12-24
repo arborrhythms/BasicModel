@@ -46,8 +46,8 @@ The default reference configuration uses a single sparse graph with downward att
 | Space | Coordinates | Nature | Role |
 | --- | :---: | --- | --- |
 | Input Space | `.where`, `.when` | Extensional | Raw sensory stream stamped with place and onset |
-| PartSpace (WholeSpace) | `.where`, `.when` | Extensional | Bottom-up synthesis of ordered parts |
-| PropertySpace | `.where`, `.when` | Extensional | Top-down analysis by primitive properties |
+| PartSpace | `.where`, `.when` | Extensional | Bottom-up synthesis of ordered parts |
+| WholeSpace | `.where`, `.when` | Extensional | Enclosing chunks by default, or primitive properties through PropertySpace |
 | Conceptual Space | One basis per order | Truth space | Holds concept codes and paired activations |
 | Symbol Space | References into conceptual orders | Symbolic host | Reads symbols and supports grammatical operations on located arguments |
 | Output Space | None (terminal) | Terminal | Emitted answer or action target |
@@ -67,9 +67,15 @@ Human experience has five dimensions in this model. Three locate an event in spa
 
 #### 2.1.1 `.what` — Parts and properties
 
-PartSpace holds both parts and the wholes they form, so WholeSpace is another name for PartSpace. In *Cat*, PartSpace records the letters *C*, *a*, *t* in order and the word they form. PropertySpace reads the same field and identifies a run of three letters and an initial capital.
+PartSpace and WholeSpace supply the two bounds of the same percept. For
+example, a stored `at` can have `a` and `t` as constituents and `cat` as a
+containing form. A form never supplies its own proper container.
 
-`architecture.propertySpace` defaults to true. When disabled, PartSpace still reads its units, and property analysis must add no graph nodes or runtime work. See [Spaces](Spaces.md#propertyspace) for the current implementation.
+`architecture.propertySpace` defaults to `false`. [WholeSpace](Spaces.md#wholespace)
+then derives upper bounds from admitted chunks with no property table.
+Setting the flag to `true` selects [PropertySpace](Spaces.md#propertyspace)
+as the source of whole evidence. Both modes retain ordered byte links
+and the learned byte cut.
 
 ##### 2.1.1.1 PartSpace (bottom-up synthesis)
 

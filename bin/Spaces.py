@@ -11115,7 +11115,7 @@ class PartSpace(Space):
             return 0
         model = self._owning_model()
         whole_space = whole_space if whole_space is not None else (
-            None if model is None else getattr(model, 'wholeSpace', None))
+            None if model is None else getattr(model, 'propertySpace', None))
         if whole_space is None or not hasattr(whole_space, 'delimiter_values'):
             return 0
         delim_mask = whole_space.delimiter_values(device='cpu')
@@ -11217,10 +11217,12 @@ class PartSpace(Space):
                     raw = bytes(spelling[:n])
                     native = identity.admit(raw, form_row=row)
                     dur_row = None
-                    if model is not None and getattr(model, 'wholeSpace', None) is not None:
+                    if model is not None:
                         owner = model._concept_owner()
                         owner.interpret._sync_identity(identity)
-                        dur_row = identity.basic.reserve(native, model.wholeSpace.property_rows_for_bytes(raw))
+                        properties = getattr(model, 'propertySpace', None)
+                        dur_row = identity.basic.reserve(native, () if properties is None else
+                                                         properties.property_rows_for_bytes(raw))
                     retired_row = identity.basic.retire_ephemeral_run(raw)
                     if retired_row is not None and owners:
                         with torch.no_grad():
@@ -11250,7 +11252,7 @@ class PartSpace(Space):
             self.form_part_rows.index_copy_(0, found, parts)
         # First-sight unseen multi-byte runs wait until end of brick without
         # touching durable word_rows / form_links / form_hits / form_rows.
-        whole_space = None if model is None else getattr(model, 'wholeSpace', None)
+        whole_space = None if model is None else getattr(model, 'propertySpace', None)
         ephemeral_new = {}
         for raw in tuple(counts):
             if len(raw) < 2 or raw in identity.word_rows or raw in identity.basic.form_rows:
@@ -14574,7 +14576,7 @@ class ConceptualSpace(Space):
         binding (S2a; doc/old/mereological-order-raising.md "The CS symbol
         table"). For each analysis-span (a LOCATION), mint a symbol whose
         ``Parts`` are the percept-codes whose `.where` nests in the span and
-        whose ``Whole`` is the word-type -- the per-location "knitting" of the
+        whose wholes are enclosing forms or properties -- the per-location "knitting" of the
         parts covering a location to the wholes covering it. The location-symbol
         is transient (it later collapses to an identity tie or triggers
         refinement + retires). No-op when `.where` / spans are unavailable.
@@ -14648,18 +14650,15 @@ class ConceptualSpace(Space):
                                 row for row in range(
                                     min(int(whole_space.nVectors), 63))
                                 if signature & (1 << row))
-                    if property_rows:
-                        for row in property_rows:
-                            self.add_whole(loc_sym, int(row))
-                    else:
-                        # Compatibility sentinel for the pre-property-basis
-                        # relation store.  Canonical word concepts normally
-                        # take the branch above and reference actual WS rows.
-                        self.add_whole(loc_sym, _WORD_CLASS)
-                    # Feed the ramsified sparse CS forward (gated dark
-                    # unless concept_order_limit>=1; byte-identical when off).
-                    self._populate_concept_weights(
-                        loc_sym, witness=(matched_parts, property_rows or (_WORD_CLASS,)))
+                    structural = getattr(model, '_structural_wholes', None)
+                    if structural is not None:
+                        self.add_enclosing_wholes(loc_sym, matched_parts)
+                    elif not property_rows and whole_space is None:
+                        # Standalone pre-property relation stores only.
+                        property_rows = (_WORD_CLASS,)
+                    for row in property_rows:
+                        self.add_whole(loc_sym, int(row))
+                    self._populate_concept_weights(loc_sym, witness=(matched_parts, property_rows))
 
     # ------------------------------------------------------------------
     # Relation-only CS symbol table + taxonomy (2026-06-17; doc/specs/
@@ -14846,6 +14845,23 @@ class ConceptualSpace(Space):
     def add_whole(self, sym, whole):
         """Add ``whole`` (a whole-code or a super-symbol ref) to Wholes(sym)."""
         _concept_alloc_of(self).add(sym, "whole", whole)
+
+    def add_enclosing_wholes(self, sym, parts):
+        """Record exact native holders separately from property and symbol ids."""
+        model = getattr(self, '_model', None)
+        structural = getattr(model, '_structural_wholes', None)
+        if structural is None or not parts:
+            return
+        identity = getattr(model.perceptualSpace.percept_store, 'identity', None)
+        if identity is None:
+            return
+        common = set(structural.holders(identity, parts[0]))
+        for part in parts[1:]:
+            if not common:
+                break
+            common.intersection_update(structural.holders(identity, part))
+        for row in sorted(common):
+            self.add_whole(sym, ('ps', row))
 
     def concept_parts(self, sym):
         """Parts(sym) as a deterministically-ordered list (may mix part-codes
@@ -18120,6 +18136,7 @@ class ConceptualSpace(Space):
             if part_ids and word_reading:
                 # Link an explicitly declared symbol to its native percept.
                 percept = self.basic_percepts.reserve(part_ids, whole_ids, word=concept_id)
+                self.add_enclosing_wholes(concept_id, part_ids)
                 self.basic_percepts.observe(percept)
                 if not pole:
                     self.bring_concept(percept, c_row)
@@ -21298,109 +21315,8 @@ def _word_punct_spans(is_word, is_punct):
     return out
 
 
-class PropertySpace(Space):
-    """Top-down property analysis alongside PartSpace (WholeSpace).
-
-    The learned primitive-property table is the only PropertySpace inventory.
-    Word and object concepts live in ConceptualSpace. Gated behind
-    ``architecture.propertySpace`` (default ``true``); when ``false`` no
-    PropertySpace module is constructed and property analysis adds zero
-    runtime or graph work.
-    """
-    name = "Property percepts"
-    config_section = "PropertySpace"
-
-    def _register_requirements(self):
-        """Property inventory capacity is independent of the live field width."""
-        # The base check is for a direct dictionary store. WholeSpace instead
-        # evaluates its fixed property basis at every live input position.
-        return None
-
-
-    held_at_zero = False
-
-    def empty_state(self, batch=1):
-        """Return a zero tensor shaped like this space's symbolic state.
-
-        Used by the unified merged outer loop to seed ``ws`` before the
-        first concept emission. ``batch`` sizes the leading axis; the
-        rest comes from ``outputShape``.
-        """
-        nOutput = int(self.outputShape[0])
-        nDim = int(self.outputShape[1])
-        return torch.zeros(int(batch), nOutput, nDim)
-
-    def __init__(self, inputShape, spaceShape, outputShape):
-        """Initialize the one learned primitive-property inventory."""
-        section = self.config_section
-        nonlinear = TheXMLConfig.space(section, "nonlinear")
-        super().__init__(inputShape, spaceShape, outputShape, customVQ=False)
-        self.register_buffer('_standalone_bytes_seen', torch.zeros(256, dtype=torch.bool), persistent=False)
-        self.perceptualSpace_ref = None
-        self.nonlinear = nonlinear
-        _attn = str(TheXMLConfig.space(section, "attention"))
-        if _attn not in _VALID_ATTENTION_MODES:
-            raise ValueError(
-                f"{section} <attention> got {_attn!r}; expected one of "
-                f"{sorted(_VALID_ATTENTION_MODES)} (plan 2026-06-06-symbolic-heat-retrieval).")
-        self.attention_mode = _attn
-        nSymbols = spaceShape[0]
-        try:
-            analysis = TheXMLConfig.space(section, "analysis")
-        except KeyError:
-            analysis = None
-        self.analysis_mode = str(analysis or "meronomy").strip().lower()
-        if self.analysis_mode != "meronomy":
-            raise ValueError("WholeSpace.analysis must be meronomy; old reading modes are retired")
-        _dww = TheXMLConfig.space(section, "divideWithinWhole")
-        if isinstance(_dww, bool):
-            self.divide_within_whole = _dww
-        else:
-            self.divide_within_whole = (
-                str(_dww).strip().lower() not in ("false", "0", "no", "off"))
-        _bt = TheXMLConfig.space(section, "boundaryTypes")
-        self.boundary_types = str(_bt).strip().lower()
-        self.boundary_learning_rate = float(TheXMLConfig.space(section, "boundaryLearningRate"))
-        self.boundary_update_every = int(TheXMLConfig.space(section, "boundaryUpdateEvery"))
-        # A whole recurs once its surface is read as often as a chunk is promoted.
-        self.boundary_recurrence = int(TheXMLConfig.space("PartSpace", "chunkPromotionThreshold"))
-        if self.boundary_types != "none":
-            raise ValueError(
-                f"WholeSpace.boundaryTypes must be none; got {_bt!r}")
-        self._staged_analysis_spans = None
-        self._staged_word_primitive_counts = None
-        self._staged_word_property_spans = None
-        self.params = []
-        self.layers = nn.ModuleList()
-        self._staged_analysis_kinds = None
-
-        self.activeSigma = None
-
-        nPercepts = inputShape[0]
-
-        self.well_known_atoms = ({} if TheXMLConfig.get('architecture.perceptsFromIgnoto', False) else
-            {name: row for (row, (name, _cls)) in enumerate(_CANONICAL_PROPERTY_ROWS)})
-        cb = getattr(self.subspace, 'what', None)
-        if cb is None or not isinstance(cb, Codebook):
-            cb = getattr(self.subspace, 'event', None)
-
-        self.type_subspace = None
-        self._build_type_subspace()
-        self._build_boundary_predicates()
-        self._build_member_cut()
-
-
-        self.__dict__.pop("symbolSpace", None)
-        self.params = list(self.parameters())
-
-    def getParameters(self):
-        """Return this space's learned property and boundary parameters."""
-        parameters = list(super().getParameters())
-        primitives = getattr(getattr(self.subspace, 'what', None), 'primitive_properties', None)
-        if primitives is not None:
-            parameters.extend(primitives.parameters())
-        return parameters
-
+class _BoundaryCut:
+    """Learn byte boundaries in either mode, with property columns only when present."""
 
     _ATOMIC_COLUMNS = 256
 
@@ -21420,8 +21336,11 @@ class PropertySpace(Space):
         """
         idx = idx.detach().to("cpu").clamp(0, 255)
         C = self._predicate_column_count()
+        if C == self._ATOMIC_COLUMNS:
+            atoms = idx.unique(sorted=True)
+            return idx[..., None] == atoms, atoms
         lut = self.__dict__.get("_predicate_byte_lut")
-        primitives = getattr(self.subspace.what, 'primitive_properties', None)
+        primitives = getattr(getattr(self.subspace, 'what', None), 'primitive_properties', None)
         version = primitives.members._version if primitives is not None else None
         import threading
         refresh = (threading.current_thread() is threading.main_thread()
@@ -21437,9 +21356,11 @@ class PropertySpace(Space):
 
     def _build_predicate_byte_lut(self, n_rows):
         """Host snapshot of the learned memberships for the eager cut."""
-        primitives = getattr(self.subspace.what, 'primitive_properties', None)
+        primitives = getattr(getattr(self.subspace, 'what', None), 'primitive_properties', None)
         if primitives is None:
-            return torch.zeros(256, max(0, n_rows), dtype=torch.bool, device='cpu')
+            lut = torch.zeros(256, max(0, n_rows), dtype=torch.bool, device='cpu')
+            self.__dict__['_predicate_byte_lut'] = lut
+            return lut
         membership = (primitives.coefficients().detach().to('cpu').t() > .5)
         membership[0] = False
         self.__dict__['_predicate_byte_lut'] = membership
@@ -21539,19 +21460,6 @@ class PropertySpace(Space):
                 start = None
         return spans
 
-    def delimiter_values(self, device=None):
-        """``[256]`` bool on the device: the byte values the cut turned on,
-        each standing as a unit of its own because its own column or a
-        property column it holds is at the atom level. With nothing learned
-        none is; byte 0 never is."""
-        # Read by byte value, never gathered over the bytes of the input:
-        # with many properties a table over every byte is gigabytes.
-        table = self.subspace.what.primitive_properties.coefficients().detach().t() > .5
-        atoms = self.atom_level.detach().sigmoid() > .5
-        values = atoms[:256].logical_or((table & atoms[256:]).any(-1))
-        values = values & (torch.arange(256, device=values.device) != 0)
-        return values if device is None else values.to(device)
-
     def _device_unit_tiling(self, idx, *, padded):
         """Apply the learned atom predicate at every byte."""
         from Meronomy import span_table
@@ -21563,6 +21471,33 @@ class PropertySpace(Space):
         cut = atomic[:, 1:].logical_or(atomic[:, :-1]).logical_or(live[:, 1:] != live[:, :-1])
         edge = torch.ones_like(live[:, :1])
         return span_table(live & torch.cat((edge, cut), 1), live & torch.cat((cut, edge), 1), padded=padded)
+
+    def stage_units(self, idx, *, padded):
+        """The same byte, unit and clause addresses for both whole sources."""
+        fine = self._device_unit_tiling(idx, padded=padded)
+        object.__setattr__(self, "_staged_unit_spans", fine)
+        # The coarser rungs of the ladder: the runs between the delimiters
+        # the cut learned, and the row between absences.
+        absent = idx == 0
+        coarse = _type_run_spans(torch.ones_like(idx), self.delimiter_values(idx.device)[idx] | absent,
+                                 padded=padded)
+        clause = _type_run_spans(torch.ones_like(idx), absent, padded=padded)
+        def containing(spans):
+            # Spans are ordered, disjoint, and padded on the right. Only
+            # the last span starting before this unit can contain it.
+            starts, ends = spans.unbind(-1)
+            starts = torch.where(ends > starts, starts, torch.iinfo(starts.dtype).max)
+            lo, hi = fine.unbind(-1)
+            parent = torch.searchsorted(starts.contiguous(), lo.contiguous(), right=True) - 1
+            inside = (parent >= 0) & (hi > lo) & (hi <= ends.gather(1, parent.clamp_min(0)))
+            return torch.where(inside, parent, -1)
+        parent, clause_parent = containing(coarse), containing(clause)
+        object.__setattr__(self, "_staged_tiling_ladder",
+                           (clause.to(idx.device), coarse.to(idx.device),
+                            fine.to(idx.device)))
+        object.__setattr__(self, "_staged_unit_parent", parent.to(idx.device))
+        object.__setattr__(self, "_staged_unit_clause", clause_parent.to(idx.device))
+        return fine
 
     def _unit_tiling_from_predicates(self, idx):
         """The unit tiling and the slab; with no column on, each run of
@@ -21751,6 +21686,128 @@ class PropertySpace(Space):
                 ps.retire_delimiter_ephemerals(whole_space=self)
 
 
+    def _prime_predicate_masks(self):
+        """Refresh the host masks after the predicate weights changed."""
+        self._predicate_masks()
+
+
+class PropertySpace(_BoundaryCut, Space):
+    """Optional property source for the whole channel.
+
+    The learned primitive-property table is the only PropertySpace inventory.
+    Word and object concepts live in ConceptualSpace. Gated behind
+    ``architecture.propertySpace`` (default ``false``); when ``false`` no
+    PropertySpace module is constructed and property analysis adds zero
+    runtime or graph work.
+    """
+    name = "Property percepts"
+    config_section = "PropertySpace"
+
+    def _register_requirements(self):
+        """Property inventory capacity is independent of the live field width."""
+        # The base check is for a direct dictionary store. WholeSpace instead
+        # evaluates its fixed property basis at every live input position.
+        return None
+
+
+    held_at_zero = False
+
+    def empty_state(self, batch=1):
+        """Return a zero tensor shaped like this space's symbolic state.
+
+        Used by the unified merged outer loop to seed ``ws`` before the
+        first concept emission. ``batch`` sizes the leading axis; the
+        rest comes from ``outputShape``.
+        """
+        nOutput = int(self.outputShape[0])
+        nDim = int(self.outputShape[1])
+        return torch.zeros(int(batch), nOutput, nDim)
+
+    def __init__(self, inputShape, spaceShape, outputShape):
+        """Initialize the one learned primitive-property inventory."""
+        section = self.config_section
+        nonlinear = TheXMLConfig.space(section, "nonlinear")
+        super().__init__(inputShape, spaceShape, outputShape, customVQ=False)
+        self.register_buffer('_standalone_bytes_seen', torch.zeros(256, dtype=torch.bool), persistent=False)
+        self.perceptualSpace_ref = None
+        self.nonlinear = nonlinear
+        _attn = str(TheXMLConfig.space(section, "attention"))
+        if _attn not in _VALID_ATTENTION_MODES:
+            raise ValueError(
+                f"{section} <attention> got {_attn!r}; expected one of "
+                f"{sorted(_VALID_ATTENTION_MODES)} (plan 2026-06-06-symbolic-heat-retrieval).")
+        self.attention_mode = _attn
+        nSymbols = spaceShape[0]
+        try:
+            analysis = TheXMLConfig.space(section, "analysis")
+        except KeyError:
+            analysis = None
+        self.analysis_mode = str(analysis or "meronomy").strip().lower()
+        if self.analysis_mode != "meronomy":
+            raise ValueError("WholeSpace.analysis must be meronomy; old reading modes are retired")
+        _dww = TheXMLConfig.space(section, "divideWithinWhole")
+        if isinstance(_dww, bool):
+            self.divide_within_whole = _dww
+        else:
+            self.divide_within_whole = (
+                str(_dww).strip().lower() not in ("false", "0", "no", "off"))
+        _bt = TheXMLConfig.space(section, "boundaryTypes")
+        self.boundary_types = str(_bt).strip().lower()
+        self.boundary_learning_rate = float(TheXMLConfig.space(section, "boundaryLearningRate"))
+        self.boundary_update_every = int(TheXMLConfig.space(section, "boundaryUpdateEvery"))
+        # A whole recurs once its surface is read as often as a chunk is promoted.
+        self.boundary_recurrence = int(TheXMLConfig.space("PartSpace", "chunkPromotionThreshold"))
+        if self.boundary_types != "none":
+            raise ValueError(
+                f"WholeSpace.boundaryTypes must be none; got {_bt!r}")
+        self._staged_analysis_spans = None
+        self._staged_word_primitive_counts = None
+        self._staged_word_property_spans = None
+        self.params = []
+        self.layers = nn.ModuleList()
+        self._staged_analysis_kinds = None
+
+        self.activeSigma = None
+
+        nPercepts = inputShape[0]
+
+        self.well_known_atoms = ({} if TheXMLConfig.get('architecture.perceptsFromIgnoto', False) else
+            {name: row for (row, (name, _cls)) in enumerate(_CANONICAL_PROPERTY_ROWS)})
+        cb = getattr(self.subspace, 'what', None)
+        if cb is None or not isinstance(cb, Codebook):
+            cb = getattr(self.subspace, 'event', None)
+
+        self.type_subspace = None
+        self._build_type_subspace()
+        self._build_boundary_predicates()
+        self._build_member_cut()
+
+
+        self.__dict__.pop("symbolSpace", None)
+        self.params = list(self.parameters())
+
+    def getParameters(self):
+        """Return this space's learned property and boundary parameters."""
+        parameters = list(super().getParameters())
+        primitives = getattr(getattr(self.subspace, 'what', None), 'primitive_properties', None)
+        if primitives is not None:
+            parameters.extend(primitives.parameters())
+        return parameters
+
+
+    def delimiter_values(self, device=None):
+        """``[256]`` bool on the device: the byte values the cut turned on,
+        each standing as a unit of its own because its own column or a
+        property column it holds is at the atom level. With nothing learned
+        none is; byte 0 never is."""
+        # Read by byte value, never gathered over the bytes of the input:
+        # with many properties a table over every byte is gigabytes.
+        table = self.subspace.what.primitive_properties.coefficients().detach().t() > .5
+        atoms = self.atom_level.detach().sigmoid() > .5
+        values = atoms[:256].logical_or((table & atoms[256:]).any(-1))
+        values = values & (torch.arange(256, device=values.device) != 0)
+        return values if device is None else values.to(device)
+
     def _build_member_cut(self):
         """The codes of the bytes, each property row's dividing centroid, and
         the binary tree of the divided rows (``MemberCut``), held with the
@@ -21899,10 +21956,6 @@ class PropertySpace(Space):
         primitive.teach(taught, torch.cat((ids, ids)), targets)
         self.__dict__["_predicate_byte_lut"] = None
         return int(ids.numel())
-
-    def _prime_predicate_masks(self):
-        """Refresh the host masks after the predicate weights changed."""
-        self._predicate_masks()
 
     def Reset(self, batch=None, hard=True):
         """Sentence / document boundary: commit the boundary learner's score
@@ -22263,29 +22316,7 @@ class PropertySpace(Space):
         if not admitted:
             self.admit_property_bytes(idx)
         spans = PropertySpace._stage_type_run_spans(self, IS_concepts, padded=padded)
-        fine = self._device_unit_tiling(idx, padded=padded)
-        object.__setattr__(self, "_staged_unit_spans", fine)
-        # The coarser rungs of the ladder: the runs between the delimiters
-        # the cut learned, and the row between absences.
-        absent = idx == 0
-        coarse = _type_run_spans(torch.ones_like(idx), self.delimiter_values(idx.device)[idx] | absent,
-                                 padded=padded)
-        clause = _type_run_spans(torch.ones_like(idx), absent, padded=padded)
-        def containing(spans):
-            # Spans are ordered, disjoint, and padded on the right. Only
-            # the last span starting before this unit can contain it.
-            starts, ends = spans.unbind(-1)
-            starts = torch.where(ends > starts, starts, torch.iinfo(starts.dtype).max)
-            lo, hi = fine.unbind(-1)
-            parent = torch.searchsorted(starts.contiguous(), lo.contiguous(), right=True) - 1
-            inside = (parent >= 0) & (hi > lo) & (hi <= ends.gather(1, parent.clamp_min(0)))
-            return torch.where(inside, parent, -1)
-        parent, clause_parent = containing(coarse), containing(clause)
-        object.__setattr__(self, "_staged_tiling_ladder",
-                           (clause.to(IS_concepts.device), coarse.to(IS_concepts.device),
-                            fine.to(IS_concepts.device)))
-        object.__setattr__(self, "_staged_unit_parent", parent.to(IS_concepts.device))
-        object.__setattr__(self, "_staged_unit_clause", clause_parent.to(IS_concepts.device))
+        self.stage_units(idx, padded=padded)
         return spans
 
     def _stage_type_run_spans(self, IS_concepts, *, padded=False):
@@ -23141,5 +23172,119 @@ def pooled_over_readings(field, owner):
     return evidence.amax(2)
 
 
-# Backwards-compatibility alias for historical WholeSpace references.
-WholeSpace = PropertySpace
+class WholeSpace(_BoundaryCut, nn.Module):
+    """Parameter-free upper bounds from proper containment in PartSpace.
+
+    Invert the stored constituent lists at inventory changes only. The
+    exact relation uses store addresses. Each container cuts its own
+    sparse coordinates out of the all-ones upper bound. A constituent
+    shared by several containers takes their meet. Joining constituents
+    in the normal Pi read keeps only common cuts.
+    """
+
+    # The byte cut has no property table or independently trained codebook.
+    analysis_mode = 'meronomy'
+
+    def __init__(self):
+        super().__init__()
+        self.subspace = None
+        self.boundary_learning_rate = float(TheXMLConfig.space('PropertySpace', 'boundaryLearningRate'))
+        self.boundary_update_every = int(TheXMLConfig.space('PropertySpace', 'boundaryUpdateEvery'))
+        self.boundary_recurrence = int(TheXMLConfig.space('PartSpace', 'chunkPromotionThreshold'))
+        self.register_buffer('atom_level', torch.full((self._ATOMIC_COLUMNS,), -4.))
+        self._prime_predicate_masks()
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        # Earlier property-free models have no learned cut.
+        state_dict.setdefault(prefix + 'atom_level', torch.full_like(self.atom_level, -4.))
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
+        self._prime_predicate_masks()
+
+    @staticmethod
+    def property_rows_for_bytes(raw):
+        return ()
+
+    def delimiter_values(self, device=None):
+        values = self.atom_level > 0
+        values[0] = False
+        return values if device is None else values.to(device)
+
+    def Reset(self, batch=None, hard=True):
+        if hard and not getattr(self, '_online_learning_frozen', False):
+            self._update_boundary_predicates()
+
+    def carrier(self, event):
+        """Expose structural events to the eager reader using its normal carrier."""
+        if self.subspace is None:
+            shape = list(event.shape[-2:])
+            self.subspace = SubSpace(shape, shape)
+        self.subspace.set_event(event)
+        return self.subspace
+
+    def forward(self, in_sub, cs_out=None):
+        """Read the native store addresses in a whole-slab presentation."""
+        ps = self._model.perceptualSpace
+        identity = getattr(ps.percept_store, 'identity', None)
+        staged = getattr(ps, '_forward_input', None) or {}
+        ids = staged.get('indices')
+        if in_sub is not None and identity is not None and torch.is_tensor(ids):
+            parts = ids[..., None] if ids.dim() == 2 else ids
+            return self.carrier(self.stage(identity, parts))
+        sample = in_sub if torch.is_tensor(in_sub) else cs_out.materialize()
+        return self.carrier(sample.new_zeros(sample.shape[0], 1, self.nWhat))
+
+    def _index(self, identity):
+        stamp = (id(identity.words), len(identity.words), len(identity.atoms),
+                 len(identity.added), identity.revision)
+        if getattr(self, '_stamp', None) == stamp:
+            return
+        from WordIdentity import bit_stream, bytes_of, text_of
+        width = identity.property_width
+        top = torch.ones(width, device='cpu')
+        bounds, holders = {}, {}
+        for raw, atoms in identity.words.items():
+            container = identity.word_rows[raw]
+            # Same sparse representation as the part axis, in its own width.
+            cuts = list(bit_stream(raw, width)[:identity.ones])
+            for atom in set(atoms):
+                if bytes_of(atom[1]) == raw:
+                    continue
+                part = identity.atoms[atom]
+                holders.setdefault(part, set()).add(container)
+                if part not in bounds:
+                    bounds[part] = top.clone()
+                bounds[part][cuts] = 0
+        # A stored chunk and its constituent seat have the same containers.
+        for raw, row in identity.word_rows.items():
+            part = identity.atoms.get(('part', text_of(raw)))
+            if part in bounds:
+                bounds[row], holders[row] = bounds[part], holders[part]
+        self._top, self._bounds = top, bounds
+        self._holders = {row: tuple(sorted(values)) for row, values in holders.items()}
+        self._stamp = stamp
+        self._bank = None
+
+    def holders(self, identity, row):
+        """Distinct proper containers of a native constituent row."""
+        self._index(identity)
+        return self._holders.get(row, ())
+
+    def bound(self, identity, row):
+        self._index(identity)
+        return self._bounds.get(row, self._top)
+
+    def stage(self, identity, parts):
+        """Join whole bounds on the existing ordered cover, before the loop."""
+        self._index(identity)
+        if self._bank is None or self._bank.device != parts.device:
+            last = max(max(identity.atoms.values(), default=-1),
+                       max(identity.word_rows.values(), default=-1))
+            bank = self._top.expand(last + 2, -1).clone()
+            for row, bound in self._bounds.items():
+                bank[row] = bound
+            self._bank = bank.to(parts.device)
+        valid = parts >= 0
+        rows = torch.where(valid & (parts < len(self._bank) - 1), parts, -1)
+        upper = self._bank[rows].masked_fill(~valid[..., None], 0).amax(-2)
+        event = torch.cat((upper.new_ones(*upper.shape[:-1], identity.width), upper), -1)
+        return torch.where(valid.any(-1, keepdim=True), event, 0.)

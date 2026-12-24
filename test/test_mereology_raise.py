@@ -28,7 +28,7 @@ def _whole_space(nS=128):
         nInput=nP, nPercepts=nP, nConcepts=nS, nSymbols=nS,
         nWords=nS, nOutput=nS, nWhere=0, nWhen=0,
     )
-    return Spaces.WholeSpace([nP, _D], [nS, _D], [nS, _D])
+    return Spaces.PropertySpace([nP, _D], [nS, _D], [nS, _D])
 
 
 # -- SigmaLayer.synthesize_over_set ---------------------------------------

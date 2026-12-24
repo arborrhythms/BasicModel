@@ -339,7 +339,9 @@ def install_where_registry(model):
 
     conceptual = max(int(space.stm.nodes) for space in model.conceptualSpaces)
     own, z = [], 1
-    for name, n in (('parts', capacity(parts)), ('wholes', capacity(whole))):
+    # Structural wholes share PartSpace's inventory, with a distinct role address.
+    upper = whole if whole is not None else parts
+    for name, n in (('parts', capacity(parts)), ('wholes', capacity(upper))):
         shape, origin = line_on_z(n, z)
         own.append((name, shape, origin))
         z += max(0, n)

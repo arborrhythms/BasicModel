@@ -123,10 +123,10 @@ def test_property_reads_are_rng_neutral_and_admit_no_rows():
 
 
 def test_property_split_uses_an_unused_row_without_replacing_parameters():
-    from Spaces import WholeSpace
+    from Spaces import PropertySpace
     from util import init_config
     init_config(path=_CONFIG, defaults_path=_DEFAULTS)
-    ws = WholeSpace([8, 14], [64, 14], [8, 14])
+    ws = PropertySpace([8, 14], [64, 14], [8, 14])
     cb, W = ws.subspace.what, ws.subspace.what.W
     primitives = cb.primitive_properties.members
     initial = cb.active_row_count()
@@ -140,8 +140,8 @@ def test_property_split_uses_an_unused_row_without_replacing_parameters():
 
 
 def test_empty_wholespace_inventory_has_no_parameter_identity_to_freeze():
-    from Spaces import Codebook, WholeSpace
-    ws = object.__new__(WholeSpace)
+    from Spaces import Codebook, PropertySpace
+    ws = object.__new__(PropertySpace)
     torch.nn.Module.__init__(ws)
     cb = Codebook()
     cb.nVectors = 0
@@ -155,10 +155,10 @@ def test_empty_wholespace_inventory_has_no_parameter_identity_to_freeze():
 
 
 def _whole_space():
-    from Spaces import WholeSpace
+    from Spaces import PropertySpace
     from util import init_config
     init_config(path=_CONFIG, defaults_path=_DEFAULTS)
-    return WholeSpace([8, 14], [64, 14], [8, 14])
+    return PropertySpace([8, 14], [64, 14], [8, 14])
 
 
 def _spread(ws, row=0, axis=0):

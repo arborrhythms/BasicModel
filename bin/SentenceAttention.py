@@ -136,7 +136,7 @@ class SentenceField:
         if native:
             _, _, codes, roles, evidence, mask = native
             address = codes + torch.where(roles == 0,registry._ranges['parts'][0],
-                int(self.model.wholeSpace.subspace.what.where_offset))
+                registry._ranges['wholes'][0])
             address = address[:,None].expand_as(evidence)
             mask = mask & (codes[:,None]>=0) & rows[:,None,None]
             lanes = torch.stack((evidence.clamp_min(0),(-evidence).clamp_min(0)),-1)

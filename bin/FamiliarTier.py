@@ -490,7 +490,7 @@ def open_sentence(model, sid, present, *, device_rows=False, return_evidence=Fal
     owner._field_activated_references = {}
     if not hasattr(model, '_attention_spans'):
         return None if device_rows else {}  # Metadata-only callers have no native percept field.
-    ps, ws = model.perceptualSpace, model.wholeSpace
+    ps, ws = model.perceptualSpace, getattr(model, 'propertySpace', model.wholeSpace)
     mask = isp._word_active_mask & present[:, None]
     spans = model._attention_spans
     if spans.shape != (*mask.shape, 2):

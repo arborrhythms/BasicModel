@@ -27,7 +27,7 @@ import torch
 import torch.nn as nn
 
 import Spaces
-from Spaces import Codebook, SubSpace, WholeSpace
+from Spaces import Codebook, SubSpace, PropertySpace
 
 
 def _property_codebook(V=6, D=8, seed=0):
@@ -168,7 +168,7 @@ def test_canonical_ws_stage_composes_transformed_property_rows(monkeypatch):
         nDim=D,
     )
     input_bytes = torch.tensor([[[65, 49]]])       # capital letter + digit
-    carrier, width = WholeSpace._stage0_carrier(stage, input_bytes, None)
+    carrier, width = PropertySpace._stage0_carrier(stage, input_bytes, None)
 
     # Both bytes activate taught primitive properties, so this would be a
     # negative carrier if stage-0 reached into raw W.  The transformed rows

@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))          # test/ helper
 
 import torch
 
-from Spaces import (WholeSpace, Codebook, _type_run_spans, _analysis_property_signature)
+from Spaces import (PropertySpace, Codebook, _type_run_spans, _analysis_property_signature)
 from property_fixtures import property_reader
 
 
@@ -123,14 +123,14 @@ def test_batch_mixed_lengths_and_padding():
 def _stage(mode, s, n=None):
     fake = property_reader(analysis_mode=mode)
     u = _bytes(s, n)
-    return WholeSpace._stage_type_run_spans(fake, u)
+    return PropertySpace._stage_type_run_spans(fake, u)
 
 
 
 
 def test_stage_none_input_returns_none():
     fake = property_reader(analysis_mode="meronomy")
-    assert WholeSpace.stage_analysis_spans(fake, None) is None
+    assert PropertySpace.stage_analysis_spans(fake, None) is None
 
 
 def test_stage_meronomy_type_runs():
@@ -142,7 +142,7 @@ def test_stage_accepts_three_dim_unity():
     # [B, 1, N] unity (the codebook-selection layout) -> row 0 is read.
     fake = property_reader(analysis_mode="meronomy")
     u = _bytes("a...b").unsqueeze(1)         # [1, 1, 5]
-    out = WholeSpace._stage_type_run_spans(fake, u)
+    out = PropertySpace._stage_type_run_spans(fake, u)
     assert out[0].tolist() == [[0, 1], [1, 4], [4, 5]]
 
 
@@ -172,7 +172,7 @@ def _live_ws(analysis="meronomy", nS=_NS):
     # 077c6932c0 a new inventory starts from ignoto (no examples) unless
     # ``architecture.perceptsFromIgnoto`` is explicitly false.
     Models.TheXMLConfig._data["architecture"]["perceptsFromIgnoto"] = False
-    return WholeSpace([_NP, _D], [nS, _D], [nS, _D])
+    return PropertySpace([_NP, _D], [nS, _D], [nS, _D])
 
 
 # -- the one learned property inventory ---------------------------------------
@@ -225,13 +225,13 @@ def test_type_subspace_adds_no_state_dict_keys():
 
 def _cut_from_rows(ws, byte_rows):
     u = torch.tensor(byte_rows, dtype=torch.long)
-    return WholeSpace._stage_type_run_spans(ws, u)
+    return PropertySpace._stage_type_run_spans(ws, u)
 
 
 def _cut_from_apriori_properties(byte_rows):
     u = torch.tensor(byte_rows, dtype=torch.long)
     fake = property_reader(analysis_mode="meronomy")
-    return WholeSpace._stage_type_run_spans(fake, u)
+    return PropertySpace._stage_type_run_spans(fake, u)
 
 
 def test_derived_cut_byte_identical_across_a_spread_of_inputs():

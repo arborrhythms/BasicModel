@@ -215,8 +215,9 @@ class WordIdentity(nn.Module):
         surface, units = fi['sentence_bytes'], fi['unit_spans']
         longest = min(fi['unit_longest'], surface.shape[1])
         from Spaces import _analysis_property_signature
-        chart, discard = ((None, None) if model.wholeSpace is None else
-                          _analysis_property_signature(model.wholeSpace, device=surface.device))
+        properties = getattr(model, 'propertySpace', None)
+        chart, discard = ((None, None) if properties is None else
+                          _analysis_property_signature(properties, device=surface.device))
         words, seats, forms, spans, visible, properties = read_units(
             self, fi['form_rows'], surface, units, longest, chart, discard)
         fi.update(pool_visible=visible, pool_concept_rows=seats, pool_word_ids=words,
@@ -451,6 +452,9 @@ class WordIdentity(nn.Module):
         """A part's code in the wholes half: the OR of its bytes' codes in the
         table of wholes, a byte one at its group's coordinate (every byte at
         the first where no table is bound)."""
+        structural = getattr(self, 'structural_wholes', None)
+        if structural is not None:
+            return structural.bound(self, self.atoms.get(atom))
         properties = self._wholes_table()
         result = torch.zeros(self.property_width, device='cpu')
         raw = bytes_of(atom[1])

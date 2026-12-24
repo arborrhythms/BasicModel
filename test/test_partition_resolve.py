@@ -77,7 +77,7 @@ def _make_symbolic_space(nSymbols=3, symbolDim=WHERE_WIRES + WHEN_WIRES,
     spaceShape  = [nSymbols, symbolDim]    # codebook internal shape
     outputShape = [nSymbols, symbolDim]    # WholeSpace output
 
-    sym = Spaces.WholeSpace(inputShape, spaceShape, outputShape)
+    sym = Spaces.PropertySpace(inputShape, spaceShape, outputShape)
     # Width contract under the uniform (2,2) band (2026-06): content nWhat ==
     # nDim minus the where/when band (the SS=(0,0) special case where
     # nWhat == nDim exactly was retired).

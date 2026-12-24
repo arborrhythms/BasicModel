@@ -30,7 +30,8 @@ def present_cut(model, texts):
                 extent = max(len(text.encode()) for text in batch)
                 width = 1 << (extent + 1).bit_length()
                 window = raw[..., :width]
-                model.wholeSpace.stage_analysis_spans(window, padded=model.word_brackets)
+                if model.propertySpace is not None:
+                    model.propertySpace.stage_analysis_spans(window, padded=model.word_brackets)
                 model.wholeSpace.observe_boundaries(window)
                 model.wholeSpace.Reset()
             finally:

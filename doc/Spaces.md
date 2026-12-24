@@ -8,13 +8,13 @@
 > SymbolSpace and the grammar host provide the DisCoCat-like composition path
 > from typed syntax to vector meaning.
 
-> **Names and implementation.** PartSpace (also called WholeSpace) holds
-> both parts and the wholes they form. PropertySpace analyzes properties.
-> The model owns `model.propertySpace` when `architecture.propertySpace`
-> is true (the default). The Python alias `WholeSpace` and the accessor
-> `model.wholeSpace` remain for compatibility with older callers. With the
-> flag off, the aligned serial reader uses the same letter, digit and
-> primitive runs as InputSpace and omits the property module and its reads.
+> **Parts and wholes.** PartSpace supplies ordered constituents.
+> WholeSpace supplies the upper bound on a percept. With the default
+> `architecture.propertySpace=false`, it reads larger chunks that contain
+> the percept. Setting the flag to `true` selects the learned PropertySpace
+> inventory for that bound. The byte cut is learned in both modes.
+> `model.wholeSpace` returns the active provider. Only the property mode
+> constructs `model.propertySpace`.
 
 > **Terminology (one noun per space).** A **percept** is a PartSpace or
 > PropertySpace thing, dimensionally embedded and extensional; its two subtypes
@@ -221,7 +221,7 @@ compute brick --- see [Architecture.md](Architecture.md)).
 
 Perception is analysis and synthesis of what is present. PartSpace combines
 parts bottom-up, a code growing from all zeros by the OR of its parts;
-PropertySpace divides the field top-down, a code shrinking from all ones by the
+WholeSpace supplies the upper bound, a code shrinking from all ones by the
 AND of its wholes ([Mereology](Mereology.md#percept-code)). At every order
 the same structure follows: a Pi, whose rows are basic percepts at order
 zero, each a presence from 0 to 1, and symbols above it, each with two
@@ -234,7 +234,8 @@ each a value or a not-value, giving the concepts.
 |---|---|---|
 | PartSpace | native percept inventory, radix ids, the parts and their codes | find the sentence's forms and parts; a form's parts half = the greatest of its parts' codes |
 | ConceptualSpace | the basic percepts' Pi (`BasicPercepts`, `SparsePositivePi`), the Not and the stated Sigma of order zero (`order_zero`), the Pi, Not and Sigma of each order above (`SymbolTable.pi`, `ConceptStore`), and STM | read the first Pi on the rows the lookup names, read the concepts of order zero from those presences, then each order's symbols and concepts |
-| PropertySpace | the table of wholes (`PrimitiveProperties`) and analysis spans | read each whole where a form's run of parts lies; a percept's wholes half = the least of its wholes' codes |
+| WholeSpace | proper containers from the PartSpace inventory | intersect the upper bounds supplied by containing chunks |
+| PropertySpace (opt-in) | the table of wholes (`PrimitiveProperties`) and analysis spans | read each whole where a form's run of parts lies; a percept's wholes half = the least of its wholes' codes |
 
 The two perceptual `forward(in_sub, cs_out=None)` signatures remain.
 Subsymbolic passes can change attention or level but apply no learned fold
@@ -1689,6 +1690,25 @@ dedicated [STM.md](STM.md) chapter.
 ---
 
 <a id="wholespace"></a>
+
+## WholeSpace
+
+A chunk can be a constituent of several larger chunks. WholeSpace reverses
+the stored constituent lists once per inventory revision. For example, the
+chunk `bc` can occur in `abc` and `bcd`. Neither `cb` nor `bc` itself is a
+proper container. Repeated occurrences of a container contribute once.
+
+For each container, the sparse coordinates of its identity in the upper
+half are cleared from an all-ones vector. The minimum over those vectors
+is the upper bound. If there are no containers, the bound stays at one.
+The maximum over a group of parts retains their common cuts. The code is
+finite and two containers may share coordinates. The relation store keeps
+the exact addresses separately, tagged `('ps', row)` to distinguish them
+from property rows. The model still reconstructs bytes from ordered links.
+
+This supplies evidence for learning categories at different levels of
+generality. It does not identify a psychological basic level by itself.
+That requires a separate behavioral comparison of learned categories.
 
 ## PropertySpace
 

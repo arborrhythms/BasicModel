@@ -237,7 +237,8 @@ def reading_witnesses(surface, ids, events, units, delimiters, signatures, disca
         visited = torch.zeros_like(start).scatter_add(1, index_at, (accepted & same).long())
         present = present & (visited > 0)
     lexical = ~delimiters
-    bits = reading_property_signatures(surface, units, signatures, discard, latin1_text=False)
+    bits = (torch.zeros_like(start) if signatures is None else
+            reading_property_signatures(surface, units, signatures, discard, latin1_text=False))
     return (torch.stack((start, torch.where(present, end, start), lexical.long(), bits), -1),
             torch.where(selected & present.gather(1, index), seat, -1))
 
@@ -406,7 +407,9 @@ def mixing_word_witnesses(model, raw, ids, spans, attention, *, grammar_starts=N
                             for b in range(len(rows))], device=rows.device, dtype=torch.bool)
     attended = getattr(model, '_attention_spans', None)
     fixations = (attended, attention.accepted) if attention is not None and torch.is_tensor(attended) else None
-    signatures, discard = _analysis_property_signature(model.wholeSpace, device=rows.device)
+    properties = getattr(model, 'propertySpace', model.wholeSpace)
+    signatures, discard = ((None, None) if properties is None else
+                           _analysis_property_signature(properties, device=rows.device))
     stem = model.perceptualSpace._forward_input
     staged = stem['unit_spans']
     delimiters = stem.get('unit_delimiters')
@@ -471,7 +474,7 @@ def mixing_word_witnesses(model, raw, ids, spans, attention, *, grammar_starts=N
             located.append((lo, hi))
             if lexical:
                 members = grouped[seat]
-                wholes = tuple(row for row in range(min(int(model.wholeSpace.nVectors), 63)) if bits & (1 << row))
+                wholes = tuple(row for row in range(min(int(properties.nVectors), 63) if properties is not None else 0) if bits & (1 << row))
                 column = members[-1][0] if grammar_starts is None else record[offset + 4]
                 observations.append((b, lo, hi, data[lo:hi], [part for _, part in members], column, wholes, None))
         extents.append(located)

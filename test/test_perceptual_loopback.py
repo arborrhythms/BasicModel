@@ -103,7 +103,7 @@ class TestForwardArityContract(unittest.TestCase):
         # symmetric signature -- forward(in_sub, cs_out=None).
         import inspect
         import Spaces
-        sig = inspect.signature(Spaces.WholeSpace.forward)
+        sig = inspect.signature(Spaces.PropertySpace.forward)
         params = [n for n in sig.parameters if n != "self"]
         self.assertEqual(params, ["in_sub", "cs_out"],
                          f"WholeSpace.forward must be "
