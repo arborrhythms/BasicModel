@@ -152,3 +152,15 @@ def test_examined_lane_is_isolated_while_waking_peer_uses_chain_both_ways():
     assert request[0, :, 0, 0].tolist() == [0., .5]
     assert not cog.symbols[:, 0].any()
     assert sup.part_valid[:, 0].all()
+
+    # The next encounter, with identical evidence, chooses a different
+    # percept only in the waking lane. The observation itself stays intact.
+    from dataclasses import make_dataclass
+    from GraphPump import gate
+    values = torch.ones(2, 2, 1, 2)
+    values[1] *= 1.25
+    bank = make_dataclass('Bank', [('values', torch.Tensor)])(values)
+    perceived = gate(bank, request[:2, :, 0], .5, two_way=True)
+    assert perceived.values[:, :, 0, 0].tolist() == [[.5, .75], [.625, .625]]
+    assert perceived.values[:, :, 0, 0].argmax(0).tolist() == [1, 0]
+    assert torch.equal(bank.values[0], torch.ones_like(bank.values[0]))

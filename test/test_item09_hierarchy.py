@@ -197,3 +197,18 @@ def test_done_beats_stalling_under_scaled_terminal():
     b_stall.bootstrap(session_stall, network, torch.tensor([1]), ep, live, q_next, q_next.isfinite())
     assert stall_targets[0].item() > done_now[0].item()
     assert torch.isclose(stall_targets[0], done_now[0] + c_step)
+
+
+def test_terminal_share_only_changes_the_grammar_witness():
+    from ViterbiCredit import Decision
+    z = torch.zeros(2, dtype=torch.long)
+    decision = Decision(z[:, None], z, z.float(), z, z.bool(), z, z, z, z.bool())
+    actions = torch.tensor([[0, 1], [2, 1]])
+    end = torch.tensor([.25, .375])
+    goals = end + torch.tensor([.125, .375])
+    result = decision.prices(actions, goals, .125, terminal=end)
+    assert torch.equal(result[:, 0], goals - end + .125 * end)
+    assert torch.equal(result[:, 1], goals)
+    options = torch.tensor([[[0., .5]], [[1., .25]]])
+    delegated = decision._replace(options=options).prices(actions, goals, .125, terminal=end)
+    assert torch.equal(delegated, torch.tensor([[.625, .375], [.421875, .375]]))

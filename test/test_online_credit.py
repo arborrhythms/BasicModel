@@ -34,7 +34,10 @@ def test_pending_cost_has_no_time_axis_and_uses_only_legal_successors():
     book.close(session, None, labels, 0.)
     final, targets = seen.pop()
     assert final.active.tolist() == [True, True, False, True]
-    assert torch.equal(targets[final.active], torch.stack((x[0, 1]+.5, x[1, 0]+.125, x[1, 1]+.75)))
+    # Check the exact episode-to-lane mapping after terminal compression.
+    expected = torch.stack((x[0, 1], x[1, 0], x[1, 1]))
+    losses = torch.tensor([.5, .125, .75])
+    assert torch.equal(targets[final.active], expected + .5 * losses / (1. + losses))
 
 
 def test_online_td_updates_all_executed_commands_once_and_keeps_others_intact():

@@ -339,3 +339,49 @@ def test_two_tick_mixed_mereology_freezes_both_operands():
         if name in ('part', 'whole'):
             expected = expected.masked_fill(~left[lane].ne(0).any(-1, keepdim=True), 0.)
         assert torch.equal(result[lane], expected), name
+
+
+@torch.no_grad()
+def test_learned_compound_round_trip_in_both_directions():
+    """Fit shared unary ports, then compile fresh binary expressions without lexical entries."""
+    from LocalLearning import LocalTrainingStep
+    from Memory import STMChunks as C
+    from OrderContract import rule_id
+    from WffCompiler import serial, start, view
+    from WffFrontier import Composer
+
+    layer = Composer(4)
+    codes = torch.rand(5, 4)
+    codes[3:] = torch.tensor([[.25], [.75]])
+    blank = C.empty(2, 3, 4, nodes=8, order_caps=(4, 4), percepts=1)
+    tree = C.with_roots(tuple(x.clone() for x in blank), torch.tensor([[4, -1, -1]]).repeat(2, 1))
+    tree[C.ROWS][:, :5] = torch.tensor([[0, 1, 2, 3, 4], [0, 1, 2, 4, 3]])
+    tree[C.CHILDREN][:, 2:5] = torch.tensor([[0, 1], [2, -1], [3, -1]])
+    tree[C.TRUTH][:, :2] = torch.tensor([[1., 0.], [0., 1.]])
+    tree[C.BUFFER][:, :2] = torch.rand(2, 2, 4)
+    tree[C.RULE][:, 2] = rule_id('intersection')
+    tree[C.RULE][:, 3:5] = torch.tensor([[rule_id(a), rule_id(b)] for a, b in
+                                         [('interpret', 'symbolize'), ('symbolize', 'interpret')]])
+
+    def read():
+        state = start(blank, 1)
+        for node in (2, 3, 4):
+            state = serial(blank if node == 2 else tree, tree, state,
+                           torch.full((2,), node), codes, layer)
+        result = view(tree, state.cache)
+        assert result[C.READY][:, 2:5].all()
+        return result[C.IDEA][:, 2:5].unbind(1)
+
+    original, _, before = read()
+    assert (original > before).all()
+    live = torch.ones(16, dtype=torch.bool)
+    samples = layer(torch.rand(16, 4, 2), torch.rand(16, 4, 2), codes[2], live, ~live)
+    ports = torch.stack((samples, torch.zeros_like(samples)), 1)
+    for _ in range(64):
+        step = LocalTrainingStep(.5)
+        step.composition(layer, ports, codes[3:].repeat(8, 1), ~live, samples, live)
+        step.publish_offline()
+    compound, middle, after = read()
+    assert torch.equal(compound, original)
+    torch.testing.assert_close(middle, original)
+    torch.testing.assert_close(after, original)
