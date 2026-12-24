@@ -120,7 +120,7 @@ class TestReverseRoundtripStillCompletes(unittest.TestCase):
         reducer.choose_look = pushing_rounds(reducer)
         # Chosen among the legal operators (learned legality, item 1.2, is off
         # for this fresh model only).
-        model.languageSpace.learned_legality = False
+        model.attention.control.learned_legality = False
         with torch.no_grad():
             result = model.forward(_one_input(model))
             held = model._capture_understanding(result)

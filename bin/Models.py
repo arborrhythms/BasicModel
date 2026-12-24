@@ -1585,16 +1585,6 @@ class BaseModel(Mereology, nn.Module):
     `_walk_reverse`, `_derivation_path`, `_leaf_path_trust`, etc.)
     from :class:`Mereology`.  See ``bin/Mereology.py``.
     """
-    # Read-only views for external teaching programs and legacy checkpoints.
-    # The live model owns only Attention and never stores a second control.
-    @property
-    def languageSpace(self):
-        return self.attention.control
-
-    @property
-    def attention_network(self):
-        return self.attention.network
-
     name           = "BaseModel"
     spaces         = []
     reversible    = False

@@ -45,7 +45,7 @@ def surrogate(costs, reconstruction_strength):
 def operator_groups(model, optimizer):
     available = {id(p) for group in optimizer.param_groups for p in group['params']}
     groups = {}
-    language = getattr(model, 'languageSpace', None)
+    language = getattr(getattr(model, 'attention', None), 'control', None)
     tree = language._tree_layer(2) if language is not None else None
     families = (
         ('compose_binary_ops', getattr(tree, 'ops', ())),

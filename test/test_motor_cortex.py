@@ -193,7 +193,7 @@ def test_act_accumulates_brush_strokes_across_rounds_and_the_output_earns_credit
 
         chooser = model._stm_reducer()
         orig_choose = chooser.choose_look
-        names = model.languageSpace.TREE_OPERATORS
+        names = model.attention.control.TREE_OPERATORS
         script = ["remember", "act", "act"]
 
         def scripted_choice(key, can_look, **options):
@@ -382,7 +382,7 @@ def _spoken(tmp_path, monkeypatch, *, declined, act, architecture=None):
         monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
         chooser = model._stm_reducer()
         choose = chooser.choose_look
-        speak = model.languageSpace.TREE_OPERATORS.index('act')
+        speak = model.attention.control.TREE_OPERATORS.index('act')
         made = []
 
         def read_then_speak(key, can_look, **options):

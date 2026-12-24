@@ -24,7 +24,7 @@ def built(tmp_path_factory):
     from test_item17_places import model_for
     patch = MonkeyPatch()
     model = model_for(tmp_path_factory.mktemp('read'), patch)
-    model.languageSpace.parts_of_speech.prepare_values()
+    model.attention.control.parts_of_speech.prepare_values()
     yield model
     model.End()
     patch.undo()
@@ -83,7 +83,7 @@ def grown(language, seed=7, rows=2, rules=True):
 
 
 def test_each_operator_is_on_the_seats_its_grammar_declares(built):
-    language = built.languageSpace
+    language = built.attention.control
     speech = language.parts_of_speech
     symbols, takes, gives = seat_tables(language)
     assert len(symbols) == len(speech.operations) and takes.shape == gives.shape == (len(symbols), len(speech.arguments))
@@ -104,7 +104,7 @@ def test_each_operator_is_on_the_seats_its_grammar_declares(built):
 
 
 def test_the_tree_is_read_in_prefix_order_each_node_on_its_seats(built):
-    language = built.languageSpace
+    language = built.attention.control
     speech = language.parts_of_speech
     tree = grown(language)
     rows = node_rows(language, tree)
@@ -137,7 +137,7 @@ def test_the_tree_is_read_in_prefix_order_each_node_on_its_seats(built):
 def test_an_operator_with_an_argument_open_is_read_as_pending(built):
     """The item 1.3 grammar applies an operator and then its arguments in
     turn: a binary operator's node with one argument is read with one open."""
-    language = built.languageSpace
+    language = built.attention.control
     tree = list(grown(language, rows=1))
     order = C.prefix(tuple(tree))
     part = int(order[0, 2])
@@ -153,7 +153,7 @@ def test_an_operator_with_an_argument_open_is_read_as_pending(built):
 
 
 def test_at_its_start_the_read_changes_no_score(built):
-    language = built.languageSpace
+    language = built.attention.control
     layer = language.language_layer.operation_layer
     chooser = layer.chooser
     assert chooser.seat_match.shape == (len(language.parts_of_speech.arguments),) * 2
@@ -178,7 +178,7 @@ def test_at_its_start_the_read_changes_no_score(built):
 
 
 def test_once_taught_a_rules_score_reads_what_stands_in_the_tree(built):
-    language = built.languageSpace
+    language = built.attention.control
     layer = language.language_layer.operation_layer
     chooser = layer.chooser
     names = language.rule_names
@@ -223,7 +223,7 @@ def test_once_taught_a_rules_score_reads_what_stands_in_the_tree(built):
 def test_clause_reads_modified_verb_then_object_then_subject(clause_built):
     # The conditioning order is the retired clause rules' own behaviour;
     # this test declares them.
-    language = clause_built.languageSpace
+    language = clause_built.attention.control
     ops = language.language_layer.operation_layer
     layers = {r.method_name: a.gl for r, a in zip(language._compose_binary_rules, ops.ops)}
     tree = C.empty(1, 8, ops.d_model, nodes=32)

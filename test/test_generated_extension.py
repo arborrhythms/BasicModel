@@ -67,7 +67,7 @@ def test_generated_known_object_uses_its_declared_word(declared_object, read):
     bank = SimpleNamespace(codes=chart.lookup_rows([wrow])[None], weights=torch.ones(1,1),
         rows=torch.tensor([[wrow]]), terminal_valid=torch.ones(1,1,dtype=torch.bool),
         percept_width=chart.mereology.percept_event_width, meaning_start=chart.mereology.percept_event_width)
-    stop = len(model.languageSpace._generate_binary_ops) + len(model.languageSpace._generate_unary_ops)
+    stop = len(model.attention.control._generate_binary_ops) + len(model.attention.control._generate_unary_ops)
     result = generated(model,point[None,None],torch.tensor([1]),torch.tensor([False]),bank,
         (torch.tensor([[stop]]),),references=((('sym',obj),),),depths=torch.tensor([1]))
     if read == 'word':

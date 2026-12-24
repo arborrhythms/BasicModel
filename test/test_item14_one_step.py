@@ -11,15 +11,15 @@ def test_e_a_flag_raised_by_make_available_is_saved_and_loaded(tmp_path, monkeyp
     (tmp_path / 'fresh').mkdir()
     taught = lesson(tmp_path / 'taught', monkeypatch)
     try:
-        taught.languageSpace.make_available('done')
+        taught.attention.control.make_available('done')
         saved = {key: value.clone() for key, value in taught.state_dict().items()}
     finally:
         taught.End()
     fresh = lesson(tmp_path / 'fresh', monkeypatch)
     try:
-        assert not bool(fresh.languageSpace.runs('done'))
+        assert not bool(fresh.attention.control.runs('done'))
         fresh.load_state_dict(saved)
-        assert bool(fresh.languageSpace.runs('done'))
+        assert bool(fresh.attention.control.runs('done'))
     finally:
         fresh.End()
 
@@ -40,7 +40,7 @@ def test_f_push_and_a_thought_operator_not_running_are_not_taken(tmp_path, monke
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False
     try:
-        language = model.languageSpace
+        language = model.attention.control
         assert not bool(language.runs('enqueue')) and not bool(language.runs('act'))
         # What the rounds did is read from the model's debug file
         # (``architecture.debugTrace``): each round's choice as it was made.

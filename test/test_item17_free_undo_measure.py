@@ -42,7 +42,7 @@ class FreeUndo:
         from Generative import walk_bank, propose_actions
         from FormCentroids import prepare_inverse
         self.model, self.record, self.program = model, record, program
-        language = self.language = model.languageSpace
+        language = self.language = model.attention.control
         self.bank = bank = walk_bank(model, record.end_slots, record.primed)
         self.require = (not model._aligned_serial_word_mode()
                         or (bank.meaning_start is not None and bank.meaning_start < bank.codes.shape[-1]))
@@ -114,7 +114,7 @@ def spelled(model, record, leaves):
     from Generative import walk_bank
     from OutputOccurrences import generated, realize
     n = len(leaves)
-    language = model.languageSpace
+    language = model.attention.control
     stop = len(language._generate_binary_ops) + len(language._generate_unary_ops)
     bank = walk_bank(model, record.end_slots, record.primed)
     actions = torch.full((1, n), stop, dtype=torch.long, device=leaves.device)
@@ -150,7 +150,7 @@ class Held:
                             row['leaves'].append((position, cos, legal, word))
                         row['joined'] = spelled(model_, record, torch.stack(
                             [v for _, v, _, _ in sorted(leaves, key=lambda leaf: leaf[0])])) if leaves else ''
-                        band = model_.languageSpace.chunk_journal.percept_band
+                        band = model_.attention.control.chunk_journal.percept_band
                         depth = int(record.end_depth[0])
                         if band is not None and depth:
                             root = record.end_slots[0, depth - 1]

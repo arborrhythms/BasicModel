@@ -145,8 +145,8 @@ def test_live_sentence_uses_heads_and_device_costs_without_index_replay(monkeypa
         result = original(*args, **kwargs)
         like = result['mask'].float()
         legacy = {key: value for key, value in result.items() if key not in ('application_count', 'memory_load')}
-        torch.testing.assert_close(operator_count(model.languageSpace, result, None, like),
-            operator_count(model.languageSpace, legacy, None, like), rtol=0, atol=0)
+        torch.testing.assert_close(operator_count(model.attention.control, result, None, like),
+            operator_count(model.attention.control, legacy, None, like), rtol=0, atol=0)
         torch.testing.assert_close(load_cost(model, result, like), load_cost(model, legacy, like), rtol=0, atol=0)
         assert all(isinstance(entry.action_index, ParseForest) for entry in result['entries'] if entry is not None)
         return result

@@ -59,7 +59,7 @@ def test_four_cortex_live_round(tmp_path, monkeypatch):
         begin_echo_lesson(model, include_act=True)
         model.eval()
         nominate(model, ('alpha',))
-        net = model.attention_network
+        net = model.attention.network
         assert model.two_way_pump and net.width == net.cortex.width
         assert net.critic.inputs == net.width + net.field_width
         monkeypatch.setattr(Proprioception, 'control_phase', forbidden)

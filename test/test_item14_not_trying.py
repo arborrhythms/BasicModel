@@ -144,7 +144,7 @@ def test_e_the_gradient_reaches_the_compose_chooser_and_lowers_done(tmp_path, mo
         begin_echo_lesson(model)
         nominate(model, ('This', 'is', 'Felix', 'Felix This is'))
         import SentencePath
-        chooser_mod = getattr(model, 'attention_network', None) or model._stm_reducer()
+        chooser_mod = getattr(getattr(model, 'attention', None), 'network', None) or model._stm_reducer()
         weights = [p for p in chooser_mod.parameters() if p.requires_grad]
         finish, seen = SentencePath.finish, []
 

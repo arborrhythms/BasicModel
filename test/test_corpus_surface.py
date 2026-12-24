@@ -20,7 +20,7 @@ def test_native_surface_dispatch_keeps_nested_counts_and_inverts(postposed):
     TheData.processLM({split: dict(text=['.'] if split == 'train' else [], label=[])
                        for split in ('train', 'validation', 'test')})
     model = BaseModel.from_config(str(config), data=TheData)[0]
-    language = model.languageSpace
+    language = model.attention.control
     rules = language._compose_binary_rules
     indices = {rule.method_name: i for i, rule in enumerate(rules)}
     ops = language._tree_layer(2).ops

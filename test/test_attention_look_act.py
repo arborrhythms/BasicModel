@@ -213,7 +213,7 @@ def test_6_attention_decides_on_the_rounds_encoding_alone_and_the_pump_asks_no_l
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, concept_rows=64, dimension=16,
                                   ltm_capacity=32, architecture_overrides={'sigmaPiPredictors': False})
     try:
-        attention, reader, shared = model.attention_network, model.inputSpace.look_network, model.shared_encoding
+        attention, reader, shared = model.attention.network, model.inputSpace.look_network, model.shared_encoding
         assert attention.encoding is shared
         encodings, decisions, unit_inputs, looks = [], [], [], []
         encode, decide, units, look = shared.forward, attention.decide, attention.units, reader.look

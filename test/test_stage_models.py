@@ -90,7 +90,7 @@ def test_operator_observer_counts_only_kept_active_program_and_restores_method()
                 _compose_unary_rules=[])
     token=object()
     class Model:
-        languageSpace=language
+        attention=NS(control=language)
         calls=0
         def _commit_sentence(self, state, sid, active, observation):
             self.calls+=1

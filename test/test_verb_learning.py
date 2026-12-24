@@ -246,7 +246,7 @@ def test_model_online_complete_grammar_verb_learning_and_sleep_rehearsal(tmp_pat
         x = torch.randn(24, D)
         y = (x[:, perm] * scale).detach()
 
-        student_verb = model.languageSpace.temporal_verb(dim=D, reflections=min(8, D))
+        student_verb = model.attention.control.temporal_verb(dim=D, reflections=min(8, D))
         opt = torch.optim.Adam(student_verb.parameters(), lr=0.04)
         first = model.observe_complete_grammar_verb(x, y, optimizer=opt)
         for _ in range(180):

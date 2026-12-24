@@ -142,7 +142,7 @@ def test_curriculum_measurements_match_hand_counts_and_lexical_report(monkeypatc
     assert measured['operations']['modifier']['definiteness'] == pytest.approx((-math.expm1(-1.),)*2)
     assert 'trust' not in measured['operations']['modifier']
     assert positive_length(owner, speech.seats['modifier'].concept) > 0
-    model = SimpleNamespace(_concept_owner=lambda: owner, languageSpace=f.language)
+    model = SimpleNamespace(_concept_owner=lambda: owner, attention=SimpleNamespace(control=f.language))
     report = lexical_report(model, ['dax','wug','blick'])
     assert report['trust_measurements'] == measured
     assert report['forms']['blick']['word'] == third

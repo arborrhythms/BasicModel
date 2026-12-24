@@ -128,7 +128,8 @@ def test_verb_group_boundary_forgets_witnesses_but_keeps_the_learned_basis():
     action.groups.witnesses[8] = [occurrence]
     action.groups.reports.append(dict(occurrence=occurrence, verb=8))
     before = action.groups.vectors.detach().clone()
-    model.languageSpace = SimpleNamespace(verb_action=lambda: action, modifier_action=lambda: None)
+    model.attention = SimpleNamespace()
+    model.attention.control = SimpleNamespace(verb_action=lambda: action, modifier_action=lambda: None)
     begin(model)
     assert action.groups.used == 1 and action.groups.assignments == {7: 0}
     torch.testing.assert_close(action.groups.vectors, before, rtol=0, atol=0)

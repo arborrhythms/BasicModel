@@ -72,7 +72,7 @@ def grow(language, generator, *, rows=2, words=6, steps=14, leaves=None):
 
 
 def test_every_rule_with_a_kernel_names_a_concept(built):
-    table = kernels(built.languageSpace)
+    table = kernels(built.attention.control)
     names = [name for _, _, _, name in table]
     print('kernels', names)
     assert len(names) == len(set(names)) >= 10
@@ -82,7 +82,7 @@ def test_every_rule_with_a_kernel_names_a_concept(built):
 
 
 def test_the_tree_computed_at_once_equals_what_each_rule_stored(built):
-    language = built.languageSpace
+    language = built.attention.control
     generator = torch.Generator().manual_seed(4)
     used = set()
     for trial in range(8):
@@ -101,7 +101,7 @@ def test_the_tree_computed_at_once_equals_what_each_rule_stored(built):
 
 
 def test_a_leaf_changed_changes_what_is_computed_over_it_and_nothing_else(built):
-    language = built.languageSpace
+    language = built.attention.control
     width = language.language_layer.operation_layer.d_model
     seed = 5
     first = [torch.rand(2, width, generator=torch.Generator().manual_seed(100 + i)) for i in range(6)]
@@ -130,7 +130,7 @@ def test_a_leaf_changed_changes_what_is_computed_over_it_and_nothing_else(built)
 
 
 def test_a_computed_node_gives_its_gradient_to_its_leaves(built):
-    language = built.languageSpace
+    language = built.attention.control
     tree, taken = grow(language, torch.Generator().manual_seed(6), rows=1)
     held = C.held(tree)
     leaf = held & (tree[C.CHILDREN][..., 0] < 0)
@@ -170,7 +170,7 @@ def test_a_sentence_read_by_the_model_is_computed_as_its_rules_stored_it(tmp_pat
     monkeypatch.setattr(GraphTree, '_attach_tree', recorded)
     model, _ = taught_lower(tmp_path, monkeypatch, passes=2)
     try:
-        language = model.languageSpace
+        language = model.attention.control
         names = {concept: name_ for concept, _, _, name_ in kernels(language)}
         taken, checked = set(), 0
         assert seen, 'the lesson took no rule'

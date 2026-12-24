@@ -281,8 +281,8 @@ def test_lexical_introduction_and_checked_thought_keep_the_written_member_order(
 
 
 def force_relation(model, monkeypatch):
-    chooser = model.languageSpace._tree_layer(2).chooser
-    part = next(i for i, rule in enumerate(model.languageSpace._compose_binary_rules)
+    chooser = model.attention.control._tree_layer(2).chooser
+    part = next(i for i, rule in enumerate(model.attention.control._compose_binary_rules)
                 if rule.method_name == 'part')
     binary, unary = chooser.score_binary, chooser.score_unary
     def score_binary(*args, **kwargs):

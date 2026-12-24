@@ -192,14 +192,14 @@ def test_native_constituent_lesson_captures_student_states(tmp_path, monkeypatch
                 split='train', batch_override=(inputs, torch.empty(4, 0)), source_rows=[[b] for b in range(4)],
                 questions=tuple(What.present(b, split='train') for b in range(4)))
             assert updates['paired'] == 2
-            pressure = model.languageSpace._tree_layer(2).chooser.tool_embedding
+            pressure = model.attention.control._tree_layer(2).chooser.tool_embedding
             before = pressure.detach().clone()
             pressure.grad = torch.ones_like(pressure)
             disabled = updates['batch_end_disabled']
             optimizer.step()
             assert updates['batch_end_disabled'] == disabled+1
             torch.testing.assert_close(pressure, before, rtol=0, atol=0)
-        assert len(seen) > 8 and model.languageSpace._compose_lesson_states is None
+        assert len(seen) > 8 and model.attention.control._compose_lesson_states is None
     finally:
         model.End()
 

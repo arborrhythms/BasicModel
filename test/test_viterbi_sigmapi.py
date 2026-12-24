@@ -135,10 +135,10 @@ def test_basic_model_viterbi_and_sigmapi_xml_roundtrip(tmp_path):
     )
 
     model, _ = BaseModel.from_config(str(cfg_path), data=Data())
-    assert model.attention_network is not None
-    assert model.attention_network.viterbi_credit is True
+    assert model.attention.network is not None
+    assert model.attention.network.viterbi_credit is True
     # The Sigma/Pi cost critic scores the operators.
-    assert model.attention_network.sigma_pi_critic and model.attention_network.critic is not None
+    assert model.attention.network.sigma_pi_critic and model.attention.network.critic is not None
     assert any(isinstance(m, ActivationPredictor) and m.use_sigma_pi for m in model.modules())
 
     try:
@@ -149,7 +149,7 @@ def test_basic_model_viterbi_and_sigmapi_xml_roundtrip(tmp_path):
         model.inputSpace.data.train_output = None
         opt = model.getOptimizer()
         owners = model.objective_parameter_groups(opt)
-        critic = model.attention_network.critic
+        critic = model.attention.network.critic
         vh_params = (critic.cost_pi, critic.cost_sigma, critic.bias)
         # The critic learns locally from the cost tape: no
         # optimizer group holds it, and the epoch still teaches it.
@@ -261,7 +261,7 @@ def test_occurrence_credit_local_mode_cuts_graph_and_preserves_look_gradients(tm
         finally:
             OccurrenceCredit.forecast = orig_forecast
         forecast_census.assert_boundary()
-        critic = model.attention_network.critic
+        critic = model.attention.network.critic
         head = (critic.cost_pi, critic.cost_sigma, critic.bias)
         assert head and all(torch.isfinite(p).all() for p in head)
     finally:
@@ -391,7 +391,7 @@ def test_local_bridge_cached_y_and_local_session_with_sigmapi_predictors(tmp_pat
         # All SigmaPi4Layer params in LookNetwork / AttentionNetwork are owned
         # by the local session, not an optimizer: its Sigma is one of the
         # session's dense learners.
-        for mod in (model.inputSpace.look_network, model.attention_network):
+        for mod in (model.inputSpace.look_network, model.attention.network):
             for layer_m in mod.modules():
                 if isinstance(layer_m, SigmaPi4Layer):
                     assert all(not p.requires_grad for p in layer_m.parameters())
@@ -399,7 +399,7 @@ def test_local_bridge_cached_y_and_local_session_with_sigmapi_predictors(tmp_pat
         from GradientProjection import receipt as projection_receipt
         # The operator critic learns in the same local session; over sparse
         # ports (c0875b13ed) its weights are the ports' and not dense learners.
-        learners = [*session.predictors, *model.attention_network.critic.parameters()]
+        learners = [*session.predictors, *model.attention.network.critic.parameters()]
         before_weights = [p.detach().clone() for p in learners]
         model.runEpoch(optimizer=opt, batchSize=2, split='train', max_batches=1)
         proj = projection_receipt(model)
@@ -443,7 +443,7 @@ def _motor_viterbi_fixture(monkeypatch, *, stages=None):
     )
     data = SimpleNamespace(what=lambda q: WhatAnswer(q, 'a'))
     model = SimpleNamespace(
-        languageSpace=language,
+        attention=SimpleNamespace(control=language),
         inputSpace=SimpleNamespace(data=data),
         _sentence_answer_questions=(What.supervised(0),),
         _output_target_cost=score,

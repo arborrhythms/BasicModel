@@ -28,7 +28,7 @@ def install(path):
         history = reader._compose_rounds.history
         model = reader.model
         if not named:
-            language = model.languageSpace
+            language = model.attention.control
             layout = (['look', 'done'] + [kind for kind, _ in language._fragment_kinds]
                       + [rule.method_name for rule in language._compose_binary_rules]
                       + [rule.method_name for rule in language._compose_unary_rules]

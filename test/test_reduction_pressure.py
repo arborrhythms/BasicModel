@@ -89,7 +89,7 @@ def test_the_load_left_is_a_path_cost_linear_in_what_is_left():
     from SentencePath import load_cost
     language = SimpleNamespace(reduction_cost=1.,
         _compose_binary_rules=(SimpleNamespace(method_name='sum'), SimpleNamespace(method_name='bind')))
-    model = SimpleNamespace(languageSpace=language,
+    model = SimpleNamespace(attention=SimpleNamespace(control=language),
                             conceptualSpace=SimpleNamespace(stm=SimpleNamespace(capacity=8)))
     program = torch.tensor([[0, 0, 0], [0, 0, 1], [1, 0, 0], [0, 0, 2], [1, 0, 0], [-1, 0, 0]])
     bound = torch.tensor([[0, 0, 0], [0, 0, 1], [1, 1, 0], [-1, 0, 0]])
@@ -198,7 +198,7 @@ def test_native_packed_unary_preference_still_records_every_sentence(tmp_path, m
     # objective. The three existing observation fixtures retain their losses.
     model.reconstruct_in_loop = False
     model.loss.reconstruction_scale = 0.
-    chooser = model.languageSpace._tree_layer(2).chooser
+    chooser = model.attention.control._tree_layer(2).chooser
     original = chooser.score_unary
     def prefer_unary(*args, **kwargs):
         stop, unary = original(*args, **kwargs)
@@ -208,18 +208,18 @@ def test_native_packed_unary_preference_still_records_every_sentence(tmp_path, m
     # Attention (``AttentionNetwork.scores``), not by ``score_unary``: the same
     # preference is given to the menu's unary rules.
     layer = model._stm_reducer()
-    menu = model.attention_network.scores
+    menu = model.attention.network.scores
     unary_columns = layer._rule_menu_columns[layer.r_reduce:]
     def prefer_unary_menu(h, stm=None):
         scores = menu(h, stm)
         return scores.index_add(-1, unary_columns, torch.full_like(scores[..., unary_columns], 1e6))
-    monkeypatch.setattr(model.attention_network, 'scores', prefer_unary_menu)
+    monkeypatch.setattr(model.attention.network, 'scores', prefer_unary_menu)
     # The replaced scores are a supplied preference, so the fixture supplies
     # the reading too (as bdbb1d3453 does): the looks in source order, the
     # enqueue after each look, and the legal menu (with learned legality,
     # item 1.2, the forced chooser takes an illegal operator and never closes).
     from reading_fixtures import read_in_source_order
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
+    monkeypatch.setattr(model.attention.control, 'learned_legality', False)
     read_in_source_order(model, monkeypatch)
     try:
         store = model.symbolSpace.ltm_store
@@ -278,7 +278,7 @@ def test_reduction_cost_default_and_xml_override_and_the_retired_pressure():
     from test_compose_pair_driver import _build
     model = _build('<reductionCost>0.75</reductionCost>')
     try:
-        assert model.languageSpace.reduction_cost == .75
+        assert model.attention.control.reduction_cost == .75
         assert not hasattr(model.attention.router.operation_layer, 'reduce_pressure')
     finally:
         model.End()

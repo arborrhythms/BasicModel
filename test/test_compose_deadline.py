@@ -19,11 +19,11 @@ def test_shared_stack_contract_allows_unary_until_the_deadline(tmp_path, monkeyp
     # Since the loop of looks a composing grammar also declares the
     # mandatory word interpretation. It is the leaf's inverse, never a
     # chooser option, so the one choosable unary is still generic.
-    unary = model.languageSpace._compose_unary_rules
+    unary = model.attention.control._compose_unary_rules
     assert [rule.method_name for rule in unary if not rule.mandatory] == ['generic', 'symbolize']
     assert [rule.method_name for rule in unary if rule.mandatory] == ['interpret']
 
-    chooser = model.languageSpace._tree_layer(2).chooser
+    chooser = model.attention.control._tree_layer(2).chooser
     score = chooser.score_unary
 
     def prefer_unary(*args, **kwargs):
@@ -31,14 +31,14 @@ def test_shared_stack_contract_allows_unary_until_the_deadline(tmp_path, monkeyp
         return stop, torch.full_like(unary, 1e6)
 
     monkeypatch.setattr(chooser, 'score_unary', prefer_unary)
-    choose = model.languageSpace.choose_operation
+    choose = model.attention.control.choose_operation
     choices = []
     def record(*args, **kwargs):
         choice = choose(*args, **kwargs)
         if 'rounds_left' in kwargs:
             choices.append(choice)
         return choice
-    monkeypatch.setattr(model.languageSpace, 'choose_operation', record)
+    monkeypatch.setattr(model.attention.control, 'choose_operation', record)
     contract.test_shared_operation_writes_the_caller_owned_stack(model)
     assert len(choices) == 4
     assert [int(choice.kind) for choice in choices] == [2, 2, 2, 1], [(choice.kind, choice.applied, choice.stack_arity) for choice in choices]

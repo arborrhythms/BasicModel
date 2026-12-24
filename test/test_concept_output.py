@@ -85,7 +85,7 @@ def test_parallel_field_never_dispatches_grammar_lift_or_lower(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError('parallel field dispatched the grammar')
 
-    monkeypatch.setattr(model.languageSpace, 'forward', forbidden)
+    monkeypatch.setattr(model.attention.control, 'forward', forbidden)
     for operator in (ChangeLayer, LowerLayer):
         monkeypatch.setattr(operator, 'forward', forbidden)
         monkeypatch.setattr(operator, 'reverse', forbidden)

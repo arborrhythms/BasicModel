@@ -37,7 +37,7 @@ class PilotProbe:
     def finish(self):
         if not self.states:
             raise RuntimeError('pilot received no student states')
-        layer = self.model.languageSpace._tree_layer(2)
+        layer = self.model.attention.control._tree_layer(2)
         values = {'wait': [], 'fold': []}
         diagnostics = []
         with torch.no_grad(), torch.random.fork_rng():

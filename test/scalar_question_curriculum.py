@@ -58,11 +58,11 @@ def taught_probabilities(model):
             if states is None:
                 continue
             view = SimpleNamespace(leaves=program.leaves, student_states=states)
-            examples = constituent_examples(model.languageSpace, view,
+            examples = constituent_examples(model.attention.control, view,
                 table[kwargs['source_rows'][index]]['tree'])
             calls.append([dict(spans=state['spans'], target=state['target'],
                 cost=float(state['observed_costs'][student_target_actions(
-                    model.languageSpace._tree_layer(2), state)].min())) for state in examples])
+                    model.attention.control._tree_layer(2), state)].min())) for state in examples])
         return result
     model._grammar_lesson_objectives = observe
     try:
@@ -83,7 +83,7 @@ def read_round(model, examples, question):
             # this call. Reconstruct its read-only word-position view from the
             # same kept state; no compose action is run or supplied here.
             record = model._trial_understanding(*args[:3])
-            captured[:] = [reading_forest(model.languageSpace, program,
+            captured[:] = [reading_forest(model.attention.control, program,
                 model._sentence_leaf_positions(record, row).tolist())
                 for row, program in enumerate(result['entries'])]
         return result

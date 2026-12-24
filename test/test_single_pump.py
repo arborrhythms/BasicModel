@@ -69,7 +69,7 @@ def test_live_walk_commits_motor_output_before_one_sensory_descent(tmp_path, mon
                 f[:, pushes] = 8.
             elif tick == 1:
                 f[:, 0] = 80.
-                f[:, trees + model.languageSpace.TREE_OPERATORS.index('imagine')] = 8.
+                f[:, trees + model.attention.control.TREE_OPERATORS.index('imagine')] = 8.
                 f[:, act] = 8.
             else:
                 f[:, 1] = 8.
@@ -193,7 +193,7 @@ def test_local_learning_commits_once_after_the_step(tmp_path, monkeypatch, spars
         credits = []
         credit = session.cost_credit
         def observe_credit(network, tape, targets):
-            assert network is model.attention_network and not targets.requires_grad
+            assert network is model.attention.network and not targets.requires_grad
             credits.append(targets.detach().clone())
             return credit(network, tape, targets)
         monkeypatch.setattr(session, 'cost_credit', observe_credit)
@@ -602,7 +602,7 @@ def test_grammar_attachment_uses_next_ascent_without_legacy_compose(tmp_path, mo
         begin_echo_lesson(model)
         model.eval()
         nominate(model, ('alpha',))
-        language = model.languageSpace
+        language = model.attention.control
         rule = len(language._compose_binary_rules) + next(
             i for i, op in enumerate(language._compose_unary_rules) if op.method_name == 'sign')
         choose = Attention.stage_choices
@@ -678,7 +678,7 @@ def test_remember_is_offered_only_for_a_tree_it_accepts(tmp_path, monkeypatch, t
         begin_echo_lesson(model)
         model.eval()
         nominate(model, ('alpha',))
-        language = model.languageSpace
+        language = model.attention.control
         assert language._typed_orders
         monkeypatch.setattr(language, 'learned_legality', False)
         rule = len(language._compose_binary_rules) + next(
@@ -824,7 +824,7 @@ def test_extension_uses_the_parse_addresses_even_when_a_lexical_filter_omits_a_l
     from ParseForest import ParseForest
 
     language = NS(_compose_binary_rules=(), _compose_unary_rules=(), _tree_layer=lambda n: None)
-    model = NS(languageSpace=language, _concept_owner=lambda: None)
+    model = NS(attention=NS(control=language), _concept_owner=lambda: None)
     from Memory import OCCURRENCE
     positions = [2, 0, 1]
     index = ParseForest(None, [(0, -1, i) for i in range(3)], positions,

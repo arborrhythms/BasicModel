@@ -276,7 +276,7 @@ def test_apply_is_an_operator_of_the_inventory_and_runs(tmp_path, monkeypatch):
     assert 'next' not in LanguageSpace.TREE_OPERATORS
     model = model_for(tmp_path, monkeypatch)
     try:
-        language = model.languageSpace
+        language = model.attention.control
         assert 'apply' in language.rule_names
         assert bool(language.runs('apply'))
     finally:

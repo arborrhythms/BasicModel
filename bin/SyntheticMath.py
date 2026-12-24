@@ -391,7 +391,7 @@ def _prepare_echo(model, optimizer, *, seed, count, rounds, teacher):
             if boundaries['passed'] != boundaries['total']:
                 history.append(dict(stage='word boundaries', status='learning', **boundaries))
                 return history
-        language = model.languageSpace
+        language = model.attention.control
         rules, tree = language.rule_available.clone(), language.tree_available.clone()
         try:
             language.rule_available.zero_()

@@ -225,7 +225,7 @@ def test_the_stm_head_names_the_operators_and_their_operands(monkeypatch, eager_
     # reads the lesson's words whole, which Teacher's course to this age
     # certifies before the head is examined.
     model = educated_student(WORD_READING_AGE)
-    model.languageSpace.make_available('surface')
+    model.attention.control.make_available('surface')
     take_offered_rules(model, monkeypatch)
     original = Tree.write_edges
     applications = []

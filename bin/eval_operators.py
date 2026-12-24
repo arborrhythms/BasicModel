@@ -45,9 +45,9 @@ def operator_parameters(model):
     rules = tuple(TheGrammar.rules_upward)
     owners = {}
     for arity, label in ((1, 'unary'), (2, 'binary')):
-        layer = model.languageSpace._tree_layer(arity)
+        layer = model.attention.control._tree_layer(arity)
         ops = () if layer is None else (layer.unary_ops if arity == 1 else layer.ops)
-        for rule, wrapped in zip(getattr(model.languageSpace, f'_compose_{label}_rules'), ops):
+        for rule, wrapped in zip(getattr(model.attention.control, f'_compose_{label}_rules'), ops):
             owners.setdefault(operation_name(rule), []).append(getattr(wrapped, 'gl', wrapped))
     hosts = model.symbolSpace.subspace._host_layer_registry
     names = {id(value): name for name, value in model.named_parameters()}
@@ -126,7 +126,7 @@ def observe_kept_programs(model):
         for batch in range(len(active)):
             if bool(active[batch]):
                 program = observation['entries'][batch]
-                counts.update(count_program(program, model.languageSpace))
+                counts.update(count_program(program, model.attention.control))
                 sentences += 1
         result = original(state, sid, active, observation)
         reading['counts'].update(counts)

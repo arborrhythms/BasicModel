@@ -64,7 +64,7 @@ def batches(rows, rng=None):
 def tables(model, forms):
     from Language import TheGrammar
     from PartsOfSpeech import operation_name, flow_mask
-    owner, parts = model._concept_owner(), model.languageSpace.parts_of_speech
+    owner, parts = model._concept_owner(), model.attention.control.parts_of_speech
     word_rows, noun_rows = [], []
     for form in sorted(forms):
         word = owner.definitions.word(form=form)
@@ -228,14 +228,14 @@ def run(args):
         model=make_model(args.out,patch)
         try:
             drift=restore_warmup(model,args.warmup,restore)
-            parts=model.languageSpace.parts_of_speech
+            parts=model.attention.control.parts_of_speech
             identity=model.perceptualSpace.percept_store.identity
             if identity.nested:
                 raise ValueError('NP stage requires whole words with no marker lesson')
             save(args.out/'before.json',dict(loader_drift=drift,**tables(model,forms)))
             from GrammarLessons import _annotation_tree
             for lesson in lessons:
-                _annotation_tree(model.languageSpace,lesson['tree'],len(lesson['text'].split()))
+                _annotation_tree(model.attention.control,lesson['tree'],len(lesson['text'].split()))
             data=model.inputSpace.data
             optimizer=model.getOptimizer(lr=RATE)
             if any(group['lr']!=RATE for group in optimizer.param_groups):

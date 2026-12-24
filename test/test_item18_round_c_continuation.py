@@ -99,8 +99,8 @@ def test_sentence_places_words_in_addition_to_their_argument_pull():
     context = bank.placement.new_zeros(owner.nVectors)
     context[rows] = 1.
     owner.placement_context = lambda batch: context
-    owner._model = NS(languageSpace=NS(parts_of_speech=speech,
-        _compose_binary_rules=(rule('modifier'),), _compose_unary_rules=()))
+    owner._model = NS(attention=NS(control=NS(parts_of_speech=speech,
+        _compose_binary_rules=(rule('modifier'),), _compose_unary_rules=())))
     program = NS(word_ids=torch.tensor(words[:2]), word_rows=torch.tensor(rows[:2]),
         actions=torch.tensor([[0,-1,0],[0,-1,1],[1,0,0]]))
     before = bank.placement.clone()

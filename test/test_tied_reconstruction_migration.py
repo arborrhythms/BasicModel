@@ -44,7 +44,7 @@ def _supplied_three_leaf_inverse(model, root, reference):
     """The supplied-reading inverse owns occurrence witnesses; free R does not."""
     from types import SimpleNamespace
     from DerivationReconstruction import reconstruct
-    language = model.languageSpace
+    language = model.attention.control
     index = list(language._tree_layer(2).op_names).index('sum')
     op = getattr(language._tree_layer(2).ops[index], 'gl', language._tree_layer(2).ops[index])
     first = op.compose(reference[:, 0], reference[:, 1])
@@ -92,7 +92,7 @@ def test_supplied_reading_inverts_a_pre_fold_then_the_new_word(tmp_path):
         assert int(active.sum()) >= 3
         active[:, 3:] = False
         model.inputSpace._word_active_mask = active
-        binary = model.languageSpace._tree_layer(2)
+        binary = model.attention.control._tree_layer(2)
         index = list(binary.op_names).index("sum")
         op = getattr(binary.ops[index], "gl", binary.ops[index])
         root01 = op.compose(reference[:, 0], reference[:, 1])
@@ -111,7 +111,7 @@ def test_traced_verb_reverse_uses_the_actual_verb_operand(tmp_path):
     """Verb composition is its spectral operation, not its inherited Sigma."""
     model = _model(tmp_path)
     try:
-        language = model.languageSpace
+        language = model.attention.control
         binary = language._tree_layer(2)
         index = list(binary.op_names).index("verb")
         op = getattr(binary.ops[index], "gl", binary.ops[index])
@@ -139,7 +139,7 @@ def test_traced_verb_reverse_uses_the_actual_verb_operand(tmp_path):
 def test_eager_reverse_evaluates_only_selected_recorded_operators(tmp_path, monkeypatch):
     model = _model(tmp_path)
     try:
-        language = model.languageSpace
+        language = model.attention.control
         binary = language._tree_layer(2)
         chosen = list(binary.op_names).index("sum")
         width = int(model.conceptualSpace.stm.concept_dim)
@@ -179,7 +179,7 @@ def test_repeated_row_references_keep_their_occurrence_activations(tmp_path):
         reference[:, :3] = .5 + torch.tensor([.2, 1.3, -.6], device=reference.device)[:, None] * atom
         model.inputSpace._ar_word_concept_rows = torch.full_like(active, 42, dtype=torch.long)
         model.inputSpace._ar_word_object_rows = torch.full_like(active, -1, dtype=torch.long)
-        binary = model.languageSpace._tree_layer(2)
+        binary = model.attention.control._tree_layer(2)
         index = list(binary.op_names).index("sum")
         op = getattr(binary.ops[index], "gl", binary.ops[index])
         # Occurrence magnitudes vary in content, without inventing percept stamps.
@@ -290,7 +290,7 @@ def test_zero_recovered_values_are_still_one_completed_traversal(tmp_path, monke
 def test_compiled_reverse_does_not_backpropagate_through_an_unused_inverse(tmp_path):
     model = _model(tmp_path)
     try:
-        language = model.languageSpace
+        language = model.attention.control
         binary = language._tree_layer(2)
         names = list(binary.op_names)
         selected = names.index("sum")

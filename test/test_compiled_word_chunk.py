@@ -533,7 +533,7 @@ def test_tensor_peer_while_runs_symbolic_reference_transaction_and_releases_owne
             "canonical CSLang evaluated its retired pre-capacity grammar")
 
     monkeypatch.setattr(
-        tensor_loop.languageSpace, "choose_capacity_binary",
+        tensor_loop.attention.control, "choose_capacity_binary",
         forbidden_capacity_choice, raising=False)
     tensor_loop._chart_compose_per_word = lambda: None
     tensor_loop._tensor_peer_while_eager = True
@@ -669,7 +669,7 @@ def test_peer_leg_profiler_executes_real_ps_ws_and_conceptual_bodies(
             "canonical CSLang must not profile the retired pre-capacity pass")
 
     monkeypatch.setattr(
-        model.languageSpace, "choose_capacity_binary",
+        model.attention.control, "choose_capacity_binary",
         forbidden_capacity_choice, raising=False)
     previous_backend = util.TheCompileBackend
     try:
@@ -770,7 +770,7 @@ def test_cuda_selects_region_compile_for_a_sentence_composing_model(
     # Attention compiles its units, its downward read and the focus it
     # issues (396c309a43), and its encoding's two reads; the cost critic,
     # the default chooser since d557574741, compiles its forward.
-    network = model.attention_network
+    network = model.attention.network
     assert network.downward is not None and network.critic is not None
     attention = (network._compiled_units, network._compiled_downward, network._compiled_highlight,
                  network.encoding._compiled_stm, network.encoding._compiled_roots,

@@ -230,7 +230,7 @@ def native_observer(model, *, documents=None):
                     source = [pos for pos, (start, end) in zip(
                         source, isp._unit_span_fn(text), strict=True)
                         if text[start:end].strip()]
-                requests=journal_requests(model.languageSpace,program)
+                requests=journal_requests(model.attention.control,program)
                 addresses = getattr(program, 'source_positions', None)
                 if addresses is None:
                     addresses = positions[b]

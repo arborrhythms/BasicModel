@@ -49,7 +49,7 @@ def test_free_lift_inverse_searches_both_operands_from_the_bank(tmp_path):
     from test_reverse_traversal import _traversal_model
     model=_traversal_model(tmp_path)
     try:
-        language=model.languageSpace
+        language=model.attention.control
         binary=language._tree_layer(2)
         index=list(binary.op_names).index('change')
         op=getattr(binary.ops[index],'gl',binary.ops[index])

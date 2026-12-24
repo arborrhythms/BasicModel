@@ -193,14 +193,14 @@ def test_looks_narrow_without_recomputation_preserves_forward_and_gradients(tmp_
             util.init_device("cpu")
             model = _build_pair_model(sub, mp)
             chooser = model._stm_reducer()
-            orig_menu = model.attention_network.scores
+            orig_menu = model.attention.network.scores
             def biased_menu(h):
                 scores = orig_menu(h)
                 attend_col = chooser._look_menu_columns[0]
                 mask = torch.zeros(scores.shape[-1], device=scores.device, dtype=scores.dtype)
                 mask[attend_col] = 20.0
                 return scores + mask
-            mp.setattr(model.attention_network, "scores", biased_menu)
+            mp.setattr(model.attention.network, "scores", biased_menu)
             model._concept_owner()._checkpoint_occurrence_credit = False
             # The narrow read is checkpointed at every batch size by default
             # since 406882b261; the run without recomputation turns it off.
@@ -269,7 +269,7 @@ def test_parts_of_speech_argument_scores_vectorized_parity_and_invalidation(tmp_
     model = lesson(tmp_path, monkeypatch)
     try:
         read(model, "alpha gamma")
-        pos = model.languageSpace.parts_of_speech
+        pos = model.attention.control.parts_of_speech
         owner = pos.owner
         # Include valid concept IDs, -1 sentinel, and unseated/unknown IDs.
         store_rows = getattr(owner._concept_allocator.layer(0), "_tensor_rows", None) or owner._concept_allocator.layer(0)._rows

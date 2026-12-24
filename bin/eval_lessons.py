@@ -52,7 +52,7 @@ def class_readings(model):
     """Read the native argument geometry, radii and memberships without refresh."""
     import torch
     from ConceptHierarchy import direction
-    speech = model.languageSpace.parts_of_speech
+    speech = model.attention.control.parts_of_speech
     owner = speech.owner
     names = speech.arguments
     vectors = [direction(owner, speech.concepts[name]) for name in names]
@@ -65,7 +65,7 @@ def class_readings(model):
 def lesson_readings(model, answers):
     """Call on the isolated evaluation model; never advance a gate to measure it."""
     owner = model._concept_owner()
-    language = model.languageSpace
+    language = model.attention.control
     trust = owner.trust_measurements()
     return dict(trust=trust, answers=answers,
         classes=class_readings(model),

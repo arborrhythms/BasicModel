@@ -148,7 +148,7 @@ def test_pipelined_silent_timeout_charges_motor_idle():
     pushed = torch.tensor([[False, False], [False, False], [False, True]])
     data = NS(what=lambda q: NS(available=True, what=q))
     language = NS(not_trying_cost=8., TREE_OPERATORS=('act',))
-    model = NS(languageSpace=language, inputSpace=NS(data=data),
+    model = NS(attention=NS(control=language), inputSpace=NS(data=data),
                _sentence_answer_questions=('a', 'b', 'c'),
                _output_target_cost=lambda *_: torch.full((3,), 2.5))
     chooser = NS(fragment_kinds=(), _push_menu_column=torch.tensor([2]), _tree_menu_columns=torch.tensor([3]))
@@ -181,7 +181,7 @@ def test_pipelined_clause_credit_gives_done_zero_remaining_cost():
                    eligible=torch.ones_like(round_actions, dtype=torch.bool),
                    proposal=torch.ones_like(round_actions))
     language = NS(not_trying_cost=8., illegal_operator_cost=1., TREE_OPERATORS=('act',), learned_legality=True)
-    model = NS(languageSpace=language)
+    model = NS(attention=NS(control=language))
     stages = NS(actions=actions.transpose(0, 1), logits=logits.transpose(0, 1),
                 proposal=proposal.transpose(0, 1), failed=failed.transpose(0, 1))
     path = NS(model=model, round_column=columns.get, _motor_output=False, _round_count=3,

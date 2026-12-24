@@ -40,13 +40,13 @@ def root_seat(model, entry):
     program = entry['program']
     nodes = FragmentRead.taken(entry['looks'], 0)
     index = program.action_index
-    return [FragmentRead.seat(model.languageSpace, program, at, entry['slots'], nodes) for at in index.roots]
+    return [FragmentRead.seat(model.attention.control, program, at, entry['slots'], nodes) for at in index.roots]
 
 
 def raise_fragments(model):
     """Every fragment operator raised, as a curriculum raises an operator."""
     for name, _ in model._stm_reducer().fragment_kinds:
-        model.languageSpace.make_available(name)
+        model.attention.control.make_available(name)
 
 
 def taught_lower(tmp_path, monkeypatch, passes=4):
@@ -66,7 +66,7 @@ def taught_lower(tmp_path, monkeypatch, passes=4):
     model = taught(lambda: model_for(tmp_path, monkeypatch, rules='lower', grammar='default.grammar',
                                      architecture_overrides={'omissionTarget': 1}))
     # Taught before its fragments run: none runs under the default flags.
-    assert not model.languageSpace.fragments_run()
+    assert not model.attention.control.fragments_run()
     nominated_sentences(model, list(DETERMINED))
     # The lesson's sentences are read whole, their words in their order (a
     # supplied reading): a reading the model samples may take ``done`` after
@@ -88,7 +88,7 @@ def taught_lower(tmp_path, monkeypatch, passes=4):
                 model.End()
     finally:
         model._attention_supplied_reading = None
-    model.languageSpace.make_available('lowerFragment')
+    model.attention.control.make_available('lowerFragment')
     return model, list(seen)
 
 
@@ -114,7 +114,7 @@ def test_50a_each_kind_is_an_operator_derived_from_the_grammar(tmp_path, monkeyp
     model = lesson(tmp_path, monkeypatch)
     try:
         from PartsOfSpeech import operation_name
-        language, layer = model.languageSpace, model._stm_reducer()
+        language, layer = model.attention.control, model._stm_reducer()
         kinds = dict(layer.fragment_kinds)
         print('fragment kinds', kinds)
         rules = (*language._compose_binary_rules, *language._compose_unary_rules)
@@ -180,7 +180,7 @@ def test_50b_an_untaught_chooser_gives_no_fragment_more_than_another_operator(tm
 def test_50f_a_saved_model_with_the_old_flags_loads(tmp_path, monkeypatch):
     model = lesson(tmp_path, monkeypatch)
     try:
-        language, layer = model.languageSpace, model._stm_reducer()
+        language, layer = model.attention.control, model._stm_reducer()
         K = len(layer.fragment_kinds)
         saved = {key: value.clone() if torch.is_tensor(value) else value
                  for key, value in model.state_dict().items()}
@@ -230,7 +230,7 @@ def test_50g_the_tokens_of_rulesAvailable_raise_the_fragments(tmp_path, monkeypa
                                       concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
                                       language_overrides={'rulesAvailable': rules})
         try:
-            language = model.languageSpace
+            language = model.attention.control
             kinds = [name for name, _ in language._fragment_kinds]
             found[rules] = {name for name, on in zip(kinds, language.available_fragments().tolist()) if on}
             assert bool(language.runs('look')) and bool(language.runs('interpret'))

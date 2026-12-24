@@ -193,7 +193,7 @@ def test_ordinary_initial_binding_distribution_includes_every_retained_candidate
         # at initialization before the training certificate starts.
         chooser = model._selected_thought_chooser(None)
         initial = {name: value.detach().clone() for name, value in chooser.named_parameters()}
-        compose = model.languageSpace.language_layer.operation_layer.chooser
+        compose = model.attention.control.language_layer.operation_layer.chooser
         compose_initial = {name: value.detach().clone() for name, value in compose.named_parameters()}
         retained_records = retained_bank_distributions(model)
         provision = tmp_path/'provision'

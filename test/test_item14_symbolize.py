@@ -52,7 +52,7 @@ def _nodes(tree, concept):
 def test_interpret_sits_above_symbolize_and_symbolize_above_a_word(tmp_path, monkeypatch):
     model, tree = _read(tmp_path, monkeypatch, 'look enqueue symbolize interpret')
     try:
-        language = model.languageSpace
+        language = model.attention.control
         symbolize, interpret = _concept(language, 'symbolize'), _concept(language, 'interpret')
         above = _nodes(tree, interpret)
         # One above each unit the reading put in the tree: the three words, and
@@ -72,7 +72,7 @@ def test_interpret_sits_above_symbolize_and_symbolize_above_a_word(tmp_path, mon
 def test_interpret_is_not_offered_where_no_symbolize_is_under_it(tmp_path, monkeypatch):
     model, tree = _read(tmp_path, monkeypatch, 'look enqueue interpret')
     try:
-        assert not _nodes(tree, _concept(model.languageSpace, 'interpret'))
+        assert not _nodes(tree, _concept(model.attention.control, 'interpret'))
     finally:
         model.End()
 
@@ -115,7 +115,7 @@ def test_there_is_no_name_operator(tmp_path, monkeypatch):
     from test_item18_expect import lesson
     model = install(lesson(tmp_path, monkeypatch, 'look enqueue symbolize interpret'), taught_cut())
     try:
-        language = model.languageSpace
+        language = model.attention.control
         assert 'name' not in language.rule_names and 'name' not in language.generate_operators
         assert {'symbolize', 'interpret'} <= set(language._generate_unary_names)
     finally:

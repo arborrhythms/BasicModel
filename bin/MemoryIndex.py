@@ -157,7 +157,7 @@ def configure_model_index(model, store):
     from Queries import _existing_row, _basis
     registry = getattr(model, 'grammatical_thoughts', None) or getattr(getattr(model, 'symbolSpace', None), 'grammatical_thoughts', None)
     space = getattr(registry, 'space', None) or getattr(model, 'conceptualSpace', None)
-    language = getattr(model, 'languageSpace', None)
+    language = getattr(getattr(model, 'attention', None), 'control', None)
     attached = store.__dict__.get('_concept_owner')
     if (getattr(store, '_index_owner_bound', False) and callable(attached)
             and attached() is space):

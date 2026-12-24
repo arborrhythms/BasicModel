@@ -23,7 +23,7 @@ def _start():
 def test_the_default_is_every_rule_and_the_values_are_saved(tmp_path, monkeypatch):
     model = model_for(tmp_path, monkeypatch)
     try:
-        language = model.languageSpace
+        language = model.attention.control
         fragments = [name for name, _ in language._fragment_kinds]
         assert fragments
         assert [n for n, a in zip(language.rule_names, language.rule_available.tolist()) if not a] == ['done', *fragments]
@@ -73,7 +73,7 @@ def test_with_no_rule_open_reconstruction_still_puts_back_the_words(tmp_path, mo
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
     try:
-        language = model.languageSpace
+        language = model.attention.control
         groups = (language._compose_binary_rules, language._compose_unary_rules,
                   language._generate_binary_rules, language._generate_unary_rules)
         grammar = {rule.method_name for group in groups for rule in group}
@@ -83,7 +83,7 @@ def test_with_no_rule_open_reconstruction_still_puts_back_the_words(tmp_path, mo
                 if a and n in grammar] == ['symbolize', 'interpret']
         one, _, _ = minimal()
         nominate(model, one)
-        language, held = model.languageSpace, dict(rules=[], errors=[], surfaces=[])
+        language, held = model.attention.control, dict(rules=[], errors=[], surfaces=[])
         charge, reconstruct = SentenceField.charge, SentenceField.reconstruct
         _record_taken_rules(monkeypatch, language, held['rules'])
 
@@ -133,7 +133,7 @@ def test_one_rule_available_is_the_only_rule_on_either_menu(tmp_path, monkeypatc
         # word and its mark are one unit until a cut is learned there.
         _, two, _ = minimal()
         nominate(model, two)
-        language = model.languageSpace
+        language = model.attention.control
         names = (*language._generate_binary_names, *language._generate_unary_names, 'STOP')
         applied, admitted = [], set()
         menu = Generative.inverse_menu

@@ -19,7 +19,7 @@ from Teacher import Teacher
 def main(directory, interleave):
     course = Education(1., directory, json.loads((directory / 'report.json').read_text()))
     model = restore(course)
-    out = dict(directory=directory.name, cortex=model.attention_network.cortex is not None, interleave=interleave)
+    out = dict(directory=directory.name, cortex=model.attention.network.cortex is not None, interleave=interleave)
     try:
         echo = next(cases for age, _, cases in chart() if age == 1.)
         word = '7'; lesson = [Question(word, '')]

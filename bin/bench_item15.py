@@ -598,7 +598,7 @@ def main():
                         return func(*args, **kwargs)
 
                 saved_regions = getattr(model, '_compiled_sentence_regions', None)
-                journal = getattr(getattr(model, 'languageSpace', None), 'chunk_journal', None)
+                journal = getattr(getattr(getattr(model, 'attention', None), 'control', None), 'chunk_journal', None)
                 saved_journal_regions = getattr(journal, '_compiled_regions', None)
                 saved_cs_banks = [(cs, getattr(cs, '_compiled_cs_read_bank', None))
                                   for cs in (getattr(model, 'conceptualSpaces', None) or ())]

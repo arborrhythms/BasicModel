@@ -13,8 +13,8 @@ def test_attention_is_the_only_registered_router_and_network_owner():
         a = m.attention
         assert isinstance(a, Attention)
         assert a.router.operation_layer is m._stm_reducer()
-        assert a.network is m.attention_network
-        assert a.control is m.languageSpace
+        assert not hasattr(m, 'attention_network')
+        assert not hasattr(m, 'languageSpace')
         assert not hasattr(m.symbolSpace, 'languageLayer')
         assert not hasattr(m.symbolSpace, 'languageSpace')
         assert m.symbolSpace.syntacticLayer is a.syntax['SS']
@@ -58,7 +58,7 @@ def test_pre_attention_checkpoint_preserves_the_live_rows_and_optimizer_names():
         base = 'symbolSpace.subspace.languageLayer.operation_layer.chooser.'
         chooser = m._stm_reducer().chooser
         keep = list(chooser.legacy_inverse)
-        count = m.languageSpace._generate_choices
+        count = m.attention.control._generate_choices
         menu = old[base + 'menu_embedding']
         head = old[base + 'menu_head'].clone()
         old[base + 'menu_embedding'] = menu[:len(menu)-len(keep)].clone()

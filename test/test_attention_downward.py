@@ -21,7 +21,7 @@ def test_a_focus_steers_the_next_encounter_among_what_the_field_holds():
     readable(owner, *seats)
     _order_zero(owner, (seats[0], 0, 1.), (seats[1], 1, 1.))
     geometry = Geometry(torch.tensor(seats), torch.ones(2, dtype=torch.bool), None, (2,))
-    reader = NS(_walk_state=NS(owner=owner), model=NS(languageSpace=NS(TREE_OPERATORS=[])))
+    reader = NS(_walk_state=NS(owner=owner), model=NS(attention=NS(control=NS(TREE_OPERATORS=[]))))
     # Both concepts stand in the field. A focus chooses among what is there.
     current = torch.zeros(2, owner.nVectors, 2)
     current[:, seats, 0] = .5
@@ -107,7 +107,7 @@ def test_single_descent_silent_start_and_live_seat_limit(tmp_path, monkeypatch):
         begin_echo_lesson(model, include_act=True)
         model.eval()
         nominate(model, ('alpha',))
-        net = model.attention_network
+        net = model.attention.network
         assert net.field_width <= 64
         events = []
         def trace(name):

@@ -700,7 +700,7 @@ def test_blind_act_with_zero_charge_earns_no_answer_return(monkeypatch):
                    proposal=torch.ones_like(actions))
     data = NS(what=lambda q: NS(available=True, what=q))
     language = NS(not_trying_cost=8., TREE_OPERATORS=('act',))
-    model = NS(languageSpace=language, inputSpace=NS(data=data),
+    model = NS(attention=NS(control=language), inputSpace=NS(data=data),
                _sentence_answer_questions=('a', 'b', 'c'),
                _output_target_cost=lambda *_: torch.ones(3))
     chooser = NS(fragment_kinds=(), _push_menu_column=torch.tensor([2]), _tree_menu_columns=torch.tensor([3]))

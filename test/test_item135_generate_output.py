@@ -7,7 +7,7 @@ from test_item14_single_output import running
 def test_a_walk_can_choose_output_twice_after_assessment_opens_it(tmp_path, monkeypatch):
     model = running(tmp_path, monkeypatch, 'look done')
     try:
-        language = model.languageSpace
+        language = model.attention.control
         assert 'act' in language.generate_operators
         width = language._concept_width
         event = torch.rand(1, 2, width)
@@ -36,7 +36,7 @@ def test_symbolize_then_interpret_change_an_object_reference_before_each_output(
 
     model = running(tmp_path, monkeypatch, 'look done act')
     try:
-        language = model.languageSpace
+        language = model.attention.control
         pairs = [admit(model, word) for word in ('cat', 'dog')]
         references = [None, *(('sym', obj) for word, obj in pairs)]
         ids = torch.tensor([[1, 2]])

@@ -42,7 +42,7 @@ def _small_model(tmp_path, monkeypatch, *, batch_size=1, architecture_overrides=
 def test_close_alias_and_intuit_sensory_from_sensory_cortex(tmp_path, monkeypatch):
     model = _small_model(tmp_path, monkeypatch, batch_size=1)
     try:
-        lang = model.languageSpace
+        lang = model.attention.control
         op_layer = lang.language_layer.operation_layer
         assert lang.writes("close") == lang.writes("done")
         assert torch.equal(op_layer.operator_runs("close"), op_layer.operator_runs("done"))
@@ -162,7 +162,7 @@ def test_the_shared_encoding_is_computed_once_a_round(tmp_path, monkeypatch):
 
         spy(model.shared_encoding, "forward")
         spy(model.shared_encoding, "stm")
-        spy(model.attention_network, "units")
+        spy(model.attention.network, "units")
         for training in (False, True):
             model.train(training)
             for name in counts:

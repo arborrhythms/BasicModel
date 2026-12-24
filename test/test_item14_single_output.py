@@ -94,7 +94,7 @@ def test_a_with_only_look_running_the_answer_is_one_output(tmp_path, monkeypatch
     from test_item17_places import nominate
     model = running(tmp_path, monkeypatch, 'look')
     try:
-        language = model.languageSpace
+        language = model.attention.control
         assert bool(language.runs('look')) and not bool(language.runs('interpret'))
         assert language.answers_once()
         nominate(model, ('This', 'is', 'Felix', 'This is Felix'))
@@ -122,7 +122,7 @@ def test_a_generate_rule_alone_cannot_produce_a_spoken_answer(tmp_path, monkeypa
     from test_item17_places import nominate
     model = echo_model(tmp_path, monkeypatch)
     try:
-        language = model.languageSpace
+        language = model.attention.control
         assert bool(language.available_rules('generate_unary').any() | language.available_rules('generate_binary').any())
         assert not language.answers_once()
         nominate(model, ('Felix',))
@@ -141,7 +141,7 @@ def test_d_the_assessment_raises_done_for_the_echo_lesson(tmp_path, monkeypatch)
     from Assessment import begin_echo_lesson
     model = running(tmp_path, monkeypatch, 'look')
     try:
-        language = model.languageSpace
+        language = model.attention.control
         assert not bool(language.runs('done'))
         assert begin_echo_lesson(model, include_act=False) == ('enqueue', 'done')
         assert bool(language.runs('done')) and bool(language.runs('look'))

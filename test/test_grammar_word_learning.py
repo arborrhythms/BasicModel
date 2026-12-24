@@ -175,12 +175,12 @@ def test_normal_text_reconstruction_updates_the_grammar_chooser(tmp_path, monkey
     model._tensor_peer_while_eager = True
     model._chart_compose_per_word = lambda: None
     model.symbol_field_loss_weight = 0.0
-    assert model.languageSpace._generate_choices > 0
+    assert model.attention.control._generate_choices > 0
     assert model.loss.reconstruction_scale == 1.0
-    chooser = model.languageSpace._tree_layer(2).chooser
+    chooser = model.attention.control._tree_layer(2).chooser
     before = {name: value.detach().clone() for name, value in chooser.named_parameters()}
     # The walk's choices: their rows of the one chooser and their features' projection.
-    generator = SimpleNamespace(parameters=model.languageSpace.generate_parameters)
+    generator = SimpleNamespace(parameters=model.attention.control.generate_parameters)
     generate_before = [p.detach().clone() for p in generator.parameters()]
     # A masked one-action policy has exactly zero softmax derivative. Count
     # choices on live values only; padding rows can expose unused unaries.

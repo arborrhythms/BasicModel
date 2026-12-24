@@ -211,7 +211,7 @@ def _native_step_comparison(tmp_path, monkeypatch):
                     return [row[0::2] + row[1::2] for row in super().positions(forms, spans)]
             patch.setattr(model, '_attention_supplied_reading', WordsThenDelimiters(), raising=False)
             model.inputSpace.data.has_supervised_outputs = False
-            language = model.languageSpace
+            language = model.attention.control
             operation = language.language_layer.operation_layer
             if not paired:
                 surface=next(op.gl for op in operation.ops if op.gl.rule_name=='surface')

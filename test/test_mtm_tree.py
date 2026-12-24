@@ -81,7 +81,7 @@ def test_live_tree_shares_one_attachment_without_another_pump(tmp_path, monkeypa
         watch(GraphPump, 'cognize')
         watch(MTMTree, 'ascend', 'identity')
         watch(model, 'Summit')
-        watch(model.attention_network.cortex, 'ascend' if incremental else 'forward')
+        watch(model.attention.network.cortex, 'ascend' if incremental else 'forward')
         watch(MTMTree, 'descend')
         watch(GraphPump, 'imagine')
         watch(model.mtm, 'summit_coactivate')

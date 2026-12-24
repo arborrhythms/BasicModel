@@ -865,7 +865,7 @@ class AttentionNetwork(nn.Module):
 
 
 def install(model):
-    """Install ``model.attention_network`` when the shared encoding and the operation layer exist."""
+    """Install ``model.attention.network`` when the shared encoding and the operation layer exist."""
     model.attention.network = None
     encoding = getattr(model, 'shared_encoding', None)
     op_layer = model._stm_reducer() if hasattr(model, '_stm_reducer') else None

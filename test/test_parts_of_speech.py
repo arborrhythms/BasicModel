@@ -65,7 +65,7 @@ def test_kept_readings_alone_supply_argument_views(tmp_path, monkeypatch, eager_
     monkeypatch.setattr(model.inputSpace.data, 'grammar_lessons', {'train': [
         dict(text='a red cat', tree=['surface',0,['surface',1,['add',2,['surface',3,4]]]], waits=True),
         dict(text='the blue dog', tree=['surface',0,['surface',1,['add',2,['surface',3,4]]]], waits=True)]}, raising=False)
-    parts = model.languageSpace.parts_of_speech
+    parts = model.attention.control.parts_of_speech
     # This certificate isolates kept membership and lexical head flow.
     # Round C's independent priming certificate checks the added forecast.
     monkeypatch.setattr(parts, 'expected_arguments',
@@ -139,7 +139,7 @@ def test_kept_readings_alone_supply_argument_views(tmp_path, monkeypatch, eager_
                         if mask & 2:
                             result = result + carried(right)
                     for arity, op in state['operations'].get(span, ()):
-                        if arity == 1 and not flow_mask(model.languageSpace._compose_unary_rules[op]):
+                        if arity == 1 and not flow_mask(model.attention.control._compose_unary_rules[op]):
                             result = torch.zeros_like(result)
                     return result
                 for i,span in enumerate(state['spans']):
@@ -147,7 +147,7 @@ def test_kept_readings_alone_supply_argument_views(tmp_path, monkeypatch, eager_
                     torch.testing.assert_close(state['kwargs']['occupation'][b,i].cpu(),expected_probability,rtol=0,atol=0)
                 if state['kind'] == 1 and state['stack_arity'] == 2:
                     left, right = state['spans']
-                    rule = model.languageSpace._compose_binary_rules[state['operation']]
+                    rule = model.attention.control._compose_binary_rules[state['operation']]
                     trees[left + right] = (rule, left, right)
         return result
     monkeypatch.setattr(model,'_commit_sentence',committed)
@@ -417,7 +417,7 @@ def test_artifact_restoration_retains_weights_and_argument_state_exactly(tmp_pat
     restore = BaseModel.load_weights
     model = make_model(tmp_path, monkeypatch)
     restore_phase(lambda path: restore_warmup(model,path,restore))  # Asserts every retained tensor, with declared migration.
-    parts = model.languageSpace.parts_of_speech
+    parts = model.attention.control.parts_of_speech
     assert sum(view_counts(parts).values())
     words = tuple(model._concept_owner()._word_definition_ids())[:20]
     for word in words:
@@ -431,7 +431,7 @@ def test_artifact_restoration_retains_weights_and_argument_state_exactly(tmp_pat
     model.End()
     fresh=tmp_path/'fresh';fresh.mkdir()
     model=make_model(fresh,monkeypatch)
-    parts=model.languageSpace.parts_of_speech
+    parts=model.attention.control.parts_of_speech
     assert not any(view_counts(parts).values())
     restore_warmup(model,path,restore)
     assert _unpack_state(parts.get_extra_state()) == expected

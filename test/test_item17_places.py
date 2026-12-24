@@ -113,7 +113,7 @@ def model_for(tmp_path, monkeypatch, rules=None, *, grammar=None, architecture_o
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False
     if rules is not None:
-        language = model.languageSpace
+        language = model.attention.control
         groups = (language._compose_binary_rules, language._compose_unary_rules,
                   language._generate_binary_rules, language._generate_unary_rules)
         grammar = {rule.method_name for group in groups for rule in group}

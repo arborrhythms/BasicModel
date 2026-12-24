@@ -182,7 +182,7 @@ def taken_steps(model, record, programs):
     delimiter runs the reading holds: before the first word put out, then
     after each, in the same order (``None`` for a row that holds none)."""
     from DerivationReconstruction import recorded_index
-    language = model.languageSpace
+    language = model.attention.control
     stop = len(language._generate_binary_ops) + len(language._generate_unary_ops)
     B, K, D = record.end_slots.shape
     T = int(model._walk_budget())
@@ -360,7 +360,7 @@ def put_back(model, field, *, record=None, programs=()):
     ``None`` in a model that reads."""
     from OutputOccurrences import realize
     from dataclasses import replace
-    language = model.languageSpace
+    language = model.attention.control
     reads = not (getattr(language, '_compose_binary_rules', ()) or getattr(language, '_compose_unary_rules', ()))
     if record is None or reads:
         return None, model.reverse(model.conceptualSpace.subspace.carrier_like(), field=field), None

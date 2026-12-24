@@ -648,7 +648,7 @@ def test_metal_sentence_regions_do_not_compile_scalar_branch_selectors(monkeypat
     import SentenceAttends
     import util
     from Models import BasicModel
-    model = SimpleNamespace(conceptualSpaces=(), languageSpace=None)
+    model = SimpleNamespace(conceptualSpaces=(), attention=SimpleNamespace(control=None))
     compiled = []
     def capture(fn, **kwargs):
         compiled.append(fn)

@@ -39,7 +39,7 @@ def test_silent_done_penalizes_stopping_without_forcing_blind_act():
 
     language = SimpleNamespace(TREE_OPERATORS=('act',), not_trying_cost=2., learned_legality=False)
     data = SimpleNamespace(what=lambda q: WhatAnswer(q, 'a'))
-    model = SimpleNamespace(languageSpace=language, inputSpace=SimpleNamespace(data=data),
+    model = SimpleNamespace(attention=SimpleNamespace(control=language), inputSpace=SimpleNamespace(data=data),
                             _sentence_answer_questions=(What.supervised(0),))
     chooser = SimpleNamespace(fragment_kinds=(), _tree_menu_columns=torch.tensor([2]))
     path = Attends(model, SimpleNamespace(chooser=chooser), 0, torch.tensor([True]))
@@ -187,7 +187,7 @@ def test_clause_credit_normalize_answer_preserves_illegal_and_round_costs():
 
     language = NS(TREE_OPERATORS=('act',), not_trying_cost=128., illegal_operator_cost=0.25, learned_legality=True)
     data = NS(what=lambda q: WhatAnswer(q, 'a'))
-    model = NS(languageSpace=language, inputSpace=NS(data=data), _sentence_answer_questions=(What.supervised(0),))
+    model = NS(attention=NS(control=language), inputSpace=NS(data=data), _sentence_answer_questions=(What.supervised(0),))
     chooser = NS(fragment_kinds=(), _tree_menu_columns=torch.tensor([2]))
     path = Attends(model, NS(chooser=chooser), 0, torch.tensor([True]))
     path._motor_output = True

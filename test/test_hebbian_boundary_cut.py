@@ -86,7 +86,7 @@ def test_mm_early_end_to_end_local_boundary_cut_zero_retained_graphs(tmp_path):
     try:
         # The training choices are inherited from the canonical model.
         assert model.local_boundary_cut
-        assert model.attention_network.viterbi_credit and model.attention_network.use_sigma_pi
+        assert model.attention.network.viterbi_credit and model.attention.network.use_sigma_pi
         begin_echo_lesson(model, include_act=True)
         model.train()
         model._fixed_round_schedule = True

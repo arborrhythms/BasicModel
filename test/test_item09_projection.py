@@ -95,7 +95,7 @@ def test_live_project_menu_in_serial_and_parallel(tmp_path, monkeypatch):
         try:
             begin_echo_lesson(model)
             model.eval()
-            model.languageSpace.make_available('project')
+            model.attention.control.make_available('project')
             nominate(model, ('a',))
             with torch.no_grad(), accelerator_rules():
                 model.understand(model.inputSpace.prepInput(['a']))

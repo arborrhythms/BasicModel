@@ -196,12 +196,12 @@ def force_absolute_reading(model):
     forced scores are chosen among the legal operators, so learned legality
     (item 1.2) is off for this model, as the other patches here are.
     """
-    model.languageSpace.learned_legality = False
-    layer = model.languageSpace._tree_layer(2)
+    model.attention.control.learned_legality = False
+    layer = model.attention.control._tree_layer(2)
     binary = layer.chooser.score_binary
     unary = layer.chooser.score_unary
-    binary_names = [rule.method_name for rule in model.languageSpace._compose_binary_rules]
-    unary_names = [rule.method_name for rule in model.languageSpace._compose_unary_rules]
+    binary_names = [rule.method_name for rule in model.attention.control._compose_binary_rules]
+    unary_names = [rule.method_name for rule in model.attention.control._compose_unary_rules]
     allowed = ('conjunction', 'disjunction', 'sum')
     def binary_scores(*args, **kwargs):
         stop, scores = binary(*args, **kwargs)
@@ -260,7 +260,9 @@ def commit_reading(language, registry, entry, store, *, discourse=None, sid=0,
     width = entry.leaves.shape[-1]
     if owner is None:
         owner = SimpleNamespace()
-    owner.languageSpace, owner.grammatical_thoughts = language, registry
+    if getattr(owner, 'attention', None) is None:
+        owner.attention = SimpleNamespace()
+    owner.attention.control, owner.grammatical_thoughts = language, registry
     if not hasattr(language, 'parts_of_speech'):
         from PartsOfSpeech import PartsOfSpeech, operation_name
         arguments = {f'{operation_name(rule)}_{face}{i+1}'
@@ -536,8 +538,8 @@ def push_where_offered(model, monkeypatch):
     an untaught chooser may look at a word again and again and never push
     it, and the model's loop forces no push. Every other round's choice is
     the chooser's."""
-    if getattr(model, 'languageSpace', None) is not None:
-        monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
+    if getattr(getattr(model, 'attention', None), 'control', None) is not None:
+        monkeypatch.setattr(model.attention.control, 'learned_legality', False)
     chooser = model._stm_reducer()
     monkeypatch.setattr(chooser, 'choose_look', pushing_rounds(chooser))
 
@@ -557,10 +559,10 @@ def take_named_rules(model, monkeypatch, names):
     at the round after its look; then, of the unary rules ``names``, the
     first in that order the round is offered, round after round while one
     is; then the next look; with no word left, ``done``."""
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
+    monkeypatch.setattr(model.attention.control, 'learned_legality', False)
     chooser = model._stm_reducer()
     choose_look = chooser.choose_look
-    unary = [rule.method_name for rule in model.languageSpace._compose_unary_rules]
+    unary = [rule.method_name for rule in model.attention.control._compose_unary_rules]
     columns = [chooser.r_reduce + unary.index(name) for name in names]
     held = {}
 
@@ -597,10 +599,10 @@ def take_binary_rules(model, monkeypatch, operation=None):
     where named, else the first offered that makes a node of two: not
     ``swap``, not ``bind``); then the next look; with no word left and no
     such rule offered, ``done``. No unary rule is taken."""
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
+    monkeypatch.setattr(model.attention.control, 'learned_legality', False)
     chooser = model._stm_reducer()
     choose_look = chooser.choose_look
-    binary = [rule.method_name for rule in model.languageSpace._compose_binary_rules]
+    binary = [rule.method_name for rule in model.attention.control._compose_binary_rules]
     columns = [column for column, name in enumerate(binary)
                if (name == operation if operation is not None else name not in ('swap', 'bind'))]
 
@@ -626,7 +628,7 @@ def take_offered_rules(model, monkeypatch):
     then the next look; with no word left one rule more where one is
     offered, then ``done``. Returns the rounds' offers as they are made,
     ``[B, C]`` each."""
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
+    monkeypatch.setattr(model.attention.control, 'learned_legality', False)
     chooser = model._stm_reducer()
     choose_look = chooser.choose_look
     held, offers = {}, []
@@ -706,7 +708,7 @@ def take_no_rule(model, monkeypatch):
     and their words alone: ``look`` while a word is left, the ``enqueue`` of
     each unit a look takes at the round after it, then ``done``; no compose
     rule is taken."""
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
+    monkeypatch.setattr(model.attention.control, 'learned_legality', False)
     chooser = model._stm_reducer()
     choose_look = chooser.choose_look
 

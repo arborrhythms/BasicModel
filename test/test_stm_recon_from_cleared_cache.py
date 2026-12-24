@@ -195,7 +195,7 @@ def test_forward_produces_single_S_and_targets():
     reducer.choose_look = pushing_rounds(reducer)
     # Chosen among the legal operators (learned legality, item 1.2, is off
     # for this fresh model only).
-    model.languageSpace.learned_legality = False
+    model.attention.control.learned_legality = False
     S, fwd_idx = _run_forward(model)
     assert S is not None and torch.is_tensor(S), \
         "forward must set model._stm_single_S (the held STM idea)."

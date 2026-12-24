@@ -403,7 +403,7 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
         monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
         chooser = model._stm_reducer()
         choose = chooser.choose_look
-        act = model.languageSpace.TREE_OPERATORS.index('act')
+        act = model.attention.control.TREE_OPERATORS.index('act')
         strokes = []
         def read_and_speak(key, can_look, **options):
             push = pushing(chooser, options, can_look)

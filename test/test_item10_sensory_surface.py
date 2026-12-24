@@ -39,7 +39,7 @@ def test_flag_off_matches_implicit_default_exactly(tmp_path, monkeypatch):
             try:
                 assert not model.sensory_field_enabled
                 assert model.sensory_permeability == .1
-                assert 'blink' not in model.languageSpace.TREE_OPERATORS
+                assert 'blink' not in model.attention.control.TREE_OPERATORS
                 nominate(model, ('alpha',))
                 supplied(model, patch, ['imagine'])
                 with torch.no_grad():
@@ -73,19 +73,19 @@ def test_enabling_blink_preserves_checkpoint_menu_and_feedback(tmp_path, monkeyp
     old = lesson(tmp_path, monkeypatch, 'look enqueue imagine done', mode)
     try:
         with torch.no_grad():
-            for _, rows in _menu_rows(old.attention_network)[1]:
+            for _, rows in _menu_rows(old.attention.network)[1]:
                 rows.normal_()
         new = lesson(tmp_path, monkeypatch, 'look enqueue imagine blink done', dict(sensoryField=True, **mode))
         try:
-            assert new.languageSpace.rule_names == (*old.languageSpace.rule_names, 'blink')
-            assert new.languageSpace.writes('blink') == new.languageSpace.writes('imagine') == {'activation'}
-            old_names, old_rows = _menu_rows(old.attention_network)
-            names, _ = _menu_rows(new.attention_network)
+            assert new.attention.control.rule_names == (*old.attention.control.rule_names, 'blink')
+            assert new.attention.control.writes('blink') == new.attention.control.writes('imagine') == {'activation'}
+            old_names, old_rows = _menu_rows(old.attention.network)
+            names, _ = _menu_rows(new.attention.network)
             # blink joins the named operators; idle stays the last row.
             assert names == (*old_names[:-1], 'blink', 'idle')
-            fresh = dict((name, rows.detach().clone()) for name, rows in _menu_rows(new.attention_network)[1])
+            fresh = dict((name, rows.detach().clone()) for name, rows in _menu_rows(new.attention.network)[1])
             new.load_state_dict(old.state_dict(), strict=True)
-            for (name, original), (_, loaded) in zip(old_rows, _menu_rows(new.attention_network)[1]):
+            for (name, original), (_, loaded) in zip(old_rows, _menu_rows(new.attention.network)[1]):
                 assert loaded.size(0) == original.size(0) + 1
                 # Every row the checkpoint taught is restored to its operator.
                 for row, operator in enumerate(old_names):

@@ -12,7 +12,7 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
     from test_item18_expect import READING
     model = lesson(tmp_path, monkeypatch, READING)
     # The policy is the Sigma/Pi cost critic's: there is no linear chooser.
-    assert model.attention_network.use_sigma_pi
+    assert model.attention.network.use_sigma_pi
     model._attention_supplied_reading = SourceOrder()
     # The pump reads an unknown word by its letters.
     from nomination_fixtures import nominated_forms
@@ -57,14 +57,14 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
             credited.append((network, tape, targets.clone()))
             return credit(network, tape, targets)
         monkeypatch.setattr(session, 'cost_credit', recorded)
-        critic = model.attention_network.critic
+        critic = model.attention.network.critic
         weights = critic.cost_pi, critic.cost_sigma
         before = [p.detach().clone() for p in weights]
         read(model, 'cat dog', training=True, optimizer=session)
         # Credit is given online: each round settles the decision before it
         # against the best cost-to-go of the round it led to, and the close
         # settles the last against the sentence's end.
-        assert all(network is model.attention_network for network, _, _ in credited)
+        assert all(network is model.attention.network for network, _, _ in credited)
         settled = [(tape, targets) for _, tape, targets in credited if bool(tape.active[0])]
         assert len(settled) > 2
         tape, targets = settled[1]

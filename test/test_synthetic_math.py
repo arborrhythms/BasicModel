@@ -130,7 +130,7 @@ def test_echoing_student_starts_grounding_without_echo_training(monkeypatch):
     from types import SimpleNamespace
     opened = {'look'}
     language = SimpleNamespace(runs=opened.__contains__, make_available=opened.add)
-    result = prepare_echo(SimpleNamespace(languageSpace=language), None, seed=7, count=2, rounds=1)
+    result = prepare_echo(SimpleNamespace(attention=SimpleNamespace(control=language)), None, seed=7, count=2, rounds=1)
     assert opened == {'look', 'enqueue', 'done', 'act'}
     assert len(result) == 1 and len(seen) == 19
     assert all(q.text == q.answer and len(q.text.split()) == 1 for q in seen)

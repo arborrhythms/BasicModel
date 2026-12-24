@@ -78,7 +78,7 @@ def test_forward_equals_compose_on_a_live_snapshot(eager_reading):
     torch.manual_seed(0)
     m, _ = Models.BaseModel.from_config(str(config), data=TheData)
     m = m.to("cpu").eval()
-    ls = getattr(m, "languageSpace", None)
+    ls = getattr(getattr(m, 'attention', None), 'control', None)
     if ls is None:
         pytest.skip("fixture has no LanguageSpace")
     loader = m.inputSpace.data.data_loader(split="train", num_streams=2)

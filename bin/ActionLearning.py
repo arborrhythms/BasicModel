@@ -15,7 +15,7 @@ def rate_groups(parameters, language, ratio, lr):
 
 def snapshot(model):
     from GradientProjection import units
-    language = getattr(model, 'languageSpace', None)
+    language = getattr(getattr(model, 'attention', None), 'control', None)
     if language is None:
         return {}
     groups = {name: tuple(action.parameters()) for name, action in

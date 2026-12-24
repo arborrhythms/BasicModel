@@ -54,8 +54,8 @@ def kept_programs(model, records, current):
                 for index, (kind, operation, leaf) in enumerate(entry.actions.tolist()):
                     if kind < 0:
                         break
-                    rules = (model.languageSpace._compose_binary_rules if kind == 1 else
-                             model.languageSpace._compose_unary_rules if kind == 2 else ())
+                    rules = (model.attention.control._compose_binary_rules if kind == 1 else
+                             model.attention.control._compose_unary_rules if kind == 2 else ())
                     frame = entry.operation_values[index, :, start:end].detach()
                     value = (model._tensor_pushed_ideas[b, positions[b, leaf], start:end].detach()
                              if kind == 0 else None)

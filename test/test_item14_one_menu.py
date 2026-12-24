@@ -106,7 +106,7 @@ def built(tmp_path_factory):
 
 
 def test_the_language_space_gives_each_operator_its_need(built):
-    language = built.languageSpace
+    language = built.attention.control
     names = language.rule_names
     kinds = language._operator_needs
 
@@ -138,7 +138,7 @@ def test_the_language_space_gives_each_operator_its_need(built):
 
 
 def test_the_generate_walks_choices_are_rows_of_the_one_chooser(built):
-    language = built.languageSpace
+    language = built.attention.control
     ops = language.language_layer.operation_layer
     assert not hasattr(Language, 'GeneratePolicy')
     assert not hasattr(language, 'generate_policy')

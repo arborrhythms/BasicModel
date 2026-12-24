@@ -34,8 +34,8 @@ def native(monkeypatch):
     object.__setattr__(f.cs, '_model', model)
     object.__setattr__(model, 'grammatical_thoughts', f.registry)
     frames = []
-    model.languageSpace.verb_action = lambda: None
-    model.languageSpace.modifier_action = lambda: None
+    model.attention.control.verb_action = lambda: None
+    model.attention.control.modifier_action = lambda: None
     model.symbolSpace.ltm_store = f.store
     model.symbolSpace.grammatical_thoughts = f.registry
     model.symbolSpace.expectation = SimpleNamespace(situation_references=lambda row: tuple(frames))

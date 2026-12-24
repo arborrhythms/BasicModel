@@ -183,7 +183,7 @@ def test_bind_and_birth_config_in_training_brick(tmp_path, monkeypatch):
         _install_space_cut(monkeypatch, model)
         session = model.getOptimizer()
         assert model._concept_owner().components.reference_close.bind_target is not None
-        assert model.ltm.ltm_choose_witness.shape == (model.ltm.capacity, model.attention_network.critic.inputs)
+        assert model.ltm.ltm_choose_witness.shape == (model.ltm.capacity, model.attention.network.critic.inputs)
         # Match each price to its actual attachment verdict, including
         # refusals after the initial arity check. No forced choices.
         import GraphTree
@@ -204,7 +204,7 @@ def test_bind_and_birth_config_in_training_brick(tmp_path, monkeypatch):
         compared = []
         def watch_record(tape, turn, features, action, cost, *args, **kwargs):
             ready, failures = prices.pop()
-            expected = round_cost() + failures.float() * model.languageSpace.illegal_operator_cost
+            expected = round_cost() + failures.float() * model.attention.control.illegal_operator_cost
             compared.append((features[:, -2], ready.to(features), cost, expected))
             return record(tape, turn, features, action, cost, *args, **kwargs)
         monkeypatch.setattr(Attends, '_choose_round', watch_choice)

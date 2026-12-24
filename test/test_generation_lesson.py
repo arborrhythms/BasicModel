@@ -33,7 +33,7 @@ def test_sentence_generation_lesson_keeps_its_weighted_output_gradient():
         _publish_sentence_scratch=lambda state: None,
         _trial_understanding=lambda *args: record,
         _concept_owner=lambda: None,
-        languageSpace=SimpleNamespace(_tree_layer=lambda arity: SimpleNamespace()),
+        attention=SimpleNamespace(control=SimpleNamespace(_tree_layer=lambda arity: SimpleNamespace())),
         _sentence_leaf_positions=lambda record, row: torch.arange(words),
         _student_compose_states=lambda record, row: None,
         _tensor_pushed_ideas=torch.zeros(batch, words, width),

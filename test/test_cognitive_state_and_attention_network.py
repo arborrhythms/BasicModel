@@ -158,7 +158,7 @@ def test_the_three_networks_own_their_layers_and_share_one_encoding(tmp_path, mo
     its cost critic's (d557574741), read from the full shared encoding."""
     model = _small_model(tmp_path, monkeypatch)
     try:
-        att_net = model.attention_network
+        att_net = model.attention.network
         assert isinstance(att_net, AttentionNetwork)
         rr, motor, shared = model.inputSpace.look_network, model.outputSpace.motor_network, model.shared_encoding
         op_layer = model._stm_reducer()

@@ -581,7 +581,7 @@ def test_tree_eval_kernels_cache_and_eager_live_caps():
     util.init_config()
     try:
         model, _ = BaseModel.from_config(str(ROOT / "data/XOR_grammar.xml"), data=Data())
-        lang = model.languageSpace
+        lang = model.attention.control
         first = TreeEvaluation.kernels(lang)
         cached = lang.__dict__.get("_tree_eval_kernels_cache")
         assert isinstance(cached, tuple) and TreeEvaluation.kernels(lang) == first

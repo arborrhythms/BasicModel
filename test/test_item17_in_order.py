@@ -48,7 +48,7 @@ def test_a_supplied_reading_in_order_scores_in_order_and_the_exchanged_one_does_
     # Learned legality (item 1.2) leaves the untaught chooser free to take
     # an operator that cannot run, round after round, and make no look; the
     # supplied reading names only where to look and the enqueue after it.
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
+    monkeypatch.setattr(model.attention.control, 'learned_legality', False)
     try:
         nominate(model, ('This is Felix.',))
         seen = observe_runs(monkeypatch)

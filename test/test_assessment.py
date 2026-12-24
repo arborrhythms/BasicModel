@@ -369,9 +369,9 @@ def test_begin_echo_lesson_include_act_and_scalar_modalities(tmp_path, monkeypat
     echo_model = running(tmp_path, monkeypatch, 'look')
     try:
         raised = begin_echo_lesson(echo_model)
-        assert echo_model.languageSpace.motor_output_enabled()
+        assert echo_model.attention.control.motor_output_enabled()
         assert begin_echo_lesson(echo_model) == ()
-        language = echo_model.languageSpace
+        language = echo_model.attention.control
         language.tree_available[language.TREE_OPERATORS.index('act')] = False
         language.sync_enabled_tree_ops()
         assert not language.motor_output_enabled()

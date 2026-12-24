@@ -150,8 +150,8 @@ def forced_prefix_certificate():
             # Enqueue the taught cut's delimiter between its two leaves.
             install(model, cut)
             model._attention_supplied_reading = UnitOrder()
-            model.languageSpace.make_available('enqueue')
-            model.languageSpace.make_available('disjunction')
+            model.attention.control.make_available('enqueue')
+            model.attention.control.make_available('disjunction')
             take_binary_rules(model, rules, 'disjunction')
             derived=model._concept_owner().similarity_codebook.mereology
             assert derived.context_width == 128

@@ -48,11 +48,11 @@ def test_sentence_trials_share_the_open_field_and_common_reverse(tmp_path, monke
         assert torch.equal(first.materialize(), second.materialize())
         assert torch.equal(first._reconstruction_percepts, second._reconstruction_percepts)
         inverse_calls = []
-        inverse = model.languageSpace.reverse_binary_step
+        inverse = model.attention.control.reverse_binary_step
         def reversed_step(*args, **kwargs):
             inverse_calls.append(True)
             return inverse(*args, **kwargs)
-        monkeypatch.setattr(model.languageSpace, 'reverse_binary_step', reversed_step)
+        monkeypatch.setattr(model.attention.control, 'reverse_binary_step', reversed_step)
         model.reverse(model.conceptualSpace.subspace.carrier_like(), field=field)
         assert not inverse_calls
         generation = sentence_generated(model, records[0])

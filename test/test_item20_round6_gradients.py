@@ -47,7 +47,7 @@ def test_input_reconstruction_reaches_perception_and_not_the_grammar(tmp_path, m
                                                    for name in ('pi', 'value_pi')) if bank is not None]
         assert perception and any(id(p) in proposed for p in perception)
         # And not the grammar: no generate parameter, none of the chooser's.
-        chooser = model.languageSpace.language_layer.operation_layer.chooser
+        chooser = model.attention.control.language_layer.operation_layer.chooser
         grammar = tuple(chooser.parameters())
         assert grammar and not any(id(p) in proposed for p in grammar)
         captured.append(True)
@@ -183,7 +183,7 @@ def test_order_zero_decode_reaches_the_grammar_inverse_and_selected_definition(m
         torch.tensor([[[97], [98]]]), torch.ones(1, 2, 1, dtype=torch.bool), meaning_start=4)
     from WhereRegistry import WhereRegistry
     grid = WhereRegistry((('text', 8),))
-    model = NS(_concept_owner=lambda: cs, conceptualSpace=cs, languageSpace=language, _synthesis_guard=nullcontext,
+    model = NS(_concept_owner=lambda: cs, conceptualSpace=cs, attention=NS(control=language), _synthesis_guard=nullcontext,
         where_registry=grid,
         perceptualSpace=NS(percept_store=radix, subspace=NS(nWhat=12, nWhere=0, nWhen=0), _radix_where_indices=[]),
         wholeSpace=NS(subspace=NS(what=NS(primitive_properties=PrimitiveProperties(0)))))

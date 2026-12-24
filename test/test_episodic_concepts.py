@@ -76,7 +76,7 @@ def test_recalled_flat_extension_is_retained_in_stm_without_running_the_grammar(
         def forbidden(*args, **kwargs):
             raise AssertionError('direct episodic reconstruction invoked the grammar')
         monkeypatch.setattr(model, 'generate', forbidden)
-        monkeypatch.setattr(model.languageSpace, 'reverse_binary_step', forbidden)
+        monkeypatch.setattr(model.attention.control, 'reverse_binary_step', forbidden)
         before, percepts = knowing(model), owner._percept_field
         # The query's key is the top of STM's stack (sigma-pi §21, rule 60):
         # the kept idea, with its entry, is taken up as a thought's focus.

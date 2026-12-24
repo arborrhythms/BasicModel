@@ -80,7 +80,7 @@ def test_sampling_temperature_is_read_from_the_shared_xml_element():
     model = _build('<composeTemperature>0.7</composeTemperature>')
     try:
         assert model.attention.router.operation_layer.temperature == .7
-        assert model.languageSpace._tree_layer(2) is model.attention.router.operation_layer
+        assert model.attention.control._tree_layer(2) is model.attention.router.operation_layer
     finally:
         model.End()
         model.symbolSpace.soft_reset()

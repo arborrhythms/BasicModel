@@ -27,7 +27,7 @@ def _stamped_event(m, rule_name, N=4):
     """A ``[1, N, D]`` event whose top live slot is stamped with the
     global rule id of ``rule_name``; slots below it are terminals."""
     import Language
-    language = m.languageSpace
+    language = m.attention.control
     names = list(language._generate_binary_names)
     idx = names.index(rule_name)
     global_id = int(language._generate_binary_rule_ids[idx])
@@ -45,11 +45,11 @@ def _stamped_event(m, rule_name, N=4):
 def _prefer(m, choice):
     """Score the generate walk's choices to prefer one (a rule index or stop)."""
     from generation_fixtures import prefer
-    prefer(m.languageSpace, choice)
+    prefer(m.attention.control, choice)
 
 
 def _stop(m):
-    _prefer(m, int(m.languageSpace._generate_choices) - 1)
+    _prefer(m, int(m.attention.control._generate_choices) - 1)
 
 
 def _walk_control_oracle(monkeypatch):
@@ -65,7 +65,7 @@ def _walk_control_oracle(monkeypatch):
 
 def _independent_split(m, rule, event):
     """An explicit two-child bank and a tensor policy; no compose journal."""
-    language=m.languageSpace
+    language=m.attention.control
     index=list(language._generate_binary_names).index(rule)
     op=language._generate_binary_ops[index]
     left,right=event[:,0].clone(),event[:,1].clone()
@@ -117,7 +117,7 @@ def test_walk_reports_truncation_when_work_is_pending():
     """An unresolved top stays pending without an implicit terminal emit."""
     m = _model()
     event,gl,cw,live=_stamped_event(m,'change',N=2)
-    language=m.languageSpace
+    language=m.attention.control
     _prefer(m,len(language._generate_binary_ops)+list(language._generate_unary_names).index('null'))
     # No lexical terminal is available. Approximate native emission now
     # permits a poor but admitted terminal; this case tests an unavailable one.
@@ -188,7 +188,7 @@ def test_free_generate_policy_has_no_numerical_credit(monkeypatch, eager_reading
     _walk_control_oracle(monkeypatch)
     m=_model()
     try:
-        language=m.languageSpace
+        language=m.attention.control
         event,gl,cw,live=_stamped_event(m,'change')
         _stop(m)
         m.zero_grad(set_to_none=True)
@@ -213,7 +213,7 @@ def test_generate_policy_decides_an_unstamped_top(monkeypatch):
     emits the live slots as they are."""
     _walk_control_oracle(monkeypatch)
     m = _model()
-    language = m.languageSpace
+    language = m.attention.control
     names = list(language._generate_binary_names)
     event, gl, cw, live = _stamped_event(m, "change")
     event[0, 1, cw] = 0.0                                   # unstamped top
@@ -677,7 +677,7 @@ def test_reverseoutput_evaluation_uses_its_policy_with_input_trace_present(monke
             assert not bool((targets >= 0).any())
             choices = [t.clone() for t in m._reconstruction_stack().choices()]
             from generation_fixtures import prefer
-            language = m.languageSpace
+            language = m.attention.control
             prefer(language, language._generate_choices - 1, strength=1e4)
             motor = m.reverseOutput(u, derivation)
             assert motor.trace[-1]['operation'] == 'output:single'
@@ -728,7 +728,7 @@ def _generate_variant(tmp_path, names, remove_compose=(), sigma_pi=None):
 def test_output_rule_inventory_comes_from_generate_even_without_compose_rule(tmp_path):
     m=_generate_variant(tmp_path,('sum',),remove_compose=('sum',))
     try:
-        language=m.languageSpace
+        language=m.attention.control
         assert 'sum' not in language._tree_layer(2).op_names
         assert language._generate_choices==2
         event,_,cw,live=_stamped_event(m,'sum')
@@ -754,7 +754,7 @@ def test_checkpoint_keeps_shared_operator_rows(tmp_path, new_action, sigma_pi):
     no moments to keep, only its rate."""
     removed = ("sum",) if new_action else ()
     m = _generate_variant(tmp_path, ("sum",), remove_compose=removed, sigma_pi=sigma_pi)
-    language = m.languageSpace
+    language = m.attention.control
     assert language.language_layer.operation_layer.chooser.use_sigma_pi is sigma_pi
     rows = list(language.language_layer.operation_layer.chooser.parameters())
     assert rows and not hasattr(language, 'generate_policy')
@@ -778,7 +778,7 @@ def test_checkpoint_keeps_shared_operator_rows(tmp_path, new_action, sigma_pi):
             torch.testing.assert_close(p, value, rtol=0, atol=0)
         # A checkpoint of the walk's own layer: its keys are dropped.
         state = {'generate_policy.weight': torch.zeros(2, 4), 'generate_policy.bias': torch.zeros(2)}
-        assert fresh.languageSpace.migrate_generate_checkpoint(state, '') == {}
+        assert fresh.attention.control.migrate_generate_checkpoint(state, '') == {}
         assert not any(key.startswith('generate_policy.') for key in state)
     finally:
         for model in (m, fresh):
@@ -794,7 +794,7 @@ def test_generate_walk_with_no_declared_rules_only_emits(tmp_path):
 
     m = _generate_variant(tmp_path, ())
     try:
-        language = m.languageSpace
+        language = m.attention.control
         assert language._generate_choices == 1
         assert not language._generate_binary_ops and not language._generate_unary_ops
         D = int(m.conceptualSpace.stm.concept_dim)

@@ -145,7 +145,7 @@ def test_sampled_failed_draw_receives_its_existing_illegal_charge():
     columns = dict(failed=torch.tensor([[True, False, True]]),
                    proposal=torch.tensor([[2., 2., 0.]]))
     menu = SimpleNamespace(learned_legality=True, illegal_operator_cost=.25)
-    path = SimpleNamespace(model=SimpleNamespace(languageSpace=menu),
+    path = SimpleNamespace(model=SimpleNamespace(attention=SimpleNamespace(control=menu)),
                            _clause_returns=lambda cost: (torch.zeros(1, 3), eligible),
                            round_column=columns.__getitem__)
     charge, mask = Attends.clause_credit(path, 0.)

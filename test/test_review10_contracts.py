@@ -41,7 +41,7 @@ def test_margin_probe_records_only_training_gradient_and_actual_policy_motion():
     from test_decoder_exploration import decoder
     model, policy = decoder()
     parent = torch.tensor([[1., 2.]])
-    logits = model.languageSpace.inverse_scores(parent)
+    logits = model.attention.control.inverse_scores(parent)
     loss = -logits.log_softmax(-1)[0, 0]
     events = []
     probe = DecoderMarginProbe(lambda kind, **data: events.append(dict(kind=kind, **data)))

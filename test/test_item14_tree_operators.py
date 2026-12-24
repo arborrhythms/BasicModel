@@ -35,7 +35,7 @@ def supplied(model, monkeypatch, after):
     buffers.clear()
     answers.clear()
     held.clear()
-    names = model.languageSpace.TREE_OPERATORS
+    names = model.attention.control.TREE_OPERATORS
 
     def round_choice(key, can_look, **options):
         push = pushing(chooser, options, can_look)
@@ -411,7 +411,7 @@ def test_full_grammar_returns_the_motor_emission_after_another_read(tmp_path, mo
 
     model = install(lesson(tmp_path, monkeypatch, '* done enqueue act'), taught_cut())
     try:
-        assert not model.languageSpace.answers_once()
+        assert not model.attention.control.answers_once()
         nominate(model, ('alpha',))
         supplied(model, monkeypatch, ['act'])
         speaking(model)
@@ -492,7 +492,7 @@ def test_reading_a_known_word_cannot_speak_without_act(tmp_path, monkeypatch, ea
             assert leaves(trees[-1]), 'the word reached STM'
             length, capacity = answers[-1]
             assert capacity > 0 and not length.any()
-            assert not model.languageSpace.runs('act')
+            assert not model.attention.control.runs('act')
             answer = model.reverseOutput(reading, model.resolveAnswer(reading, What.inference(0)))
             assert answer.texts == ('',)
             assert not answer.actual.count_nonzero()

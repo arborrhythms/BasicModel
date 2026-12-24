@@ -110,7 +110,7 @@ def test_math_chain_local_brick(monkeypatch, tmp_path):
         opt = model.getOptimizer()
         assert isinstance(opt, LocalLearningSession)
         assert not any(p.requires_grad for p in model.parameters())
-        network = model.attention_network
+        network = model.attention.network
         assert network.sigma_pi_critic
         assert not any(hasattr(network, k) for k in (
             'local_cost', 'action_coverage', 'progress_menu', 'progress_idle', 'pending_gain', 'idle_head', 'idle_bias', 'op_head'))

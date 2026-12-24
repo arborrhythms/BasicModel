@@ -71,7 +71,7 @@ class SentenceFixture:
         self.language.parts_of_speech = PartsOfSpeech(formal_arguments((*self.binary, *self.unary)))
         self.store = (LTM0(width, capacity=64, percept_width=percept_width) if percept_width >= WHERE_WIRES + 4
                       else Ideas(width, capacity=64, percept_width=percept_width, relation_capacity=8192, address_domain='stm-v1', working=True))
-        self.model = SimpleNamespace(languageSpace=self.language, grammatical_thoughts=self.registry)
+        self.model = SimpleNamespace(attention=SimpleNamespace(control=self.language), grammatical_thoughts=self.registry)
         attach_clause_index(self.model, self.store, self.cs)
 
     def noun(self, word, *, order=0):

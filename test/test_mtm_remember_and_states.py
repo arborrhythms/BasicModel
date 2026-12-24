@@ -260,7 +260,7 @@ def test_attention_network_reads_reserved_tail_uniformly_and_owns_params_cleanly
         architecture_overrides={"sigmaPiPredictors": sigma_pi},
     )
     try:
-        att_net = model.attention_network
+        att_net = model.attention.network
         assert att_net.use_sigma_pi and att_net.sigma_pi_critic
         assert not hasattr(att_net, "tail_proj")
         # One writer: the local session (4011121613) holds each encoder

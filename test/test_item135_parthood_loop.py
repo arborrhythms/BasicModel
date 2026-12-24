@@ -128,9 +128,9 @@ def test_unscripted_chooser_attempts_parthood_questions(tmp_path, monkeypatch):
 
         chooser = model._stm_reducer()
         choose_look = chooser.choose_look
-        bin_names = [r.method_name for r in model.languageSpace._compose_binary_rules]
-        un_names = [r.method_name for r in model.languageSpace._compose_unary_rules]
-        tree_names = model.languageSpace.TREE_OPERATORS
+        bin_names = [r.method_name for r in model.attention.control._compose_binary_rules]
+        un_names = [r.method_name for r in model.attention.control._compose_unary_rules]
+        tree_names = model.attention.control.TREE_OPERATORS
         op_counts = Counter()
 
         def spy_choose(key, can_look, **options):

@@ -13,7 +13,7 @@ class Edits(NamedTuple):
 
 def plan(model, chooser, tree, lang, scores, idle, enabled, binary, availability, active):
     """Each eligible root gets an independent unary choice from the same menu."""
-    language = model.languageSpace
+    language = model.attention.control
     scope = language.clause_scope
     roots = C.stack_indices(tree)
     indices = roots.clamp_min(0)
@@ -104,7 +104,7 @@ def wrap(model, grammar, edits):
     if free(edits.unary) and not (edits.unary >= 0).any():
         return grammar
     tree, columns, _ = grammar[2]
-    language = model.languageSpace
+    language = model.attention.control
     scope = language.clause_scope
     local = edits.unary.clamp_min(0)
     b, k = local.shape

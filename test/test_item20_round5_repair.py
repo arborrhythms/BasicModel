@@ -51,10 +51,10 @@ def test_pinned_capture_takes_256_words_and_rejects_257(default_model):
         return SimpleNamespace(leaves=bank.slots.new_zeros(words, shape[-1]),
             actions=torch.tensor([(0, -1, word) for word in range(words)]),
             concept_ids=torch.full((words,), -1, dtype=torch.long))
-    accepted = strata.capture(program(256), default_model.languageSpace, 0)
+    accepted = strata.capture(program(256), default_model.attention.control, 0)
     assert len(accepted.action_index.steps) == len(accepted.tree.roots) == 256
     with pytest.raises(OverflowError, match='257/256 words'):
-        strata.capture(program(257), default_model.languageSpace, 0)
+        strata.capture(program(257), default_model.attention.control, 0)
     assert all(tuple(store.slots.shape) == shape for store in strata.idea_stores)
     strata.clear()
     receipt('capture-bound', dict(accepted_words=256, rejected_words=257,

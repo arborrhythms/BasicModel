@@ -266,7 +266,8 @@ def test_epoch_understanding_includes_compose_only_operators():
 
     model = torch.nn.Module()
     model.compose_only = torch.nn.Linear(1, 1, bias=False)
-    model.languageSpace = SimpleNamespace(_tree_layer=lambda arity:
+    model.attention = SimpleNamespace()
+    model.attention.control = SimpleNamespace(_tree_layer=lambda arity:
         SimpleNamespace(ops=(model.compose_only,), unary_ops=()))
     model._measure_sentence_gradients = True
     parameter = model.compose_only.weight

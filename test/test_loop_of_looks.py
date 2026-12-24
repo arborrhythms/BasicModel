@@ -54,14 +54,14 @@ def test_4_verbal_xor_declares_interpret_as_a_compose_rule_alone():
     model, _, _ = _fresh_model('data/XOR_grammar.xml')
     try:
         # ``interpret`` is a unary rule column of the round's one menu.
-        language = model.languageSpace
+        language = model.attention.control
         assert 'interpret' in [rule.method_name for rule in language._compose_unary_rules]
         # Lexical naming is performed with the word bank at a terminal.
         # A grammar's implicit inverse menu obeys the same contract as an
         # explicitly declared generate section.
-        names = model.languageSpace._generate_unary_names
+        names = model.attention.control._generate_unary_names
         assert 'interpret' not in names
-        assert {'conjunction', 'disjunction'} <= set(model.languageSpace._generate_binary_names)
+        assert {'conjunction', 'disjunction'} <= set(model.attention.control._generate_binary_names)
     finally:
         model.End()
 

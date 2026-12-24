@@ -67,7 +67,7 @@ def test_full_symbol_inventory_needs_no_seats_and_chain_exhaustion_is_atomic(mon
     f = object.__new__(SentenceFixture)
     f.native_cube = False
     f.cs, f.grammar, f.registry = model._concept_owner(), Language.TheGrammar, model.grammatical_thoughts
-    f.language = model.languageSpace
+    f.language = model.attention.control
     f.binary, f.unary = f.language._compose_binary_rules, f.language._compose_unary_rules
     f.words, f.ops = {}, {}
     width = int(f.cs.outputShape[-1])

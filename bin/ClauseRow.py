@@ -178,7 +178,7 @@ def attach_clause_index(model, store, space):
     allocator.parts._occurrence_store = weakref.ref(store)
     allocator.parts._concept_owner = space_ref
     object.__setattr__(store, '_concept_owner', space_ref)
-    language = getattr(model, 'languageSpace', None)
+    language = getattr(getattr(model, 'attention', None), 'control', None)
     occupations = getattr(language, 'parts_of_speech', None)
     object.__setattr__(store, '_occupation_owner',
                        None if occupations is None else weakref.ref(occupations))

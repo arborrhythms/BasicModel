@@ -2850,7 +2850,7 @@ class Attends:
         if not torch.compiler.is_compiling():
             from ConceptGeometry import prepare_geometry
             prepare_geometry(model, owner)
-        net = getattr(model, 'attention_network', None)
+        net = getattr(getattr(model, 'attention', None), 'network', None)
         if getattr(net, 'downward', None) is not None:
             self._downward_basis = net._directions(state.keys)
         prepare_place_axes(bank)
@@ -2864,8 +2864,8 @@ class Attends:
                               if getattr(model, 'sensory_field_enabled', False) else None)
         self._compose_rounds = ComposeRounds.empty(
             state.keys, state.history.actions.shape[1], operators,
-            pipeline=(getattr(getattr(model, 'attention_network', None), 'idle_head', None) is not None
-                      or getattr(getattr(model, 'attention_network', None), 'sigma_pi_critic', False)))
+            pipeline=(getattr(getattr(getattr(model, 'attention', None), 'network', None), 'idle_head', None) is not None
+                      or getattr(getattr(getattr(model, 'attention', None), 'network', None), 'sigma_pi_critic', False)))
         if getattr(net, 'cortex', None) is not None:
             self._compose_rounds = self._compose_rounds._replace(
                 seats=F.pad(self._compose_rounds.seats, (0, net.field_width + 2)))
@@ -2967,7 +2967,7 @@ class Attends:
             forecasts=None, observation=observation,
             found_where=found_where, found_code=found_code,
             read=None,
-            attention_network=getattr(model, 'attention_network', None),
+            attention_network=getattr(getattr(model, 'attention', None), 'network', None),
             motor_network=model.outputSpace.motor_network,
             motor_text_grid=motor_text_grid,
             held=held, ladders=ladders,

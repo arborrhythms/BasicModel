@@ -44,7 +44,7 @@ def test_every_entry_writes_once_with_one_trial_and_no_optimizer(tmp_path, monke
         # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
         from nomination_fixtures import nominated_sentences; nominated_sentences(model, ['1 plus 2', '3 plus 4'])
         model.train(entry == 'forward_train_mode')
-        before = {name: value.detach().clone() for name, value in model.languageSpace._tree_layer(2).chooser.named_parameters()}
+        before = {name: value.detach().clone() for name, value in model.attention.control._tree_layer(2).chooser.named_parameters()}
         for idx, sent in enumerate(('1 plus 2', '3 plus 4')):
             inputs = model.inputSpace.prepInput([sent])
             if entry == 'batch_eval':
@@ -63,7 +63,7 @@ def test_every_entry_writes_once_with_one_trial_and_no_optimizer(tmp_path, monke
         assert all(cost.shape == (1,) for cost in model._sentence_path_costs)
         assert model._open_sentence_slot is None
         assert not model._reconstruction_stack()._choice_mask.any()
-        for name, value in model.languageSpace._tree_layer(2).chooser.named_parameters():
+        for name, value in model.attention.control._tree_layer(2).chooser.named_parameters():
             if name in before:
                 torch.testing.assert_close(value, before[name], rtol=0, atol=0)
     finally:

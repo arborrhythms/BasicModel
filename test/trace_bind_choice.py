@@ -167,7 +167,7 @@ def install(sink):
         if not model.training and bool((rule >= 0).any()):
             tree, node, applied, source = out[0], out[2], out[5], out[7]
             top = C.at(before)
-            language = model.languageSpace
+            language = model.attention.control
             names = [r.method_name for r in language._compose_binary_rules] + [r.method_name for r in language._compose_unary_rules]
             for b in (rule >= 0).nonzero().flatten().tolist():
                 depth = int(before[C.DEPTH][b])

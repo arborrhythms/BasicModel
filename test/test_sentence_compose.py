@@ -33,7 +33,7 @@ def test_disabled_sentence_prediction_leaves_adam_momentum_unused():
         _publish_sentence_scratch=lambda state: None,
         _trial_understanding=lambda *args: record,
         _concept_owner=lambda: None,
-        languageSpace=SimpleNamespace(_tree_layer=lambda arity: SimpleNamespace()),
+        attention=SimpleNamespace(control=SimpleNamespace(_tree_layer=lambda arity: SimpleNamespace())),
         _sentence_leaf_positions=lambda record, row: torch.arange(1),
         _tensor_pushed_ideas=root[:, None],
         _sentence_observation=lambda *a, record, incoming_trust: dict(observation, record=record),

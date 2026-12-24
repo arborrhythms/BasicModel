@@ -36,7 +36,7 @@ def compose_derivations(model, state, sid, active, *, record=None):
     result = []
     for row in active.nonzero().flatten().tolist():
         valid = lang[3][row] & (owners[row] == sid)
-        sequence = named_compose_sequence(model.languageSpace,
+        sequence = named_compose_sequence(model.attention.control,
             lang[1][row][valid].detach().cpu().tolist(),
             lang[2][row][valid].detach().cpu().tolist(),
             lang[14][row][valid].detach().cpu().tolist())
@@ -60,7 +60,7 @@ def named_decoder_sequence(language, actions):
 
 def named_walk_observations(model):
     """Name grammar rule IDs without mistaking placement actions for rule IDs."""
-    catalogue = compose_catalogue(model.languageSpace)
+    catalogue = compose_catalogue(model.attention.control)
     result = []
     for value in getattr(model, '_walk_observations', ()):
         row = dict(value)
@@ -71,6 +71,6 @@ def named_walk_observations(model):
             row['action_encoding'] = 'flattened placement candidates, not rule IDs'
             row['rule_catalogue'] = list(catalogue.values())
         elif row['kind'] in ('generate.decoder', 'generate'):
-            row['derivation'] = named_decoder_sequence(model.languageSpace, row['actions'])
+            row['derivation'] = named_decoder_sequence(model.attention.control, row['actions'])
         result.append(row)
     return result

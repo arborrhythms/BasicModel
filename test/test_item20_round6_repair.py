@@ -137,9 +137,9 @@ def test_occurrence_writer_preserves_the_emitted_terminal_despite_priming():
         word_surface_for_row=lambda row: (b'a', b'b')[row],
         cs_reverse_presence=lambda evidence, **kwargs: evidence,
         _concept_allocator=NS(layer=lambda order: store, refs=lambda *_: ()))
-    model = NS(_concept_owner=lambda: owner, languageSpace=NS(
+    model = NS(_concept_owner=lambda: owner, attention=NS(control=NS(
         _generate_binary_rules=(), _generate_unary_rules=(),
-        _generate_binary_ops=(), _generate_unary_ops=()))
+        _generate_binary_ops=(), _generate_unary_ops=())))
     result = generated(model, codes[:, :1], torch.tensor([1]),
         torch.tensor([False]), bank, (torch.tensor([[0]]),),
         when=torch.tensor([[[1, 2]]]), depths=torch.tensor([1]))

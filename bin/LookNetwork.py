@@ -908,7 +908,7 @@ def install(model):
         # network's own.
         model.shared_encoding = SharedEncoding(
             int(owner.nVectors), device='cpu', order_caps=owner._order_caps(),
-            language=getattr(model, 'languageSpace', None), **shape).to(device)
+            language=getattr(getattr(model, 'attention', None), 'control', None), **shape).to(device)
         model.inputSpace.look_network = LookNetwork(
             int(owner.nVectors), width, device='cpu', encoding=model.shared_encoding, **shape).to(device)
     with torch.no_grad():

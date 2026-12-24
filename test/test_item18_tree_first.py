@@ -23,7 +23,7 @@ def test_comprehension_later_action_preserves_operand_views_and_gradients(reader
         leaf_orders=torch.zeros(3, dtype=torch.long), interpret_forced=False,
         operation_values=torch.zeros(5, 3, 2))
     model = SimpleNamespace(_concept_owner=lambda: SimpleNamespace(),
-        languageSpace=SimpleNamespace(),
+        attention=SimpleNamespace(control=SimpleNamespace()),
         symbolSpace=SimpleNamespace(ltm_store=SimpleNamespace(when_start=None)))
     rule = SimpleNamespace(method_name='sum', head_role=1)
     operator = SimpleNamespace(content_operand=lambda value: value,
@@ -332,7 +332,7 @@ def test_5_comprehension_reads_the_final_preferred_object(monkeypatch):
     owner._expected_knowing.zero_()
     owner._expected_knowing[0, owner._concept_row_of(objects[1]), 0] = 1
     language = SimpleNamespace(_tree_layer=lambda _: SimpleNamespace(ops=(), unary_ops=()))
-    model = SimpleNamespace(_concept_owner=lambda: owner, languageSpace=language,
+    model = SimpleNamespace(_concept_owner=lambda: owner, attention=SimpleNamespace(control=language),
         symbolSpace=SimpleNamespace(ltm_store=SimpleNamespace(when_start=None)))
     field = ConceptualField(torch.tensor([word]), torch.tensor([[[[1., 0.]]]]),
         torch.tensor([[[0, 1]]]), torch.tensor([[[0, 1]]]), None)
@@ -407,7 +407,7 @@ def test_pending_constituent_with_unknown_order_closes_without_allocating_an_ord
     from Models import _boundary_registry
     model = _tiny_canonical_model(tmp_path, monkeypatch)
     try:
-        owner, language = model._concept_owner(), model.languageSpace
+        owner, language = model._concept_owner(), model.attention.control
         words = [recurrent_word(owner.interpret, [i], [1], form=form)
                  for i, form in ((7, 'wug'), (8, 'dax'))]
         assert all(owner.interpret.no_object(word) for word in words)
@@ -438,7 +438,7 @@ def test_comprehension_refresh_reads_its_own_published_concept():
     active = torch.tensor([True])
     initial = torch.tensor([[.2,.4,.1,.3]])
     state,_ = C.deposit(state,initial,active,identity=7,timeline=0,named=True)
-    model = SimpleNamespace(languageSpace=SimpleNamespace(chunk_journal=SimpleNamespace(percept_band=None)))
+    model = SimpleNamespace(attention=SimpleNamespace(control=SimpleNamespace(chunk_journal=SimpleNamespace(percept_band=None))))
     comprehension = HeldEvaluation(snapshot(state).for_stream(0),model)
     state,slot = C.deposit(state,initial*.5,active,identity=7,timeline=0)
     state,actual,read = C.refresh(state,slot[:,None],active[:,None],witness=True)

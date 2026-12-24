@@ -307,7 +307,7 @@ def main(argv=None):
                          args.sentences_per_brick, args.rounds, args.output_pte)
         return 0
     m = _build_model(args.model_xml)
-    critic = getattr(getattr(m, 'attention_network', None), 'critic', None)
+    critic = getattr(getattr(getattr(m, 'attention', None), 'network', None), 'critic', None)
     if args.rounds is not None and critic is None:
         raise ValueError('--rounds requires training.sigmaPiCostCritic')
     if getattr(m, 'no_backprop', False) and critic is not None:

@@ -195,7 +195,7 @@ def test_c_the_first_two_looks_of_this_is_felix(lesson, monkeypatch):
     monkeypatch.setattr(SentenceAttends, 'mapped_look', look)
     # The looks are chosen among the legal operators: with learned legality
     # (item 1.2, on by default) the untaught chooser takes no look.
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
+    monkeypatch.setattr(model.attention.control, 'learned_legality', False)
     with torch.no_grad():
         read(model, 'This is Felix.')
     model.End()

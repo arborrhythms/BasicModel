@@ -14,7 +14,7 @@ def recorded(model, monkeypatch):
     each ``look`` was handed and returned."""
     from SentenceAttends import Attends
     rounds, looks = [], []
-    choose, attention, reader = Attends._choose_round, model.attention_network, model.inputSpace.look_network
+    choose, attention, reader = Attends._choose_round, model.attention.network, model.inputSpace.look_network
     forward, look = attention.forward, reader.look
 
     def chosen(self, state, rounds_, inputs, held_stack, *slots, **kwargs):

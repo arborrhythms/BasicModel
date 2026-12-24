@@ -117,7 +117,7 @@ def run_wording_curriculum(tmp_path, monkeypatch):
     for step in range(1000):
         indices = torch.randperm(len(training))[:8].tolist()
         optimizer.zero_grad(set_to_none=True)
-        loss = generate_loss(model.languageSpace, [programs[i] for i in indices],
+        loss = generate_loss(model.attention.control, [programs[i] for i in indices],
                              [training[i] for i in indices], model.grammatical_thoughts,
                              model._grammar_target_word)
         loss.backward()
@@ -127,7 +127,7 @@ def run_wording_curriculum(tmp_path, monkeypatch):
     for step in range(8000):
         indices = torch.randperm(len(training))[:64].tolist()
         optimizer.zero_grad(set_to_none=True)
-        loss = compose_loss(model.languageSpace, [programs[i] for i in indices],
+        loss = compose_loss(model.attention.control, [programs[i] for i in indices],
                             [training[i] for i in indices])
         loss.backward()
         optimizer.step()
@@ -153,7 +153,7 @@ def assert_selected_wording(model, curriculum):
         observed = capture([row["text"] for row in evaluation])
     mistakes = []
     for row, program in zip(evaluation, readings_for[id(observed)]):
-        meaning = model.languageSpace.program_meaning(program, model.grammatical_thoughts)
+        meaning = model.attention.control.program_meaning(program, model.grammatical_thoughts)
         if row["form"] == "change":
             if meaning is not None:
                 mistakes.append((row["text"], "invented relation"))
@@ -161,7 +161,7 @@ def assert_selected_wording(model, curriculum):
         refs = tuple(("sym", int(program.concept_ids[i])) for i in row["operands"])
         expected = model.grammatical_thoughts.form(row["form"], *refs)
         if meaning is None or meaning.role_refs != expected.role_refs:
-            names = [model.languageSpace._compose_binary_rules[int(action[1])].method_name
+            names = [model.attention.control._compose_binary_rules[int(action[1])].method_name
                      for action in program.actions if int(action[0]) == 1]
             mistakes.append((row["text"], names, None if meaning is None else meaning.role_refs, expected.role_refs))
     print("HELDOUT", len(evaluation), "MISTAKES", mistakes, flush=True)
@@ -181,8 +181,8 @@ def assert_selected_wording(model, curriculum):
     with torch.no_grad():
         reread = capture([construction.texts[i] for i in generated_rows])
     for row_index, program in zip(generated_rows, readings_for[id(reread)]):
-        prior = model.languageSpace.program_meaning(readings_for[id(observed)][row_index], model.grammatical_thoughts)
-        meaning = model.languageSpace.program_meaning(program, model.grammatical_thoughts)
+        prior = model.attention.control.program_meaning(readings_for[id(observed)][row_index], model.grammatical_thoughts)
+        meaning = model.attention.control.program_meaning(program, model.grammatical_thoughts)
         assert meaning is not None
         assert meaning.metadata() == prior.metadata()
 
@@ -212,10 +212,10 @@ def test_normal_batch_trains_supplied_grammar_lessons(tmp_path, monkeypatch, eag
     data = model.inputSpace.data
     data.grammar_lessons = {"train": lessons}
     data.has_supervised_outputs = False
-    chooser = model.languageSpace._tree_layer(2).chooser
+    chooser = model.attention.control._tree_layer(2).chooser
     from types import SimpleNamespace
-    generator = SimpleNamespace(parameters=model.languageSpace.generate_parameters)
-    surface = next(op.gl for op in model.languageSpace._tree_layer(2).ops
+    generator = SimpleNamespace(parameters=model.attention.control.generate_parameters)
+    surface = next(op.gl for op in model.attention.control._tree_layer(2).ops
                    if getattr(getattr(op, "gl", op), "rule_name", None) == "surface")
     owners = (chooser, generator, surface.marker_map, surface.marker_prior)
     model.loss.reconstruction_scale = 0.  # isolate the supplied lessons

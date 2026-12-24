@@ -73,7 +73,7 @@ def asked(model, monkeypatch, row, answer, *, train=True):
         return value
     with monkeypatch.context() as reading:
         reading.setattr(model, '_output_target_cost', scored)
-        if bool(model.languageSpace.motor_output_enabled()):
+        if bool(model.attention.control.motor_output_enabled()):
             supplied(model, reading, ['act'])
         answered(model, monkeypatch, row, answer, train=train)
     return model._last_answer_construction, costs

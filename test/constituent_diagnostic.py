@@ -44,7 +44,7 @@ def probe(args):
                 @contextmanager
                 def observed_run(**kwargs):
                     with native_run(**kwargs):
-                        model.languageSpace._compose_lesson_states = ComposeLessonStates()
+                        model.attention.control._compose_lesson_states = ComposeLessonStates()
                         yield
                 model._sentence_run = observed_run
                 original = model._sentence_observation
@@ -62,7 +62,7 @@ def probe(args):
                             closing_width = 2*int(model.conceptualSpace.stm.capacity)
                             hi, last = int(actual.max()), int(active.nonzero()[-1])
                             base = 3*width if hi == last else 3*width+(hi+1)*closing_width
-                            view.student_states = model.languageSpace._compose_lesson_states.sentence(
+                            view.student_states = model.attention.control._compose_lesson_states.sentence(
                                 b, actual, width=width, closing_base=base, closing_width=closing_width,
                                 attempted=model._reconstruction_stack()._choice_attempted)
                             programs.append(view)
@@ -84,7 +84,7 @@ def probe(args):
             assert len(programs) == len(lessons)
             if any(not hasattr(program, 'student_states') for program in programs):
                 raise ValueError('retired teacher-state checkpoints require their original code revision')
-            layer = model.languageSpace._tree_layer(2)
+            layer = model.attention.control._tree_layer(2)
             chooser = layer.chooser
             before = {name: p.detach().clone() for name, p in chooser.named_parameters()}
             optimizer = model.getOptimizer(lr=.003)
@@ -110,7 +110,7 @@ def probe(args):
             nonlinear_hook = chooser.mlp[1].register_forward_pre_hook(nonlinear)
             route_hook = layer.register_forward_hook(route)
             registry = Error()
-            loss = compose_loss(model.languageSpace, programs, lessons, errors=registry)
+            loss = compose_loss(model.attention.control, programs, lessons, errors=registry)
             hook.remove(); route_hook.remove(); nonlinear_hook.remove()
             chooser._score = original_score
             optimizer.zero_grad()
@@ -127,10 +127,10 @@ def probe(args):
             for row in stats:
                 delta = dict(chooser.named_parameters())[row['name']].detach()-before[row['name']]
                 row.update(change_norm=float(delta.norm()), change_max=float(delta.abs().max()))
-            after_loss = compose_loss(model.languageSpace, programs, lessons)
+            after_loss = compose_loss(model.attention.control, programs, lessons)
             states = []
             for lesson, program in zip(lessons, programs):
-                examples = constituent_examples(model.languageSpace, program, lesson['tree'])
+                examples = constituent_examples(model.attention.control, program, lesson['tree'])
                 for ex in examples:
                     route = routes[len(states)]
                     logits = route['logits'].detach()[ex['row']]

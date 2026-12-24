@@ -151,7 +151,7 @@ def test_teacher_curriculum_opens_motor_and_scores_previous_names(monkeypatch):
     teacher = Teacher(Data())
     enabled = {'look'}
     language = SimpleNamespace(runs=enabled.__contains__, make_available=enabled.add)
-    model = SimpleNamespace(languageSpace=language)
+    model = SimpleNamespace(attention=SimpleNamespace(control=language))
     staged = []
 
     def observe(student, cases, optimizer, *, previous_input):

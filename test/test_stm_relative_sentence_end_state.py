@@ -53,7 +53,7 @@ def _build_model():
         os.path.join(_DATA_DIR, 'MentalModel.xml'))
     layer = model.attention.router.operation_layer
     # The pending application closes an absolute clause at modifier.
-    absolute = next(i for i, rule in enumerate(model.languageSpace._compose_binary_rules)
+    absolute = next(i for i, rule in enumerate(model.attention.control._compose_binary_rules)
                     if rule.method_name == 'modifier')
     def binary(x, candidate, *_a, **_k):
         scores = x.new_full(candidate.shape[:-1], -1e6)
@@ -203,7 +203,7 @@ def test_relative_mask_per_row_and_shared_shapes():
     B = 3
     model.conceptualSpace.stm.ensure_batch(B)
     # This case isolates the explicit legacy-plan fallback, not a live clause.
-    model.languageSpace.clause_scope = None
+    model.attention.control.clause_scope = None
     model._reconstruction_stack = lambda: None  # No selected trace in this plan-only fixture.
     from types import SimpleNamespace
     object.__setattr__(model, 'symbolSpace', SimpleNamespace(
@@ -256,7 +256,7 @@ def test_relative_mask_sees_cs_role_rules():
     B = 3
     model.conceptualSpace.stm.ensure_batch(B)
     # This case isolates the explicit legacy-plan fallback, not a live clause.
-    model.languageSpace.clause_scope = None
+    model.attention.control.clause_scope = None
     model._reconstruction_stack = lambda: None  # No selected trace in this plan-only fixture.
     from types import SimpleNamespace
     object.__setattr__(model, 'symbolSpace', SimpleNamespace(
@@ -324,6 +324,6 @@ def test_relative_trace_read_is_fullgraph_and_ignores_unselected_candidates():
     ids = torch.tensor([[relative, absolute], [absolute, relative], [relative, absolute]])
     valid = torch.tensor([[True, True], [True, False], [True, True]])
     anchors = torch.tensor([True, True, False])
-    compiled = torch.compile(model.languageSpace.relative_from_choices,
+    compiled = torch.compile(model.attention.control.relative_from_choices,
                              backend='eager', fullgraph=True)
     assert compiled(ids, valid, anchors).tolist() == [True, False, False]

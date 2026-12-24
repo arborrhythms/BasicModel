@@ -11,7 +11,7 @@ def retained_bank_distributions(model):
     Supply stored context here without training or forcing a chooser action;
     the ordinary document audit remains separate and unchanged.
     """
-    language = model.languageSpace
+    language = model.attention.control
     layer = language.language_layer.operation_layer
     like = next(layer.parameters())
     width = layer.d_model

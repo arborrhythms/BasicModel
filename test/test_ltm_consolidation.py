@@ -651,7 +651,7 @@ class TestRuntimeUserIngestion(unittest.TestCase):
         owner = m._concept_owner()
         occupants = [owner.interpret.word_for_form(form) for form in ('hello','world')]
         assert all(word is not None for word in occupants)
-        learned_operation(m.languageSpace.parts_of_speech, 'union', *occupants, count=64)
+        learned_operation(m.attention.control.parts_of_speech, 'union', *occupants, count=64)
         before = len(store)
         chooser = m.attention.router.operation_layer.chooser
         def binary(x, candidates, *_args, **_kwargs):

@@ -75,7 +75,7 @@ def test_free_walk_reports_missing_leaves_without_underflow(tmp_path, monkeypatc
 def test_tied_binary_reverse_recomposes_the_parent(tmp_path):
     """The lift/lower reverses are the compose weights' own inverses."""
     m = _traversal_model(tmp_path)
-    language = m.languageSpace
+    language = m.attention.control
     binary = language._tree_layer(2)
     names = list(binary.op_names)
     D = int(m.conceptualSpace.stm.concept_dim)
@@ -209,7 +209,7 @@ def _select_completed_binary_path(m, operation=None):
     """Control the derivation for traversal/provenance assertions, not quality."""
     chooser = m.attention.router.operation_layer.chooser
     selected = 0 if operation is None else next(i for i, rule in
-        enumerate(m.languageSpace._compose_binary_rules) if rule.method_name == operation)
+        enumerate(m.attention.control._compose_binary_rules) if rule.method_name == operation)
 
     def binary(x, candidates, *_args, **_kwargs):
         scores = x.new_full(candidates.shape[:-1], -1e6)
@@ -280,7 +280,7 @@ def test_sentence_trace_records_pre_fold_operand_rows_at_every_binary(tmp_path, 
         # constituent until the closing. Every active round still applies a
         # legal joint choice; there is no per-position unary/no-op layer.
         from Spaces import LanguageOperationChoice
-        language = m.languageSpace
+        language = m.attention.control
         operation = language.language_layer.operation_layer
         ordinary = language.choose_operation
         leaves = m.inputSpace._ar_grammar_leaf_mask.bool()

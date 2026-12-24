@@ -193,7 +193,7 @@ def test_native_observer_uses_owned_individual_not_enclosing_sentence(monkeypatc
     clause=finish_clause(fixture.language,entry,registry=fixture.registry)
     from chunk_fixtures import recall
     resolver=fixture.cs.components.reference_close
-    model=SimpleNamespace(languageSpace=fixture.language,
+    model=SimpleNamespace(attention=SimpleNamespace(control=fixture.language),
         symbolSpace=SimpleNamespace(ltm_store=fixture.store),
         inputSpace=SimpleNamespace(_word_active_mask=torch.ones(1,2,dtype=torch.bool)),
         _sentence_observation=lambda *a,**k:dict(entries=(entry,)),
@@ -256,7 +256,7 @@ def test_observer_reports_discarded_mint_and_unadmitted_leaf_by_reason(monkeypat
     higher_word(fixture, 'cat')
     entry, _, _=record(fixture, ('surface',('lower_unary','cat'),'.'), leaf_orders=(2,0))
     clause=finish_clause(fixture.language,entry,registry=fixture.registry)
-    model=SimpleNamespace(languageSpace=fixture.language,
+    model=SimpleNamespace(attention=SimpleNamespace(control=fixture.language),
         symbolSpace=SimpleNamespace(ltm_store=fixture.store),
         inputSpace=SimpleNamespace(_word_active_mask=torch.ones(1,2,dtype=torch.bool)),
         _sentence_observation=lambda *a,**k:dict(entries=(entry,)),
@@ -289,7 +289,7 @@ def test_native_observer_preserves_multi_sentence_slots_across_sid_zero_batches(
     second, _, _ = record(fixture, application('runs', ('lower_unary', 'cat')))
     entries = [first, second]
     model = SimpleNamespace(
-        languageSpace=fixture.language,
+        attention=SimpleNamespace(control=fixture.language),
         symbolSpace=SimpleNamespace(ltm_store=fixture.store),
         inputSpace=SimpleNamespace(_word_active_mask=torch.ones(1, 2, dtype=torch.bool)),
         _sentence_sources=[(('doc0', 1),)],
@@ -330,7 +330,7 @@ def test_stage5_observer_uses_public_word_offsets_in_source_order(monkeypatch):
     fixture = SentenceFixture(monkeypatch)
     entry = SimpleNamespace(word_rows=[0, 1, 2], word_ids=[11, 22, 33])
     monkeypatch.setattr(grading, 'journal_requests', lambda language, program: {0: 42, 1: 13})
-    model = SimpleNamespace(languageSpace=fixture.language,
+    model = SimpleNamespace(attention=SimpleNamespace(control=fixture.language),
         symbolSpace=SimpleNamespace(ltm_store=fixture.store),
         inputSpace=SimpleNamespace(_word_active_mask=torch.ones(1, 3, dtype=torch.bool),
                                    _unit_span_fn=lambda text: [(0, 1), (1, 3), (3, 6)]),

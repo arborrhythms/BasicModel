@@ -230,7 +230,7 @@ def test_property_model_stm_grammar_resolves_from_symbolspace(tmp_path):
 
     assert not hasattr(ws, "syntacticLayer")
     assert not hasattr(ws, "languageLayer")
-    assert model.attention.router.operation_layer is model.languageSpace._tree_layer(2)
+    assert model.attention.router.operation_layer is model.attention.control._tree_layer(2)
     assert not hasattr(symbols, "languageLayer")
 
     reducer = model._stm_reducer()
@@ -271,8 +271,8 @@ def test_symbolspace_and_grammar_use_conceptual_not_property_width(tmp_path):
     assert ss._stm_payload_dim == cs.subspace.muxedSize
     assert ss.what.nDim == ss.nWhat
 
-    lift = next(op for rule, op in zip(model.languageSpace._compose_binary_rules,
-                                      model.languageSpace._tree_layer(2).ops)
+    lift = next(op for rule, op in zip(model.attention.control._compose_binary_rules,
+                                      model.attention.control._tree_layer(2).ops)
                 if rule.method_name == 'change').gl
     assert lift.nInput == cs.subspace.muxedSize          # opaque concept event (2026-09-13)
     assert lift.nOutput == cs.subspace.muxedSize

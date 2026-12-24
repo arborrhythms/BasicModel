@@ -123,7 +123,7 @@ def test_prepared_answer_generates_more_words_than_the_captured_input(tmp_path, 
                 understanding, (What.supervised(0), What.supervised(1)))
             # An independently concluded four-leaf union and one terminal.
             # Paired forms are centroids; no additive lift inverse exists.
-            language = model.languageSpace
+            language = model.attention.control
             choice = list(language._generate_binary_names).index("union")
             operator = language._generate_binary_ops[choice]
             form_width = operator.meaning_layout[0]
@@ -230,7 +230,7 @@ def test_percept_answer_keeps_live_meaning_and_reaches_its_operator(tmp_path, mo
         with torch.no_grad():
             understanding = _capture_program_probe(model, ["1", "2"])
             held = model.resolveAnswer(understanding, (What.supervised(0), What.supervised(1)))
-            language = model.languageSpace
+            language = model.attention.control
             index = list(language._generate_binary_names).index("lower")
             operator = language._generate_binary_ops[index]
             form_width = operator.meaning_layout[0]

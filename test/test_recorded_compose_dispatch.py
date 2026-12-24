@@ -8,7 +8,7 @@ from test_reverse_traversal import _traversal_model
 def test_recorded_binary_executes_only_selected_operators(tmp_path, monkeypatch):
     model = _traversal_model(tmp_path)
     try:
-        language = model.languageSpace
+        language = model.attention.control
         binary = language._tree_layer(2)
         names = list(binary.op_names)
         chosen = names.index("sum")
@@ -39,7 +39,7 @@ def test_recorded_binary_executes_only_selected_operators(tmp_path, monkeypatch)
 def test_recorded_dispatch_preserves_values_and_gradients_for_mixed_rows(tmp_path, compiled):
     model = _traversal_model(tmp_path)
     try:
-        language = model.languageSpace
+        language = model.attention.control
         binary = language._tree_layer(2)
         names = list(binary.op_names)
         selected = torch.tensor([names.index("sum"), names.index("change"), 0])

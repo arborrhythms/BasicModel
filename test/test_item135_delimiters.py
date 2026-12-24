@@ -7,7 +7,7 @@ from test_item14_single_output import running
 def test_positional_checkpoints_restore_the_flags_of_the_named_operators(tmp_path, monkeypatch):
     model = running(tmp_path, monkeypatch, 'look Delimiter2')
     try:
-        language = model.languageSpace
+        language = model.attention.control
         fragment_names = tuple(n for n, _ in language._fragment_kinds)
         assert tuple(n for n in language.rule_names if n in fragment_names) == fragment_names
         for names in (language._post_delimiter_rules,):
@@ -26,7 +26,7 @@ def test_positional_checkpoints_restore_the_flags_of_the_named_operators(tmp_pat
 def test_old_tree_flags_and_chooser_embeddings_keep_their_places(tmp_path, monkeypatch):
     model = running(tmp_path, monkeypatch, 'look dequeue remember')
     try:
-        language = model.languageSpace
+        language = model.attention.control
         chooser = language.language_layer.operation_layer.chooser
         state = language.state_dict()
         state['tree_available'] = torch.tensor([False, True, False, True])

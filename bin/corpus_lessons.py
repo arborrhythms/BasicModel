@@ -37,7 +37,7 @@ def lexical_report(model, forms):
     from Memory import SYMBOL
     cs = model._concept_owner()
     alloc = _concept_alloc_of(cs)
-    speech = model.languageSpace.parts_of_speech
+    speech = model.attention.control.parts_of_speech
     result = {}
     supplied = tuple(raw.decode('utf8', 'surrogateescape')
                      for raw in getattr(model, '_supplied_training_forms', ()))

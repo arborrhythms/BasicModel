@@ -287,7 +287,7 @@ def test_forward_anchor_capture_survives_text_and_grammar_changes(
                               if sentences[sid][row] is not None), None) for row in range(2))
         # A caller-owned temporary probe survives changes to staging/grammar.
         model.perceptualSpace._forward_input.pop("word_texts", None)
-        monkeypatch.setattr(model.languageSpace, "_surface_anchors", {})
+        monkeypatch.setattr(model.attention.control, "_surface_anchors", {})
         monkeypatch.setattr(Language.TheGrammar, "surface_anchors", {})
 
         assert sentences[0][0].lexical_forms == ("whole",)

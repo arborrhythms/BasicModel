@@ -109,7 +109,7 @@ def test_same_walk_infers_binary_and_unary_without_a_journal(monkeypatch, compil
                  'generate_unary_step', 'choose_generate'):
         setattr(language, name, MethodType(getattr(LanguageSpace, name), language))
     language._bounded_binary_reconstruction = LanguageSpace._bounded_binary_reconstruction
-    owner = SimpleNamespace(languageSpace=language)
+    owner = SimpleNamespace(attention=SimpleNamespace(control=language))
     def forbidden():
         raise AssertionError('decoding accessed the compose journal')
     owner._reconstruction_stack = forbidden

@@ -141,9 +141,9 @@ def test_modifier_can_write_silent_coordinate_and_reverse_with_witness(kind):
 def test_identity_unary_cannot_exhaust_free_numeric_decoder(monkeypatch):
     from test_decoder_exploration import decoder
     model, policy = decoder(monkeypatch)
-    model.languageSpace._generate_binary_ops = (SimpleNamespace(meaning_layout=None, compose=lambda left,right: left+right),)
-    model.languageSpace._generate_unary_ops = (SimpleNamespace(meaning_layout=None, compose=lambda value:value),)
-    model.languageSpace.generate_unary_step = lambda parent, *a, **k: (
+    model.attention.control._generate_binary_ops = (SimpleNamespace(meaning_layout=None, compose=lambda left,right: left+right),)
+    model.attention.control._generate_unary_ops = (SimpleNamespace(meaning_layout=None, compose=lambda value:value),)
+    model.attention.control.generate_unary_step = lambda parent, *a, **k: (
         parent, torch.zeros(parent.shape[0], dtype=torch.bool, device=parent.device))
     with torch.no_grad():
         policy.bias.copy_(torch.tensor([-1., 10., 2.]))

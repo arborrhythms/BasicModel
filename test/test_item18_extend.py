@@ -159,7 +159,7 @@ def test_35_native_compose_journal_extends_in_order_without_wholes(monkeypatch):
     def forbidden(*args,**kwargs):
         raise AssertionError('compose_extend must read the existing field')
     monkeypatch.setattr(FieldProjection,'wholes',forbidden)
-    model=SimpleNamespace(_concept_owner=lambda:f.cs,languageSpace=f.language)
+    model=SimpleNamespace(_concept_owner=lambda:f.cs,attention=SimpleNamespace(control=f.language))
     field=ConceptualField(program.concept_ids,
         torch.tensor([[[[.9,0.],[.8,0.],[.7,0.]]],
                       [[[.8,0.],[.4,0.],[0.,0.]]],
@@ -269,7 +269,7 @@ def test_39_generated_sentence_preserves_its_object_extension(monkeypatch):
     ids=torch.tensor([subject,predicate,obj])
     leaves=ConceptualField(ids,torch.eye(3)[:,None,:,None]*torch.tensor([1.,0.]),
         torch.tensor([[[0,1],[2,5],[6,10]]]),torch.tensor([[[1,2],[1,2],[1,2]]]),None)
-    model=SimpleNamespace(_concept_owner=lambda:f.cs,languageSpace=f.language)
+    model=SimpleNamespace(_concept_owner=lambda:f.cs,attention=SimpleNamespace(control=f.language))
     trees,_field=generated(model,torch.tensor([[part,conjunction,stop,stop,stop]]),torch.tensor([3]),
         torch.tensor([1]),leaves,
         ((('sym',subject),('sym',predicate),('sym',obj)),))
@@ -385,7 +385,7 @@ def test_40_pervasion_comes_from_the_kind_relation_not_the_members():
 
 def naming_walk(monkeypatch, model):
     """Select the native naming path in tests of extension and work accounting."""
-    language = model.languageSpace
+    language = model.attention.control
     steps = language.symbolize_action, language.name_action, language._generate_choices - 1
 
     def scores(parent, features=None):
@@ -421,8 +421,8 @@ def test_37_recalled_idea_extends_without_its_stm_sentence(named_scalar_model, m
         end_state=torch.stack((point,point*0,point*0)),
         operation_values=point.new_zeros(1,3,len(point)),leaf_orders=torch.tensor([0]),
         leaf_evidence=torch.tensor([[1.,0.]]))
-    program=model.conceptualSpace.stm.strata.capture(program,model.languageSpace,0)
-    clause=finish_clause(model.languageSpace,program,registry=model.grammatical_thoughts)
+    program=model.conceptualSpace.stm.strata.capture(program,model.attention.control,0)
+    clause=finish_clause(model.attention.control,program,registry=model.grammatical_thoughts)
     source=ConceptualField(torch.tensor([word]),torch.tensor([[[[1.,0.]]]]),
         torch.tensor([[[0,5]]]),torch.tensor([[[1,2]]]),None)
     expected=reading(model,program,source,0,torch.tensor([0]))[0].field

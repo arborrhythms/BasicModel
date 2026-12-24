@@ -335,7 +335,7 @@ def test_cached_model_factories_guard_compiled_calls_and_leave_eager_direct(monk
         factory = BasicModel._compiled_reconstruct
     else:
         owner = SimpleNamespace(_output_generate_walk=numerical_step,
-            languageSpace=SimpleNamespace(parts_of_speech=SimpleNamespace(_space=None)))
+            attention=SimpleNamespace(control=SimpleNamespace(parts_of_speech=SimpleNamespace(_space=None))))
         factory = BasicModel._compiled_output_walk
     if backend == 'none':
         def forbidden(*args, **kwargs):

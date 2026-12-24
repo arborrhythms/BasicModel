@@ -28,7 +28,7 @@ def main(path, patch):
     def spy(*args, **kw):
         result = choose(*args, **kw)
         tree = int(result['tree'][0])
-        name = (m.languageSpace.TREE_OPERATORS[tree] if tree >= 0 else
+        name = (m.attention.control.TREE_OPERATORS[tree] if tree >= 0 else
                 'enqueue' if result['push'][0] else 'look' if result['look'][0] else
                 'done' if result['close'][0] else 'other')
         counts[name] += 1

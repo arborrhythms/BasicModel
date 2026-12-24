@@ -103,7 +103,7 @@ class Undo:
         import DerivationReconstruction as DR
         import SentenceField
         self.model, self.rows = model, []
-        language = model.languageSpace
+        language = model.attention.control
         steps = []
         inverse = DR.inverse_step
 
@@ -160,7 +160,7 @@ class Undo:
         from OutputOccurrences import generated, realize
         model = self.model
         n = leaves.shape[1]
-        language = model.languageSpace
+        language = model.attention.control
         stop = len(language._generate_binary_ops) + len(language._generate_unary_ops)
         bank = walk_bank(model, record.end_slots, record.primed)
         actions = torch.full((1, n), stop, dtype=torch.long, device=leaves.device)

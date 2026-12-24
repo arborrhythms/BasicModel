@@ -177,8 +177,8 @@ def test_remember_enabled_keeps_training_on_tensor_close(monkeypatch, tmp_path):
         model._batch_size_calibrated = True
         model._install_unit_span_fn()
         _install_space_cut(monkeypatch, model)
-        model.languageSpace.make_available('remember')
-        assert 'remember' in model.languageSpace.enabled_tree_operators()
+        model.attention.control.make_available('remember')
+        assert 'remember' in model.attention.control.enabled_tree_operators()
         original = model._commit_sentence
         observed = []
         def close(state, sid, active, observation):

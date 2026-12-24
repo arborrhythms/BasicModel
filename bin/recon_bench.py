@@ -220,7 +220,7 @@ def run_config(config, epochs, seed, out_dir, profile=False,
     # their journal is intentionally discarded afterwards. Observe that
     # inverse during this eval pass rather than replaying source leaves.
     sentence_decode = bool(getattr(model, 'word_brackets', False)
-                           and getattr(model, 'languageSpace', None) is not None)
+                           and getattr(getattr(model, 'attention', None), 'control', None) is not None)
     if sentence_decode:
         original_stem = model._lex_embed_stem
         original_commit = model._commit_sentence

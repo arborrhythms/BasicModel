@@ -32,8 +32,8 @@ def close(parts, words, rules, item):
 def place_close(parts, program, rules):
     """The two kept-close placement steps, in their production order."""
     owner = parts.owner
-    owner._model = NS(languageSpace=NS(parts_of_speech=parts,
-        _compose_binary_rules=rules, _compose_unary_rules=()))
+    owner._model = NS(attention=NS(control=NS(parts_of_speech=parts,
+        _compose_binary_rules=rules, _compose_unary_rules=())))
     rows = [owner._concept_row_of(int(cid)) for cid in program.word_ids if int(cid) >= 0]
     owner._observed_knowing.zero_()
     owner._observed_knowing[0, rows, 0] = 1.

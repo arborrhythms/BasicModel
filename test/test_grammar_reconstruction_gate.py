@@ -33,7 +33,7 @@ def test_grammar_reconstruction_reads_the_concluded_state_before_trace_disposal(
     monkeypatch.setattr(torch, 'while_loop', eager_while)
     model, _, data = _fresh_model(str(Path(Models.__file__).resolve().parents[1] / 'data/XOR_grammar.xml'))
     commit = model._commit_sentence
-    inverse = model.languageSpace.reverse_binary_step
+    inverse = model.attention.control.reverse_binary_step
     parents, decoded = [], []
     readback = False
     def reverse(parent, *args, **kwargs):
@@ -44,7 +44,7 @@ def test_grammar_reconstruction_reads_the_concluded_state_before_trace_disposal(
             assert kwargs.get('reference') is None
             assert 'reference_side' not in kwargs
         return inverse(parent, *args, **kwargs)
-    monkeypatch.setattr(model.languageSpace, 'reverse_binary_step', reverse)
+    monkeypatch.setattr(model.attention.control, 'reverse_binary_step', reverse)
     import SentenceField
     steps, followed = SentenceField.taken_steps, []
     def taken(model_, record, programs):

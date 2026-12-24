@@ -172,7 +172,7 @@ def _paths(monkeypatch, observations, construction):
         _sentence_expectation_comparison=torch.zeros(1),
         _sentence_closing_images=lambda observation, active: {}, _stm_reducer=lambda: None,
         _committed_thought_scope=lambda sid, ready: nullcontext(),
-        languageSpace=NS(not_trying_cost=8., _generate_binary_ops=(None,), _generate_unary_ops=(None,)))
+        attention=NS(control=NS(not_trying_cost=8., _generate_binary_ops=(None,), _generate_unary_ops=(None,))))
     __import__('clock_fixtures').install(model, 7)
     # The load left is costed apart (test_reduction_pressure); at zero this
     # isolates the answer's length.

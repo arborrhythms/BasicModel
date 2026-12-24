@@ -232,11 +232,11 @@ def test_every_serial_word_runs_interpret_before_composition(tmp_path, monkeypat
                 calls.append(result.detach().clone())
             return result
         monkeypatch.setattr(space.interpret, 'forward', observed)
-    choose = model.languageSpace.choose_operation
+    choose = model.attention.control.choose_operation
     def composition(*args, **kwargs):
         assert readings, 'composition ran before the mandatory lexical reading'
         return choose(*args, **kwargs)
-    monkeypatch.setattr(model.languageSpace, 'choose_operation', composition)
+    monkeypatch.setattr(model.attention.control, 'choose_operation', composition)
     with torch.no_grad():
         model.understand(model.inputSpace.prepInput(['the wug sat']))
     ids = model.inputSpace._ar_word_concept_ids
@@ -305,7 +305,7 @@ def test_selected_relation_grammar_ends_the_interpreted_kinds(monkeypatch):
     store = LTM0(leaves.shape[-1], capacity=8)
     from ClauseRow import attach_clause_index
     from types import SimpleNamespace
-    host = SimpleNamespace(languageSpace=language, grammatical_thoughts=registry)
+    host = SimpleNamespace(attention=SimpleNamespace(control=language), grammatical_thoughts=registry)
     attach_clause_index(host, store, cs)
     from reading_fixtures import finish_reading
     row = store.write_clause(finish_reading(language, entry, registry=registry), trust=.9)

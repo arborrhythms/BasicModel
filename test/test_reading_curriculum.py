@@ -157,7 +157,7 @@ def test_native_four_word_inverse_follows_composed_children_without_free_decoder
             model.runBatch(train=False,batchSize=2,batch_override=(model.inputSpace.prepInput(texts),torch.empty(2,0)))
         record=model._last_sentence_understanding
         # The derivation inverse is now an explicit audit, outside reconstruction.
-        recovered, unavailable, defined = reconstruct(model.languageSpace, record, programs[0],
+        recovered, unavailable, defined = reconstruct(model.attention.control, record, programs[0],
             lambda b: model._sentence_leaf_positions(record, b))
         # A delimiter is no leaf: the leaves are the units that are words.
         words = model.inputSpace._word_active_mask & ~model.perceptualSpace._forward_input['unit_delimiters']
@@ -167,7 +167,7 @@ def test_native_four_word_inverse_follows_composed_children_without_free_decoder
         result=[' '.join(row) for row in words_from_leaves(recovered,torch.tensor([4,4]),record.primed)]
         assert result==texts
         assert not unavailable.any()
-        ops = model.languageSpace._tree_layer(2).ops
+        ops = model.attention.control._tree_layer(2).ops
         kernel = next(getattr(op, 'gl', op) for op in ops
                       if getattr(getattr(op, 'gl', op), 'percept_band', None) is not None)
         # Admitted objects are evaluated after the word tree, and a word

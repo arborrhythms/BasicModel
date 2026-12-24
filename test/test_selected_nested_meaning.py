@@ -147,7 +147,7 @@ def _write_selected_observation(language, registry, entry, path):
     # memory (§17.15).
     store = Ideas(registry.space.nDim, capacity=16, percept_width=0, address_domain='stm-v1', working=True)
     from ClauseRow import attach_clause_index
-    host = SimpleNamespace(languageSpace=language, grammatical_thoughts=registry)
+    host = SimpleNamespace(attention=SimpleNamespace(control=language), grammatical_thoughts=registry)
     attach_clause_index(host, store, registry.space)
     # Every public entry reaches this common closing; real entry-point parity
     # is exercised by test_sentence_boundary.

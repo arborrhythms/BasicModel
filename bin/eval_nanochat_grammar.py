@@ -405,7 +405,7 @@ def frozen_online_learning(model):
     for owner in {id(owner): owner for owner in owners if owner is not None}.values():
         saved.append((owner, getattr(owner, "_online_learning_frozen", False)))
         object.__setattr__(owner, "_online_learning_frozen", True)
-    speech = getattr(getattr(model, 'languageSpace', None), 'parts_of_speech', None)
+    speech = getattr(getattr(getattr(model, 'attention', None), 'control', None), 'parts_of_speech', None)
     speech_frozen = None if speech is None else speech.frozen
     if speech is not None:
         speech.frozen = True

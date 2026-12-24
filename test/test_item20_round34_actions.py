@@ -27,7 +27,7 @@ def seat(*, recorded=True, alternative=False):
         before=before, basis=-1, verb_meaning=phrase if recorded else None,
         modifiers=(phrase,) if alternative else ())
     language = SimpleNamespace(verb_action=lambda:action, modifier_action=lambda:modifier)
-    owner._model = SimpleNamespace(languageSpace=language)
+    owner._model = SimpleNamespace(attention=SimpleNamespace(control=language))
     return owner, store, key, timeline, action, modifier, (before, phrase, value)
 
 

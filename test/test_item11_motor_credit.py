@@ -181,7 +181,7 @@ def test_motor_credit_compares_the_final_answer_to_each_draws_prefix(monkeypatch
     monkeypatch.setattr(Output, 'single_output', render)
     language = SimpleNamespace(TREE_OPERATORS=('act',), not_trying_cost=2.)
     data = SimpleNamespace(what=lambda q: WhatAnswer(q, 'a'))
-    model = SimpleNamespace(languageSpace=language, inputSpace=SimpleNamespace(data=data),
+    model = SimpleNamespace(attention=SimpleNamespace(control=language), inputSpace=SimpleNamespace(data=data),
                             _sentence_answer_questions=(What.supervised(0),), _output_target_cost=score)
     chooser = SimpleNamespace(fragment_kinds=(), _tree_menu_columns=torch.tensor([2]))
     path = Attends(model, SimpleNamespace(chooser=chooser), 0, torch.tensor([True]))

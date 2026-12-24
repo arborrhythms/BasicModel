@@ -21,7 +21,7 @@ class DecoderMarginProbe:
     def capture(self, model, logits, parent, legal, *, round, explore, live, metadata):
         if int(round) != 0 or not logits.requires_grad:
             return
-        language = model.languageSpace
+        language = model.attention.control
         binary = len(language._generate_binary_ops)
         stop = binary + len(language._generate_unary_ops)
         row = dict(id=self.serial, **metadata, path='explore' if explore else 'greedy',

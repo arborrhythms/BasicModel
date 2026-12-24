@@ -84,8 +84,8 @@ def test_unaligned_mm_forward_can_select_a_relation_without_native_word_rows(mon
     with small_retained('MM_grammar.xml', concept_rows=64) as path:
         model, _, _ = _fresh_model(path)
     constructed_vectors = model._concept_owner().nVectors
-    chooser = model.languageSpace._tree_layer(2).chooser
-    part = next(i for i, r in enumerate(model.languageSpace._compose_binary_rules)
+    chooser = model.attention.control._tree_layer(2).chooser
+    part = next(i for i, r in enumerate(model.attention.control._compose_binary_rules)
                 if r.method_name == 'part')
     score_binary, score_unary = chooser.score_binary, chooser.score_unary
     def binary(*args, **kwargs):
@@ -159,8 +159,8 @@ def test_mixing_relation_keeps_admitted_object_ids_without_duplicate_seats(monke
     monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
     take_binary_rules(model, monkeypatch, 'part')
     constructed_vectors = model._concept_owner().nVectors
-    chooser = model.languageSpace._tree_layer(2).chooser
-    part = next(i for i, rule in enumerate(model.languageSpace._compose_binary_rules)
+    chooser = model.attention.control._tree_layer(2).chooser
+    part = next(i for i, rule in enumerate(model.attention.control._compose_binary_rules)
                 if rule.method_name == 'part')
     score_binary, score_unary = chooser.score_binary, chooser.score_unary
     def binary(*args, **kwargs):

@@ -251,7 +251,7 @@ def load_cost(model, observation, like):
     what is left and in the steps it is left for, under ``reductionCost``.
     """
     from ReadingIndex import steps
-    language = model.languageSpace
+    language = model.attention.control
     allowance = int(model.conceptualSpace.stm.capacity) - 1
     if 'memory_load' in observation:
         return observation['memory_load'].to(like) * (language.reduction_cost / max(1, allowance))
@@ -339,24 +339,24 @@ def finish(model, state, sid, active, *, trust):
         else:
             cost, construction, output_trace = None, None, None
         like = observation['record'].root.new_zeros(len(active))
-        count = operator_count(model.languageSpace, observation, output_trace, like)
+        count = operator_count(model.attention.control, observation, output_trace, like)
         registry.add('operator.answer_length', answer_length_charge(observation, construction, like),
             category='reg', objective='reconstruction', side='R')
         loop = observation.get('operators')
         if (loop is not None and getattr(loop, 'failed', None) is not None
-                and getattr(model.languageSpace, 'learned_legality', False)):
+                and getattr(model.attention.control, 'learned_legality', False)):
             registry.add('operator.illegal',
-                loop.failed.to(like) * model.languageSpace.illegal_operator_cost,
+                loop.failed.to(like) * model.attention.control.illegal_operator_cost,
                 category='reg', objective='reconstruction', side='R')
         registry.add('compose.not_trying',
-            not_trying(model.languageSpace, observation, count, like) * active.to(like),
+            not_trying(model.attention.control, observation, count, like) * active.to(like),
             category='reconstruction', objective='reconstruction', side='R', kind='relative')
         registry.add('compose.load',
             load_cost(model, observation, observation['record'].root),
             category='reg', objective='reconstruction', side='R')
         effects = ThoughtSnapshot(model) if supervised else None
         parts = components(registry, expectation, observation['record'].root.sum(-1)*0,
-                           answer=answer_part(model.languageSpace, cost))
+                           answer=answer_part(model.attention.control, cost))
         attention = getattr(model, '_attention_words', None)
         return Path(state, rebuilt, observation, registry, parts, effects, before_output,
                     construction, output_trace, attention, None if cost is None else cost.detach())

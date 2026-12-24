@@ -124,7 +124,7 @@ def test_inactive_dictionary_row_cannot_poison_byte_loss_or_its_gradient(tmp_pat
 def test_tied_affine_inverse_uses_the_retained_operand(tmp_path, name, side):
     model = _model(tmp_path)
     try:
-        language = model.languageSpace
+        language = model.attention.control
         binary = language._tree_layer(2)
         index = list(binary.op_names).index(name)
         op = getattr(binary.ops[index], "gl", binary.ops[index])
@@ -166,7 +166,7 @@ def test_absorbed_marker_uses_its_own_reference(tmp_path):
         marker = torch.tensor([[-.1, .3]])
         for op, side in ((LowerLayer(), "left"), (PartLayer(), "left"), (PrepositionLayer(), "left"),
                          (WholeLayer(), "right")):
-            left, right = model.languageSpace.reverse_binary_step(
+            left, right = model.attention.control.reverse_binary_step(
                 parent, torch.tensor([0]), torch.tensor([True]), marker,
                 reference_side=side, ops=[op])
             torch.testing.assert_close(left if side == "left" else right, marker)
@@ -181,7 +181,7 @@ def test_product_recovers_nonzero_operand_residual(tmp_path):
     model = _model(tmp_path)
     try:
         left, right = torch.tensor([[.2, -.3]]), torch.tensor([[-.4, .5]])
-        recovered = model.languageSpace.reverse_binary_step(
+        recovered = model.attention.control.reverse_binary_step(
             left * right, torch.tensor([0]), torch.tensor([True]), right,
             ops=[ProductLayer()])
         torch.testing.assert_close(recovered[0], left)
@@ -198,7 +198,7 @@ def test_unselected_unary_is_not_evaluated(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(unused, "reverse", lambda x: calls.append(True) or x)
     try:
-        model.languageSpace.reverse_unary_step(
+        model.attention.control.reverse_unary_step(
             torch.tensor([[.2, .7]]), torch.tensor([0]), torch.tensor([True]),
             ops=[NotLayer(), unused])
         assert calls == []
@@ -266,7 +266,7 @@ def test_candidate_search_executes_at_most_the_declared_pair_budget(tmp_path, li
 
         op = CountedUnion(monotonic=True)
         basis = torch.rand(1, 40, 2) * .7
-        model.languageSpace.reverse_binary_step(
+        model.attention.control.reverse_binary_step(
             torch.tensor([[.2, .7]]), torch.tensor([0]), torch.tensor([True]),
             ops=[op], basis=basis, basis_valid=torch.ones(1, 40, dtype=torch.bool),
             candidate_limit=limit, return_status=True)
@@ -284,7 +284,7 @@ def test_missing_absorbed_operand_uses_bounded_compose_candidates(tmp_path):
         # The passed-through word is also a candidate in the free bank.
         # No operand is supplied outside the bank.
         basis = torch.tensor([[[.1, .3], [.2, .7], [100., 100.]]])
-        left, right, unavailable = model.languageSpace.reverse_binary_step(
+        left, right, unavailable = model.attention.control.reverse_binary_step(
             parent, torch.tensor([0]), torch.tensor([True]), ops=[PartLayer()],
             basis=basis, basis_valid=torch.tensor([[True, True, False]]),
             candidate_limit=2, return_status=True)
@@ -308,7 +308,7 @@ def test_unavailable_inverse_is_explicit_without_candidates(tmp_path):
     model = _model(tmp_path)
     try:
         parent = torch.tensor([[.2, .7]])
-        left, right, unavailable = model.languageSpace.reverse_binary_step(
+        left, right, unavailable = model.attention.control.reverse_binary_step(
             parent, torch.tensor([0]), torch.tensor([True]),
             ops=[UnionLayer()], return_status=True)
         assert unavailable.all()
@@ -326,10 +326,10 @@ def test_noninvertible_compose_transform_uses_the_bounded_candidate_path(tmp_pat
         # The relative residual selects one hard candidate pair.
         basis = torch.tensor([[[.49, .51], [.52, .50]]])
         parent = op.compose(basis[:,0], basis[:,1]).detach().requires_grad_()
-        _, _, unavailable = model.languageSpace.reverse_binary_step(
+        _, _, unavailable = model.attention.control.reverse_binary_step(
             parent, torch.tensor([0]), torch.tensor([True]), ops=[op], return_status=True)
         assert unavailable.all()
-        left, right, unavailable = model.languageSpace.reverse_binary_step(
+        left, right, unavailable = model.attention.control.reverse_binary_step(
             parent, torch.tensor([0]), torch.tensor([True]), ops=[op],
             basis=basis,
             basis_valid=torch.ones(1, 2, dtype=torch.bool), candidate_limit=2,
@@ -347,7 +347,7 @@ def test_noninvertible_compose_transform_uses_the_bounded_candidate_path(tmp_pat
 def test_modifier_uses_its_own_bounded_inverse_and_shared_parameters(tmp_path):
     model = _model(tmp_path)
     try:
-        binary = model.languageSpace._tree_layer(2)
+        binary = model.attention.control._tree_layer(2)
         index = list(binary.op_names).index("modifier")
         op = getattr(binary.ops[index], "gl", binary.ops[index])
         width = int(model.conceptualSpace.stm.concept_dim)
@@ -364,7 +364,7 @@ def test_modifier_uses_its_own_bounded_inverse_and_shared_parameters(tmp_path):
         left, right = op.content_operand(left), op.content_operand(right)
         parent = op.compose(left, right).detach().requires_grad_()
         assert not torch.allclose(parent, left)
-        a, b = model.languageSpace.reverse_binary_step(
+        a, b = model.attention.control.reverse_binary_step(
             parent, torch.tensor([index]), torch.tensor([True]), right)
         torch.testing.assert_close(a, left, atol=2e-4, rtol=2e-4)
         torch.testing.assert_close(b, right)
@@ -382,7 +382,7 @@ def test_masked_candidate_values_do_not_poison_hard_pair(tmp_path):
         parent = torch.tensor([[.25, .7]], requires_grad=True)
         # Invalid competitors cannot poison the hard minimum-residual pick.
         basis = torch.tensor([[[.2, .68], [.3, .72], [float("nan"), float("nan")]]])
-        left, right, unavailable = model.languageSpace.reverse_binary_step(
+        left, right, unavailable = model.attention.control.reverse_binary_step(
             parent, torch.tensor([0]), torch.tensor([True]),
             ops=[UnionLayer(monotonic=True)], basis=basis,
             basis_valid=torch.tensor([[True, True, False]]), candidate_limit=3,
@@ -404,7 +404,7 @@ def test_inactive_batch_row_does_not_poison_the_selected_inverse_gradient(tmp_pa
     try:
         op = ChangeLayer(nInput=2, nOutput=2)
         parent = torch.tensor([[.2, .5], [float("nan"), float("nan")]])
-        left, right = model.languageSpace.reverse_binary_step(
+        left, right = model.attention.control.reverse_binary_step(
             parent, torch.tensor([0, 0]), torch.tensor([True, False]), ops=[op])
         gradient, = torch.autograd.grad(left[0].sum() + right[0].sum(), (op._sigma.layer.raw_L,))
         assert gradient.isfinite().all()
@@ -421,7 +421,7 @@ def test_declared_identity_unary_is_available_on_opaque_concepts(tmp_path, name)
         op = {"null": NullLayer, "generic": GenericLayer}[name]()
         idea = torch.tensor([[.2, -.7, .4, .8]])
         torch.testing.assert_close(op.compose(idea), idea)
-        actual, unavailable = model.languageSpace.reverse_unary_step(
+        actual, unavailable = model.attention.control.reverse_unary_step(
             idea, torch.tensor([0]), torch.tensor([True]), ops=[op], return_status=True)
         torch.testing.assert_close(actual, idea)
         assert not unavailable.any()

@@ -378,7 +378,7 @@ def calibrate_model_batch_size(
         if ltm_store is not None
         else {}
     )
-    lang_space = getattr(ss, "languageSpace", None) if ss is not None else None
+    lang_space = getattr(getattr(model, 'attention', None), 'control', None)
     saved_free_transient = (
         lang_space._free_transient_ids.detach().clone()
         if (lang_space is not None and hasattr(lang_space, "_free_transient_ids")

@@ -234,7 +234,7 @@ def test_evaluation_freezes_argument_learning_and_restores_flags_on_error():
     held=SimpleNamespace(_online_learning_frozen=True)
     speech=SimpleNamespace(frozen=False)
     model=SimpleNamespace(inputSpace=space,perceptualSpace=held,conceptualSpace=space,
-        conceptualSpaces=[space],wholeSpace=space,languageSpace=SimpleNamespace(parts_of_speech=speech))
+        conceptualSpaces=[space],wholeSpace=space,attention=SimpleNamespace(control=SimpleNamespace(parts_of_speech=speech)))
     with pytest.raises(RuntimeError,match='measurement stopped'):
         with gate.frozen_online_learning(model):
             assert space._online_learning_frozen and held._online_learning_frozen and speech.frozen

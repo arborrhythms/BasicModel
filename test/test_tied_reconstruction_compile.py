@@ -109,7 +109,7 @@ def _supplied_inverse_fixture(model, monkeypatch):
     as the existing affine-inverse certificate does. The model's production
     reconstruction compiler still owns capture, donation and backward caching.
     """
-    language = model.languageSpace
+    language = model.attention.control
     binary = language._tree_layer(2)
     index = list(binary.op_names).index('change')
     op = getattr(binary.ops[index], 'gl', binary.ops[index])
@@ -231,7 +231,7 @@ def test_separate_reconstruction_does_not_retrace_backward_every_step(tmp_path, 
                 held,
                 model._tensor_sentence_roots_depth.detach().clone(),
                 end, end_depth)
-            compose = tuple(p for p in model.languageSpace._tree_layer(2).parameters()
+            compose = tuple(p for p in model.attention.control._tree_layer(2).parameters()
                             if p.requires_grad)
             gradient, *operator_gradients = torch.autograd.grad(
                 result[2].sum(), (end, *compose), allow_unused=True)

@@ -57,7 +57,7 @@ def _rehearse_temporal_verbs(model, cs, steps: int, optimizer=None) -> int:
 
     if steps <= 0:
         return 0
-    ls = getattr(model, "languageSpace", None)
+    ls = getattr(getattr(model, 'attention', None), 'control', None)
     verb_model = getattr(model, "temporal_verb_model", None) or (
         None if ls is None else getattr(ls, "_temporal_verb_model", None)
     )

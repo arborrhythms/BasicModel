@@ -887,7 +887,7 @@ class LocalLearningSession(LocalTrainingStep):
 
     def bind(self, model):
         """Include late-built readers when the batch's answer heads are materialized."""
-        critic = getattr(getattr(model, 'attention_network', None), 'critic', None)
+        critic = getattr(getattr(getattr(model, 'attention', None), 'network', None), 'critic', None)
         store = getattr(model, 'ltm', None)
         if store is None:
             store = getattr(getattr(model, 'symbolSpace', None), 'ltm_store', None)
@@ -1235,7 +1235,7 @@ class LocalLearningSession(LocalTrainingStep):
                 if weights in updates:
                     packet.report_bit((updates[weights] == 0).all(),
                                       lambda empty, layer=layer: empty_banks.append(layer) if empty else None)
-        network = getattr(self.model, 'attention_network', None)
+        network = getattr(getattr(self.model, 'attention', None), 'network', None)
         if network is not None and self.only is None:
             from AttentionRF import Ports
             for layer in network.modules():

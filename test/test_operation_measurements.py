@@ -45,7 +45,7 @@ def operation_fixture(monkeypatch):
     from architecture import WHERE_WIRES, WHEN_WIRES
     # A long-term store holds at least a percept's band (8 -> 16).
     store=LTM0(max(owner.nDim, WHERE_WIRES + WHEN_WIRES),capacity=64)
-    attach_clause_index(SimpleNamespace(languageSpace=language),store,owner)
+    attach_clause_index(SimpleNamespace(attention=SimpleNamespace(control=language)),store,owner)
     return SimpleNamespace(cs=owner,store=store,language=language)
 
 

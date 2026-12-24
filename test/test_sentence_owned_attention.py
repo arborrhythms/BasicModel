@@ -19,7 +19,7 @@ def prepared_model(monkeypatch, *, sentence):
         conceptualSpace=SimpleNamespace(),
         perceptualSpace=SimpleNamespace(_forward_input={'word_texts': [['red', 'cat']],
             'word_intervals': [[(0, 3), (4, 7)]]}),
-        languageSpace=torch.nn.Module(),
+        attention=SimpleNamespace(control=torch.nn.Module()),
         _staged_concepts_in=torch.tensor([list(b'red cat')]),
         _concept_owner=lambda: owner, _stm_reducer=lambda: chooser,
         _sentence_ends=sentence, attention_budget=32,

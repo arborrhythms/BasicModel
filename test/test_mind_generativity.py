@@ -17,7 +17,7 @@ def test_current_grammar_recovery_by_depth_training_and_chain_length(tmp_path):
     """
     torch.manual_seed(946)
     model = _native_answer_model(tmp_path, True)
-    language = model.languageSpace
+    language = model.attention.control
     try:
         op_index = list(language._generate_binary_names).index('change')
         op = language._generate_binary_ops[op_index]

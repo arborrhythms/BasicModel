@@ -18,7 +18,7 @@ def reread(owner, token, timeline, value):
     if not torch.is_grad_enabled():
         return value
     event = next((e for e in reversed(token.timelines[timeline].events) if e.role == 0), None)
-    language = getattr(getattr(owner, '_model', None), 'languageSpace', None)
+    language = getattr(getattr(getattr(owner, '_model', None), 'attention', None), 'control', None)
     action = None if language is None else language.verb_action()
     if event is None or event.before is None or event.verb_meaning is None or action is None:
         return value

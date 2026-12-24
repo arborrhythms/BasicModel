@@ -71,7 +71,7 @@ def test_native_training_keeps_joint_argmin_out_of_optimizer_and_registry(tmp_pa
     config = Path(Models.__file__).resolve().parents[1] / 'data/XOR_grammar.xml'
     model, _, data = _fresh_model(str(config))
     try:
-        chooser = model.languageSpace.decomposition_chooser
+        chooser = model.attention.control.decomposition_chooser
         optimizer = model.getOptimizer(lr=.01)
         raw, target = next(iter(data.data_loader(split='train', num_streams=4)))
         batch = model.inputSpace.prepInput(raw), model.outputSpace.prepOutput(target)

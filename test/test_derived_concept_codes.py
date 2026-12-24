@@ -72,7 +72,7 @@ def test_actual_serial_leaf_pairs_forms_and_meanings(eager_reading, monkeypatch)
     rows = model.inputSpace._ar_grammar_object_rows
     atoms = model.inputSpace._ar_grammar_object_atoms
     store = owner._closed_clause_store()
-    seats = {owner._concept_row_of(seat.concept) for seat in model.languageSpace.parts_of_speech.seats.by_name.values()}
+    seats = {owner._concept_row_of(seat.concept) for seat in model.attention.control.parts_of_speech.seats.by_name.values()}
     assert bool((rows[:, :1] >= 0).all())
     # Each word read has no object (rule 20) and stands for itself: the
     # grammar's object rows are the words' own rows.

@@ -16,7 +16,7 @@ def test_declared_generation_catalog_shares_one_optimizer_owner(tmp_path):
 
     model = _model(tmp_path)
     try:
-        language = model.languageSpace
+        language = model.attention.control
         names = language._generate_binary_names + language._generate_unary_names
         assert set(names) == {rule.method_name for rule in TheGrammar.rules_downward}
         assert language._generate_choices > 0  # output owns its rows in either output mode
@@ -50,7 +50,7 @@ def test_shared_generation_weights_and_adam_survive_strict_reload(tmp_path):
     fresh = None
     try:
         model._materialize_answer_path()
-        shared = model.languageSpace.resolve_generation_op("CS", "change")
+        shared = model.attention.control.resolve_generation_op("CS", "change")
         # The local session is the trainer (4011121613): it keeps no Adam
         # moments, and its saved state is its rate. One committed proposal
         # moves the shared weights, as an optimizer step did.
@@ -68,7 +68,7 @@ def test_shared_generation_weights_and_adam_survive_strict_reload(tmp_path):
         model.save_weights(str(checkpoint))
         fresh = _model(tmp_path)
         assert fresh.load_weights(str(checkpoint), strict=True, require_match=True)
-        restored = fresh.languageSpace.resolve_generation_op("CS", "change")
+        restored = fresh.attention.control.resolve_generation_op("CS", "change")
         assert restored is fresh.symbolSpace.subspace._resolve_rule_layer("CS", "change")
         restored_opt = fresh.getOptimizer(lr=.002)
         assert restored_opt.state_dict() == opt.state_dict() == dict(local_learning=1, lr=.001)
@@ -164,7 +164,7 @@ def test_output_dispatch_scope_uses_declared_shared_inverse_and_resets_on_error(
 
     model = _model(tmp_path)
     try:
-        language = model.languageSpace
+        language = model.attention.control
         source = model.symbolSpace.subspace._resolve_rule_layer("CS", "change")
         monkeypatch.setattr(source, "reverse", lambda parent, **kwargs: (parent + .1, parent - .1))
         router = _make_minimal_signal_router(D=8)
@@ -254,7 +254,7 @@ def test_normal_supervised_output_respects_gradient_contract(tmp_path, monkeypat
         sources = [value for value in sentence_sources if value.requires_grad]
         assert sources, "the sentence trials must carry live compose conclusions"
         groups = {str(i): tuple(op.parameters()) for i, op in
-                  enumerate(model.languageSpace._tree_layer(2).ops)}
+                  enumerate(model.attention.control._tree_layer(2).ops)}
         named = [(name, p) for name, params in groups.items() for p in params]
         conditioner = model.question_conditioners[str(model.conceptualSpace.stm.concept_dim)].weight
         gradients = torch.autograd.grad(loss, [conditioner] + sources + [p for _, p in named],

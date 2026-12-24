@@ -69,7 +69,7 @@ def _profile_peer_legs(torch, model, device, texts, repeats):
     ws = model.wholeSpace
     cs = model.conceptualSpace
     ss = model.symbolSpace
-    language = model.languageSpace
+    language = model.attention.control
     interpretation = model._concept_owner().interpret
     stm = cs.stm
     symbolic_passes = (0,) if model.concept_order_limit > 0 else ()

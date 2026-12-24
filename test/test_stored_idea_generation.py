@@ -278,7 +278,7 @@ def test_generate_checkpoint_of_a_separate_policy_loads_into_the_one_chooser(tmp
     from math_chain_ordinary import ordinary_model
     model = ordinary_model(tmp_path)
     try:
-        language = model.languageSpace
+        language = model.attention.control
         keys = language._generate_rule_keys.tolist()
         assert len(keys) == len(set(keys))
         # A checkpoint whose walk had a linear layer of its own loads without

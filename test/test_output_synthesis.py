@@ -309,7 +309,7 @@ def test_answer_path_modules_join_the_live_session_and_move(loop_model):
     # during the batch included, and no parameter is left on autograd or in
     # an optimizer's group.
     policy = tuple(m.attention.router.operation_layer.chooser.parameters())
-    chooser = m.languageSpace.language_layer.operation_layer.chooser
+    chooser = m.attention.control.language_layer.operation_layer.chooser
     assert policy and m._inverse_session is session
     assert chooser._local_session is session
     owned = {id(p) for p in chooser.parameters()}

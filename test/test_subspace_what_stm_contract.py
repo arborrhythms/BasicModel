@@ -1245,13 +1245,13 @@ def _shared_compose(model):
     # A place for each of the two entries and for each of their four closing
     # rounds: a round's rule, unary or binary, leaves a node of its own.
     state = from_stack(*state, nodes=6)
-    choice = model.languageSpace.choose_operation(state, torch.tensor([True]), slots=1, sample=False)
+    choice = model.attention.control.choose_operation(state, torch.tensor([True]), slots=1, sample=False)
     return state, choice
 
 
 def _shared_generate(model):
     """A tied inverse from the declared generate catalog, without a cursor."""
-    language = model.languageSpace
+    language = model.attention.control
     names = list(language._generate_binary_names)
     assert names
     index = 0
@@ -1271,7 +1271,7 @@ def _property_carrier(model):
 
 def test_symbolic_space_instance_owns_rule_catalog(_xor_model):
     from Language import OperationSelectionLayer
-    language = _xor_model.languageSpace
+    language = _xor_model.attention.control
     operation = _xor_model.attention.router.operation_layer
     assert isinstance(operation, OperationSelectionLayer)
     assert operation is language._tree_layer(2)
@@ -1293,7 +1293,7 @@ def test_attention_owns_signal_router(_xor_model):
     ss = _xor_model.symbolSpace
     assert not hasattr(ss, "languageLayer")
     assert isinstance(_xor_model.attention.router, LanguageLayer)
-    assert _xor_model.attention.router is _xor_model.languageSpace.language_layer
+    assert _xor_model.attention.router is _xor_model.attention.control.language_layer
     assert not hasattr(_xor_model.wholeSpace, 'languageLayer')
 
 
@@ -1306,7 +1306,7 @@ def test_shared_operation_writes_the_caller_owned_stack(_xor_model):
     # each place of the tree.
     rounds = 2 * STMChunks.entries(state)
     for step in range(rounds):
-        choice = _xor_model.languageSpace.choose_operation(
+        choice = _xor_model.attention.control.choose_operation(
             state, torch.tensor([True]), slots=1, sample=False,
             rounds_left=rounds - step)
         state = _xor_model.conceptualSpace.apply_language_choice(state, choice)
@@ -1379,7 +1379,7 @@ def test_symbolic_space_stack_route_uses_canonical_forward(_xor_model, monkeypat
 
 
 def test_symbolic_space_reverse_dispatches_to_declared_operator(_xor_model, monkeypatch):
-    language = _xor_model.languageSpace
+    language = _xor_model.attention.control
     calls = {'reverse': 0}
     original = language.reverse_binary_step
     def reverse(*args, **kwargs):
@@ -1391,7 +1391,7 @@ def test_symbolic_space_reverse_dispatches_to_declared_operator(_xor_model, monk
 
 
 def test_property_reverse_does_not_call_grammar(_xor_model, monkeypatch):
-    language = _xor_model.languageSpace
+    language = _xor_model.attention.control
     calls = {'reverse': 0}
     original = language.reverse_binary_step
     def reverse(*args, **kwargs):

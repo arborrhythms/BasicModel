@@ -130,7 +130,7 @@ def operator_slots(model, chooser):
     def count(name):
         column = getattr(chooser, name, None)
         return 0 if column is None else column.numel()
-    language = getattr(model, 'languageSpace', None)
+    language = getattr(getattr(model, 'attention', None), 'control', None)
     rules = (chooser.r_reduce + chooser.r_apply
              if getattr(language, '_compose_binary_availability', None) is not None else 0)
     first_tree = 2 + len(chooser.fragment_kinds) + rules + count('_push_menu_column')

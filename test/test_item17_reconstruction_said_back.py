@@ -17,7 +17,7 @@ class Held:
     def __init__(self, model, monkeypatch):
         import SentenceField
         self.rows, self.rules = [], []
-        language = model.languageSpace
+        language = model.attention.control
         inverse, choose = SentenceField.reconstruction, language.choose_operation
 
         def reconstructed(owner, field):
@@ -184,7 +184,7 @@ def test_open_reconstruction_is_independent_of_generate_rules(tmp_path, monkeypa
     print('start', start)
     model = model_for(tmp_path, monkeypatch)
     use_eager_reading(monkeypatch)
-    language = model.languageSpace
+    language = model.attention.control
     rules = [(rule.method_name, op) for rule, op in zip(
         (*language._generate_binary_rules, *language._generate_unary_rules),
         (*language._generate_binary_ops, *language._generate_unary_ops))]

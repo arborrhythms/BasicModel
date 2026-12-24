@@ -90,7 +90,7 @@ def test_91_spelling_presence_reads_form_and_keeps_its_gradient(
     bank = PrimedSymbols(torch.tensor([[row]], device=code.device), code[None,None],
         code.new_ones(1,1), torch.zeros(1,1,dtype=torch.bool,device=code.device),
         byte, valid, meaning_start=width, surface_present=present, primitive_support=support)
-    stop = len(model.languageSpace._generate_binary_ops)+len(model.languageSpace._generate_unary_ops)
+    stop = len(model.attention.control._generate_binary_ops)+len(model.attention.control._generate_unary_ops)
     try:
         result = generated(model, leaf, torch.tensor([1]), torch.tensor([False]),
             bank, (torch.tensor([[stop]]),), depths=torch.tensor([1]))

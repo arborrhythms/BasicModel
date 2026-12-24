@@ -254,7 +254,7 @@ def test_prior_statement_is_a_reference_candidate_before_noun_columns_exist(has_
     owner = SimpleNamespace(components=None, _concept_allocator=SimpleNamespace(layer=lambda order: layer),
                             _order_caps=lambda: (8,))
     model = SimpleNamespace(symbolSpace=SimpleNamespace(expectation=discourse),
-        languageSpace=SimpleNamespace(_compose_binary_rules=()),
+        attention=SimpleNamespace(control=SimpleNamespace(_compose_binary_rules=())),
         _concept_owner=lambda: owner, _sentence_reference_types=lambda _: None,
         conceptualSpace=SimpleNamespace(),
         # An input space that delivered no presence mask (1156cec3f2).

@@ -20,7 +20,7 @@ class ForcedGrammar:
     def __enter__(self):
         from Models import BasicModel
         self.stack = ExitStack()
-        language = self.model.languageSpace
+        language = self.model.attention.control
         layer = language.language_layer.operation_layer
         arrive, batch = self.model._attention_sentence_payload, BasicModel.runBatch
         choose, forward, select = language.choose_operation, layer.forward, layer.select_logits

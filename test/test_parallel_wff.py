@@ -215,7 +215,7 @@ def test_live_lexical_close_runs_inside_one_pump(tmp_path, monkeypatch):
             result = original(network, *args, **kwargs)
             scores = torch.full_like(result.scores, -8.)
             for op in ('enqueue', 'done', 'understand'):
-                scores[:, model.languageSpace.rule_names.index(op)] = 8.
+                scores[:, model.attention.control.rule_names.index(op)] = 8.
             return result._replace(scores=scores, idle=torch.zeros_like(result.idle))
         monkeypatch.setattr(AttentionNetwork, 'decide', forced)
         with torch.no_grad(), accelerator_rules():
@@ -240,7 +240,7 @@ def test_parallel_snapshot_at_capacity_and_atomic_reservation():
                similarity_codebook=NS(W=torch.ones(3, 4)))
     language = NS(clause_scope=scope, _typed_orders=False, rule_names=('part','non','understand'),
                   operator_concept=lambda kind, op: op+1, rule_available=torch.ones(3,dtype=torch.bool))
-    model = NS(languageSpace=language, _concept_owner=lambda: owner)
+    model = NS(attention=NS(control=language), _concept_owner=lambda: owner)
     chooser = NS(training=False, r_apply=1, r_reduce=1, _bind_rules=torch.tensor([False]),
                  _pair_rewrite_rules=torch.tensor([False]), _rule_menu_columns=torch.arange(2))
     yes = torch.tensor([True])

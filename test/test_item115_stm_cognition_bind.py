@@ -525,15 +525,15 @@ def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, mon
         assert seat >= int(owner.nVectors)
         tail = owner.mtm.bind_links.tail_activations(1, device=cog.symbols.device, dtype=cog.symbols.dtype)
         with torch.no_grad():
-            if not model.attention_network.use_sigma_pi:
+            if not model.attention.network.use_sigma_pi:
                 # Open the linear network's zero-start tail projection. The
                 # Sigma/Pi encoder reads the tail beside its other inputs,
                 # live from the start.
-                model.attention_network.tail_proj.weight.fill_(0.2)
-            h_before = model.attention_network.units(model.attention_network.encoding(cog))
+                model.attention.network.tail_proj.weight.fill_(0.2)
+            h_before = model.attention.network.units(model.attention.network.encoding(cog))
             cog_bound = owner.mtm.bind_links.sync_to_cognitive_state(cog)
             assert float(cog_bound.bind_slice.abs().sum()) > 0.0
-            h_after = model.attention_network.units(model.attention_network.encoding(cog_bound))
+            h_after = model.attention.network.units(model.attention.network.encoding(cog_bound))
             assert not torch.allclose(h_before, h_after)
             assert owner.mtm.bind_links.release_ref(0, slot) == 0
             assert bool(owner.mtm.bind_links.sigma_scheduled_delete[0, slot])

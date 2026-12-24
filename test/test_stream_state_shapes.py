@@ -28,7 +28,7 @@ def _attention_model(keys):
         percept_expectation=PerceptExpectation(width,streams=batch,capacity=words), percept_expectation_gain=0.,
         training=False, symbolSpace=SimpleNamespace(expectation=None),
         _concept_owner=lambda: owner, _stm_reducer=lambda: chooser,
-        languageSpace=SimpleNamespace(modules=lambda: []))
+        attention=SimpleNamespace(control=SimpleNamespace(modules=lambda: [])))
 
 
 def test_attention_gist_is_invariant_to_other_batch_rows(monkeypatch):

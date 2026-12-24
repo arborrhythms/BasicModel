@@ -684,7 +684,7 @@ def test_workstream2_language_space_compiled_regions_wiring():
     stub_cs = _DummyCS()
     model_stub = SimpleNamespace(
         conceptualSpaces=[stub_cs],
-        languageSpace=stub_lang_space,
+        attention=SimpleNamespace(control=stub_lang_space),
         _compiled_sentence_regions=None,
         _compiled_region_backend=None,
     )

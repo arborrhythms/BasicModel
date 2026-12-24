@@ -110,7 +110,7 @@ def same(a, b):
 
 
 def test_every_operator_of_the_menu_declares_what_it_writes(built):
-    language = built.languageSpace
+    language = built.attention.control
     names = language.rule_names
     assert language._operator_writes.shape == (len(names), len(STORES))
     declared = {name: language.writes(name) for name in names}
@@ -146,7 +146,7 @@ def test_every_operator_of_the_menu_declares_what_it_writes(built):
 def test_a_compose_rules_kernel_writes_no_store(built):
     """The candidate a rule computes from the end of the vine is a value: no
     store of the model changes while it is computed."""
-    language = built.languageSpace
+    language = built.attention.control
     layer = language.language_layer.operation_layer
     width = layer.d_model
     generator = torch.Generator().manual_seed(1)
@@ -171,7 +171,7 @@ def test_a_compose_rule_applied_writes_the_tree_it_is_given_and_no_store(built):
     """A rule applied to a row's tree returns the tree it made: the tree it
     was given is not written, and no store of the model changes. What
     changed is the tree, which every rule declares."""
-    language = built.languageSpace
+    language = built.attention.control
     layer = language.language_layer.operation_layer
     width = layer.d_model
     candidate = torch.full((1, width), .5)
@@ -202,7 +202,7 @@ def test_an_operator_with_no_operands_writes_its_node_at_the_end_of_the_vine(bui
     kernel on the operands handed to it and its choice applied
     (``STMChunks.apply_choice``), which is the path of the compose rounds.
     No store of the model changes; the tree is where it was opened."""
-    language = built.languageSpace
+    language = built.attention.control
     layer = language.language_layer.operation_layer
     stores = language.operator_stores
     width = layer.d_model
@@ -261,7 +261,7 @@ def test_an_operator_with_no_operands_writes_its_node_at_the_end_of_the_vine(bui
 
 
 def test_an_operator_with_no_operands_writes_nothing_where_what_it_reads_is_absent(built):
-    language = built.languageSpace
+    language = built.attention.control
     layer = language.language_layer.operation_layer
     stores = language.operator_stores
     width = layer.d_model

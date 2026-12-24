@@ -89,7 +89,7 @@ def composing(monkeypatch, model):
     could take."""
     from reading_fixtures import take_offered_rules
     take_offered_rules(model, monkeypatch)
-    language = model.languageSpace
+    language = model.attention.control
     choose = language.choose_operation
     choices, offers = [], []
 
@@ -160,7 +160,7 @@ def _read_through(tmp_path, monkeypatch, *, limit=None, every_rule=False):
     model = lesson(tmp_path, monkeypatch)
     model._attention_supplied_reading = SourceOrder()
     model.eval()
-    assert not bool(model.languageSpace.runs('done'))
+    assert not bool(model.attention.control.runs('done'))
     paths, begin, run = [], Attends.begin, Attends.run
 
     def begun(self, stack=None):
@@ -178,7 +178,7 @@ def _read_through(tmp_path, monkeypatch, *, limit=None, every_rule=False):
     chooser = model._stm_reducer()
     looks = 2 + len(chooser.fragment_kinds)
     if every_rule:
-        monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
+        monkeypatch.setattr(model.attention.control, 'learned_legality', False)
         choose_look = chooser.choose_look
 
         def greedy(key, can_look, **options):

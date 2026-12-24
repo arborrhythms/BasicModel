@@ -42,7 +42,7 @@ def test_86_compose_and_generate_choose_each_kernel(tmp_path, monkeypatch):
     from Language import MarkerLayer
     from identity_experiment import make_model
     model = make_model(tmp_path, monkeypatch)
-    language = model.languageSpace
+    language = model.attention.control
     compose = [op.gl for op in language.language_layer.operation_layer.unary_ops
                if op.gl.rule_name == 'marker']
     # ``symbolize`` and ``interpret`` are generate ops with no host layer.
@@ -85,7 +85,7 @@ def test_86_pinned_sentence_keeps_the_selected_kernel(tmp_path, monkeypatch):
     from identity_experiment import make_model
     from SentenceStrata import SentenceStrata
     model = make_model(tmp_path, monkeypatch)
-    language, owner = model.languageSpace, model._concept_owner()
+    language, owner = model.attention.control, model._concept_owner()
     width = owner.similarity_codebook.W.shape[-1]
     bank = SentenceStrata(1, 1, 1, width)
     value = torch.linspace(.1, .8, width)[None]

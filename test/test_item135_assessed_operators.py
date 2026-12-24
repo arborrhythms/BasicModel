@@ -6,7 +6,7 @@ from test_item14_single_output import running
 def test_assessed_operators_open_at_their_earned_age(tmp_path, monkeypatch):
     model = running(tmp_path, monkeypatch, 'look done')
     try:
-        language = model.languageSpace
+        language = model.attention.control
         assert 'act' in language.rule_names
         assert open_assessed_operators(language, .75) == ()
         expected = tuple(name for name in ('enqueue', 'act', 'surface') if name in language.rule_names)

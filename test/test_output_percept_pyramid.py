@@ -44,7 +44,7 @@ def test_returned_words_pay_for_a_transposition_with_the_same_byte_counts(tmp_pa
         data = model.inputSpace.data
         monkeypatch.setattr(data, 'has_supervised_outputs', True)
         monkeypatch.setattr(data, 'text_answers', {'train': texts})
-        names = model.languageSpace.TREE_OPERATORS
+        names = model.attention.control.TREE_OPERATORS
         chooser = model._stm_reducer()
         orig_choose = chooser.choose_look
         from reading_fixtures import push_action, pushing

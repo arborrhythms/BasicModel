@@ -259,7 +259,7 @@ class MereologicalCodes(nn.Module):
             return (None, None) if with_key else None
         context = self.owner.placement_context(batch)
         sentence = context.clone()
-        language = getattr(getattr(self.owner, '_model', None), 'languageSpace', None)
+        language = getattr(getattr(getattr(self.owner, '_model', None), 'attention', None), 'control', None)
         if language is not None:
             for cid in language.parts_of_speech.concepts.values():
                 row = self.owner._concept_row_of(cid)

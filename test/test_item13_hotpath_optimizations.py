@@ -114,7 +114,7 @@ def test_tree_read_node_rows_caching_and_single_parents(monkeypatch):
 def test_choose_operation_legality_cache_exact_parity():
     from test_mm_xor import _fresh_model
     model, _, _ = _fresh_model("data/MM_text.xml")
-    language = model.languageSpace
+    language = model.attention.control
     B, D = 2, model.conceptualSpace.stm.concept_dim
     stm = STMChunks.empty(B, 8, D)
     language._reference_bank = model._sentence_reference_bank(torch.tensor([True, True]), stm[0][:, 0])

@@ -166,7 +166,7 @@ def unchanged(before, after, row):
 def composed(model, name):
     """Row 0 and row 1 each hold one node the binary rule ``name`` composed
     of two random entries; the tree with its value a leaf of the graph."""
-    language = model.languageSpace
+    language = model.attention.control
     op, rule = module(language, name)
     width = int(language._concept_width)
     a = torch.rand(2, width) * .8 + .1
@@ -188,7 +188,7 @@ def test_a_composed_entry_is_split_by_its_modules_own_reverse(tmp_path, monkeypa
     from test_item18_expect import lesson
     model = lesson(tmp_path, monkeypatch)
     try:
-        language = model.languageSpace
+        language = model.attention.control
         state, value, op, rule, (a, b) = composed(model, 'surface')
         root = C.root(state)
         gate = torch.tensor([True, False])
@@ -228,7 +228,7 @@ def test_the_split_does_not_use_the_generate_walk(tmp_path, monkeypatch):
     from test_item18_expect import lesson
     model = lesson(tmp_path, monkeypatch)
     try:
-        language = model.languageSpace
+        language = model.attention.control
 
         def walked(*args, **kwargs):
             raise AssertionError('the split ran the generate walk')
@@ -256,7 +256,7 @@ def test_implies_splits_by_its_balanced_reverse(tmp_path, monkeypatch):
     try:
         state, value, op, rule, _ = composed(model, 'implies')
         parent = state[C.BUFFER][:, C.root(state)[0]].detach()
-        split = split_entry(model.languageSpace, state, torch.tensor([True, True]), torch.full((2,), rule))
+        split = split_entry(model.attention.control, state, torch.tensor([True, True]), torch.full((2,), rule))
         expected = reversed_by(op, parent)
         for row in range(2):
             first, second = C.vine(split)[row, :2].tolist()
@@ -284,7 +284,7 @@ def test_a_face_with_no_reverse_leaves_the_row_unchanged(tmp_path, monkeypatch):
     from test_item18_expect import lesson
     model = lesson(tmp_path, monkeypatch)
     try:
-        language = model.languageSpace
+        language = model.attention.control
         _, surface = module(language, 'surface')
         names = [rule.method_name for rule in language._generate_binary_rules]
         for name in NO_REVERSE:
@@ -307,7 +307,7 @@ def test_a_unary_reverse_rule_splits_into_one_part(tmp_path, monkeypatch):
     from test_item18_expect import lesson
     model = lesson(tmp_path, monkeypatch)
     try:
-        language = model.languageSpace
+        language = model.attention.control
         width = int(language._concept_width)
         gate = torch.tensor([True, True])
         names = [rule.method_name for rule in language._generate_unary_rules]
@@ -336,7 +336,7 @@ def test_reference_faces_split_composed_root_into_one_leaf(tmp_path, monkeypatch
     from test_item18_expect import lesson
     model = lesson(tmp_path, monkeypatch)
     try:
-        language = model.languageSpace
+        language = model.attention.control
         state, _, _, _, _ = composed(model, 'surface')
         gate = torch.tensor([True, False])
         for name in ('symbolize', 'interpret'):
@@ -368,13 +368,13 @@ def test_interpret_split_recovers_the_unique_word_of_a_seated_object(tmp_path, m
         word_row, object_row = store.concept_rows(torch.tensor([word_id, obj]))
         form_width = owner.similarity_codebook.mereology.percept_event_width
         expected = owner.similarity_codebook.lookup_rows(word_row)[..., :form_width].reshape(-1)
-        width = int(model.languageSpace._concept_width)
+        width = int(model.attention.control._concept_width)
         parent = torch.rand(1, width)
         assert not torch.allclose(parent[0, :form_width], expected)
         gate = torch.tensor([True])
         state, _ = C.deposit(C.empty(1, 8, width), parent, gate, row=object_row)
-        _, choice = module(model.languageSpace, 'interpret')
-        split = split_entry(model.languageSpace, state, gate, torch.tensor([choice]))
+        _, choice = module(model.attention.control, 'interpret')
+        split = split_entry(model.attention.control, state, gate, torch.tensor([choice]))
         recovered, = entries(split)
         torch.testing.assert_close(recovered[:form_width], expected)
         torch.testing.assert_close(recovered[form_width:], parent[0, form_width:])
@@ -394,7 +394,7 @@ def test_round_menu_exposes_reverse_rules_and_compiled_act_flag(tmp_path, monkey
     # whose forward image holds order zero; a lift's does not.
     model = install(lesson(tmp_path, monkeypatch, 'look done enqueue lower_unary'), taught_cut())
     try:
-        language = model.languageSpace
+        language = model.attention.control
         layer = model._stm_reducer()
         total_generate = len(language._generate_binary_ops) + len(language._generate_unary_ops)
         assert int(layer._reverse_menu_columns.numel()) == total_generate
@@ -446,7 +446,7 @@ def test_round_menu_exposes_reverse_rules_and_compiled_act_flag(tmp_path, monkey
         assert triggered[0] and calls
         assert any(bool(g.any()) and int(c[g][0]) == unary_rev for g, c in calls)
 
-        model.languageSpace.make_available('act')
+        model.attention.control.make_available('act')
         monkeypatch.setattr(torch.compiler, 'is_compiling', lambda: True)
         assert bool(language.motor_output_enabled())
     finally:

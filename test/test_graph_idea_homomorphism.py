@@ -165,12 +165,12 @@ def test_conjunction_disjunction_on_ideas_in_complete_grammar(tmp_path, monkeypa
         "look done enqueue act dequeue apply conceptualize visualize extend intend intersection union conjunction disjunction",
     )
     try:
-        assert "conjunction" in model.languageSpace.rule_names
-        assert "disjunction" in model.languageSpace.rule_names
-        assert "intersection" in model.languageSpace.rule_names
-        assert "union" in model.languageSpace.rule_names
-        assert "extend" in model.languageSpace.rule_names
-        assert "intend" in model.languageSpace.rule_names
+        assert "conjunction" in model.attention.control.rule_names
+        assert "disjunction" in model.attention.control.rule_names
+        assert "intersection" in model.attention.control.rule_names
+        assert "union" in model.attention.control.rule_names
+        assert "extend" in model.attention.control.rule_names
+        assert "intend" in model.attention.control.rule_names
         a = torch.tensor([[0.8, 0.2, 0.0, 0.4]])
         b = torch.tensor([[0.3, 0.6, 0.0, 0.5]])
         torch.testing.assert_close(ConjunctionLayer().compose(a, b), Ops._conjunction_kernel(a, b))

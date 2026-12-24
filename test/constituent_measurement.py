@@ -84,7 +84,7 @@ def observe(model):
             relative = [source.index(p) if p in source else -1
                         for p in positions[b].tolist() if p >= 0]
             leaves[int(sid), b] = relative
-            report = reading(model.languageSpace, program, relative,
+            report = reading(model.attention.control, program, relative,
                              (chart.meaning_start, chart.content_width))
             clause = value['clauses'][b]
             report['closed_meaning_norm'] = float(clause.point[chart.meaning_start:chart.content_width].detach().norm()) if clause.point is not None else None
