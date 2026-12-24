@@ -386,7 +386,10 @@ class SummitHeads(Downward):
                 centres = torch.stack([x @ b for x, b in zip(pieces, basis, strict=True)], 2)
                 centres = centres / mass.clamp_min(1.)[..., None]
                 levels = torch.arange(self.orders, device=order.device)
-                mix = (1 - (order[..., None] - levels).abs()).relu()
+                # The idea and order are coordinates of one lagged point.
+                prior = previous.float().reshape(len(current), self.heads, self.dim + 1)
+                returning = prior[..., -1:] * (self.orders - 1)
+                mix = (1 - (returning - levels).abs()).relu()
                 observed = mix * mass
                 level = (observed * levels).sum(-1) / observed.sum(-1).clamp_min(1.e-12)
                 contact = self.encode((mix[..., None] * centres).sum(2), level)

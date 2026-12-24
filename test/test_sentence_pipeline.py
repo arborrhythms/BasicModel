@@ -70,3 +70,16 @@ def test_head_specific_perception_is_lagged_and_lane_local():
     heads = contact.reshape(2, 2, -1)
     assert heads[0, 0, 0] > heads[0, 1, 0]
     assert torch.equal(heads[1, 0], heads[1, 1])
+
+
+def test_returning_point_keeps_its_order_when_the_next_command_changes():
+    from AttentionRF import SummitHeads
+    bank = SummitHeads(8, 4, 3, 2)
+    basis = (torch.eye(4),) * 3
+    current = torch.zeros(1, 12, 2)
+    current[:, [0, 9], 0] = 1.
+    prior = bank.encode(torch.eye(4)[:2][None], torch.tensor([[0., 2.]]))
+    contact, _, new = bank.read(torch.zeros(1, 8), current, basis, previous=prior)
+    # A neutral new request has order one. Its evidence arrives next tick.
+    assert torch.equal(new.view(2, 5)[:, -1], torch.full((2,), .5))
+    assert torch.equal(contact.view(2, 5)[:, -1], torch.tensor([0., 1.]))
