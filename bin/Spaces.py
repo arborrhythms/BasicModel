@@ -22134,7 +22134,7 @@ class PropertySpace(Space):
             min_uses=int(TheXMLConfig.space(section, 'codeMinUses')),
             device=weights.device)
 
-    def observe_property_units(self, surface, spans, codes):
+    def observe_property_units(self, surface, spans, codes, *, prefetch=False):
         """Observe each unit's bytes and code on the reading device."""
         from MemberCut import byte_counts
         from WordSurfaces import held_properties
@@ -22145,8 +22145,8 @@ class PropertySpace(Space):
                 or not surface.numel()):
             return
         held = held_properties(surface, spans, basis.primitive_properties.coefficients().detach())
-        cut.observe(held.flatten(0, 1), codes.detach().flatten(0, 1), weights.detach(),
-                    byte_counts(surface, spans).flatten(0, 1))
+        return cut.observe(held.flatten(0, 1), codes.detach().flatten(0, 1), weights.detach(),
+                           byte_counts(surface, spans).flatten(0, 1), prefetch=prefetch)
 
     def observe_listed_units(self, unit_rows, codes, unit_bytes):
         """Observe units given as lists, in presentation order: each unit's

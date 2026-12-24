@@ -259,6 +259,12 @@ def open_links(carry, links, superposition=None):
             links.sigma_evidence[:b, :, 0].to(tail).clone(), ticks, torch.zeros_like(ticks))
 
 
+def mention_lag(ticks, hubs):
+    """Count newer live mentions. Absolute chain timestamps are not durations."""
+    newer = (ticks[:, None, :] > ticks[:, :, None]) & hubs[:, None, :]
+    return newer.long().sum(-1) + 1
+
+
 @torch.no_grad()
 def bind_round(carry, scorer, gate, value, where, truth, order, capacity=None, superposition=None, episode=None):
     """One mention per lane, addressed by its reserved fresh slot.
@@ -280,7 +286,7 @@ def bind_round(carry, scorer, gate, value, where, truth, order, capacity=None, s
         location = torch.minimum(places, where[:, None]).sum(-1)
         tick = ticks.amax(1) + 1
         temporal = (features.new_zeros(len(value), k, 3) if superposition is None else
-                    superposition.bind_features(value.float(), y, tick[:, None] - ticks, orders == order[:, None]))
+                    superposition.bind_features(value.float(), y, mention_lag(ticks, hubs), orders == order[:, None]))
         features = torch.cat((features, temporal, location[..., None],
             features.new_zeros(len(value), k, 4), (x-y).square().mean(-1, keepdim=True),
             hubs[..., None].float()), -1)
@@ -370,6 +376,13 @@ def publish_links(links, carry, scorer, step):
         # the pending edges so neither the scorer nor the witness is taught twice.
         links.link_dispute[:b].copy_(torch.where(links.link_pending[:b], spike, 0.))
     stage(links, step, apply)
+
+@torch.no_grad()
+def reservation_error(error):
+    """Convert nonnegative output loss to a detached fraction of total cost."""
+    raw = error.detach().float().clamp_min(0.)
+    return raw / (1. + raw)
+
 
 @torch.no_grad()
 def settle_bind(step, critic, witness, active, error, *, cost, rebate, links=None):

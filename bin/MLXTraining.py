@@ -173,14 +173,24 @@ _LAYOUT_OPS = frozenset((
     torch.ops.aten.any.dim, torch.ops.aten.sum.dim_IntList,
     torch.ops.aten._to_copy.default, torch.ops.aten.new_zeros.default,
     torch.ops.aten.clone.default, torch.ops.aten.amax.default,
-    torch.ops.aten.index_copy.default,
+    torch.ops.aten.index_copy.default, torch.ops.aten.index_add.default,
+    torch.ops.aten.cat.default, torch.ops.aten.stack.default,
+    torch.ops.aten.flip.default, torch.ops.aten.amin.default,
+    torch.ops.aten.sum.default, torch.ops.aten.mean.dim,
+    torch.ops.aten.argmax.default, torch.ops.aten.cumsum.default,
 ))
 
 
 @lru_cache(maxsize=4096)
 def _layout_spec(op, default_dtype, layout, options):
-    args = [torch.empty_strided(size, stride, dtype=dtype, device='meta')
-            if tag == 'tensor' else size for tag, size, stride, dtype in layout]
+    def meta(spec):
+        tag, size, stride, dtype = spec
+        if tag == 'tensor':
+            return torch.empty_strided(size, stride, dtype=dtype, device='meta')
+        if tag == 'tensors':
+            return [meta(item) for item in size]
+        return size
+    args = [meta(item) for item in layout]
     kwargs = dict(options)
     if 'device' in kwargs:
         kwargs['device'] = torch.device('meta')
@@ -203,6 +213,9 @@ def _result_kind(op):
 
 
 def _argument_layout(x):
+    if type(x) in (list, tuple) and x and torch.is_tensor(x[0]):
+        # A cat/stack key must never retain the actual page inputs.
+        return ('tensors', tuple(map(_argument_layout, x)), None, None)
     if torch.is_tensor(x):
         return ('tensor', x.shape, x.stride(), x.dtype)
     return (type(x), tuple(x) if type(x) is list else x, None, None)

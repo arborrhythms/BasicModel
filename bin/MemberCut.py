@@ -43,6 +43,8 @@ children their members. Nothing here knows what the members are.
 from contextlib import contextmanager
 from contextvars import ContextVar
 from random import Random
+from concurrent.futures import ThreadPoolExecutor
+import os
 
 import torch
 from torch import nn
@@ -136,6 +138,22 @@ class _PingPongHostBuffers:
             dst.copy_(src, non_blocking=True)
         return list(dev)
 
+    def submit(self, tensors, rate, keep, device, worker):
+        """Transfer on the owner thread. Only the float32 CPU loop may overlap."""
+        slot = self._slot
+        self._slot ^= 1
+        host = self.stage_inputs(slot, tensors)
+        # Lend the input buffers until the future completes. Even an
+        # abandoned or delayed join cannot let a later tile overwrite them.
+        self._host_in[slot] = []
+        future = worker.submit(_observe_ordered, host, rate, keep)
+
+        def finish():
+            result = future.result()
+            self._host_in[slot] = host
+            return self.stage_outputs(slot, result, device)
+        return finish
+
     def run(self, tensors, rate, keep, device):
         slot = self._slot
         self._slot ^= 1
@@ -145,6 +163,8 @@ class _PingPongHostBuffers:
 
 
 _MPS_PING_PONG = _PingPongHostBuffers()
+# Threads start only on the first submit.
+_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix='member-cut')
 
 
 def observe_ordered(tensors, rate, keep):
@@ -329,7 +349,7 @@ class MemberCut(nn.Module):
         return super()._apply(keep, recurse)
 
     @torch.no_grad()
-    def observe(self, held, unit_codes, weights, counts):
+    def observe(self, held, unit_codes, weights, counts, *, prefetch=False):
         """Observe units in reading order, on the device, with no read to the host.
 
         ``held`` (units, rows) bool: the rows that hold each unit.
@@ -373,9 +393,17 @@ class MemberCut(nn.Module):
         packet = current()
         native = getattr(getattr(packet, 'mlx_page', None), 'resident', False)
         scan = member_scan if native else observe_ordered
-        codes, mean, centroid, n, samples, negative = scan(
-            [codes, mean, centroid, n, samples, counts, total, present, held, others],
-            self.code_rate, self.keep)
+        args = [codes, mean, centroid, n, samples, counts, total, present, held, others]
+        if (prefetch and not native and device.type == 'mps'
+                and os.getenv('BASICMODEL_MEMBER_PREFETCH') == '1'):
+            fetch = _MPS_PING_PONG.submit(args, self.code_rate, self.keep, device, _WORKER)
+            return lambda: self._publish_tile(fetch(), held, unit_codes, weights)
+        self._publish_tile(scan(args, self.code_rate, self.keep), held, unit_codes, weights)
+
+    @torch.no_grad()
+    def _publish_tile(self, result, held, unit_codes, weights):
+        codes, mean, centroid, n, samples, negative = result
+        device = self.codes.device
         self.codes.copy_(codes)
         self.mean.copy_(mean)
         self.centroid.copy_(centroid)

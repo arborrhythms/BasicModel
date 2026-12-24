@@ -256,3 +256,86 @@ def test_projected_stream_contributes_no_world_error_alongside_waking_stream(mon
     for residual in (upper[1], upper[5], lower[1], lower[3], lower[4]):
         assert not residual[:, 0].any() and residual[:, 1].any()
     assert source[:, 0, :, 0].eq(1).all()
+
+
+def test_same_stm_idea_and_readiness_for_serial_and_parallel_project():
+    from GraphTree import Attachment
+    from Memory import STMChunks as C
+    from OrderContract import rule_id
+    from WffCompiler import Request, evaluate, serial, start, view
+    from WffFrontier import Address
+    from WffRound import snapshot
+
+    zero = torch.zeros(2, dtype=torch.long)
+    one, live = zero + 1, zero == 0
+    for rule in ('project', 'symbolize', 'interpret'):
+        tree = C.empty(2, 3, 4, nodes=8, percepts=1, order_caps=(4, 4))
+        tree, leaf = C.deposit(tree, torch.rand(2, 4), live, row=one,
+                               truth=torch.rand(2, 2))
+        build = Attachment(one, zero, zero, one, live, live, zero, one, one,
+                           zero-1, one, C.gather(tree[C.BUFFER], leaf), zero + rule_id(rule))
+        edited = tuple(C.apply_choice(tree, build))
+        root = C.at(edited)
+        assert (root != leaf).all()
+        state, codes = start(tree, 1), torch.rand(8, 4)
+        direct = serial(tree, edited, state, root, codes)
+        request = Request(snapshot(edited, None, zero, True, {}),
+                          Address(root, zero), ~live, zero-1)
+        parallel = evaluate(request, state, codes, 2).state
+        left, right = view(edited, direct.cache), view(edited, parallel.cache)
+        assert C.gather(left[C.READY], root).all()
+        assert torch.equal(left[C.READY], right[C.READY])
+        assert torch.equal(left[C.IDEA], right[C.IDEA])
+        if rule == 'project':
+            assert torch.equal(C.gather(left[C.IDEA], root), C.gather(left[C.IDEA], leaf))
+
+
+def test_two_tick_mixed_mereology_freezes_both_operands():
+    from Extension import MEREOLOGICAL
+    from IntensionProjection import Inventory, Query, request, answer, combine, field_request
+    from Memory import STMChunks as C
+    from OrderContract import rule_id
+    from WffCompiler import serial, start, view
+
+    names = ('intersection', 'union', *sorted(MEREOLOGICAL))
+    b = len(names)
+    live = torch.ones(b, dtype=torch.bool)
+    levels = torch.zeros(b, dtype=torch.long)
+    blank = C.empty(b, 2, 4, order_caps=(4, 4), percepts=1)
+    tree = C.with_roots(tuple(x.clone() for x in blank), torch.tensor([[2, -1]]).repeat(b, 1))
+    tree[C.ROWS][:, :3] = torch.tensor([0, 1, 3])
+    tree[C.CHILDREN][:, 2] = torch.tensor([0, 1])
+    tree[C.TRUTH][:, :2, 0] = 1.
+    tree[C.BUFFER][:, :2] = torch.eye(4)[:2]
+    tree[C.RULE][:, 2] = torch.tensor([rule_id(name) for name in names])
+    codes = torch.eye(4)
+    inv = Inventory(codes, levels[:4], live[:4], torch.arange(4), torch.tensor([[0, 1]]))
+    slot = levels + 2
+    snapshot = view(tree, serial(blank, tree, start(blank, 1), slot, codes).cache)
+    field = torch.zeros(b, 4, 2)
+    first = request(inv, snapshot, -slot, Query.empty(field), live, ~live, witness_order=levels)
+    lanes = torch.arange(b)
+    first = field_request(first, first.source, first.query.right, lanes == 0, lanes == 1)
+    assert first.first.all() and first.source[:, 0, 0].eq(1).all()
+    down, up = torch.rand_like(field), torch.rand_like(field)
+    held, result = answer(inv, first, down, up)
+    assert held.pending.all() and not result.any()
+    # Subsequent grammar edits cannot replace the second operand.
+    snapshot[C.TRUTH].zero_()
+    second = request(inv, snapshot, -slot, held, ~live, ~live)
+    assert second.second.all() and second.source[:, 1, 0].eq(1).all()
+    down2, up2 = torch.rand_like(field), torch.rand_like(field)
+    end, result = answer(inv, second, down2, up2)
+    assert not end.pending.any()
+    for i, name in enumerate(names):
+        lane = slice(i, i+1)
+        left, right = (up, up2) if name in ('whole', 'underlap', 'externalIdentity') else (down, down2)
+        if name in ('part', 'whole', 'referentialIdentity'):
+            left = first.source
+        if name == 'referentialIdentity':
+            right = second.source
+        expected = combine(left[lane], right[lane], name, bearers=held.bearers[lane],
+                           boundary=inv.boundary(left, right)[lane])
+        if name in ('part', 'whole'):
+            expected = expected.masked_fill(~left[lane].ne(0).any(-1, keepdim=True), 0.)
+        assert torch.equal(result[lane], expected), name

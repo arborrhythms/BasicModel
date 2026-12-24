@@ -20203,6 +20203,127 @@ bricks used 288 scan calls. No gate threshold was changed.
   CPU push gate, document links, covers and symbol access passed 187/187
   in 25.12 s.
 
+## Age ceiling and Item 09 verification
+
+Base `3c8c8dc18` includes the combined candidate `a5d18cca9c`. This is
+the review branch `codex/item09-close-discrimination-and-500ws`.
+
+### What the age gate actually presented
+
+The earlier 1.00 gate reached the 1.50 Felix task while looking for the
+first failure. The score threshold alone did not prevent this. At
+`ad6467513` a fresh ArborStudio student running `make age_gate speed_gate`
+with `BASICMODEL_MEMBER_PREFETCH=1` passed age 1.00 in 89.8901 s. Reload
+scored 8/8 delayed recall, 8/8 form recognition and 19/19 single-word
+echo. Across all five assessments in the history the highest task
+presented was single-word echo. The receipt names 1.50 Felix as
+`unassessed`. Gate and reload both include every peer at the requested age.
+Unbounded assessments retain their prior scope.
+
+The [static audit](../test/audit_age_chart.py) compared the context, text
+and prompt of 195 cases from 44 chart rows (142 distinct inputs) and 415
+cases from 40 corresponding practice rows (367 distinct inputs). Thirteen
+distinct chart inputs and sixteen practice inputs demand incompatible echo
+and counting answers. These are counts of input conflicts, not student
+failures. See the [assessment triage](ModelAge.md#next-barrier-and-assessment-triage).
+No ages or answer keys changed.
+
+### Uncapped assessment and operator schedule
+
+The saved 1.00 student reassessed on ArborStudio without a ceiling passed
+8/8, 8/8 and 19/19, then scored 10/11 at 1.50. The missing response was
+the text-only Felix naming question. This does not establish a developmental
+limit. At `fcc023aa1` the reload floor no longer caps instruction. The fresh
+uncapped run was stopped when the age-inappropriate task was identified.
+No completed acceptance result is claimed for that change. Keep early runs
+explicitly capped pending curriculum review. The CPU gate, documentation
+links and covers including the operator table check passed 188 tests in
+27.55 s. See the [prerequisite analysis](ModelAge.md#operator-ages-and-test-prerequisites).
+
+### Earlier Stage 5 observations
+
+Before the deferral, `trace_bind_choice.py` and `stage5_round_trace.py`
+used the native length-ordered reader, one epoch of 494 training documents,
+batch 4, normalized concepts, two-way pump and unexplained mass. Baseline
+fresh trials 1857625058 (four cortices) and 2157342553 (legacy) joined as
+they read and selected bind in 164/164 sentences. Minimum winning leads
+were 0.013865222 and 0.008168652. Both resolved 32/32 and got 16/32
+correct, always selecting the older candidate. Two interim trials
+4100676850 and 2122203375 selected the more recent candidate throughout
+and also scored 16/32. The interim gap encoding differs from the final one.
+
+`ec65dd16f` distinguishes adjacent closes, ranks live mentions, backs off
+to observed participants of a known kind and bounds positive output loss
+before settlement. The empty lexicon still supplies no declared word for
+those forms. No names were inferred from held-out answers or ordinary
+sensory observations. Stopped further student trials at Alec's direction.
+There is no final discrimination or supervised retention claim.
+
+### Metal and CPU checks
+
+ArborStudio MPS passed 24 tests in 96.47 s on `971816afe` across
+`test_item09_projection.py`, `test_graph_idea_homomorphism.py`,
+`test_item14_symbolize.py`, the MPS question-context case and the device
+MemberCut recurrence. The separate prefetch handoff at `a21a1ff2e` passed
+in 2.27 s. Initial MPS testing failed the seated search bypass. A standalone
+eager MPS lookup now reads one scalar for this shortcut. Streaming stays
+branchless on MPS and compiled execution keeps its device conditional.
+
+The new paired test caught a missing operand READY bit on the parallel
+path. It now checks exact IDEA and READY for `project`, `symbolize` and
+`interpret`. The mixed operation test freezes operands across two ticks,
+edits STM between them and checks all nine mereological operations plus
+field intersection and union against independent profile combinations.
+These exercise the request and answer interfaces with supplied profiles.
+The suite also covers a live menu, simulated predicate override, waking
+isolation and mixed-stream world errors. A learned compound round trip
+and an end-to-end learned selection of each descent remain unproven.
+
+The initial CPU suite (`RUN_SLOW=1`, 13 files covering dispatch, member
+recurrence, operator seats, reservation timing, identity, hierarchy,
+participants, occurrence views, generation, gates, projection, graph
+and symbolization) passed 141 tests in 857.82 s. The final CPU check
+at `d0fa8cdc2` passed 203 tests in 45.33 s across Teacher gate, member
+recurrence, chart structure, operator seats, push gate, documentation
+links and covers, and symbol access. The suites overlap.
+
+CPU resident replay with 32 rounds, unexplained mass and 128 Sigma audit
+steps passed two bricks exactly in each mode (trials 703486358 and
+381978982). The projection, parallel WFF and frontier suites passed
+40 tests in 102.55 s before adding the mixed-operator case, which passed
+independently. No Stage 5 runs are required to reproduce these checks.
+
+### Throughput
+
+ArborStudio native MLX, B=48 S=4, four cortices, caches off, watermarks
+0.35/0.30. The profiled base measured 231.10 w/s under instrumentation.
+Warm brick 3 included 0.803 s in 16 rung calls, 0.483 s priming symbols,
+0.423 s opening a sentence, 0.374 s in two forward-content calls, 0.342 s
+in two reverse-core calls, 0.139 s in 9,105 dispatches, 0.108 s in ordered
+member observation and 0.003 s in bank reads. These nested timings overlap
+and include waits for asynchronous work. They cannot be added.
+
+The paired staging ablation on the base used fresh trial 2902306967,
+the same member streams and 8,859 steady words per arm. With the pre-
+`8382440b6` MemberCut it took 36.3083 s (243.99 w/s). With ping-pong
+staging it took 36.4706 s (242.91 w/s). Both had zero warm rebuilds.
+This pair does not demonstrate recovery of the `a314e4a1b` regression.
+
+At `5808a4db0` batched metadata transfers and additional resident page
+layout caching passed age 1.00 in 101.2908 s. Native speed failed at
+248.1171 w/s (8,859 words in 35.7049 s, zero graph, program and MLX
+rebuilds). The 253.24 floor and 266.57 best remain in force. Layout
+caching does not eliminate warm recording. Whole-graph reuse, compiled
+opening and reverse regions, reduced-precision matmuls and fused updates
+remain open. Preserve recorded AMP conversions until numerical and
+discrete parity are demonstrated.
+
+The second live gate on `ad6467513` with the ordered worker enabled
+returned make exit 2. Steady throughput was 247.4996 w/s for 8,859 words
+in 35.7940 s with zero warm graph, program or MLX rebuilds. This remains
+5.74 w/s below the floor. The runs differ in more than the worker flag.
+Leave prefetch opt-in. Neither gate qualifies this branch for main.
+
 ## MTM traversal in the four-cortex pump
 
 At `4793000f88`, [the opt-in attachment](plans/2026-12-23-ascent-summit-and-tree-descent.md#mtm-traversal)

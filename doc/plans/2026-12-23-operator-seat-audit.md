@@ -94,3 +94,19 @@ seats. Preserve any measured argument-class function and migrate saved
 addresses before changing reservations. Thought identities remain a
 separate inventory. No seat, checkpoint address or proprioceptive input
 changes in this audit.
+
+### Direct seat experiment
+
+[Paired tests](../../test/test_item09_operator_seats.py) exercise the
+signed singleton rails for `not` and `null` in both directions, the
+half-weight Σ for `sum` and unit-exponent Π for `product`. The first two
+invert exactly. Exchanging inputs preserves the mean, so a reverse read
+needs the operands. The binary product including zero agrees exactly.
+For float32 inputs 0.1 and 0.2 the logarithmic product and direct multiply
+differ by one representable step. Binary agreement cannot justify replacing
+the fractional operation.
+
+Keep `swap` and `bind` in `OperatorTier.THINKING`. A score alone cannot
+exchange ordered STM children or reserve and settle an MTM identity.
+Reconsider a WFF seat when those effects have an independent owner and
+the score has a demonstrated consumer. Retain the proprioceptive inputs.

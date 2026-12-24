@@ -20,7 +20,7 @@ def _neighbors(idea, codes, valid, budget):
         return torch.zeros_like(score).scatter(1, row, weight).to(idea)
 
 
-def project(idea, codes, orders, occupied, order, *, seat=None, truth=None, budget=4):
+def project(idea, codes, orders, occupied, order, *, seat=None, truth=None, budget=4, streaming=False):
     """Project an exact [B,D,2] operand. A known result seat bypasses search.
 
     Pass only result addresses as seats. A grammatical operator row never
@@ -44,7 +44,9 @@ def project(idea, codes, orders, occupied, order, *, seat=None, truth=None, budg
         def search():
             return torch.where(known[:, None, None], exact, _neighbors(idea, codes, valid, budget))
         return torch.cond(known.all(), lookup, search)
-    if free(known) and known.all():
+    # A standalone eager request promises to bypass the search. On MPS
+    # this costs one scalar read. The live stream must never wait on it.
+    if (free(known) or (not streaming and known.device.type == 'mps')) and known.all():
         return exact
     return torch.where(known[:, None, None], exact, _neighbors(idea, codes, valid, budget))
 
@@ -280,7 +282,7 @@ def request(inventory, tree, node, query, extend, imagining, *, witness_order=No
     if not free(projecting) or projecting.any():
         operand = C.gather(tree[C.IDEA], target.clamp_min(0))
         projected = project(operand, inventory.codes, inventory.orders, inventory.occupied, order,
-                            seat=seat, truth=truth)
+                            seat=seat, truth=truth, streaming=True)
         projected = torch.where(describe[:, None, None], inventory.describe(projected), projected)
         left = torch.where(projecting[:, None, None], projected.to(left), left)
     # Default to individual constituents one order below the common type.

@@ -1903,10 +1903,10 @@ class BasicPercepts(nn.Module):
         where, places, seats = self._where_columns(rows)
         if not where:
             return ()
-        return (torch.tensor(where, dtype=torch.long, device=device),
-                torch.tensor(places, dtype=torch.long, device=device),
-                torch.tensor(seats, dtype=torch.long, device=device),
-                torch.tensor([self.where_seats[int(rows[n])] for n in where], dtype=torch.long, device=device))
+        columns = (where, places, seats, [self.where_seats[int(rows[n])] for n in where])
+        flat = torch.tensor([item for column in columns for item in column], device='cpu',
+                            dtype=torch.long).to(device, non_blocking=True)
+        return flat.split([len(column) for column in columns])
 
     def read_where(self, lanes, rows, *, where_meta=None):
         """``lanes`` ``[R, B, X, 2]`` of ``rows`` with each where row's
@@ -3018,14 +3018,15 @@ class BasicPercepts(nn.Module):
             object.__setattr__(bank, 'where_meta', self._prepare_where_meta(bank.rows, bank.table.device))
             through = not getattr(self, 'full', False)
             places = getattr(self, 'place_rows', ())
-            keep_mask = (torch.tensor([not (row in self.conjunctions) for row in bank.rows],
-                                      dtype=torch.bool, device=bank.table.device)
+            keep_mask = (torch.tensor([row not in self.conjunctions for row in bank.rows],
+                                      dtype=torch.bool, device='cpu').to(bank.table.device, non_blocking=True)
                          if through else None)
             place_idx = [n for n, row in enumerate(bank.rows) if row in places]
-            place_t = (torch.tensor(place_idx, dtype=torch.long, device=bank.table.device)
-                       if place_idx else None)
-            place_rows = (torch.tensor([bank.rows[n] for n in place_idx], dtype=torch.long, device=bank.table.device)
-                          if place_idx else None)
+            place_t = place_rows = None
+            if place_idx:
+                place_t, place_rows = torch.tensor(
+                    [place_idx, [bank.rows[n] for n in place_idx]], dtype=torch.long,
+                    device='cpu').to(bank.table.device, non_blocking=True).unbind()
             object.__setattr__(bank, 'rows_read_meta', (keep_mask, place_t, place_rows, through))
         return bank
 
