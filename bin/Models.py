@@ -16658,12 +16658,20 @@ class BasicModel(BaseModel):
         present = getattr(isp, "_sentence_present_mask", None)
         if not torch.is_tensor(present):
             return
-        active_rows = present.bool().tolist()
-        for b, live in enumerate(active_rows):
-            if not live or (hard_eos is not None and b < len(hard_eos) and hard_eos[b]):
-                continue
+        rows = [b for b, live in enumerate(present.bool().tolist())
+                if live and not (hard_eos is not None and b < len(hard_eos) and hard_eos[b])]
+        if not rows:
+            return
+        # Mixed boundaries retain the existing hard-reset learning order.
+        # Without a document end, consume this stash before the next embed.
+        commit = hard_eos is None or not any(hard_eos)
+        cleared = set()
+        for b in rows:
             for space in self.spaces:
-                if hasattr(space, "Reset"):
+                if hasattr(space, "soft_reset_sentences"):
+                    if b == rows[0]:
+                        space.soft_reset_sentences(rows, cleared, commit=commit)
+                elif hasattr(space, "Reset"):
                     space.Reset(batch=b, hard=False)
 
     def post_tick_compact(self):

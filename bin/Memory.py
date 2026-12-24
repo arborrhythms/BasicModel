@@ -4733,8 +4733,13 @@ class ShortTermMemory(Memory, Layer):
                 # views must leave with their stores, not match that new tick.
                 contents[row] = (None,) * self.nodes
             self._thought_contents = tuple(contents)
-        gate = torch.ones(self._active_batch, dtype=torch.bool, device=self._buffer.device) if b is None else (
-            torch.arange(self._active_batch, device=self._buffer.device) == int(b))
+        if not hard and isinstance(b, list):
+            selected = set(b)
+            gate = torch.tensor([row in selected for row in range(self._active_batch)],
+                                device=self._buffer.device, dtype=torch.bool)
+        else:
+            gate = torch.ones(self._active_batch, dtype=torch.bool, device=self._buffer.device) if b is None else (
+                torch.arange(self._active_batch, device=self._buffer.device) == int(b))
         state = (STMChunks.clear(self.state, gate[:, None].expand_as(self.state[STMChunks.ROWS])) if hard
                  else STMChunks.soft_reset_rows(self.state, gate))
         self.set_state(state)

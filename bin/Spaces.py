@@ -14239,17 +14239,17 @@ class ConceptualSpace(Space):
                 object.__setattr__(self, '_percept_field', None)
             else:
                 perception = perception.clone()
-                perception.values[:, int(batch)] = 0
-                perception.events[:, int(batch)] = 0
-                perception.spans[int(batch)] = 0
+                perception.values[:, batch] = 0
+                perception.events[:, batch] = 0
+                perception.spans[batch] = 0
                 if perception.reading is not None:
-                    perception.reading[int(batch)] = -1
-                perception.where[int(batch)] = 0
-                perception.when[int(batch)] = 0
+                    perception.reading[batch] = -1
+                perception.where[batch] = 0
+                perception.when[batch] = 0
                 if perception.when_band is not None:
-                    perception.when_band[int(batch)] = 0
+                    perception.when_band[batch] = 0
                 if perception.boundaries is not None:
-                    perception.boundaries[:, :, int(batch)] = 0
+                    perception.boundaries[:, :, batch] = 0
                 object.__setattr__(self, '_percept_field', perception)
         if batch is None:
             self._refinement_opening = None
@@ -14259,7 +14259,7 @@ class ConceptualSpace(Space):
                 object.__setattr__(self, name, None)
             else:
                 value = value.clone()
-                value[:, int(batch)] = 0
+                value[:, batch] = 0
                 object.__setattr__(self, name, value)
         for name in ("subspace", "CSsub", "CSsym"):
             sub = getattr(self, name, None)
@@ -14271,7 +14271,8 @@ class ConceptualSpace(Space):
                 continue
             cleared = []
             for index, value in enumerate(field):
-                keep = torch.arange(value.shape[0], device=value.device) != int(batch)
+                keep = torch.ones(value.shape[0], dtype=torch.bool, device=value.device)
+                keep[batch] = False
                 keep = keep.reshape(value.shape[0], *([1] * (value.dim() - 1)))
                 fill = -1 if index in (2, 3) else 0
                 cleared.append(torch.where(keep, value, torch.full_like(value, fill)))
@@ -14518,6 +14519,18 @@ class ConceptualSpace(Space):
         # no MTM candidate pool allocation is performed here.
         return
 
+    def soft_reset_sentences(self, rows, cleared, *, commit):
+        """Clear each stage's scratch and the shared Attention tree once."""
+        if commit and not getattr(self, '_online_learning_frozen', False):
+            self._commit_autobind_from_stash()
+        for row in rows:
+            super().Reset(batch=row, hard=False)
+        self._clear_percept_field(batch=rows)
+        stm = self.stm
+        if stm is not None and id(stm) not in cleared:
+            stm.clear(b=rows, hard=False)
+            cleared.add(id(stm))
+
     def Reset(self, batch=None, hard=True):
         """Clear the subspace event so next forward() does a full recompute.
 
@@ -14529,13 +14542,8 @@ class ConceptualSpace(Space):
         See ``Space.Reset`` for ``batch`` / ``hard`` semantics.
         """
         self.reserve_candidate_pools()
-        # Fullgraph refactor (2026-06-03): the word auto-bind (host-side WS
-        # symbol creation, untraceable under torch.compile) is deferred off
-        # the compiled forward to here -- the sentence/document boundary.
-        # Commit the words seen during the just-finished sentence (stashed
-        # on the PS peer during the forward) into the WS codebook + META
-        # taxonomy, in eager Python, before the reset wipes per-sentence
-        # state. Hard reset only (a soft reset is not a sentence boundary).
+        # The first hard reset consumes the whole input stash. Later
+        # document resets still run their independent boundary callbacks.
         if hard and not getattr(self, "_online_learning_frozen", False):
             self._commit_utility_counts()
             self._clear_chunk_proposals()
@@ -14570,24 +14578,11 @@ class ConceptualSpace(Space):
         self._prev_cs_event_cache = None
 
     def _commit_autobind_from_stash(self):
-        """Eager word auto-bind, run from :meth:`Reset` at the sentence
-        boundary (2026-06-03 fullgraph refactor).
+        """Consume one stage-zero PartSpace input outside the compiled loop.
 
-        Replaces the prior in-``forward`` stage-0 auto-bind, which could
-        not survive ``torch.compile(fullgraph=True)`` because
-        :meth:`_maybe_autobind_words` does host-side WS symbol creation
-        (``.item()`` loops, dict/set taxonomy mutation, codebook growth).
-        The percept ids encountered during the just-finished sentence are
-        stashed on the PartSpace peer
-        (``_forward_input['indices']`` and the pre-pi ``_embedded_input``
-        seed) by ``PartSpace._embed_radix``; this reads that stash
-        and performs the same allocation in eager Python.
-
-        Gate mirrors the prior in-forward one exactly: stage-0 only, the
-        terminal WS ``subspace.what`` must be a ``Codebook``, and the
-        stashed pid grid / seed must be shape-aligned tensors. Any
-        mismatch (e.g. WS ``<codebook>none</codebook>`` or a non-radix PS)
-        silently no-ops, as before.
+        Each embedding builds a fresh dictionary. Its groups are observations,
+        even when their spelling or tensor storage repeats. The dictionary
+        survives per-row resets, so record completion there after success.
         """
         if int(getattr(self, 'stage_idx', 0)) != 0:
             return
@@ -14599,7 +14594,7 @@ class ConceptualSpace(Space):
             return
         ps_peer = getattr(self, 'perceptualSpace_ref', None)
         ps_fwd = getattr(ps_peer, '_forward_input', None)
-        if not isinstance(ps_fwd, dict):
+        if not isinstance(ps_fwd, dict) or ps_fwd.get('_autobind_done', False):
             return
         pid_2d = ps_fwd.get('indices')
         # Pre-pi embedded input is the seed (aligns the WS row with the
@@ -14640,6 +14635,7 @@ class ConceptualSpace(Space):
                 percept_when=percept_when,
                 tile_spans=ps_fwd.get('tile_spans'),
                 percept_store=ps_fwd.get('percept_store'))
+            ps_fwd['_autobind_done'] = True
 
     def _agg_span_matches_ws_property(self, b, slots, tile_spans, ws,
                                       parts=None, percept_store=None):

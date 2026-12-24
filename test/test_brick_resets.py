@@ -1,0 +1,73 @@
+"""Boundary work is per observation and per shared tree, not per ending document."""
+import torch
+
+from test_autobind_from_cs import _make_radix_model
+
+
+def test_autobind_once_per_stash_across_document_and_sentence_boundaries(monkeypatch):
+    model = _make_radix_model()
+    model.symbolSpace.ensure_microbatch(3, 1)
+    ps = model.perceptualSpace
+    cs = model.conceptualSpaces[0]
+    store = ps.percept_store
+    seed = torch.rand(store.dim)
+    pid = store.insert(b"orchard", init_vector=seed)
+    forms = []
+    observe = cs.interpret.observe_form
+
+    def record(parts, wholes, *, form=None):
+        forms.append(form)
+        return observe(parts, wholes, form=form)
+
+    monkeypatch.setattr(cs.interpret, 'observe_form', record)
+    # Identical spellings in different slots and lanes are distinct observations.
+    def stage():
+        ps._forward_input = dict(indices=torch.tensor([[pid, pid], [pid, -1], [-1, -1]]),
+                                 seed_event=seed.expand(3, 2, -1), percept_store=store)
+        model.inputSpace._sentence_present_mask = torch.tensor([True, True, False])
+
+    stage()
+    model.dispatch_per_row_reset([True, True, False])
+    assert forms == [b'orchard'] * 3
+    cs.Reset()
+    assert len(forms) == 3
+    stage()
+    model.dispatch_sentence_soft_reset([False] * 3)
+    model.dispatch_per_row_reset([False] * 3)
+    assert len(forms) == 6
+    stage()
+    model.dispatch_per_row_reset([True] * 3)
+    assert len(forms) == 9
+
+
+def test_shared_stm_resets_once_with_mixed_rows(monkeypatch):
+    from Memory import STMChunks
+    model = _make_radix_model()
+    model.symbolSpace.ensure_microbatch(4, 1)
+    stm = model.conceptualSpaces[0].stm
+    stm.ensure_batch(4)
+    for row in range(4):
+        stm.push(row, torch.rand(stm.concept_dim))
+    stm._clause_state = torch.randint_like(stm.ensure_clause_state(), 1, 256)
+    start = tuple(value.clone() for value in stm.state)
+    for row in (0, 3):
+        stm.clear(b=row, hard=False)
+    expected = tuple(value.clone() for value in stm.state)
+    scope = stm.ensure_clause_state().clone()
+    stm.set_state(start)
+    masks = []
+    original = STMChunks.soft_reset_rows
+
+    def record(state, mask):
+        masks.append(mask.tolist())
+        return original(state, mask)
+
+    monkeypatch.setattr(STMChunks, 'soft_reset_rows', staticmethod(record))
+    model.inputSpace._sentence_present_mask = torch.tensor([True, False, True, True])
+    model.dispatch_sentence_soft_reset([False, False, True, False])
+    assert masks == [[True, False, False, True]]
+    for actual, wanted in zip(stm.state, expected, strict=True):
+        assert torch.equal(actual, wanted)
+    assert torch.equal(stm.ensure_clause_state(), scope)
+    model.dispatch_sentence_soft_reset([True] * 4)
+    assert len(masks) == 1
