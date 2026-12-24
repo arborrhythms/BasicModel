@@ -193,11 +193,12 @@ class Cortex(nn.Module):
         record = torch.cat((poles, address[..., None], strength[..., None]), -1)
         return torch.where(strength[..., None] > 0, record, 0.).flatten(1)
 
-    def ascend(self, current, prior, *, beta=0.1, alpha=0.0):
+    def ascend(self, current, prior, *, beta=0.1, alpha=0.0, descent=None):
         """Fold settled orders in physical address order, retaining a split patch."""
         from SensoryField import combine_top_down, world_weight
         patch = (self.rows + self.regions - 1) // self.regions
         fields, winners = [], []
+        wave = None
         addresses = self.read.rf_indices.flatten()
         slots = None
         start = 0
@@ -235,6 +236,10 @@ class Cortex(nn.Module):
                 if records.size(1) > 1:
                     winners.append(records[:, :-1])
                 winners.append(records[:, -1:])
+            if not start and descent is not None:
+                # Issue the independent prior tree wave between settled
+                # orders. Neither branch consumes the other's tensors.
+                wave = descent()
             start = stop
         records = torch.cat(winners, 1)
         records = torch.where(records[..., 3:] > 0, records, 0.)
@@ -245,7 +250,8 @@ class Cortex(nn.Module):
         canopy = self.select(full, mass, self.rows - self.canopy)
         gathered = slots.unflatten(1, (-1, K))
         learned = self.read.project(full.flatten(1), gathered=gathered)
-        return full, canopy, surprise, learned, gathered
+        ac = full, canopy, surprise, learned, gathered
+        return ac if descent is None else (ac, wave)
 
     def forward(self, current, prior, encoded, submit=None, active=None, *, beta=0.1, alpha=0.0):
         from SensoryField import combine_top_down, world_weight

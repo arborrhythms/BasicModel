@@ -606,12 +606,15 @@ class Attention(nn.Module):
         from CognitiveState import CognitiveState
         return CognitiveState(**fields)
 
-    def ascend(self, walk, cognitive):
+    def ascend(self, walk, cognitive, descent=None):
         """Finalize conceptual orders after the last cross-order MTM contribution."""
         cognitive = walk.model.mtm.summit_coactivate(cognitive)
         fields = self.network.cortex.ascend(*cognitive.conceptual_fields(),
-            beta=walk.model.expectation_beta, alpha=float(getattr(walk.model, 'attention_alpha', 0.0)))
-        return cognitive, fields
+            beta=walk.model.expectation_beta, alpha=float(getattr(walk.model, 'attention_alpha', 0.0)),
+            descent=descent)
+        if descent is None:
+            return cognitive, fields
+        return (cognitive, fields[0]), fields[1]
 
     def read(self, walk, cognitive, held_stack, leaf, inputs, open_rows, critic, ac=None):
         """Coactivate the current field before the cortex reads it."""
@@ -665,6 +668,8 @@ class Attention(nn.Module):
         peak = s.owner.select_concept(field, ascent[6], ascent[5], eligible,
                                       located=s.bank.native_width is not None)
         snapshot_tree = WffCompiler.view(grammar[2][0], carry.compilation.cache) if carry.compilation is not None else grammar[2][0]
+        if carry.pipeline is not None and carry.compilation is None:
+            snapshot_tree = WffCompiler.view(snapshot_tree, carry.pipeline.cache)
         step = incoming.turn.expand_as(active) if stream_carry is None else stream_carry[-1]
         leaf = GraphPump.propose(walk, ascent, peak, snapshot_tree, arrive[0],
                                  GraphPump.pump_time(walk.model, step))
