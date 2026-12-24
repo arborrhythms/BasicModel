@@ -229,3 +229,16 @@ def test_barrier_reports_evidence_without_treating_an_unseen_task_as_failed():
             dict(age=2.5, measure='reading_two', status='failed')]
     assert next_barrier(dict(age=2., rows=rows)) == dict(age=2.25, measures=['not'], status='failed')
     assert next_barrier(dict(age=22., rows=[])) is None
+
+
+def test_age_audit_distinguishes_different_contexts_and_prompts():
+    from audit_age_chart import audit
+    q = Question('a', 'a')
+    rows = [(1., 'echo', [q]), (2., 'more', [q]),
+            (3., 'count', [Question('a', '1'), Question('a', '2', prompt='after one?'),
+                           Question('a', '3', context=('b c',))])]
+    report = audit(rows)
+    assert report['distinct_inputs'] == 3
+    assert report['tasks'][1]['repeated_from_younger'] == 1
+    assert len(report['conflicts']) == 1
+    assert report['conflicts'][0]['presentation'] == [[], 'a', None]
