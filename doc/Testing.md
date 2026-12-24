@@ -20935,3 +20935,16 @@ Implemented standalone order-pipelined (wavefront / systolic) `Σ/Π` kernels in
 | `bf16` | 48 | 329.1 | 569.3 | 0.578 | 287.4 | 439.3 | 0.654 | 601.0 | 978.9 | 0.614 | 0.0 | 0.0 | true | 363.0 |
 
 - **Findings:** Parity is exact (`<=8.6e-8` fp32, `<=4.9e-4` bf16, `0.0` at `M=48`, `mass_ok=true`). On M4 Max, unified-memory weight-matrix reads dominate: slicing `B=48` into `M<48` forces `B/M`× redundant weight reads, and even at `M=48` the `K=6` fill/drain overhead makes wavefront `0.57–0.82×` sequential. Kept standalone (not wired into `Spaces.py`). Bonus: `fp32` is **`1.34×` faster** than `bf16` (`450` vs `601 µs` `seq_both`) with **`2.7×` less** peak MLX memory (`137` vs `363 MiB`) for these matmuls.
+
+### ArborStudio Host CPU Optimization Gate Receipt (`ce19c3bc3b`, 2026-12-23)
+
+Applied lazy `Counter()` allocation in [QueryWork.py](../bin/QueryWork.py), hoisted `prepared_forms` / `missing_bytes` across [SentenceField.py](../bin/SentenceField.py) (`answer_charge`) and [Models.py](../bin/Models.py) (`_output_target_cost`), and batched the `MotorCortex` `painted` check into one GPU reduction + `.tolist()`.
+
+- **Local CPU verification:** `test_order_wavefront.py test_operator_tiers.py test_operator_catalogue.py test_output_synthesis.py test_output_walk.py test_item14_silence_cost.py test_item09_attention.py test_push_gate.py test_doc_links.py test_document_covers.py test_item135_symbol_access.py` → **`289 passed, 6 skipped, 1 failed`** (`test_output_walk.py::test_held_answer_idea_ignores_later_staging_and_memory_context` hit the known intermittent untrained-reader `ThoughtStream.py:518` error documented in `doc/FutureWork.md`).
+- **ArborStudio `make -o .venv/.installed-bin age_gate speed_gate`** (`mps bf16`, `0.35/0.30` watermark, `--four-cortices`, `MLX_MAX_FUSE_DISTANCE=8`, `BASICMODEL_MLX_SUPERSTEP=4`, `BASICMODEL_MLX_EVAL_EVERY=16`, `BASICMODEL_MLX_LAYOUT_CAPACITY=64`, `SPEED_GATE_PYTHONPATH=/private/tmp/arbor-mx:bin:test`, floor `253.24 w/s`): **`EXIT=0`**.
+  - **`age_gate`**: **PASS** — **`achieved_age=1.0`**, `speed=1.2327`, `chart_speed=4.1611`, `wall_seconds=208.36s`, **`next_barrier: age 1.5, measures: ["Felix"]`**.
+  - **`speed_gate`**: **PASS** — **`STEADY: 262.09 w/s`** (`8,859` words in `33.802s`, 9 bricks; overall **`253.63 w/s`**, `9,852` words / `1,920` sentences in `38.845s`, `100.0%` word units). `0` graphs, `0` program rebuilds, `0` warm MLX rebuilds.
+  - **B0–B9 (w/s):** `310.71 / 282.92 / 268.20 / 244.82 / 273.18 / 257.17 / 266.89 / 259.29 / 255.76 / 254.02`.
+  - **Warm B1–9 means vs `efd0be46da`:** `outside_execute_s` `1.822 s → 1.814 s` (`-8 ms/brick`), `STEADY` `261.69 → 262.09 w/s` (`+0.39 w/s`), `execute_s=1.942s` (`caller_execute_s=1.155s`, `scan_ms=16.32ms/tick`), `prepare_s=0.203s`, `admit_cpu_s=0.071s`, `mlx_peak_mib_max=3,949.9 MiB`, `alloc_max=3,014.7 MiB`, `driver_max=7,983.4 MiB`. Prewarm `118.66s`.
+  - Note: earlier `cProfile` attribution of `Counter.__init__` (`186 ms`) included async MPS wait time on the caller thread rather than pure Python allocation time; the unprofiled wall-clock gain was `8 ms/brick`.
+  - No `SPEED_GATE_BEST_WPS` ratchet (`262.09 < 266.57`).
