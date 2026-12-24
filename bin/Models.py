@@ -17747,9 +17747,9 @@ class BasicModel(BaseModel):
         self.world_model_inversion = TheXMLConfig.get("architecture.worldModelInversion", default=True)
         # Summit issues perception and motor commands alongside grammar.
         self.property_space = bool(TheXMLConfig.get("architecture.propertySpace", default=True))
-        self.rounds_per_unit = 2 if TheXMLConfig.get("architecture.fourCortices", default=False) else 4
+        self.rounds_per_unit = 2 if TheXMLConfig.get("architecture.fourCortices", default=True) else 4
         self.two_way_pump = (TheXMLConfig.get("architecture.twoWayPump", default=False)
-                             or TheXMLConfig.get("architecture.fourCortices", default=False))
+                             or TheXMLConfig.get("architecture.fourCortices", default=True))
         self.parallel_wff = TheXMLConfig.get("architecture.parallelWff", default=False)
         self.wff_assignments = int(TheXMLConfig.get("architecture.wffAssignments", default=8))
         if not 1 <= self.wff_assignments <= 16:

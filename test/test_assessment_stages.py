@@ -45,7 +45,7 @@ def _validate_case(case, shape):
 
 def test_catalog_covers_all_bands_ages_and_aliases():
     catalog = stages_mod.stage_catalog()
-    assert len(catalog) == 31
+    assert len(catalog) == 34  # 31 and the three Felix prerequisites (2026-12-23)
     assert tuple(stages_mod.BANDS) == (
         'piaget_sensorimotor', 'piaget_preoperational', 'piaget_concrete',
         'perception_and_world', 'self_and_ethics', 'ssat', 'sat', 'gre',
@@ -274,7 +274,7 @@ def test_analogy_kindness_and_mirror_interaction(tmp_path, monkeypatch, eager_re
 def test_cli_list_stages_and_conflicts(capsys, monkeypatch):
     Assessment.main(['--list-stages'])
     out = json.loads(capsys.readouterr().out)
-    assert len(out) == 31
+    assert len(out) == 34
     assert any(row['name'] == 'mnist_digits' for row in out)
     assert any(row['name'] == 'mirror_self_recognition' for row in out)
     assert any(row['name'] == 'kindness_and_compassion' for row in out)

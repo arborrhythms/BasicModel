@@ -1384,7 +1384,7 @@ class Teacher:
     def educate_to_age(cls, config, output, target, epochs=2, *, prepare=True, resume=None, baseline=None,
                        vocabulary=False, reinforce=None, guide_recall=True, prior_attempts=None,
                        review=True, batch_size=16, gate=False, reinforcement=None,
-                       no_backprop=True, sigma_pi_cost_critic=True, activation_placement=False, attention_downward=False, four_cortices=False, attention_heads=None):
+                       no_backprop=True, sigma_pi_cost_critic=True, activation_placement=False, attention_downward=False, four_cortices=None, attention_heads=None):
         """Train the first unmet lesson, then certify advances on fresh students."""
         if not no_backprop:
             raise ValueError('noBackprop=false is retired. Omit it to use local learning.')
@@ -1400,16 +1400,16 @@ class Teacher:
         if attention_heads is not None and attention_heads < 1:
             raise ValueError('attentionHeads must be positive')
         output.mkdir(parents=True, exist_ok=False)
-        if activation_placement or four_cortices or attention_heads is not None or batch_size > 1:
+        if activation_placement or four_cortices is not None or attention_heads is not None or batch_size > 1:
             # The saved recipe is used again for certification. Leave the user's XML untouched.
             from xml.etree import ElementTree
             xml = ElementTree.parse(config)
             arch = xml.find('architecture')
-            if four_cortices:
+            if four_cortices is not None:
                 flag = arch.find('fourCortices')
                 if flag is None:
                     flag = ElementTree.SubElement(arch, 'fourCortices')
-                flag.text = 'true'
+                flag.text = str(four_cortices).lower()
             if attention_heads is not None:
                 heads_el = arch.find('attentionHeads')
                 if heads_el is None:
@@ -2132,7 +2132,7 @@ def main(argv=None):
     parser.add_argument('--attention-downward', action='store_true')
     parser.add_argument('--activation-placement', action='store_true',
                         help='Use focused placement and normalized sparse orders during training and reload')
-    parser.add_argument('--four-cortices', action='store_true')
+    parser.add_argument('--four-cortices', action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument('--attention-heads', type=int, default=None,
                         help='Number of idea/order heads emitted by Summit Attention (sets architecture.attentionHeads)')
     parser.add_argument('--sigma-pi-cost-critic', action='store_true', default=True,

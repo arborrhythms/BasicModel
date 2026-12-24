@@ -467,7 +467,7 @@ class AttentionNetwork(nn.Module):
             return layer
         self.has_stm = bool(encoding.stm_width)
         self.cortex = None
-        if self.sigma_pi_critic and TheXMLConfig.get('architecture.fourCortices', default=False):
+        if self.sigma_pi_critic and TheXMLConfig.get('architecture.fourCortices', default=True):
             from AttentionRF import Cortex, SummitMotor
             self.cortex = Cortex(encoding)
             self.motor = SummitMotor(self.cortex.width, encoding.concept_dim)

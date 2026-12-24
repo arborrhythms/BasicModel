@@ -107,6 +107,38 @@ def action_budget(layout, held):
                 columns=dict(columns), tail_columns=dict(tail))
 
 
+#: The roots STM holds (``stmCapacity``); a longer sentence read whole overflows it.
+STM_ROOTS = 8
+
+
+def resolution_by_length(trace):
+    """Resolution and accuracy of the trial whose trace is ``trace``, by the
+    length of each evaluated document's longest sentence, or ``None`` when
+    its ``results.json`` is not beside the trace (``X.trace.jsonl`` with
+    ``--out X``, or ``--out`` the trace's own stem)."""
+    from identity_corpus import reading_units
+    from identity_measurement import load_split
+    trace = Path(trace)
+    for directory in (trace.with_name(trace.name.removesuffix('.jsonl').removesuffix('.trace')), trace.with_suffix('')):
+        if (directory / 'results.json').is_file():
+            break
+    else:
+        return None
+    report = json.loads((directory / 'results.json').read_text())
+    texts, _ = load_split(report['split'])
+    longest = {doc['id']: max(map(reading_units, doc['sentences'])) for doc in texts}
+    cells = {name: dict(documents=0, cases=0, resolved=0, correct=0) for name in ('< 8', '>= 8')}
+    for result in report['results']:
+        cell = cells['< 8' if longest[result['id']] < STM_ROOTS else '>= 8']
+        cell['documents'] += 1
+        binding = result.get('binding')
+        if binding and binding.get('informative'):
+            cell['cases'] += 1
+            cell['resolved'] += bool(binding['resolved'])
+            cell['correct'] += bool(binding['correct'])
+    return cells
+
+
 def summarize(paths):
     floor = float('-inf')
     for path in paths:
@@ -153,6 +185,30 @@ def summarize(paths):
                       'reads everything first' if joined else 'no join'] += 1
                 for a, f in zip(actions[end + 1:], failed[end + 1:]):
                     after[layout[a] + ('!' if f else '')] += 1
+        # The same reading facts by sentence length: a held-out sentence is
+        # as long as the units it took in; under ``STM_ROOTS`` it fits whole.
+        buckets = {}
+        for call in held:
+            for lane in call['lanes']:
+                actions, failed = lane['actions'], lane['failed']
+                units = sum(a == push for a in actions)
+                cell = buckets.setdefault('< 8' if units < STM_ROOTS else '>= 8', dict(
+                    sentences=0, with_bind=0, joins_as_it_reads=0, most_roots=0))
+                roots = joined = first_join = 0
+                last_push = max((i for i, a in enumerate(actions) if a == push), default=-1)
+                end = actions.index(bind) if bind in actions else len(actions)
+                for i, (a, f) in enumerate(zip(actions[:end], failed)):
+                    if a == push:
+                        roots += 1
+                    elif a in joins and not f:
+                        roots -= 1
+                        joined += 1
+                        first_join = first_join or i
+                    cell['most_roots'] = max(cell['most_roots'], roots)
+                cell['sentences'] += 1
+                cell['with_bind'] += bind in actions
+                cell['joins_as_it_reads'] += bool(joined and first_join < last_push)
+        resolution = resolution_by_length(path)
         spread = [max(v for v in row if v > floor) - min(v for v in row if v > floor)
                   for call in held for lane in call['lanes'] for row in lane['logits'][1:]]
         print(json.dumps(dict(trace=str(path), work=action_budget(layout, held), training_calls=len(train), held_out_sentences=sum(len(c['lanes']) for c in held),
@@ -162,7 +218,8 @@ def summarize(paths):
                               bind_rank=[min(ranks), max(ranks)] if ranks else None,
                               widest_legal_logit_range=max(spread) if spread else None,
                               held_out_most_roots=most, held_out_order=dict(order),
-                              held_out_after_bind=dict(after.most_common(3)))))
+                              held_out_after_bind=dict(after.most_common(3)),
+                              held_out_by_units=buckets, resolution_by_units=resolution)))
 
 
 if __name__ == '__main__':
@@ -176,7 +233,7 @@ if __name__ == '__main__':
     parser.add_argument('--unexplained-mass', action='store_true')
     parser.add_argument('--stage5', choices=('cost', 'bind'), required=True)
     parser.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=False)
-    parser.add_argument('--four-cortices', action='store_true')
+    parser.add_argument('--four-cortices', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--attention-heads', type=int, default=None)
     parser.add_argument('--normalize-concepts', action='store_true')
     parser.add_argument('--seed', type=int)
@@ -185,6 +242,9 @@ if __name__ == '__main__':
     parser.add_argument('--epochs', type=int, default=0)
     parser.add_argument('--train-split', choices=('train', 'biased_train'), default='train')
     parser.add_argument('--train-limit', type=int)
+    parser.add_argument('--length-order', action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument('--supervise-answers', action='store_true',
+                        help='output-supervised experiment: training pronoun sentences are given their referent word as the answer')
     args = parser.parse_args()
     if args.seed is None:
         import secrets

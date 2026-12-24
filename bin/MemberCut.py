@@ -95,7 +95,21 @@ def admission_order(met):
 
 
 def observe_ordered(tensors, rate, keep):
-    """Ordered member updates. The first five tensors carry between tiles."""
+    """Ordered member updates. The first five tensors carry between tiles.
+
+    The recurrence is one small step per unit, each reading the last: a
+    few thousand units of some twenty operations on tensors of a few
+    thousand elements. On Metal each operation costs more to issue than to
+    compute, so there the whole recurrence runs on the host in the same
+    float32 arithmetic and its six results return to the device.
+    """
+    device = tensors[0].device
+    if device.type != 'mps':
+        return _observe_ordered(tensors, rate, keep)
+    return [x.to(device) for x in _observe_ordered([x.cpu() for x in tensors], rate, keep)]
+
+
+def _observe_ordered(tensors, rate, keep):
     codes, mean, centroid, n, samples, counts, total, present, held, others = tensors
     sides = []
     with torch.autocast(codes.device.type, enabled=False):

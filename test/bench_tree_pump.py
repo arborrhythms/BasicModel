@@ -153,7 +153,7 @@ def main(native=None, warming=False):
                         help='pick an admission horizon from complete sentence endpoints')
     parser.add_argument('--drain-first', action='store_true')
     parser.add_argument('--property-space', action=argparse.BooleanOptionalAction, default=None)
-    parser.add_argument('--four-cortices', action='store_true')
+    parser.add_argument('--four-cortices', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--min-words-s', type=float, default=None,
                         help='Fail if STEADY words/s is below this floor')
     parser.add_argument('--attention-heads', type=int, default=None,
@@ -310,9 +310,13 @@ def run(args, parser, native, warming):
     flags = {'sensoryField':args.sensory_field, 'twoWayPump':args.two_way_pump or args.four_cortices,
              'fourCortices':args.four_cortices}
     for key, enabled in flags.items():
-        if key == 'twoWayPump' and not enabled:
-            config = config.replace('<architecture>', '<architecture><twoWayPump>false</twoWayPump>')
-        elif enabled:
+        if key in ('twoWayPump', 'fourCortices') and not enabled:
+            tag = f'<{key}>false</{key}>'
+            if f'<{key}>' in config:
+                config = config.replace(f'<{key}>true</{key}>', tag)
+            else:
+                config = config.replace('<architecture>', '<architecture>' + tag)
+        elif enabled and f'<{key}>true</{key}>' not in config:
             if f'<{key}>false</{key}>' in config:
                 config = config.replace(f'<{key}>false</{key}>', f'<{key}>true</{key}>')
             else:

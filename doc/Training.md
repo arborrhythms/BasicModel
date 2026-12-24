@@ -9,6 +9,12 @@ training lifecycle in code (launch resolution, corpus cursors, host
 orchestration, compiled tensor steps, objectives and checkpoints) is in
 [Runtime Architecture and Componentization](Componentization.md).
 
+Training defaults to the four-cortex reader. Select the serial reader with
+`<fourCortices>false</fourCortices>` under `architecture` or pass
+`--no-four-cortices` to Teacher. Explicit CLI choices override the XML.
+[Incremental Attention](plans/2026-12-23-ascent-summit-and-tree-descent.md)
+remains opt-in with `BASICMODEL_INCREMENTAL_AC=1`.
+
 ## Relation to LLMs, Formal Concept Analysis, and DisCoCat
 
 Training keeps the LLM-like objectives of prediction and reconstruction, but

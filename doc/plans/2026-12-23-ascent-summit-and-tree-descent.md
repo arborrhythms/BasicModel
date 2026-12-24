@@ -16,6 +16,11 @@ order so Attention can begin immediately at the Summit.
 
 Preserve the opening open-awareness pass and the lag-one contract
 `C(t) ≡ A(t + 1)`. Each steady round has one Ascent and one Descent.
+These are dependencies for one operation. In steady tick `t`, Ascent
+builds AC for a newer operation while Descent advances an earlier one
+in the [incremental sentence](2026-12-19-closed-wff-understanding.md#one-parallel-round-per-active-stream).
+Both read the tick-entry snapshot. Descent publishes at the boundary,
+so its result reaches Ascent at `t+1`. Track operation IDs across ticks.
 No extra integration round is needed to construct AC. Weights remain fixed
 throughout a brick. Scheduling grammar separately at different conceptual
 orders and adding a tick of delay per order remain future work.

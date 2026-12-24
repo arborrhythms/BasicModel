@@ -169,6 +169,8 @@ def test_bind_and_birth_config_in_training_brick(tmp_path, monkeypatch):
     from test_no_backprop_everywhere import config
     path = config(tmp_path, 'BasicModel_dev4096.xml', critic=True)
     xml = ET.parse(path)
+    # This probe checks the serial critic's explicit concept_ready phase bit.
+    ET.SubElement(xml.find('architecture'), 'fourCortices').text = 'false'
     ET.SubElement(xml.find('architecture'), 'bindTargetCritic').text = 'true'
     xml.write(path)
     data = Data()
