@@ -29,6 +29,32 @@ Treat upward composition as implicit in verb application where possible.
 An extra graph `merge` remains unproven. The reference ledger's `merge`
 identifies tokens and has a separate purpose.
 
+## MTM traversal
+
+`BASICMODEL_MTM_TREE=1` attaches the active identity links to the ordinary
+four-cortex pump. The default remains off. Independent of AC folding,
+the implementation takes the snapshot at the end of sensory Ascent,
+before grammar can edit a chain. It keeps the existing physical addresses.
+A simulated examination retains its isolated Summit read.
+
+For one pole, let $x_i$ be the activation at participant $i$, $m_{ki}$
+its mass on chain $k$, and $b_k$ a valid bind cue when present. The
+parent drive is $d_k=\max(b_k,\max_i m_{ki}x_i)$. Return
+$\max(x_i,\max_k \mathrm{clamp}(m_{ki}d_k,0,1))$ to each participant.
+Ignore invalid edges and empty chains. A high order can change a low-order
+winner, so delaying that return until after the choice breaks equivalence.
+The sparse return replaces the existing Summit coactivation. The current
+prototype still waits for the last sensory order.
+
+On the downward path substitute the combined physical request for $x$,
+omit bind cues and restrict edges to admitted rows. Expand the compact
+request and the sparse returns into physical addresses in one maximum
+reduction. The selected point per head remains unchanged. Only the extent
+of its physical request may change. Compare against the original inverse
+with active chains before considering this behavior for the default.
+One graph traversal still costs sparse tensor operations. Count them and
+measure the effect on device time separately.
+
 ## Withdrawn experiment
 
 [Matched ArborStudio trials](../Testing.md#incremental-attention-and-lagged-sentence-execution-2026-12-23)

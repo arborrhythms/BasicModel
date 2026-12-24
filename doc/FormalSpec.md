@@ -403,6 +403,12 @@ A fresh sentence starts with an open look (`O = (1, 1)`, $\alpha_{\text{mind}} =
 
 Both the standard schedule and the canonical **A / B / C `twoWayPump`** standardize on **unified lag-1 per stream** (`field_delay = 1`): in steady state **`C(t) ≡ A(t + 1)`**, so each cognitive round executes **one** Ascent and **one** Descent (with Tick 0 Descent held at open awareness $O = (1, 1)$). Turning off world-error disables only the top-down world-attention feedback pass without changing lag. A fresh lane resets its pending return path.
 
+**MTM as temporary tree structure (experimental).** A lane can attach its active MTM identity chains to the conceptual graph for one round. Each chain is a shared parent with weighted participant edges. STM keeps its own WFF child addresses. Attention owns the links and synchronizes with LTM at brick boundaries. Neither attaching the links nor traversing them asserts permanent identity.
+
+- During Ascent each parent takes the maximum weighted incoming activity independently on each pole, including any valid bind seat as a direct cue. Return the weighted parent activity to its participants before Summit chooses. All parents read the same incoming evidence, so overlapping chains cannot cascade within this step.
+- During Descent a named request can follow those same edges toward admitted participants. Use the request alone to drive this projection. An open look stays open. The projection affects the inverse and the next encounter, never the observed input of this tick.
+- Preserve one Ascent, one Summit choice and one Descent. A bind edit takes effect on the next attachment. See the [MTM traversal experiment](plans/2026-12-23-ascent-summit-and-tree-descent.md#mtm-traversal).
+
 A **brick** groups rounds under one published weight version. Each lane has its own sentence cursor. Closing a sentence ends its credit segment. At the brick boundary the model checks the transaction before publishing learning and durable changes. Sleep is separate from the round.
 
 ### 4.2 Learning (The Chooser Error)

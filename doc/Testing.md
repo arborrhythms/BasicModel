@@ -20202,3 +20202,33 @@ bricks used 288 scan calls. No gate threshold was changed.
   One word 8/8, form recognition 8/8, echo 19/19, Felix 10/11.
   CPU push gate, document links, covers and symbol access passed 187/187
   in 25.12 s.
+
+## MTM traversal in the four-cortex pump
+
+At `4793000f88`, [the opt-in attachment](plans/2026-12-23-ascent-summit-and-tree-descent.md#mtm-traversal)
+shares one MTM snapshot across the ordinary four-cortex round. The
+[live trace](../test/test_mtm_tree.py) observed one `cognize`, one
+attached return, one Summit, one attached request and one `imagine`
+per tick, with no second Summit coactivation. The test also checks
+cross-order feedback, bind cues, overlapping chains, isolation
+between lanes, mutation after attachment, padding and an open request.
+
+- A CPU spot check against the pre-change implementation at `def200d2c`
+  matched exactly on 48 fresh cases in both directions. The upward
+  reference used the original evidence and bind seats. The downward
+  reference applied the same rule to the expanded physical request with
+  edges restricted to admitted rows and no bind cues. An ATen trace
+  of the new expansion contained one `scatter_reduce` and no `index_add`.
+- `BASICMODEL_MTM_TREE=1` with `test/check_ring_parity.py --engine resident-cpu --rounds 32 --unexplained-mass --audit-sigma-steps 128 --four-cortices --attention-heads 2 --compare-attention`
+  matched exactly on both bricks of trial 4293014827. This compares AC
+  implementations with the attachment enabled in both. With active
+  links, enabling the experiment can change the physical request.
+- No Metal speed or Stage 5 retention claim. The pre-choice sparse return
+  still waits for the last order. Simulated examinations retain the
+  original read path.
+- CPU tests for the attachment, superposition, four cortices, Attention,
+  slots, phases, sentence pipeline, projection, hierarchy and Stage 5
+  boundaries passed 70/70 with the switch enabled (50.69 s) and 70/70
+  with the switch disabled (45.73 s). The live attachment test enables
+  its own switch. Suite wall times are not throughput measurements.
+  Push, link, cover and symbol checks passed 187/187 in 26.08 s.
