@@ -62,7 +62,7 @@ def test_repeated_inverse_states_preserve_walk_choices_gradients_and_optimizer_s
     owner.inverse_scores = lambda value,features=None: value.new_tensor([0.]*9+[1.]).expand(len(value), -1)
     from generation_fixtures import undeclared_arguments
     undeclared_arguments(owner)
-    model = SimpleNamespace(languageSpace=owner)
+    model = SimpleNamespace(attention=SimpleNamespace(control=owner))
     original = Generative.inverse_menu
     calls = []
     def counted(*args, **kwargs):
@@ -159,7 +159,7 @@ def test_rejected_unary_leaves_its_existing_optimizer_momentum_untouched(monkeyp
     owner.inverse_scores = lambda x,features=None: x.new_tensor([0., 0., 1.]).expand(len(x), -1)
     from generation_fixtures import undeclared_arguments
     undeclared_arguments(owner)
-    model = SimpleNamespace(languageSpace=owner)
+    model = SimpleNamespace(attention=SimpleNamespace(control=owner))
     event = torch.tensor([[[.2, .4], [0., 0.]]], dtype=torch.float64, requires_grad=True)
     _ensure_grad_anchors(event.device, (event.dtype,))
     optimizer = torch.optim.SGD([selected.scale, rejected.scale], lr=.01, momentum=.9)

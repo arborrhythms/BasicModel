@@ -44,7 +44,7 @@ def controlled_walk(monkeypatch, mode):
         from generation_fixtures import exact_menu
         return exact_menu(left,right,legal,binary)
     monkeypatch.setattr(Generative, 'inverse_menu', menu)
-    model = SimpleNamespace(languageSpace=owner)
+    model = SimpleNamespace(attention=SimpleNamespace(control=owner))
     def walk(event):
         with torch.no_grad():
             return BasicModel._output_generate_walk(model, event, 144,
@@ -111,7 +111,7 @@ def test_native_walk_below_bound_matches_frozen_103c(monkeypatch, tmp_path):
         source = Path(__file__).with_name('fixtures')/'item27-103c-output-walk.py'
         exec(compile(source.read_text(), str(source), 'exec'), namespace)
         old = namespace['_output_generate_walk']
-        language = model.languageSpace
+        language = model.attention.control
         width = language._concept_width
         event = torch.zeros(1, 8, width)
         event[0, 0] = .5

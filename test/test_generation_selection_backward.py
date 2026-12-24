@@ -51,10 +51,10 @@ def test_rejected_inverse_cannot_write_one_conditioner_lane(dtype, monkeypatch):
     op = SimpleNamespace(meaning_layout=(328, 392))
     language = SimpleNamespace(_generate_binary_ops=(), _generate_unary_ops=(op,),
         _concept_width=392,
-        inverse_scores=lambda parent, features: parent.new_zeros(len(parent), 2))
+        inverse_scores=lambda parent, features=None: parent.new_zeros(len(parent), 2))
     from generation_fixtures import undeclared_arguments
     undeclared_arguments(language)
-    result = BasicModel._output_generate_walk(SimpleNamespace(languageSpace=language),
+    result = BasicModel._output_generate_walk(SimpleNamespace(attention=SimpleNamespace(control=language)),
         root[:, None], 1, return_trace=True)
     assert result[4].tolist() == [[1]]
     loss = result[0].sum() + result[3].sum()

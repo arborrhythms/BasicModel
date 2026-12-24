@@ -53,7 +53,7 @@ def test_stationary_pending_walk_keeps_the_full_budget_result_and_pullback(compi
     import Models
     import util
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
-    owner = SimpleNamespace(languageSpace=additive_language())
+    owner = SimpleNamespace(attention=SimpleNamespace(control=additive_language()))
     words = torch.eye(4, dtype=torch.float64)[None, :2].expand(2, -1, -1).clone()
     event = torch.zeros(2, 4, 4, dtype=torch.float64)
     event[0, 0] = words[0].sum(0)
@@ -118,7 +118,7 @@ def test_stored_unfold_preserves_live_native_operator_activation():
 def test_compound_candidates_are_not_word_emissions(compiled):
     from Models import BasicModel
     language = additive_language()
-    owner = SimpleNamespace(languageSpace=language)
+    owner = SimpleNamespace(attention=SimpleNamespace(control=language))
     words = torch.eye(4)[None]
     phrase = (words[:, 0] + words[:, 1])[:, None]
     event = torch.zeros(1, 5, 4)
@@ -278,7 +278,7 @@ def test_generate_checkpoint_of_a_separate_policy_loads_into_the_one_chooser(tmp
     from math_chain_ordinary import ordinary_model
     model = ordinary_model(tmp_path)
     try:
-        language = model.languageSpace
+        language = model.attention.control
         keys = language._generate_rule_keys.tolist()
         assert len(keys) == len(set(keys))
         # A checkpoint whose walk had a linear layer of its own loads without
@@ -315,7 +315,7 @@ def test_unnamed_primed_concept_cannot_complete_as_a_word(monkeypatch):
         torch.zeros(1, 1, dtype=torch.long), torch.ones(1, 1, dtype=torch.bool),
         bank, torch.tensor(0), codes[:, 1:], torch.ones(1, 1, dtype=torch.bool),
         torch.tensor([[2]]))
-    owner = SimpleNamespace(languageSpace=additive_language(),
+    owner = SimpleNamespace(attention=SimpleNamespace(control=additive_language()),
         inputSpace=SimpleNamespace(_word_active_mask=torch.ones(1, 1, dtype=torch.bool)),
         _byte_tables=lambda B, W: (True, bank.bytes[:, :1], bank.byte_valid[:, :1]),
         _byte_word_cost=lambda *args, **kwargs: root.new_zeros(1))
@@ -350,7 +350,7 @@ def test_unspelled_primed_compound_stays_available_for_decomposition():
     record = SentenceUnderstanding(root, end, torch.ones(1, dtype=torch.long),
         end.flatten(1)[:, None], torch.ones(1, 1, dtype=torch.long), words,
         torch.arange(3)[None], torch.ones(1, 3, dtype=torch.bool), bank, torch.tensor(0))
-    owner = SimpleNamespace(languageSpace=additive_language(),
+    owner = SimpleNamespace(attention=SimpleNamespace(control=additive_language()),
         inputSpace=SimpleNamespace(_word_active_mask=torch.ones(1, 3, dtype=torch.bool)),
         _byte_tables=lambda B, W: (True, bank.bytes[:, :3], bank.byte_valid[:, :3]),
         _byte_word_cost=lambda *args, **kwargs: root.new_zeros(1))
@@ -422,10 +422,10 @@ def _field_trial(words, returned, *, available=True, meaning_start=None):
             _forward_input=dict(native_indices=torch.tensor([[0, 1]]), native_part_spans=field.where),
             _radix_part_events=lambda ids, positions: observed),
         # A grammar of one rule: the reconstruction is the walk from the idea.
-        languageSpace=SimpleNamespace(generation_scope=nullcontext,
+        attention=SimpleNamespace(control=SimpleNamespace(generation_scope=nullcontext,
             _compose_binary_rules=(None,), _compose_unary_rules=(), generate_policy=None,
             _generate_binary_rules=(), _generate_unary_rules=(),
-            _generate_binary_ops=(), _generate_unary_ops=()), _synthesis_guard=nullcontext,
+            _generate_binary_ops=(), _generate_unary_ops=())), _synthesis_guard=nullcontext,
         symbol_field_loss_weight=0., symbolSpace=SimpleNamespace(expectation=None),
         _staged_concepts_in=torch.tensor([[[97, 98]]]), _input_reconstructions={},
         where_registry=WhereRegistry((('text', 8),)),
@@ -453,6 +453,8 @@ def _field_trial(words, returned, *, available=True, meaning_start=None):
     from OutputOccurrences import realize
     from SentenceField import charge
     active = torch.tensor([True])
+    # The generated extension reads the control through the model's legacy view.
+    model.languageSpace = model.attention.control
     if available:
         # Stipulate the evidence delivered to the common inverse and measure its
         # effect on the real sentence cost, independently of how a look got it.
@@ -487,7 +489,7 @@ def test_dropped_constituent_is_charged_and_never_complete(near, eager_reading, 
     record = SentenceUnderstanding(root, end, torch.ones(1, dtype=torch.long),
         end.flatten(1)[:, None], torch.ones(1, 1, dtype=torch.long), words,
         bank.rows, bank.valid, bank, torch.tensor(0))
-    owner = SimpleNamespace(languageSpace=language,
+    owner = SimpleNamespace(attention=SimpleNamespace(control=language), languageSpace=language,
         inputSpace=SimpleNamespace(_word_active_mask=bank.valid),
         _byte_tables=lambda B, W: (True, bank.bytes, bank.byte_valid),
         # Perfect head realization must still pay for the lost modifier.
@@ -546,7 +548,7 @@ def test_unspelled_idempotent_whole_cannot_hide_its_lexical_inverse(monkeypatch)
     bank = torch.cat((root, words), 1)
     event = torch.cat((root, root.new_zeros(1, 3, 4)), 1)
     valid = torch.ones(1, 3, dtype=torch.bool)
-    owner = SimpleNamespace(languageSpace=language)
+    owner = SimpleNamespace(attention=SimpleNamespace(control=language))
     out, count, truncated, _ = BasicModel._output_generate_walk(owner, event, 8,
         basis=bank, basis_valid=valid, basis_priming=valid.float(),
         terminal_valid=torch.tensor([[False, True, True]]),

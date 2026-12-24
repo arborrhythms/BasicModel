@@ -38,7 +38,7 @@ def decoder(monkeypatch=None):
         return (-parent, torch.zeros(parent.shape[0], dtype=torch.bool, device=parent.device)) if return_status else -parent
     language.reverse_binary_step = binary
     language.generate_unary_step = unary
-    model = SimpleNamespace(languageSpace=language)
+    model = SimpleNamespace(attention=SimpleNamespace(control=language))
     model._output_generate_walk = MethodType(BasicModel._output_generate_walk, model)
     return model, policy
 
@@ -47,8 +47,8 @@ def test_single_legal_action_is_greedy_without_candidates(monkeypatch):
     import util
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model, _ = decoder(monkeypatch)
-    model.languageSpace._generate_unary_ops = ()
-    model.languageSpace.inverse_scores = lambda top,features=None: top.new_tensor([[3., 2.]]).expand(top.shape[0], -1)
+    model.attention.control._generate_unary_ops = ()
+    model.attention.control.inverse_scores = lambda top,features=None: top.new_tensor([[3., 2.]]).expand(top.shape[0], -1)
     event = torch.tensor([[[1., 2.]]])
     result = model._output_generate_walk(event, 4, return_trace=True, return_candidates=True)
     assert result[1].tolist() == [1]

@@ -85,7 +85,7 @@ def test_free_walk_has_no_action_record_or_live_stm(paired, monkeypatch, kind, e
     monkeypatch.setattr(ChunkJournal, 'read_identity', forbidden)
     language, words, right, parent, bank, groups, structure = proposal(kind)
     class FreeOwner:
-        languageSpace = language
+        attention = SimpleNamespace(control=language)
         stm = property(forbidden)
         desiredOutput = property(forbidden)
     def policy(value, features=None):

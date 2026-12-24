@@ -809,7 +809,7 @@ def test_one_ltm_idea_generates_a_meaning_compatible_surface_without_input_stm(p
     row = store.append_idea(parent[0].detach())
     idea = store.point_of_row(store.occurrence_of(row))[None, :parent.shape[-1]]
     class Owner:
-        languageSpace = language
+        attention = NS(control=language)
         stm = property(forbidden)
         desiredOutput = property(forbidden)
     def policy(value, features=None):

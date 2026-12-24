@@ -113,8 +113,10 @@ def test_truth_ingestion_restores_caller_recall_and_isolates_each_source(failure
     class Owner:
         nVectors = 1
     owner = Owner()
-    model = SimpleNamespace(_what_recall_sentence_history=caller, _what_recall_batch_size=5,
-        mtm=caller_pool,
+    # As on the model, the pool is read through Attention.
+    class Model(SimpleNamespace):
+        mtm = property(lambda self: self.attention.mtm)
+    model = Model(attention=SimpleNamespace(mtm=caller_pool), _what_recall_sentence_history=caller, _what_recall_batch_size=5,
         _concept_owner=lambda: owner,
         eval=lambda: None, set_sigma=lambda value: None, _what_memory=lambda: None,
         conceptualSpaces=(), environment=SimpleNamespace(data=SimpleNamespace(train_input=['source'])),

@@ -440,7 +440,7 @@ def test_selected_walk_matches_live_gradients_and_steps_only_used_parameters(pai
     event = torch.cat((parent.detach()[:, None], torch.zeros(1, 3, 12, dtype=torch.float64)), 1).requires_grad_()
     from Models import _ensure_grad_anchors
     _ensure_grad_anchors(event.device, (event.dtype,))
-    owner = SimpleNamespace(languageSpace=language)
+    owner = SimpleNamespace(attention=SimpleNamespace(control=language))
     def walk(value):
         return BasicModel._output_generate_walk(owner, value, 8, basis=words,
             basis_valid=torch.ones(1, 2, dtype=torch.bool), return_candidates=True)

@@ -77,7 +77,7 @@ def test_lesson_validates_an_unnamed_leaf_from_its_captured_bytes(monkeypatch):
             _ar_target_word_bytes=torch.tensor([[[119, 111, 114, 100], [63, 0, 0, 0]]]),
             _ar_target_word_mask=torch.tensor([[[True]*4, [True, False, False, False]]])),
         _concept_owner=lambda: SimpleNamespace(word_surface_for_row=lambda row: b'word' if row == 0 else None),
-        languageSpace=None, grammatical_thoughts=None, _grammar_target_word=lambda *args: None)
+        attention=SimpleNamespace(control=None), grammatical_thoughts=None, _grammar_target_word=lambda *args: None)
     program = SimpleNamespace(leaves=torch.eye(2), word_rows=torch.tensor([0, -1]),
                               concept_ids=torch.tensor([1, -1]))
     monkeypatch.setattr(GrammarLessons, 'compose_loss', lambda *args, **kwargs: None)

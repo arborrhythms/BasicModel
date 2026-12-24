@@ -48,7 +48,7 @@ def decoder():
     language._bounded_binary_reconstruction = LanguageSpace._bounded_binary_reconstruction
     from generation_fixtures import undeclared_arguments
     undeclared_arguments(language)
-    model = SimpleNamespace(languageSpace=language)
+    model = SimpleNamespace(attention=SimpleNamespace(control=language))
     model._output_generate_walk = MethodType(BasicModel._output_generate_walk, model)
     return model, policy
 
@@ -123,7 +123,7 @@ def test_free_policy_has_no_pathwise_credit_between_supported_operations(monkeyp
     import util
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model, _ = decoder()
-    language = model.languageSpace
+    language = model.attention.control
     class Difference:
         inverse_kind = 'search'
         @staticmethod
