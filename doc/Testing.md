@@ -21392,3 +21392,12 @@ Failing with `propertySpace` `true` as well, so from other merges: `bin/Definiti
 | `test_word_admission.py` | 9 | `test_29_each_reading_publishes_only_its_words, test_33_grounded_xor_with_word_boundary` | `bin/Spaces.py:16410` AttributeError: 'NoneType' object has no attribute 'shape'; StopIteration |
 
 The repository gates `pytest -q test/test_push_gate.py test/test_doc_links.py test/test_document_covers.py test/test_item135_symbol_access.py` give 188 passed.
+
+### Integration of `origin/claude/clean-make-test` + `SigmaPiVerb` Coverage Ruling (2026-12-24)
+
+Merged `origin/claude/clean-make-test` (`dc6b255047`) onto `int/claude-clean-make-test` (`37799427a5`), keeping both receipts in `doc/Testing.md`, and added `"SigmaPiVerb"` to `SIGMA_PI_MODULE_CLASSES` in `bin/InverseLearning.py` per Alec's ruling.
+
+- Local CPU: `224 passed in 59.82 s` (`test_sigmapi_tail.py`, `test_attention_downward.py`, `test_cognitive_state_and_attention_network.py`, `test_generate_repair.py`, `test_property_space_gate.py`, `test_whole_space_incremental.py`, `test_aging_harness.py`, `test_push_gate.py`, `test_doc_links.py`, `test_document_covers.py`, `test_item135_symbol_access.py`).
+- Live `ArborStudio.local` `make -o .venv/.installed-bin age_gate speed_gate` (`37799427a5`, default `architecture.propertySpace=false`, `B=48, S=4`):
+  - `age_gate`: **PASS** (`achieved_age = 1.0`, `168.34 s`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `next_barrier: age 1.5 Felix 10/11`).
+  - `speed_gate`: **PASS** (**`STEADY 301.32 w/s`**, `291.57 w/s` overall, `9852` words in `33.789 s`, `0` graphs, `0` program_rebuilds, `0` mlx_rebuilds, `mlx_peak_mib = 3918.3`).
