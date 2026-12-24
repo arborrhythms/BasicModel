@@ -68,6 +68,20 @@ def load(path):
     return layout, calls
 
 
+def bind_choice_lead(calls, bind):
+    """Measure actual decisions separately from the fixed post-intake probe."""
+    leads = []
+    for call in calls:
+        for lane in call['lanes']:
+            for action, row in zip(lane['actions'], lane['logits'], strict=True):
+                if action != bind:
+                    continue
+                alternatives = [v for j, v in enumerate(row) if j != bind and v > float('-inf')]
+                if alternatives:
+                    leads.append(row[bind] - max(alternatives))
+    return [min(leads), max(leads)] if leads else None
+
+
 def action_budget(layout, held):
     """Account for held-out work through done, including refused actions.
 
@@ -213,6 +227,7 @@ def summarize(paths):
                   for call in held for lane in call['lanes'] for row in lane['logits'][1:]]
         print(json.dumps(dict(trace=str(path), work=action_budget(layout, held), training_calls=len(train), held_out_sentences=sum(len(c['lanes']) for c in held),
                               binds_in_training=binds, held_out_sentences_with_bind=taken,
+                              bind_choice_lead=bind_choice_lead(held, bind),
                               bind_logit=[min(values), max(values)] if values else None,
                               bind_lead=[min(leads), max(leads)] if leads else None,
                               bind_rank=[min(ranks), max(ranks)] if ranks else None,

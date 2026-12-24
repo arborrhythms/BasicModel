@@ -25,3 +25,11 @@ def test_older_trace_with_an_unnamed_column_and_padding():
     assert work['turns'] == 3 and work['without_done'] == 1
     assert work['columns'] == {'3:unlabelled': 2, '2:bind': 1}
     assert work['tail_columns'] == {'3:unlabelled': 1}
+
+
+def test_bind_margin_is_read_at_the_choice_after_delayed_joins():
+    from stage5_round_trace import bind_choice_lead
+    calls = [dict(lanes=[dict(actions=[0, 2, 2, 2, 1], logits=[
+        [1, 0, 0], [0, 0, 1], [0, -1, 1], [0, 0, 1], [0, .75, .5]])])]
+    assert bind_choice_lead(calls, 1) == [.25, .25]
+    assert bind_choice_lead(calls, 3) is None
