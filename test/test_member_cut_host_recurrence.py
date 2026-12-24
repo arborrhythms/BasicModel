@@ -62,13 +62,15 @@ def test_ping_pong_host_buffers_alternate_reuse_and_resize():
 def test_prefetched_tiles_keep_private_inputs_and_publish_in_order():
     from concurrent.futures import ThreadPoolExecutor
     buffers = MemberCut._PingPongHostBuffers()
-    device = torch.device('cpu')
+    from util import TheDevice
+    device = torch.device(TheDevice.get())
     items = [[x.cpu() for x in tile(units=n)] for n in (9, 12)]
     refs = [MemberCut._observe_ordered(item, .05, .99) for item in items]
+    items = [[x.to(device) for x in item] for item in items]
     with ThreadPoolExecutor(max_workers=1) as worker:
         pending = [buffers.submit(item, .05, .99, device, worker) for item in items]
         for item in items:
             item[0].zero_()
         for finish, expected in zip(pending, refs, strict=True):
             actual = finish()
-            assert all(torch.equal(a, b) for a, b in zip(actual, expected, strict=True))
+            assert all(a.device.type == device.type and torch.equal(a.cpu(), b) for a, b in zip(actual, expected, strict=True))
