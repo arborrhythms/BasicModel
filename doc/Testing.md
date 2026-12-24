@@ -20324,6 +20324,79 @@ in 35.7940 s with zero warm graph, program or MLX rebuilds. This remains
 5.74 w/s below the floor. The runs differ in more than the worker flag.
 Leave prefetch opt-in. Neither gate qualifies this branch for main.
 
+## One auto-binding pass per input
+
+Compared `599353d02` (same training code as `913e25112`) with
+`e4c314a56` on ArborStudio. Follow the [paired protocol](#interbrick-cpu-overlap-and-shared-tree-probes)
+with prefetch off in both arms and a separate checkout per revision. Use
+the same fresh trial and absolute member-stream file within each pair.
+Exclude the native
+rehearsal and brick zero. Elapsed time runs from the end of brick zero
+through the end of the last brick, including reports and preparation.
+
+[Boundary contract](plans/2026-12-23-cpu-overlap-and-shared-tree.md#observation-ownership-after-the-experiment).
+The regression counted six form observations for three valid groups on
+two ending lanes before the fix, then three. Two soft rows across three
+conceptual stages required six shared STM clears, then one. A new input
+with identical spelling remains a new observation.
+
+| Warm measurement | Original | Once per input + masked reset |
+| --- | ---: | ---: |
+| Words | 8,859 | 8,859 |
+| Elapsed seconds | 40.3169 | 37.1369 |
+| Elapsed words/s | 219.73 | 238.55 |
+| Mean gap, ms | 546.31 | 168.14 |
+| Batch-only words/s | 250.27 | 248.70 |
+| Mean MLX execute, s | 1.956 | 1.948 |
+| Mean one-minute system load | 4.18 | 4.25 |
+
+One matched pair improved elapsed throughput by 8.56%. All nine gaps
+shortened. Both arms exited zero with zero warm graphs, program rebuilds
+and MLX rebuilds. This measures boundary savings on a busy host. The batch
+rate did not improve and this was not a speed gate. All ten bricks matched
+on words, lane sentence counts, scheduled rounds and completions. Input
+reconstruction agreed on brick zero and changed on all nine later bricks.
+Lane 43 took one extra round on brick 6 and lane 0 on brick 8.
+
+A third run isolated batching. It used `e4c314a56` with `bin/Models.py` and
+`bin/Memory.py` restored from `913e25112` in a disposable archive. This
+kept the one-pass guard and used serial sentence resets. Under the same
+draws, the 8,859 warm words took 38.3640 s (230.92 elapsed w/s, 250.89
+batch w/s, mean gap 339.11 ms, zero warm rebuilds). Batching added 3.30%
+elapsed throughput over that control. All lane counts and rounds matched
+the batched candidate. Reconstruction matched exactly on nine bricks and
+differed by 5.960464477539063e-08 on brick 7. The large changes from the
+original occurred with the one-pass guard alone. This does not establish
+training quality or full weight parity.
+
+A separate three-brick candidate profile recorded one full scan per gap
+(1,794 and 1,810 lookups) despite 16 and 28 stash callbacks. The earlier
+[profile](plans/2026-12-23-cpu-overlap-and-shared-tree.md#where-to-start-at-the-brick-boundary)
+had 4 and 7 full scans (7,176 and 12,670 lookups). Soft dispatch took
+5.50 / 5.18 ms. Per-row hard dispatch still took 190 / 245 ms including
+the one remaining scan. Profiling adds overhead.
+
+The slow two-epoch word-store test exposed stale sentence choices on
+all-lane hard EOS. `6ab5cc84c` clears the trace in that branch, matching
+per-row teardown. This follow-up was CPU tested after the Metal measurements.
+Local CPU pytest with `RUN_SLOW=1 RUN_LARGE=1 RUN_SLOW_FRACTION=1` passed
+229 tests in 60.57 s across brick resets, per-row hard reset, auto-binding,
+conceptual STM, Item 0.9 Metal fixtures, sentence ring, the two-epoch test,
+push gate, links, covers and symbol access. The four repository checks
+also passed 188/188 after documentation edits. The per-row epoch test
+intermittently raised the unconsumed-operator error in ParseForest on both
+parent and candidate. A separate cross-brick memory and frozen interpretation
+run with the three boundary regressions passed 5/5.
+
+Full `test_word_store.py` at full workload passed 23/26 on both the
+parent and final code. On both revisions, the promotion and reverse
+chooser tests reached the multi-role thought guard in `ThoughtStream.write`.
+The parent also failed the all-lane two-epoch check, which passed after
+`6ab5cc84c`. The candidate checkpoint-envelope test reached the same
+thought guard before checkpointing. That case passed on both revisions
+in a focused three-test rerun, with only promotion failing. No assertion
+or threshold changed.
+
 ## Interbrick CPU overlap and shared tree probes
 
 On ArborStudio, base `599353d02`, the paired MemberCut prefetch off/on runs

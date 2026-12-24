@@ -4,6 +4,31 @@ Review proposal for Gemini, based on `599353d02`. The probes change no training
 defaults. Keep the current update boundary. The objective is more words per
 elapsed second while retaining the same student, examples and decisions.
 
+## Observation ownership after the experiment
+
+The boundary fix in `e4c314a56` supersedes the preparation-only proposal
+below. A fresh PartSpace input dictionary describes one batch of observations.
+Each valid word group in each lane gets its own opportunity to bind. Equal
+spellings, equal vectors and reused tensor storage do not collapse groups.
+The stem owns occurrence counts. The repeated work measured here was
+`Interpret.observe_form` and downstream resolution, so the lookup multiplier
+alone cannot establish a multiplier on learned frequency or weights.
+
+* With one or more ending documents, the first eligible stage-zero hard reset
+  completes the batch scan and marks that input consumed. The remaining hard
+  resets retain their document callbacks. All lanes share the scan even if
+  only one document ends.
+* With completed sentences and no ending document, the soft dispatch consumes
+  the input before a new embedding can replace it. The same frozen-learning
+  restriction applies. Missing or misaligned inputs do not claim completion.
+* Completed non-EOS lanes share one STM and clause reset per distinct tree.
+  Each conceptual stage clears its own percept scratch. Other spaces retain
+  their per-row soft calls. Hard resets stay separate to preserve teardown
+  order. The regression compares every STM tensor and the clause view with
+  serial clearing, including untouched lanes.
+
+See the [paired boundary measurements](../Testing.md#one-auto-binding-pass-per-input).
+
 ## What the paired run tells us
 
 On ArborStudio, moving the ordered MemberCut loop to a worker freed about
