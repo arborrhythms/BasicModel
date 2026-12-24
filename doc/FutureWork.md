@@ -3109,3 +3109,12 @@ The bounded CPU sweep went from 204 real failures at `bd09012195` to 75 at `bba6
   - Confirm and prune 9 appearing landed: `item10-stage1-conceptual-selection`, `item10-stage2-sensory-field`, `item10-stage3-pipelined-execution`, `item10-concurrent-roots-and-mereology`, `item11-ergodic-and-enqueue`, `item125-personality-eval`, `reverse-wording-probe`, `attention-sync-beta-act`, `item1-3-review-fixes`.
   - Audit/retire 5 older/superseded: `sentence-stall-optimization`, `suite-cleanup-and-sweep`, `operator-inverses`, `bf16-requestread-oom`, `sequence-and-imagine-tests`.
 
+
+## Unified Graph-Integrated MTM (Mirroring STM's Tree & 2-Tier Operator Split, Alec 2026-12-23)
+
+Just as `STMChunks` unified intra-sentence parsing into a single preallocated tensor tree whose `WFF` edges (`OperationSeats.OperatorTier.WFF`) ride Ascent/Descent automatically while `THINKING` operators only mutate structure at Summit, apply the same strategy to **MTM** across sentences in a discourse (building on the opt-in `BASICMODEL_MTM_TREE=1` attachment landed at `4793000f88` / `bf9aa37d2e`):
+
+1. **One canonical preallocated MTM discourse graph:** complete collapsing `bind_links` and `MTMIdentitySuperposition` into a single preallocated MTM tensor store holding closed sentence WFF roots and inter-sentence entity/identity hubs.
+2. **Automatic Ascent/Descent traversal of attached MTM edges:** attach the MTM snapshot once per tick so **Ascent** automatically co-activates stitched referents before Attention Cortex builds and **Descent** automatically expands named queries across temporary MTM edges in one `scatter_reduce` (requiring no Summit operator to traverse an already-bound identity).
+3. **Summit `THINKING` operators for structural mutation only:** reserve Summit actions (`bind`, `remember`, `recall`) for mutating MTM/LTM topology (creating/merging identity edges, promoting closed WFFs to LTM, pulling LTM subgraphs into MTM).
+4. **Uniform lifetime hierarchy & graduation:** unify STM (sentence lifetime), MTM (discourse/brick lifetime), and LTM (permanent lifetime) as one graph-integrated attachment mechanism; verify `BASICMODEL_MTM_TREE=1` Metal throughput and Stage 5 retention on `ArborStudio.local` before enabling by default.
