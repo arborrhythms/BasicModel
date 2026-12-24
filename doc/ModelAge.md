@@ -173,6 +173,53 @@ Assessed age tracks the highest row in [age-chart.json](../data/lessons/age-char
 | `1.75–5.00` (reading order / grammar) | **Partial** | `test_reading_pretraining.py` passes with held-out reading order; sentence-level `act()` emission remains open |
 | `6.00` (exclusive or) | **Pass** | Standing XOR gate ([test_mm_xor.py](../test/test_mm_xor.py)) |
 
+## Next barrier and assessment triage
+
+A gate stops at the requested age, including all its peer measures, on
+both the original student and reload. In `gate.json`, `next_barrier`
+identifies the first group above the certified age. **Unassessed** means
+the student has no score there. A failed or unavailable task has a
+different status. A full assessment still presents the full chart.
+
+**After 1.00, isolate naming one perceived object.** The chart calls the
+1.50 row Felix. Ten cases repeat earlier echoes. The remaining case gives
+“This is Felix.” and asks “What is this?” without a sensory referent.
+Success can come from repeating the last word. Failure could involve
+the question, reference or retrieval. Neither outcome isolates naming.
+
+For the next diagnostic, first vary a single perceived object while keeping
+the instruction fixed. Verify that the response tracks the stimulus on
+changed trials. Then ask for its taught name with no name present in the
+input, counterbalancing the labels across students. Record perception,
+naming and delayed retention separately. Keep the existing certificate
+until the replacement is agreed. An absent stimulus, two competing objects
+and two competing discourse antecedents each introduce a different task.
+
+### What the current tasks measure
+
+Run `PYTHONPATH=bin:test .venv/bin/python test/audit_age_chart.py` for the
+[chart](../data/lessons/age-chart.json) and the corresponding practice
+rows. The audit compares context, input and prompt together, without
+running a student. A repeated case can test retention. A conflicting key
+requires a distinguishable instruction. The separate
+[developmental stages](../bin/AssessmentStages.py) do not automatically
+become chart prerequisites by appearing in the practice dictionary.
+
+| Current age or test | Additional demand or confound | Proposed isolation |
+| --- | --- | --- |
+| 0.70 one word | Delayed text recall under two questions. The context already supplies the answer. | Report delayed recall separately from tracking an occluded object. |
+| 0.75 recognise a form | Four matching echoes and four near matches requiring silence. | Separate sensitivity to the changed form from learned motor silence. |
+| 0.75 object permanence stage | Location questions and verbal left/right responses require language. The brightness question adds recall of an intensity. | Start with a nonverbal choice of the hidden location. |
+| 1.25–1.45 indexical stages | The perception case repeats the answer intensity at query time. The 1.35 case requires retaining two associations and choosing between them. The naming case adds a question or a named context. | Check perception on changed stimuli, then single-object naming. Defer competing references until the older curriculum. |
+| 1.50 magnitude and 1.75 displacement stages | “First”, “second”, “brighter”, “where” and spatial labels can fail independently of comparison or tracking. | Compare sensory selections with verbal answers separately. |
+| 1.70 twenty words | Nineteen repeated echoes and one new echo. | Separate retention from vocabulary growth. |
+| 1.75 two words | Six ordered echoes. Opening an operator does not establish mastery of its meaning. | Score order and stopping only. |
+| 2.25 not and 3.00 and/or | Explicit Boolean truth tables require facility with true/false labels. | Separate rejection and everyday combination from formal logic. |
+| 2.75 This is Felix. | One case repeats the earlier naming question. Both point without a stimulus. | Test sentence understanding after grounded naming. |
+| 3.00–4.50 counting | Echo and counting share 13 identical presentations with different answers. “Felix.” counts as two units. | Give counting its own instruction in practice and assessment. Specify whether punctuation counts. Separate recitation from cardinality. |
+| 3.25 he ran and the separate Stage 5 diagnostic | One antecedent in the chart. Stage 5 requires choosing between two using learned predicate evidence against recency. | Establish single-reference comprehension first. Defer Stage 5 until the student has the relevant concepts and relations. No exact age is assigned here. |
+| 6.00 exclusive or | The row requires a two-input numerical model. A text student cannot receive the presentation. | Resolve the modality mismatch before interpreting the age ceiling as a learning failure. |
+
 ## Age admission
 
 Run `make age_gate` to check a fresh single-pump student against the historical 1.00
