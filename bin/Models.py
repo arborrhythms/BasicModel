@@ -5584,7 +5584,21 @@ class BasicModel(BaseModel):
 
     @wholeSpace.setter
     def wholeSpace(self, value):
-        self.propertySpace = value
+        if value is None:
+            self.propertySpace = None
+            self._structural_wholes = None
+        elif isinstance(value, WholeSpace):
+            self._structural_wholes = value
+            self.propertySpace = None
+        else:
+            self.propertySpace = value
+
+    def __setattr__(self, name, value):
+        # nn.Module.__setattr__ intercepts Module instances before descriptors.
+        if name == 'wholeSpace':
+            type(self).wholeSpace.fset(self, value)
+            return
+        super().__setattr__(name, value)
 
     def _assert_queries_outside_sentence(self):
         if torch.compiler.is_compiling() or self._query_sentence_depth:

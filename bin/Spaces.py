@@ -14912,7 +14912,7 @@ class ConceptualSpace(Space):
         identity = getattr(model.perceptualSpace.percept_store, 'identity', None)
         if identity is None:
             return
-        for row in model.perceptualSpace.enclosing_wholes(parts, max_wholes=len(identity.words) or 8):
+        for row in model.perceptualSpace.enclosing_wholes(parts, max_wholes=8):
             self.add_whole(sym, ('ps', row))
 
     def concept_parts(self, sym):

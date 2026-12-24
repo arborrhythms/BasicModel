@@ -59,3 +59,51 @@ def test_incremental_whole_space_matches_fresh_rebuild():
         for k in fresh._bounds:
             assert torch.equal(inc._bounds[k], fresh._bounds[k])
         assert torch.equal(got_stage, ref_stage)
+
+
+def test_add_enclosing_wholes_caps_at_eight():
+    from Spaces import ConceptualSpace
+
+    added = []
+    called_with = {}
+
+    def enclosing_wholes(parts, *, max_wholes=8):
+        called_with['max_wholes'] = max_wholes
+        return tuple(range(max_wholes))
+
+    structural = WholeSpace()
+    identity = _make_identity()
+    model = NS(
+        _structural_wholes=structural,
+        perceptualSpace=NS(
+            percept_store=NS(identity=identity),
+            enclosing_wholes=enclosing_wholes,
+        ),
+    )
+    cs = object.__new__(ConceptualSpace)
+    cs._model = model
+    cs.add_whole = lambda sym, whole: added.append((sym, whole))
+
+    cs.add_enclosing_wholes(42, (1,))
+    assert called_with['max_wholes'] == 8
+    assert len(added) == 8
+
+
+def test_whole_space_setter_symmetry():
+    from Models import BasicModel
+
+    ws = WholeSpace()
+    dummy = object.__new__(BasicModel)
+    torch.nn.Module.__init__(dummy)
+    object.__setattr__(dummy, 'propertySpace', None)
+    object.__setattr__(dummy, '_structural_wholes', ws)
+
+    assert dummy.wholeSpace is ws
+    dummy.wholeSpace = dummy.wholeSpace
+    assert dummy.propertySpace is None
+    assert dummy._structural_wholes is ws
+
+    dummy.wholeSpace = None
+    assert dummy.propertySpace is None
+    assert dummy._structural_wholes is None
+    assert dummy.wholeSpace is None
