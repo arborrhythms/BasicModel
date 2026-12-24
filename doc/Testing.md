@@ -20390,3 +20390,16 @@ Branch `int/item09-final-wrapup` off `origin/main` (`711773fd70`):
 - **ArborStudio paired `B=48 S=4`, `fourCortices=true`, 10-brick `--prewarm-native --require-warm` (`43e272a294`, `0` graphs / `0` program rebuilds / `0` warm MLX rebuilds):**
   - `make speed_gate` (`MTM_TREE=0`): **PASS** — `B0` **`310.78 w/s`** (`993` w / `3.195 s`), **`STEADY` `265.55 w/s`** (`8,859` w / `33.361 s`; floor `253.24 w/s`, best stays `266.57`), avg `exec=1.931 s`, avg **`out=1.775 s`**, max `mlx_pk=3,950.7 MiB`, max `alloc=3,016.3 MiB`, max `drv=7,991.9 MiB`.
   - `BASICMODEL_MTM_TREE=1`: `B0` **`309.00 w/s`** (`993` w / `3.214 s`), **`STEADY` `259.29 w/s`** (`8,859` w / `34.166 s`; `-2.4%` vs `MTM_TREE=0`), avg `exec=1.953 s`, avg `out=1.843 s`, max `mlx_pk=3,962.1 MiB`, max `alloc=3,020.3 MiB`, max `drv=7,992.0 MiB`.
+
+### ArborStudio `make age_gate speed_gate` for `codex/item09-close-discrimination-and-500ws` (`63e343c3fd`, 2026-12-23)
+
+Integrated `origin/codex/item09-close-discrimination-and-500ws` (`e432ebc885`) onto `origin/main` (`2aa89ecf36`) with zero merge conflicts (and fixed 1 `SimpleNamespace` mock in `test/test_item09_projection.py:239` from `languageSpace` to `attention.control` to match `43e272a294`):
+
+- **Local CPU suite & repo gates:** **`258 passed, 1 skipped`** before the mock fix; `test/test_item09_projection.py` **`12 passed in 17.85s`** after.
+- **ArborStudio `make age_gate` (`63e343c3fd`):** **PASS** (`189.73 s`, `achieved_age=1.0`, `passed=true`, `status=exhausted`, `next_barrier={"age": 1.5, "measures": ["Felix"], "status": "failed"}`, `speed=1.286`, `chart_speed=4.749`, `one word 8/8`, `recognise a form 8/8`, `test_echo_a_word_with_its_own_look 19/19`, `Felix 10/11`).
+- **ArborStudio `make speed_gate` (`63e343c3fd`):** **PASS** (`0` graphs, `0` program rebuilds, `0` warm MLX rebuilds; cleared `253.24 w/s` floor):
+  - `B0`: **`311.13 w/s`** (`993` w / `3.192 s`, `rebuilt=False`)
+  - **`STEADY` (`B1–B9`):** **`264.40 w/s`** (`8,859` w / `33.506 s`; overall `233.41 w/s` across `9,852` w / `42.208 s`)
+  - `B1–B9` avg `exec=1.940 s`, avg `out=1.783 s`, max `mlx_pk=3,957.6 MiB`, max `alloc=3,018.2 MiB`, max `drv=7,992.1 MiB`
+  - `SPEED_GATE_BEST_WPS` remains `266.57` (floor `253.24 w/s`).
+- **Local 24 GiB MPS 120-brick soak test (`2aa89ecf36`, `B=8 S=4`, `MODEL_COMPILE=none`, `bf16`, `fourCortices=true`, `0.50/0.40` watermark):** **`SOAK_EXIT=0`** (`781 s`, `19,536` words / `3,840` sentences, `0` graphs, `all_finite_recon=True`). Steady throughput flat (`B1–10 29.98 w/s`, `B55–64 31.90 w/s`, `B110–119 31.66 w/s`), `alloc` flat (`1,100.9–1,150.4 MiB`), `driver` flat (`7,573.6–7,749.6 MiB`), RSS stabilized (`1,211 MiB` mid → `1,605 MiB` end, `2,316 MiB` peak). *(Note: startup `SigmaPiOperator.initialize_frame` peaked at `6.24 GiB`, `20 MiB` above the `0.35` watermark on this 24 GiB Mac; ran cleanly at `0.50/0.40`.)*

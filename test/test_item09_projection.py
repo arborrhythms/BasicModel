@@ -236,7 +236,7 @@ def test_projected_stream_contributes_no_world_error_alongside_waking_stream(mon
     source[..., 1] = 0.
     receipts = []
     owner = NS(order_zero=NS(nOutput=3))
-    model = NS(training=True, no_backprop=True, languageSpace=NS(TREE_OPERATORS=()),
+    model = NS(training=True, no_backprop=True, attention=NS(control=NS(TREE_OPERATORS=())),
                _inverse_session=NS(active=True, receipts=receipts))
     reader = NS(model=model, _walk_state=NS(owner=owner, bank=NS(row_ids=rows)))
     before = NS(observed=None, current=source.squeeze(2).transpose(0, 1))
