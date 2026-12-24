@@ -20725,3 +20725,15 @@ passed 188/188 in 24.76 s. It covered `test_push_gate.py`,
 `test_doc_links.py`, `test_document_covers.py` and
 `test_item135_symbol_access.py`. The complete repository suite was
 collected during migration and was not run in full.
+
+### ArborStudio integration gate receipt (`1432f715d5`, 2026-12-23)
+
+Ran on `int/item09-closeout` (`1432f715d5`, fast-forwarded from `4b01290a64` merging `origin/codex/item09-closeout-and-500ws`).
+
+- **Local CPU verification:** `test_push_gate.py test_doc_links.py test_document_covers.py test_item135_symbol_access.py test_item09_attention.py test_item09_projection.py test_item09_phases.py test_mtm_tree.py test_operator_catalogue.py test_operator_tiers.py` → **`263 passed in 61.44s`**.
+- **ArborStudio `make -o .venv/.installed-bin age_gate speed_gate`** (`mps bf16`, `0.35/0.30` watermark, `--four-cortices`, `MLX_MAX_FUSE_DISTANCE=8`, `BASICMODEL_MLX_SUPERSTEP=4`, `BASICMODEL_MLX_EVAL_EVERY=16`, `BASICMODEL_MLX_LAYOUT_CAPACITY=64`, `SPEED_GATE_PYTHONPATH=/private/tmp/arbor-mx:bin:test`, floor `253.24 w/s` = 95% of `266.57 w/s`): **`EXIT=0`**.
+  - **`age_gate`**: **PASS** — `achieved_age=1.0`, `speed=1.2143`, `chart_speed=4.4883`, `wall_seconds=198.76s`, `next_barrier: age 1.5 Felix`.
+  - **`speed_gate`**: **PASS** — **`STEADY: 263.86 w/s`** (`8,859` words in `33.575s`, 9 bricks; overall `255.18 w/s`, `9,852` words / `1,920` sentences in `38.608s`, `100.0%` word units). `0` graphs, `0` program rebuilds, `0` warm MLX rebuilds.
+  - **B0–B9 (w/s):** `309.77 / 284.93 / 266.73 / 242.57 / 272.47 / 257.79 / 267.26 / 263.81 / 261.78 / 260.95`.
+  - **Warm B1–9 means:** `seconds=3.731s`, `execute_s=1.941s` (`caller_execute_s=1.147s`, `scan_ms=16.31ms/tick`), `outside_execute_s=1.789s`, `prepare_s=0.135s` (`0.156–0.218s` on B1–6, `0.011s` on B7–9), `admit_cpu_s=0.073s`, `process_cpu_s=2.715s`, `caller_cpu_s=2.010s`, `mlx_peak_mib_max=3,950.0 MiB`, `alloc_max=3,014.3 MiB`, `driver_max=9,007.9 MiB`. Prewarm `118.93s`.
+  - No `SPEED_GATE_BEST_WPS` ratchet (`263.86 < 266.57`).
