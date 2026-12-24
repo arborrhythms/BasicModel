@@ -212,3 +212,31 @@ def test_terminal_share_only_changes_the_grammar_witness():
     options = torch.tensor([[[0., .5]], [[1., .25]]])
     delegated = decision._replace(options=options).prices(actions, goals, .125, terminal=end)
     assert torch.equal(delegated, torch.tensor([[.625, .375], [.421875, .375]]))
+
+
+def test_forest_close_charges_one_round_and_leaves_simultaneous_motor_whole():
+    from types import SimpleNamespace
+    from ViterbiCredit import OnlineCredit
+    x = torch.rand(2, 4)
+    episode = torch.zeros(2, dtype=torch.long)
+    live = episode == 0
+    base = 1. / 64
+    cost = torch.full((2,), base)
+    book = OnlineCredit.empty(x, 2, 4, 0)
+    book = book.record(episode, x, episode, cost, episode, live, episode + 1)
+    network = SimpleNamespace(critic=SimpleNamespace(forest=True))
+    seen = []
+
+    def settle(net, receipt, goals, *, terminal):
+        actions, active = receipt.witnesses()
+        assert active.all()
+        seen.append(receipt.prices(actions, goals, base, terminal=terminal))
+
+    session = SimpleNamespace(cost_credit=settle, finish_online=lambda net: None)
+    losses = torch.tensor([2.78, 11.85])
+    book.close(session, network, losses, 0.)
+    prices, = seen
+    compressed = .5 * losses / (1. + losses)
+    assert torch.equal(prices[:, 0], cost + base * compressed)
+    assert torch.equal(prices[:, 1], cost + compressed)
+    assert base < prices[0, 0] < prices[1, 0] < 2 * base
