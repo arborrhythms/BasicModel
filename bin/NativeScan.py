@@ -1148,7 +1148,11 @@ class NativeRuntime:
             t = _from_mlx(mx, a)
             outputs.append(t if t.device == device else t.to(device, non_blocking=True))
         elapsed = time.perf_counter() - bound
+        # Calls into compiled MLX functions, not GPU kernel launches.
+        # The tail of a partial superstep runs one tick per call.
+        k = fn.superstep if getattr(fn, "superstep_fn", None) is not None else 1
         self.last_call = {
+            "scan_dispatches": count // k + count % k,
             "rebuilt": rebuild,
             "prepare_s": bound - start,
             "execute_s": elapsed,

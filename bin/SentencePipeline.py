@@ -40,7 +40,7 @@ def start(tree):
                           torch.zeros_like(tree[C.ROWS], dtype=torch.bool), torch.zeros_like(tick)))
 
 
-def descend(p, tree, codes, active, weight=None):
+def descend(p, tree, codes, active, weight=None, *, single=False):
     """Read committed children only. Leaves are already present at tick entry."""
     op = torch.where(active, p.tick, -1)
     previous = torch.where(active, p.previous, -1)
@@ -55,19 +55,33 @@ def descend(p, tree, codes, active, weight=None):
     parents = (valid & (links[..., 0] >= 0) & ready.gather(1, left)
                & (~pair | ready.gather(1, right)))
     fresh = ~p.cache.ready & (leaf | parents)
-    data = tree[C.BUFFER].clamp(0, 1)[..., None] * tree[C.TRUTH][:, :, None, :]
-    values = torch.where(leaf[..., None, None], data, p.cache.idea)
+    if single:
+        # Serial grammar issues at most one new node per lane. Select its
+        # address before gathering the wide code and the two idea ports.
+        # Other pending nodes keep their ready bits clear for later waves.
+        index = fresh.long().argmax(1, keepdim=True)
+        fresh = fresh & (torch.arange(n, device=links.device) == index)
+        left, right, pair, rule, rows, is_leaf = (
+            x.gather(1, index) for x in (left, right, pair, tree[C.RULE], tree[C.ROWS], leaf))
+        def read(at):
+            return C.gather(tree[C.BUFFER], at).clamp(0, 1)[..., None] * C.gather(tree[C.TRUTH], at).unsqueeze(-2)
+        def operand(at):
+            return torch.where(leaf.gather(1, at)[..., None, None], read(at), C.gather(p.cache.idea, at))
+        data, a, b = read(index), operand(left), operand(right)
+    else:
+        rule, rows, is_leaf = tree[C.RULE], tree[C.ROWS], leaf
+        data = tree[C.BUFFER].clamp(0, 1)[..., None] * tree[C.TRUTH][:, :, None, :]
+        values = torch.where(leaf[..., None, None], data, p.cache.idea)
+        a, b = C.gather(values, left), C.gather(values, right)
     width = data.size(-2)
     basis = codes[:, :width]
-    code = basis[tree[C.ROWS].clamp(0, len(basis)-1)]
+    code = basis[rows.clamp(0, len(basis)-1)]
     if basis.size(1) < width:
         code = torch.nn.functional.pad(code, (0, width-basis.size(1)))
-    rule = tree[C.RULE]
-    a = C.gather(values, left)
-    result = compose(a, C.gather(values, right), code, pair, rule == rule_id('not'), weight)
+    result = compose(a, b, code, pair, rule == rule_id('not'), weight)
     identity = (rule == rule_id('bind')) | (rule == rule_id('project'))
     result = torch.where(identity[..., None, None], a, result)
-    return Wave(p.tick, op, previous, fresh, torch.where(leaf[..., None, None], data, result))
+    return Wave(p.tick, op, previous, fresh, torch.where(is_leaf[..., None, None], data, result))
 
 
 def commit(p, wave, before, after, active):

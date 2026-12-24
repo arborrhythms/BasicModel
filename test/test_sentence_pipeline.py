@@ -169,3 +169,17 @@ def test_prepared_children_preserve_close_and_local_witness():
         assert torch.equal(x, y)
     again = evaluate(request, b.state, codes, 2, composer=layer, prepared=p.cache)
     assert not again.witness[-1].any()
+
+
+def test_single_issue_keeps_unfinished_shared_parents():
+    tree = forest()
+    codes = torch.rand(8, 4)
+    live = torch.tensor([True, True])
+    wide = narrow = pipe.start(tree)
+    for _ in range(6):
+        wave = pipe.descend(narrow, tree, codes, live, single=True)
+        assert (wave.completed.sum(-1) <= 1).all()
+        narrow = pipe.commit(narrow, wave, tree, tree, live)
+        wide = pipe.commit(wide, pipe.descend(wide, tree, codes, live), tree, tree, live)
+    assert torch.equal(wide.cache.ready, narrow.cache.ready)
+    assert torch.equal(wide.cache.idea, narrow.cache.idea)

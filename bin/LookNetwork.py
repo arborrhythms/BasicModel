@@ -473,7 +473,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
             made = ((op[..., None] == symbols.to(like.device)) & (op[..., None] >= 0)).to(like)
         # Cached types exist in the WFF arena. Never traverse the subtree
         # merely to infer an order in a legacy arena.
-        order = at(C.TYPES)[..., 0] + 1 if len(graph) > C.TYPES else torch.zeros_like(op)
+        order = at(C.TYPES)[..., 0] + 1 if len(graph) > C.TYPES and graph[C.TYPES] is not None else torch.zeros_like(op)
         operator = scalar(op >= 0) if self.operators else scalar(op + 1) / self.rows
         ordered = torch.cat((at(C.BUFFER).to(like), scalar(live), at(C.TRUTH).to(like),
             scalar(order) * .25, scalar(at(C.ROWS) + 1) / self.rows, scalar(at(C.ACTIVATIONS)),

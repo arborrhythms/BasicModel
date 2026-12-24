@@ -1820,7 +1820,8 @@ class Attends:
                 composer = getattr(getattr(self.model, 'shared_encoding', None), 'wff_composer', None)
                 def descend_previous():
                     return SentencePipeline.descend(carry.pipeline, entry, s.codebook_w, active,
-                                                    None if composer is None else composer.weight)
+                                                    None if composer is None else composer.weight,
+                                                    single=not parallel)
                 if carry.compilation is None or carry.compilation.examination is None:
                     ac, wave = self.model.attention.ascend(self, inputs.cognitive_state(
                         tail_seats=_pool_tail_of(pool_carry), bind_slots=s.bind_slots), descend_previous)
@@ -3215,7 +3216,7 @@ class Attends:
                 conceptualize=(buffer.percepts >= 0).any(-1),
                 remember=((rooted & STMChunks.closed(held_stack,
                             under=(STMChunks.gather(held_stack[STMChunks.REACH], STMChunks.root(held_stack).clamp_min(0))
-                                   if len(held_stack) > STMChunks.REACH else None), **open_cues(language)) & ~STMChunks.remembered(held_stack)
+                                   if len(held_stack) > STMChunks.REACH and held_stack[STMChunks.REACH] is not None else None), **open_cues(language)) & ~STMChunks.remembered(held_stack)
                            & (rem_carry[0] < rem_carry[REM_VALID].shape[1]))
                           if rem_carry is not None else torch.zeros_like(rooted)),
             )

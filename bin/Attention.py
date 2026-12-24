@@ -669,7 +669,10 @@ class Attention(nn.Module):
                                       located=s.bank.native_width is not None)
         snapshot_tree = WffCompiler.view(grammar[2][0], carry.compilation.cache) if carry.compilation is not None else grammar[2][0]
         if carry.pipeline is not None and carry.compilation is None:
-            snapshot_tree = WffCompiler.view(snapshot_tree, carry.pipeline.cache)
+            # The ordinary menu has no precomputed type or reach tables.
+            # Preserve its lazy lookup instead of resolving the full arena.
+            cache = carry.pipeline.cache
+            snapshot_tree = (*snapshot_tree, None, None, cache.idea, cache.ready)
         step = incoming.turn.expand_as(active) if stream_carry is None else stream_carry[-1]
         leaf = GraphPump.propose(walk, ascent, peak, snapshot_tree, arrive[0],
                                  GraphPump.pump_time(walk.model, step))
