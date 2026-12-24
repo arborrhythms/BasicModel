@@ -20244,3 +20244,16 @@ seat. The returned cue makes row 3 a surprise winner while the prior
 AC remains empty. This checks use of an existing link. It does not
 establish that training learns the link.
 CPU timing, push, documentation and symbol checks passed 192/192 in 43.70 s.
+
+### ArborStudio `make age_gate speed_gate` for `int/item09-combined-candidate` (`a5d18cca9c`, 2026-12-23)
+
+Integrated `origin/codex/item09-incremental-ac-and-sentence-pipeline` (`bf9aa37d2e`), `origin/int/item09-review-fixes` (`8382440b63`: `Cortex.ascend` canopy slice fix, `GraphPump.discrepancies` per-order empty guard, and `MemberCut.observe_ordered` preallocated ping-pong staging), and `origin/int/item09-phase3-cleanup-and-done-credit` (`1beca43785`: 12 `bin/` modules migrated off `languageSpace`/`attention_network` aliases + `OnlineCredit.scale_terminal`) onto `origin/main` (`ab371d3110`):
+
+- **Local CPU suite & repo gates (`a5d18cca9c`):** **`281 passed in 116.44s`** (14 test files covering `test_mtm_tree.py`, `test_sentence_pipeline.py`, `test_four_cortices.py`, `test_item09_phases.py`, `test_item09_attention.py`, `test_item09_hierarchy.py`, `test_item09_projection.py`, `test_member_cut_host_recurrence.py`, `test_identity_credit.py`, `test_mtm_superposition_and_triangulation.py`, `test_push_gate.py`, `test_doc_links.py`, `test_document_covers.py`, `test_item135_symbol_access.py`).
+- **Resident-CPU ring parity (`a5d18cca9c`):** `test/check_ring_parity.py --engine resident-cpu --rounds 32 --unexplained-mass --audit-sigma-steps 128` passed with exact sequential tick parity on 2 bricks in both default (`fourCortices=true`, `trial 2917947322`) and `--no-four-cortices` (`trial 3534271749`).
+- **ArborStudio `make age_gate` (`a5d18cca9c`):** **PASS** (`103.66 s`, `achieved_age=1.0`, `speed=1.351`, `chart_speed=4.477`, `one word 8/8`, `recognise a form 8/8`, `test_echo_a_word_with_its_own_look 19/19`, `Felix 10/11`).
+- **ArborStudio `make speed_gate` (`a5d18cca9c`):** **PASS** (`0` graphs, `0` program rebuilds, `0` warm MLX rebuilds; cleared `253.24 w/s` floor):
+  - `B0`: **`298.59 w/s`** (`993` words in `3.326 s`, `rebuilt=False`)
+  - **`STEADY` (`B1–B9`):** **`257.99 w/s`** (`8,859` words in `34.339 s`; overall `227.60 w/s` across `9,852` words in `43.287 s`)
+  - `B1–B9` avg `exec=1.949 s`, avg **`out=1.866 s`**, max `mlx_pk=3,957.7 MiB`, max `alloc=3,019.1 MiB`, max `drv=7,975.8 MiB`
+  - `SPEED_GATE_BEST_WPS` remains `266.57` (floor `253.24 w/s`).
