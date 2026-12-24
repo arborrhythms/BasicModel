@@ -287,7 +287,7 @@ def focus_field(field, focus, geometry, issuing, world):
     return source, delta.ne(0).any((0, 2))
 
 
-def apply(tick: Descent, request, compilation, pool=None, scorer=None, *, write_if=None):
+def apply(tick: Descent, request, compilation, pool=None, scorer=None, *, write_if=None, prepared=None):
     """Compile between ascent and descent. No grammar handle crosses this boundary."""
     import WffCompiler
     from IntensionProcess import apply as activate
@@ -297,7 +297,7 @@ def apply(tick: Descent, request, compilation, pool=None, scorer=None, *, write_
     composer = getattr(getattr(model, 'shared_encoding', None), 'wff_composer', None)
     identity = reader._walk_state.owner.mtm.superposition if scorer is not None else None
     effects = WffCompiler.evaluate(request, compilation, codes, model.wff_assignments, pool, scorer,
-                                   composer, write_if, identity)
+                                   composer, write_if, identity, prepared)
     if effects.witness is not None:
         from LocalLearning import local
         step = local(composer)
