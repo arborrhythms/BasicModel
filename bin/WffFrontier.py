@@ -68,11 +68,14 @@ def take(bank, index):
     return bank[b.reshape(-1, *([1]*(index.ndim-1))), index]
 
 
-def initial(width, device=None):
+def initial(width, device=None, *, materialize=True):
     # Two endpoints of the operator code. Columns are the left, right,
     # product and unary coefficients. Start at the previous response.
-    return torch.tensor([[.5, .25, .25, .5], [.625, .125, .25, 1.]],
-                        device=device).unsqueeze(-1).repeat(1, 1, width)
+    endpoints = torch.tensor([[.5, .25, .25, .5], [.625, .125, .25, 1.]],
+                             device=device).unsqueeze(-1)
+    # Trainable coefficients need distinct storage. Fixed coefficients
+    # broadcast directly across the width in the native scan.
+    return endpoints.expand(2, 4, width).clone() if materialize else endpoints
 
 
 class Composer(torch.nn.Module):
@@ -88,7 +91,7 @@ class Composer(torch.nn.Module):
 
 def compose(left, right, code, pair, negate, weight=None):
     if weight is None:
-        weight = initial(left.size(-2), left.device)
+        weight = initial(left.size(-2), left.device, materialize=False)
     key = code.to(weight).clamp(0, 1)
     a, b, p, u = torch.lerp(weight[0], weight[1], key.unsqueeze(-2)).unbind(-2)
     binary = a[..., None]*left + b[..., None]*right + p[..., None]*(left*right)
