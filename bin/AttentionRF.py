@@ -243,7 +243,7 @@ class Cortex(nn.Module):
         # The upper slice has its own patch boundaries. Wide candidate
         # products retain the original single reduction in finish().
         full = torch.cat(fields, 1)
-        canopy = self.select(full, mass, self.rows - self.canopy)
+        canopy = self.select(full, full.sum(-1)[:, -self.canopy:], self.rows - self.canopy)
         gathered = slots.unflatten(1, (-1, K))
         learned = self.read.project(full.flatten(1), gathered=gathered)
         return full, canopy, surprise, learned, gathered

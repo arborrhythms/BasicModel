@@ -28,3 +28,32 @@ def test_host_result_returns_on_the_training_device():
     for ours, theirs in zip(got, expected):
         assert ours.device.type == device.type and ours.dtype == theirs.dtype
         assert torch.equal(ours.cpu(), theirs)
+
+
+def test_ping_pong_host_buffers_alternate_reuse_and_resize():
+    bufs = MemberCut._PingPongHostBuffers()
+    cpu = torch.device('cpu')
+    t0 = tile(units=10, members=8, rows=3, width=4)
+    t1 = tile(units=10, members=8, rows=3, width=4)
+    t2 = tile(units=10, members=8, rows=3, width=4)
+    t3 = tile(units=14, members=8, rows=3, width=4)
+
+    out0 = bufs.run(t0, .05, .99, cpu)
+    in0_ptrs = [x.data_ptr() for x in bufs._host_in[0]]
+    out0_ptrs = [x.data_ptr() for x in out0]
+
+    out1 = bufs.run(t1, .05, .99, cpu)
+    out1_ptrs = [x.data_ptr() for x in out1]
+    assert all(a != b for a, b in zip(out0_ptrs, out1_ptrs))
+
+    out2 = bufs.run(t2, .05, .99, cpu)
+    assert [x.data_ptr() for x in bufs._host_in[0]] == in0_ptrs
+    assert [x.data_ptr() for x in out2] == out0_ptrs
+    for ours, theirs in zip(out2, MemberCut._observe_ordered(t2, .05, .99)):
+        assert torch.equal(ours, theirs)
+
+    # Shape change resizes cleanly on slot 1 without disturbing exact results.
+    out3 = bufs.run(t3, .05, .99, cpu)
+    for ours, theirs in zip(out3, MemberCut._observe_ordered(t3, .05, .99)):
+        assert ours.shape == theirs.shape
+        assert torch.equal(ours, theirs)
