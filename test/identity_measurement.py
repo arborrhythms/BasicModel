@@ -547,7 +547,7 @@ if __name__=='__main__':
     parser.add_argument('--unexplained-mass',action='store_true')
     parser.add_argument('--stage5', choices=('cost','bind'))
     parser.add_argument('--two-way-pump', action=argparse.BooleanOptionalAction, default=False)
-    parser.add_argument('--four-cortices', action='store_true')
+    parser.add_argument('--four-cortices', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--attention-heads', type=int, default=None)
     parser.add_argument('--normalize-concepts', action='store_true')
     parser.add_argument('--seed',type=int)

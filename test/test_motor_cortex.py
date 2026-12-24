@@ -415,7 +415,7 @@ def _spoken(tmp_path, monkeypatch, *, declined, act, architecture=None):
 
 
 @pytest.mark.usefixtures('taught_models')
-@pytest.mark.parametrize('architecture', [None, {'fourCortices': 'true'}])
+@pytest.mark.parametrize('architecture', [{'fourCortices': 'false'}, {'fourCortices': 'true'}])
 def test_silence_is_an_act_that_puts_out_zeros(tmp_path, monkeypatch, architecture):
     """Alec, 2026-12-22: "Silence should be produced by outputting zeros, not
     by a global power parameter", and where silence is wanted "we should not

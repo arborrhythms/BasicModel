@@ -401,3 +401,22 @@ def test_addressed_motor_local_credit_matches_binary_loss_gradient():
         change = session.changes[p]['A']
         torch.testing.assert_close(change, -SELECTION_SCALE * p.grad)
         assert not change[[0, 6, 8]].any()
+
+
+def test_default_summit_and_explicit_legacy_reader(tmp_path, monkeypatch):
+    from test_item18_expect import lesson
+    from AttentionRF import Cortex
+    for name, flags in [('default', {}), ('legacy', {'fourCortices': 'false'})]:
+        root = tmp_path / name
+        root.mkdir()
+        model = lesson(root, monkeypatch, 'look enqueue act done', architecture_overrides=flags)
+        try:
+            net = model.attention.network
+            assert net.sigma_pi_critic
+            if name == 'default':
+                assert isinstance(net.cortex, Cortex)
+                assert model.two_way_pump and model.rounds_per_unit == 2
+            else:
+                assert net.cortex is None and model.rounds_per_unit == 4
+        finally:
+            model.End()

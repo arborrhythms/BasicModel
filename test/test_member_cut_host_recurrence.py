@@ -1,5 +1,4 @@
 """On Metal the ordered member recurrence runs on the host and returns to the device."""
-import pytest
 import torch
 
 import MemberCut
@@ -20,11 +19,12 @@ def test_the_cpu_recurrence_is_the_one_function():
         assert torch.equal(ours, theirs)
 
 
-@pytest.mark.skipif(not torch.backends.mps.is_available(), reason='needs a Metal device')
-def test_metal_returns_the_host_result_on_the_device():
+def test_host_result_returns_on_the_training_device():
+    from util import TheDevice
+    device = torch.device(TheDevice.get())
     tensors = tile()
-    expected = MemberCut._observe_ordered(tensors, .05, .99)
-    got = MemberCut.observe_ordered([x.to('mps') for x in tensors], .05, .99)
+    expected = MemberCut._observe_ordered([x.cpu() for x in tensors], .05, .99)
+    got = MemberCut.observe_ordered([x.to(device) for x in tensors], .05, .99)
     for ours, theirs in zip(got, expected):
-        assert ours.device.type == 'mps' and ours.dtype == theirs.dtype
+        assert ours.device.type == device.type and ours.dtype == theirs.dtype
         assert torch.equal(ours.cpu(), theirs)

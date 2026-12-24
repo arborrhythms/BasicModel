@@ -8,7 +8,6 @@ bound to that object for the discourse, in MTM; (3) that object bound to
 sleep and a reload. Each is a stage of ``AssessmentStages`` and a lesson of
 ``TeachingMaterials``; each test below runs a fresh ``MM_early`` student.
 """
-import pytest
 import torch
 
 CONFIG = 'data/MM_early.xml'
@@ -94,10 +93,6 @@ def test_perceive_recognizes_a_known_intensity_object():
         model.End()
 
 
-@pytest.mark.xfail(reason='goal: no runtime step binds an indexical to the object perceived with it. '
-                          'GroundedSequence.observed yields no cue for a frame that carries a word and a '
-                          'scalar together, and reading such a frame writes no MTM bind link '
-                          '(mtm.bind_links.link_valid stays empty); no word is treated as an indexical.')
 def test_this_is_bound_to_the_perceived_object_in_mtm():
     from probe_concept_movement import student
     from TeachingMaterials import indexical_lessons, show_objects
