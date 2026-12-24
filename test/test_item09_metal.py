@@ -47,7 +47,22 @@ def test_hardware_cases_share_the_run_trial(tmp_path):
         for flag in ('--seed', '--trial'):
             if flag in command:
                 assert command[command.index(flag) + 1] == trial
-    assert {key for key, _ in cells()} == {f'1{i:03b}' for i in range(8)}
+    assert {key for key, _ in cells()} == {'1100', '1101', '1110', '1111'}
+
+
+def test_single_pump_stage_matrix():
+    from verify_opt_in_stages import commands
+    import secrets
+    trial = secrets.randbits(32)
+    jobs = dict(commands(trial, [4], 2, False))
+    stages = {name: argv for name, argv in jobs.items() if argv[0] == 'test/bench_tree_pump.py'}
+    assert set(stages) == {f'{name}-b4' for name in ('base', 'placement', 'sensory', 'combined')}
+    for name, argv in stages.items():
+        assert argv[argv.index('--seed') + 1] == str(trial)
+        assert '--sigma-pi-cost-critic' in argv
+        assert not {'--project-on-demand', '--issue-mode'}.intersection(argv)
+        assert ('--sensory-field' in argv) == (name in ('sensory-b4', 'combined-b4'))
+        assert ('--activation-placement' in argv) == (name in ('placement-b4', 'combined-b4'))
 
 
 def test_tree_flags_are_read_before_recording_and_refresh_between_bricks(monkeypatch):

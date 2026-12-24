@@ -471,11 +471,16 @@ def _ensure_grad_anchors(device, dtypes=(torch.float32, torch.float16, torch.bfl
     if dev.type == "cuda" and not torch.cuda.is_available():
         return                                  # policy tests fake the device
     for dtype in dtypes:
-        key = (dev.type, dtype)                  # one anchor per device type
+        key = (dev.type, dtype)
         if key not in _GRAD_ANCHORS:
             try:
-                _GRAD_ANCHORS[key] = torch.zeros(
-                    (), dtype=dtype, device=dev, requires_grad=True)
+                # A single shared scalar makes Inductor accumulate all carry
+                # gradients in one Metal kernel (31 inputs plus its output
+                # exceeds the 31-buffer limit). Partition only these dummy
+                # leaves, leaving model inputs and their gradients intact.
+                _GRAD_ANCHORS[key] = tuple(
+                    torch.zeros((), dtype=dtype, device=dev, requires_grad=True)
+                    for _ in range(4 if dev.type == "mps" else 1))
             except (RuntimeError, AssertionError):
                 return                          # created lazily on first use
 
@@ -549,15 +554,15 @@ def _carries_with_grad(carries):
     for c in carries:
         if torch.is_tensor(c) and c.is_floating_point() and not c.requires_grad:
             key = (c.device.type, c.dtype)
-            anchor = _GRAD_ANCHORS.get(key)
-            if anchor is None:
+            anchors = _GRAD_ANCHORS.get(key)
+            if anchors is None:
                 if torch.compiler.is_compiling():
                     raise RuntimeError(
                         "no grad anchor for %s %s: call _ensure_grad_anchors "
                         "before compiling" % (c.device, c.dtype))
                 _ensure_grad_anchors(c.device, (c.dtype,))
-                anchor = _GRAD_ANCHORS[key]
-            c = c + anchor
+                anchors = _GRAD_ANCHORS[key]
+            c = c + anchors[len(out) % len(anchors)]
         out.append(c)
     return tuple(out)
 
@@ -1317,8 +1322,11 @@ class TensorPeerWhilePipeline:
         n_cs_lang_state = len(cs_lang_state)
 
         def _restore(items, shapes):
-            return tuple(
-                item.reshape(shape) for item, shape in zip(items, shapes))
+            # In while-loop backward a checkpoint is a slice at a symbolic
+            # tick. A zero-width view would guard on its storage offset
+            # despite reading no elements. Give empty carries fresh storage.
+            return tuple(item.new_empty(shape) if 0 in shape else item.reshape(shape)
+                         for item, shape in zip(items, shapes))
 
         def _unpack(flat):
             offset = 0
@@ -23366,6 +23374,10 @@ class BasicModel(BaseModel):
         sentence_end_mask = isp._sentence_end_mask.to(dtype=torch.bool)
         intermediate_end_mask = torch.zeros_like(active)
         sentence_transactions = bool(getattr(self, '_sentence_ends', False))
+        if not sentence_transactions:
+            # Standalone arrivals have no Pump tick to reduce a full
+            # incoming vine. Check the contract before the first push.
+            self._compose_admission(active.any(1, keepdim=True))
         sentence_ids = torch.where(active, torch.zeros_like(active, dtype=torch.long),
                                    torch.full_like(active, -1, dtype=torch.long))
         commit_mask = getattr(isp, "_word_last_slot_mask", None)

@@ -439,6 +439,27 @@ def _form_cover(padded, spellings, positions):
     return cover
 
 
+def _metal_form_cover(amounts, spellings):
+    """Detached float32 byte reconstruction, with a bounded start buffer."""
+    from MetalNumerics import shader
+    kernels = shader('form_cover')
+    batch, positions, _ = amounts.shape
+    forms, length = spellings.shape
+    out = amounts.new_empty(batch, forms, positions)
+    if not out.numel():
+        return out
+    # The full cover is needed by the original ordered matrix product.
+    # Tile only the temporary, keeping batches contiguous for the shader.
+    step = max(1, (1 << 22) // (forms * positions))
+    rows = spellings.contiguous()
+    for block, cover in zip(amounts.split(step), out.split(step), strict=True):
+        starts = torch.empty_like(cover)
+        grid = [positions, forms, len(block)]
+        kernels.form_starts(starts, block.contiguous(), rows, length, threads=grid)
+        kernels.form_extent(cover, starts, rows, length, threads=grid)
+    return out
+
+
 def content(amounts, byte_codes, spellings, form_codes):
     """The content at each place of graded bytes ``amounts`` ``[B, P, 256]``
     (§19.135, 4): the ``.what`` codes ``byte_codes`` ``[256, what]`` of the
@@ -453,6 +474,11 @@ def content(amounts, byte_codes, spellings, form_codes):
     if not Fn:
         return out
     B, P, _ = amounts.shape
+    if (not torch.compiler.is_compiling() and not torch.is_grad_enabled()
+            and amounts.device.type == 'mps' and amounts.dtype == torch.float32
+            and amounts.shape[-1] == 256 and spellings.dtype == torch.long):
+        cover = _metal_form_cover(amounts, spellings)
+        return out + cover.transpose(1, 2) @ form_codes
     # Places last so an offset reads its own contiguous slice. Keep the
     # vocabulary summation in its original order, even across work blocks.
     # Pad directly into the byte-major layout instead of keeping two

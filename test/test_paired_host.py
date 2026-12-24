@@ -183,3 +183,25 @@ def test_lowering_counts_include_logical_panel_bytes():
     assert counts['cat'] == counts['stack'] == 1
     assert counts['cat_bytes'] == 2 * x.numel() * x.element_size()
     assert counts['stack_bytes'] == 3 * x.numel() * x.element_size()
+
+
+@pytest.mark.parametrize('device', ['cpu'] + (['mps'] if torch.backends.mps.is_available() else []))
+def test_byte_form_extent_matches_ordered_products_and_sums(device):
+    from FieldReverse import content, _metal_form_cover
+    # A repeated spelling, padding and a run longer than the input.
+    for batch, positions, count, length in [(3, 7, 12, 9), (9, 513, 1024, 8)]:
+        amounts = torch.rand(batch, positions, 256, device=device)
+        forms = torch.randint(0, 256, (count, length + 1), device=device)[:, :length]
+        forms[0, 1:] = -1
+        forms[1] = 3
+        forms[2, 3:] = -1
+        codes = torch.rand(256, 8, device=device)
+        vectors = torch.rand(count, 8, device=device)
+        with torch.enable_grad():
+            expected = content(amounts, codes, forms, vectors)
+        with torch.no_grad():
+            assert torch.equal(content(amounts, codes, forms, vectors), expected)
+            if device == 'mps':
+                padded = torch.nn.functional.pad(amounts.transpose(1, 2), (0, length)).contiguous()
+                assert torch.equal(_metal_form_cover(amounts, forms),
+                                   _form_cover(padded, forms, positions))
