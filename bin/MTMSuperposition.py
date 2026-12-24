@@ -636,6 +636,11 @@ class MTMTree(NamedTuple):
     mass: torch.Tensor
     seat: Optional[torch.Tensor]
 
+    def waking(self, simulated):
+        """Exclude imaginary evidence and requests from the shared chain snapshot."""
+        mask = simulated[:len(self.rows), None, None]
+        return self._replace(valid=self.valid & ~mask)
+
     def messages(self, activity, valid, *, bind=None, gain=1.):
         # All chains see the same input. A shared child cannot relay a
         # newly received message to another chain in this tick.

@@ -1778,6 +1778,9 @@ class Attends:
                                 lane_active_hist, lane_seg_hist, next_sent_rounds)
             return rounds, inputs, grammar, slots, buffer, stream_carry, next_cur_live
 
+        cortex = getattr(s.attention_network, 'cortex', None)
+        routes = cortex.prepare_routes() if cortex is not None and cortex.incremental else None
+
         def _body_step(loop_state, *, write_if=None, has_stroke=True, first=None, observation=None):
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry, viterbi_carry, stream_carry = loop_state
             cur_live = (
@@ -1810,16 +1813,18 @@ class Attends:
             inputs, ascent = self._pump_up(state, incoming, inputs, carry, grammar[2][0], cur_live,
                 None if stream_carry is None else stream_carry[0], active,
                 (carry.seed, place))
-            ac = mtm_tree = None
-            cortex = getattr(s.attention_network, 'cortex', None)
-            if (cortex is not None and (cortex.incremental or cortex.mtm_tree)
-                    and (carry.compilation is None or carry.compilation.examination is None)):
-                # A simulated view can still replace the field at the Summit.
-                cognitive = inputs.cognitive_state(
+            ac = mtm_tree = summit_inputs = None
+            if cortex is not None and (cortex.incremental or cortex.mtm_tree):
+                summit_inputs = self.model.attention.examine(self, inputs, carry)
+                cognitive = summit_inputs.cognitive_state(
                     tail_seats=_pool_tail_of(pool_carry), bind_slots=s.bind_slots)
                 if cortex.mtm_tree:
                     mtm_tree = self.model.mtm.superposition.attach(cognitive)
-                ac = self.model.attention.ascend(self, cognitive, tree=mtm_tree)
+                    if mtm_tree is not None and carry.compilation is not None:
+                        page = carry.compilation.examination
+                        if page is not None:
+                            mtm_tree = mtm_tree.waking(page.image.simulated)
+                ac = self.model.attention.ascend(self, cognitive, tree=mtm_tree, routes=routes)
             if observation is not None:
                 banks, observations = observation
                 for op in banks:
@@ -1832,7 +1837,7 @@ class Attends:
                 grammar = GraphTree.finish(self.model, grammar, carry.node, place, ascent, carry.seed)
             eligible, peak, snapshot_tree, step, leaf, scheduled = self.model.Summit(
                 self, ascent, state, incoming, inputs, slots, grammar, buffer, carry,
-                parallel, stream_carry, arrive, active, cur_live, pool_carry, rem_carry, ac)
+                parallel, stream_carry, arrive, active, cur_live, pool_carry, rem_carry, ac, summit_inputs)
             rounds, left, kind, rows, rule, pushing, tree, step_failed, reverse, encoded, acting_now = scheduled[:11]
             turn = state.taken.reshape(1)
             if local_costs:

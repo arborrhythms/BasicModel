@@ -194,17 +194,31 @@ class Cortex(nn.Module):
         record = torch.cat((poles, address[..., None], strength[..., None]), -1)
         return torch.where(strength[..., None] > 0, record, 0.).flatten(1)
 
-    def ascend(self, current, prior, *, beta=0.1, alpha=0.0):
+    def prepare_routes(self):
+        """Resolve the frozen port layout before any order needs its values.
+
+        Keep this plan local to one pump loop. Port adoption can change
+        physical addresses at publication, even when shapes stay the same.
+        """
+        addresses = self.read.rf_indices.flatten()
+        start = 0
+        routes = []
+        for width in self.order_caps:
+            if width:
+                local = addresses - 2 * start
+                routes.append((width, local.clamp(0, 2 * width - 1),
+                               (local >= 0) & (local < 2 * width)))
+                start += width
+        return routes
+
+    def ascend(self, current, prior, *, beta=0.1, alpha=0.0, routes=None):
         """Fold settled orders in physical address order, retaining a split patch."""
         from SensoryField import combine_top_down, world_weight
         patch = (self.rows + self.regions - 1) // self.regions
         fields, winners = [], []
-        addresses = self.read.rf_indices.flatten()
         slots = None
         start = 0
-        for width in self.order_caps:
-            if not width:
-                continue
+        for width, local, belongs in (self.prepare_routes() if routes is None else routes):
             stop = start + width
             world = current[:, start:stop].detach().float()
             mind = prior[:, start:stop].detach().float()
@@ -213,10 +227,8 @@ class Cortex(nn.Module):
             # A newly published edge can point into any order. Fill its
             # original port in place in the logical K-wide layout, keeping
             # duplicates, both poles and the final summation order.
-            local = addresses - 2 * start
-            part = field.flatten(1).index_select(1, local.clamp(0, 2 * width - 1))
-            slots = torch.where((local >= 0) & (local < 2 * width), part,
-                                0. if slots is None else slots)
+            part = field.flatten(1).index_select(1, local)
+            slots = torch.where(belongs, part, 0. if slots is None else slots)
             mass = field.sum(-1)
             score = (world - mind).abs().sum(-1) + field.amin(-1) + (mass - 1.).relu()
             offset = start % patch

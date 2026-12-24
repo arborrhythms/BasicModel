@@ -133,3 +133,22 @@ def test_carried_bind_cue_changes_the_next_ac_winner():
     assert after.symbols[0, 3].tolist() == [1., 0.]
     assert (returning[2].view(-1, 4)[:, 2] == 4 / 64).any()
     assert not blank.symbols.any()
+
+
+def test_examined_lane_is_isolated_while_waking_peer_uses_chain_both_ways():
+    from GraphPump import summon
+    sup = linked()
+    for bank in (sup.chain_active, sup.part_valid, sup.part_concept_row, sup.part_mass):
+        bank[1].copy_(bank[0])
+    cog = CognitiveState.from_open(torch.zeros(2, 6, 2))
+    cog.symbols[:, 5, 0] = 1.
+    tree = sup.attach(cog).waking(torch.tensor([True, False]))
+    observed = tree.ascend(cog)
+    assert observed.symbols[:, 0, 0].tolist() == [0., .5]
+    geom = Geometry(torch.arange(6), torch.ones(6, dtype=torch.bool), torch.arange(6))
+    request, named = summon(cog.symbols.transpose(0, 1), cog.symbols, geom,
+                            torch.ones(2, dtype=torch.bool), tree=tree)
+    assert named.all()
+    assert request[0, :, 0, 0].tolist() == [0., .5]
+    assert not cog.symbols[:, 0].any()
+    assert sup.part_valid[:, 0].all()

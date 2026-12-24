@@ -606,13 +606,13 @@ class Attention(nn.Module):
         from CognitiveState import CognitiveState
         return CognitiveState(**fields)
 
-    def ascend(self, walk, cognitive, *, tree=None):
+    def ascend(self, walk, cognitive, *, tree=None, routes=None):
         """Finalize conceptual orders after the last cross-order MTM contribution."""
         cognitive = (walk.model.mtm.summit_coactivate(cognitive) if tree is None
                      else tree.ascend(cognitive))
         if not self.network.cortex.incremental:
             return cognitive, None
-        fields = self.network.cortex.ascend(*cognitive.conceptual_fields(),
+        fields = self.network.cortex.ascend(*cognitive.conceptual_fields(), routes=routes,
             beta=walk.model.expectation_beta, alpha=float(getattr(walk.model, 'attention_alpha', 0.0)))
         return cognitive, fields
 
@@ -661,8 +661,24 @@ class Attention(nn.Module):
             prepared = (hidden, contact) if critic else (None, hidden, contact)
         return encoded, prepared, highlight, hidden
 
+    @staticmethod
+    def examine(walk, inputs, carry):
+        """Select a transient Summit field before AC, never overwrite waking inputs."""
+        s = walk._walk_state
+        reading = inputs
+        if carry.compilation is not None and carry.compilation.examination is not None:
+            from HostReads import free
+            page = carry.compilation.examination
+            if not free(page.image.simulated) or page.image.simulated.any():
+                hypothetical = page.read(s.owner, s.bank.row_ids)
+                field = torch.where(hypothetical.simulated[:, None, None],
+                                    hypothetical.field.to(inputs.current), inputs.current)
+                # Visible to this single choice, never the waking pump or its receipts.
+                reading = inputs.with_cognitive(inputs.cognitive_state().with_symbols(field))
+        return reading
+
     def step(self, walk, ascent, state, incoming, inputs, slots, grammar, buffer,
-                carry, parallel, stream_carry, arrive, active, cur_live, pool_carry, rem_carry, ac=None):
+                carry, parallel, stream_carry, arrive, active, cur_live, pool_carry, rem_carry, ac=None, reading=None):
         """Choose on the incoming STM. Descent commits the next attention."""
         import GraphPump
         import WffCompiler
@@ -677,16 +693,8 @@ class Attention(nn.Module):
         step = incoming.turn.expand_as(active) if stream_carry is None else stream_carry[-1]
         leaf = GraphPump.propose(walk, ascent, peak, snapshot_tree, arrive[0],
                                  GraphPump.pump_time(walk.model, step))
-        reading = inputs
-        if carry.compilation is not None and carry.compilation.examination is not None:
-            from HostReads import free
-            page = carry.compilation.examination
-            if not free(page.image.simulated) or page.image.simulated.any():
-                hypothetical = page.read(s.owner, s.bank.row_ids)
-                field = torch.where(hypothetical.simulated[:, None, None],
-                                    hypothetical.field.to(inputs.current), inputs.current)
-                # Visible to this single choice, never the waking pump or its receipts.
-                reading = inputs.with_cognitive(inputs.cognitive_state().with_symbols(field))
+        if reading is None:
+            reading = self.examine(walk, inputs, carry)
         scheduled = walk._choose_round(state, incoming, reading, snapshot_tree, slots, grammar,
             buffer, pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live,
             concept_ready=(peak.row >= 0) & (step > 0), leaf=leaf,
