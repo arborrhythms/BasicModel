@@ -19,6 +19,23 @@ def measured_rows():
     return json.loads((DATA / 'lessons/age-chart.json').read_text())
 
 
+def next_barrier(assessment):
+    """Name the next chart group without presenting it or predicting failure."""
+    age = assessment.get('age')
+    if age is None:
+        return None
+    upcoming = [row for row in measured_rows() if row['age'] > age]
+    if not upcoming:
+        return None
+    years = upcoming[0]['age']
+    outcomes = {row['measure']: row['status'] for row in assessment['rows']}
+    measures = [row['measure'] for row in upcoming if row['age'] == years
+                and outcomes.get(row['measure']) != 'passed']
+    statuses = {outcomes.get(name, 'unassessed') for name in measures}
+    return dict(age=years, measures=measures,
+                status=next(iter(statuses)) if len(statuses) == 1 else 'mixed')
+
+
 def xor_mse_bar():
     return next(row['maximum_mse'] for row in measured_rows() if row['measure'] == 'exclusive or')
 

@@ -916,13 +916,14 @@ def _attained_age(rows):
 # The chart presents its own batch sizes on a model whose training bricks
 # may already have a fixed compiled width.
 @torch.compiler.set_stance('force_eager')
-def assess_age(model, *, all_rows=True, synthetic_seed=None, sustained_speed=False,
+def assess_age(model, *, all_rows=True, through_age=None, synthetic_seed=None, sustained_speed=False,
                sustained_duration=SUSTAINED_SPEED_SECONDS, corpus_manifest=None):
     """Assess this instance without training. Only this function awards an age.
 
     The full report measures higher abilities even after a lower row fails.
     With all_rows=False, stop after the first disqualifying age group. The
     age awarded is identical for the same observations of that prefix.
+    A gate can cap presentation at a complete age group with through_age.
     """
     from itertools import groupby
     from AgeChart import chart, synthetic_chart
@@ -932,6 +933,8 @@ def assess_age(model, *, all_rows=True, synthetic_seed=None, sustained_speed=Fal
     rows = []
     presentations = chart() if synthetic_seed is None else synthetic_chart(synthetic_seed)
     for years, group in groupby(presentations, key=lambda row: row[0]):
+        if through_age is not None and years > through_age:
+            break
         first = len(rows)
         for _, name, cases in group:
             if name == 'exclusive or':

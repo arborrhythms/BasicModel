@@ -1359,7 +1359,7 @@ class Teacher:
                     counted_scenes=cls.score(model, counted_scenes('validation')))
 
     @classmethod
-    def save_certified_checkpoint(cls, model, directory, age, fresh):
+    def save_certified_checkpoint(cls, model, directory, age, fresh, *, through_age=None):
         """Publish only after a new student reproduces the age from disk."""
         candidate = directory / 'candidate.ckpt'
         cls.save_checkpoint(model, candidate)
@@ -1370,7 +1370,7 @@ class Teacher:
                 raise ValueError('checkpoint could not be restored')
             if restored.age.item() != restored.age.new_tensor(age).item():
                 raise ValueError('restored age differs from the assessed age')
-            verified = cls.assess_age(restored, all_rows=False)
+            verified = cls.assess_age(restored, all_rows=False, through_age=through_age)
             path = None
             if verified['age'] == age:
                 path = directory / f'age-{age:.2f}.ckpt'
@@ -1476,8 +1476,9 @@ class Teacher:
                 report['attempts'] = dict(attempts)
                 report['resumed_attempts'] = previous_attempts
             best = 0.
+            ceiling = target if gate else None
             while True:
-                reading = cls.assess_age(model, all_rows=False)
+                reading = cls.assess_age(model, all_rows=False, through_age=ceiling)
                 age = reading['age']
                 history.append(reading)
                 if vocabulary and age not in vocabulary_readings:
@@ -1492,7 +1493,8 @@ class Teacher:
                     record('regressed')
                     break
                 if age > best:
-                    model, verified, path = cls.save_certified_checkpoint(model, output, age, fresh)
+                    model, verified, path = cls.save_certified_checkpoint(
+                        model, output, age, fresh, through_age=ceiling)
                     history.append(verified)
                     report['reload'] = verified
                     if path is None:
@@ -1559,7 +1561,8 @@ class Teacher:
                 record('trained')
             if gate:
                 if report['status'] in ('exhausted', 'unmet', 'missing lesson', 'regressed'):
-                    model, verified, path = cls.save_certified_checkpoint(model, output, age, fresh)
+                    model, verified, path = cls.save_certified_checkpoint(
+                        model, output, age, fresh, through_age=ceiling)
                     history.append(verified)
                     report['reload'] = verified
                     if path is None:
@@ -2281,7 +2284,9 @@ def main(argv=None):
         age = certified.get('age')
         passed = (age is not None and age >= args.min_age and
                   report['status'] in ('passed', 'exhausted', 'missing lesson'))
+        from AgeChart import next_barrier
         receipt = dict(achieved_age=age, min_age=args.min_age, passed=passed,
+                       next_barrier=next_barrier(certified),
                        speed=report['speed']['sentences_per_second'],
                        chart_speed=(certified.get('speed') or {}).get('sentences_per_second'),
                        wall_seconds=time.monotonic() - start, status=report['status'],

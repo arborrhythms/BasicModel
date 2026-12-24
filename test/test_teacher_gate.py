@@ -85,7 +85,8 @@ def test_gate_requires_clean_reload_and_keeps_training_disjoint(tmp_path, monkey
         students.append(Student())
         return students[-1], {}
 
-    def assess(model, *, all_rows):
+    def assess(model, *, all_rows, through_age):
+        assert through_age == .7
         assert not all_rows
         events.append('assess')
         age = restored_age if model is not students[0] else (.7 if model.trained else 0.)
@@ -198,3 +199,33 @@ def test_local_echo_rehearsal_rotates_review_once_per_independent_batch(monkeypa
     assert seen[1] == (lessons['one word'][:4], True)
     assert seen[4] == (lessons['one word'][4:8], True)
     assert seen[5] == (lessons['recognise a form'][4:8], False)
+
+
+def test_gate_presents_every_target_peer_and_no_older_task(monkeypatch):
+    import Assessment
+    import AgeChart
+    student = SimpleNamespace(inputSpace=SimpleNamespace(model_type='embedding'), age=torch.zeros(()))
+    calls = []
+    rows = ((.75, 'forms'), (1., 'echo'), (1., 'peer'), (1.5, 'Felix'))
+    monkeypatch.setattr(AgeChart, 'chart', lambda: [(age, name, (name,)) for age, name in rows])
+    def score(model, cases):
+        calls.extend(cases)
+        return dict(status='passed')
+    monkeypatch.setattr(Assessment, '_text_row', score)
+    result = Assessment.assess_age(student, all_rows=False, through_age=1.)
+    assert result['age'] == 1. and calls == ['forms', 'echo', 'peer']
+    calls.clear()
+    assert Assessment.assess_age(student, all_rows=False)['age'] == 1.5
+    assert calls == ['forms', 'echo', 'peer', 'Felix']
+
+
+def test_barrier_reports_evidence_without_treating_an_unseen_task_as_failed():
+    from AgeChart import next_barrier
+    after_echo = next_barrier(dict(age=1., rows=[]))
+    assert after_echo['age'] == 1.5 and after_echo['measures'] == ['Felix']
+    assert after_echo['status'] == 'unassessed'
+    rows = [dict(age=2.25, measure='what is cat ?', status='passed'),
+            dict(age=2.25, measure='not', status='failed'),
+            dict(age=2.5, measure='reading_two', status='failed')]
+    assert next_barrier(dict(age=2., rows=rows)) == dict(age=2.25, measures=['not'], status='failed')
+    assert next_barrier(dict(age=22., rows=[])) is None
