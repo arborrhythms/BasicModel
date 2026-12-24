@@ -20915,3 +20915,23 @@ Merged `origin/claude/item09-bugfixes-and-full-test-sweep` (`f96dda199f`) onto `
   - **B0–B9 (w/s):** `312.12 / 283.87 / 267.55 / 243.49 / 272.27 / 256.78 / 266.38 / 258.95 / 255.09 / 254.57`.
   - **Warm B1–9 means:** `seconds=3.761s`, `execute_s=1.939s` (`caller_execute_s=1.143s`, `scan_ms=16.30ms/tick`), `outside_execute_s=1.822s`, `prepare_s=0.203s`, `admit_cpu_s=0.072s`, `mlx_peak_mib_max=3,949.9 MiB`, `alloc_max=3,015.4 MiB`, `driver_max=7,975.8 MiB`. Prewarm `118.73s`.
   - No `SPEED_GATE_BEST_WPS` ratchet (`261.69 < 266.57`).
+
+### OrderWavefront MLX Benchmark on ArborStudio (`int/order-wavefront-kernels`, 2026-12-23)
+
+Implemented standalone order-pipelined (wavefront / systolic) `Σ/Π` kernels in [OrderWavefront.py](../bin/OrderWavefront.py) (`AscentWavefront`, `DescentWavefront`, `WavefrontScheduler` with `OperationSeats.operator_slot_budget` 1-slot vs 2-slot budgets, PyTorch + compiled MLX backends), unit tests in [test_order_wavefront.py](../test/test_order_wavefront.py), and benchmark in [bench_order_wavefront.py](../test/bench_order_wavefront.py).
+
+- **Local CPU verification:** `test_order_wavefront.py test_operator_tiers.py test_operator_catalogue.py test_doc_links.py test_push_gate.py test_item135_symbol_access.py` → **`219 passed in 23.60s`**.
+- **ArborStudio M4 Max MLX `0.33.0` (`total_rows=4096, K=6, caps=[2081, 1040, 520, 260, 130, 65], B=48, sweeps=16`):**
+
+| dtype | M | `seq_up` (µs) | `wf_up` (µs) | `up_x` | `seq_dn` (µs) | `wf_dn` (µs) | `dn_x` | `seq_both` (µs) | `wf_tandem` (µs) | `tandem_x` | `max_err_up` | `max_err_dn` | `mass_ok` | peak MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|
+| `fp32` | 8 | 333.3 | 792.8 | 0.420 | 202.3 | 1024.5 | 0.197 | 451.0 | 2135.2 | 0.211 | 7.2e-8 | 8.6e-8 | true | 137.1 |
+| `fp32` | 16 | 330.7 | 565.0 | 0.585 | 201.5 | 376.5 | 0.535 | 449.6 | 1214.3 | 0.370 | 7.8e-8 | 3.8e-8 | true | 136.8 |
+| `fp32` | 24 | 332.8 | 483.6 | 0.688 | 205.4 | 295.7 | 0.695 | 450.7 | 939.0 | 0.480 | 7.5e-8 | 4.5e-8 | true | 137.7 |
+| `fp32` | 48 | 331.3 | 442.1 | 0.749 | 204.9 | 249.8 | 0.820 | 449.5 | 784.3 | 0.573 | 0.0 | 0.0 | true | 136.8 |
+| `bf16` | 8 | 330.0 | 1234.9 | 0.267 | 286.0 | 1038.8 | 0.275 | 612.7 | 2536.1 | 0.242 | 4.9e-4 | 4.9e-4 | true | 367.9 |
+| `bf16` | 16 | 330.6 | 822.4 | 0.402 | 287.6 | 763.0 | 0.377 | 612.2 | 1713.2 | 0.357 | 2.4e-4 | 6.1e-5 | true | 387.9 |
+| `bf16` | 24 | 331.0 | 664.9 | 0.498 | 290.1 | 553.0 | 0.525 | 610.6 | 1285.6 | 0.475 | 4.9e-4 | 6.1e-5 | true | 401.2 |
+| `bf16` | 48 | 329.1 | 569.3 | 0.578 | 287.4 | 439.3 | 0.654 | 601.0 | 978.9 | 0.614 | 0.0 | 0.0 | true | 363.0 |
+
+- **Findings:** Parity is exact (`<=8.6e-8` fp32, `<=4.9e-4` bf16, `0.0` at `M=48`, `mass_ok=true`). On M4 Max, unified-memory weight-matrix reads dominate: slicing `B=48` into `M<48` forces `B/M`× redundant weight reads, and even at `M=48` the `K=6` fill/drain overhead makes wavefront `0.57–0.82×` sequential. Kept standalone (not wired into `Spaces.py`). Bonus: `fp32` is **`1.34×` faster** than `bf16` (`450` vs `601 µs` `seq_both`) with **`2.7×` less** peak MLX memory (`137` vs `363 MiB`) for these matmuls.
