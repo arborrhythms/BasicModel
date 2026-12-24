@@ -26,7 +26,7 @@ def test_mlp_transform_chooser_sigmapi_paths_and_reload():
     assert isinstance(ch_sp.sp_head, SigmaPi4Stack)
     assert isinstance(ch_mlp.mlp, torch.nn.Sequential)
 
-    ch_sp.extend(3, 2)
+    ch_sp.extend(5)  # one shared menu of five rows
     ch_sp.extend_seats(4)
 
     B, N = 2, 3
@@ -48,12 +48,11 @@ def test_mlp_transform_chooser_sigmapi_paths_and_reload():
     assert c2.shape == (B, N, 1) and r2.shape == (B, N - 1, 2)
     assert torch.isfinite(c2).all() and torch.isfinite(r2).all()
 
-    # score_menu with features and extra
+    # score_menu with the associative extra term
     read = torch.randn(B, d_model)
     menu_rows = torch.arange(5)
-    feats = torch.randn(B, 5, 8)
     extra = torch.randn(B, 5, 16)
-    menu_scores = ch_sp.score_menu(read, menu_rows, extra=extra, features=feats)
+    menu_scores = ch_sp.score_menu(read, menu_rows, extra=extra)
     assert menu_scores.shape == (B, 5) and torch.isfinite(menu_scores).all()
 
     # score_prefix via TreeRead._pooled

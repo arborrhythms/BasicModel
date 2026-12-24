@@ -157,9 +157,13 @@ def test_order_zero_proprioception_candidates_start_silent_for_reverse(tmp_path_
         assert owner.proprioceptive_rows > 0
         sigma = owner.install_order_zero()
         first_proprio = owner.proprioceptive_input(0)
-        assert not sigma.candidate_weight[:, first_proprio:].any()
+        # A legacy reader has a separate encoder and starts these candidates
+        # silent; with Summit they are ordinary inputs from the first encounter.
+        from util import TheXMLConfig
+        summit = bool(TheXMLConfig.get('architecture.fourCortices', default=True))
+        assert bool(sigma.candidate_weight[:, first_proprio:].any()) == summit
         cand_against = getattr(sigma, 'candidate_against', None)
-        if cand_against is not None:
+        if cand_against is not None and not summit:
             assert not cand_against[:, first_proprio:].any()
 
         # Proprioception rows present during look() must not drown out a percept's own reverse() decoding.

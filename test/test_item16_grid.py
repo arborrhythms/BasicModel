@@ -173,7 +173,9 @@ def test_g1_built_widths_are_as_before(name):
     expected["symbols"] = [start, start + owner.nVectors]
     # Proprioception's rows follow the symbols.
     from Proprioception import SEATS
-    expected["proprioception"] = [start + owner.nVectors, start + owner.nVectors + SEATS]
+    # As many as the order-zero Sigma reads: the carried seats and, with Summit, its heads' drive.
+    assert owner.proprioceptive_rows >= SEATS
+    expected["proprioception"] = [start + owner.nVectors, start + owner.nVectors + owner.proprioceptive_rows]
     registry = model.where_registry
     assert {k: list(v) for k, v in registry.slices.items()} == expected
     gap = torch.arange(conceptual[0], start)

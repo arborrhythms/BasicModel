@@ -512,7 +512,8 @@ def test_stream_brick_per_sentence_budget_forces_rollover(monkeypatch, tmp_path)
             assert producer.dataset is ds
             assert len(built_plans) == 1
             limit0 = stream_sentence_limit(16, built_plans[0], torch.zeros(2, dtype=torch.long))
-            assert limit0.tolist() == [12, 12]
+            # One word a lane: rounds_per_unit for it and eight to close (2 with Summit, 4 without).
+            assert limit0.tolist() == [model.rounds_per_unit + 8] * 2
             seen_completed.append(list(completed))
             return orig_publish(producer, cursor, brick, completed)
 

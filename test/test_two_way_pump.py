@@ -269,7 +269,7 @@ def test_one_clock_field_credit_requires_a_live_unbroken_episode(monkeypatch):
         episode=torch.tensor([[0, 0, 0], [0, 0, 0], [0, 1, 0]]))
     dx = torch.zeros_like(state)
     dx[2, :, -7:-3] = .5
-    monkeypatch.setattr(learning, 'cost_proposals', lambda *a: (torch.zeros_like(critic.coverage), dx))
+    monkeypatch.setattr(learning, 'cost_proposals', lambda *a, **kw: (torch.zeros_like(critic.coverage), dx))
     signals = []
     monkeypatch.setattr(learning, 'real_target', lambda _, x, change, submit: signals.append((x, change)))
     learning.LocalTrainingStep(.01).cost_credit(network, tape, tape.cost)

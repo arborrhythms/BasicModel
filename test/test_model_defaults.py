@@ -59,7 +59,9 @@ def test_every_literal_read_has_its_default_in_model_xml():
         if kind == 'get':
             found = key in known
         elif section is not None:
-            found = f'{section}.{key}' in known or f'architecture.{key}' in known
+            # As XMLConfig.space reads it: PropertySpace and WholeSpace name one section.
+            names = ('PropertySpace', 'WholeSpace') if section in ('PropertySpace', 'WholeSpace') else (section,)
+            found = any(f'{name}.{key}' in known for name in names) or f'architecture.{key}' in known
         else:
             found = (any(f'{name}.{key}' in known for name in SPACES)
                      or f'architecture.{key}' in known)
