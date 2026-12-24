@@ -21000,3 +21000,32 @@ use a learned byte cut and run the segmentation assessment. Setting
 `propertySpace=true` selects property evidence instead. The tests distinguish
 exact container addresses from distributed upper bounds. They do not
 establish a psychological basic-level preference.
+
+CPU review on `codex/item09-structural-chunking`, incorporating
+`origin/main` at `14576784a` in `cda455748`:
+
+- 325 passed in 199.48 s across property gating, projection, symbol access,
+  checkpoint migration, docs, push gate, perceptual chunking, Item 0.9
+  Metal contract tests on CPU, CS symbols, abstraction order, fixed
+  capacity, property tiling and the whole property codebook.
+- `Teacher.py --model data/MM_early.xml --gate --epochs 2 --min-age 1.00`
+  passed at age 1.00 in 188.65 s with 8/8 one word, 8/8 form recognition
+  and 19/19 echo. Felix scored 10/11 at the next barrier, age 1.50.
+- `check_ring_parity.py --engine resident-cpu --rounds 32 --unexplained-mass --audit-sigma-steps 128`
+  matched sequential ticks exactly over two bricks each, default trial
+  1201156594 and `--no-four-cortices` trial 986931461. Repeating after
+  the aligned coordinate fix gave the same result on 3600885234 and
+  4182636011, respectively.
+- `a1a6570a0` also feeds the structural cut to unit statistics and pads
+  parent and clause maps to sentence width. The direct seven-word
+  statistics probe passed with a space cut. In a focused rerun, all
+  eight property gate cases and three ladder checks passed. The forced
+  chunk test still saw [0, 0] proposals instead of [1, 1] before compilation.
+  Its space cut produced one unit for `12`, while the fixture expected a
+  pair of digits. A separate ladder check requests a taught whitespace
+  property without enabling PropertySpace. Neither assertion was relaxed.
+- No Metal measurement on this branch. The 306.29 w/s receipt above
+  applies to the upstream implementation.
+- On `a1a6570a0`, 200 passed in 35.90 s across the push gate, doc
+  links and covers, symbol access, property gate and perceptual chunking.
+  This overlaps the 325-test run.
