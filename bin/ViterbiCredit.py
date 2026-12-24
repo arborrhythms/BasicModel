@@ -508,7 +508,7 @@ class OnlineCredit(NamedTuple):
         end = residual = pending.terminal(self.scale_terminal(terminal))
         if self.chain is not None:
             end = end + inverse_weight * self.chain.loss(session, inverse_weight)
-        if getattr(network.critic, 'forest', False) and pending.concurrent is None:
+        if getattr(getattr(network, 'critic', None), 'forest', False) and pending.concurrent is None:
             session.cost_credit(network, pending, pending.target(end), terminal=residual)
         else:
             session.cost_credit(network, pending, pending.target(end))
