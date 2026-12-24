@@ -170,6 +170,8 @@ def main(native=None, warming=False):
                         help='report operator coverage and retained LTM names across brick boundaries')
     parser.add_argument('--audit-retention', action='store_true',
                         help='inventory live tensor storage before/after GC at the brick break')
+    parser.add_argument('--gap-profile', type=Path,
+                        help='profile owner-thread work between runBatch calls, excluding benchmark reporting')
     parser.add_argument('--host-profile', type=Path,
                         help='write per-brick cProfile files for attribution only (adds overhead)')
     parser.add_argument('--submit-every', type=int, default=None,
@@ -661,6 +663,10 @@ def run(args, parser, native, warming):
             orig = BasicModel.runBatch
             results = []
             previous = last_event = None
+            gap = None
+            gap_dir = args.gap_profile if not (warming or rehearsal) else None
+            if gap_dir is not None:
+                gap_dir.mkdir(parents=True, exist_ok=True)
             jobs = []
             if args.timeline:
                 from InputWorkers import InputWorkers, EncodedRows
@@ -696,8 +702,12 @@ def run(args, parser, native, warming):
                     patch.setattr(module, name, count(getattr(module, name)))
             calls = Counter()
             def batch(owner, *a, **kw):
-                nonlocal previous, last_event
+                nonlocal previous, last_event, gap
                 entered = time.perf_counter()
+                if gap is not None:
+                    gap.disable()
+                    gap.dump_stats(str(gap_dir / f'before-{len(results)}.prof'))
+                    gap = None
                 context = sys._getframe(1).f_locals
                 stream = getattr(owner, '_active_stream_plan', None) is not None
                 texts = context['brick'].lane_texts if stream else [[t] for t in context['inp_items']]
@@ -838,6 +848,10 @@ def run(args, parser, native, warming):
                         report['replay_differences'] = {k: prior[k] for k in metrics if prior[k] != metrics[k]}
                 results.append(report)
                 print("TREE", json.dumps(report), flush=True)
+                if gap_dir is not None and len(results) % args.bricks:
+                    import cProfile
+                    gap = cProfile.Profile()
+                    gap.enable()
                 return result
             patch.setattr(BasicModel, 'runBatch', batch)
             model.train()
@@ -866,7 +880,11 @@ def run(args, parser, native, warming):
                     for group in range(groups):
                         if group:
                             model.environment.begin_epoch()
-                        model.runEpoch(optimizer=opt, batchSize=args.batch_size, split='train', max_batches=args.bricks)
+                        try:
+                            model.runEpoch(optimizer=opt, batchSize=args.batch_size, split='train', max_batches=args.bricks)
+                        finally:
+                            if gap is not None:
+                                gap.disable()
             if args.assess_every is None:
                 train()
             else:
