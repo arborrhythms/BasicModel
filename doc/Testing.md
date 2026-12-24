@@ -21029,3 +21029,20 @@ CPU review on `codex/item09-structural-chunking`, incorporating
 - On `a1a6570a0`, 200 passed in 35.90 s across the push gate, doc
   links and covers, symbol access, property gate and perceptual chunking.
   This overlaps the 325-test run.
+
+### Integration of `origin/codex/item09-structural-chunking`, Truth-Lane Luminosity Errors, and Incremental `WholeSpace._index` (2026-12-23)
+
+Live Metal runs on `ArborStudio.local` (`make -o .venv/.installed-bin age_gate speed_gate`, default `architecture.propertySpace=false`, `B=48, S=4`):
+
+- **`6f6a9e12ca`** (`origin/codex/item09-structural-chunking`, code-identical to doc update `d940a91e07`):
+  - CPU: `228 passed in 48.32 s` (property gate, push gate, doc links/covers, symbol access, four cortices, item09 phases). Doc update `d940a91e07`: `175 passed in 17.84 s`.
+  - Metal `age_gate`: **PASS** (`achieved_age = 1.0`, `180.48 s`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `next_barrier: age 1.5 Felix 10/11`).
+  - Metal `speed_gate`: **PASS** (`STEADY 291.82 w/s` >= `290.98 w/s` floor, `283.38 w/s` overall, `9852` words in `34.766 s`, `0` graphs, `0` program_rebuilds, `0` mlx_rebuilds, `mlx_peak_mib = 3928.5`).
+- **`5a57079add`** (dual truth-lane `LuminosityError = (min(A, P) - P)^2` and `ReconstructionError = (A - P)^2` wired into `SensoryField.truth_lane_errors`, `GraphPump.truth_discrepancies`, `Proprioception.summit_width` `+2 -> +4`, and `SentenceAttends.py`):
+  - CPU: `56 passed in 23.19 s` (`test_truth_lane_errors.py`, `test_two_way_pump.py`, `test_four_cortices.py`, `test_item09_phases.py`).
+  - Metal `speed_gate`: `STEADY 287.66 w/s` (`execute_s = 1.934 s`, `prepare_s` spike `0.180-0.198 s`).
+- **`f30b2cba82`** (incremental `WholeSpace._index` and `WholeSpace.stage` with alias tracking across word admissions):
+  - CPU: `9 passed in 16.60 s` (`test_property_space_gate.py`, `test_whole_space_incremental.py`).
+  - Metal `age_gate`: **PASS** (`achieved_age = 1.0`, `169.12 s`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `next_barrier: age 1.5 Felix 10/11`).
+  - Metal `speed_gate`: **PASS** (`STEADY 291.77 w/s` >= `290.98 w/s` floor, `283.38 w/s` overall, `9852` words in `34.767 s`, `0` graphs, `0` program_rebuilds, `0` mlx_rebuilds, `mlx_peak_mib = 3918.3`, `prepare_s = 0.011-0.014 s`).
+  - Note: `SPEED_GATE_BEST_WPS` remains `306.29` (`95%` floor `290.98 w/s`).
