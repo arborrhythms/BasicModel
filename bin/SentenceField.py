@@ -785,7 +785,7 @@ def contents(radix, amounts, raw, scope, asked, *, prepared_forms=None):
     return content(amounts, codes, spellings, form_codes), target, wanted
 
 
-def answer_charge(model, amounts, text, place=0):
+def answer_charge(model, amounts, text, place=0, *, prepared_forms=None, missing_bytes=None):
     """The error of a text answer put back as graded bytes ``amounts`` ``[1,
     P, 256]``, charged as the input's reconstruction is (:func:`charge`):
     the content put back against the content of ``text``'s bytes standing
@@ -805,9 +805,14 @@ def answer_charge(model, amounts, text, place=0):
     positions = torch.arange(width, device=amounts.device)[None]
     scope = (positions >= place) & (positions < place + len(wanted))
     padded = F.pad(amounts, (0, 0, 0, width - amounts.shape[1]))
-    put, target, _ = contents(store, padded, raw, scope, scope)
-    missing = byte_rows(store).to(amounts.device) < 0
-    if bool(missing.any()):
+    put, target, _ = contents(store, padded, raw, scope, scope, prepared_forms=prepared_forms)
+    if missing_bytes is None:
+        br = byte_rows(store)
+        has_missing = bool((br < 0).any())
+        missing = (br < 0).to(amounts.device) if has_missing else None
+    else:
+        missing, has_missing = missing_bytes
+    if has_missing:
         put = torch.cat((put, padded[..., missing]), -1)
         wanted_amounts = (raw.clamp(0, 255)[..., None] == torch.arange(256, device=raw.device)).to(padded) * scope[..., None]
         target = torch.cat((target, wanted_amounts[..., missing]), -1)

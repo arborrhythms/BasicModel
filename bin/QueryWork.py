@@ -20,7 +20,7 @@ class QueryWorkBudget:
             raise ValueError("query work limit must be a non-negative integer")
         self._limit = limit
         self._spent = 0
-        self._counts = Counter()
+        self._counts = None
 
     def size_for_presentation(self, per_sentence, sentences):
         """Set the one presentation limit when the packed sentence counts arrive."""
@@ -46,7 +46,7 @@ class QueryWorkBudget:
 
     @property
     def counts(self):
-        return MappingProxyType(dict(self._counts))
+        return MappingProxyType({} if self._counts is None else dict(self._counts))
 
     def consume(self, kind, units=1):
         """Atomically spend a named amount, returning false on overdraw."""
@@ -58,6 +58,8 @@ class QueryWorkBudget:
             return False
         self._spent += units
         if units:
+            if self._counts is None:
+                self._counts = Counter()
             self._counts[kind] += units
         return True
 
@@ -111,7 +113,7 @@ class AttentionWork:
         counts = torch.stack((self.looks, self.reads), 1).tolist()
         for original, (looks, reads) in zip(self.meters, counts, strict=True):
             view = copy(original)
-            view._counts = original._counts.copy()
+            view._counts = None if original._counts is None else original._counts.copy()
             view.require('look', looks)
             view.require('space-read', reads)
             yield view
