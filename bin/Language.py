@@ -4611,16 +4611,6 @@ def _dispatch_method_name_for_rule(rule):
     return getattr(rule, 'method_name', None)
 
 
-def _legacy_dispatch_method_name_for_rule(rule):
-    """Pre-selected-meaning action name, used only for checkpoint migration."""
-    method = getattr(rule, 'method_name', None)
-    if getattr(rule, 'query', False) and method == 'isEqual':
-        return 'queryEqual'
-    if getattr(rule, 'query', False) and method == 'isPart':
-        return 'queryPart'
-    return method
-
-
 def is_reference_rule(grammar, rule):
     """True for the generate rules ``symbolize`` and ``interpret`` of a
     grammar that declares both.
@@ -12494,14 +12484,6 @@ class OperatorControl(nn.Module):
         name = getattr(rule, 'surface_name', None)
         if surface and name and name != _dispatch_method_name_for_rule(rule):
             key += repr(('operator', name))
-        return int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], 'big') >> 1
-
-    @staticmethod
-    def _legacy_generate_rule_key(rule, arity):
-        """Action key used by checkpoints saved before pure query composition."""
-        import hashlib
-        key = repr((rule.space_role, _legacy_dispatch_method_name_for_rule(rule),
-                    arity, rule.width_min, rule.width_max))
         return int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], 'big') >> 1
 
     def migrate_generate_checkpoint(self, state, prefix, *, grammar_catalog=None):

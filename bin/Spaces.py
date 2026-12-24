@@ -17623,6 +17623,11 @@ class ConceptualSpace(Space):
             if addresses.ndim == 1:
                 addresses = addresses[:, None].expand(-1, B)
             seats = addresses[start:end]
+            # Broadcast only the address arithmetic. Evidence, observers
+            # and signed Sigma updates still consume every lane.
+            shared = seats.stride(1) == 0 and B > 1
+            if shared:
+                seats = seats[:, :1]
             per_order = []
             compiling = torch.compiler.is_compiling()
             for order, sigma in zip(store._order_of_sigma, store.orders):
@@ -17632,7 +17637,7 @@ class ConceptualSpace(Space):
                     continue
                 lo = store.order_start(order)
                 local = torch.where((seats >= lo) & (seats < lo + sigma.nOutput), seats - lo, -1)
-                per_order.append((sigma, local))
+                per_order.append((sigma, local.expand(-1, B) if shared else local))
             if not per_order:
                 return field.new_zeros(width, *field.shape[1:])
             cols, has_delayed_cols = store._active_owner_cols(field.device)

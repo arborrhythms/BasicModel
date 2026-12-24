@@ -1845,6 +1845,13 @@ class BasicPercepts(nn.Module):
             events = events.index_put((n, b, o), torch.stack(found).to(events))
         return events
 
+    def kept_whats(self):
+        """Decode just the what face of the active prefix for reconstruction."""
+        count = len(self.index)
+        what = self.bank_codes(range(count))
+        place = self.place_mask[:count] | self.where_mask[:count]
+        return torch.where(place.to(what.device)[:, None], 0., what)
+
     def kept_percept(self, rows):
         """The first Pi's way back (rule 79; §19.121, 1): for each row, the
         percept it keeps, ``(what, where, when)``: its code on the ``.what``,

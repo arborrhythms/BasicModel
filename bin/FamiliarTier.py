@@ -501,8 +501,10 @@ def open_sentence(model, sid, present, *, device_rows=False, return_evidence=Fal
     primitive = None
     if ws is not None:
         primitive = ws.subspace.what.primitive_properties
-        analysed, _ = ws.concept_evidence_layout(raw, ws.inputShape[0])
-        whole_spans = analysed if whole_spans is None else whole_spans.reshape(raw.shape[0], -1, 2)
+        if whole_spans is None:
+            whole_spans, _ = ws.concept_evidence_layout(raw, ws.inputShape[0])
+        else:
+            whole_spans = whole_spans.reshape(raw.shape[0], -1, 2)
     ps.set_sentence_bank(None)
     bank = owner.cs_lookup((native.get('native_indices', native['indices']),
         native.get('native_part_spans', native['part_spans']),

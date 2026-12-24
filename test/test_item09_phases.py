@@ -207,3 +207,32 @@ def test_discrepancies_handles_empty_non_leading_order(monkeypatch):
     assert torch.equal(values[1], torch.zeros(3))
     assert (values[[0, 2], 0] > 0).all()
     assert (values[[0, 2], 2] > 0).all()
+
+
+def test_frozen_ac_routes_reuse_addresses_only():
+    cortex = Cortex(NS(rows=19, order_caps=(5, 0, 14)))
+    routes = cortex.prepare_routes()
+    for _ in range(2):
+        current = torch.rand(3, 19, 2)
+        prior = torch.rand_like(current)
+        expected = cortex.ascend(current, prior)
+        actual = cortex.ascend(current, prior, routes=routes)
+        for a, b in zip(actual, expected, strict=True):
+            assert torch.equal(a, b)
+
+
+def test_reverse_what_prefix_omits_temporal_and_spatial_entries(monkeypatch):
+    from test_item20_round5_percepts import percepts
+    basic, native, whole = percepts()
+    basic.reserve((0,), (0,))
+    basic.reserve((0, 1), (1,))
+    expected = basic.kept_percept(range(len(basic.index)))[0]
+    def unexpected(*args):
+        raise AssertionError('unused where and when gather')
+    monkeypatch.setattr(basic, '_entries', unexpected)
+    actual = basic.kept_whats()
+    assert torch.equal(actual, expected)
+    if expected.requires_grad:
+        a, = torch.autograd.grad(actual.sum(), native.W, allow_unused=True)
+        b, = torch.autograd.grad(expected.sum(), native.W, allow_unused=True)
+        assert (a is b is None) or torch.equal(a, b)

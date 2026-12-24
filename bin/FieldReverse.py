@@ -706,7 +706,7 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
         is_motor = isinstance(field, MotorCortex)
     if prepared_basic is None:
         rows = list(range(len(basic.index)))
-        kept = basic.kept_percept(rows)[0]
+        kept = basic.kept_whats()
         whats = row_table(basic, 'what_mask', [r not in basic.place_rows for r in rows], field.evidence.device, torch.bool)
         spelled, table, pull = _spelling_inventory(basic)
         spelled = row_table(basic, 'spell_rows', spelled, kept.device)
@@ -952,7 +952,7 @@ def reverse(model, sub, field, *, _core_fn=None):
         alloc.layer(0)._symbol_members(dev)
     rows_list = list(range(len(basic.index)))
     rows_t = index_range(len(rows_list), dev)
-    kept_what = basic.kept_percept(rows_list)[0]
+    kept_what = basic.kept_whats()
     whats = row_table(basic, 'what_mask', [r not in basic.place_rows for r in rows_list], dev, torch.bool)
     spelled_raw, table, pull = _spelling_inventory(basic)
     spelled_t = row_table(basic, 'spell_rows', spelled_raw, dev)

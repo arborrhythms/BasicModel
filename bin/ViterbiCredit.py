@@ -451,7 +451,7 @@ class OnlineCredit(NamedTuple):
         # The normalized operator bank quotes one share of the physical
         # cost. corrections() divides its label by shares, so a Bellman
         # successor must leave menu units before adding this step's cost.
-        best = q.masked_fill(~legal, torch.inf).amin(1) * getattr(network.critic, 'shares', 1)
+        best = q.masked_fill(~legal, torch.inf).amin(1) * getattr(getattr(network, 'critic', None), 'shares', 1)
         session.cost_credit(network, prior._replace(active=replace),
                             prior.target(torch.where(linked, best, 0.)))
         return watching
