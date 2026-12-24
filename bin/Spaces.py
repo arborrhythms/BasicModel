@@ -11462,6 +11462,52 @@ class PartSpace(Space):
         """Resolve recurrent formations; a first witness keeps its ordered ids."""
         return self.percept_store.canonical_parts(part_ids)
 
+    def enclosing_wholes(self, part_ids, *, max_wholes=8):
+        """Tightest admitted ``PartSpace`` forms that strictly contain ``part_ids``.
+
+        Used when ``PropertySpace`` is disabled so ``add_whole`` attaches real
+        enclosing mereological wholes from the perceptual store instead of
+        falling straight back to ``_WORD_CLASS``.
+        """
+        store = self.percept_store
+        table = None if store is None else getattr(store, 'inverse_table', None)
+        if not table or not part_ids or max_wholes <= 0:
+            return ()
+        n_rows = len(table)
+        chunks = []
+        for pid in part_ids:
+            idx = int(pid)
+            if 0 <= idx < n_rows:
+                raw = table[idx]
+                if isinstance(raw, (bytes, bytearray)) and raw:
+                    chunks.append(bytes(raw))
+        if not chunks:
+            return ()
+        needle = b"".join(chunks)
+        needle_len = len(needle)
+        if not needle_len:
+            return ()
+        # Cache strictly multi-byte admitted forms per table length to keep lookups cheap.
+        cache = self.__dict__.get('_enclosing_forms_cache')
+        if cache is None or cache[0] is not table or cache[1] != n_rows:
+            forms = [
+                (len(raw), row, bytes(raw))
+                for row, raw in enumerate(table)
+                if isinstance(raw, (bytes, bytearray)) and len(raw) > 1
+            ]
+            forms.sort(key=lambda item: (item[0], item[1]))
+            cache = (table, n_rows, forms)
+            self.__dict__['_enclosing_forms_cache'] = cache
+        found = []
+        for length, row, raw in cache[2]:
+            if length <= needle_len:
+                continue
+            if needle in raw:
+                found.append(row)
+                if len(found) >= max_wholes:
+                    break
+        return tuple(found)
+
     def _ensure_radix_atomic_bytes(self, batch_tokens):
         """Pre-seed every byte needed by this eager lexical batch.
 
@@ -14951,7 +14997,7 @@ class ConceptualSpace(Space):
                     for pid in matched_parts:
                         self.add_part(loc_sym, pid)
                     property_rows = ()
-                    if (whole_space is not None):
+                    if whole_space is not None:
                         signatures = getattr(
                             whole_space, "_staged_property_signatures", None)
                         if (torch.is_tensor(signatures)
@@ -14965,6 +15011,8 @@ class ConceptualSpace(Space):
                                 row for row in range(
                                     min(int(whole_space.nVectors), 63))
                                 if signature & (1 << row))
+                    elif ps is not None:
+                        property_rows = ps.enclosing_wholes(matched_parts)
                     if property_rows:
                         for row in property_rows:
                             self.add_whole(loc_sym, int(row))
@@ -21669,7 +21717,7 @@ class PropertySpace(Space):
 
     The learned primitive-property table is the only PropertySpace inventory.
     Word and object concepts live in ConceptualSpace. Gated behind
-    ``architecture.propertySpace`` (default ``true``); when ``false`` no
+    ``architecture.propertySpace`` (default ``false``); when ``false`` no
     PropertySpace module is constructed and property analysis adds zero
     runtime or graph work.
     """

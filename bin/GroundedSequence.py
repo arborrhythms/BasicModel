@@ -19,9 +19,11 @@ def teach_definitions(model, pairs):
         raise RuntimeError('naming lessons require a writable memory')
     words = {}
     with torch.no_grad():
+        ws = model.propertySpace
         for raw, parts in admit_training_forms(model, [word for word, _ in pairs]):
-            words[raw] = owner.interpret.declare_word(
-                parts, model.wholeSpace.property_rows_for_bytes(raw), form=raw)
+            wholes = (ws.property_rows_for_bytes(raw) if ws is not None
+                      else model.perceptualSpace.enclosing_wholes(parts))
+            words[raw] = owner.interpret.declare_word(parts, wholes, form=raw)
         for text, value in pairs:
             word = words[text.encode()]
             obj = declare(owner, value)

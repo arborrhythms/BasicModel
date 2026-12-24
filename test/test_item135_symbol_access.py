@@ -80,7 +80,10 @@ def test_every_symbol_and_every_basic_percept_has_a_where(tmp_path, monkeypatch)
         registry = model.where_registry
         owner = model._concept_owner()
         rows = torch.arange(owner.nVectors)
-        for name, indices in (('symbols', rows), ('parts', torch.arange(1)), ('wholes', torch.arange(1))):
+        checks = [('symbols', rows), ('parts', torch.arange(1))]
+        if model.propertySpace is not None:
+            checks.append(('wholes', torch.arange(1)))
+        for name, indices in checks:
             lo, hi = registry.slices[name][:2]
             assert hi - lo >= len(indices), name
             where = registry.encode(name, indices)

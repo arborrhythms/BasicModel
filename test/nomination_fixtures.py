@@ -21,8 +21,13 @@ def lexical_forms(model, texts):
         return tuple(admit_training_forms(model, texts))
     from WordSurfaces import is_lexical_form
     # The forms are the units of the model's own cut; a delimiter is none.
-    units = model.wholeSpace.unit_spans_of_bytes
-    delimiter = model.wholeSpace.delimiter_values('cpu').tolist()
+    ws = model.propertySpace
+    if ws is not None:
+        units = ws.unit_spans_of_bytes
+        delimiter = ws.delimiter_values('cpu').tolist()
+    else:
+        from Meronomy import percept_spans as units
+        delimiter = [False] * 256
     forms = set()
     for text in texts:
         raw = text.encode('ascii', errors='replace')
@@ -36,7 +41,9 @@ def nominated_forms(model, texts):
     owner = model._concept_owner()
     result = []
     for raw, parts in lexical_forms(model, texts):
-        wholes = model.wholeSpace.property_rows_for_bytes(raw)
+        ws = model.propertySpace
+        wholes = (ws.property_rows_for_bytes(raw) if ws is not None
+                  else model.perceptualSpace.enclosing_wholes(parts))
         result.append((raw, recurrent_word(owner.interpret, parts, wholes, form=raw)))
     return tuple(result)
 
@@ -55,7 +62,9 @@ def forms_short_of_nomination(model, texts):
     """Expose the native forms without declaring any symbols."""
     owner = model._concept_owner()
     for raw, parts in lexical_forms(model, texts):
-        wholes = model.wholeSpace.property_rows_for_bytes(raw)
+        ws = model.propertySpace
+        wholes = (ws.property_rows_for_bytes(raw) if ws is not None
+                  else model.perceptualSpace.enclosing_wholes(parts))
         short_of_nomination(owner.interpret, parts, wholes, form=raw)
 
 

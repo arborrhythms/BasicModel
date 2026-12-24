@@ -27,8 +27,13 @@ def admit_training_forms(model, texts, answers=(), *, split='train'):
     identity=model.perceptualSpace.percept_store.identity
     # The forms are the units the model's cut makes, as reading makes them;
     # a delimiter is admitted to perception and is no lexical form.
-    units = model.wholeSpace.unit_spans_of_bytes
-    delimiter = model.wholeSpace.delimiter_values('cpu').tolist()
+    ws = model.propertySpace
+    if ws is not None:
+        units = ws.unit_spans_of_bytes
+        delimiter = ws.delimiter_values('cpu').tolist()
+    else:
+        from Meronomy import percept_spans as units
+        delimiter = [False] * 256
     forms=set()
     answers = tuple(answers)
     supplied = set(getattr(model, '_supplied_training_forms', ()))

@@ -471,7 +471,9 @@ def mixing_word_witnesses(model, raw, ids, spans, attention, *, grammar_starts=N
             located.append((lo, hi))
             if lexical:
                 members = grouped[seat]
-                wholes = tuple(row for row in range(min(int(model.wholeSpace.nVectors), 63)) if bits & (1 << row))
+                ws = model.propertySpace
+                wholes = (tuple(row for row in range(min(int(ws.nVectors), 63)) if bits & (1 << row))
+                          if ws is not None else ())
                 column = members[-1][0] if grammar_starts is None else record[offset + 4]
                 observations.append((b, lo, hi, data[lo:hi], [part for _, part in members], column, wholes, None))
         extents.append(located)

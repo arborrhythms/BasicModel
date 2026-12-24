@@ -38,8 +38,18 @@ def test_property_space_alias():
     assert PropertySpace.config_section == "PropertySpace"
 
 
-def test_property_space_enabled_by_default(tmp_path):
+def test_property_space_disabled_by_default(tmp_path):
     model = _load_model(tmp_path, property_space=None)
+    assert model.property_space is False
+    assert model.propertySpace is None
+    assert model.wholeSpace is None
+    assert all(not isinstance(sp, PropertySpace) for sp in model.spaces)
+    assert all(not name.startswith(("propertySpace", "wholeSpace"))
+               for name, _ in model.named_parameters())
+
+
+def test_property_space_explicitly_enabled(tmp_path):
+    model = _load_model(tmp_path, property_space=True)
     assert model.property_space is True
     assert model.propertySpace is not None
     assert model.wholeSpace is model.propertySpace
@@ -55,6 +65,33 @@ def test_property_space_disabled_omits_module_and_params(tmp_path):
     assert all(not isinstance(sp, PropertySpace) for sp in model.spaces)
     assert all(not name.startswith(("propertySpace", "wholeSpace"))
                for name, _ in model.named_parameters())
+
+
+def test_partspace_enclosing_wholes_tighten_mereological_bound_without_property_space(tmp_path, monkeypatch):
+    import torch
+    from test_item17_places import model_for
+    model = model_for(tmp_path, monkeypatch, architecture_overrides={'propertySpace': False})
+    try:
+        assert model.propertySpace is None
+        ps = model.perceptualSpace
+        store = ps.percept_store
+        assert store is not None
+        sub_id = store.insert(b"ca")
+        whole_id = store.insert(b"cat")
+        wholes = ps.enclosing_wholes((sub_id,))
+        assert whole_id in wholes
+        assert sub_id not in wholes
+
+        basic = model._concept_owner().basic_percepts
+        assert basic.whole is None
+        if basic.property_width:
+            r_unbounded = basic.reserve((sub_id,), ())
+            r_bounded = basic.reserve((sub_id,), (whole_id,))
+            _, prop_unbounded = basic.subspace_bounds(r_unbounded)
+            _, prop_bounded = basic.subspace_bounds(r_bounded)
+            assert torch.all(prop_bounded <= prop_unbounded + 1e-6)
+    finally:
+        model.End()
 
 
 def test_disabled_property_space_reads_and_trains(tmp_path, monkeypatch):

@@ -12264,7 +12264,12 @@ class BasicModel(BaseModel):
             data = bytes(values).split(b'\0', 1)[0]
             words = []
             # The units are the model's own cut, as reading makes them.
-            for lo, hi in ws.unit_spans_of_bytes(data):
+            if ws is not None:
+                unit_spans = ws.unit_spans_of_bytes(data)
+            else:
+                from Meronomy import percept_spans
+                unit_spans = percept_spans(data)
+            for lo, hi in unit_spans:
                 attended=getattr(self,'_attention_spans',None)
                 if attention is not None and torch.is_tensor(attended):
                     if not bool((attention.accepted[b] & (attended[b,:,0]==lo) & (attended[b,:,1]==hi)).any()):
@@ -17771,7 +17776,7 @@ class BasicModel(BaseModel):
         self.opening_everything = TheXMLConfig.get("architecture.openingEverything", default=True)
         self.world_model_inversion = TheXMLConfig.get("architecture.worldModelInversion", default=True)
         # Summit issues perception and motor commands alongside grammar.
-        self.property_space = bool(TheXMLConfig.get("architecture.propertySpace", default=True))
+        self.property_space = bool(TheXMLConfig.get("architecture.propertySpace", default=False))
         self.rounds_per_unit = 2 if TheXMLConfig.get("architecture.fourCortices", default=True) else 4
         self.two_way_pump = (TheXMLConfig.get("architecture.twoWayPump", default=False)
                              or TheXMLConfig.get("architecture.fourCortices", default=True))

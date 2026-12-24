@@ -50,6 +50,7 @@ def _small_property_model(
     root = tree.getroot()
     _set_text(root, "architecture/conceptLayers", 2)
     _set_text(root, "architecture/conceptBinding", "aligned")
+    _set_text(root, "architecture/propertySpace", True)
     _set_text(root, "architecture/training/autoload", False)
     _set_text(root, "ConceptualSpace/nVectors", 16)
     _set_text(root, "WholeSpace/nVectors", 8)

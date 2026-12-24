@@ -207,11 +207,15 @@ def native_word_poles(model, spans, forms, known):
         return owner.similarity_codebook.W.new_zeros(*known.shape, 2)
     live_spans = spans[:, :width]
     ids, positions = ids[:, :event_width], positions[:, :event_width]
-    ws = model.wholeSpace
-    whole_spans, _ = ws.concept_evidence_layout(raw, int(ws.inputShape[0]))
+    ws = model.propertySpace
+    if ws is not None:
+        whole_spans, _ = ws.concept_evidence_layout(raw, int(ws.inputShape[0]))
+        prim_props = getattr(ws.subspace.what, 'primitive_properties', None)
+    else:
+        whole_spans, prim_props = None, None
     # Inspect the same witnesses without advancing the sentence delay twice.
     field = owner.cs_read_bank(owner.cs_lookup((ids, positions,
-        getattr(ws.subspace.what, 'primitive_properties', None), raw, whole_spans), live_spans), keep=False)
+        prim_props, raw, whole_spans), live_spans), keep=False)
     native = owner._cs_field_concept_ids[:field.shape[0]]
     pool_words = fi.get('pool_word_ids')
     if pool_words is not None:

@@ -66,7 +66,10 @@ def named_extents(model, percepts):
                 continue
             word = owner.interpret.word_for_form(form)
             if word is None:
-                word = owner.interpret.lookup_word(native, model.wholeSpace.property_rows_for_bytes(form), form=form)
+                ws = model.propertySpace
+                wholes = (ws.property_rows_for_bytes(form) if ws is not None
+                          else ps.enclosing_wholes(native))
+                word = owner.interpret.lookup_word(native, wholes, form=form)
             row.append((start, stop, -1 if word is None else word))
         words.append(row)
     width = max(map(len, words), default=0)
@@ -572,7 +575,8 @@ def read(model, bank, concepts):
     surface = model._staged_concepts_in
     surface = surface[:, 0] if surface.ndim == 3 else surface
     looked_at = bank.span.clamp(0, surface.shape[-1])
-    delimiting = model.wholeSpace.delimiter_values()
+    delimiting = (model.propertySpace.delimiter_values() if model.propertySpace is not None
+                  else torch.zeros(256, dtype=torch.bool, device=surface.device))
     content = grammar_leaves(surface, looked_at, left, delimiter_spans(surface, looked_at, delimiting))
     # The delimiters read between two leaves ride the pair that joins them.
     ps = model.perceptualSpace
