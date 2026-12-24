@@ -735,6 +735,11 @@ class LocalTrainingStep:
         from Language import round_cost, illegal_operator_cost
         from util import TheXMLConfig
         from ViterbiCredit import OnlineCredit
+        if answer is not None:
+            # This boundary receives unbounded path loss. Inner settlements
+            # and discrete disputes already use normalized labels.
+            from IdentityCredit import reservation_error
+            answer = reservation_error(answer)
         if isinstance(state, OnlineCredit):
             if getattr(network, 'cortex', None) is not None:
                 if state.motor_sum is not None:

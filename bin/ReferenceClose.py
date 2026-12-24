@@ -15,6 +15,16 @@ from torch import nn
 from ConceptualMatch import match
 
 
+def close_gap(distance):
+    """Reciprocal close distance beside the long-horizon time code."""
+    from RowTime import encoder
+    distance = max(0, distance)
+    gap = encoder().encode(distance)
+    # The coarse cosine rounds to one throughout a short MTM window.
+    # Use its slot for a bounded decay. Both fine phase wires remain intact.
+    return torch.cat((gap[:1], gap.new_full((1,), 1. / (1 + distance)), gap[2:]))
+
+
 def excluded_evidence(pairs, left, right):
     """Opposing exclusive coordinates after removing both readings' common support."""
     width = pairs.shape[-1]
@@ -222,14 +232,22 @@ class ReferenceClose(nn.Module):
         return value
 
     def prediction(self, identity, predicate, role):
-        target = self.components.owner.mtm.token_of(identity)
+        pool = self.components.owner.mtm
+        target = pool.token_of(identity)
         if target is None:
             return predicate.sum()*0
-        rows = [(edge, target) for edge, r, target in
-                self._matching_participants(predicate) if r == role]
-        total = len(rows)
-        count = sum(candidate == target for _, candidate in rows)
-        return predicate.new_full((), count/total) if total else predicate.sum()*0
+        participants = [token for _, r, token in self._matching_participants(predicate) if r == role]
+        if not participants:
+            return predicate.sum()*0
+        count = participants.count(target)
+        # Keep direct witnesses authoritative. For an unseen individual
+        # reuse the role of others of its declared kind, never a null kind.
+        if not count:
+            kind = getattr(pool.entries.get(target), 'kind', None)
+            if kind not in (None, NULL_CONCEPT):
+                count = sum(getattr(pool.entries.get(token), 'kind', None) == kind
+                            for token in participants)
+        return predicate.new_full((), count / len(participants))
 
     def expected_roles(self, predicate):
         rows = self._matching_participants(self.predicate_coordinates(predicate))
@@ -749,7 +767,6 @@ class ReferenceClose(nn.Module):
         token = candidate.get('token')
         entry = pool.entries.get(token)
         zeros = value.new_zeros(())
-        from RowTime import encoder
         if entry is None:
             return (zeros, *value.new_zeros(4), zeros,
                     value.new_full((), float(candidate.get('in_stm', False))))
@@ -757,7 +774,7 @@ class ReferenceClose(nn.Module):
         latest = max((count for member_stream, count in mentions.values() if member_stream == stream),
                      default=pool.closes.get(stream, 0)+1)
         # How far back the last mention lies, in kept closes, as a code.
-        gap = encoder().encode(pool.closes.get(stream, 0)+1-latest).to(value)
+        gap = close_gap(pool.closes.get(stream, 0)+1-latest).to(value)
         overlap = zeros if where is None else torch.minimum(where.to(value), entry.where.to(value)).sum()
         tail = entry.occurrences[-1] if entry.occurrences else token
         concept = next((concept for address, concept in reversed(entry.refinement.get('members', ())) if address == tail), pool.reading_of(tail))

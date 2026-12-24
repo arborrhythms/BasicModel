@@ -68,10 +68,10 @@ def install(sink):
         return out
     cls.settle_links = traced_settle
     route = cls.route
-    def traced_route(self, mass, error, *, cost, rebate, step=None, pending=False):
+    def traced_route(self, mass, error, *, cost, rebate, step=None, pending=False, **kwargs):
         if bool((mass > 0).any()):
             emit(kind='route', pending=pending, mass=r(mass[mass > 0])[:8], error=r(error)[:16], cost=float(cost), rebate=float(rebate))
-        return route(self, mass, error, cost=cost, rebate=rebate, step=step, pending=pending)
+        return route(self, mass, error, cost=cost, rebate=rebate, step=step, pending=pending, **kwargs)
     cls.route = traced_route
     sb = IdentityCredit.settle_bind
     def traced_sb(step, critic, witness, active, error, *, cost, rebate, links=None):
