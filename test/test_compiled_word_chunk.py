@@ -130,7 +130,6 @@ def _harness(words, gates, *, chunk):
 
 def test_k2_adapter_matches_legacy_loop_stm_loss_and_gradients():
     """K=2 replay is parity-exact for all six STM tensors and their input gradients."""
-    torch.manual_seed(71)
     words = torch.rand(2, 4, 5, requires_grad=True)
     gates = torch.tensor([
         [True, True, True, True],
@@ -180,7 +179,6 @@ def test_k2_adapter_matches_legacy_loop_stm_loss_and_gradients():
 
 def test_k2_adapter_maps_local_choice_trace_into_sentence_slots():
     """A reused local p=0/1 graph must not overwrite earlier word choices."""
-    torch.manual_seed(73)
     words = torch.randn(1, 4, 5)
     gates = torch.ones(1, 4, dtype=torch.bool)
     model = _harness(words, gates, chunk=True)
@@ -229,7 +227,6 @@ def test_k2_adapter_maps_local_choice_trace_into_sentence_slots():
 
 def test_chunk_views_keep_one_graph_across_part_and_bucket_widths():
     """K=2 layouts avoid specialization by residual P or outer W."""
-    torch.manual_seed(151)
     words = torch.randn(2, 2, 5)
     gates = torch.ones(2, 2, dtype=torch.bool)
     model = _harness(words, gates, chunk=True)
@@ -419,8 +416,67 @@ def _tiny_canonical_model(
     return model
 
 
-def _prime_sentence_field(model, samples):
-    """Read ``samples`` once through the model's own sentence driver.
+def _backward_sentence(model):
+    # The public motor and perception reports are detached. The explicit
+    # reconstruction state carries the differentiable sentence output.
+    loss = model._tensor_final_end_slots.square().mean()
+    loss.backward()
+    grad = model.inputSpace._ar_word_concept_atoms.grad
+    assert grad is not None and torch.isfinite(grad).all()
+    assert grad.count_nonzero()
+
+
+def _kernel_cut(model, monkeypatch, *, digits=False, width=8,
+                endings=("delta", "zeta", "seven", "two")):
+    """Specify the units independently of the boundary lesson.
+
+    Trip-count probes include the separator in the preceding unit. The
+    chunk probe needs two digit leaves in one enclosing numeric run, so
+    only spaces break coarse runs and each digit is a fine unit.
+    """
+    from Meronomy import span_table
+    # The priming read teaches the adaptive omission policy. These
+    # graph probes require every nominated leaf to remain observable.
+    monkeypatch.setattr(model.omission, "limit", 0.)
+    ws = model.wholeSpace
+
+    def fine(idx, *, padded):
+        live = idx.ne(0)
+        end = idx.eq(32)
+        if digits:
+            end = end | ((idx >= 48) & (idx <= 57)) | torch.nn.functional.pad(
+                idx[:, 1:].eq(32), (0, 1))
+        start = torch.nn.functional.pad(end[:, :-1], (1, 0), value=True)
+        last = ~torch.nn.functional.pad(live[:, 1:], (0, 1))
+        return span_table(live & start, live & (end | last), padded=padded)
+
+    def spans(raw):
+        idx = torch.tensor([list(raw)], dtype=torch.long)
+        return [(a, b) for a, b in fine(idx, padded=False)[0].tolist() if b > a] if raw else []
+
+    monkeypatch.setattr(ws, 'delimiter_values', lambda device=None: torch.arange(256, device=device) == 32)
+    monkeypatch.setattr(ws, '_device_unit_tiling', fine)
+    monkeypatch.setattr(ws, 'unit_spans_of_bytes', spans)
+    model._install_unit_span_fn()
+    if not digits:
+        # Give both runtime lengths the same physical bucket. The production
+        # eager stem normally allocates exactly the longest row.
+        isp = model.inputSpace
+        select = isp.select_occurrence_width
+
+        def bucket(sub, capacity, *, perceptual_space=None):
+            live = select(sub, capacity, perceptual_space=perceptual_space)
+            assert live <= width <= capacity
+            isp._occurrence_width = perceptual_space._occurrence_width = width
+            return width
+
+        monkeypatch.setattr(isp, 'select_occurrence_width', bucket)
+        from nomination_fixtures import nominated_sentences
+        nominated_sentences(model, endings)
+
+
+def _prime_sentence_field(model, batch):
+    """Prime the field on one leaf per lane, without a multiword parse.
 
     Since 1.8 §68.89 the answer head reads the field the driver publishes; a
     model that has never read has none, so a probe of the standalone kernel
@@ -430,7 +486,7 @@ def _prime_sentence_field(model, samples):
     model._tensor_peer_while_eager = True
     try:
         with torch.no_grad():
-            model(model.inputSpace.prepInput(samples))
+            model(model.inputSpace.prepInput(["x"] * batch))
     finally:
         model.End()
         model.symbolSpace.soft_reset()
@@ -438,12 +494,29 @@ def _prime_sentence_field(model, samples):
         model._staged_in_sub = None
 
 
-def _stage_fullgraph_tensor_peer(model, samples):
+def _stage_fullgraph_tensor_peer(model, samples, *, attend=None):
     """Mirror runBatch's eager sentence staging for a focused graph probe."""
     model.begin_reading()
     model._start_spaces_for_forward()
     raw = model.inputSpace.prepInput(samples)
     model._staged_in_sub = model._lex_embed_stem(raw)
+    if attend is not None:
+        # The standalone kernel has no Summit. Supply its accepted leaves
+        # at the normal handoff, leaving all input columns in the scan.
+        from ModelAttention import handoff
+        isp = model.inputSpace
+        selected = (isp._sentence_end_mask if attend == 'end' else
+                    isp._word_active_mask & (torch.arange(isp._word_active_mask.size(1),
+                                                          device=isp._word_active_mask.device) < attend))
+        reading = model._attention_words._replace(accepted=selected.clone())
+        # Explicit positive evidence for each supplied leaf.
+        model._attention_native_poles = torch.stack(
+            (selected, torch.zeros_like(selected)), -1).to(model._attention_native_poles)
+        handoff(model, reading)
+        if attend == 'end':
+            # Local learning publishes detached bank rows. Differentiate
+            # the standalone graph with respect to its staged leaf input.
+            isp._ar_word_concept_atoms = isp._ar_word_concept_atoms.detach().requires_grad_()
     symbol = model.symbolSpace
     if not getattr(symbol, "_per_sentence_initialized", False):
         symbol.soft_reset()
@@ -471,22 +544,24 @@ def test_real_aligned_loop_matches_prior_compiled_semantics_across_chunks(
     first K=2 boundary.
     """
     monkeypatch.setattr(util, "TheCompileBackend", "inductor")
-    torch.manual_seed(83)
     legacy = _tiny_canonical_model(tmp_path, monkeypatch, input_width=16, word_buckets="8",
         stm_capacity=3, chooser_depth=1)
     chunked = copy.deepcopy(legacy)
     legacy._chart_compose_per_word = lambda: None
     chunked._chart_compose_per_word = lambda: None
 
+    from reading_fixtures import take_binary_rules
+    for model in (legacy, chunked):
+        take_binary_rules(model, monkeypatch)
     samples = ["a b c", "d"]
     legacy_input = legacy.inputSpace.prepInput(samples)
     chunk_input = chunked.inputSpace.prepInput(samples)
 
-    torch.manual_seed(991)
+    draw_state = torch.get_rng_state()
     legacy_result = legacy.forward(legacy_input)
     chunked._compiled_word_chunk_active = True
     chunked._compiled_word_chunk_step = chunked._aligned_word_chunk2
-    torch.manual_seed(991)
+    torch.set_rng_state(draw_state)
     chunk_result = chunked.forward(chunk_input)
 
     for got, expected in zip(chunk_result, legacy_result):
@@ -502,27 +577,25 @@ def test_real_aligned_loop_matches_prior_compiled_semantics_across_chunks(
             == legacy.conceptualSpace.stm._max_depth_host)
 
     from PrependedSymbols import lookup_view, word_view
-    capacity = int(chunked.occurrence_capacity)
     entries = chunked.inputSpace.symbol_entries
+    capacity = entries.words
     assert entries.lookup_rows.shape[1] == entries.prepend + 2 * capacity
     lookup_rows = lookup_view(chunked.inputSpace, 'lookup_rows')
-    assert int(lookup_rows.shape[1]) == 2 * capacity
     words = int(word_view(chunked.inputSpace, 'concept_rows').shape[1])
+    assert int(lookup_rows.shape[1]) == 2 * words
     torch.testing.assert_close(
         lookup_rows[:, :words],
         word_view(chunked.inputSpace, "concept_rows"))
     torch.testing.assert_close(
-        lookup_rows[:, capacity:capacity + words],
+        lookup_rows[:, words:],
         word_view(chunked.inputSpace, "object_rows"))
-    assert bool((lookup_rows[:, words:capacity] == -1).all())
-    assert bool((lookup_rows[:, capacity + words:] == -1).all())
+    assert bool((entries.lookup_rows[:, entries.prepend + 2 * words:] == -1).all())
 
 
 @pytest.mark.slow
 def test_tensor_peer_while_runs_symbolic_reference_transaction_and_releases_owner_state(
         tmp_path, monkeypatch):
     """The production HOP promotes words, resolves objects, and is reusable."""
-    torch.manual_seed(211)
     tensor_loop = _tiny_canonical_model(tmp_path, monkeypatch)
     capacity_calls = 0
 
@@ -539,8 +612,9 @@ def test_tensor_peer_while_runs_symbolic_reference_transaction_and_releases_owne
     tensor_loop._tensor_peer_while_eager = True
 
     samples = ["alpha beta gamma delta", "epsilon zeta"]
-    tensor_input = _stage_fullgraph_tensor_peer(tensor_loop, samples)
-    torch.manual_seed(991)
+    _kernel_cut(tensor_loop, monkeypatch)
+    _prime_sentence_field(tensor_loop, len(samples))
+    tensor_input = _stage_fullgraph_tensor_peer(tensor_loop, samples, attend="end")
     actual = tensor_loop._publish_compiled_sentence_state(
         tensor_loop._forward_with_compiled_sentence_state(tensor_input))
 
@@ -558,13 +632,13 @@ def test_tensor_peer_while_runs_symbolic_reference_transaction_and_releases_owne
         or bool(torch.isfinite(value).all())
         for value in actual)
 
-    # CSLang keeps continuous concepts only in CS's fixed eight-slot STM.
+    # The physical node pool is distinct from the eight-entry vine.
     # Its word-aligned handoff to SymbolSpace is the quantized sparse
     # reference: row identity, form presence and an evidence pair, never a duplicate
     # [B,W,D_c] concept history.
     stm_buffer = tensor_loop.conceptualSpace.stm._buffer
     assert tuple(stm_buffer.shape[1:]) == (
-        tensor_loop.conceptualSpace.stm.capacity,
+        tensor_loop.conceptualSpace.stm.nodes,
         tensor_loop.conceptualSpace.stm.concept_dim)
     symbol_activations = (
         tensor_loop.symbolSpace._word_reference_presences)
@@ -576,8 +650,7 @@ def test_tensor_peer_while_runs_symbolic_reference_transaction_and_releases_owne
     assert bool((symbol_activations[~active] == 0).all())
     assert bool(torch.isfinite(symbol_activations).all())
 
-    (actual[0].square().mean()
-     + actual[2].square().mean()).backward()
+    _backward_sentence(tensor_loop)
     for parameter in tensor_loop.parameters():
         grad = parameter.grad
         if grad is None:
@@ -598,7 +671,7 @@ def test_tensor_peer_ws_stages_distinct_word_local_property_views(
     # 077c6932c0 a new inventory starts from ignoto unless
     # ``perceptsFromIgnoto`` is false.
     model = _tiny_canonical_model(tmp_path, monkeypatch,
-        architecture_overrides={'perceptsFromIgnoto': False})
+        architecture_overrides={'perceptsFromIgnoto': False, 'propertySpace': True})
     # A word's reference bank is staged for an identified word. Reading
     # creates no word (b6ee83f84e), so the fixture declares the ones it reads.
     from nomination_fixtures import nominated_sentences
@@ -659,7 +732,7 @@ def test_tensor_peer_word_loop_rejects_external_full_stm(
 
 def test_peer_leg_profiler_executes_real_ps_ws_and_conceptual_bodies(
         tmp_path, monkeypatch):
-    model = _tiny_canonical_model(tmp_path, monkeypatch)
+    model = _tiny_canonical_model(tmp_path, monkeypatch, architecture_overrides={"propertySpace": True})
     capacity_calls = 0
 
     def forbidden_capacity_choice(*_args, **_kwargs):
@@ -902,9 +975,11 @@ def test_tensor_peer_complete_forward_is_one_graph_across_runtime_lengths(
     from Models import _ensure_grad_anchors
     _ensure_grad_anchors(torch.device("cpu"))
     model = _tiny_canonical_model(tmp_path, monkeypatch)
+    _kernel_cut(model, monkeypatch)
+    _prime_sentence_field(model, 2)
     model._compiled_word_loop_fullgraph = True
     raw = _stage_fullgraph_tensor_peer(
-        model, ["alpha beta gamma delta", "epsilon zeta"])
+        model, ["alpha beta gamma delta", "epsilon zeta"], attend="end")
     torch._dynamo.reset()
     torch._dynamo.utils.counters.clear()
     compiled = torch.compile(
@@ -920,7 +995,7 @@ def test_tensor_peer_complete_forward_is_one_graph_across_runtime_lengths(
         assert bool(torch.isfinite(model._tensor_final_end_slots).all())
         assert bool((model._tensor_final_end_slots.abs().sum((1, 2)) > 0).all())
         assert torch.equal(trace._choice_actions >= 0, trace._choice_attempted)
-        (first[0].square().mean() + first[2].square().mean()).backward()
+        _backward_sentence(model)
         assert int(torch._dynamo.utils.counters["stats"]["unique_graphs"]) == 1
 
         model.zero_grad(set_to_none=True)
@@ -928,10 +1003,10 @@ def test_tensor_peer_complete_forward_is_one_graph_across_runtime_lengths(
         model.symbolSpace.soft_reset()
         raw = _stage_fullgraph_tensor_peer(
             model,
-            ["one two three four five six seven", "one two"])
+            ["one two three four five six seven", "one two"], attend="end")
         second = model._publish_compiled_sentence_state(compiled(raw))
         assert int(model._tensor_peer_trip_count) == 7
-        (second[0].square().mean() + second[2].square().mean()).backward()
+        _backward_sentence(model)
         assert int(torch._dynamo.utils.counters["stats"]["unique_graphs"]) == 1
         assert all(
             parameter.grad is None
@@ -1015,10 +1090,12 @@ def test_tensor_peer_mps_inductor_w16_w64_fullgraph_smoke(
     previous_mode = util.TheCompileMode
     model = None
     try:
-        torch.manual_seed(617 + expected_capacity)
         model = _tiny_canonical_model(
-            tmp_path, monkeypatch, input_width=input_width).to("mps")
+            tmp_path, monkeypatch, input_width=input_width)
+        _kernel_cut(model, monkeypatch, width=expected_capacity, endings=("a", "b"))
+        model.to("mps")
         init_device("mps")
+        _prime_sentence_field(model, 2)
         model._compiled_word_loop_fullgraph = True
         util.TheCompileBackend = "inductor"
         util.TheCompileMode = "default"
@@ -1030,7 +1107,7 @@ def test_tensor_peer_mps_inductor_w16_w64_fullgraph_smoke(
             ]
 
         raw = _stage_fullgraph_tensor_peer(
-            model, _sentences(first_words))
+            model, _sentences(first_words), attend="end")
         assert int(model.inputSpace._ar_embedded_N.shape[1]) == (
             expected_capacity)
         torch._dynamo.reset()
@@ -1049,10 +1126,9 @@ def test_tensor_peer_mps_inductor_w16_w64_fullgraph_smoke(
                 model.End()
                 model.symbolSpace.soft_reset()
                 raw = _stage_fullgraph_tensor_peer(
-                    model, _sentences(words))
+                    model, _sentences(words), attend="end")
             result = model._publish_compiled_sentence_state(compiled(raw))
-            (result[0].square().mean()
-             + result[2].square().mean()).backward()
+            _backward_sentence(model)
             torch.mps.synchronize()
             assert int(model._tensor_peer_trip_count) == expected_trip
             assert all(
@@ -1076,16 +1152,15 @@ def test_tensor_peer_mps_inductor_w16_w64_fullgraph_smoke(
 def test_no_grad_fallback_retains_eager_stm_depth_semantics(
         tmp_path, monkeypatch, eager_reading):
     """A configured chunk must not alter an intentionally eager eval pass."""
-    torch.manual_seed(109)
     legacy = _tiny_canonical_model(tmp_path, monkeypatch, input_width=16, word_buckets="8")
     chunked = copy.deepcopy(legacy)
     legacy._chart_compose_per_word = lambda: None
     chunked._chart_compose_per_word = lambda: None
     # The model's loop forces no enqueue (item 1.4): the words reach each
     # model's own tree by the enqueue supplied after each look.
-    from reading_fixtures import push_where_offered
+    from reading_fixtures import take_binary_rules
     for model in (legacy, chunked):
-        push_where_offered(model, monkeypatch)
+        take_binary_rules(model, monkeypatch)
 
     samples = ["a b c", "d"]
     legacy_input = legacy.inputSpace.prepInput(samples)
@@ -1102,9 +1177,9 @@ def test_no_grad_fallback_retains_eager_stm_depth_semantics(
         monkeypatch.setattr(model, '_clause_end_state', capture)
 
     with torch.no_grad():
-        torch.manual_seed(733)
+        draw_state = torch.get_rng_state()
         legacy_result = legacy.forward(legacy_input)
-        torch.manual_seed(733)
+        torch.set_rng_state(draw_state)
         chunk_result = chunked.forward(chunk_input)
 
     for got, expected in zip(chunk_result, legacy_result):

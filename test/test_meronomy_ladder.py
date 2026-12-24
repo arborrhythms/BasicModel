@@ -140,7 +140,6 @@ def _build_ladder(dat=None, *, tmp_path=None, retained_presentations=0):
     Language.TheGrammar._configured = False
     cfg = Models.BaseModel.load_config(str(config))
     TheData.load("math", dat=dict(cfg["architecture"]["data"], **(dat or {})))
-    torch.manual_seed(0)
     m, _ = Models.BaseModel.from_config(str(config), data=TheData)
     return m.to("cpu")
 
@@ -302,8 +301,8 @@ def test_tiling_ladder_nests_units_in_delimiter_bounded_wholes(tmp_path):
     # without perceptsFromIgnoto (on by default since 077c6932c0).
     ws = _build_ladder_variant(tmp_path, "taught_classes", [(
         "<architecture>",
-        "<architecture>\n    <perceptsFromIgnoto>false</perceptsFromIgnoto>")]).wholeSpace
-    WholeSpace.stage_analysis_spans(ws, _bytes("12 ab, ok"))
+        "<architecture>\n    <propertySpace>true</propertySpace><perceptsFromIgnoto>false</perceptsFromIgnoto>")]).wholeSpace
+    ws.stage_analysis_spans(_bytes("12 ab, ok"))
     clause, coarse, fine = ws._staged_tiling_ladder
     # The cold start: nothing is learned, so there is no delimiter; the row
     # is one unit of the fine rung, one whole and one clause.
@@ -319,7 +318,7 @@ def test_tiling_ladder_nests_units_in_delimiter_bounded_wholes(tmp_path):
     with torch.no_grad():
         ws.atom_level[space] = 8.
     ws._prime_predicate_masks()
-    WholeSpace.stage_analysis_spans(ws, _bytes("12 ab, ok"))
+    ws.stage_analysis_spans(_bytes("12 ab, ok"))
     assert [tuple(x) for x in ws._staged_unit_spans[0].tolist() if x[1] > x[0]] == \
         [(0, 2), (2, 3), (3, 6), (6, 7), (7, 9)]
     # The coarse wholes are the runs between the delimiters the cut learned.
@@ -408,13 +407,29 @@ def test_provenance_and_chunk_proposals_ride_the_fullgraph_word_loop(monkeypatch
     cs = m._concept_owner()
     samples = ["12 plus 1", "34 plus 4"]
     from test_compiled_word_chunk import _prime_sentence_field
-    from test_item10_sentence_bricks import _install_space_cut
-    _install_space_cut(monkeypatch, m)
-    _prime_sentence_field(m, samples)
+    from test_compiled_word_chunk import _kernel_cut
+    from nomination_fixtures import nominated_sentences
+    _kernel_cut(m, monkeypatch, digits=True)
+    names = dict(nominated_sentences(m, ["1", "2", "3", "4"]))
+    pairs = torch.tensor([[names[str(digit).encode()] for digit in pair]
+                          for pair in ("12", "34")])
+    _prime_sentence_field(m, len(samples))
     cs._clear_chunk_proposals()
 
+    def kernel():
+        # A standalone arrival scan does not issue grammar. Give its
+        # two attended leaves one explicit same-whole reduction.
+        result = m._forward_with_compiled_sentence_state(None)
+        wholes, slab, count = result[8:11]
+        prior = m._chunk_structural_prior(wholes, len(count), result[4])
+        op = prior[:, 0].argmax(-1)
+        folded, _, slab, count = m._chunk_reduce_provenance(
+            wholes, op, result[5] == -2, slab, count, cs._chunk_row_table)
+        return (*result[:8], folded, slab, count, *result[11:])
+
     def run(fn):
-        _stage_tensor_peer(m, samples)
+        from test_compiled_word_chunk import _stage_fullgraph_tensor_peer
+        _stage_fullgraph_tensor_peer(m, samples, attend=2)
         with torch.no_grad():
             result = fn()
         m._publish_compiled_sentence_state(result)
@@ -424,17 +439,15 @@ def test_provenance_and_chunk_proposals_ride_the_fullgraph_word_loop(monkeypatch
         cs._clear_chunk_proposals()
         return slab, count
 
-    eager_slab, eager_count = run(
-        lambda: m._forward_with_compiled_sentence_state(None))
+    eager_slab, eager_count = run(kernel)
     assert eager_count.tolist() == [1, 1]
-    ids = m.inputSpace  # the pair (left unit, right unit, shared whole)
-    assert eager_slab[0, 0, 2].item() == 0 and eager_slab[0, 0, 0].item() >= 0
+    assert torch.equal(eager_slab[:, 0, :2], pairs)
+    assert (eager_slab[:, 0, 2] == 0).all()
 
     torch._dynamo.reset()
     torch._dynamo.utils.counters.clear()
     compiled = torch.compile(
-        lambda: m._forward_with_compiled_sentence_state(None),
-        backend="eager", fullgraph=True)
+        kernel, backend="eager", fullgraph=True)
     try:
         slab, count = run(compiled)
         assert int(torch._dynamo.utils.counters["stats"]["unique_graphs"]) == 1

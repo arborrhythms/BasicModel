@@ -1317,8 +1317,11 @@ class TensorPeerWhilePipeline:
         n_cs_lang_state = len(cs_lang_state)
 
         def _restore(items, shapes):
-            return tuple(
-                item.reshape(shape) for item, shape in zip(items, shapes))
+            # In while-loop backward a checkpoint is a slice at a symbolic
+            # tick. A zero-width view would guard on its storage offset
+            # despite reading no elements. Give empty carries fresh storage.
+            return tuple(item.new_empty(shape) if 0 in shape else item.reshape(shape)
+                         for item, shape in zip(items, shapes))
 
         def _unpack(flat):
             offset = 0
@@ -23352,6 +23355,10 @@ class BasicModel(BaseModel):
         sentence_end_mask = isp._sentence_end_mask.to(dtype=torch.bool)
         intermediate_end_mask = torch.zeros_like(active)
         sentence_transactions = bool(getattr(self, '_sentence_ends', False))
+        if not sentence_transactions:
+            # Standalone arrivals have no Pump tick to reduce a full
+            # incoming vine. Check the contract before the first push.
+            self._compose_admission(active.any(1, keepdim=True))
         sentence_ids = torch.where(active, torch.zeros_like(active, dtype=torch.long),
                                    torch.full_like(active, -1, dtype=torch.long))
         commit_mask = getattr(isp, "_word_last_slot_mask", None)
