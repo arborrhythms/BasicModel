@@ -3019,6 +3019,16 @@ Term 1 trains $\Sigma, \Pi$ only where Attention actually looked (so unattended 
 
 Moved out of [todo](../todo.md) so Item 1.0 can close on engineering/performance deliverables and Item 0.5 can focus on curriculum & assessment. **Owner: Claude.**
 
+### 0a. State after the four-cortex default sweep (`claude/item09-bugfixes-and-full-test-sweep`, 2026-12-23)
+
+`make test` on `ab371d3110` (four cortices by default) ended at 193 failures; after this branch's repairs it ends at 112, one of which is repaired since. [The receipt](../doc/Testing.md#full-make-test-sweep-and-repairs-on-the-four-cortex-default-claudeitem09-bugfixes-and-full-test-sweep-2026-12-23) names every remaining failure and its error.
+
+- **Repaired:** stand-in owners that held `languageSpace` (44 tests), look geometry before the memory looks (21), tests pinned to the legacy reader's widths and budgets (8), stale doubles and counts (5), the `propertySpace` default (2).
+- **Not failing:** `test_corpus_checkpoint.py` and `test_assessment.py::test_probe_restores_...` pass on `ab371d3110`.
+- **Open, with Codex's Ascent/Descent files:** about twenty tests that pass with `fourCortices=false` and fail with the default (the Summit reader does not say a taught name, `act` is offered on an empty tree, `units` is not called for the shared encoding); the indexical to MTM binding (`test_this_is_bound_to_the_perceived_object_in_mtm`); the name lost after sleep and reload under Summit.
+- **Open, intermittent:** `a multi-role thought requires a semantic chain or a checked binding` (`ThoughtStream.py:518`) and `an unconsumed operator must be a declared transposition` (`ParseForest.py:147`) are raised from an untrained reader's journal in a different handful of tests each run.
+- **Open:** the identity trial's student has no word definitions, so its leaves report `word_id == -1`; it needs a prerequisite lesson step in `test/identity_measurement.py`.
+
 ### 0. State after the clean `make test` round (`claude/clean-make-test`, 2026-12-21)
 
 The bounded CPU sweep went from 204 real failures at `bd09012195` to 75 at `bba6feacea`, two of which are repaired since; the suite is not green. [The receipt](Testing.md#clean-make-test-round-from-bd09012195-claudeclean-make-test-2026-12-21) lists the 73 that remain by cause, and it replaces the lists in sections 1 to 3 below wherever they differ: an entry below that the receipt does not name did not fail in that sweep.
