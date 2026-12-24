@@ -235,6 +235,7 @@ def test_c2_one_not(model, monkeypatch):
 
 # -- C3: in the field ----------------------------------------------------------------
 
+@pytest.mark.usefixtures('property_wholes')
 def test_c3_in_the_field(model, monkeypatch):
     """The model reads one stream at a time (its STM is built for the
     training batch, one), so each row is a batch of its own; the readings a

@@ -239,6 +239,7 @@ def test_present_and_supervised_resolve_by_identity(synth_config):
             assert d.answer_symbol is not u.symbolic_state
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_past_resolves_by_recall_from_discourse_memory(synth_discourse_config):
     m = _build(synth_discourse_config)
     batch = _batch(m)
@@ -436,6 +437,7 @@ def test_synthesized_answer_checkpoint_reloads_into_a_fresh_model(loop_model, tm
 
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_batched_questions_resolve_per_row(synth_discourse_config):
     m = _build(synth_discourse_config)
     batch = _batch(m)
@@ -465,6 +467,7 @@ def test_batched_questions_resolve_per_row(synth_discourse_config):
     assert torch.equal(d3.answer_symbol[1], u.symbolic_state[1])
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_recall_returns_the_most_recent_sentence_during_ring_fill(synth_discourse_config):
     m = _build(synth_discourse_config)
     memory = m.symbolSpace.expectation

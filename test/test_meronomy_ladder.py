@@ -296,6 +296,7 @@ def test_recurring_units_are_admitted_at_rung_zero():
 
 # -- Phase 2, step 1: the descending tiling ladder (coarse over fine) -----------
 
+@pytest.mark.usefixtures('property_wholes')
 def test_tiling_ladder_nests_units_in_delimiter_bounded_wholes(tmp_path):
     # The test turns on the taught whitespace class, which exists only
     # without perceptsFromIgnoto (on by default since 077c6932c0).

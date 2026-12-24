@@ -32,6 +32,7 @@ def _wikipedia_model():
 
 
 @pytest.mark.usefixtures("eager_reading")
+@pytest.mark.usefixtures('property_wholes')
 def test_sleep_wikipedia_trust_set_rejects_contradiction_and_preserves_trust():
 
     model = _wikipedia_model()

@@ -51,6 +51,8 @@ SIGMA_PI_MODULE_CLASSES: frozenset[str] = frozenset({
     "OperatorCritic",
     "SparseCritic",
     "Ports",
+    # Alec, 2026-12-24: SigmaPiVerb counts toward Sigma/Pi parameter coverage.
+    "SigmaPiVerb",
 })
 
 

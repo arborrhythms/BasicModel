@@ -62,6 +62,7 @@ def held_banks(monkeypatch):
     return banks
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_56a_a_request_for_a_words_concept_lights_its_parts_and_its_properties(tmp_path, monkeypatch):
     """(a) In a model: the request for a word's concept lands on the events of
     its row's run of parts and on the events that carry its row's properties,

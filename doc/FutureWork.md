@@ -3019,6 +3019,10 @@ Term 1 trains $\Sigma, \Pi$ only where Attention actually looked (so unattended 
 
 Moved out of [todo](../todo.md) so Item 1.0 can close on engineering/performance deliverables and Item 0.5 can focus on curriculum & assessment. **Owner: Claude.**
 
+### 0b. State after the structural-wholes sweep (`claude/clean-make-test`, 2026-12-24)
+
+`make test` on `ade1a47449` (`propertySpace` `false` by default) ended at 269 failures; after this branch's repairs it ends at 157. [The receipt](Testing.md#full-make-test-sweep-on-structural-wholes-claudeclean-make-test-2026-12-24) lists every remaining failure, the producer defects under structural wholes that were left for their owner, and three rulings: `SigmaPiVerb` in the Sigma/Pi coverage census, the absent sentence expectation, and the whole-stream width on aligned models with no grammar.
+
 ### 0a. State after the four-cortex default sweep (`claude/item09-bugfixes-and-full-test-sweep`, 2026-12-23)
 
 `make test` on `ab371d3110` (four cortices by default) ended at 193 failures; after this branch's repairs it ends at 112, one of which is repaired since. [The receipt](Testing.md#full-make-test-sweep-and-repairs-on-the-four-cortex-default-claudeitem09-bugfixes-and-full-test-sweep-2026-12-23) names every remaining failure and its error.

@@ -431,7 +431,9 @@ def _xor_model():
     from data import TheData
     from Models import BaseModel
     TheData.load("xor")
-    m, _ = BaseModel.from_config(_CONFIG_PATH, data=TheData)
+    from property_wholes import property_wholes
+    with property_wholes():
+        m, _ = BaseModel.from_config(_CONFIG_PATH, data=TheData)
     return m
 
 

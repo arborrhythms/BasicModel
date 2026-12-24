@@ -3,6 +3,7 @@ import torch
 import pytest
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_all_three_spaces_share_expectation_base_with_distinct_weights():
     from Expectation import ActivationPredictor, ConceptExpectation, ExpectationBase, PerceptExpectation
     from Layers import SymbolExpectation

@@ -174,7 +174,10 @@ def _native_answer_model(tmp_path, output_loop=False, *, concept_width=272, answ
     replacements = [(cs, native_cs), (ws, native_ws), (output, native_output)]
     if not answer_synthesis:
         replacements.append(("<answerSynthesis>true</answerSynthesis>", "<answerSynthesis>false</answerSynthesis>"))
-    m = _build_ladder_variant(tmp_path, "native_answer", replacements)
+    # The widths asserted below are the property tower's.
+    from property_wholes import property_wholes
+    with property_wholes():
+        m = _build_ladder_variant(tmp_path, "native_answer", replacements)
     m._tensor_peer_while_eager = True
     m._chart_compose_per_word = lambda: None
     m.synthesis_bindings = 0  # named percepts must not hide a dead answer operand
@@ -424,6 +427,7 @@ def test_available_input_targets_do_not_train_answer_modules_after_adam(eager_re
         torch._dynamo.reset()
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_mixed_supplied_numeric_and_automatic_text_trains_only_supplied_row(tmp_path, monkeypatch, eager_reading):
     from copy import deepcopy
     m = _native_answer_model(tmp_path, False, answer_synthesis=False)
@@ -589,6 +593,7 @@ def test_legacy_parity_memory_cannot_change_an_owned_conceptual_answer(tmp_path,
 
 @pytest.mark.parametrize("concept_width", _NATIVE_CONCEPT_WIDTHS)
 @pytest.mark.parametrize("legacy_only", [False, True])
+@pytest.mark.usefixtures('property_wholes')
 def test_native_checkpoint_restores_active_answer_widths(tmp_path, legacy_only, concept_width, eager_reading):
     from test_output_walk import _capture_program_probe
     m = _native_answer_model(tmp_path, False, concept_width=concept_width)

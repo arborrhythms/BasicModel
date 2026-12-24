@@ -11,6 +11,7 @@ import pytest
 from test_corpus import manifest
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_checkpoint_uses_consumed_positions_and_resumes_without_epoch_clear(tmp_path, monkeypatch):
     from data import TheData
     from Models import BaseModel

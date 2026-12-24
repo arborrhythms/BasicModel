@@ -125,6 +125,7 @@ class TestIsConsistent(unittest.TestCase):
         result = model.isConsistent()
         self.assertGreater(result['score'], 0.3)
 
+    @pytest.mark.usefixtures('property_wholes')
     def test_contradictory_truths(self):
         model = _make_model()
         truth_layer = model._get_truth_layer()

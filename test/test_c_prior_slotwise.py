@@ -44,6 +44,7 @@ def _make_plain_model():
 
 @pytest.mark.parametrize("gain", [0., 1.])
 @pytest.mark.parametrize("staged", [False, True])
+@pytest.mark.usefixtures('property_wholes')
 def test_staged_expectation_never_enters_conceptual_forward(gain, staged):
     model = _make_plain_model()
     cs = model.conceptualSpace

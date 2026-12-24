@@ -53,9 +53,9 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
         session = model.getOptimizer(lr=.003)
         credit, credited = session.cost_credit, []
 
-        def recorded(network, tape, targets):
+        def recorded(network, tape, targets, **kwargs):
             credited.append((network, tape, targets.clone()))
-            return credit(network, tape, targets)
+            return credit(network, tape, targets, **kwargs)
         monkeypatch.setattr(session, 'cost_credit', recorded)
         critic = model.attention.network.critic
         weights = critic.cost_pi, critic.cost_sigma

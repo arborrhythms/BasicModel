@@ -109,7 +109,10 @@ def test_native_walk_below_bound_matches_frozen_103c(monkeypatch, tmp_path):
     try:
         namespace = dict(vars(Models))
         source = Path(__file__).with_name('fixtures')/'item27-103c-output-walk.py'
-        exec(compile(source.read_text(), str(source), 'exec'), namespace)
+        # The frozen walk reads its control by the retired alias; Attention owns it now.
+        frozen = source.read_text()
+        assert 'self.languageSpace' in frozen
+        exec(compile(frozen.replace('self.languageSpace', 'self.attention.control'), str(source), 'exec'), namespace)
         old = namespace['_output_generate_walk']
         language = model.attention.control
         width = language._concept_width

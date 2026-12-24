@@ -8,15 +8,16 @@ import torch
 from checkpoint_migrations import checkpoint_schema, migrate_wholespace_checkpoint
 
 
+@pytest.mark.usefixtures('property_wholes')
 @pytest.mark.parametrize('configuration', ['model.xml',
     pytest.param('BasicModel.xml', marks=pytest.mark.large_memory), 'MM_text_fixture.xml'])
 def test_one_whole_inventory_on_every_configuration(configuration):
     from test_conceptual_recurrence import _build
-    from Spaces import WholeSpace
+    from Spaces import PropertySpace
     model = _build(configuration)
     try:
         assert not hasattr(model, 'wholeSpaces')
-        assert [value for value in model.modules() if isinstance(value, WholeSpace)] == [model.wholeSpace]
+        assert [value for value in model.modules() if isinstance(value, PropertySpace)] == [model.wholeSpace]
         assert all(stage['ws'] is model.wholeSpace for stage in model.body_stages)
         assert all(cs.wholeSpace_ref is model.wholeSpace for cs in model.conceptualSpaces)
         assert len(model.conceptualSpaces) == max(1, model.bindingDepth)

@@ -31,6 +31,7 @@ def word_model(tmp_path=None):
     return model
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_01_wholes_hold_on_every_byte(tmp_path, eager_reading):
     model=word_model(tmp_path)
     try:

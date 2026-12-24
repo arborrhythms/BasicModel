@@ -141,6 +141,7 @@ def test_g1_the_width():
 
 
 @pytest.mark.parametrize("name", ["MM_xor.xml", "MM_image.xml"])
+@pytest.mark.usefixtures('property_wholes')
 def test_g1_built_widths_are_as_before(name):
     """The built model's spaces against the frozen copy's, from step 0."""
     built = _before()["built"][name]

@@ -1211,6 +1211,7 @@ def test_step3_open_look_shared_and_unsupervised_finish_skips_trial_state(tmp_pa
 
 
 @pytest.mark.usefixtures('taught_models')
+@pytest.mark.usefixtures('property_wholes')
 def test_step4_cross_brick_memory_carries_across_successive_bricks(tmp_path, monkeypatch, eager_reading):
     """Across single-sentence bricks with hard_eos=[False], each sentence
     stored by remember(), MTM, LTM, STM, and discourse situation_references

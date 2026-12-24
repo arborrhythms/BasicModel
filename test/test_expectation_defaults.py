@@ -16,6 +16,7 @@ from test_sentence_expectation import layer, admit
 
 
 @pytest.mark.parametrize("setting,enabled", [(None, True), ("true", True), ("false", False)])
+@pytest.mark.usefixtures('property_wholes')
 def test_omitted_enabled_and_disabled_model_settings(tmp_path, setting, enabled):
     from test_meronomy_ladder import _build_ladder_variant
     source = (Path(__file__).resolve().parents[1] / "data/MM_ladder.xml").read_text()
@@ -49,6 +50,7 @@ def test_canonical_configuration_enables_only_the_selected_prediction_objective(
 
 
 @pytest.mark.usefixtures('taught_models')
+@pytest.mark.usefixtures('property_wholes')
 def test_native_runtime_reports_pairs_without_accumulating_or_updating(tmp_path, monkeypatch, eager_reading):
     from test_meronomy_ladder import _build_ladder_variant
     monkeypatch.setenv("MODEL_COMPILE", "none")
@@ -153,6 +155,7 @@ def test_enable_after_disabled_construction_joins_optimizer_and_off_keeps_input_
 
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.usefixtures('eager_reading')
+@pytest.mark.usefixtures('property_wholes')
 def test_expectation_off_keeps_every_sentence_closing_in_ltm(tmp_path, monkeypatch):
     import Models
     from test_meronomy_ladder import _build_ladder_variant
@@ -243,6 +246,7 @@ def test_packed_ltm_ignores_masked_slots_even_with_retained_storage(monkeypatch)
     assert len(discourse.situation_references()) == 1
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_enabling_expectation_preserves_the_callers_random_stream(tmp_path):
     from test_meronomy_ladder import _build_ladder_variant
     model = _build_ladder_variant(tmp_path, "expectation_rng", [])

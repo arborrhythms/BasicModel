@@ -128,6 +128,7 @@ def plain_config(tmp_path_factory):
                    "    <answerSynthesis>false</answerSynthesis>")
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_default_has_one_memory_and_think_is_single_step(plain_config):
     m = _build(plain_config)
     assert m.symbolSpace.expectation is not None
@@ -141,6 +142,7 @@ def test_default_has_one_memory_and_think_is_single_step(plain_config):
     assert result.forced_closures == 0
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_standalone_memory_serves_think_without_sentence_prediction(memory_config):
     m = _build(memory_config)
     assert not m.symbolSpace.expectation.expectation_enabled

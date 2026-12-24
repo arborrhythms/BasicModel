@@ -136,7 +136,7 @@ def test_optimizer_step_preserves_for_lengths_and_leaves_against_update():
     torch.testing.assert_close(bank.W[rows,3:7].norm(dim=-1), before[rows,3:7].norm(dim=-1))
     against = bank.W[rows,7:].detach().clone()
     torch.testing.assert_close(against, before[rows,7:] + .1*torch.arange(8,12))
-    model = SimpleNamespace(wholeSpace=None, conceptualSpaces=[owner],
+    model = SimpleNamespace(propertySpace=None, conceptualSpaces=[owner],
         _clamp_symbolic_codebook=lambda: None, _normalize_perceptual_embedding=lambda: None)
     BasicModel._project_sentence_parameters(model)
     torch.testing.assert_close(bank.W[rows,3:7].norm(dim=-1), before[rows,3:7].norm(dim=-1))

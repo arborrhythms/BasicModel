@@ -31,7 +31,9 @@ def present(model, *, split, optimizer=None, batch_size=8, after_batch=None):
     inputs, outputs = getattr(data, split + '_input'), getattr(data, split + '_output')
     training = optimizer is not None
     model.train(training)
-    model.symbolSpace.expectation.reset()
+    expectation = model.symbolSpace.expectation
+    if expectation is not None:  # structural wholes build no sentence expectation
+        expectation.reset()
     memory = model._what_memory()
     if memory is not None:
         memory.reset()

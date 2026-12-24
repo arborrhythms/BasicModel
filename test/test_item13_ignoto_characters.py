@@ -1,5 +1,6 @@
 """Perception from the ignoto for characters (Item 1.3): no pre-seeded canonical byte classes."""
 
+import pytest
 from pathlib import Path
 import sys
 
@@ -15,6 +16,7 @@ if str(ROOT / "test") not in sys.path:
 from test_item17_places import model_for
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_characters_start_at_ignoto_and_divide_via_member_cut(tmp_path, monkeypatch):
     model = model_for(tmp_path, monkeypatch, architecture_overrides={"perceptsFromIgnoto": True})
     try:

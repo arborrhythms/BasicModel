@@ -4,6 +4,7 @@ import pytest
 import torch
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_configuration_without_property_element_binds_at_first_sentence(tmp_path, monkeypatch):
     from test_meronomy_ladder import _build_ladder_variant
     import util
@@ -48,6 +49,7 @@ def test_retired_property_element_is_a_load_error_naming_the_decision(tmp_path):
         XMLConfig._parse_xml(str(path))
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_dictionary_checkpoint_warns_and_keeps_prior_properties(tmp_path, monkeypatch):
     from test_meronomy_ladder import _build_ladder_variant
     from checkpoint_migrations import is_legacy_wholespace_dense_key

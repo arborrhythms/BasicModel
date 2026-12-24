@@ -5,6 +5,7 @@ Verifies that BasicModel can:
 2. Learn the toy grammar through the full pipeline (xfail -- needs projectConcepts implementations)
 """
 
+import pytest
 import sys
 import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'bin'))
@@ -71,6 +72,7 @@ class TestBasicModelForwardReverse(unittest.TestCase):
         self.assertIn('interpret', Language.TheGrammar.s_methods)
         self.assertNotIn('exist', Language.TheGrammar.s_methods)
 
+    @pytest.mark.usefixtures('property_wholes')
     def test_subspace_words_clearable(self):
         """SubSpace word lists can be cleared on all space_roles."""
         _reload_config()

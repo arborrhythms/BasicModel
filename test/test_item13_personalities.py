@@ -56,6 +56,7 @@ def test_free_personality_observation_restores_model_and_records_available_costs
         model.End()
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_character_property_admission_starts_from_ignoto_and_retains_other_bytes(tmp_path, monkeypatch):
     model = model_for(tmp_path, monkeypatch, architecture_overrides={'perceptsFromIgnoto': True})
     try:
