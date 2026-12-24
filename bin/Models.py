@@ -471,11 +471,16 @@ def _ensure_grad_anchors(device, dtypes=(torch.float32, torch.float16, torch.bfl
     if dev.type == "cuda" and not torch.cuda.is_available():
         return                                  # policy tests fake the device
     for dtype in dtypes:
-        key = (dev.type, dtype)                  # one anchor per device type
+        key = (dev.type, dtype)
         if key not in _GRAD_ANCHORS:
             try:
-                _GRAD_ANCHORS[key] = torch.zeros(
-                    (), dtype=dtype, device=dev, requires_grad=True)
+                # A single shared scalar makes Inductor accumulate all carry
+                # gradients in one Metal kernel (31 inputs plus its output
+                # exceeds the 31-buffer limit). Partition only these dummy
+                # leaves, leaving model inputs and their gradients intact.
+                _GRAD_ANCHORS[key] = tuple(
+                    torch.zeros((), dtype=dtype, device=dev, requires_grad=True)
+                    for _ in range(4 if dev.type == "mps" else 1))
             except (RuntimeError, AssertionError):
                 return                          # created lazily on first use
 
@@ -549,15 +554,15 @@ def _carries_with_grad(carries):
     for c in carries:
         if torch.is_tensor(c) and c.is_floating_point() and not c.requires_grad:
             key = (c.device.type, c.dtype)
-            anchor = _GRAD_ANCHORS.get(key)
-            if anchor is None:
+            anchors = _GRAD_ANCHORS.get(key)
+            if anchors is None:
                 if torch.compiler.is_compiling():
                     raise RuntimeError(
                         "no grad anchor for %s %s: call _ensure_grad_anchors "
                         "before compiling" % (c.device, c.dtype))
                 _ensure_grad_anchors(c.device, (c.dtype,))
-                anchor = _GRAD_ANCHORS[key]
-            c = c + anchor
+                anchors = _GRAD_ANCHORS[key]
+            c = c + anchors[len(out) % len(anchors)]
         out.append(c)
     return tuple(out)
 
