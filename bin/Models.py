@@ -10801,6 +10801,41 @@ class BasicModel(BaseModel):
                       and any(value is not None and not isinstance(value, str) for value in values) else None)
         single = isinstance(construction, AnswerConstruction) and any(
             isinstance(step, dict) and step.get('operation') == 'output:single' for step in construction.trace)
+        answer_kw = {}
+        painted_rows = None
+        if any(isinstance(value, str) for value in values):
+            from FieldReverse import byte_rows, store_forms
+            from SentenceField import answer_charge
+            store = self.perceptualSpace.percept_store
+            dev = construction.actual.device
+            br_cpu = byte_rows(store)
+            has_missing = bool((br_cpu < 0).any())
+            br_dev = br_cpu.to(dev)
+            answer_kw = dict(
+                prepared_forms=(br_dev, store_forms(store, dev)),
+                missing_bytes=((br_dev < 0) if has_missing else None, has_missing),
+            )
+            if single and getattr(construction, 'byte_amounts', None) is not None:
+                from Understanding import MotorCortex
+                field = construction.answer_field
+                if isinstance(field, MotorCortex):
+                    ma = field.motor_activity
+                    if ma is None:
+                        painted_rows = [False] * len(values)
+                    else:
+                        n_rows = min(len(values), ma.shape[1])
+                        ma_dims = tuple(d for d in range(ma.ndim) if d != 1)
+                        ma_any = ma[:, :n_rows].any(dim=ma_dims)
+                        if any(isinstance(v, str) and not v for v in values[:n_rows]):
+                            when_any = (field.when[:n_rows, :, 0] >= 0).any(dim=1)
+                            silent_ok = torch.tensor(
+                                [isinstance(v, str) and not v for v in values[:n_rows]],
+                                dtype=torch.bool, device=ma_any.device,
+                            )
+                            flags = (ma_any | (silent_ok & when_any)).tolist()
+                        else:
+                            flags = ma_any.tolist()
+                        painted_rows = flags + [False] * (len(values) - n_rows)
         costs=[]
         for row,value in enumerate(values):
             actual=construction.actual[row:row+1]
@@ -10811,41 +10846,27 @@ class BasicModel(BaseModel):
                 # amounts are graded (float) whatever ``actual`` holds: amounts
                 # of an integer kind would floor the content's codes to zero,
                 # so nothing would be wanted and silence would cost nothing.
-                from SentenceField import answer_charge
                 costs.append(answer_charge(self, actual.new_zeros(1, 0, 256, dtype=torch.get_default_dtype()), value,
-                                           place=getattr(value, 'place', 0)).squeeze(0))
+                                           place=getattr(value, 'place', 0), **answer_kw).squeeze(0))
             elif isinstance(value,str) and single:
                 # The single output is the reconstruction's own reversal, so
                 # it is charged as the reconstruction is, at the requested byte place.
                 # An untouched MotorCortex represents an uninitialized motor
                 # cortex and pays the noise penalty (> emitted silence).
-                from SentenceField import answer_charge
-                from Understanding import MotorCortex
-                field = construction.answer_field
-                if isinstance(field, MotorCortex):
-                    ma = field.motor_activity
-                    # An act that paints nothing where a text is wanted is
-                    # charged as the untouched canvas is, above any actual
-                    # attempt (Alec, 2026-12-22). Where silence is wanted, a
-                    # deliberate zero-pressure act is that silence: it has
-                    # an occupied time slot, which an untouched buffer lacks.
-                    painted = ma is not None and ma.shape[1] > row and bool(
-                        ma[:, row].any() | (not value and (field.when[row, :, 0] >= 0).any()))
-                else:
-                    painted = True
+                painted = True if painted_rows is None else painted_rows[row]
                 if not painted:
                     width = max(len(value.encode('utf8')), 1)
                     raw = torch.rand((1, width, 256), device=actual.device, dtype=torch.get_default_dtype())
                     mass = float(TheXMLConfig.training("unpaintedCharge"))
                     noise = raw / raw.sum(-1, keepdim=True).clamp_min(1e-6) * mass
-                    costs.append(answer_charge(self, noise, value, place=getattr(value, 'place', 0)).squeeze(0))
+                    costs.append(answer_charge(self, noise, value, place=getattr(value, 'place', 0),
+                                               **answer_kw).squeeze(0))
                 else:
                     costs.append(answer_charge(self, construction.byte_amounts[row:row+1], value,
-                                               place=getattr(value, 'place', 0)).squeeze(0))
+                                               place=getattr(value, 'place', 0), **answer_kw).squeeze(0))
             elif isinstance(value,str):
-                from SentenceField import answer_charge
                 costs.append(answer_charge(self, construction.byte_amounts[row:row+1], value,
-                                           place=getattr(value, 'place', 0)).squeeze(0))
+                                           place=getattr(value, 'place', 0), **answer_kw).squeeze(0))
             else:
                 target=self.outputSpace.prepOutput([value])
                 if values_out is not None:
@@ -12245,7 +12266,12 @@ class BasicModel(BaseModel):
             data = bytes(values).split(b'\0', 1)[0]
             words = []
             # The units are the model's own cut, as reading makes them.
-            for lo, hi in ws.unit_spans_of_bytes(data):
+            if ws is not None:
+                unit_spans = ws.unit_spans_of_bytes(data)
+            else:
+                from Meronomy import percept_spans
+                unit_spans = percept_spans(data)
+            for lo, hi in unit_spans:
                 attended=getattr(self,'_attention_spans',None)
                 if attention is not None and torch.is_tensor(attended):
                     if not bool((attention.accepted[b] & (attended[b,:,0]==lo) & (attended[b,:,1]==hi)).any()):
@@ -14510,7 +14536,11 @@ class BasicModel(BaseModel):
         ``meronomy`` analysis is live; legacy cuts keep ``None``."""
         isp = getattr(self, "inputSpace", None)
         ws = getattr(self, "wholeSpace", None)
-        if isp is None or ws is None:
+        if isp is None:
+            return
+        if ws is None:
+            from Meronomy import percept_spans
+            isp._unit_span_fn = percept_spans
             return
         fn = None
         if (getattr(ws, "analysis_mode", "byte") == "meronomy"
@@ -22762,7 +22792,7 @@ class BasicModel(BaseModel):
                 meters = tuple(copy(meter) for meter in sentence_meters)
                 costs = torch.where(present, reading.looks, 0).tolist()
                 for meter, cost in zip(meters, costs):
-                    meter._counts = meter._counts.copy()
+                    meter._counts = None if meter._counts is None else meter._counts.copy()
                     if cost:
                         meter.require('look', cost)
                 return meters

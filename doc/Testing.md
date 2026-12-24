@@ -20946,3 +20946,57 @@ missing parts cannot use that adapter.
   attention, definitions, reset, state and checkpoint tests. Push gate,
   document links, document covers and symbol access passed 188/188 in
   29.98 s. No Metal throughput measurement for this change.
+
+### OrderWavefront MLX Benchmark on ArborStudio (`int/order-wavefront-kernels`, 2026-12-23)
+
+Implemented standalone order-pipelined (wavefront / systolic) `Σ/Π` kernels in [OrderWavefront.py](../bin/OrderWavefront.py) (`AscentWavefront`, `DescentWavefront`, `WavefrontScheduler` with `OperationSeats.operator_slot_budget` 1-slot vs 2-slot budgets, PyTorch + compiled MLX backends), unit tests in [test_order_wavefront.py](../test/test_order_wavefront.py), and benchmark in [bench_order_wavefront.py](../test/bench_order_wavefront.py).
+
+- **Local CPU verification:** `test_order_wavefront.py test_operator_tiers.py test_operator_catalogue.py test_doc_links.py test_push_gate.py test_item135_symbol_access.py` → **`219 passed in 23.60s`**.
+- **ArborStudio M4 Max MLX `0.33.0` (`total_rows=4096, K=6, caps=[2081, 1040, 520, 260, 130, 65], B=48, sweeps=16`):**
+
+| dtype | M | `seq_up` (µs) | `wf_up` (µs) | `up_x` | `seq_dn` (µs) | `wf_dn` (µs) | `dn_x` | `seq_both` (µs) | `wf_tandem` (µs) | `tandem_x` | `max_err_up` | `max_err_dn` | `mass_ok` | peak MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|
+| `fp32` | 8 | 333.3 | 792.8 | 0.420 | 202.3 | 1024.5 | 0.197 | 451.0 | 2135.2 | 0.211 | 7.2e-8 | 8.6e-8 | true | 137.1 |
+| `fp32` | 16 | 330.7 | 565.0 | 0.585 | 201.5 | 376.5 | 0.535 | 449.6 | 1214.3 | 0.370 | 7.8e-8 | 3.8e-8 | true | 136.8 |
+| `fp32` | 24 | 332.8 | 483.6 | 0.688 | 205.4 | 295.7 | 0.695 | 450.7 | 939.0 | 0.480 | 7.5e-8 | 4.5e-8 | true | 137.7 |
+| `fp32` | 48 | 331.3 | 442.1 | 0.749 | 204.9 | 249.8 | 0.820 | 449.5 | 784.3 | 0.573 | 0.0 | 0.0 | true | 136.8 |
+| `bf16` | 8 | 330.0 | 1234.9 | 0.267 | 286.0 | 1038.8 | 0.275 | 612.7 | 2536.1 | 0.242 | 4.9e-4 | 4.9e-4 | true | 367.9 |
+| `bf16` | 16 | 330.6 | 822.4 | 0.402 | 287.6 | 763.0 | 0.377 | 612.2 | 1713.2 | 0.357 | 2.4e-4 | 6.1e-5 | true | 387.9 |
+| `bf16` | 24 | 331.0 | 664.9 | 0.498 | 290.1 | 553.0 | 0.525 | 610.6 | 1285.6 | 0.475 | 4.9e-4 | 6.1e-5 | true | 401.2 |
+| `bf16` | 48 | 329.1 | 569.3 | 0.578 | 287.4 | 439.3 | 0.654 | 601.0 | 978.9 | 0.614 | 0.0 | 0.0 | true | 363.0 |
+
+- **Findings:** Parity is exact (`<=8.6e-8` fp32, `<=4.9e-4` bf16, `0.0` at `M=48`, `mass_ok=true`). On M4 Max, unified-memory weight-matrix reads dominate: slicing `B=48` into `M<48` forces `B/M`× redundant weight reads, and even at `M=48` the `K=6` fill/drain overhead makes wavefront `0.57–0.82×` sequential. Kept standalone (not wired into `Spaces.py`). Bonus: `fp32` is **`1.34×` faster** than `bf16` (`450` vs `601 µs` `seq_both`) with **`2.7×` less** peak MLX memory (`137` vs `363 MiB`) for these matmuls.
+
+### ArborStudio Host CPU Optimization Gate Receipt (`ce19c3bc3b`, 2026-12-23)
+
+Applied lazy `Counter()` allocation in [QueryWork.py](../bin/QueryWork.py), hoisted `prepared_forms` / `missing_bytes` across [SentenceField.py](../bin/SentenceField.py) (`answer_charge`) and [Models.py](../bin/Models.py) (`_output_target_cost`), and batched the `MotorCortex` `painted` check into one GPU reduction + `.tolist()`.
+
+- **Local CPU verification:** `test_order_wavefront.py test_operator_tiers.py test_operator_catalogue.py test_output_synthesis.py test_output_walk.py test_item14_silence_cost.py test_item09_attention.py test_push_gate.py test_doc_links.py test_document_covers.py test_item135_symbol_access.py` → **`289 passed, 6 skipped, 1 failed`** (`test_output_walk.py::test_held_answer_idea_ignores_later_staging_and_memory_context` hit the known intermittent untrained-reader `ThoughtStream.py:518` error documented in `doc/FutureWork.md`).
+- **ArborStudio `make -o .venv/.installed-bin age_gate speed_gate`** (`mps bf16`, `0.35/0.30` watermark, `--four-cortices`, `MLX_MAX_FUSE_DISTANCE=8`, `BASICMODEL_MLX_SUPERSTEP=4`, `BASICMODEL_MLX_EVAL_EVERY=16`, `BASICMODEL_MLX_LAYOUT_CAPACITY=64`, `SPEED_GATE_PYTHONPATH=/private/tmp/arbor-mx:bin:test`, floor `253.24 w/s`): **`EXIT=0`**.
+  - **`age_gate`**: **PASS** — **`achieved_age=1.0`**, `speed=1.2327`, `chart_speed=4.1611`, `wall_seconds=208.36s`, **`next_barrier: age 1.5, measures: ["Felix"]`**.
+  - **`speed_gate`**: **PASS** — **`STEADY: 262.09 w/s`** (`8,859` words in `33.802s`, 9 bricks; overall **`253.63 w/s`**, `9,852` words / `1,920` sentences in `38.845s`, `100.0%` word units). `0` graphs, `0` program rebuilds, `0` warm MLX rebuilds.
+  - **B0–B9 (w/s):** `310.71 / 282.92 / 268.20 / 244.82 / 273.18 / 257.17 / 266.89 / 259.29 / 255.76 / 254.02`.
+  - **Warm B1–9 means vs `efd0be46da`:** `outside_execute_s` `1.822 s → 1.814 s` (`-8 ms/brick`), `STEADY` `261.69 → 262.09 w/s` (`+0.39 w/s`), `execute_s=1.942s` (`caller_execute_s=1.155s`, `scan_ms=16.32ms/tick`), `prepare_s=0.203s`, `admit_cpu_s=0.071s`, `mlx_peak_mib_max=3,949.9 MiB`, `alloc_max=3,014.7 MiB`, `driver_max=7,983.4 MiB`. Prewarm `118.66s`.
+  - Note: earlier `cProfile` attribution of `Counter.__init__` (`186 ms`) included async MPS wait time on the caller thread rather than pure Python allocation time; the unprofiled wall-clock gain was `8 ms/brick`.
+  - No `SPEED_GATE_BEST_WPS` ratchet (`262.09 < 266.57`).
+
+### ArborStudio `propertySpace=false` Default + `PartSpace.enclosing_wholes` Gate Receipt (`3c63c75b11`, 2026-12-23)
+
+Flips `architecture.propertySpace` default from `true` → `false` (`data/model.xsd`, `data/model.xml`, `bin/Models.py`), adds `PartSpace.enclosing_wholes` (`bin/Spaces.py`) into `add_whole` when `PropertySpace` is disabled, adds `BasicPercepts` fallback to `self.native._basis` (`bin/BasicPercepts.py`), keeps durable `basic_percepts` reservation active via `enclosing_wholes` (`bin/Spaces.py:11247`), adds `Meronomy.default_delimiter_values`, and guards `Teacher.train_cut`, `Corpus.py`, `GroundedSequence.py`, `ModelAttention.py`, `ReadingMemory.py`, `WordSurfaces.py`, and `nomination_fixtures.py`.
+
+- **Local CPU verification:** `test_property_space_gate.py test_item09_projection.py test_item135_symbol_access.py test_wholespace_property_migration.py test_doc_links.py` → **`194 passed in 46.01s`** (plus CPU `one word` check: **`passed 4/4`**, `basic_len=72`).
+- **ArborStudio `make -o .venv/.installed-bin age_gate speed_gate`** (`mps bf16`, `0.35/0.30` watermark, `--four-cortices`, `MLX_MAX_FUSE_DISTANCE=8`, `BASICMODEL_MLX_SUPERSTEP=4`, `BASICMODEL_MLX_EVAL_EVERY=16`, `BASICMODEL_MLX_LAYOUT_CAPACITY=64`, `SPEED_GATE_PYTHONPATH=/private/tmp/arbor-mx:bin:test`): **`EXIT=0`**.
+  - **`age_gate`**: **PASS** — **`achieved_age=1.0`**, `speed=1.4323`, `chart_speed=4.9942`, `wall_seconds=168.34s` (**`-40.0s` / `-19.2%`** vs `208.36s`), **`next_barrier: age 1.5, measures: ["Felix"]`**.
+  - **`speed_gate`**: **PASS — NEW BEST `STEADY: 306.29 w/s`** (`8,859` words in `28.924s`, 9 bricks; **`+44.20 w/s` / `+16.9%`** vs `262.09 w/s`, **`+39.72 w/s`** above old record `266.57 w/s`; overall **`298.80 w/s`**, `9,852` words / `1,920` sentences in `32.972s`, `100.0%` word units). `0` graphs, `0` program rebuilds, `0` warm MLX rebuilds.
+  - **B0–B9 (w/s):** `360.75 / 330.04 / 309.59 / 303.04 / 317.79 / 301.75 / 313.90 / 307.98 / 278.57 / 298.16`.
+  - **Warm B1–9 means vs `ce19c3bc3b`:** `seconds=3.214s` (`-542 ms`), `outside_execute_s=1.319s` (**`-495 ms/brick`, `-27.3%`**), `execute_s=1.895s` (`caller_execute_s=1.116s`, `scan_ms=15.92ms/tick`), `prepare_s=0.188s`, `admit_cpu_s=0.098s`, `mlx_peak_mib_max=3,917.1 MiB`, `alloc_max=2,978.8 MiB`, `driver_max=7,973.4 MiB`. Prewarm `124.18s`.
+  - **Ratchet:** `SPEED_GATE_BEST_WPS` updated **`266.57 → 306.29`** in `Makefile` (`95%` floor = **`290.98 w/s`**).
+
+### Structural wholes by default
+
+With `propertySpace=false`, PartSpace supplies constituents and WholeSpace
+inverts admitted chunk membership to supply proper containers. Both modes
+use a learned byte cut and run the segmentation assessment. Setting
+`propertySpace=true` selects property evidence instead. The tests distinguish
+exact container addresses from distributed upper bounds. They do not
+establish a psychological basic-level preference.

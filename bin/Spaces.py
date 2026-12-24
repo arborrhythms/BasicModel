@@ -11582,6 +11582,63 @@ class PartSpace(Space):
             event[..., -self.subspace.nWhen:] = when
         return event
 
+    def enclosing_wholes(self, part_ids, *, max_wholes=8):
+        """Admitted proper containers shared by a group of native parts.
+
+        Structural atoms have opaque internal keys. Use the reverse index
+        for them. Only bare radix inserts without atom seats need the old
+        ordered raw-chunk lookup.
+        """
+        if not part_ids or max_wholes <= 0:
+            return ()
+        store = self.percept_store
+        identity = getattr(store, 'identity', None)
+        structural = getattr(identity, 'structural_wholes', None)
+        if structural is not None and any(pid in identity._fixed_bytes for pid in part_ids):
+            common = set(structural.holders(identity, part_ids[0]))
+            for part in part_ids[1:]:
+                if not common:
+                    return ()
+                common.intersection_update(structural.holders(identity, part))
+            return tuple(sorted(common, key=lambda row: (len(identity._fixed_bytes[row]), row))[:max_wholes])
+        table = None if store is None else getattr(store, 'inverse_table', None)
+        if not table:
+            return ()
+        n_rows = len(table)
+        chunks = []
+        for pid in part_ids:
+            idx = int(pid)
+            if 0 <= idx < n_rows:
+                raw = table[idx]
+                if isinstance(raw, (bytes, bytearray)) and raw:
+                    chunks.append(bytes(raw))
+        if len(chunks) != len(part_ids):
+            return ()
+        needle = b"".join(chunks)
+        needle_len = len(needle)
+        if not needle_len:
+            return ()
+        # Cache strictly multi-byte admitted forms per table length to keep lookups cheap.
+        cache = self.__dict__.get('_enclosing_forms_cache')
+        if cache is None or cache[0] is not table or cache[1] != n_rows:
+            forms = [
+                (len(raw), row, bytes(raw))
+                for row, raw in enumerate(table)
+                if isinstance(raw, (bytes, bytearray)) and len(raw) > 1 and not raw.startswith(b"\0")
+            ]
+            forms.sort(key=lambda item: (item[0], item[1]))
+            cache = (table, n_rows, forms)
+            self.__dict__['_enclosing_forms_cache'] = cache
+        found = []
+        for length, row, raw in cache[2]:
+            if length <= needle_len:
+                continue
+            if needle in raw:
+                found.append(row)
+                if len(found) >= max_wholes:
+                    break
+        return tuple(found)
+
     def chunk_parts(self, part_ids, part_mask, part_offsets=None, *, events=None):
         """Chunk the ordered percepts of each input unit in one tick.
 
@@ -14855,12 +14912,7 @@ class ConceptualSpace(Space):
         identity = getattr(model.perceptualSpace.percept_store, 'identity', None)
         if identity is None:
             return
-        common = set(structural.holders(identity, parts[0]))
-        for part in parts[1:]:
-            if not common:
-                break
-            common.intersection_update(structural.holders(identity, part))
-        for row in sorted(common):
+        for row in model.perceptualSpace.enclosing_wholes(parts, max_wholes=len(identity.words) or 8):
             self.add_whole(sym, ('ps', row))
 
     def concept_parts(self, sym):
@@ -23199,6 +23251,16 @@ class WholeSpace(_BoundaryCut, nn.Module):
         state_dict.setdefault(prefix + 'atom_level', torch.full_like(self.atom_level, -4.))
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
         self._prime_predicate_masks()
+
+    def stage_analysis_spans(self, IS_concepts, *, padded=False, admitted=False):
+        """Stage the learned byte cut without a property signature table."""
+        if IS_concepts is None:
+            for name in ("_staged_unit_spans", "_staged_tiling_ladder",
+                         "_staged_unit_parent", "_staged_unit_clause"):
+                object.__setattr__(self, name, None)
+            return None
+        idx = IS_concepts[:, 0] if IS_concepts.ndim == 3 else IS_concepts
+        return self.stage_units(idx.long().clamp(0, 255), padded=padded)
 
     @staticmethod
     def property_rows_for_bytes(raw):

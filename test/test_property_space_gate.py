@@ -124,3 +124,30 @@ def test_default_wholes_are_proper_containers_and_reach_both_pi_reads(tmp_path):
     cs.add_enclosing_wholes(concept, parts)
     assert set(cs.concept_wholes(concept)) == {
         ('ps', inventory.word_rows[b'abc']), ('ps', inventory.word_rows[b'bcd'])}
+
+
+def test_partspace_enclosing_wholes_tighten_mereological_bound_without_property_space(tmp_path, monkeypatch):
+    import torch
+    from test_item17_places import model_for
+    model = model_for(tmp_path, monkeypatch, architecture_overrides={'propertySpace': False})
+    try:
+        assert model.propertySpace is None
+        ps = model.perceptualSpace
+        store = ps.percept_store
+        assert store is not None
+        sub_id = store.insert(b"ca")
+        whole_id = store.insert(b"cat")
+        wholes = ps.enclosing_wholes((sub_id,))
+        assert whole_id in wholes
+        assert sub_id not in wholes
+
+        basic = model._concept_owner().basic_percepts
+        assert basic.whole is None
+        if basic.property_width:
+            r_unbounded = basic.reserve((sub_id,), ())
+            r_bounded = basic.reserve((sub_id,), (whole_id,))
+            _, prop_unbounded = basic.subspace_bounds(r_unbounded)
+            _, prop_bounded = basic.subspace_bounds(r_bounded)
+            assert torch.all(prop_bounded <= prop_unbounded + 1e-6)
+    finally:
+        model.End()

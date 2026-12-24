@@ -1233,9 +1233,20 @@ class BasicPercepts(nn.Module):
         return (self.whole if whole else getattr(self.native, '_basis', None)) is not None
 
     def _native_boundary_codes(self, ids, *, whole):
-        bank = self.whole if whole else self.native._basis
+        fallback = whole and self.whole is None
+        bank = (self.native._basis if fallback else self.whole) if whole else self.native._basis
         native = bank.lookup_rows(ids)
-        half = native[..., self.identity_width:self.width] if whole else native[..., :self.identity_width]
+        if whole:
+            if native.shape[-1] >= self.width:
+                half = native[..., self.identity_width:self.width]
+            elif native.shape[-1] >= self.property_width:
+                half = native[..., -self.property_width:]
+            else:
+                half = torch.nn.functional.pad(native, (0, self.property_width - native.shape[-1]))
+            if fallback:
+                half = half.clamp(0., 1.)
+        else:
+            half = native[..., :self.identity_width]
         return half.to(self.value_codes)
 
     def _identity(self):
@@ -2061,7 +2072,9 @@ class BasicPercepts(nn.Module):
             cuts = sorted({self.occurrences[pixel][1][0] for _, pixel in self.things[int(row)]})
             properties = self._stored_boundary_codes(cuts, whole=True, row=row).amax(0)
         elif wholes:
-            if self.whole is None and any(reference >= -self.identity_width for reference in wholes):
+            if (self.whole is None
+                    and getattr(self.native, '_basis', None) is None
+                    and any(reference >= -self.identity_width for reference in wholes)):
                 raise ValueError('basic percept property read requires its WholeSpace')
             properties = self._stored_boundary_codes(wholes, whole=True, row=row).amin(0)
         else:
@@ -2077,7 +2090,7 @@ class BasicPercepts(nn.Module):
         references = sorted({ref for group in groups for ref in group})
         if not references or not width:
             return self.value_codes.new_ones(len(groups), width)
-        bank = self.whole if whole else self.native._basis
+        bank = (self.whole if self.whole is not None else getattr(self.native, '_basis', None)) if whole else self.native._basis
         if bank is None:
             raise ValueError('basic percept property read requires its WholeSpace')
         position = {ref: i for i, ref in enumerate(references)}

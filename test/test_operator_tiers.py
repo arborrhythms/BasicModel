@@ -9,9 +9,11 @@ from OperationSeats import (
     OperationSeats,
     Seat,
     THINKING_OPERATORS,
+    TWO_SLOT_OPERATORS,
     WFF_OPERATORS,
     is_thinking_operator,
     is_wff_operator,
+    operator_slot_budget,
     operator_tier,
 )
 
@@ -94,3 +96,18 @@ def test_seat_backwards_compatibility_and_operation_seats_tier_population():
     assert seats['part'].tier is OperatorTier.WFF
     assert seats['visualize'].tier is OperatorTier.THINKING
     assert seats['bind'].tier is OperatorTier.THINKING
+
+
+def test_operator_slot_budget_matches_two_slot_subset():
+    import pytest
+
+    assert TWO_SLOT_OPERATORS < set(OPERATOR_TIERS)
+    assert TWO_SLOT_OPERATORS == frozenset(
+        {'extend', 'imagine', 'intersection', 'union', 'remember', 'bind'}
+    )
+    for name in OPERATOR_TIERS:
+        budget = operator_slot_budget(name)
+        assert budget in (1, 2)
+        assert budget == (2 if name in TWO_SLOT_OPERATORS else 1)
+    with pytest.raises(KeyError):
+        operator_slot_budget('nonexistent_op')

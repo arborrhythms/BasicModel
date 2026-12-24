@@ -331,6 +331,14 @@ def percept_span_table(raw):
                       live & torch.cat((change, edge), 1), padded=True)
 
 
+def default_delimiter_values(device=None):
+    """``[256]`` bool mask of nonzero non-alphanumeric bytes for property-free cuts."""
+    b = torch.arange(256, device=device)
+    letter = ((b >= 65) & (b <= 90)) | ((b >= 97) & (b <= 122))
+    digit = (b >= 48) & (b <= 57)
+    return (b != 0) & ~letter & ~digit
+
+
 def words(byte_seq, separators=_WORD_SEPARATORS):
     """The word strings -- :func:`word_spans` materialized to content."""
     bs = _as_bytes(byte_seq)
