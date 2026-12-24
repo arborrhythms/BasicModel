@@ -108,7 +108,7 @@ def test_coactivation_fullgraph_handles_overlaps_empty_lanes_and_bind_seats():
 
 
 def test_model_does_not_read_its_compatibility_properties():
-    """Keep aliases available to external callers during curriculum migration."""
+    """Model readers must use the registered Attention owner."""
     import ast
     from pathlib import Path
     import Models

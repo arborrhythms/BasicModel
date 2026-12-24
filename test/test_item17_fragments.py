@@ -186,7 +186,7 @@ def test_50f_a_saved_model_with_the_old_flags_loads(tmp_path, monkeypatch):
                  for key, value in model.state_dict().items()}
         old = {}
         for key, value in saved.items():
-            if key.endswith('languageSpace.rule_available'):
+            if key.endswith('attention.control.rule_available'):
                 # The flags saved before the fragments: every one but the last
                 # K, with done raised and surface lowered to tell them from
                 # the start's.

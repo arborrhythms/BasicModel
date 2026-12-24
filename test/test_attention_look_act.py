@@ -501,7 +501,8 @@ def test_shared_encoding_gradient_controls_which_losses_reach_the_tree_readout(m
     assert moved and moved <= own
 
 
-def test_a_checkpoint_from_before_the_fold_loads_onto_proprioceptions_rows(monkeypatch):
+@pytest.mark.parametrize('network_key', ['attention_network', 'attention.network'])
+def test_a_checkpoint_from_before_the_fold_loads_onto_proprioceptions_rows(monkeypatch, network_key):
     """The place weights of ``look`` and ``act`` saved as inputs of their
     own become columns of their projections of proprioception's rows; a
     projection saved at 128 seats keeps its record columns and drops those
@@ -511,8 +512,8 @@ def test_a_checkpoint_from_before_the_fold_loads_onto_proprioceptions_rows(monke
     net = _networks()
     own, width, place = 16, net.look.width, record_rows(MENU)
     old_seats = 128
-    saved = {'attention_network.write.weight': torch.randn(own, 8),
-             'attention_network.proprio_proj.weight': torch.randn(8, old_seats),
+    saved = {network_key + '.write.weight': torch.randn(own, 8),
+             network_key + '.proprio_proj.weight': torch.randn(8, old_seats),
              'inputSpace.look_network.proprio_proj.weight': torch.randn(width, old_seats),
              'inputSpace.look_network.state_weight': torch.randn(width, WHERE_WIRES + WHEN_WIRES),
              'outputSpace.motor_network.proprio_proj.weight': torch.randn(width, old_seats),
@@ -522,7 +523,7 @@ def test_a_checkpoint_from_before_the_fold_loads_onto_proprioceptions_rows(monke
     retired = adopt_checkpoint(state, MENU)
     assert retired == ['inputSpace.look_network.state_weight', 'outputSpace.motor_network.stroke_proj.weight']
     assert not set(retired) & set(state)
-    for name in ('attention_network', 'inputSpace.look_network', 'outputSpace.motor_network'):
+    for name in (network_key, 'inputSpace.look_network', 'outputSpace.motor_network'):
         new, old = state[name + '.proprio_proj.weight'], saved[name + '.proprio_proj.weight']
         assert new.shape == (old.shape[0], SEATS)
         kept = place['now'].start if name == 'inputSpace.look_network' else place['now'].stop

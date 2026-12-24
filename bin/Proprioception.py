@@ -258,8 +258,11 @@ def adopt_checkpoint(state, operators):
     Returns the keys it retired."""
     places = rows(operators)
     from AttentionNetwork import saved_percepts
-    own = saved_percepts(state)
-    for name in ('attention_network', 'inputSpace.look_network', 'outputSpace.motor_network'):
+    # Model loading rewrites the router prefix before widening. A standalone
+    # migration can still receive an original, pre-Attention state dict.
+    own = saved_percepts(state) or saved_percepts(state, 'attention_network.')
+    for name in ('attention.network', 'attention_network',
+                 'inputSpace.look_network', 'outputSpace.motor_network'):
         key = name + '.proprio_proj.weight'
         saved = state.get(key)
         if torch.is_tensor(saved) and saved.ndim == 2 and saved.shape[1] != SEATS:
