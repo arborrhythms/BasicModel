@@ -20324,6 +20324,47 @@ in 35.7940 s with zero warm graph, program or MLX rebuilds. This remains
 5.74 w/s below the floor. The runs differ in more than the worker flag.
 Leave prefetch opt-in. Neither gate qualifies this branch for main.
 
+## Interbrick CPU overlap and shared tree probes
+
+On ArborStudio, base `599353d02`, the paired MemberCut prefetch off/on runs
+both exited 0 with zero warm graph, program or MLX rebuilds. All ten bricks
+matched on lane counts, rounds, scheduling, words and input reconstruction.
+Full model state was not compared. The nine warm bricks yielded 8,859 words
+in 36.045 / 35.911 batch seconds (245.78 / 246.69 w/s), or 41.123 / 40.890
+elapsed seconds including gaps (215.43 / 216.65 w/s). Background non-Python
+CPU utilization averaged 237% / 171%. The 0.57% elapsed difference is
+inconclusive. Neither batch rate reached 253.24 w/s. This was a diagnostic.
+
+Run on a fresh pair of streams with one fresh trial number shared by both arms.
+
+```sh
+export BASICMODEL_DEVICE=mps MODEL_COMPILE=mlx-native MODEL_AMP=bf16 BASIC_AUTOLOAD=0
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test BASICMODEL_MLX_KEEP_CACHES=0
+export PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30
+export MLX_MAX_FUSE_DISTANCE=8 BASICMODEL_MLX_SUPERSTEP=4 BASICMODEL_MLX_EVAL_EVERY=16 BASICMODEL_MLX_LAYOUT_CAPACITY=64
+trial=$(.venv/bin/python -c 'import secrets; print(secrets.randbits(31))')
+streams=$(mktemp -d)/pair.pt
+for arm in 0 1; do
+  BASICMODEL_MEMBER_PREFETCH=$arm .venv/bin/python test/bench_tree_pump.py \
+    --batch-size 48 --sentences-per-brick 4 --seed "$trial" --sigma-pi-cost-critic \
+    --bricks 10 --prewarm-native --require-warm --four-cortices --member-streams "$streams" --timeline
+done
+```
+
+Probe `66ebb3c56` adds a separate diagnostic. Replace the last line of
+benchmark options with `--bricks 3 --four-cortices --timeline --gap-profile gaps`
+and use a single arm. Two MPS gaps showed 4 / 7 full sensory form scans
+and 7,176 / 12,670 word lookups. CPU smoke at B=4 S=4 produced two profiles
+and 148 warm words. Three fresh runs each of
+`.venv/bin/python test/bench_brick_overlap.py --device cpu` and
+`--device mps` passed the isolated equality checks. See the
+[measurements and proposed guards](plans/2026-12-23-cpu-overlap-and-shared-tree.md).
+No training behavior changed. With the Attention fixture correction in
+`3797b5f62`, local CPU pytest passed 205 tests in 29.87 s across
+`test_item09_metal.py`, `test_sentence_ring.py`, `test_member_cut_host_recurrence.py`,
+`test_push_gate.py`, `test_doc_links.py`, `test_document_covers.py` and
+`test_item135_symbol_access.py`.
+
 ## MTM traversal in the four-cortex pump
 
 At `4793000f88`, [the opt-in attachment](plans/2026-12-23-ascent-summit-and-tree-descent.md#mtm-traversal)
