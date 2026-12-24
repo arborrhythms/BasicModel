@@ -18,10 +18,11 @@ def commands(trial, batches, bricks, mps):
     for b in batches:
         args = ['--batch-size', str(b), '--sentences-per-brick', '2', '--bricks', str(bricks),
                 '--sigma-pi-cost-critic', '--seed', str(trial), '--require-warm']
-        for name, flags in [('base', []), ('project', ['--project-on-demand']),
+        # Projection is part of the single pump. Cross the two remaining
+        # opt-ins on the same input and random stream.
+        for name, flags in [('base', []), ('placement', ['--activation-placement']),
                             ('sensory', ['--sensory-field']),
-                            ('combined', ['--sensory-field','--project-on-demand']),
-                            ('three', ['--issue-mode','three']), ('four', ['--issue-mode','four'])]:
+                            ('combined', ['--sensory-field', '--activation-placement'])]:
             yield f'{name}-b{b}', ['test/bench_tree_pump.py', *args, *flags]
         yield f'producer-b{b}', ['test/probe_brick_host_boundary.py','--tree-pump','--queue-audit',
                                '--decomposition-audit', '--solve-audit', *(['--aten-census'] if mps else []),

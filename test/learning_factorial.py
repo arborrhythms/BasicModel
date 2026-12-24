@@ -14,12 +14,13 @@ FLAGS = ('no-backprop', 'sigma-pi-cost-critic', 'bind-target-critic', 'normalize
 
 
 def cells():
-    for bits in product((0, 1), repeat=len(FLAGS)):
-        if not bits[0]:
-            continue  # historical autograd cells are retired
-        yield ''.join(map(str, bits)), [
-            '--' + flag for flag, on in zip(FLAGS[1:], bits[1:]) if on
-        ] + ([] if bits[-1] else ['--no-normalize-concepts'])
+    """Keep the historical bit positions for comparison with saved runs."""
+    for binding, normalize in product((0, 1), repeat=2):
+        flags = ['--sigma-pi-cost-critic']
+        if binding:
+            flags.append('--bind-target-critic')
+        flags.append('--normalize-concepts' if normalize else '--no-normalize-concepts')
+        yield f'11{binding}{normalize}', flags
 
 
 def contrasts(rows):

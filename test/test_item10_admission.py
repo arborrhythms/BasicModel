@@ -5,7 +5,12 @@ import torch
 def test_learning_contrasts_are_conditional_and_stop_at_prefix_change():
     from learning_factorial import cells, contrasts
     arms = dict(cells())
-    assert len(arms) == 8
+    assert len(arms) == 4
+    for key, flags in arms.items():
+        assert key.startswith('11') and '--sigma-pi-cost-critic' in flags
+        assert ('--bind-target-critic' in flags) == (key[2] == '1')
+        assert ('--normalize-concepts' in flags) == (key[3] == '1')
+        assert ('--no-normalize-concepts' in flags) == (key[3] == '0')
     assert all(k.startswith('1') and '--no-backprop' not in v for k, v in arms.items())
     def row(count, loss):
         return dict(lane_counts=[count], words=3, input_reconstruction=loss)
