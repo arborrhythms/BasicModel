@@ -11454,10 +11454,9 @@ class SymbolSubSpace(SubSpace):
             return
         if batch is None:
             self.clear_sentence()
-            # Re-arm STM residual on every row so the next sentence fires
-            # once per row; drop the stale per-row SVO so composed-chart
-            # readers don't carry it across sentence boundaries.
-
+            # Global EOS must invalidate the same choices as clearing
+            # every source lane separately. clear_sentence is a legacy no-op.
+            self.sentence_trace.clear_rows(0, self.batch)
             self.clear_last_svo()
             self.clear_sentence_completed()
             return

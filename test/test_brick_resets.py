@@ -71,3 +71,30 @@ def test_shared_stm_resets_once_with_mixed_rows(monkeypatch):
     assert torch.equal(stm.ensure_clause_state(), scope)
     model.dispatch_sentence_soft_reset([True] * 4)
     assert len(masks) == 1
+
+
+def test_batched_field_clear_matches_serial_without_aliasing():
+    from PerceptField import PerceptField
+    model = _make_radix_model()
+    cs = model.conceptualSpaces[0]
+    field = PerceptField(
+        (1, 2), torch.rand(2, 4, 3, 2), torch.rand(2, 4, 5, 2),
+        torch.randint(1, 10, (4, 5, 2)), torch.rand(4, 3, 2), torch.rand(4, 3, 2),
+        reading=torch.randint(0, 3, (4, 5)), when_band=torch.rand(4, 3, 4),
+        boundaries=torch.rand(2, 2, 4, 3, 2))
+    original = field.clone()
+    scratch = tuple(torch.rand(4, 2) for _ in range(4))
+    cs._percept_field = field
+    cs.subspace._percept_field = scratch
+    for row in (0, 2):
+        cs._clear_percept_field(batch=row)
+    reference = cs._percept_field
+    expected = cs.subspace._percept_field
+    cs._percept_field = field
+    cs.subspace._percept_field = scratch
+    cs._clear_percept_field(batch=[0, 2])
+    for name in ('values', 'events', 'spans', 'reading', 'where', 'when', 'when_band', 'boundaries'):
+        assert torch.equal(getattr(original, name), getattr(field, name))
+        assert torch.equal(getattr(reference, name), getattr(cs._percept_field, name))
+    for actual, wanted in zip(cs.subspace._percept_field, expected, strict=True):
+        assert torch.equal(actual, wanted)
