@@ -606,9 +606,12 @@ class Attention(nn.Module):
         from CognitiveState import CognitiveState
         return CognitiveState(**fields)
 
-    def ascend(self, walk, cognitive):
+    def ascend(self, walk, cognitive, *, tree=None):
         """Finalize conceptual orders after the last cross-order MTM contribution."""
-        cognitive = walk.model.mtm.summit_coactivate(cognitive)
+        cognitive = (walk.model.mtm.summit_coactivate(cognitive) if tree is None
+                     else tree.ascend(cognitive))
+        if not self.network.cortex.incremental:
+            return cognitive, None
         fields = self.network.cortex.ascend(*cognitive.conceptual_fields(),
             beta=walk.model.expectation_beta, alpha=float(getattr(walk.model, 'attention_alpha', 0.0)))
         return cognitive, fields
@@ -634,7 +637,7 @@ class Attention(nn.Module):
             else:
                 session = getattr(walk.model, '_inverse_session', None)
                 submit = session.expectation if net.training and session is not None and session.active else None
-                if ac is not None:
+                if ac is not None and fields is not None:
                     hidden = summit.finish(fields, encoded, submit, open_rows)
                 else:
                     hidden = summit(*cognitive.conceptual_fields(), encoded, submit, open_rows,

@@ -171,6 +171,7 @@ class Cortex(nn.Module):
         self.rows = encoding.rows
         import os
         self.order_caps = tuple(encoding.order_caps)
+        self.mtm_tree = os.environ.get('BASICMODEL_MTM_TREE') == '1'
         self.incremental = os.environ.get('BASICMODEL_INCREMENTAL_AC') == '1'
         self.canopy = encoding.order_caps[-1]
         self.read = ports(2 * self.rows, 32)

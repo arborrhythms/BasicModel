@@ -245,7 +245,7 @@ class Descent(NamedTuple):
     query: object = None
 
 
-def highlight(tick, emphasis, geometry, issuing, *, heads=None):
+def highlight(tick, emphasis, geometry, issuing, *, heads=None, mtm_tree=None):
     """Before the one descent, let the focus idea meet the field as it
     stands, and keep the idea for proprioception."""
     field = tick.inputs.current.transpose(0, 1)
@@ -260,7 +260,7 @@ def highlight(tick, emphasis, geometry, issuing, *, heads=None):
     if heads is not None:
         # A request may name a location even if no object has been read
         # there yet. It enters the inverse only, never the observed field.
-        result = summon(field, focus, geometry, issuing)
+        result = summon(field, focus, geometry, issuing, tree=mtm_tree)
     else:
         result = (kernel or focus_field)(field, focus, geometry, issuing, world)
     if heads is not None:
@@ -270,8 +270,9 @@ def highlight(tick, emphasis, geometry, issuing, *, heads=None):
     return tick._replace(highlighted=result, idea=idea)
 
 
-def summon(field, focus, geometry, issuing):
-    request = geometry.expand_rows(focus.transpose(0, 1).to(field), len(field))
+def summon(field, focus, geometry, issuing, *, tree=None):
+    request = (geometry.expand_rows(focus.transpose(0, 1).to(field), len(field))
+               if tree is None else tree.descend(focus.to(field), geometry, len(field)))
     named = issuing & (request > 0).any((0, 2))
     source = torch.where(named[None, :, None], request, field)
     return source.unsqueeze(2), named

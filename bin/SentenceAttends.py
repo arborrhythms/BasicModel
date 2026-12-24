@@ -1810,12 +1810,16 @@ class Attends:
             inputs, ascent = self._pump_up(state, incoming, inputs, carry, grammar[2][0], cur_live,
                 None if stream_carry is None else stream_carry[0], active,
                 (carry.seed, place))
-            ac = None
-            if (getattr(getattr(s.attention_network, 'cortex', None), 'incremental', False)
+            ac = mtm_tree = None
+            cortex = getattr(s.attention_network, 'cortex', None)
+            if (cortex is not None and (cortex.incremental or cortex.mtm_tree)
                     and (carry.compilation is None or carry.compilation.examination is None)):
                 # A simulated view can still replace the field at the Summit.
-                ac = self.model.attention.ascend(self, inputs.cognitive_state(
-                    tail_seats=_pool_tail_of(pool_carry), bind_slots=s.bind_slots))
+                cognitive = inputs.cognitive_state(
+                    tail_seats=_pool_tail_of(pool_carry), bind_slots=s.bind_slots)
+                if cortex.mtm_tree:
+                    mtm_tree = self.model.mtm.superposition.attach(cognitive)
+                ac = self.model.attention.ascend(self, cognitive, tree=mtm_tree)
             if observation is not None:
                 banks, observations = observation
                 for op in banks:
@@ -2149,7 +2153,8 @@ class Attends:
             if getattr(s.attention_network, 'downward', None) is not None:
                 net = s.attention_network
                 command = GraphPump.highlight(command, scheduled[-1],
-                                              net.encoding._geometry, issuing, heads=scheduled[-2] if net.cortex is not None else None)
+                                              net.encoding._geometry, issuing, mtm_tree=mtm_tree,
+                                              heads=scheduled[-2] if net.cortex is not None else None)
             compiled = effects.state if parallel else None
             if projecting:
                 import IntensionProjection

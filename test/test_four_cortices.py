@@ -77,7 +77,15 @@ def test_four_cortex_live_round(tmp_path, monkeypatch):
             return coactivate(cognitive)
 
         coactivate = model.mtm.summit_coactivate
-        monkeypatch.setattr(model.mtm, 'summit_coactivate', summit)
+        if net.cortex.mtm_tree:
+            from MTMSuperposition import MTMTree
+            attached = MTMTree.ascend
+            def lateral(tree, cognitive):
+                events.append(('S', cognitive))
+                return attached(tree, cognitive)
+            monkeypatch.setattr(MTMTree, 'ascend', lateral)
+        else:
+            monkeypatch.setattr(model.mtm, 'summit_coactivate', summit)
 
         def descent(model, tick):
             events.append(('B', tick.idea))

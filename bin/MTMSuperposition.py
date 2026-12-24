@@ -22,7 +22,7 @@ Implements Sections 2, 3, and 4 of ``doc/plans/2026-12-21-mtm-identity-superposi
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 import torch
 from TemporaryPools import BindSymbolLinks
@@ -608,33 +608,84 @@ class MTMIdentitySuperposition(BindSymbolLinks):
         2. Each weighted ``S_1`` chain co-activates all of its stitched ``S_0`` participants
            inside ``cog_state.symbols`` proportional to ``gain * chain_weight * part_mass``.
         """
-        symbols = cog_state.symbols
-        B = min(int(symbols.shape[0]), self.batch_size)
-        V_base = int(cog_state.effective_base)
-        if B == 0 or V_base == 0:
-            return cog_state
+        tree = self.attach(cog_state, snapshot=False)
+        return cog_state if tree is None else tree.ascend(cog_state, gain=gain)
 
-        # Keep the complete [lane, chain, participant] slab in the graph.
-        # All drives read the incoming field, including overlapping chains.
-        rows = self.part_concept_row[:B].to(symbols.device)
-        valid = (self.chain_active[:B, :, None].to(symbols.device)
-                 & self.part_valid[:B].to(symbols.device) & (rows >= 0) & (rows < V_base))
-        index = rows.clamp(0, V_base - 1).flatten(1)[..., None].expand(-1, -1, 2)
-        activity = symbols[:B].gather(1, index).reshape(*rows.shape, 2)
-        mass = self.part_mass[:B].to(symbols)[..., None]
-        drive = (activity * mass).masked_fill(~valid[..., None], -torch.inf).amax(2)
-        count = int(cog_state.bind_slots)
-        if count:
-            seat = self.chain_bind_seat[:B].to(symbols.device)
+    def attach(self, cog_state, *, snapshot=True):
+        """Address the active chains once. A descent can outlive a bind edit."""
+        symbols = cog_state.symbols
+        batch = min(len(symbols), self.batch_size)
+        base = int(cog_state.effective_base)
+        if not batch or not base:
+            return None
+        rows = self.part_concept_row[:batch].to(symbols.device)
+        valid = (self.chain_active[:batch, :, None].to(symbols.device)
+                 & self.part_valid[:batch].to(symbols.device) & (rows >= 0) & (rows < base))
+        mass = self.part_mass[:batch].to(symbols)[..., None]
+        seat = self.chain_bind_seat[:batch].to(symbols.device) if cog_state.bind_slots else None
+        if snapshot and seat is not None:
+            seat = seat.clone()
+        # clamp and the boolean expression above already own their storage.
+        return MTMTree(rows.clamp(0, base - 1), valid, mass.clone() if snapshot else mass, seat)
+
+
+class MTMTree(NamedTuple):
+    """Sparse S0 -> S1 -> S0 edges, shared by the two directions of a tick."""
+    rows: torch.Tensor
+    valid: torch.Tensor
+    mass: torch.Tensor
+    seat: Optional[torch.Tensor]
+
+    def messages(self, activity, valid, *, bind=None, gain=1.):
+        # All chains see the same input. A shared child cannot relay a
+        # newly received message to another chain in this tick.
+        drive = (activity * self.mass).masked_fill(~valid[..., None], -torch.inf).amax(2)
+        if bind is not None:
+            seat = self.seat
+            count = bind.size(1)
             address = seat.clamp(0, count - 1)[..., None].expand(-1, -1, 2)
-            held = cog_state.bind_slice[:B].gather(1, address)
+            held = bind.gather(1, address)
             drive = torch.where(((seat >= 0) & (seat < count))[..., None],
                                 torch.maximum(drive, held), drive)
         live = valid.any(-1) & (drive.abs().sum(-1) > 0)
         drive = torch.where(live[..., None], drive, 0.)
-        source = (float(gain) * drive[:, :, None] * mass).clamp(0., 1.)
-        source = source.masked_fill(~(valid & live[..., None])[..., None], -torch.inf)
-        out = symbols[:B].scatter_reduce(1, index, source.flatten(1, 2), 'amax')
-        if B < len(symbols):
-            out = torch.cat((out, symbols[B:]), 0)
+        source = (float(gain) * drive[:, :, None] * self.mass).clamp(0., 1.)
+        return source.masked_fill(~(valid & live[..., None])[..., None], -torch.inf).flatten(1, 2)
+
+    def ascend(self, cog_state, *, gain=1.):
+        """Complete cross-order returns before any AC winner is finalized."""
+        symbols = cog_state.symbols
+        batch = len(self.rows)
+        index = self.rows.flatten(1)[..., None].expand(-1, -1, 2)
+        activity = symbols[:batch].gather(1, index).reshape(*self.rows.shape, 2)
+        bind = cog_state.bind_slice[:batch] if self.seat is not None else None
+        source = self.messages(activity, self.valid, bind=bind, gain=gain)
+        out = symbols[:batch].scatter_reduce(1, index, source, 'amax')
+        if batch < len(symbols):
+            out = torch.cat((out, symbols[batch:]), 0)
         return cog_state.with_symbols(out)
+
+    def descend(self, focus, geometry, size):
+        """Expand compact requests and associated targets in one physical scatter."""
+        batch, width, _ = focus.shape
+        n = len(self.rows)
+        if not width or not size or not len(geometry.inverse):
+            return geometry.expand_rows(focus.transpose(0, 1), size)
+        # Only admitted requests drive chains. Neither padding, bind seats
+        # nor ascending evidence can turn an open request into a named one.
+        cap = min(size, len(geometry.inverse))
+        address = geometry.inverse[self.rows.clamp_max(cap - 1)]
+        valid = self.valid & (self.rows < cap) & (address >= 0) & (address < width)
+        index = address.clamp(0, width - 1).flatten(1)[..., None].expand(-1, -1, 2)
+        activity = focus[:n].gather(1, index).reshape(*self.rows.shape, 2)
+        messages = self.messages(activity, valid).to(focus)
+        rows = self.rows.flatten(1).clamp_max(size)
+        if n < batch:
+            rows = torch.nn.functional.pad(rows, (0, 0, 0, batch-n), value=size)
+            messages = torch.nn.functional.pad(messages, (0, 0, 0, 0, 0, batch-n))
+        target = torch.where(geometry.live & (geometry.rows < size), geometry.rows, size)
+        indices = torch.cat((target.expand(batch, -1), rows), 1)
+        values = torch.cat((focus, messages), 1)
+        result = focus.new_zeros(batch, size + 1, 2).scatter_reduce(
+            1, indices[..., None].expand_as(values), values, 'amax')
+        return result[:, :size].transpose(0, 1)
