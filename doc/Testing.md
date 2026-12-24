@@ -20517,3 +20517,15 @@ Integrated `origin/codex/item09-close-discrimination-and-500ws` (`e432ebc885`) o
   - `B1–B9` avg `exec=1.940 s`, avg `out=1.783 s`, max `mlx_pk=3,957.6 MiB`, max `alloc=3,018.2 MiB`, max `drv=7,992.1 MiB`
   - `SPEED_GATE_BEST_WPS` remains `266.57` (floor `253.24 w/s`).
 - **Local 24 GiB MPS 120-brick soak test (`2aa89ecf36`, `B=8 S=4`, `MODEL_COMPILE=none`, `bf16`, `fourCortices=true`, `0.50/0.40` watermark):** **`SOAK_EXIT=0`** (`781 s`, `19,536` words / `3,840` sentences, `0` graphs, `all_finite_recon=True`). Steady throughput flat (`B1–10 29.98 w/s`, `B55–64 31.90 w/s`, `B110–119 31.66 w/s`), `alloc` flat (`1,100.9–1,150.4 MiB`), `driver` flat (`7,573.6–7,749.6 MiB`), RSS stabilized (`1,211 MiB` mid → `1,605 MiB` end, `2,316 MiB` peak). *(Note: startup `SigmaPiOperator.initialize_frame` peaked at `6.24 GiB`, `20 MiB` above the `0.35` watermark on this 24 GiB Mac; ran cleanly at `0.50/0.40`.)*
+
+### ArborStudio `make age_gate speed_gate` for `codex/item09-cpu-overlap` (`14152ec855`, 2026-12-23)
+
+Fast-forwarded `origin/codex/item09-cpu-overlap` (`14152ec855`) onto `origin/main` (`599353d024`):
+
+- **Local CPU suite & repo gates (`14152ec855`):** **`229 passed in 52.52s`** (9 test files covering `test_brick_resets.py`, `test_item09_metal.py`, `test_item09_attention.py`, `test_item09_slots.py`, `test_four_cortices.py`, `test_push_gate.py`, `test_doc_links.py`, `test_document_covers.py`, `test_item135_symbol_access.py`).
+- **ArborStudio `make age_gate` (`14152ec855`):** **PASS** (`200.44 s`, `achieved_age=1.0`, `passed=true`, `status=exhausted`, `next_barrier={"age": 1.5, "measures": ["Felix"], "status": "failed"}`, `speed=1.268`, `chart_speed=4.403`, `one word 8/8`, `recognise a form 8/8`, `test_echo_a_word_with_its_own_look 19/19`, `Felix 10/11`).
+- **ArborStudio `make speed_gate` (`14152ec855`):** **PASS** (`0` graphs, `0` program rebuilds, `0` warm MLX rebuilds; cleared `253.24 w/s` floor):
+  - `B0`: **`313.82 w/s`** (`993` w / `3.164 s`, `rebuilt=False`)
+  - **`STEADY` (`B1–B9`):** **`262.75 w/s`** (`8,859` w / `33.716 s`; overall **`255.11 w/s`** across `9,852` w / **`38.619 s`**)
+  - `B1–B9` avg `exec=1.930 s`, avg `out=1.816 s`, max `mlx_pk=3,954.0 MiB`, max `alloc=3,014.5 MiB`, max `drv=8,992.9 MiB`
+  - `SPEED_GATE_BEST_WPS` remains `266.57` (floor `253.24 w/s`).
