@@ -11,7 +11,7 @@ The cognitive pump coordinates **four** bounded cortices around the **Cognitive 
 - **Sensory Cortex (`PS`, in `PerceptualSpace`):** holds the **conjunction of top-down attention and bottom-up sensation** (`combine_top_down`, $z(I, O)$).
 - **Reconstruction Cortex (`RC`, in `PerceptualSpace`):** holds the **top-down inversion of cognition** used for reconstruction error — currently storing the initial open-awareness round, cleanly separated from `PS`. Enriching `RC` across successive attention rounds via coverage-weighted accumulation is deferred to [FutureWork](../FutureWork.md#sentence-end-global-input-reconstruction-from-look-alec-2026-12-22-future-work).
 
-Summit emits $H$ = `architecture.attentionHeads` (default `1`, CLI `--attention-heads`) `(idea, order)` head(s); those heads combine without winner-take-all (`amax_h` per pole) into the single top-down attention $O$ stamped into `.state` via $s(I, O) = (z(I, O), e_{\text{mind}})$.
+Summit emits $H$ = `architecture.attentionHeads` (default `1`, CLI `--attention-heads`) `(idea, order)` head(s); those heads share one Sensory Cortex and one Attention Cortex. Each head is a single point $(\mathrm{idea}_h,\mathrm{order}_h)$ in conceptual space. Its projection $O_h$ meets the shared sensory input in the following tick, giving each head its own contact state $s_h=(z(I,O_h),e_{\mathrm{mind},h})$. Coincident requests can give identical states. The physical request combines projections by `amax_h` per pole.
 
 These four cortices operate across three phases:
 

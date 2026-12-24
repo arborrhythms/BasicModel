@@ -20095,3 +20095,110 @@ ArborStudio `make speed_gate` exited 0 at `facaa45d3` with 261.75 steady
 words/s (8,859 words in 33.845 s over nine warm bricks, B=48 S=4,
 MLX-native, four cortices). Zero graphs, program rebuilds and MLX rebuilds.
 The 253.24 floor held. All ten timed bricks delivered 231.45 words/s.
+
+## Incremental Attention and lagged sentence execution (2026-12-23)
+
+**Decision.** `a314e4a1b` removed the experimental interleaving after a
+7.17% slowdown. The order fold from `ab371d3110` remains opt-in. The
+measurements below preserve the comparison for future profiling.
+
+In the experiment `873bf23f5` issued the prior tree wave during the next
+Ascent. The trace recorded tick and operation IDs, one grammar choice
+against the committed tree and one boundary publication. `dcc00bddf`
+reused prepared children, `44db286c0` broadcast fixed coefficients and
+`46421fbe5` narrowed the gather to one ready slot. None of those changes
+remain in the reader.
+
+The [retained tests](../test/test_sentence_pipeline.py) distinguish batch
+lanes from `parallelWff`. Within one tree, reduction and intake can turn
+`[A, B]` into `[op(A, B), C]` without moving the children. A full lane
+holds the input. Cold frontier export now creates its examples outside
+the resident page. Recording the live invocation still captures its result.
+This fixes the CPU/meta fake tensor mismatch seen on trial 2316192174.
+
+Each head is one idea and order. `129b95173` uses both coordinates of
+the returning point at perception. On the same sensory and attention
+cortices, the heads can have distinct experience and mental error. The
+contact read consumes the experience. Physical descent still combines
+the heads per pole. Neither the tree nor the motor is replicated.
+
+### CPU
+
+- The six requested suites passed 54/54 in 47.75 s at `44db286c0`.
+  At `46421fbe5` the same suites plus sentence pipeline, parallel WFF and
+  Stage 5 boundary tests passed 87/87 with the opt-in enabled in 109.06 s.
+- Resident CPU, 32 rounds, unexplained mass and 128 Sigma journal steps,
+  two bricks. Default trial 3597214631 and legacy trial 3026551560 passed
+  exact sequential replay at `873bf23f5`. The paired whole-field versus
+  incremental comparison passed on trials 888467805 (`873bf23f5`) and
+  1851285625 (`46421fbe5`). The latter used
+  `--four-cortices --compare-attention`. No tolerance changes.
+
+### Paired ArborStudio measurements
+
+MLX-native, four cortices, B=48 S=4, 0.35/0.30 watermarks, superstep 4,
+evaluation every 16, fuse 8, layout capacity 64, caches off. Fresh trial
+396888226 and one shared `--member-streams` file. All ten bricks had
+identical per-lane round counts, packing, completed sentences, words and
+reported input reconstruction. Nine steady bricks contained 8,859 words,
+1,728 sentences, 26.505 lane rounds/sentence and 1,071 scan ticks. Each
+run had zero warm graphs, program rebuilds and MLX rebuilds.
+
+| Reader | Steady words/s | Scan s/brick | Outside s/brick | Peak MLX MiB | Max sampled driver MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Whole field, `873bf23f5` | 247.28 | 1.945 | 2.036 | 3957.79 | 8007.30 |
+| All-slot wave, `44db286c0` | 216.16 | 2.508 | 2.046 | 4493.99 | 8009.38 |
+| Single issue, `46421fbe5` | 229.54 | 2.199 | 2.089 | 4569.33 | 8017.91 |
+
+The narrower wave recovered 13.39 words/s. It was still 7.17% slower
+than the paired reference and below 253.24 (95% of 266.57). The additional scan time alone cost 0.254 s/brick.
+
+The narrow run issued 288 compiled recurrent calls for the nine measured
+bricks (29 four-tick calls plus three single ticks per brick). This counts
+MLX scan submissions independently of physical Metal dispatches. A 13 s
+Metal System Trace during rehearsal reported 8,725 Python compute encoder
+intervals. They summed to 3,320.49 ms over 3,141.16 ms of union time.
+The 179.33 ms of overlapping duration includes all compute encoders in
+that process. Fused kernels have no Summit or operation labels here, so
+neither the Summit's device wait nor Ascent/Descent-specific GPU overlap
+can be inferred from the aggregate. The trace was outside the timed bricks.
+
+The opt-in `make age_gate` on ArborStudio passed at `46421fbe5` with age
+1.00 in 99.47 s. One word and form recognition each scored 8/8, echo
+19/19 and Felix 10/11.
+
+Stage 5 on `46421fbe5`, fresh paired trial 3594079448, bind, one epoch,
+batch 4, normalized concepts, two-way pump, unexplained mass and four
+cortices. The two traces were byte-identical over 3,896 turns with 164
+successful bind lanes. Each reader resolved 32/32 and got 16/32 correct,
+always choosing the recent candidate. This preserves the observed
+baseline at chance on this draw.
+
+The default `speed_gate` at `46421fbe5` returned 2 at 246.29 words/s
+with zero warm rebuilds. Its 13 s rehearsal capture had 8,352 compute
+intervals, 2,520.91 ms summed and 2,354.25 ms union. The same nine steady
+bricks used 288 scan calls. No gate threshold was changed.
+
+### Retained changes after withdrawing the wave
+
+- At `129b95173`, 85/85 CPU tests passed in 67.54 s across phases,
+  four cortices, attention, slots, projection, hierarchy, sentence
+  pipeline, parallel WFF and Stage 5 boundary. The two head checks and
+  phases passed 9/9 in 4.38 s on ArborStudio.
+- Resident CPU used 32 rounds, unexplained mass and 128 Sigma steps.
+  After removal, default 948038651 and legacy 3034295596 matched the
+  sequential reader exactly. Four cortices 791545411 matched whole-field
+  against incremental AC exactly. Each comparison covered two bricks.
+  With two heads and parallel WFF, both 2137465688 and 2378418017 were
+  exact on `129b95173`. The first attempt at 2378418017 crossed the
+  order correction between subprocesses and failed parameter equality.
+  The unchanged draw passed when both processes used the corrected code.
+- Without interleaving or tracing, ArborStudio `speed_gate` at `a314e4a1b`
+  returned 2. The default single head processed 8,859 words in 35.8121 s
+  across nine steady bricks, 247.37 words/s against 253.24 required,
+  zero warm graphs, program rebuilds or MLX rebuilds. The subsequent
+  order fix only runs for multiple heads. No speed qualification.
+- Final ArborStudio `age_gate` at `129b95173` passed age 1.00 in 96.50 s.
+  One word 8/8, form recognition 8/8, echo 19/19, Felix 10/11.
+  CPU push gate, document links, covers and symbol access passed 187/187
+  in 25.12 s.

@@ -1,5 +1,10 @@
 # Item 0.9 — Build the Attention Cortex during Ascent
 
+**Experiment withdrawn.** [Matched ArborStudio trials](../Testing.md#incremental-attention-and-lagged-sentence-execution-2026-12-23)
+measured 229.54 words/s with the lagged tree wave and 247.28 without it.
+The schedule below records the experiment. The independent order fold and
+same-sentence reduction with intake remain separate options.
+
 Proposed execution schedule for [FormalSpec §4](../FormalSpec.md) and the
 [four cortices](2026-12-22-attention-cortex-and-unified-descent.md).
 The reference implementation constructs the Attention Cortex (AC) from the
