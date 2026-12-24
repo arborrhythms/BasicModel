@@ -21480,9 +21480,10 @@ class _BoundaryCut:
         cached = self.__dict__.get("_unit_span_byte_tables_cache")
         if cached is not None and cached[0] == key:
             return cached[1]
-        if n_rows > 0:
-            atom_bytes = atom_on[:self._ATOMIC_COLUMNS] | (lut & atom_on[self._ATOMIC_COLUMNS:]).any(-1)
-            discard_bytes = discard_on[:self._ATOMIC_COLUMNS] | (lut & discard_on[self._ATOMIC_COLUMNS:]).any(-1)
+        extra = min(n_rows, max(0, atom_on.numel() - self._ATOMIC_COLUMNS))
+        if extra > 0:
+            atom_bytes = atom_on[:self._ATOMIC_COLUMNS] | (lut[:, :extra] & atom_on[self._ATOMIC_COLUMNS:self._ATOMIC_COLUMNS + extra]).any(-1)
+            discard_bytes = discard_on[:self._ATOMIC_COLUMNS] | (lut[:, :extra] & discard_on[self._ATOMIC_COLUMNS:self._ATOMIC_COLUMNS + extra]).any(-1)
         else:
             atom_bytes = atom_on[:self._ATOMIC_COLUMNS]
             discard_bytes = discard_on[:self._ATOMIC_COLUMNS]
