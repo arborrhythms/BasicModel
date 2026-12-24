@@ -457,6 +457,10 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
     left = bank.activity > 0
     own = bank.activity.clone()
     attention = model.attention.network
+    # These looks precede the sentence's opening, which is where the admitted
+    # geometry is otherwise snapshot; Summit's read needs it here too.
+    from ConceptGeometry import prepare_geometry
+    prepare_geometry(model, owner)
 
     from Proprioception import record, seated, where_after
     now = model.conceptualSpace.stm.model_state.when_code

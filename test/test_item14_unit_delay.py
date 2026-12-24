@@ -142,7 +142,8 @@ def test_a_concept_of_order_zero_reads_a_row_of_proprioception(delayed):
     and lighting another row does not."""
     from Proprioception import SEATS
     print({k: delayed[k] for k in ('seats', 'own_input', 'stated', 'own')})
-    assert delayed['seats'] == SEATS and delayed['own_input'] == 2 * delayed['capacity'] + 3
+    # ``seats`` is the owner's own count: the carried seats and, with Summit, its heads' drive.
+    assert delayed['seats'] >= SEATS and delayed['own_input'] == 2 * delayed['capacity'] + 3
     assert delayed['stated']
     own = delayed['own']
     assert math.isfinite(own['entry']) and own['entry'] != 0.

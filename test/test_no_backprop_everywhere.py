@@ -115,7 +115,9 @@ def test_math_chain_local_brick(monkeypatch, tmp_path):
         assert not any(hasattr(network, k) for k in (
             'local_cost', 'action_coverage', 'progress_menu', 'progress_idle', 'pending_gain', 'idle_head', 'idle_bias', 'op_head'))
         assert not hasattr(network, 'encoder')
-        assert network.critic.inputs == network.width + network.field_width + 3
+        # Summit's critic reads no phase columns; the legacy critic reads three.
+        assert network.critic.phase_width in (0, 3)
+        assert network.critic.inputs == network.width + network.field_width + network.critic.phase_width
         head = network.critic.cost_sigma if network.critic.normalized else network.critic.bias
         counts = network.critic.coverage
         before = head.clone()

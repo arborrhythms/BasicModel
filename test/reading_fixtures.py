@@ -263,6 +263,9 @@ def commit_reading(language, registry, entry, store, *, discourse=None, sid=0,
     if getattr(owner, 'attention', None) is None:
         owner.attention = SimpleNamespace()
     owner.attention.control, owner.grammatical_thoughts = language, registry
+    # A stand-in (not a BasicModel with retired languageSpace property) also holds it directly if needed.
+    if not isinstance(getattr(type(owner), 'languageSpace', None), property):
+        owner.languageSpace = language
     if not hasattr(language, 'parts_of_speech'):
         from PartsOfSpeech import PartsOfSpeech, operation_name
         arguments = {f'{operation_name(rule)}_{face}{i+1}'

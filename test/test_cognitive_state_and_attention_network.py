@@ -113,12 +113,14 @@ def test_proprioception_has_a_range_of_places_of_its_own(tmp_path, monkeypatch):
     try:
         reg = model.where_registry
         lo, hi = reg.slices["proprioception"]
-        assert hi - lo == SEATS
+        # The range holds the rows the order-zero Sigma reads: the carried seats and, with Summit, its heads' drive.
+        rows = model._concept_owner().proprioceptive_rows
+        assert hi - lo == rows >= SEATS
         origin, shape = reg.boxes["proprioception"]
         sym_origin, sym_shape = reg.boxes["symbols"]
-        assert origin[:2] == (0, 0) and shape == (1, 1, SEATS)
+        assert origin[:2] == (0, 0) and shape == (1, 1, rows)
         assert origin[2] == sym_origin[2] + sym_shape[2]
-        assert reg.operations_origin == (0, 0, origin[2] + SEATS)
+        assert reg.operations_origin == (0, 0, origin[2] + rows)
         addresses = torch.arange(lo, hi)
         places = reg.place(addresses)
         assert torch.equal(reg.address(places), addresses)

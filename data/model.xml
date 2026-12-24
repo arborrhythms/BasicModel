@@ -28,6 +28,7 @@
     <worldModelInversion>true</worldModelInversion>
     <attentionHeads>1</attentionHeads>
     <fourCortices>true</fourCortices>
+    <propertySpace>true</propertySpace>
     <twoWayPump>false</twoWayPump>
     <openingEverything>true</openingEverything>
     <viterbiCredit>true</viterbiCredit>

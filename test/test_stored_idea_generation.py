@@ -453,6 +453,8 @@ def _field_trial(words, returned, *, available=True, meaning_start=None):
     from OutputOccurrences import realize
     from SentenceField import charge
     active = torch.tensor([True])
+    # The generated extension reads the control through the model's legacy view.
+    model.languageSpace = model.attention.control
     if available:
         # Stipulate the evidence delivered to the common inverse and measure its
         # effect on the real sentence cost, independently of how a look got it.

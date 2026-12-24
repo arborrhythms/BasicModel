@@ -155,7 +155,7 @@ def test_field_credit_stops_at_rollover(monkeypatch):
         episode=torch.tensor([[0, 0], [0, 1], [0, 1]]))
     dx = torch.zeros_like(state)
     dx[:, :, -7:-3] = .5
-    monkeypatch.setattr(learning, 'cost_proposals', lambda *a: (torch.zeros_like(critic.coverage), dx))
+    monkeypatch.setattr(learning, 'cost_proposals', lambda *a, **kw: (torch.zeros_like(critic.coverage), dx))
     corrections = []
     original = learning.real_target
     def capture(stack, x, delta, submit):

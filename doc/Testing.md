@@ -20737,3 +20737,164 @@ Ran on `int/item09-closeout` (`1432f715d5`, fast-forwarded from `4b01290a64` mer
   - **B0–B9 (w/s):** `309.77 / 284.93 / 266.73 / 242.57 / 272.47 / 257.79 / 267.26 / 263.81 / 261.78 / 260.95`.
   - **Warm B1–9 means:** `seconds=3.731s`, `execute_s=1.941s` (`caller_execute_s=1.147s`, `scan_ms=16.31ms/tick`), `outside_execute_s=1.789s`, `prepare_s=0.135s` (`0.156–0.218s` on B1–6, `0.011s` on B7–9), `admit_cpu_s=0.073s`, `process_cpu_s=2.715s`, `caller_cpu_s=2.010s`, `mlx_peak_mib_max=3,950.0 MiB`, `alloc_max=3,014.3 MiB`, `driver_max=9,007.9 MiB`. Prewarm `118.93s`.
   - No `SPEED_GATE_BEST_WPS` ratchet (`263.86 < 266.57`).
+
+## Full `make test` sweep and repairs on the four-cortex default (claude/item09-bugfixes-and-full-test-sweep, 2026-12-23)
+
+Both sweeps ran on the local checkout with `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test make test` (the bounded runner: 2 one-thread workers, 8 GiB each). Nothing in `bin/AttentionRF.py`, `bin/SentenceAttends.py`, `bin/GraphPump.py`, `bin/WffRound.py`, `bin/WffFrontier.py` or `bin/WffCompiler.py` was edited. No seed was fixed, no test skipped or marked `xfail`, and no tolerance loosened.
+
+| Commit | Run | Cases | Passed | Failed | Skipped | xfailed | xpassed | Seconds |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `ab371d3110` (`origin/main`, before) | `20261223-162728-458148` | 9639 | 9104 | 193 | 333 | 6 | 3 | 6046.8 |
+| `0cf9c97644` (after) | `20261223-184007-6ae055` | 9639 | 9185 | 112 | 333 | 6 | 3 | 4959.7 |
+
+Of the 193 failures before, 85 pass after and 108 still fail. Four tests fail after that passed before:
+
+- `test_review10_contracts.py::test_margin_probe_records_only_training_gradient_and_actual_policy_motion` was this branch's own regression: it borrows the stand-in of `test_decoder_exploration.py`, which now holds its control at `attention.control`. It and `test/decoder_margin_probe.py` are repaired in the commit after `0cf9c97644`; `pytest test/test_review10_contracts.py test/test_decoder_exploration.py` gives 4 passed. That repair was not swept again.
+- `test_item17_carry_down_trial.py::test_c_the_first_two_looks_of_this_is_felix`, `test_sweep_repairs.py::test_noncanonical_forward_preserves_staged_symbol_slab_views` and `test_unified_attention_and_superposition.py::test_parallel_state_default_off_and_enabled_modal_disambiguation` are intermittent on `ab371d3110` itself: three runs of each in an untouched worktree of that commit failed 2, 2 and 3 times of 3.
+
+The repository gates `pytest -q test/test_push_gate.py test/test_doc_links.py test/test_document_covers.py test/test_item135_symbol_access.py` give 187 passed.
+
+### What was repaired
+
+| Cause | Tests | Repair |
+| --- | ---: | --- |
+| `fbd948a4f2` made `languageSpace` a read-only view of `attention.control`; stand-in owners in tests still set or held `languageSpace` | 44 | The stand-ins of 14 test files, `test/reading_fixtures.py` and `test/decoder_margin_probe.py` hold their control at `attention.control` |
+| With Summit, `AttentionNetwork.forward` reads `encoding._geometry`, which only a sentence's opening prepared; `ReadingMemory._memory_looks` runs before it (`'NoneType' object has no attribute 'take'`) | 21 | [bin/ReadingMemory.py](../bin/ReadingMemory.py) calls `prepare_geometry` before its looks |
+| Tests pinned the legacy reader's widths and budgets: proprioception's range `== SEATS` (415 rows with Summit), the critic's three phase inputs, a round limit of `4 * units + 8`, order-zero proprioception candidates starting silent | 8 | The tests read `proprioceptive_rows`, `critic.phase_width` and `rounds_per_unit` from the model |
+| Stale test doubles and counts: `cost_proposals` lambdas without `bind_price`, the chooser's shared menu (`extend(menu)`, `score_menu` without `features`), `STMChunks.FIELDS` at 26 since `504bf96374` | 5 | The tests follow the producer |
+| `test_model_defaults.py`: `architecture.propertySpace` had no default in `data/model.xml`, and the audit did not know `PropertySpace` aliases `WholeSpace` | 2 | The default is declared; the audit treats the two names as one section |
+
+The remaining passes after are intermittent tests that happened to pass.
+
+### The two indexical tests whose `xfail` `540bcfc9a1` removed
+
+Neither is marked or loosened; both fail.
+
+- `test_this_is_bound_to_the_perceived_object_in_mtm` fails `assert cue == obj` with `None == 344` under Summit and under the legacy reader alike. Reading `this.` with the object present does not recognise the object as the indexical's referent: the indexical to MTM binding is not built. It belongs in the compose loop of `bin/SentenceAttends.py`, which this branch may not edit, so it is not implemented here.
+- `test_the_object_keeps_its_name_after_sleep_and_reload` answers `['', '', '']` with the four-cortex default and passes with `fourCortices=false` (with `twoWayPump` on as well). `Articulation.opening` offers the same naming candidate under both readers, so the loss is after the opening, in how the Summit reader comes to speak.
+
+### Stage 5 findings checked
+
+- `word_id == -1` on identity corpus leaves is not a defect of the reader: a student with an empty lexicon has no word definitions (`_word_definition_ids()` is empty), so a leaf has no word id to report. The repair is a prerequisite lesson step in `test/identity_measurement.py` and is left open.
+- `test_corpus_checkpoint.py` and `test_assessment.py::test_probe_restores_...` pass on `ab371d3110`.
+
+### The 112 failures that remain
+
+"Four-cortex default" marks a test that passed when the same commit was run with `architecture.fourCortices` answered false; an unmarked test failed under both readers or was not in that comparison. The frame is the last one in `bin/`.
+
+Intermittent producer errors account for at least ten rows: `a multi-role thought requires a semantic chain or a checked binding` (`ThoughtStream.py:518`) and `an unconsumed operator must be a declared transposition` (`ParseForest.py:147`) are raised when an untrained reader's journal holds a step those validators refuse. Which tests they hit changes from run to run.
+
+| Test | Error | Last `bin/` frame | Attribution |
+| --- | --- | --- | --- |
+| `test_attention_downward.py::test_single_descent_silent_start_and_live_seat_limit` | `assert 157 <= 64` |  | four-cortex default |
+| `test_attention_look_act.py::test_6_attention_decides_on_the_rounds_encoding_alone_and_the_pump_asks_no_look` | `assert ([(Encoded(fields=tensor([[0., 0., 0.,  ..., 0., 0., 0.]]), tail=tensor([[0., 0., 0., 0., 0., 0., 0., 0` |  | four-cortex default |
+| `test_brick_host_boundary.py::test_metal_sentence_regions_do_not_compile_scalar_branch_selectors` | `AssertionError: assert <object object at 0x10ccc7f50> == _apply_core` |  |  |
+| `test_cognitive_state_and_attention_network.py::test_the_three_networks_own_their_layers_and_share_one_encoding` | `AttributeError: 'NoneType' object has no attribute 'take'` | `AttentionNetwork.py:825` | four-cortex default |
+| `test_compose_pair_driver.py::test_evaluation_repeats_the_same_program_in_one_read` | `assert False` |  | four-cortex default |
+| `test_data_ownership_contract.py::test_data_ownership_contract_audit_and_ratchet` | `AssertionError: assert False` |  |  |
+| `test_forgetting.py::test_unforced_grammar_turnover_reports_its_retained_occurrences` | `assert 8 < 8` |  | four-cortex default |
+| `test_grounded_xor.py::test_native_unseeded_xor[0-4]` | `AssertionError` |  |  |
+| `test_grounded_xor.py::test_native_unseeded_xor[1-4]` | `AssertionError` |  |  |
+| `test_grounded_xor.py::test_native_unseeded_xor[1-8]` | `AssertionError` |  |  |
+| `test_grounded_xor.py::test_native_unseeded_xor[2-4]` | `AssertionError` |  |  |
+| `test_grounded_xor.py::test_native_unseeded_xor[2-8]` | `AssertionError` |  |  |
+| `test_hebbian_boundary_cut.py::test_mm_early_end_to_end_local_boundary_cut_zero_retained_graphs` | `assert False` |  |  |
+| `test_indexical_prerequisites.py::test_the_object_keeps_its_name_after_sleep_and_reload` | `AssertionError: assert ['', '', ''] == ['Felix', 'Ciao', '']` |  |  |
+| `test_indexical_prerequisites.py::test_this_is_bound_to_the_perceived_object_in_mtm` | `assert None == 344` |  |  |
+| `test_inverse_sigma_pi.py::test_audit_pi_sigma_coverage_accounts_for_all_parameters` | `AssertionError: assert {'attention_n...a.rf_weights'} <= {'attention.n..._weight', ...}` |  |  |
+| `test_item10_operator_loop.py::test_replay_scores_both_variants_like_full_legal_menu` | `AssertionError: Tensor-likes are not close!` |  |  |
+| `test_item115_stm_cognition_bind.py::test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail[linear]` | `ValueError: Use the committed conceptual field for Summit Attention` | `AttentionNetwork.py:712` | four-cortex default |
+| `test_item115_stm_cognition_bind.py::test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail[sigma_pi]` | `ValueError: Use the committed conceptual field for Summit Attention` | `AttentionNetwork.py:712` | four-cortex default |
+| `test_item11_motor_credit.py::test_motor_credit_compares_the_final_answer_to_each_draws_prefix` | `assert [[0.0, 0.0]] == [[0.0, 0.0], [1.0, 0.0]]` |  |  |
+| `test_item12_optimization.py::test_workstream2_language_space_compiled_regions_wiring` | `AssertionError: assert None is {'narrow': <function narrow at 0x14058a520>, 'look_and_spread': <function Atten` |  |  |
+| `test_item135_assessed_operators.py::test_assessed_operators_open_at_their_earned_age` | `AssertionError: assert {'done', 'look', 'project'} == {'done', 'look'}` |  |  |
+| `test_item135_look_history.py::test_memory_reader_commits_the_words_selected_inside_the_tensor_loop[linear]` | `torch._dynamo.exc.UncapturedHigherOrderOpError: This higher order operator doesn't work unless it is captured ` | `ReadingMemory.py:543` |  |
+| `test_item135_look_history.py::test_memory_reader_commits_the_words_selected_inside_the_tensor_loop[sigma_pi]` | `torch._dynamo.exc.UncapturedHigherOrderOpError: This higher order operator doesn't work unless it is captured ` | `ReadingMemory.py:543` |  |
+| `test_item135_sentence_loop.py::test_captured_compose_graph_contains_the_complete_reading` | `torch._dynamo.exc.UncapturedHigherOrderOpError: This higher order operator doesn't work unless it is captured ` | `SentenceAttends.py:1005` |  |
+| `test_item13_opening_transitions.py::test_word_and_intensity_predict_their_partners_observed_fields[linear]` | `RuntimeError: element 0 of tensors does not require grad and does not have a grad_fn` |  |  |
+| `test_item13_opening_transitions.py::test_word_and_intensity_predict_their_partners_observed_fields[sigma_pi]` | `RuntimeError: element 0 of tensors does not require grad and does not have a grad_fn` |  |  |
+| `test_item13_reciprocal_naming.py::test_two_names_survive_stream_reset_and_replay[512]` | `AssertionError: assert 'two\x00two\x...x00two\x00two' == 'two'` |  | four-cortex default |
+| `test_item13_reciprocal_naming.py::test_two_names_survive_stream_reset_and_replay[96]` | `AssertionError: assert 'two\x00two\x...x00two\x00two' == 'two'` |  | four-cortex default |
+| `test_item14_full_matrices.py::test_3_the_xor_lesson_is_learned_with_the_setting_on` | `AssertionError` |  |  |
+| `test_item14_meta_concept.py::test_b_alternation_makes_the_word_and_the_intensity_read_each_other` | `AssertionError: assert 'two\x00two\x...x00two\x00two' == 'two'` |  | four-cortex default |
+| `test_item14_not_trying.py::test_e_the_gradient_reaches_the_compose_chooser_and_lowers_done` | `RuntimeError: 'inputs' argument to 'grad()' cannot be empty.` | `Models.py:22921` |  |
+| `test_item14_text_and_intensity.py::test_a_text_model_answers_an_intensity` | `assert 0.625 < 0.625` |  |  |
+| `test_item14_text_and_intensity.py::test_output_intensity` | `assert (True and 0.0 > 0)` |  |  |
+| `test_item14_tree_operators.py::test_act_is_not_offered_when_motor_cortex_canvas_is_full` | `Failed: DID NOT RAISE AssertionError` |  |  |
+| `test_item14_tree_operators.py::test_act_is_offered_on_empty_stm_while_motor_cortex_has_room` | `assert [4] == []` |  | four-cortex default |
+| `test_item14_tree_operators.py::test_act_says_each_leaf_the_tree_takes_and_leaves_stm` | `assert [0, 0, 1, 2, 3, 4, ...] == [0, 1, 2, 3, 4, 5, ...]` |  |  |
+| `test_item14_tree_operators.py::test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing` | `assert 5 == 6` |  |  |
+| `test_item16_alphabet.py::test_a5_xor` | `AssertionError` |  |  |
+| `test_item16_scene.py::test_s1_every_range_is_where_it_was[MM_image.xml]` | `assert (9675 == 9675 and (9968 - 9675) == 256)` |  |  |
+| `test_item16_scene.py::test_s1_every_range_is_where_it_was[MM_text.xml]` | `assert (5031 == 5031 and (5446 - 5031) == 256)` |  |  |
+| `test_item16_scene.py::test_s1_every_range_is_where_it_was[MM_xor.xml]` | `assert (4813 == 4813 and (5106 - 4813) == 256)` |  |  |
+| `test_item16_values.py::test_v5_xor_from_input_to_output` | `AssertionError` |  |  |
+| `test_item17_carry_down_trial.py::test_c_the_first_two_looks_of_this_is_felix` | `ValueError: a multi-role thought requires a semantic chain or a checked binding` | `ThoughtStream.py:518` |  |
+| `test_item17_code.py::test_48_the_lessons_concepts_told_apart` | `AssertionError: assert 12 == 13` |  | four-cortex default |
+| `test_item17_code.py::test_49_the_numeric_certificate_keeps_its_bar` | `AssertionError` |  |  |
+| `test_item17_echo.py::test_echo_a_sentence_of_two_words` | `Teacher could not educate a student to age 1.75: certified age 1.00, course status 'exhausted', first unmet ro` |  |  |
+| `test_item17_fragments.py::test_50f_a_saved_model_with_the_old_flags_loads` | `AssertionError: assert ('done' in ['part', 'whole', 'implies', 'add', 'subtract', 'multiply', ...])` |  |  |
+| `test_item17_looks.py::test_38a_the_pump_reads_every_unit_whole_or_letter_by_letter` | `AssertionError: ('alpha gamma', [0, 1, 1, 1, 0])` |  |  |
+| `test_item17_one_reconstruction.py::test_text_model_with_no_grammar_one_reconstruction_is_the_open_fields_inverse` | `RuntimeError: shape '[1, 1]' is invalid for input of size 2` | `LocalLearning.py:1147` |  |
+| `test_item17_places.py::test_place_cones_expose_sensory_rows_without_allocating_concepts` | `assert {1, 2, 3, 4, 5, 6, ...} == {1, 2, 3, 4, 5, 6, ...}` |  | four-cortex default |
+| `test_item17_rules_available.py::test_the_default_is_every_rule_and_the_values_are_saved` | `AssertionError: assert ['project', '...ragment', ...] == ['done', 'par...ragment', ...]` |  |  |
+| `test_item17_word_from_concept.py::test_the_leaf_filled_by_its_concepts_inverse` | `AssertionError: assert (223 in [125, 126, 127, 128, 129, 130, ...] and b'What' == b'is'` |  |  |
+| `test_item17_word_said_back.py::test_the_answer_depends_on_the_spoken_request` | `AssertionError: assert ['say', '', '', 'say'] == ['Felix', '', '', 'Ciao']` |  |  |
+| `test_item18_expect.py::test_81_expectation_restores_the_omitted_native_word` | `assert tensor(0.4960) > tensor(0.4960)` |  |  |
+| `test_item18_idea_read.py::test_idea_teacher_detaches_both_ends_and_only_steps_its_stack` | `assert (set())` |  |  |
+| `test_item18_places.py::test_66_numeric_certificate_on_level_percepts` | `AssertionError` |  |  |
+| `test_item18_reduction.py::test_41_44_52_ideas_keep_flat_entries_and_immutable_signed_trust` | `AssertionError: assert {'activity', ... 'slots', ...} == {'activity', ... 'slots', ...}` |  |  |
+| `test_item18_round_a.py::test_modifier_preserves_checkpoint_gain_and_pullbacks` | `AssertionError: Tensor-likes are not equal!` |  |  |
+| `test_item18_stack.py::test_80_numeric_certificate_keeps_its_bar_with_the_stack_built` | `AssertionError` |  |  |
+| `test_item18_trust.py::test_51_training_and_serving_keep_the_same_open_answer_and_different_authority[False]` | `assert (33 == (33 + 1))` |  |  |
+| `test_item18_trust.py::test_54_truth_view_reads_nonzero_trust_and_reports_without_saved_sources` | `assert ([])` |  |  |
+| `test_joint_objectives.py::test_real_runbatch_publishes_local_proposals_once_after_answer_supervision[MM_text.xml-expected0]` | `ValueError: an unconsumed operator must be a declared transposition` | `ParseForest.py:147` |  |
+| `test_joint_objectives.py::test_real_sentence_roots_and_final_ends_have_same_canonical_roles` | `ValueError: local meaning depth must be 1, 2 or 3` | `Meaning.py:149` |  |
+| `test_learned_legality.py::test_the_words_left_row_teaches_attention_what_cannot_run` | `assert 0.19098758697509766 < (0.5 * 0.25)` |  |  |
+| `test_local_compile.py::test_local_regions_no_retained_backward` | `AssertionError: assert _apply_core not in {<function Attends._look_and_spread_core at 0x127b985e0>: functools.` |  |  |
+| `test_look_forecast.py::test_percept_and_concept_targets_cover_the_same_place` | `AssertionError: {5012435776: 0.0, 5012423616: 0.0, 5462594800: 0.0, 5462601520: 0.0, ...}` |  |  |
+| `test_math_chain_section14.py::test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage` | `AssertionError: ordinary closing was not committed` | `MathChainTraining.py:56` |  |
+| `test_math_thinking_training.py::test_iterations_one_is_byte_identical_to_a_plain_batch` | `ValueError: an unconsumed operator must be a declared transposition` | `ParseForest.py:147` |  |
+| `test_mind_generativity.py::test_current_grammar_recovery_by_depth_training_and_chain_length` | `RuntimeError: element 0 of tensors does not require grad and does not have a grad_fn` |  |  |
+| `test_mixing_reconstruction_bank.py::test_no_compile_reconstruction_uses_the_eager_loop_body` | `ValueError: an unconsumed operator must be a declared transposition` | `ParseForest.py:147` | four-cortex default |
+| `test_mtm_remember_and_states.py::test_attention_network_reads_reserved_tail_uniformly_and_owns_params_cleanly[sigma_pi]` | `KeyError: Parameter containing:` |  |  |
+| `test_objective_ownership.py::test_trial_consumers_share_one_record_and_answer_cannot_write_it` | `assert False` |  |  |
+| `test_one_attention.py::test_explicit_word_read_after_composition` | `assert tensor(False)` |  | four-cortex default |
+| `test_operator_catalogue.py::test_model_loop_contracts_cover_every_active_name_and_link_a_test` | `AssertionError: assert ['Delimiter1'...miter14', ...] == ['Delimiter1'...miter14', ...]` |  |  |
+| `test_operator_catalogue.py::test_model_loop_inventory_matches_complete_grammar_and_chooser` | `AssertionError: assert {'add', 'bind...unction', ...} == {'add', 'bind...unction', ...}` |  |  |
+| `test_operator_catalogue.py::test_model_loop_sentence_productions_follow_complete_grammar` | `AssertionError: assert {'pending': (... 'IDEA'), ...} == {'symbolize':..., 'REL'), ...}` |  |  |
+| `test_operators_round4a0.py::test_when_reader_inventory_covers_current_attribute_and_dynamic_readers` | `AssertionError: assert {('bin/BasicP...cement'), ...} == {('bin/BasicP...cement'), ...}` |  |  |
+| `test_orders_learned.py::test_argument_concepts_stay_above_words_when_their_denotations_change_order` | `TypeError: Object of type ArgumentSeats is not JSON serializable` |  |  |
+| `test_output_path_supervised.py::test_native_answer_uses_owned_ideas_without_dense_symbol_state[False-development]` | `ValueError: a multi-role thought requires a semantic chain or a checked binding` | `ThoughtStream.py:518` |  |
+| `test_output_path_supervised.py::test_native_answer_uses_owned_ideas_without_dense_symbol_state[True-development]` | `ValueError: a multi-role thought requires a semantic chain or a checked binding` | `ThoughtStream.py:518` |  |
+| `test_output_percept_pyramid.py::test_returned_words_pay_for_a_transposition_with_the_same_byte_counts` | `assert (2 == 3)` |  | four-cortex default |
+| `test_output_percept_readout.py::test_model_checkpoint_preserves_readout[False]` | `ValueError: a multi-role thought requires a semantic chain or a checked binding` | `ThoughtStream.py:518` |  |
+| `test_output_synthesis.py::test_numeric_field_inverse_scores_identity_and_a_changed_target` | `assert (tensor(1.4211e-14) is not None and 1.4210854715202004e-14 == 0.0)` |  |  |
+| `test_reading_curriculum.py::test_supplied_text_reader_preserves_shared_work_spent_during_sentence_scoring` | `assert False` |  |  |
+| `test_reduction_pressure.py::test_native_packed_unary_preference_still_records_every_sentence` | `assert tensor(False)` |  |  |
+| `test_reference_description.py::test_ordinary_description_keeps_its_phrase_and_scores_by_containment[headless]` | `AssertionError: assert ('ltm', 'stm-v1', 0) in ()` |  |  |
+| `test_reference_description.py::test_ordinary_description_keeps_its_phrase_and_scores_by_containment[noun-head]` | `AssertionError: assert ('ltm', 'stm-v1', 0) in ()` |  |  |
+| `test_review10_contracts.py::test_margin_probe_records_only_training_gradient_and_actual_policy_motion` | `AttributeError: 'types.SimpleNamespace' object has no attribute 'languageSpace'` |  |  |
+| `test_sentence_fullgraph_regions.py::test_sentence_regions_compile_without_graph_breaks[inverse]` | `AssertionError: no compiled graphs captured: {}` |  |  |
+| `test_sentence_fullgraph_regions.py::test_whole_sentence_forward_fullgraph_no_breaks[inverse]` | `Hint: Use a dictionary where the keys are tensors.` |  |  |
+| `test_sentence_path.py::test_kept_verbal_output_trains_the_motor_network_from_live_cognition[inverse_sigma_pi-uncut]` | `assert ([True] and [True] and [])` |  | four-cortex default |
+| `test_sentence_path.py::test_kept_verbal_output_trains_the_motor_network_from_live_cognition[inverse_sigma_pi]` | `assert ([True] and [True] and [])` |  | four-cortex default |
+| `test_sigmapi_tail.py::test_basic_model_dev4096_pi_sigma_coverage_above_93_percent` | `AssertionError: {'total_trainable_elems': 33859811, 'sigma_pi_elems': 31467190, 'non_sigma_pi_elems': 2392621,` |  |  |
+| `test_single_pump.py::test_grammar_attachment_uses_next_ascent_without_legacy_compose` | `AssertionError: assert ['choose', 'choose', 'choose'] == ['choose', 'c...te', 'choose']` |  |  |
+| `test_single_pump.py::test_live_walk_commits_motor_output_before_one_sensory_descent` | `assert tensor(False)` | `SentenceAttends.py:1888` |  |
+| `test_single_pump.py::test_remember_is_offered_only_for_a_tree_it_accepts[False]` | `assert ([])` |  |  |
+| `test_single_pump.py::test_remember_is_offered_only_for_a_tree_it_accepts[True]` | `assert ([])` |  |  |
+| `test_sparse_pump_work.py::test_sparse_pump_uses_exact_seats_and_compiled_inner_kernels` | `AttributeError: 'function' object has no attribute '__func__'. Did you mean: '__doc__'?` |  |  |
+| `test_stage_caches_retired.py::TestReverseRoundtripStillCompletes::testreverse_via_terminal_stm` | `AssertionError: tensor([[[0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000,` |  | four-cortex default |
+| `test_stm_recon_from_cleared_cache.py::test_reverse_from_cleared_cache_is_drivable_and_decodable` | `AssertionError: each presented word must be admitted` |  | four-cortex default |
+| `test_sweep_repairs.py::test_noncanonical_forward_preserves_staged_symbol_slab_views` | `ValueError: a multi-role thought requires a semantic chain or a checked binding` | `ThoughtStream.py:518` |  |
+| `test_thought_intuition.py::test_firing_metadata_reaches_chooser_and_choice_loss_reaches_its_parameters` | `assert not True` |  |  |
+| `test_understanding_reconstruct.py::test_runbatch_reverse_cost_equals_reconstruct_of_its_understanding` | `assert False` |  |  |
+| `test_unified_attention_and_superposition.py::test_parallel_state_default_off_and_enabled_modal_disambiguation` | `ValueError: a multi-role thought requires a semantic chain or a checked binding` | `ThoughtStream.py:518` |  |
+| `test_unified_attention_and_superposition.py::test_the_shared_encoding_is_computed_once_a_round` | `assert 0 >= 1` |  | four-cortex default |
+| `test_what_thinking_episode.py::test_neutral_chooser_is_single_step_and_iterations_one_builds_no_chooser` | `ValueError: an unconsumed operator must be a declared transposition` | `ParseForest.py:147` |  |
+| `test_word_admission.py::test_33_grounded_xor_with_word_boundary[4-0]` | `AssertionError` |  |  |
+| `test_word_admission.py::test_33_grounded_xor_with_word_boundary[4-1]` | `AssertionError` |  |  |
+| `test_word_admission.py::test_33_grounded_xor_with_word_boundary[4-2]` | `AssertionError` |  |  |
+| `test_word_admission.py::test_33_grounded_xor_with_word_boundary[8-0]` | `AssertionError` |  |  |
+| `test_word_admission.py::test_33_grounded_xor_with_word_boundary[8-1]` | `AssertionError` |  |  |
