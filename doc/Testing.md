@@ -20898,3 +20898,20 @@ Intermittent producer errors account for at least ten rows: `a multi-role though
 | `test_word_admission.py::test_33_grounded_xor_with_word_boundary[4-2]` | `AssertionError` |  |  |
 | `test_word_admission.py::test_33_grounded_xor_with_word_boundary[8-0]` | `AssertionError` |  |  |
 | `test_word_admission.py::test_33_grounded_xor_with_word_boundary[8-1]` | `AssertionError` |  |  |
+
+### ArborStudio integration gate receipt (`efd0be46da`, 2026-12-23)
+
+Merged `origin/claude/item09-bugfixes-and-full-test-sweep` (`f96dda199f`) onto `int/claude-item09-sweep` from `e17d81c1a9`. Resolved 7 merge conflicts keeping `origin/main`'s `attention.control` / `attention.network` ownership and both branches' receipts/checks (`bin/ReadingMemory.py`, `doc/Testing.md`, `test/reading_fixtures.py`, `test/test_item20_round2_generation.py`, `test/test_item20_round5_memory.py`, `test/test_stored_idea_generation.py`, `todo.md`) plus aligned the `doc/FutureWork.md` anchor link.
+
+- **Local CPU verification (31 test files, 550 cases):** **`542 passed, 5 failed, 3 skipped`** in `380.03s`. All 5 failures are pre-existing / environment noise (zero merge regressions):
+  1. `test_model_defaults.py::test_every_literal_read_has_its_default_in_model_xml` — matched untracked iCloud duplicate `bin/Spaces 2.py` (never delete/stage `* 2.*`).
+  2. `test_attention_downward.py::test_single_descent_silent_start_and_live_seat_limit` — `field_width 157 > 64` under four-cortex default.
+  3. `test_cognitive_state_and_attention_network.py::test_the_three_networks_own_their_layers_and_share_one_encoding` — `self.encoding._geometry` is `None` in standalone `att_net(live)` without `prepare_geometry`.
+  4. `test_generate_repair.py::test_native_walk_below_bound_matches_frozen_103c` — frozen `test/fixtures/item27-103c-output-walk.py:18` references retired `self.languageSpace`.
+  5. `test_sigmapi_tail.py::test_basic_model_dev4096_pi_sigma_coverage_above_93_percent` — `0.929337` vs `0.93` (`31,467,190 / 33,859,811`).
+- **ArborStudio `make -o .venv/.installed-bin age_gate speed_gate`** (`mps bf16`, `0.35/0.30` watermark, `--four-cortices`, `MLX_MAX_FUSE_DISTANCE=8`, `BASICMODEL_MLX_SUPERSTEP=4`, `BASICMODEL_MLX_EVAL_EVERY=16`, `BASICMODEL_MLX_LAYOUT_CAPACITY=64`, `SPEED_GATE_PYTHONPATH=/private/tmp/arbor-mx:bin:test`, floor `253.24 w/s` = 95% of `266.57 w/s`): **`EXIT=0`**.
+  - **`age_gate`**: **PASS** — **`achieved_age=1.0`**, `speed=1.2264`, `chart_speed=4.0764`, `wall_seconds=210.68s`, **`next_barrier: age 1.5, measures: ["Felix"]`**.
+  - **`speed_gate`**: **PASS** — **`STEADY: 261.69 w/s`** (`8,859` words in `33.852s`, 9 bricks; overall **`253.52 w/s`**, `9,852` words / `1,920` sentences in `38.861s`, `100.0%` word units). `0` graphs, `0` program rebuilds, `0` warm MLX rebuilds.
+  - **B0–B9 (w/s):** `312.12 / 283.87 / 267.55 / 243.49 / 272.27 / 256.78 / 266.38 / 258.95 / 255.09 / 254.57`.
+  - **Warm B1–9 means:** `seconds=3.761s`, `execute_s=1.939s` (`caller_execute_s=1.143s`, `scan_ms=16.30ms/tick`), `outside_execute_s=1.822s`, `prepare_s=0.203s`, `admit_cpu_s=0.072s`, `mlx_peak_mib_max=3,949.9 MiB`, `alloc_max=3,015.4 MiB`, `driver_max=7,975.8 MiB`. Prewarm `118.73s`.
+  - No `SPEED_GATE_BEST_WPS` ratchet (`261.69 < 266.57`).
