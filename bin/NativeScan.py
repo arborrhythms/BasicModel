@@ -510,6 +510,11 @@ def compile_step(step, inputs, *, loop=None, round_methods=None, allow_superstep
         if not isinstance(x, mx.array):
             return x
         mx.eval(x)
+        # MLX 0.33 can request a nonexistent g0_copyint64int64 kernel
+        # when exporting a selected scalar with a byte offset to DLPack.
+        # Only the per-op diagnostic synchronizes for a scalar read.
+        if x.ndim == 0 and x.dtype == mx.int64:
+            return torch.tensor(x.item(), dtype=torch.long, device=device)
         return _from_mlx(mx, x).to(device)
 
     class Trace(torch.fx.Interpreter):
