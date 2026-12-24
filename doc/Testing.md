@@ -21046,3 +21046,156 @@ Live Metal runs on `ArborStudio.local` (`make -o .venv/.installed-bin age_gate s
   - Metal `age_gate`: **PASS** (`achieved_age = 1.0`, `169.12 s`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `next_barrier: age 1.5 Felix 10/11`).
   - Metal `speed_gate`: **PASS** (`STEADY 291.77 w/s` >= `290.98 w/s` floor, `283.38 w/s` overall, `9852` words in `34.767 s`, `0` graphs, `0` program_rebuilds, `0` mlx_rebuilds, `mlx_peak_mib = 3918.3`, `prepare_s = 0.011-0.014 s`).
   - Note: `SPEED_GATE_BEST_WPS` remains `306.29` (`95%` floor `290.98 w/s`).
+
+## Full `make test` sweep on structural wholes (claude/clean-make-test, 2026-12-24)
+
+The goal was a green `make test` on `ade1a47449`. **It is not green: 157 failures remain of 269.** Both sweeps ran on the local checkout with `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test make test` (the bounded runner: 2 one-thread workers, 8 GiB each). No seed was fixed, no test was skipped or marked `xfail`, and no tolerance was loosened.
+
+| Commit | Run | Cases | Passed | Failed | Skipped | xfailed | xpassed | Seconds |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `ade1a47449` (`origin/main`, before) | `20261223-221419-6fd974` | 9702 | 9090 | 269 | 334 | 8 | 1 | 4466.5 |
+| `3d4d07fe3f` (after) | `20261224-002829-41c5e2` | 9707 | 9207 | 157 | 334 | 7 | 2 | 3979.1 |
+
+Of the 269 failures before, 117 pass after and 152 still fail. Of those 269, 173 were new since the sweep on `ab371d3110`; with `architecture.propertySpace` forced to `true`, 126 of the 173 pass, so the flip of that default to `false` accounts for most of the rise.
+
+Five tests fail after that passed before; none is a regression of this branch:
+
+- `test_item16_alphabet.py::test_a5_xor`, `test_item16_scene_field.py::test_c4_put_back` and `test_sweep_repairs.py::test_noncanonical_forward_preserves_staged_symbol_slab_views` each fail in at least one of four runs in an untouched worktree of `ade1a47449`.
+- `test_item18_scalar.py::test_scalar_joins_the_actual_glance_in_its_modality_range` (`bin/ThoughtStream.py:518`, "a multi-role thought requires a semantic chain or a checked binding") and `test_mixing_reconstruction_bank.py::test_no_compile_reconstruction_uses_the_eager_loop_body` (`bin/ParseForest.py:147`, "an unconsumed operator must be a declared transposition") are the two intermittent validator errors an untrained reader's journal raises; each also appears four times in the baseline. Both tests pass in two of three reruns on this branch.
+
+### What was repaired
+
+| Cause | Tests | Repair |
+| --- | ---: | --- |
+| `MathChainTraining.present` reset a sentence expectation that structural wholes do not build | 23 | `bin/MathChainTraining.py` resets it only when one exists (the only `bin/` change) |
+| The test's subject is the property codebook, or the expectation sized from it | about 80 | `property_wholes` fixture in `test/conftest.py` and the `test/property_wholes.py` context manager set `architecture.propertySpace` to `true`, as `data/MM_text_fixture.xml` does; 72 tests in 41 files are marked, and four class or module builders use the context manager |
+| `test_attention_downward.py:111` (`field_width 157 > 64`) | 1 | The 64-direction bound belongs to the legacy `Downward` reader; the test builds it with `fourCortices` `false` |
+| `test_cognitive_state_and_attention_network.py:193` (`_geometry is None`) | 1 | The standalone round calls `prepare_geometry` first, as the model does |
+| `test_generate_repair.py:128` (frozen 103c walk reads `self.languageSpace`) | 1 | The frozen walk is executed with its control read through `self.attention.control` |
+| Stale pins: `WholeSpace`/`PropertySpace` bases, reverse signature, two doubles missing new keyword arguments, a stand-in without `propertySpace`, `chunking` in the retired-defaults audit | about 10 | Tests restated for the current classes and signatures |
+
+### Rulings needed
+
+1. **`test_sigmapi_tail.py::test_basic_model_dev4096_pi_sigma_coverage_above_93_percent` is a real shortfall, not variance.** The figure is a deterministic parameter census: 30,654,898 of 33,044,948 = 0.9277 by default, 0.9293 with `propertySpace` `true`. The largest blocks outside Sigma/Pi are `LaneKernel` 1,411,200, `SigmaPiVerb.readout` 401,408, codebooks and embeddings 295,248, `PlaceEntries` 122,880, `MotorNetwork` 83,021 and the chooser 58,177. Counting `SigmaPiVerb` as Sigma/Pi would give about 0.9398. Whether it counts, or whether a block must move into Sigma/Pi, is a design ruling; the test is left failing.
+2. **Should a sentence and word expectation exist under structural wholes?** `SymbolSpace` sizes it from `propertySpace`, so the default builds none, and with it no discourse priming and no LTM consolidation. `bin/ModelAttention.py:527`, `bin/Models.py:14851`, `bin/eval_fineweb_learning.py:67` and `bin/eval_nanochat_grammar.py:363` assume one. These tests were not opted into property wholes, since that would hide the question.
+3. **Whole-stream width on aligned models with no grammar.** `bin/Spaces.py:20227` receives a 128-wide whole stream where aligned binding needs the conceptual 156 (11 tests).
+
+### Producer defects under structural wholes, not repaired
+
+These crash in `bin/` on the default configuration and pass with `propertySpace` `true`; they belong to the structural-chunking change:
+
+- `bin/Spaces.py:20227`: ruling 3 above (11 tests).
+- `bin/Spaces.py:16410`: `cs_lookup` reads `.shape` of `None` (5 tests).
+- `bin/Models.py:18277`: `'ModalSpace' object has no attribute 'basic_percepts'` at model creation (`TestBasicModelDemuxed`).
+- `bin/ConceptLessons.py:44`, `bin/MereologicalCodes.py:537`, `bin/Language.py:3245`, `bin/Meaning.py:123`: read `model.wholeSpace.subspace.what`, which a structural `WholeSpace` does not have.
+- `bin/export_mlx.py:135`: `WholeSpace.empty_state` is absent.
+- `bin/Models.py:6884`: a stand-in model without `propertySpace` (`test_stm_chunk_gates.py`).
+
+Failing with `propertySpace` `true` as well, so from other merges: `bin/Definitions.py:151` `int(None)` because `word_for_form` returns `None` under `bin/Assessment.py` (7 tests); "each presented word must be admitted" (5); `bin/FieldReverse.py:709` stand-in lacks `kept_whats` (2); `bin/AttentionNetwork.py:712` "Use the committed conceptual field for Summit Attention" (2). The rest are the Summit-reader, indexical-binding, XOR-certificate and compiled-region failures already listed for `ab371d3110` above.
+
+### The 157 failures that remain
+
+| File | Failed | Tests | First error |
+| --- | ---: | --- | --- |
+| `test_analyse_chunking_forward.py` | 1 | `test_meronomy_synthesis_owns_full_surface_lexing` | `bin/Spaces.py:16410` AttributeError: 'NoneType' object has no attribute 'shape' |
+| `test_assessment.py` | 2 | `test_probe_restores_an_enclosing_trial_activity_journal, test_probe_restores_memory_clocks_parameters_and_random_streams` | `bin/Definitions.py:151` TypeError: int() argument must be a string, a bytes-like object or a real number, not 'NoneType' |
+| `test_attention_look_act.py` | 1 | `test_6_attention_decides_on_the_rounds_encoding_alone_and_the_pump_asks_no_look` | assert ([(Encoded(fields=tensor([[0., 0., 0.,  ..., 0., 0., 0.]]), tail=tensor([[0., 0., 0., 0., 0., |
+| `test_basicmodel.py` | 3 | `test_create_from_config, test_forward_output_shape_unchanged, test_xor_weights_change_after_one_epoch` | `bin/Spaces.py:20227` RuntimeError: aligned concept binding requires conceptual-width whole stream: expected 156, got 128;; `bin/ConceptLessons.py:44` AttributeError: 'NoneType' object has no attribute 'what' |
+| `test_brick_host_boundary.py` | 1 | `test_metal_sentence_regions_do_not_compile_scalar_branch_selectors` | AssertionError: assert <object object at 0x…> == _apply_core |
+| `test_compose_pair_driver.py` | 1 | `test_evaluation_repeats_the_same_program_in_one_read` | assert False |
+| `test_concept_output.py` | 4 | `test_contained_ordered_group_reconstructs_at_its_extent, test_native_understanding_retains_field_and_native_percept_evidence, test_parallel_field_never_dispatches_grammar_lift_or_lower, test_reconstruction_without_owned_evidence_cannot_read_the_latest_field` | `bin/Spaces.py:20227` RuntimeError: aligned concept binding requires conceptual-width whole stream: expected 156, got 128; |
+| `test_data_ownership_contract.py` | 1 | `test_data_ownership_contract_audit_and_ratchet` | AssertionError: assert False |
+| `test_derived_concept_codes.py` | 1 | `test_actual_serial_leaf_pairs_forms_and_meanings` | assert False |
+| `test_fineweb_preflight.py` | 1 | `test_checkpoint_restores_optimizer_counters_and_rng` | `bin/Spaces.py:16410` AttributeError: 'NoneType' object has no attribute 'shape' |
+| `test_forgetting.py` | 1 | `test_unforced_grammar_turnover_reports_its_retained_occurrences` | assert 8 < 8 |
+| `test_grammar_reconstruction_gate.py` | 1 | `test_grammar_reconstruction_reads_the_concluded_state_before_trace_disposal` | `bin/Models.py:23169` AssertionError: the reading must traverse the grammar inverse or its edges |
+| `test_grammar_separator.py` | 4 | `test_missing_word_text_row_uses_observed_bytes, test_only_the_learned_delimiters_leave_the_grammar_leaves` | assert [[True, True,...e, True, ...]] == [[True, True,...e, True, ...]]; assert [[True, True, True]] == [[True, False, True]] |
+| `test_grounded_xor.py` | 6 | `test_native_unseeded_xor` | AssertionError |
+| `test_hebbian_boundary_cut.py` | 1 | `test_mm_early_end_to_end_local_boundary_cut_zero_retained_graphs` | assert False |
+| `test_indexical_prerequisites.py` | 2 | `test_the_object_keeps_its_name_after_sleep_and_reload, test_this_is_bound_to_the_perceived_object_in_mtm` | assert None == 344; AssertionError: assert ['', '', ''] == ['Felix', 'Ciao', ''] |
+| `test_ir_fullgraph_compile.py` | 1 | `test_idempotent_forward_compiles_fullgraph_eager` | AssertionError: rc=1 |
+| `test_item10_b8.py` | 2 | `test_reset_replays_the_matching_opening_across_bricks` | assert 4 > 4; assert 8 > 8 |
+| `test_item10_operator_loop.py` | 1 | `test_replay_scores_both_variants_like_full_legal_menu` | AssertionError: Tensor-likes are not close! |
+| `test_item115_stm_cognition_bind.py` | 2 | `test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail` | `bin/AttentionNetwork.py:712` ValueError: Use the committed conceptual field for Summit Attention |
+| `test_item11_motor_credit.py` | 1 | `test_motor_credit_compares_the_final_answer_to_each_draws_prefix` | assert [[0.0, 0.0]] == [[0.0, 0.0], [1.0, 0.0]] |
+| `test_item135_assessed_operators.py` | 1 | `test_assessed_operators_open_at_their_earned_age` | AssertionError: assert {'done', 'look', 'project'} == {'done', 'look'} |
+| `test_item135_look_history.py` | 2 | `test_memory_reader_commits_the_words_selected_inside_the_tensor_loop` | `bin/Spaces.py:20227` RuntimeError: aligned concept binding requires conceptual-width whole stream: expected 156, got 128; |
+| `test_item13_opening_transitions.py` | 2 | `test_word_and_intensity_predict_their_partners_observed_fields` | `bin/ModelAttention.py:527` AttributeError: 'NoneType' object has no attribute 'set_symbol_bank' |
+| `test_item13_reciprocal_naming.py` | 2 | `test_two_names_survive_stream_reset_and_replay` | assert (None is not None) |
+| `test_item14_full_matrices.py` | 1 | `test_3_the_xor_lesson_is_learned_with_the_setting_on` | AssertionError |
+| `test_item14_not_trying.py` | 1 | `test_e_the_gradient_reaches_the_compose_chooser_and_lowers_done` | `bin/Models.py:22984` RuntimeError: 'inputs' argument to 'grad()' cannot be empty. |
+| `test_item14_text_and_intensity.py` | 2 | `test_a_text_model_answers_an_intensity, test_output_intensity` | assert (True and 0.0 > 0); assert 0.625 < 0.625 |
+| `test_item14_tree_operators.py` | 4 | `test_act_is_not_offered_when_motor_cortex_canvas_is_full, test_act_is_offered_on_empty_stm_while_motor_cortex_has_room, test_act_says_each_leaf_the_tree_takes_and_leaves_stm, test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing` | assert 5 == 6; assert [0, 0, 1, 2, 3, 4, ...] == [0, 1, 2, 3, 4, 5, ...] |
+| `test_item16_alphabet.py` | 1 | `test_a5_xor` | AssertionError |
+| `test_item16_scene.py` | 3 | `test_s1_every_range_is_where_it_was` | AssertionError: MM_text.xml; AssertionError: MM_xor.xml |
+| `test_item16_scene_field.py` | 1 | `test_c4_put_back` | assert False |
+| `test_item16_values.py` | 1 | `test_v5_xor_from_input_to_output` | AssertionError |
+| `test_item17_code.py` | 2 | `test_48_the_lessons_concepts_told_apart, test_49_the_numeric_certificate_keeps_its_bar` | AttributeError: 'NoneType' object has no attribute 'what'; AssertionError |
+| `test_item17_corpus_parthood.py` | 1 | `test_corpus_candidate_matches_follow_the_two_coverages` | `bin/ParseForest.py:60` ValueError: parse operator does not match its numerical journal |
+| `test_item17_echo.py` | 1 | `test_echo_a_sentence_of_two_words` | Teacher could not educate a student to age 1.75: certified age 1.00, course status 'exhausted', firs |
+| `test_item17_looks.py` | 1 | `test_38a_the_pump_reads_every_unit_whole_or_letter_by_letter` | AssertionError: ('alpha gamma', [0, 1, 1, 1, 0]) |
+| `test_item17_one_reconstruction.py` | 1 | `test_text_model_with_no_grammar_one_reconstruction_is_the_open_fields_inverse` | `bin/Spaces.py:20227` RuntimeError: aligned concept binding requires conceptual-width whole stream: expected 156, got 128; |
+| `test_item17_places.py` | 1 | `test_place_cones_expose_sensory_rows_without_allocating_concepts` | assert {1, 2, 3, 4, 5, 6, ...} == {1, 2, 3, 4, 5, 6, ...} |
+| `test_item17_reading_memory.py` | 3 | `test_fixating_a_repeated_letter_keeps_its_own_content_and_extent, test_identical_words_carry_distinct_locations_between_looks, test_looks_extend_one_head_and_commit_it_once` | `bin/Spaces.py:20227` RuntimeError: aligned concept binding requires conceptual-width whole stream: expected 156, got 128; |
+| `test_item17_word_from_concept.py` | 1 | `test_the_leaf_filled_by_its_concepts_inverse` | AssertionError: assert (219 in [125, 126, 127, 128, 129, 130, ...] and b'1' == b'This' |
+| `test_item17_word_said_back.py` | 1 | `test_the_answer_depends_on_the_spoken_request` | AssertionError: assert ['say', '', '', 'say'] == ['Felix', '', '', 'Ciao'] |
+| `test_item18_expect.py` | 1 | `test_81_expectation_restores_the_omitted_native_word` | `bin/Definitions.py:151` assert tensor(0.4962) > tensor(0.4962) |
+| `test_item18_idea_read.py` | 1 | `test_idea_teacher_detaches_both_ends_and_only_steps_its_stack` | assert (set()) |
+| `test_item18_lexical_form.py` | 3 | `test_91_reading_and_free_generation_take_the_mapped_words_form, test_91_spelling_presence_reads_form_and_keeps_its_gradient` | `bin/Definitions.py:151` TypeError: int() argument must be a string, a bytes-like object or a real number, not 'NoneType'; assert tensor(False) |
+| `test_item18_producer_repair.py` | 1 | `test_02_admitted_word_and_basic_percept_are_positive_before_teaching` | `bin/Definitions.py:151` TypeError: int() argument must be a string, a bytes-like object or a real number, not 'NoneType' |
+| `test_item18_reduction.py` | 1 | `test_41_44_52_ideas_keep_flat_entries_and_immutable_signed_trust` | AssertionError: assert {'activity', ... 'slots', ...} == {'activity', ... 'slots', ...} |
+| `test_item18_round_a.py` | 1 | `test_modifier_preserves_checkpoint_gain_and_pullbacks` | AssertionError: Tensor-likes are not equal! |
+| `test_item18_scalar.py` | 1 | `test_scalar_joins_the_actual_glance_in_its_modality_range` | `bin/ThoughtStream.py:518` ValueError: a multi-role thought requires a semantic chain or a checked binding |
+| `test_item18_stack.py` | 1 | `test_80_numeric_certificate_keeps_its_bar_with_the_stack_built` | AssertionError |
+| `test_item18_tree_first.py` | 2 | `test_comprehension_uses_the_observed_words_form_for_a_higher_order_object, test_pending_constituent_with_unknown_order_closes_without_allocating_an_order` | `bin/Meaning.py:123` RuntimeError: basic percept property read requires its WholeSpace |
+| `test_item18_trust.py` | 1 | `test_51_training_and_serving_keep_the_same_open_answer_and_different_authority` | assert (33 == (33 + 1)) |
+| `test_item18_word_trust.py` | 2 | `test_88_derived_code_reads_do_not_rebuild_definition_index, test_88_scalar_definition_reads_one_after_the_same_six_views` | `bin/Definitions.py:151` TypeError: int() argument must be a string, a bytes-like object or a real number, not 'NoneType' |
+| `test_item20_round6_reverse.py` | 2 | `test_native_word_and_observed_promoted_part_have_the_same_byte_events, test_sparse_activity_at_8192_positions_never_crosses_the_native_inventory` | `bin/FieldReverse.py:709` AttributeError: 'types.SimpleNamespace' object has no attribute 'kept_whats' |
+| `test_item4_native.py` | 1 | `test_sentence_prime_is_cleared_before_the_next_peer_input` | `bin/Language.py:11372` RuntimeError: sentence expectation requires a nonempty symbol/concept space |
+| `test_item4_parity.py` | 1 | `test_parity_configuration_removes_selection_prime_without_muting_the_predictor` | `bin/ModelAttention.py:527` AttributeError: 'NoneType' object has no attribute 'set_symbol_bank' |
+| `test_item4_review.py` | 1 | `test_native_activated_word_is_observed_by_handle_with_both_lanes` | `bin/ModelAttention.py:527` AttributeError: 'NoneType' object has no attribute 'set_symbol_bank' |
+| `test_joint_objectives.py` | 1 | `test_real_sentence_roots_and_final_ends_have_same_canonical_roles` | `bin/Meaning.py:149` ValueError: local meaning depth must be 1, 2 or 3 |
+| `test_learned_legality.py` | 1 | `test_the_words_left_row_teaches_attention_what_cannot_run` | assert 0.19098758697509766 < (0.5 * 0.25) |
+| `test_learning_readiness.py` | 1 | `test_native_progress_and_trained_artifact_evaluation_path` | `bin/eval_fineweb_learning.py:67` ValueError: learning evaluation requires symbol activation expectation |
+| `test_local_compile.py` | 1 | `test_local_regions_no_retained_backward` | AssertionError: assert _apply_core not in {<function Attends._look_and_spread_core at 0x…>: functool |
+| `test_look_forecast.py` | 1 | `test_percept_and_concept_targets_cover_the_same_place` | AssertionError: {5050249888: 0.0, 5050243968: 0.0, 5050248208: 0.0, 5050245888: 0.0, ...} |
+| `test_math_chain_section14.py` | 1 | `test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage` | `bin/MathChainTraining.py:58` AssertionError: ordinary closing was not committed |
+| `test_math_thinking_training.py` | 1 | `test_iterations_one_is_byte_identical_to_a_plain_batch` | `bin/ParseForest.py:147` ValueError: an unconsumed operator must be a declared transposition |
+| `test_mind_generativity.py` | 1 | `test_current_grammar_recovery_by_depth_training_and_chain_length` | RuntimeError: element 0 of tensors does not require grad and does not have a grad_fn |
+| `test_mixing_reconstruction_bank.py` | 3 | `test_mixing_reconstruction_keeps_non_ascii_percepts_in_the_target, test_mixing_reconstruction_stages_words_surfaces_and_occurrences, test_no_compile_reconstruction_uses_the_eager_loop_body` | AssertionError: []; assert [0, 0, 0, 0] == [2, 2, 2, 2] |
+| `test_mtm_remember_and_states.py` | 1 | `test_attention_network_reads_reserved_tail_uniformly_and_owns_params_cleanly` | KeyError: Parameter containing: |
+| `test_nanochat_grammar_eval.py` | 1 | `test_word_gate_says_nothing_without_a_sentence_and_builds_no_answer` | `bin/eval_nanochat_grammar.py:363` RuntimeError: model produced no word-level expectation bank |
+| `test_objective_ownership.py` | 1 | `test_trial_consumers_share_one_record_and_answer_cannot_write_it` | assert False |
+| `test_one_attention.py` | 1 | `test_explicit_word_read_after_composition` | AttributeError: 'NoneType' object has no attribute 'probabilities' |
+| `test_operators_round4a0.py` | 1 | `test_when_reader_inventory_covers_current_attribute_and_dynamic_readers` | AssertionError: assert {('bin/BasicP...cement'), ...} == {('bin/BasicP...cement'), ...} |
+| `test_orders_learned.py` | 1 | `test_argument_concepts_stay_above_words_when_their_denotations_change_order` | TypeError: Object of type ArgumentSeats is not JSON serializable |
+| `test_output_path_supervised.py` | 2 | `test_native_answer_uses_owned_ideas_without_dense_symbol_state` | `bin/ThoughtStream.py:518` ValueError: a multi-role thought requires a semantic chain or a checked binding |
+| `test_output_percept_pyramid.py` | 1 | `test_returned_words_pay_for_a_transposition_with_the_same_byte_counts` | assert (2 == 3) |
+| `test_output_synthesis.py` | 1 | `test_numeric_field_inverse_scores_identity_and_a_changed_target` | assert (tensor(8.8818e-16) is not None and 8.881784197001252e-16 == 0.0) |
+| `test_percept_transitivity.py` | 1 | `test_native_kept_readings_have_transitive_percept_codes` | `bin/MereologicalCodes.py:537` AttributeError: 'NoneType' object has no attribute 'what' |
+| `test_reading_curriculum.py` | 1 | `test_supplied_text_reader_preserves_shared_work_spent_during_sentence_scoring` | assert False |
+| `test_reconstruction_roundtrip.py` | 1 | `test_idempotent_config_trains_one_epoch_clean` | `bin/Spaces.py:21484` RuntimeError: The size of tensor a (10) must match the size of tensor b (0) at non-singleton dimensi |
+| `test_reduction_pressure.py` | 1 | `test_native_packed_unary_preference_still_records_every_sentence` | assert tensor(False) |
+| `test_reference_description.py` | 2 | `test_ordinary_description_keeps_its_phrase_and_scores_by_containment` | AssertionError: assert ('ltm', 'stm-v1', 0) in () |
+| `test_relation_closing.py` | 1 | `test_mixing_relation_keeps_admitted_object_ids_without_duplicate_seats` | assert False |
+| `test_review14_addendum.py` | 2 | `test_small_inventory_pairs_words_without_allocating_letter_rows` | `bin/Models.py:14775` assert 0 == 4 |
+| `test_sentence_fullgraph_regions.py` | 2 | `test_sentence_regions_compile_without_graph_breaks, test_whole_sentence_forward_fullgraph_no_breaks` | AssertionError: no compiled graphs captured: {}; Hint: Use a dictionary where the keys are tensors. |
+| `test_sentence_path.py` | 2 | `test_kept_verbal_output_trains_the_motor_network_from_live_cognition` | assert ([True] and [True] and []) |
+| `test_sigmapi_tail.py` | 1 | `test_basic_model_dev4096_pi_sigma_coverage_above_93_percent` | AssertionError: {'total_trainable_elems': 33044948, 'sigma_pi_elems': 30654898, 'non_sigma_pi_elems' |
+| `test_single_pump.py` | 4 | `test_grammar_attachment_uses_next_ascent_without_legacy_compose, test_live_walk_commits_motor_output_before_one_sensory_descent, test_remember_is_offered_only_for_a_tree_it_accepts` | `bin/SentenceAttends.py:1897` assert tensor(False); AssertionError: assert ['choose', 'choose', 'choose'] == ['choose', 'c...te', 'choose'] |
+| `test_sparse_pump_work.py` | 1 | `test_sparse_pump_uses_exact_seats_and_compiled_inner_kernels` | AttributeError: 'function' object has no attribute '__func__'. Did you mean: '__doc__'? |
+| `test_stage_caches_retired.py` | 1 | `testreverse_via_terminal_stm` | AssertionError: tensor([[[0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000, |
+| `test_stem_word_intervals.py` | 2 | `test_whole_slab_keeps_repeated_and_cut_word_intervals` | `bin/Spaces.py:16410` AttributeError: 'NoneType' object has no attribute 'shape' |
+| `test_stm_chunk_gates.py` | 1 | `test_prepend_transients_do_not_prime_or_place_and_promoted_symbol_registers` | `bin/Models.py:6884` AttributeError: 'Model' object has no attribute 'propertySpace' |
+| `test_stm_recon_from_cleared_cache.py` | 5 | `test_cache_clears_and_chart_generate_rederives_from_stm, test_forward_produces_single_S_and_targets, test_reverse_body_preserves_finiteness_on_finite_seed, test_reverse_from_cleared_cache_is_drivable_and_decodable, test_reverse_perceptual_preserves_finiteness_on_finite_seed` | AssertionError: each presented word must be admitted |
+| `test_structural_checkpoint.py` | 1 | `test_integrated_checkpoint_restores_allocator_and_identity_caches` | KeyError: 0 |
+| `test_sweep_export_repair.py` | 1 | `test_exported_prediction_matches_both_staged_arguments` | `bin/export_mlx.py:135` AttributeError: 'WholeSpace' object has no attribute 'empty_state' |
+| `test_sweep_repairs.py` | 1 | `test_noncanonical_forward_preserves_staged_symbol_slab_views` | `bin/ThoughtStream.py:518` ValueError: a multi-role thought requires a semantic chain or a checked binding |
+| `test_thought_intuition.py` | 1 | `test_firing_metadata_reaches_chooser_and_choice_loss_reaches_its_parameters` | assert not True |
+| `test_understanding_reconstruct.py` | 1 | `test_runbatch_reverse_cost_equals_reconstruct_of_its_understanding` | assert False |
+| `test_unified_attention_and_superposition.py` | 1 | `test_the_shared_encoding_is_computed_once_a_round` | assert 0 >= 1 |
+| `test_what_thinking_episode.py` | 1 | `test_neutral_chooser_is_single_step_and_iterations_one_builds_no_chooser` | `bin/ParseForest.py:147` ValueError: an unconsumed operator must be a declared transposition |
+| `test_what_training.py` | 1 | `test_curriculum_drives_question_families_through_run` | `bin/ParseForest.py:147` ValueError: an unconsumed operator must be a declared transposition |
+| `test_word_admission.py` | 9 | `test_29_each_reading_publishes_only_its_words, test_33_grounded_xor_with_word_boundary` | `bin/Spaces.py:16410` AttributeError: 'NoneType' object has no attribute 'shape'; StopIteration |
+
+The repository gates `pytest -q test/test_push_gate.py test/test_doc_links.py test/test_document_covers.py test/test_item135_symbol_access.py` give 188 passed.
