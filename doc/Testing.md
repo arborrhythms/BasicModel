@@ -20034,3 +20034,64 @@ of its own in two calls, the same pattern of many small device operations),
 constructions. The scan's 1.8 s is the floor these leave: at B=48 it alone bounds the gate near
 520 w/s, so 500 needs the scan shortened as well (fusion, staggered publication), which is on
 Codex's side of the Summit work.
+
+## Item 0.9 combined acceptance and four-cortex default (2026-12-23)
+
+Based on `45fbeb7bf`, merge `82e604d99` includes Gemini's `24ddea589` and
+`9fcb33805` plus Claude's `f6e33c81b`. Merge `4d4f6a910` adds Claude's
+`2bfcfa222`, including the empty-seat join fix and host member recurrence.
+All published Codex Item 0.9 tips are ancestors. The operator tiers classify
+operations. They do not change their scheduling or the price of a choice.
+
+Alec accepts [the measured Metal differences](#item-09-attention-phases-and-metal-opening-checks-2026-12-23)
+as numerical parity. The opening weighted product sums 256 contributions
+per result. MPS and MLX can group the additions differently and round at
+different intermediate steps. The observed peak at `mm_4` was
+`2.9802322387695312e-8`. This operation is a matrix product, not a solver.
+The trace does not establish the cause of every later discrepancy. Keep
+strict replay and existing tolerances. Investigate changed discrete choices,
+support, credit or behavior separately. Historical “default” runs before
+`540bcfc9a` used the serial reader, now selected by `--no-four-cortices`.
+
+At `540bcfc9a` both CPU readers gave exact two-brick tick parity. The first
+combined CPU run had 392 passes and nine failures. ArborStudio passed age
+1.00 in 98.68 s and speed at 266.57 steady words/s (8,859 words in 33.233 s,
+zero graphs, program rebuilds or MLX rebuilds). The CPU reference test on
+MPS initially compared against a device recurrence. It now builds its
+reference on CPU. The training-device test still requires exact equality.
+
+`facaa45d3` raises the best to 266.57 (ratio 0.95, floor 253.24), avoids
+duplicate benchmark XML flags and returns zero discrepancy for an empty
+sensory order. This fixes scalar-only recognition under Summit. The serial
+critic phase-bit and scripted four-round motor tests select that reader
+explicitly. The GraphTree fixture declares projection disabled.
+
+Combined recheck at `facaa45d3` on 2026-12-23
+
+- CPU `test/check_ring_parity.py --engine resident-cpu --rounds 32 --unexplained-mass --audit-sigma-steps 128`
+  passed exact sequential tick parity for two bricks in both modes. Summit
+  trial 3968585082 and serial trial 958365890 each exited 0.
+- ArborStudio MPS passed 11/11 in 4.87 s covering member recurrence,
+  Item 0.9 phases, the reader default, serial override and empty order.
+  `make age_gate` reached 1.00 in 95.56 s. One word 8/8, form recognition
+  8/8, echo 19/19 and Felix 10/11. Both gates used the installed venv
+  (`make -o requirements.txt`) in an isolated candidate checkout.
+- Combined CPU pytest with `RUN_SLOW=1`, CPU, compile disabled, AMP off,
+  autoload disabled and one OMP/MKL thread ran 402 tests in 260.66 s.
+  398 passed and four failed, with no skips or expected failures. Push,
+  document link, cover and symbol checks passed. The four failures were:
+
+| Test | Observed |
+| --- | --- |
+| `test_this_is_bound_to_the_perceived_object_in_mtm` | Mixed pointing word and scalar gave no cue instead of object 344. The incoming expected-failure marker was removed. |
+| `test_the_object_keeps_its_name_after_sleep_and_reload` | Before reload the two named objects and unnamed control all returned silence. Direct probes found both grounded meanings in both modes. A serial probe emitted “Felix” six times and “Ciao” once. Reload remains unverified here. |
+| `test_provenance_and_chunk_proposals_ride_the_fullgraph_word_loop` | Priming reached a multi-role thought with no semantic chain or checked binding. |
+| `test_query_mask_preserves_real_fullgraph_forward_backward_across_lengths` | The first compiled call counted seven trips instead of four. |
+
+The last two probes also failed on the [incoming curriculum branch](#stage-5-length-ordered-curriculum-felix-prerequisites-and-the-stale-kernel-tests-on-a152229d74-claudeitem09-stage5-curriculum-and-felix-subgoals-2026-12-23)
+at different assertions. The changed failure sites warrant separate investigation.
+
+ArborStudio `make speed_gate` exited 0 at `facaa45d3` with 261.75 steady
+words/s (8,859 words in 33.845 s over nine warm bricks, B=48 S=4,
+MLX-native, four cortices). Zero graphs, program rebuilds and MLX rebuilds.
+The 253.24 floor held. All ten timed bricks delivered 231.45 words/s.

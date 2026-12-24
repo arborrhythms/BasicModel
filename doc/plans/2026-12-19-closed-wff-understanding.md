@@ -53,6 +53,11 @@ apply(F, idea, publish)                      → F'
 
 ## One parallel round per active stream
 
+In the [incremental Attention pipeline](2026-12-23-ascent-summit-and-tree-descent.md#one-round),
+one clock tick overlaps Ascent for a newer operation with Descent for an
+earlier one. The latter edits the sentence using its reserved addresses.
+Those edits become visible to the next tick, with no same-tick feedback.
+
 | Stage | Limit per round | Effect |
 |---|---|---|
 | `attend()` | Implicit every pump | Previous imagination guides the ascent; the current field supplies the attended concept. |
