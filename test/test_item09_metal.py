@@ -82,8 +82,8 @@ def test_tree_flags_are_read_before_recording_and_refresh_between_bricks(monkeyp
 
     rates = torch.zeros(1)
     model = NS(environment=NS(packet=packet), no_backprop=True, _packed_replay=True,
-               attention_network=NS(sigma_pi_critic=True), _mlx_runtime=NS(backend='mlx-brick'),
-               omission=NS(rates=rates, _next_draw=()), languageSpace=language,
+               attention=NS(network=NS(sigma_pi_critic=True), control=language), _mlx_runtime=NS(backend='mlx-brick'),
+               omission=NS(rates=rates, _next_draw=()),
                _concept_owner=lambda: None, present=lambda: None, _run_batch_once=batch)
     call = dict(batch_override=(rates,))
     assert not MLXTraining.run(model, call)
