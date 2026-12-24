@@ -243,6 +243,8 @@ if __name__ == '__main__':
     parser.add_argument('--train-split', choices=('train', 'biased_train'), default='train')
     parser.add_argument('--train-limit', type=int)
     parser.add_argument('--length-order', action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument('--supervise-answers', action='store_true',
+                        help='output-supervised experiment: training pronoun sentences are given their referent word as the answer')
     args = parser.parse_args()
     if args.seed is None:
         import secrets
