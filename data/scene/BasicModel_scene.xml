@@ -210,7 +210,6 @@
     <nOutputDim>124</nOutputDim>
 
     <invertible>true</invertible>
-    <synthesis>meronomy</synthesis>
     <chunkPromotionThreshold>2</chunkPromotionThreshold>
   </PartSpace>
 

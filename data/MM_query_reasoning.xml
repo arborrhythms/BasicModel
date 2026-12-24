@@ -81,7 +81,6 @@
          2026-07-13 — radix had NO per-word PS tiling, so words could
          never promote/recognize here; threshold 2 lets the tiny
          truthSet corpus promote its recurring words). -->
-    <synthesis>meronomy</synthesis>
     <chunkPromotionThreshold>2</chunkPromotionThreshold>
   </PartSpace>
 

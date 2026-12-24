@@ -281,10 +281,8 @@ def test_eager_admission_never_looks_up_nonlexical_forms(monkeypatch, surface):
         return lookup(parts, wholes, **kw)
     monkeypatch.setattr(cs.interpret, 'lookup_word', observed)
     assert recurrent_interpretation(cs, [10], (), key=surface) is None
-    if isinstance(surface, str):
-        cs._autobind_property_concepts(torch.tensor([[10]]), torch.zeros(1, 1, _D),
-            torch.tensor([[0]]), [[surface]], [[surface]], percept_where=None,
-            percept_when=None, tile_spans=None, percept_store=None, ws=_property_ws())
+    from test_concept_capacity_policy import finish_observation
+    finish_observation(cs, torch.tensor([[10]]), _property_ws(), torch.tensor([[0]]))
     assert calls == []
     assert cs.interpret.word_for_form(surface) is None
 

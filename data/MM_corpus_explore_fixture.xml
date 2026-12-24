@@ -20,7 +20,7 @@
   <InputSpace><nOutput>256</nOutput><nVectors>256</nVectors><nDim>124</nDim></InputSpace>
   <PartSpace>
     <nInput>256</nInput><nInputDim>124</nInputDim><nVectors>4096</nVectors><nDim>124</nDim>
-    <nOutput>8</nOutput><nOutputDim>124</nOutputDim><synthesis>meronomy</synthesis><invertible>true</invertible>
+    <nOutput>8</nOutput><nOutputDim>124</nOutputDim><invertible>true</invertible>
   </PartSpace>
   <ConceptualSpace>
     <attentionPromotion>true</attentionPromotion>

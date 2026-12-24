@@ -1032,7 +1032,7 @@ half still reads the 0/1 codes of `WordIdentity.atom_code`.
 ### Live Paths and Migration Status {#percept-live-path}
 
 The tracked baseline enables the global meronomy chart, but the actual carrier
-still depends on the input and synthesis mode:
+depends on the input representation.
 
 | Path | Live representation |
 |---|---|
@@ -1450,11 +1450,16 @@ set of its parts ([Mereology](Mereology.md#percept-code)); a basic percept's
 row is made when MTM nominates it on recurrence. Membership reads the parts
 found, never re-expanding and re-matching bytes.
 
-PartSpace owns the percept store and the configured synthesis front end.
-`synthesize_word_parts` takes the greatest of active constituent codes in
-`.what` and retains the first active constituent's position band. There is
-no `sigma`, per-pass fold stack or learned transformation of the native
-cube. Each form's stored characters supply the exact way back.
+PartSpace chunks bytes. Each byte is a leaf. Longer forms link shorter
+forms in order. The links preserve multiplicity, so `aba` and `baa` can
+share the same constituents and still reconstruct different spellings.
+`FormLinks.spell` follows those links even after the input is gone.
+`chunk_parts` takes the maximum of active constituent codes in `.what`
+and retains the first active constituent's position band. This reduction
+alone cannot recover order. A concept can be associated with a form
+through an explicit definition. Recurrence promotes a chunk without
+creating a word class or declaring a meaning.
+
 `forward(in_sub, cs_out=None)` keeps the shared perceptual interface. A look
 dims what lies away from where it asks by degree, with no floor
 ([Architecture](Architecture.md#one-attention)).
@@ -1652,18 +1657,12 @@ admission, definition writes and ConceptualSpace taxonomy updates are host-side:
 traced safely. They therefore do not run inside the compiled forward. This
 allocation is entirely separate from any dynamic PropertySpace property growth.
 
-The reading calls the full `interpret` unary at its eager word boundary,
-under either binding. The canonical aligned serial path already has that
-boundary; the other readings use `_stage_reading_word_concepts` before
-entering their graph. Parts fuse first, and the object's row replaces the
-word's row. A new word reserves that inventory row. Repeated canonical parts are a lookup, even after learned
-property memberships move.
-
-`_commit_autobind_from_stash` still runs at the sentence boundary for its
-remaining work, including category-codebook updates and recognised words.
-Forcing interpretation does not disable those duties. The word-to-object
-link is a tie: the word and its object read each other in the concept store
-([Orders](Orders.md)).
+PartSpace records each exposed occurrence at intake. The reader uses
+the staged form row for an existing definition. A hidden or incomplete
+occurrence cannot supply a name. Readers with only native parts use the
+ordered addresses of a complete interval. Sentence reset settles pending
+structural work once per input, without decoding the surface again.
+Explicit definitions retain their associations ([Orders](Orders.md)).
 
 `BASIC_FULLGRAPH=0` relaxes the strict gate to enumerate graph breaks;
 `MODEL_COMPILE=eager` traces without the Inductor C++ backend.

@@ -7890,8 +7890,8 @@ class BasicModel(BaseModel):
     def _enable_fullgraph_perception(self, compile_fn):
         """Compile the native word reads at their tensor-only boundaries."""
         ps, ws = self.perceptualSpace, self.wholeSpace
-        object.__setattr__(ps, 'synthesize_word_parts', compile_fn(
-            ps.synthesize_word_parts, verbose=True, fullgraph=True))
+        object.__setattr__(ps, 'chunk_parts', compile_fn(
+            ps.chunk_parts, verbose=True, fullgraph=True))
         object.__setattr__(ws, 'compute_word_property_event', compile_fn(
             ws.compute_word_property_event, verbose=True, fullgraph=True))
 
@@ -12205,8 +12205,7 @@ class BasicModel(BaseModel):
         grammar_words = []
         for b, lo, hi, surface, parts, last, wholes, word in observations:
             if word is None:
-                word = owner.interpret.lookup_word(parts, wholes, form=surface, word_reading=True,
-                                                   reading=owner.reading(b))
+                word = owner.definitions.word(unit=tuple(parts))
             if word is not None and word >= 0:
                 object_id, object_row, object_order = owner.interpret.reading(word, batch=b)
                 if object_id is None:
@@ -12232,7 +12231,6 @@ class BasicModel(BaseModel):
     def _legacy_word_witnesses(self, raw, ids, spans, attention):
         """Read non-word-major input whose native units need host decoding."""
         ws = self.wholeSpace
-        from WordSurfaces import is_lexical_form
         raw_rows = raw.detach().to('cpu').reshape(raw.shape[0], -1).long().tolist()
         id_rows, span_rows = ids.detach().to('cpu').tolist(), spans.detach().to('cpu').tolist()
         # A delimiter the cut learned keeps its extent but names no word.
@@ -12267,9 +12265,8 @@ class BasicModel(BaseModel):
                 words.append((lo, hi))
                 if hi - lo == 1 and stands[data[lo]]:
                     continue
-                if is_lexical_form(data[lo:hi]):
-                    observations.append((b, lo, hi, data[lo:hi],
-                        [id_rows[b][i] for i in selected], selected[-1], ws.property_rows_for_bytes(data[lo:hi])))
+                observations.append((b, lo, hi, data[lo:hi],
+                    [id_rows[b][i] for i in selected], selected[-1], ()))
             extents.append(words)
         return extents, observations
 
@@ -18387,7 +18384,7 @@ class BasicModel(BaseModel):
             # ConceptualSpace perceptualSpace_ref / terminalSymbolSpace_ref /
             # terminalConceptualSpace_ref now resolve dynamically via @property.
             # serialObjectMeta reaches CS here (a NEW stamp site — _mereology_
-            # raise never reaches CS; _maybe_autobind_words reads it off self).
+            # raise never reaches CS).
             # Read the live config directly: _create_per_stage runs DURING
             # construction, before self.serial_object_meta is parsed (same
             # order-safety idiom as the mereologyRaise request below).
@@ -23533,11 +23530,11 @@ class BasicModel(BaseModel):
             local_mask = _gather_word(part_mask, index)
             local_offsets = _gather_word(part_offsets, index)
             if ws is None:
-                return ps.synthesize_word_parts(local_ids, local_mask, local_offsets), zero_whole
+                return ps.chunk_parts(local_ids, local_mask, local_offsets), zero_whole
             local_properties = _gather_word(
                 word_property_weights, index).reshape(
                     B, whole_locations, int(word_property_weights.shape[-1]))
-            return (ps.synthesize_word_parts(local_ids, local_mask, local_offsets),
+            return (ps.chunk_parts(local_ids, local_mask, local_offsets),
                     ws.compute_word_property_event(local_properties))
 
         def stage_cs_sub(_word, row_gate, index, _live, current_cs_sub, *, sources=None):

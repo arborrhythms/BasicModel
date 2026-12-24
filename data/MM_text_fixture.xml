@@ -6,7 +6,7 @@
        MM_xor.xml so that runtime experiments on MM_xor (e.g. toggling
        SS <codebook>quantize</codebook> -> <codebook>none</codebook>)
        don't break the tests, which inherently require:
-         - <synthesis>meronomy</synthesis> so PerceptStore is constructed.
+         - Byte chunking uses the percept store.
          - <codebook>quantize</codebook> on WholeSpace so
            ``WholeSpace.subspace.what`` is a Codebook and
            ``insert_symbol`` can allocate rows.
@@ -52,7 +52,6 @@
     <nDim>36</nDim>
     <nOutput>8</nOutput>
     <invertible>true</invertible>
-    <synthesis>meronomy</synthesis>
     <butterfly>false</butterfly>
   </PartSpace>
 

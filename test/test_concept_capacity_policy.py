@@ -127,6 +127,15 @@ def test_automatic_capacity_mode_reuses_known_identity_without_recycling():
     _assert_snapshot_equal(before, _allocator_snapshot(cs))
 
 
+def finish_observation(cs, ids, ws, groups, spans=None):
+    staged = dict(indices=ids, word_groups=groups, tile_spans=spans,
+                  percept_where=torch.arange(ids.size(1))[None])
+    object.__setattr__(cs, 'perceptualSpace_ref', types.SimpleNamespace(_forward_input=staged))
+    object.__setattr__(cs, 'wholeSpace_ref', ws)
+    cs._finish_percept_input()
+    assert staged['_perception_finished']
+
+
 def test_serial_property_autobind_does_not_persist_sentence_chain(monkeypatch):
     cs = _cs(32)
     object.__setattr__(cs, "_serial_object_meta", True)
@@ -150,12 +159,9 @@ def test_serial_property_autobind_does_not_persist_sentence_chain(monkeypatch):
         return interpret(word, *args, **kwargs)
 
     monkeypatch.setattr(cs.interpret, 'forward', record)
-    cs._autobind_property_concepts(
-        pid, torch.randn(1, 4, _D), groups, words, words,
-        percept_where=None, percept_when=None, tile_spans=None,
-        percept_store=None, ws=_property_ws())
-
-    assert resolved == declared
+    finish_observation(cs, pid, ws, groups)
+    assert resolved == []
+    assert [cs.interpret.word_for_form(name) for name in words[0]] == declared
     alloc = cs._concept_allocator
     assert set(alloc.word_forms) == {"ab", "cd"}
     assert not cs.definitions.word_ids
@@ -178,11 +184,7 @@ def test_rejected_word_does_not_consume_location_fallback_rows(remaining):
     alloc.next_id = alloc.parts.capacity
     before = _allocator_snapshot(cs)
     spans = torch.tensor([[[0, 2]]])
-    cs._autobind_property_concepts(
-        torch.tensor([[10, 11]]), torch.randn(1, 2, _D),
-        torch.tensor([[0, 0]]), [['new']], [['new']],
-        percept_where=torch.tensor([[0, 1]]), percept_when=None,
-        tile_spans=None, percept_store=None, ws=_property_ws(spans))
+    finish_observation(cs, torch.tensor([[10, 11]]), _property_ws(spans), torch.tensor([[0, 0]]))
     _assert_snapshot_equal(before, _allocator_snapshot(cs))
     assert cs.definitions.word(form='new') is None
     assert len(cs._concept_allocator.layer()._tensor_rows) == cs._order_caps()[0] - remaining
@@ -198,11 +200,7 @@ def test_rejected_mixed_type_word_suppresses_every_overlapping_ws_span():
     short_of_nomination(cs.interpret, [10, 11, 12, 13], (0,), form='abc1')
     before = _allocator_snapshot(cs)
     ws = _property_ws(torch.tensor([[[0, 3], [3, 4]]]))
-    cs._autobind_property_concepts(
-        torch.tensor([[10, 11, 12, 13]]), torch.randn(1, 4, _D),
-        torch.tensor([[0, 0, 0, 0]]), [['abc1']], [['abc1']],
-        percept_where=torch.tensor([[0, 1, 2, 3]]), percept_when=None,
-        tile_spans=[[(0, 4), (0, 4), (0, 4), (0, 4)]],
-        percept_store=None, ws=ws)
+    finish_observation(cs, torch.tensor([[10, 11, 12, 13]]), ws,
+                       torch.tensor([[0, 0, 0, 0]]), [[(0, 4)] * 4])
     _assert_snapshot_equal(before, _allocator_snapshot(cs))
     assert cs.definitions.word(form='abc1') is None

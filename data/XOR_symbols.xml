@@ -45,7 +45,6 @@
     <nDim>36</nDim>
     <nOutput>16</nOutput>
     <invertible>true</invertible>
-    <synthesis>meronomy</synthesis>
     <butterfly>false</butterfly>
     <chunkPromotionThreshold>2</chunkPromotionThreshold>
   </PartSpace>

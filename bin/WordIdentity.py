@@ -210,17 +210,15 @@ class WordIdentity(nn.Module):
 
     def stage_forms(self, model, fi):
         """Read the form inventory published at the previous boundary."""
-        ps = model.perceptualSpace
         if not self.form_names.numel() or 'form_rows' not in fi:
             return False
-        table = ps.form_links
         surface, units = fi['sentence_bytes'], fi['unit_spans']
         longest = min(fi['unit_longest'], surface.shape[1])
         from Spaces import _analysis_property_signature
         chart, discard = ((None, None) if model.wholeSpace is None else
                           _analysis_property_signature(model.wholeSpace, device=surface.device))
         words, seats, forms, spans, visible, properties = read_units(
-            self, table, surface, units, longest, chart, discard)
+            self, fi['form_rows'], surface, units, longest, chart, discard)
         fi.update(pool_visible=visible, pool_concept_rows=seats, pool_word_ids=words,
                   pool_form_rows=forms, pool_spans=spans, pool_properties=properties)
         fi['pool_word_texts'] = WordLabels(words, self.labels)
@@ -1015,15 +1013,15 @@ class WordLexicon:
             self.word_ties = WordTies.restored(held_ties)
 
 
-def read_units(identity, table, surface, units, longest, chart, discard):
+def read_units(identity, form_rows, surface, units, longest, chart, discard):
     """Read native word names, physical seats and their property witnesses together."""
     from WordSurfaces import bytes_at, reading_property_signatures
     lengths = (units[..., 1] - units[..., 0]).clamp_min(0)
     data, valid = bytes_at(surface, units, lengths > 0, longest)
     visible = (lengths > 0) & ((data != 0) | ~valid).all(-1)
-    read = table.read(data.flatten(0, 1), torch.where(visible, lengths, 0).flatten(),
-                      admit=False).reshape_as(lengths)
-    forms = read
+    # PartSpace already resolved each complete chunk against this
+    # inventory. Respect omissions even when the input held a known row.
+    forms = torch.where(visible, form_rows, -1)
     words, seats = identity.read_forms(forms)
     properties = (torch.zeros_like(lengths) if chart is None else
                   reading_property_signatures(surface, units, chart, discard, latin1_text=False))

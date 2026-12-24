@@ -54,7 +54,6 @@
     <nOutput>32</nOutput>
     <nOutputDim>34</nOutputDim>
     <invertible>true</invertible>
-    <synthesis>meronomy</synthesis>
     <butterfly>true</butterfly>
   </PartSpace>
 

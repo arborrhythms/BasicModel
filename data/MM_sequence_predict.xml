@@ -50,7 +50,6 @@
     <basicPerceptCapacity>4096</basicPerceptCapacity>
     <nDim>30</nDim>
     <nOutput>1024</nOutput>
-    <synthesis>meronomy</synthesis>
     <wordLearning>0</wordLearning>
   </PartSpace>
 

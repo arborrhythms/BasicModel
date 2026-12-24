@@ -92,7 +92,8 @@ def test_word_forecast_conditions_on_observed_prefix_without_reading_future():
     assert not torch.equal(a.probabilities[:,2],c.probabilities[:,2])
 
 
-def test_explicit_word_read_after_composition(tmp_path, monkeypatch, eager_reading):
+def test_explicit_word_read_after_composition(tmp_path, monkeypatch, eager_reading, taught_models):
+    # A next-unit forecast needs a learned cut. An untaught row is a single unit.
     from test_compiled_word_chunk import _tiny_canonical_model
     from reading_fixtures import read_in_source_order
     model = _tiny_canonical_model(tmp_path,monkeypatch,batch_size=4)

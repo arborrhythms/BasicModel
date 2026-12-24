@@ -69,7 +69,6 @@
     <nOutput>8</nOutput>
     <nOutputDim>156</nOutputDim>
     <invertible>true</invertible>
-    <synthesis>meronomy</synthesis>
     <chunkPromotionThreshold>2</chunkPromotionThreshold>
   </PartSpace>
   <ConceptualSpace>

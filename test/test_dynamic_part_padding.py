@@ -3,7 +3,7 @@
 The raw constituent axis remains batch-dynamic, but it is identity-padded to
 at least three positions so its declared dynamic range agrees with Inductor's
 gather/set-fold guards.  Padding must never create another real constituent or
-change the synthesized word.
+change the assembled percept.
 """
 
 import os
@@ -30,7 +30,6 @@ from util import init_config, init_device
 def serial_model():
     """Build the smallest committed serial-radix integration fixture."""
     init_device("cpu")
-    torch.manual_seed(0)
     cfg = _ROOT / "data" / "MM_ladder.xml"
     init_config(path=str(cfg), defaults_path=str(_ROOT / "data" / "model.xml"))
     Language.TheGrammar._configured = False
@@ -40,40 +39,32 @@ def serial_model():
     return model
 
 
-def _stage_one_part_word(model):
-    model._compiled_step = None
-    batch = model.inputSpace.prepInput(["a"])
-    with torch.no_grad():
-        model._lex_embed_stem(batch)
-    return batch
-
-
 @pytest.mark.slow
-def test_boundary_pair_word_is_unchanged_by_identity_padding(serial_model):
-    """P=1 becomes P=3 without changing the mask or synthesized word."""
-    _stage_one_part_word(serial_model)
+@pytest.mark.parametrize('text', ['a', 'abc'])
+def test_byte_chunks_are_unchanged_by_identity_padding(serial_model, text):
+    """A single byte and three ordered leaves survive P=3 and wider padding."""
+    serial_model._compiled_step = None
     input_space = serial_model.inputSpace
     part_space = serial_model.perceptualSpace
-
+    with torch.no_grad():
+        serial_model._lex_embed_stem(input_space.prepInput([text]))
     ids = input_space._ar_word_part_ids[:, 0, :]
     mask = input_space._ar_word_part_mask[:, 0, :]
     offsets = input_space._ar_word_part_offsets[:, 0, :]
-
-    identity = part_space.percept_store.identity
-    atoms = identity.part_atoms(b'a')
-    assert len(atoms) == 3  # Two boundary pairs plus the exact-length atom.
-    assert ids.shape == mask.shape == offsets.shape == (1, 3)
-    assert mask.tolist() == [[True, True, True]]
-    assert set(ids[mask].tolist()) == {identity.atoms[atom] for atom in atoms}
+    assert ids.shape == mask.shape == offsets.shape
+    assert ids.shape[1] >= 3
+    assert mask.tolist() == [[i < len(text) for i in range(ids.shape[1])]]
+    assert offsets[mask].tolist() == list(range(len(text)))
+    ids, mask, offsets = (x[:, :3] for x in (ids, mask, offsets))
     with torch.no_grad():
-        native = part_space.synthesize_word_parts(ids, mask, offsets)
-        padded = part_space.synthesize_word_parts(
+        native = part_space.chunk_parts(ids, mask, offsets)
+        padded = part_space.chunk_parts(
             torch.nn.functional.pad(ids, (0, 2), value=-1),
             torch.nn.functional.pad(mask, (0, 2), value=False),
             torch.nn.functional.pad(offsets, (0, 2), value=-1))
         # Preserve the original one-real-part/P=3 padding contract as well.
-        one = part_space.synthesize_word_parts(ids[:, :1], mask[:, :1], offsets[:, :1])
-        one_padded = part_space.synthesize_word_parts(
+        one = part_space.chunk_parts(ids[:, :1], mask[:, :1], offsets[:, :1])
+        one_padded = part_space.chunk_parts(
             ids, torch.tensor([[True, False, False]]), offsets)
     torch.testing.assert_close(padded, native, rtol=0, atol=0)
     torch.testing.assert_close(one_padded, one, rtol=0, atol=0)

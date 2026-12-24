@@ -4,7 +4,7 @@ import torch
 from test_autobind_from_cs import _make_radix_model
 
 
-def test_autobind_once_per_stash_across_document_and_sentence_boundaries(monkeypatch):
+def test_chunk_counts_once_per_stash_across_document_and_sentence_boundaries(monkeypatch):
     model = _make_radix_model()
     model.symbolSpace.ensure_microbatch(3, 1)
     ps = model.perceptualSpace
@@ -12,32 +12,33 @@ def test_autobind_once_per_stash_across_document_and_sentence_boundaries(monkeyp
     store = ps.percept_store
     seed = torch.rand(store.dim)
     pid = store.insert(b"orchard", init_vector=seed)
-    forms = []
-    observe = cs.interpret.observe_form
+    def forbidden(*args, **kwargs):
+        raise AssertionError('reset reread the input')
 
-    def record(parts, wholes, *, form=None):
-        forms.append(form)
-        return observe(parts, wholes, form=form)
-
-    monkeypatch.setattr(cs.interpret, 'observe_form', record)
+    monkeypatch.setattr(cs.interpret, 'observe_form', forbidden)
+    monkeypatch.setattr(cs.interpret, 'word_for_form', forbidden)
+    monkeypatch.setattr(store, 'bytes_for', forbidden)
+    raw = torch.tensor(list(b'orchard'))
+    before = store.form_hits.get(b'orchard', 0)
     # Identical spellings in different slots and lanes are distinct observations.
     def stage():
+        store.observe_forms(torch.tensor([7, 7, 7, 0, 0, 0]), raw.expand(6, -1))
         ps._forward_input = dict(indices=torch.tensor([[pid, pid], [pid, -1], [-1, -1]]),
                                  seed_event=seed.expand(3, 2, -1), percept_store=store)
         model.inputSpace._sentence_present_mask = torch.tensor([True, True, False])
 
     stage()
     model.dispatch_per_row_reset([True, True, False])
-    assert forms == [b'orchard'] * 3
+    assert store.form_hits[b'orchard'] == before + 3
     cs.Reset()
-    assert len(forms) == 3
+    assert store.form_hits[b'orchard'] == before + 3
     stage()
     model.dispatch_sentence_soft_reset([False] * 3)
     model.dispatch_per_row_reset([False] * 3)
-    assert len(forms) == 6
+    assert store.form_hits[b'orchard'] == before + 6
     stage()
     model.dispatch_per_row_reset([True] * 3)
-    assert len(forms) == 9
+    assert store.form_hits[b'orchard'] == before + 9
 
 
 def test_shared_stm_resets_once_with_mixed_rows(monkeypatch):

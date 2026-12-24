@@ -127,7 +127,7 @@ def test_partial_omission_admits_only_the_visible_form_parts(tmp_path, monkeypat
         ps = model.perceptualSpace
         rows = ps.form_part_rows[torch.tensor(list(b'gamma'))][None, None]
         offsets = torch.arange(len(b'gamma'))[None, None]
-        visible = ps.synthesize_word_parts(rows, torch.ones_like(rows, dtype=torch.bool), offsets)
+        visible = ps.chunk_parts(rows, torch.ones_like(rows, dtype=torch.bool), offsets)
         torch.testing.assert_close(model._omission_targets['word_values'][0, g, :ps.nWhat],
                                    visible[0, 0, :ps.nWhat], rtol=0, atol=0)
         assert model._omission_targets['word_bytes'][0][g] == b'gamma'

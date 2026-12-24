@@ -12,7 +12,7 @@ def test_part_synthesis_needs_no_fold_layer():
                            [[.2, .9, -.4, .3], [.8, .1, .4, .3]]],
                           requires_grad=True)
     host = SimpleNamespace(nDim=2, _radix_part_events=lambda ids, offsets: events)
-    result = PartSpace.synthesize_word_parts(
+    result = PartSpace.chunk_parts(
         host, torch.tensor([[0, 1], [0, 1]]),
         torch.tensor([[True, True], [False, False]]))
     torch.testing.assert_close(result, torch.tensor([[[.8, .9, -.4, .3]],

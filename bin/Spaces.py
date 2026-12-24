@@ -9939,12 +9939,7 @@ class InputSpace(Space):
         # Action D (2026-06-06): in text/embedding mode InputSpace is a PURE
         # LEXER. ``_lex_and_embed`` populated ``subspace.what/where/when`` with
         # the null-terminated UTF-8 byte buffer; PartSpace.forward owns
-        # ALL embedding -- it dispatches on its OWN ``synthesis_mode`` to
-        # ``_embed_*`` whenever ``not stem_embedded``. Hand the lexed subspace
-        # off directly: NO ``_peer_perceptual`` back-ref, no pre-embed here;
-        # leave ``stem_embedded`` False so PS runs its own ``_embed_*``.
-        # ``is_empty`` is False (``.what`` is populated), so PS.forward proceeds
-        # past its short-circuit and embeds the byte event.
+        # all chunking, including the ordered byte positions used on reverse.
         if self.model_type == "embedding":
             sub = self.subspace
             sub.stem_embedded = False
@@ -10711,7 +10706,7 @@ class InputSpace(Space):
         target.normalize("input", target="what", normalize=True)
         return target
 class PartSpace(Space):
-    """InputSpace -> percepts via the configured synthesis front end and sigma fold.
+    """Assemble percepts from ordered byte chunks supplied by InputSpace.
 
     Relevance: PARTICLE SALIENCE/NOVELTY (bottom-up, horizontal) -- the
     settle residual of the PS view half, stashed by the gated
@@ -10799,27 +10794,15 @@ class PartSpace(Space):
         self._make_perceptual_codebook_learnable()
 
         lexical_basis = self.subspace.what
-        # <chunking> was renamed <synthesis>; fail loudly on old configs.
-        try:
-            _legacy_chunking = TheXMLConfig.space(section, "chunking")
-        except KeyError:
-            _legacy_chunking = None
-        if _legacy_chunking:
-            raise ValueError(
-                "PartSpace <chunking> was renamed <synthesis> "
-                "(analysis/synthesis dual-input plan, Phase 4, rev. "
-                "2026-06-09): the perceptual front end is bottom-up "
-                f"SYNTHESIS. Replace <chunking>{_legacy_chunking}</chunking> "
-                f"with <synthesis>{_legacy_chunking}</synthesis>.")
-        try:
-            _requested_synthesis = str(
-                TheXMLConfig.space(section, "synthesis") or "meronomy"
-            ).strip().lower()
-        except KeyError:
-            _requested_synthesis = "meronomy"
-        if _requested_synthesis != "meronomy":
-            raise ValueError("PartSpace.synthesis must be meronomy; old reading modes are retired")
-        self.synthesis_mode = "meronomy"
+        # Chunking is intrinsic. Accept the single historical XML value
+        # when reading old models, without a runtime algorithm selector.
+        for key in ("chunking", "synthesis"):
+            try:
+                value = TheXMLConfig.space(section, key)
+            except KeyError:
+                continue
+            if value and (key != "synthesis" or str(value).strip().lower() != "meronomy"):
+                raise ValueError(f"PartSpace.{key} is retired. Remove the selector.")
         self._meronomy = self._meronomy_words = True
         # Radix promotion defaults; ignored unless radix/meronomy builds a store.
         self.chunk_promotion_threshold = int(
@@ -10827,7 +10810,6 @@ class PartSpace(Space):
         self.chunk_promotion_min_length = int(
             TheXMLConfig.space(section, "chunkPromotionMinLength"))
         if isinstance(lexical_basis, Embedding):
-            lexical_basis.synthesis_mode = self.synthesis_mode
             lexical_basis.lexer_mode = self.lexer
         try:
             self.word_learning = int(
@@ -11063,17 +11045,8 @@ class PartSpace(Space):
 
     @property
     def vocabulary(self):
-        """Return the surface-form codebook for this Space.
-
-        Stage 7 (doc/plans/2026-05-27-perceptstore-meta-taxonomy-
-        reentrancy.md): in ``<synthesis>radix</synthesis>`` mode the
-        authoritative store is the ``PerceptStore`` (radix trie + hash
-        map + inverse table + codebook + byte fallback). Legacy
-        chunking modes keep the existing Embedding/Codebook on
-        ``self.subspace.what`` -- the base-class property handles them.
-        """
-        if (getattr(self, "synthesis_mode", None) == "meronomy"
-                and getattr(self, "percept_store", None) is not None):
+        """Text uses the same chunk store for perception and reconstruction."""
+        if getattr(self, "percept_store", None) is not None:
             return self.percept_store
         return super().vocabulary
 
@@ -11607,8 +11580,8 @@ class PartSpace(Space):
             event[..., -self.subspace.nWhen:] = when
         return event
 
-    def synthesize_word_parts(self, part_ids, part_mask, part_offsets=None, *, events=None):
-        """Synthesize every constituent of one word inside its word tick.
+    def chunk_parts(self, part_ids, part_mask, part_offsets=None, *, events=None):
+        """Chunk the ordered percepts of each input unit in one tick.
 
         Called from ``BasicModel._per_word_body_step``.  The live codebook
         gather and the native max over constituent codes stay inside the word loop,
@@ -11772,11 +11745,11 @@ class PartSpace(Space):
         if hiding:
             # A hidden word's target is its visible reading: the same cover, unhidden.
             with torch.no_grad():
-                omission['visible'] = self.synthesize_word_parts(pid_grid, part_mask, part_offsets)
+                omission['visible'] = self.chunk_parts(pid_grid, part_mask, part_offsets)
             pid_grid = pid_grid.masked_fill(hidden_forms, -1)
         with torch.no_grad():
             part_events = self._radix_part_events(pid_grid, part_offsets)
-            word_event = self.synthesize_word_parts(pid_grid, part_mask, part_offsets, events=part_events)
+            word_event = self.chunk_parts(pid_grid, part_mask, part_offsets, events=part_events)
         # Capture whole occurrences only. Recognition reads the previous boundary.
         width = min(top, L)
         extent = (slots[..., 1] - slots[..., 0]).clamp_min(0)
@@ -11952,7 +11925,7 @@ class PartSpace(Space):
                     for t in row if t is not None)
                 _wspans = Meronomy.percept_spans(_raw)
                 _tiles = Meronomy.word_tiling(_raw)
-                # word surfaces (index -> string) for the autobind META key.
+                # Surface labels for legacy reading and reports.
                 word_texts_2d.append(
                     [_raw[s:e].decode("latin1") for (s, e) in _wspans])
             else:
@@ -12225,7 +12198,7 @@ class PartSpace(Space):
         if not (isinstance(self.subspace.what, Embedding)
                 or getattr(self, "percept_store", None) is not None):
             return None
-        # Canonical synthesis=meronomy: the fold ladder (doc/plans/
+        # Byte chunking uses the fold ladder (doc/plans/
         # 2026-09-10-meronomy-fold-ladder.md, Phase 1).  On the word-major
         # serial path the units are the staged wholes and the atoms are
         # bytes. Both serial bindings use that unit-based stem; a whole-slab
@@ -12284,7 +12257,7 @@ class PartSpace(Space):
                 part_ids = getattr(x_subspace, "_word_part_ids", None)
                 part_mask = getattr(x_subspace, "_word_part_mask", None)
                 part_offsets = getattr(x_subspace, "_word_part_offsets", None)
-            local_word = self.synthesize_word_parts(
+            local_word = self.chunk_parts(
                 part_ids, part_mask, part_offsets)
             if local_word is None:
                 raise RuntimeError(
@@ -14522,7 +14495,7 @@ class ConceptualSpace(Space):
     def soft_reset_sentences(self, rows, cleared, *, commit):
         """Clear each stage's scratch and the shared Attention tree once."""
         if commit and not getattr(self, '_online_learning_frozen', False):
-            self._commit_autobind_from_stash()
+            self._finish_percept_input()
         for row in rows:
             super().Reset(batch=row, hard=False)
         self._clear_percept_field(batch=rows)
@@ -14547,7 +14520,7 @@ class ConceptualSpace(Space):
         if hard and not getattr(self, "_online_learning_frozen", False):
             self._commit_utility_counts()
             self._clear_chunk_proposals()
-            self._commit_autobind_from_stash()
+            self._finish_percept_input()
             self.interpret.boundary()
             self._maybe_rebuild_optimizer_for_csw()
         if hard:
@@ -14577,289 +14550,26 @@ class ConceptualSpace(Space):
         # invariant holds across hard-reset boundaries.
         self._prev_cs_event_cache = None
 
-    def _commit_autobind_from_stash(self):
-        """Consume one stage-zero PartSpace input outside the compiled loop.
+    def _finish_percept_input(self):
+        """Settle pending structural work once, without reading the input again.
 
-        Each embedding builds a fresh dictionary. Its groups are observations,
-        even when their spelling or tensor storage repeats. The dictionary
-        survives per-row resets, so record completion there after success.
+        PartSpace already observed each chunk at intake. Only the first
+        conceptual stage owns this boundary, shared by all resetting lanes.
         """
-        if int(getattr(self, 'stage_idx', 0)) != 0:
+        if self.stage_idx != 0:
             return
-        ws_peer = (getattr(self, 'terminalSymbolSpace_ref', None)
-                   or getattr(self, 'wholeSpace_ref', None))
-        ws_what = (getattr(getattr(ws_peer, 'subspace', None), 'what', None)
-                   if ws_peer is not None else None)
-        if not isinstance(ws_what, Codebook):
+        ps = getattr(self, 'perceptualSpace_ref', None)
+        staged = getattr(ps, '_forward_input', None)
+        if not isinstance(staged, dict) or staged.get('_perception_finished'):
             return
-        ps_peer = getattr(self, 'perceptualSpace_ref', None)
-        ps_fwd = getattr(ps_peer, '_forward_input', None)
-        if not isinstance(ps_fwd, dict) or ps_fwd.get('_autobind_done', False):
-            return
-        pid_2d = ps_fwd.get('indices')
-        # Pre-pi embedded input is the seed (aligns the WS row with the
-        # PerceptStore chunk vector); no ``primary`` fallback here since
-        # the forward's local is gone -- skip if the stash is absent.
-        seed_event = ps_fwd.get('seed_event')
-        if seed_event is None:
-            seed_event = getattr(ps_peer, '_embedded_input', None)
-        if (pid_2d is not None
-                and torch.is_tensor(pid_2d)
-                and pid_2d.dim() == 2
-                and torch.is_tensor(seed_event)
-                and seed_event.dim() == 3
-                and seed_event.shape[:2] == pid_2d.shape):
-            # Percept `.where` / `.when` ride on the PS SubSpace (filled in
-            # _embed_radix, gated); read them from the SubSpace, not a stash.
-            _ps_sub = getattr(ps_peer, 'subspace', None)
-            _ps_where = getattr(_ps_sub, 'where', None)
-            _ps_when = getattr(_ps_sub, 'when', None)
-            percept_where = ps_fwd.get('percept_where')
-            if percept_where is None:
-                percept_where = (
-                    _ps_where.getW() if _ps_where is not None else None)
-            percept_when = ps_fwd.get('percept_when')
-            if percept_when is None:
-                percept_when = (
-                    _ps_when.getW() if _ps_when is not None else None)
-            word_texts = ps_fwd.get('word_texts')
-            if word_texts is None and torch.is_tensor(ps_fwd.get('sentence_bytes')):
-                from WordSurfaces import unit_texts
-                word_texts = unit_texts(ps_fwd['sentence_bytes'], ps_fwd['unit_spans'])[0]
-            self._maybe_autobind_words(
-                pid_2d, seed_event,
-                word_groups=ps_fwd.get('word_groups'),
-                tokens=ps_fwd.get('tokens'),
-                word_texts=word_texts,
-                percept_where=percept_where,
-                percept_when=percept_when,
-                tile_spans=ps_fwd.get('tile_spans'),
-                percept_store=ps_fwd.get('percept_store'))
-            ps_fwd['_autobind_done'] = True
-
-    def _agg_span_matches_ws_property(self, b, slots, tile_spans, ws,
-                                      parts=None, percept_store=None):
-        """The refined 1:1 recognition gate (Alec 2026-07-13, both passes):
-        the part-aggregation must be EQUAL IN SPAN to a WS word-property
-        span (the staged type-run analysis spans — the whole's ``.where``
-        claim). Two equalities, both required:
-
-          * the aggregation's TILE span equals a staged WS span
-            (cross-tower placement agreement), AND
-          * the parts' OWN byte extent (``bytes_for`` lengths) fills that
-            span exactly — the tile record stamps the WORD-tile span on
-            every slot of a piece, so a letters-part covering only a
-            prefix of the word would otherwise slip through (Alec: "a
-            word-whole may have a letters-part which is not the entire
-            word").
-
-        Strict on every missing ingredient: no tile record, no staged
-        spans, no store, or a still-partial trie ⇒ NO recognition — until
-        the towers agree there is a word, there is no word, and that is
-        OK."""
-        if not slots or tile_spans is None or b >= len(tile_spans):
-            return False
-        row = tile_spans[b]
-        try:
-            ss_ = [tuple(int(x) for x in row[n]) for n in slots
-                   if n < len(row)]
-        except (TypeError, IndexError):
-            return False
-        ss_ = [t for t in ss_ if t[1] > t[0]]
-        if len(ss_) != len(slots):
-            return False
-        agg = (min(s for s, _ in ss_), max(e for _, e in ss_))
-        # The parts must FILL the span: total own-byte extent == span width.
-        if parts is None or percept_store is None \
-                or not hasattr(percept_store, 'bytes_for'):
-            return False
-        try:
-            filled = sum(len(percept_store.bytes_for(int(p)) or b"")
-                         for p in parts)
-        except (IndexError, TypeError, ValueError):
-            return False
-        if filled != (agg[1] - agg[0]):
-            return False
-        spans = getattr(ws, '_staged_analysis_spans', None)
-        if spans is None:
-            spans = getattr(getattr(self, 'wholeSpace_ref', None),
-                            '_staged_analysis_spans', None)
-        if spans is None or not torch.is_tensor(spans) \
-                or b >= int(spans.shape[0]):
-            return False
-        row_spans = spans[b].detach().to("cpu").tolist()
-        return any(int(s) == agg[0] and int(e) == agg[1]
-                   for (s, e) in row_spans)
-
-    def _autobind_property_concepts(self, pid_2d, vec_tensor, word_groups,
-                                    tokens, word_texts, percept_where,
-                                    percept_when, tile_spans, percept_store,
-                                    ws):
-        """Form CS concepts from PS parts and fixed WS property references.
-
-        This is the canonical replacement for the legacy WS
-        ``insert_whole``/``insert_meta`` path.  Surface identity is a CS
-        concept; WholeSpace contributes only one or more primitive property
-        row ids.  No WS row is minted for a word, META, or class combination.
-        """
-        from WordSurfaces import is_lexical_form
-        if (pid_2d is None or vec_tensor is None
-                or not torch.is_tensor(pid_2d)
-                or not torch.is_tensor(vec_tensor)):
-            return
-        B = int(pid_2d.shape[0])
-        N = int(pid_2d.shape[1]) if pid_2d.dim() == 2 else 0
-        if N == 0:
-            return
-        grouped = (torch.is_tensor(word_groups)
-                   and tuple(word_groups.shape) == tuple(pid_2d.shape))
-        if torch.is_tensor(tile_spans) and grouped:
-            layout = torch.cat((pid_2d, word_groups, tile_spans.reshape(B, 2*N)), 1).tolist()
-            pid_host = [row[:N] for row in layout]
-            grp_host = [row[N:2*N] for row in layout]
-            tile_spans = [list(zip(row[2*N::2], row[2*N+1::2], strict=True)) for row in layout]
-        else:
-            pid_host = pid_2d.detach().reshape(B, N).tolist()
-            grp_host = word_groups.tolist() if grouped else None
-            if torch.is_tensor(tile_spans):
-                tile_spans = tile_spans.tolist()
-        # Capacity rejection must follow the word's byte extent, not merely
-        # its ordinal group index.  WholeSpace analyses TYPE runs, so one word
-        # (for example ``abc1``) can occupy several WS spans.  Keep the old
-        # group-index marker only as a fallback when no tile extent is
-        # available; otherwise every overlapping analysis span is suppressed.
-        rejected_spans = set()
-        rejected_intervals = set()
-        model = getattr(self, '_model', None)
-        forced = (getattr(model, '_reading_word_percepts', None) is not None
-                  and not (self._promotion_enabled and self._sparse_active()))
-
-        def _surface_key(b, g, parts):
-            if (word_texts is not None and b < len(word_texts)
-                    and word_texts[b] is not None
-                    and g is not None and g < len(word_texts[b])):
-                value = word_texts[b][g]
-                if value is not None:
-                    return str(value).encode('latin1') if is_lexical_form(value) else value
-            if (tokens is not None and b < len(tokens)
-                    and g is not None and g < len(tokens[b])):
-                value = tokens[b][g]
-                if value is not None:
-                    return str(value) if is_lexical_form(value) else value
-            if percept_store is not None and hasattr(percept_store, "bytes_for"):
-                try:
-                    return b"".join(
-                        percept_store.bytes_for(int(p)) or b"" for p in parts)
-                except (IndexError, TypeError, ValueError):
-                    pass
-            return ("percepts", tuple(int(p) for p in parts))
-
-        for b in range(B):
-            groups = {}
-            for n in range(N):
-                pid = int(pid_host[b][n])
-                if pid < 0:
-                    continue
-                g = int(grp_host[b][n]) if grouped else n
-                if g < 0:
-                    continue
-                groups.setdefault(g, []).append(n)
-            for g, slots in groups.items():
-                parts = [int(pid_host[b][n]) for n in slots]
-                key = _surface_key(b, g if grouped else None, parts)
-                if not is_lexical_form(key):
-                    continue
-                prop_rows = ws.property_rows_for_bytes(key)
-                # If a token label is unavailable, classify its actual stored
-                # byte parts rather than treating the Python tuple key as text.
-                if not prop_rows and percept_store is not None:
-                    try:
-                        raw = b"".join(
-                            percept_store.bytes_for(p) or b"" for p in parts)
-                    except (IndexError, TypeError, ValueError):
-                        raw = b""
-                    prop_rows = ws.property_rows_for_bytes(raw)
-                if forced:
-                    # The eager reader owns admission. Keep this boundary's
-                    # recognition and category work, without treating anonymous
-                    # reset slots or capacity refusals as new words.
-                    index = self.definitions
-                    word = index.word(form=key)
-                    obj = None if word is None else index.deref(word)
-                    formed = None if obj is None else (word, obj)
-                else:
-                    word = self.interpret.lookup_word(parts, prop_rows, form=key, word_reading=True,
-                        reading=self.reading(b))
-                    obj = None if word is None else self.interpret.forward(word)
-                    # A word with no object stands for itself.
-                    formed = None if word is None else (word, word if obj is None else obj)
-                if formed is None:
-                    # Capacity lookup-only mode: the unbound word remains a
-                    # transient carrier in this forward.  It must not acquire
-                    # a recycled or partially-built durable identity.
-                    rejected_extent = None
-                    if tile_spans is not None and b < len(tile_spans):
-                        try:
-                            row_tiles = tile_spans[b]
-                            word_tiles = [
-                                tuple(int(x) for x in row_tiles[n])
-                                for n in slots if n < len(row_tiles)
-                            ]
-                            word_tiles = [
-                                (s, e) for s, e in word_tiles if e > s
-                            ]
-                            if word_tiles:
-                                rejected_extent = (
-                                    int(b),
-                                    min(s for s, _e in word_tiles),
-                                    max(e for _s, e in word_tiles),
-                                )
-                        except (IndexError, TypeError, ValueError):
-                            rejected_extent = None
-                    if rejected_extent is None:
-                        rejected_spans.add((int(b), int(g)))
-                    else:
-                        rejected_intervals.add(rejected_extent)
-                    continue
-                A, obj = formed
-                if (len(parts) == 1
-                        and self._agg_span_matches_ws_property(
-                            b, slots, tile_spans, ws, parts=parts,
-                            percept_store=percept_store)):
-                    self._register_recognized_word(obj, key, parts[0])
-
-        # Native perception admits predicates and their observed support.
-        # Sentence chains belong to serial grammar composition: a native
-        # parallel boundary must not build an implicit right-branching parse.
-        # Exact ordered units remain the percept store's responsibility.
-        spans = getattr(ws, "_staged_analysis_spans", None)
-        if (torch.is_tensor(percept_where) and torch.is_tensor(spans)):
-            if not forced:
-                self._populate_cs_symbols(
-                    pid_2d, percept_where, spans,
-                    percept_when=percept_when, word_texts=word_texts,
-                    whole_space=ws, rejected_spans=rejected_spans,
-                    rejected_intervals=rejected_intervals)
+        ws = getattr(self, 'wholeSpace_ref', None)
+        if torch.is_tensor(getattr(ws, '_staged_analysis_spans', None)):
             self.resolve_identities()
             self.refine_over_collected(collect_requests=False)
-
-
-    def _maybe_autobind_words(self, pid_2d, vec_tensor, word_groups=None,
-                             tokens=None, word_texts=None, percept_where=None,
-                             percept_when=None, tile_spans=None,
-                             percept_store=None):
-        """Admit native word concepts; WholeSpace supplies property references."""
-        ws = getattr(self, 'wholeSpace_ref', None)
-        if ws is None:
-            return
-        return self._autobind_property_concepts(
-            pid_2d, vec_tensor, word_groups, tokens, word_texts,
-            percept_where, percept_when, tile_spans, percept_store, ws)
+        staged['_perception_finished'] = True
 
     def _populate_cs_symbols(self, pid_2d, percept_where, spans,
-                             percept_when=None, word_texts=None,
-                             whole_space=None, rejected_spans=None,
-                             rejected_intervals=None):
+                             percept_when=None, whole_space=None):
         """Populate the relation-only CS symbol table from the live `.where`
         binding (S2a; doc/old/mereological-order-raising.md "The CS symbol
         table"). For each analysis-span (a LOCATION), mint a symbol whose
@@ -14887,29 +14597,7 @@ class ConceptualSpace(Space):
                 e = int(spans[b, k, 1])
                 if e <= s:
                     continue                      # pad span
-                rejected_by_extent = any(
-                    int(rb) == int(b) and s < int(re) and int(rs) < e
-                    for rb, rs, re in (rejected_intervals or ()))
-                if (rejected_by_extent
-                        or (int(b), int(k)) in (rejected_spans or ())):
-                    # The enclosing word needed an atomic three-id admission
-                    # and was rejected. Do not consume a one-row remainder by
-                    # silently substituting a presentation-local location id.
-                    # Extent overlap handles words split into several WS
-                    # type-runs; the ordinal marker is only a no-tile fallback.
-                    continue
-                # A-merge (2026-07-02): a span whose word text is known REUSES
-                # the word A-symbol as its location concept (one knit per word,
-                # not a duplicate per presentation).
                 loc_sym = None
-                if word_texts is not None and b < len(word_texts):
-                    wt = word_texts[b]
-                    key = (wt[k] if wt is not None and k < len(wt) else None)
-                    if key is not None:
-                        word = self.interpret.word_for_form(key)
-                        loc_sym = (None if word is None else word if self.interpret.no_object(word)
-                                   else self.definitions.deref(word))
-                word_definition = loc_sym is not None
                 matched_parts = []
                 span_when = None
                 for n in range(N):
@@ -14939,11 +14627,6 @@ class ConceptualSpace(Space):
                             loc_sym = ConceptualSpace.new_concept(self)
                         matched_parts.append(pid)
                 if loc_sym is not None and matched_parts:
-                    # The word writer already retained this witness's ordered
-                    # PS literal and whole. Do not append its members as
-                    # additional required word-level features.
-                    if word_definition:
-                        continue
                     model = getattr(self, '_model', None)
                     ps = getattr(model, 'perceptualSpace', None)
                     if ps is not None and self._sparse_active():
@@ -19161,43 +18844,6 @@ class ConceptualSpace(Space):
         obj = self.interpret.forward(word, occurrence=occurrence)
         return word, obj
 
-    def _register_recognized_word(self, A, key, pid, ws=None,
-                                  whole_pos=None):
-        """In-model word RECOGNITION registration (Alec 2026-07-13, plan v3):
-        a word-whole whose part-run is a SINGLE percept (1:1) joins the
-        explicit higher-order WORDS concept on FIRST sighting — promotion
-        already encodes the recurrence, so no further consistency gate.
-
-        Parts(WORDS) accrues ``('sym', A)`` (the in-model structure — the
-        type="words" label at the META layer); ``_recognized_words``
-        (``key -> pid``, the ``_word_whole_ss`` host-registry idiom) is the
-        row PROJECTION reverse() derives candidates from. WORDS carries no
-        per-member edges (a many-part flat concept would fight the order
-        caps); its codebook FACE is the order-capped SUMMARY ROW — the
-        well-known 'words' atom — updated below when ``ws``/``whole_pos``
-        are supplied. Idempotent per surface key.
-        """
-        from Definitions import form_key
-        key = str(form_key(key))
-        reg = getattr(self, '_recognized_words', None)
-        if reg is None:
-            reg = {}
-            object.__setattr__(self, '_recognized_words', reg)
-        if key in reg:
-            return True
-        wid = getattr(self, '_words_concept_id', None)
-        if wid is None:
-            if not ConceptualSpace._automatic_concept_admitted(
-                    self, 1, reason="WORDS class"):
-                return False
-            wid = ConceptualSpace.new_concept(self)
-            object.__setattr__(self, '_words_concept_id', wid)
-        self.add_part(wid, ("sym", int(A)))
-        reg[str(key)] = int(pid)
-        return True
-
-
-
     def concept_of_percept(self, pid):
         model = getattr(self, '_model', None)
         native = getattr(getattr(model, 'perceptualSpace', None), 'percept_store', None)
@@ -21136,18 +20782,6 @@ class ConceptualSpace(Space):
                 primary = primary[..., :_stm_dim]
             else:
                 primary = F.pad(primary, (0, _stm_dim - primary.shape[-1]))
-        # Task G auto-META on word learning (2026-06-03 fullgraph refactor):
-        # the auto-bind is HOST-SIDE WS symbol creation (``.item()`` loops,
-        # dict/set taxonomy mutation, codebook growth) that
-        # ``torch.compile(fullgraph=True)`` cannot trace, so it no longer
-        # runs on this compiled ``forward`` path. The freshly-seen percept
-        # ids are stashed on ``perceptualSpace_ref._forward_input`` /
-        # ``_embedded_input`` by ``PartSpace._embed_radix`` during the
-        # forward; ``_commit_autobind_from_stash`` (driven by ``Reset`` at
-        # the sentence/document boundary, in eager Python) reads that stash
-        # and grows the WS codebook + META taxonomy from the words just
-        # seen. Same words, same allocation -- only deferred from mid-stage
-        # to the between-sentence reset.
         sym = None
         if word_subspace is not None and not word_subspace.is_empty():
             sym = word_subspace.materialize()

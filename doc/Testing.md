@@ -20915,3 +20915,34 @@ Merged `origin/claude/item09-bugfixes-and-full-test-sweep` (`f96dda199f`) onto `
   - **B0–B9 (w/s):** `312.12 / 283.87 / 267.55 / 243.49 / 272.27 / 256.78 / 266.38 / 258.95 / 255.09 / 254.57`.
   - **Warm B1–9 means:** `seconds=3.761s`, `execute_s=1.939s` (`caller_execute_s=1.143s`, `scan_ms=16.30ms/tick`), `outside_execute_s=1.822s`, `prepare_s=0.203s`, `admit_cpu_s=0.072s`, `mlx_peak_mib_max=3,949.9 MiB`, `alloc_max=3,015.4 MiB`, `driver_max=7,975.8 MiB`. Prewarm `118.73s`.
   - No `SPEED_GATE_BEST_WPS` ratchet (`261.69 < 266.57`).
+
+### Ordered byte chunks and reconstruction
+
+Based on `934309415e`. PartSpace supplies the original chunk addresses to
+the reader. Reset no longer rebuilds a spelling, resolves a name or creates
+a WORDS category. The compatibility adapter for explicitly supplied labels
+without percepts can still resolve a definition. Native intervals with
+missing parts cannot use that adapter.
+
+- `test_perceptual_chunking.py` checks ordered links after clearing the
+  input and restoring the table. The six cases include repeated and
+  reordered bytes, NUL, 0xff and UTF-8. NUL is a valid storage leaf here.
+  The sentence reader still masks omitted input. Padding tests check one
+  and three real leaves at zero tolerance.
+- A structural comparison of 43 XML files and the schema matched the
+  parent after deleting only the explicit `synthesis=meronomy` settings.
+  Old files specifying that value remain readable.
+- CPU `check_ring_parity.py --engine resident-cpu --rounds 32 --unexplained-mass --audit-sigma-steps 128`
+  gave exact sequential tick parity on both bricks in both modes, exit 0
+  (default trial 3795731859 and `--no-four-cortices` trial 1008331453).
+- On the parent and the branch, `test_explicit_word_read_after_composition`
+  had no next unit to forecast with an untaught cut. The test now uses
+  the ordinary learned segmentation fixture. The long native-form reset
+  test uses the supplied look/enqueue/done sequence to isolate intake and
+  reset from an intermittent unconsumed-transposition error in free parsing.
+  No fix for that separate parse error is claimed.
+- Final CPU selection with slow and large tests enabled passed 177/177
+  in 164.98 s across chunking, padding, native perception, admission,
+  attention, definitions, reset, state and checkpoint tests. Push gate,
+  document links, document covers and symbol access passed 188/188 in
+  29.98 s. No Metal throughput measurement for this change.

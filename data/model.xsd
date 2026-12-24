@@ -1169,19 +1169,11 @@
       <xs:element name="codebookRetire" type="xs:boolean" minOccurs="0"/>
       <xs:element name="codebookEmaDeadThreshold" type="xs:nonNegativeInteger" minOccurs="0"/>
       <xs:element name="codebookGrowthEpsilon" type="nonNegativeFloat" minOccurs="0"/>
-      <!-- wordLearning (formerly chunkingFrequency): controls active
-           lexicon growth. 0 = frozen codebook (training-time default);
-           >=1 = on first sight of a new word, insert it into the
-           lexicon and tag it as a part of the "words" symbol on the
-           meronomy. Only embed.py sets >0 at lexicon-build time. -->
+      <!-- Legacy ChunkLayer artifact setting. The live PartSpace
+           uses chunkPromotionThreshold and chunkPromotionMinLength. -->
       <xs:element name="wordLearning" type="xs:nonNegativeInteger" minOccurs="0"/>
-      <!-- Phase 4 of the analysis/synthesis dual-input plan (rev.
-           2026-06-09): the perceptual front-end knob is SYNTHESIS,
-           the bottom-up union of atoms into chunks/surface forms. It
-           was named ``<chunking>``; the legacy spelling is REJECTED
-           LOUDLY by the PartSpace reader (no silent aliasing).
-           ``analyse`` is accepted here only until Phase 4b moves the
-           meronymic analyzer to WholeSpace <analysis>. -->
+      <!-- Older models may explicitly name meronomy. There is no
+           algorithm switch. PartSpace chunks ordered byte sequences. -->
       <xs:element name="synthesis" minOccurs="0">
         <xs:simpleType>
           <xs:restriction base="xs:string">
@@ -1194,7 +1186,7 @@
            gets promoted into the trie + codebook (default 4).
            ``chunkPromotionMinLength`` is the minimum chunk length
            (in bytes) below which promotion never fires (default 2).
-           Both are ignored when chunking != "radix". -->
+           Chunk counts and minimum lengths apply to the byte store. -->
       <xs:element name="chunkPromotionThreshold"
                   type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="chunkPromotionMinLength"

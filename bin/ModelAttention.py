@@ -213,7 +213,7 @@ def native_word_poles(model, spans, forms, known):
     field = owner.cs_read_bank(owner.cs_lookup((ids, positions,
         getattr(ws.subspace.what, 'primitive_properties', None), raw, whole_spans), live_spans), keep=False)
     native = owner._cs_field_concept_ids[:field.shape[0]]
-    pool_words = fi.get('pool_word_ids')
+    pool_words = forms if torch.is_tensor(forms) else fi.get('pool_word_ids')
     if pool_words is not None:
         names, objects = owner.definitions.word_objects(native.device)
         result = word_object_poles(native, field, pool_words[:, :width], names, objects)
@@ -292,13 +292,8 @@ def stage_input(model):
             scene is not None for scene in (getattr(isp, '_scenes', None) or ())):
         return  # An absent text/scalar/scene field has no bracket to examine.
     owner=model._concept_owner()
-    from WordSurfaces import is_lexical_form
     native_ids=fi.get('native_indices',fi.get('indices'))
     native_spans=fi.get('native_part_spans',fi.get('part_spans'))
-    whole_space=getattr(model,'wholeSpace',None)
-    # Only a word reader stages previously unseen sensory witnesses here.
-    reads_words=bool(getattr(model,'_aligned_serial_word_mode',lambda:False)())
-
     native_spans_available = torch.is_tensor(fi.get('sentence_bytes')) and torch.is_tensor(fi.get('unit_spans'))
     if native_spans_available:
         from WordSurfaces import reading_forms
@@ -315,37 +310,17 @@ def stage_input(model):
         forms = texts
     else:
         intervals = fi.get('word_intervals') or ()
-        native_rows = property_bits = None
+        from ReadingMemory import complete_parts
+        native_rows = None
+        if torch.is_tensor(native_ids) and torch.is_tensor(native_spans):
+            native_rows = torch.cat((native_ids[..., None], native_spans.to(native_ids)), -1).tolist()
 
-        def found(b, w, form, lo, hi):
-            """Resolve a known name or record the native percept of an unnamed unit."""
-            word=owner.interpret.word_for_form(form)
-            if (word is not None or not reads_words or not is_lexical_form(form) or whole_space is None
-                    or not torch.is_tensor(native_ids) or not torch.is_tensor(native_spans)):
-                return word
-            nonlocal native_rows, property_bits
-            if native_rows is None:
-                native_rows = torch.cat((native_ids[..., None], native_spans.to(native_ids)), -1).tolist()
-            parts = [pid for pid, start, stop in native_rows[b] if pid >= 0 and lo <= start < stop <= hi]
-            if not parts:
-                return None
-            if native_spans_available:
-                if property_bits is None:
-                    from Spaces import _analysis_property_signature
-                    from WordSurfaces import reading_property_signatures
-                    lut, discard = _analysis_property_signature(whole_space, device=units.device)
-                    property_bits = reading_property_signatures(byte_surface, units, lut, discard).tolist()
-                bits = property_bits[b][w]
-                wholes = [row for row in range(min(int(whole_space.nVectors), 63)) if bits & (1 << row)]
-            else:
-                wholes = sorted(set(int(v) for v in whole_space.property_rows_for_bytes(form)))
-            return owner.interpret.lookup_word(parts, wholes, form=form)
         extents=[];known=[];identities=[];forms=[];concepts=[]
         # Delimiters can have explicit names like other units.
         # Keep the delimiter mask separately for the surface reading.
         for b in range(B):
             row=[];seen=[];row_ids=[];names=[];words=[]
-            vocabulary = {} if not native_spans_available else None
+            occurrences = {} if not native_spans_available else None
             for w in range(W):
                 text=str(texts[b][w]) if b<len(texts) and w<len(texts[b]) else ''
                 raw=text.encode('latin1','replace')
@@ -357,12 +332,17 @@ def stage_input(model):
                 form=raw.decode('latin1')
                 if not native_spans_available:
                     row.append((lo,hi) if raw else (0,0))
-                word = found(b, w, raw, lo, hi) if raw else None
+                if native_rows is None:
+                    # Explicit text-only adapters supply labels without percepts.
+                    # Never fall back to labels for an incomplete native cover.
+                    parts = raw
+                    word = owner.interpret.word_for_form(raw) if raw else None
+                else:
+                    parts = complete_parts(native_rows[b], lo, hi)
+                    word = owner.definitions.word(unit=parts) if parts else None
                 seen.append(word is not None);words.append(-1 if word is None else int(word))
                 if not native_spans_available:
-                    if form and form not in vocabulary:
-                        vocabulary[form] = w
-                    row_ids.append(vocabulary.get(form, -1))
+                    row_ids.append(occurrences.setdefault(parts, w) if parts else -1)
                 names.append(form)
             if not native_spans_available:
                 extents.append(row)
@@ -392,7 +372,7 @@ def stage_input(model):
         model._open_read=read_code_field(keys,live)
         unit_counts = live.sum(1)
         model._last_gist=(model._open_read*live[...,None]).sum(1)/unit_counts.clamp_min(1)[:,None]
-        poles=native_word_poles(model,spans,forms,known)
+        poles=native_word_poles(model,spans,concepts,known)
         model._attention_native_poles=poles
     # The admitted slab supplies the static storage bound. The longest
     # live sequence determines the actual allowance on device, including

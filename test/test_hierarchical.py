@@ -167,7 +167,7 @@ class TestNativePasses(unittest.TestCase):
         try:
             self.assertEqual(sum(isinstance(space, type(model.wholeSpace))
                                  for space in model.modules()), 1)
-            self.assertTrue(callable(model.perceptualSpace.synthesize_word_parts))
+            self.assertTrue(callable(model.perceptualSpace.chunk_parts))
             self.assertFalse(hasattr(model.perceptualSpace, 'sigmas'))
             for space in [model.wholeSpace]:
                 self.assertTrue(callable(space.compute_word_property_event))

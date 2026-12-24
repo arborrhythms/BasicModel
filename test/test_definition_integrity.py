@@ -38,7 +38,7 @@ def test_repeated_grounded_readings_do_not_create_lexical_concepts(tmp_path):
     words = ('00', '01', '10', '11')
     for _ in range(8):
         model.forward(x)
-        cs._commit_autobind_from_stash()
+        cs._finish_percept_input()
         model.End()
         assert not any(cs.word_concepts(word) for word in words)
 

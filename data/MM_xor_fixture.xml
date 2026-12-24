@@ -35,7 +35,6 @@
     <nDim>36</nDim>
     <nOutput>8</nOutput>
     <invertible>true</invertible>
-    <synthesis>meronomy</synthesis>
     <butterfly>false</butterfly>
   </PartSpace>
   <ConceptualSpace>

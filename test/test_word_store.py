@@ -125,10 +125,7 @@ def _build(tmp_path_factory):
     from configuration_fixtures import small_retained
     with small_retained('MM_ladder.xml') as path:
         xml = Path(path).read_text()
-    # Anchor on the REAL element (line-start indent) — the header
-    # comment also mentions <synthesis>meronomy</synthesis>.
-    anchor = "\n    <synthesis>meronomy</synthesis>"
-    assert anchor in xml
+    assert '<synthesis>' not in xml
     assert xml.count('<chunkPromotionThreshold>2</chunkPromotionThreshold>') == 1
     d = tmp_path_factory.mktemp("word_store")
     p = os.path.join(str(d), f"MM_word_store_{key}.xml")
@@ -183,11 +180,8 @@ def _basis_op_index(reducer):
 
 
 @pytest.mark.slow
-def test_one_to_one_recognition_registers_under_words(tmp_path_factory):
-    """Refined 1:1 (Alec): the part-aggregation (ONE promoted percept — the
-    trie's created word) must be EQUAL IN SPAN to the WS word-property
-    span. Multi-part runs and span mismatches do not register; first
-    sighting suffices."""
+def test_chunk_reconstruction_without_automatic_word_class(tmp_path_factory):
+    """A promoted chunk, byte run and partial cover all keep their exact extent."""
     m = _build(tmp_path_factory)
     cs = m.conceptualSpace
     store = m.perceptualSpace.percept_store
@@ -237,25 +231,19 @@ def test_one_to_one_recognition_registers_under_words(tmp_path_factory):
         ws, "_staged_analysis_spans",
         torch.tensor([[[0, 5], [6, 9], [15, 20]]], dtype=torch.long))
     try:
-        cs._maybe_autobind_words(
-            pid_2d, vec, word_groups=groups, tokens=None,
-            word_texts=[["zebra", "yak", "quix", "zebry"]],
-            tile_spans=tile_spans, percept_store=store)
+        m.perceptualSpace._forward_input = dict(indices=pid_2d, seed_event=vec,
+            word_groups=groups, tile_spans=tile_spans, percept_store=store)
+        cs._finish_percept_input()
     finally:
         object.__setattr__(ws, "_staged_analysis_spans", saved_spans)
-    reg = getattr(cs, "_recognized_words", {}) or {}
-    assert reg.get("zebra") == zebra_pid[0]
-    assert "yak" not in reg          # multi-part: the trie has no word yet
-    assert "quix" not in reg         # span mismatch: no WS property twin
-    assert "zebry" not in reg        # letters-part does not FILL the word
-    # Recognition classifies the form; no observed object was supplied.
-    # A_zebra rides Parts(WORDS); A_yak does not.
-    A_zebra = cs.interpret.word_for_form("zebra")
-    A_yak = cs.interpret.word_for_form("yak")
-    words_cid = cs._words_concept_id
-    parts = cs.concept_parts(words_cid)
-    assert ("sym", A_zebra) in parts
-    assert ("sym", A_yak) not in parts
+    assert not getattr(cs, '_recognized_words', {})
+    assert getattr(cs, '_words_concept_id', None) is None
+    assert cs.interpret.word_for_form('zebra') is not None
+    assert cs.interpret.word_for_form('yak') is None
+    assert [b''.join(store.bytes_for(pid) for pid in run)
+            for run in (zebra_pid, yak_pids, quix_pid, zebr_pid)] == [
+                b'zebra', b'yak', b'quix', b'zebr']
+    assert b''.join(store.bytes_for(i) for i in store.spell_out(b'zebry')) == b'zebry'
 
 
 @pytest.mark.slow

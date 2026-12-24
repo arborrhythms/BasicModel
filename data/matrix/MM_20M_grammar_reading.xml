@@ -58,7 +58,6 @@
     <nOutputDim>1024</nOutputDim>
 
     <invertible>true</invertible>
-    <synthesis>meronomy</synthesis>
     <!-- Promote a recurring word to a SINGLE percept after 2 sightings
          (default 4) so PS climbs to word-size parts inside the small xor
          dataset budget (mirrors MM_20M_xor; the round-trip decode needs the

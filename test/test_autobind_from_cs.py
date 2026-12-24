@@ -1,20 +1,4 @@
-"""Task G regression: the word autobind fires from ConceptualSpace, not
-PartSpace.
-
-After Task G the cross-space PS<->SS allocation that previously lived on
-``PartSpace._maybe_autobind_words`` (and called from
-``_embed_radix``) moved to ``ConceptualSpace._maybe_autobind_words``
-(called from ``cs.forward`` at stage 0). Verify:
-
-  * PartSpace no longer holds a back-ref to WholeSpace
-    (``wholeSpace_ref`` attribute absent).
-  * PartSpace no longer defines ``_maybe_autobind_words``.
-  * ConceptualSpace defines ``_maybe_autobind_words``.
-  * Each per-stage ConceptualSpace has a ``perceptualSpace_ref`` and a
-    ``terminalSymbolSpace_ref`` after BasicModel construction.
-  * The autobind on CS at stage 0 fires when invoked with a synthetic
-    pid grid + matching vec tensor.
-"""
+"""Perceptual chunks keep their bytes without automatic lexical concepts."""
 
 from __future__ import annotations
 
@@ -55,19 +39,12 @@ def _make_radix_model():
     return m
 
 
-class TestAutobindMovedFromPSToCS(unittest.TestCase):
-    """``_maybe_autobind_words`` lives on ConceptualSpace, not
-    PartSpace."""
-
-
-
-    def test_conceptualspace_defines_autobind(self):
-        from Spaces import ConceptualSpace
-        self.assertTrue(
-            hasattr(ConceptualSpace, '_maybe_autobind_words'),
-            "ConceptualSpace must define _maybe_autobind_words after "
-            "Task G.",
-        )
+class TestChunkOwnership(unittest.TestCase):
+    def test_no_automatic_word_class(self):
+        from Spaces import ConceptualSpace, PartSpace
+        for space in (ConceptualSpace, PartSpace):
+            self.assertFalse(hasattr(space, '_maybe_autobind_words'))
+            self.assertFalse(hasattr(space, '_register_recognized_word'))
 
     def test_each_cs_has_perceptual_and_terminal_ws_refs(self):
         m = _make_radix_model()
@@ -92,63 +69,32 @@ class TestAutobindMovedFromPSToCS(unittest.TestCase):
             )
 
 
-class TestAutobindFiresFromCS(unittest.TestCase):
-    """Calling ``cs._maybe_autobind_words`` directly admits a word form for
-    the supplied percept ids."""
-
-    def test_autobind_only_recognizes_a_declared_form(self):
+    def test_explicit_definition_survives_reset_without_taxonomy_growth(self):
         m = _make_radix_model()
-        ps = m.perceptualSpace
-        ps_store = ps.percept_store
-        # Use the FIRST conceptualSpace stage (stage_idx == 0) where the
-        # production autobind fires. NB: since the 2026-06-03 fullgraph
-        # refactor it fires from cs.Reset (sentence boundary), not mid-
-        # forward; this test calls _maybe_autobind_words directly, so it is
-        # unaffected by that relocation.
-        cs = m.conceptualSpaces[0]
-        # Insert a fresh percept on the PS store and grab its vector.
-        D = int(ps_store.dim)
-        seed = torch.zeros(D)
-        seed[0] = 0.7
-        pid = ps_store.insert(b"taskg_unique", init_vector=seed)
-        # Synthesize a [B=1, N=1] pid grid + [B=1, N=1, D] vec tensor.
-        pid_grid = torch.tensor([[pid]], dtype=torch.long)
-        vec_event = seed.view(1, 1, -1)
-        # Snapshot the SS taxonomy size before the call.
-        size_before = len(_concept_alloc_of(cs).word_forms)
-        extent = len(ps_store.bytes_for(pid))
-        cs.wholeSpace_ref._staged_analysis_spans = torch.tensor([[[0, extent]]])
-        for _ in range(8):
-            m.begin_reading()
-            cs._maybe_autobind_words(pid_grid, vec_event,
-                tile_spans=[[(0, extent)]], percept_store=ps_store)
-            self.assertEqual(len(_concept_alloc_of(cs).word_forms), size_before)
-            self.assertNotIn(pid, getattr(cs, '_recognized_words', {}).values())
-        form = ps_store.bytes_for(pid).decode()
-        cs.interpret.declare_word([pid], cs.wholeSpace_ref.property_rows_for_bytes(form), form=form)
-        cs._maybe_autobind_words(pid_grid, vec_event,
-            tile_spans=[[(0, extent)]], percept_store=ps_store)
-        self.assertGreater(len(_concept_alloc_of(cs).word_forms), size_before)
-        # The autobind set on CS should track the pid.
-        bound = set(getattr(cs, '_recognized_words', {}).values())
-        self.assertIsNotNone(bound)
-        self.assertIn(pid, bound,
-                      "autobind set on CS should track the newly-bound "
-                      "percept id")
+        cs, ps = m.conceptualSpaces[0], m.perceptualSpace
+        store = ps.percept_store
+        raw = b"taskg_unique"
+        pid = store.insert(raw, init_vector=torch.rand(store.dim))
+        for declared in (False, True):
+            if declared:
+                cs.interpret.declare_word([pid], cs.wholeSpace_ref.property_rows_for_bytes(raw),
+                                          form=raw.decode())
+            before = dict(_concept_alloc_of(cs).word_forms)
+            for _ in range(8):
+                ps._forward_input = dict(indices=torch.tensor([[pid]]), percept_store=store)
+                cs._finish_percept_input()
+            self.assertEqual(_concept_alloc_of(cs).word_forms, before)
+            self.assertEqual(store.bytes_for(pid), raw)
+            self.assertFalse(hasattr(cs, '_words_concept_id'))
+            self.assertEqual(cs.interpret.word_for_form(raw) is not None, declared)
 
-    def test_autobind_skips_negative_pids(self):
-        m = _make_radix_model()
-        cs = m.conceptualSpaces[0]
-        # All-sentinel pid grid should be a no-op (no SS rows added).
-        D = int(m.perceptualSpace.percept_store.dim)
-        pid_grid = torch.tensor([[-1, -1]], dtype=torch.long)
-        vec_event = torch.zeros(1, 2, D)
-        ws = m._concept_owner()
-        size_before = len(_concept_alloc_of(cs).word_forms)
-        cs._maybe_autobind_words(pid_grid, vec_event)
-        size_after = len(_concept_alloc_of(cs).word_forms)
-        self.assertEqual(size_before, size_after,
-                         "all-sentinel pid grid should be a no-op")
+    def test_padding_has_no_identity(self):
+        model = _make_radix_model()
+        cs = model._concept_owner()
+        model.perceptualSpace._forward_input = dict(indices=torch.tensor([[-1, -1]]))
+        before = _concept_alloc_of(cs).next_id
+        cs._finish_percept_input()
+        self.assertEqual(_concept_alloc_of(cs).next_id, before)
 
 
 if __name__ == "__main__":

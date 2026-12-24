@@ -23,9 +23,21 @@ def covered_units(ids, spans, units):
             & (~members | (lo[:, None] == required)).all(-1) & members.any(-1))
 
 
+def complete_parts(events, start, stop):
+    """Ordered store addresses for one fully exposed interval."""
+    parts = []
+    cursor = start
+    for pid, lo, hi in events:
+        if pid >= 0 and start <= lo < hi <= stop:
+            if lo != cursor:
+                return ()
+            parts.append(pid)
+            cursor = hi
+    return tuple(parts) if cursor == stop else ()
+
+
 def named_extents(model, percepts):
     """Annotate complete, visible native forms with existing names."""
-    from WordSurfaces import is_lexical_form
     ps, owner = model.perceptualSpace, model._concept_owner()
     ids, spans = percepts[:2]
     units = ps._forward_input.get('unit_spans')
@@ -55,18 +67,10 @@ def named_extents(model, percepts):
         parts = [(pid, lo, hi) for pid, lo, hi in events[b] if pid >= 0 and lo < hi]
         row = []
         for start, stop in limits:
-            members = [(pid, lo, hi) for pid, lo, hi in parts if start <= lo < hi <= stop]
-            if not members or members[0][1] != start or members[-1][2] != stop:
+            native = complete_parts(parts, start, stop)
+            if not native:
                 continue
-            if any(left[2] != right[1] for left, right in zip(members, members[1:])):
-                continue
-            native = [pid for pid, _, _ in members]
-            form = b''.join(ps.percept_store.bytes_for(pid) for pid in native)
-            if not is_lexical_form(form):
-                continue
-            word = owner.interpret.word_for_form(form)
-            if word is None:
-                word = owner.interpret.lookup_word(native, model.wholeSpace.property_rows_for_bytes(form), form=form)
+            word = owner.definitions.word(unit=native)
             row.append((start, stop, -1 if word is None else word))
         words.append(row)
     width = max(map(len, words), default=0)

@@ -36,7 +36,7 @@ def test_native_surface_dispatch_keeps_nested_counts_and_inverts(postposed):
             # Grammar receives the PS event, including the native where/when
             # band, not the narrower dictionary's what vector.
             row = torch.tensor([[bank.word_rows[raw]]])
-            form = model.perceptualSpace.synthesize_word_parts(
+            form = model.perceptualSpace.chunk_parts(
                 row, torch.ones_like(row, dtype=torch.bool),
                 torch.full_like(row, i)).reshape(-1)
             assert form.numel() == form_width

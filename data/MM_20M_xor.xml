@@ -5,7 +5,7 @@
 
        A sibling of MM_20M_legacy.xml that does supervised XOR with
        the MEREOLOGICAL analysis/synthesis pair:
-         - PartSpace  <synthesis>meronomy</synthesis>  (parts -> whole)
+         - PartSpace    (parts -> whole)
          - WholeSpace <analysis>meronomy</analysis>     (whole -> parts, the 1-x
            dual of the synthesizer)
        lexer resolves to raw under meronomy analysis, so use_byte_cursor=False
@@ -77,7 +77,6 @@
 
     <invertible>true</invertible>
     <butterfly>true</butterfly>
-    <synthesis>meronomy</synthesis>
     <!-- Promote a recurring word to a SINGLE percept after 2 sightings (default
          4) so PS climbs to word-size parts quickly: the "largest part" PS
          supplies becomes the word, matching the WS word-whole .where. -->

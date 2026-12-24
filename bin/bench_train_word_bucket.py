@@ -81,7 +81,7 @@ def _profile_peer_legs(torch, model, device, texts, repeats):
     property_weights = ws._staged_word_primitive_counts[:, 0, :, :]
 
     def ps_leg(ids, mask, offsets):
-        return (ps.synthesize_word_parts(ids, mask, offsets),)
+        return (ps.chunk_parts(ids, mask, offsets),)
 
     def ws_leg(weights):
         return (ws.compute_word_property_event(weights),)
@@ -132,7 +132,7 @@ def _profile_peer_legs(torch, model, device, texts, repeats):
             readout_coefficients=coefficients)
 
     def cs_sub_leg(ids, mask, offsets, weights, gate):
-        local_parts = (ps.synthesize_word_parts(ids, mask, offsets),)
+        local_parts = (ps.chunk_parts(ids, mask, offsets),)
         local_wholes = (ws.compute_word_property_event(weights),)
         return readout(local_parts, local_wholes, gate)
 

@@ -278,7 +278,7 @@ class TestPerceptStoreIntegration(unittest.TestCase):
     """
 
     def test_radix_config_builds_percept_store(self):
-        """MM_text.xml selects ``<synthesis>meronomy</synthesis>`` post-Stage-7
+        """MM_text.xml requires no reading selector
         and the constructed PartSpace must expose a PerceptStore.
         """
         import warnings
@@ -292,8 +292,8 @@ class TestPerceptStoreIntegration(unittest.TestCase):
             warnings.filterwarnings("ignore")
             m, _ = Models.BasicModel.from_config(cfg_path)
         ps_space = m.perceptualSpace
-        self.assertEqual(ps_space.synthesis_mode, "meronomy",
-                         "MM_text.xml should use the retained meronomy reading")
+        self.assertFalse(hasattr(ps_space, "synthesis_mode"))
+        self.assertTrue(callable(ps_space.chunk_parts))
         self.assertIsNotNone(ps_space.percept_store,
                              "radix-mode PartSpace must expose "
                              "self.percept_store")

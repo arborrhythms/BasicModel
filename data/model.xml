@@ -758,13 +758,7 @@
          (2026-06-09, asymmetric-VQ plan §7 task 7). PS is hardwired to "none"
          (continuous .event passthrough; percept prototypes live on the .what
          Embedding). Only WholeSpace carries a <codebook>. -->
-    <!-- Synthesis (bottom-up union) strategy: lexicon | bpe | mphf | byte/none | radix | meronomy.
-         Phase 4b default: lexicon (word resolution through the word
-         codebook - the closest surviving mode to the retired PS analyse;
-         the meronymic analyzer is ANALYSIS and lives on WholeSpace as
-         <analysis>meronomy). -->
-    <synthesis>meronomy</synthesis>
-    <!-- BPE merges per chunking pass (lexicon mode ignores this). -->
+    <!-- PartSpace chunks the input bytes and retains ordered spans for reconstruction. -->
     <wordLearning>2</wordLearning>
     <!-- Radix promotion: the count and the least length of a chunk. -->
     <chunkPromotionThreshold>3</chunkPromotionThreshold>

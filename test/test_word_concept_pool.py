@@ -97,6 +97,10 @@ def test_sentence_reads_a_native_form_without_a_word_concept(monkeypatch, text):
     from test_mm_xor import _fresh_model, _PROJECT
     from pathlib import Path
     model = _fresh_model(str(Path(_PROJECT) / 'data/XOR_grammar.xml'))[0]
+    # Exercise intake and reset on every occurrence independently of an
+    # untrained grammar's choice of binary reductions.
+    from reading_fixtures import take_no_rule
+    take_no_rule(model, monkeypatch)
     owner = model._concept_owner()
     with torch.no_grad():
         for _ in range(2):
@@ -106,8 +110,14 @@ def test_sentence_reads_a_native_form_without_a_word_concept(monkeypatch, text):
             fi = model.perceptualSpace._forward_input
             assert fi['pool_word_ids'].eq(-1).all() and fi['pool_concept_rows'].eq(-1).all()
             assert int(fi['word_part_mask'][0, 0].sum()) > 0
-            model.End()
-            model.dispatch_per_row_reset([True] * 4)
+            with monkeypatch.context() as patch:
+                def forbidden(*args, **kwargs):
+                    pytest.fail('reset repeated the spelling or name lookup')
+                patch.setattr(owner.interpret, 'lookup_word', forbidden)
+                patch.setattr(owner.interpret, 'word_for_form', forbidden)
+                patch.setattr('WordSurfaces.unit_texts', forbidden)
+                model.End()
+                model.dispatch_per_row_reset([True] * 4)
             model.perceptualSpace.admit_counted_forms()
     assert owner.interpret.word_for_form(text) is None
 

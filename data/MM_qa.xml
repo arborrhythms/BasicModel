@@ -80,7 +80,6 @@
     <nOutputDim>1044</nOutputDim>
 
     <invertible>true</invertible>
-    <synthesis>meronomy</synthesis>
   </PartSpace>
 
   <ConceptualSpace>
