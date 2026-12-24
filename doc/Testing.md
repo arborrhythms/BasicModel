@@ -20529,3 +20529,10 @@ Fast-forwarded `origin/codex/item09-cpu-overlap` (`14152ec855`) onto `origin/mai
   - **`STEADY` (`B1–B9`):** **`262.75 w/s`** (`8,859` w / `33.716 s`; overall **`255.11 w/s`** across `9,852` w / **`38.619 s`**)
   - `B1–B9` avg `exec=1.930 s`, avg `out=1.816 s`, max `mlx_pk=3,954.0 MiB`, max `alloc=3,014.5 MiB`, max `drv=8,992.9 MiB`
   - `SPEED_GATE_BEST_WPS` remains `266.57` (floor `253.24 w/s`).
+
+### ArborStudio Metal verification for `project()`, two-tick descent, discrimination, operator seats & MTM tree (`134e5c0251`, 2026-12-23)
+
+Ran on `ArborStudio.local` (`mps`, `MODEL_AMP=bf16`, `MODEL_COMPILE=none`, watermark `0.35/0.30`):
+
+- `.venv/bin/python -m pytest -q test/test_item09_projection.py test/test_item09_discrimination.py test/test_item09_operator_seats.py test/test_mtm_tree.py`: **`23 passed in 21.24s`** (`0` failures).
+- Covers explicit unary `project()` (`k:k`, zero `WorldReceipts` writes, waking `alpha = 0` isolation alongside projected stream, `symbolize(project(x))` / `imagine(project(x))`), two-tick static-shape separate-operand descent, discrimination checks, operator seat checks, and `MTM_TREE` traversal on Metal. Learned compound `interpret()` / `symbolize()` round-trips beyond explicit lexical definitions remain open.
