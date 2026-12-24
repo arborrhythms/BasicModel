@@ -178,3 +178,32 @@ def test_every_summit_bid_can_receive_terminal_credit_once(tmp_path, monkeypatch
         assert all(torch.isfinite(p).all() for p in critic.parameters())
     finally:
         model.End()
+
+
+def test_ascend_canopy_slice_matches_forward_when_top_order_differs_from_canopy():
+    cortex = Cortex(NS(rows=69, order_caps=(17, 0, 5, 47)))
+    cortex.canopy = 12
+    x = torch.rand(3, 69, 2)
+    prior = torch.rand_like(x)
+    encoded = NS(stm=None, tail=torch.rand(3, 8))
+    expected = cortex(x, prior, encoded)
+    got = cortex.finish(cortex.ascend(x, prior), encoded)
+    assert torch.equal(expected, got)
+
+
+def test_discrepancies_handles_empty_non_leading_order(monkeypatch):
+    import GraphPump
+    import SensoryField
+    observed = [torch.rand(2, 3, 4), torch.empty(0, 3, 4), torch.rand(1, 3, 4)]
+    expected = [torch.rand(2, 3, 4), torch.empty(0, 3, 4), torch.rand(1, 3, 4)]
+    monkeypatch.setattr(
+        SensoryField, 'top_down_errors',
+        lambda obs, exp, b: [o - e for o, e in zip(obs, exp)],
+    )
+    live = torch.tensor([True, False, True])
+    values = GraphPump.discrepancies(observed, expected, beta=0.1, live=live)
+    assert values.shape == (3, 3)
+    assert torch.equal(values[:, 1], torch.zeros(3))
+    assert torch.equal(values[1], torch.zeros(3))
+    assert (values[[0, 2], 0] > 0).all()
+    assert (values[[0, 2], 2] > 0).all()

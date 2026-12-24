@@ -101,10 +101,10 @@ def discrepancies(observed, expected, beta, live):
     """Global magnitudes at this encounter. The opening has no prior speaker."""
     from SensoryField import top_down_errors, world_weight
     errors = top_down_errors(observed, expected, b=world_weight(beta))
-    # A scalar-only encounter can have an empty order. There is no error peak.
-    if errors[0].numel() == 0:
-        return errors[0].new_zeros((live.shape[0], len(errors)))
-    values = torch.stack([e.abs().amax((0, 2)) for e in errors], -1)
+    values = torch.stack([
+        e.abs().amax((0, 2)) if e.numel() else live.new_zeros((live.shape[0],), dtype=e.dtype)
+        for e in errors
+    ], -1)
     return torch.where(live[:, None], values, 0.).detach()
 
 

@@ -94,6 +94,59 @@ def admission_order(met):
     return torch.argsort(address + (~met).to(torch.int32) * width, dim=-1)
 
 
+class _PingPongHostBuffers:
+    """Two alternating preallocated host/device buffer sets for MPS staging.
+
+    Alternating slots prevents consecutive tiles from aliasing the same
+    output tensors while avoiding per-tile host/device allocations.
+    """
+
+    def __init__(self):
+        self._slot = 0
+        self._host_in: list[list[torch.Tensor]] = [[], []]
+        self._dev_out: list[list[torch.Tensor]] = [[], []]
+
+    @staticmethod
+    def _ensure_list(bufs: list[torch.Tensor], specs, *, device) -> None:
+        if len(bufs) != len(specs):
+            bufs[:] = [torch.empty(s.shape, dtype=s.dtype, device=device) for s in specs]
+            return
+        for i, s in enumerate(specs):
+            dst = bufs[i]
+            if dst.shape != s.shape or dst.dtype != s.dtype or dst.device != device:
+                bufs[i] = torch.empty(s.shape, dtype=s.dtype, device=device)
+
+    def stage_inputs(self, slot: int, tensors) -> list[torch.Tensor]:
+        cpu = torch.device('cpu')
+        host = self._host_in[slot]
+        self._ensure_list(host, tensors, device=cpu)
+        needs_sync = False
+        for dst, src in zip(host, tensors):
+            if src.device.type == 'mps':
+                needs_sync = True
+            dst.copy_(src, non_blocking=True)
+        if needs_sync and hasattr(torch, 'mps') and hasattr(torch.mps, 'synchronize'):
+            torch.mps.synchronize()
+        return host
+
+    def stage_outputs(self, slot: int, results, device) -> list[torch.Tensor]:
+        dev = self._dev_out[slot]
+        self._ensure_list(dev, results, device=device)
+        for dst, src in zip(dev, results):
+            dst.copy_(src, non_blocking=True)
+        return list(dev)
+
+    def run(self, tensors, rate, keep, device):
+        slot = self._slot
+        self._slot ^= 1
+        host_in = self.stage_inputs(slot, tensors)
+        results = _observe_ordered(host_in, rate, keep)
+        return self.stage_outputs(slot, results, device)
+
+
+_MPS_PING_PONG = _PingPongHostBuffers()
+
+
 def observe_ordered(tensors, rate, keep):
     """Ordered member updates. The first five tensors carry between tiles.
 
@@ -101,12 +154,13 @@ def observe_ordered(tensors, rate, keep):
     few thousand units of some twenty operations on tensors of a few
     thousand elements. On Metal each operation costs more to issue than to
     compute, so there the whole recurrence runs on the host in the same
-    float32 arithmetic and its six results return to the device.
+    float32 arithmetic using alternating preallocated ping-pong staging
+    buffers and its six results return to the device.
     """
     device = tensors[0].device
     if device.type != 'mps':
         return _observe_ordered(tensors, rate, keep)
-    return [x.to(device) for x in _observe_ordered([x.cpu() for x in tensors], rate, keep)]
+    return _MPS_PING_PONG.run(tensors, rate, keep, device)
 
 
 def _observe_ordered(tensors, rate, keep):
