@@ -31,6 +31,17 @@ identifies tokens and has a separate purpose.
 
 ## MTM traversal
 
+**Read timing is the primary constraint.** Separate choosing `bind()`
+from using the resulting identity. In steady state the required order is
+
+`Descent(t) → Ascent(t+1) → MTM identity return → AC(t+1) → Summit(t+1)`.
+
+Use the returned cues and the committed chain membership. Reserving a
+bind seat alone does not establish a participant link. Downward projection
+through an older snapshot is optional and cannot substitute for this read.
+While orders rise, prepare only work independent of pending identity
+returns. Any affected AC result must wait or be recomputed before use.
+
 `BASICMODEL_MTM_TREE=1` attaches the active identity links to the ordinary
 four-cortex pump. The default remains off. Independent of AC folding,
 the implementation takes the snapshot at the end of sensory Ascent,

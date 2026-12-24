@@ -405,7 +405,9 @@ Both the standard schedule and the canonical **A / B / C `twoWayPump`** standard
 
 **MTM as temporary tree structure (experimental).** A lane can attach its active MTM identity chains to the conceptual graph for one round. Each chain is a shared parent with weighted participant edges. STM keeps its own WFF child addresses. Attention owns the links and synchronizes with LTM at brick boundaries. Neither attaching the links nor traversing them asserts permanent identity.
 
-- During Ascent each parent takes the maximum weighted incoming activity independently on each pole, including any valid bind seat as a direct cue. Return the weighted parent activity to its participants before Summit chooses. All parents read the same incoming evidence, so overlapping chains cannot cascade within this step.
+**Identity timing.** A `bind()` choice at Summit $t$ can supply evidence for the next read. After Descent $t$ and Ascent $t+1$, combine the returned evidence with the committed MTM links **before producing Attention Cortex** for $t+1$. The earlier choice cannot use its own write. The opening pass has no preceding descent in this sentence and may use already committed context.
+
+- At the end of Ascent each parent takes the maximum weighted incoming activity independently on each pole, including any valid bind seat as a direct cue. Return the weighted parent activity to its participants before AC selects surprise and canopy winners or gathers learned ports. All parents read the same incoming evidence, so overlapping chains cannot cascade within this step.
 - During Descent a named request can follow those same edges toward admitted participants. Use the request alone to drive this projection. An open look stays open. The projection affects the inverse and the next encounter, never the observed input of this tick.
 - Preserve one Ascent, one Summit choice and one Descent. A bind edit takes effect on the next attachment. See the [MTM traversal experiment](plans/2026-12-23-ascent-summit-and-tree-descent.md#mtm-traversal).
 

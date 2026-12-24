@@ -20232,3 +20232,15 @@ between lanes, mutation after attachment, padding and an open request.
   with the switch disabled (45.73 s). The live attachment test enables
   its own switch. Suite wall times are not throughput measurements.
   Push, link, cover and symbol checks passed 187/187 in 26.08 s.
+
+### Returning identity before AC
+
+The live four-cortex trace in [test_mtm_tree.py](../test/test_mtm_tree.py)
+checks consecutive ticks for both AC builders. After the previous
+`imagine`, the next `cognize` precedes identity coactivation, which in turn
+precedes `Cortex.forward` or `Cortex.ascend`. A separate local test runs
+`bind_round` and explicitly supplies a participant link to the reserved
+seat. The returned cue makes row 3 a surprise winner while the prior
+AC remains empty. This checks use of an existing link. It does not
+establish that training learns the link.
+CPU timing, push, documentation and symbol checks passed 192/192 in 43.70 s.

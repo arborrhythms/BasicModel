@@ -1,4 +1,5 @@
 """A lane's MTM links attach to the graph for one pump tick."""
+import pytest
 import torch
 from CognitiveState import CognitiveState
 from ConceptGeometry import Geometry
@@ -55,13 +56,15 @@ def test_downward_request_uses_tick_entry_links_and_one_expansion():
     assert torch.equal(run(request * 0, live)[0].squeeze(2), field)
 
 
-def test_live_tree_shares_one_attachment_without_another_pump(tmp_path, monkeypatch):
+@pytest.mark.parametrize('incremental', [False, True])
+def test_live_tree_shares_one_attachment_without_another_pump(tmp_path, monkeypatch, incremental):
     from Assessment import begin_echo_lesson
     from test_item18_expect import lesson
     from test_item17_places import nominate
     from MTMSuperposition import MTMTree
     import GraphPump
     monkeypatch.setenv('BASICMODEL_MTM_TREE', '1')
+    monkeypatch.setenv('BASICMODEL_INCREMENTAL_AC', str(int(incremental)))
     model = lesson(tmp_path, monkeypatch, 'look enqueue act done',
                    architecture_overrides={'fourCortices': 'true'})
     try:
@@ -69,23 +72,64 @@ def test_live_tree_shares_one_attachment_without_another_pump(tmp_path, monkeypa
         model.eval()
         nominate(model, ('alpha',))
         events = []
-        def watch(owner, name):
+        def watch(owner, name, label=None):
             original = getattr(owner, name)
             def traced(*args, **kwargs):
-                events.append((name, args[0] if owner is MTMTree else None))
+                events.append((label or name, args[0] if owner is MTMTree else None))
                 return original(*args, **kwargs)
             monkeypatch.setattr(owner, name, traced)
         watch(GraphPump, 'cognize')
-        watch(MTMTree, 'ascend')
+        watch(MTMTree, 'ascend', 'identity')
         watch(model, 'Summit')
+        watch(model.attention_network.cortex, 'ascend' if incremental else 'forward')
         watch(MTMTree, 'descend')
         watch(GraphPump, 'imagine')
         watch(model.mtm, 'summit_coactivate')
         model.understand(model.inputSpace.prepInput(['alpha']))
-        assert len(events) >= 10
-        assert [name for name, _ in events] == [
-            'cognize', 'ascend', 'Summit', 'descend', 'imagine'] * (len(events) // 5)
-        for at in range(0, len(events), 5):
-            assert events[at+1][1] is events[at+3][1]
+        # The whole-field builder runs inside Summit. The incremental
+        # builder runs before it. Both must consume the identity return.
+        build = ['ascend', 'Summit'] if incremental else ['Summit', 'forward']
+        tick = ['cognize', 'identity', *build, 'descend', 'imagine']
+        assert len(events) >= 2 * len(tick)
+        assert [name for name, _ in events] == tick * (len(events) // len(tick))
+        for at in range(0, len(events), len(tick)):
+            assert events[at+1][1] is events[at+4][1]
     finally:
         model.End()
+
+
+def test_carried_bind_cue_changes_the_next_ac_winner():
+    from types import SimpleNamespace as NS
+    from Attention import Attention
+    from AttentionRF import Cortex
+    from IdentityCredit import BindTargetCritic, bind_round, open_links
+
+    sup = MTMIdentitySuperposition(batch_size=1, bind_slots=3, width=5)
+    carry = open_links(sup.initial_loop_carry(1, width=5, device=torch.device('cpu'),
+                                              dtype=torch.float32), sup)
+    cortex = Cortex(NS(rows=64, order_caps=(32, 32)))
+    cortex.incremental = True
+    owner = NS(network=NS(cortex=cortex))
+    walk = NS(model=NS(expectation_beta=.1))
+    blank = CognitiveState.from_open(torch.zeros(1, 64, 2))
+
+    def prepare(tail):
+        cog = blank.with_bind_seats(tail)
+        return Attention.ascend(owner, walk, cog, tree=sup.attach(cog))
+
+    before, earlier = prepare(carry[0])
+    carry = bind_round(carry, BindTargetCritic(), torch.tensor([True]), torch.ones(1, 5),
+                       torch.zeros(1, sup.where_wires), torch.tensor([[1., 0.]]),
+                       torch.ones(1, dtype=torch.long), superposition=sup)
+    # Model the link to the new seat explicitly. Reserving a seat alone
+    # does not establish that a particular concept belongs to the chain.
+    sup.chain_active[0, 0] = True
+    sup.chain_bind_seat[0, 0] = 0
+    sup.part_valid[0, 0, 0] = True
+    sup.part_concept_row[0, 0, 0] = 3
+    sup.part_mass[0, 0, 0] = 1.
+    after, returning = prepare(carry[0])
+    assert not before.symbols.any() and not earlier[2].any()
+    assert after.symbols[0, 3].tolist() == [1., 0.]
+    assert (returning[2].view(-1, 4)[:, 2] == 4 / 64).any()
+    assert not blank.symbols.any()
