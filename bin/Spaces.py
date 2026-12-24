@@ -23304,11 +23304,39 @@ class WholeSpace(_BoundaryCut, nn.Module):
                  len(identity.added), identity.revision)
         if getattr(self, '_stamp', None) == stamp:
             return
+        from itertools import islice
         from WordIdentity import bit_stream, bytes_of, text_of
         width = identity.property_width
-        top = torch.ones(width, device='cpu')
-        bounds, holders = {}, {}
-        for raw, atoms in identity.words.items():
+        n_words = len(identity.words)
+        n_rows = len(identity.word_rows)
+        prev_words = getattr(self, '_indexed_words_len', 0)
+        prev_rows = getattr(self, '_indexed_rows_len', 0)
+        rebuild = (
+            getattr(self, '_stamp', None) is None
+            or getattr(self, '_words_id', None) != id(identity.words)
+            or getattr(self, '_width', None) != width
+            or n_words < prev_words
+            or n_rows < prev_rows
+        )
+        if rebuild:
+            self._top = torch.ones(width, device='cpu')
+            self._bounds = {}
+            self._holder_sets = {}
+            self._holders = {}
+            self._part_aliases = {}
+            self._holders_dirty = set()
+            self._dirty_bank_rows = set()
+            self._bank = None
+            prev_words = 0
+            prev_rows = 0
+        top = self._top
+        bounds = self._bounds
+        holder_sets = self._holder_sets
+        part_aliases = self._part_aliases
+        holders_dirty = self._holders_dirty
+        dirty_bank = self._dirty_bank_rows
+        new_words = identity.words.items() if rebuild else islice(identity.words.items(), prev_words, None)
+        for raw, atoms in new_words:
             container = identity.word_rows[raw]
             # Same sparse representation as the part axis, in its own width.
             cuts = list(bit_stream(raw, width)[:identity.ones])
@@ -23316,19 +23344,49 @@ class WholeSpace(_BoundaryCut, nn.Module):
                 if bytes_of(atom[1]) == raw:
                     continue
                 part = identity.atoms[atom]
-                holders.setdefault(part, set()).add(container)
-                if part not in bounds:
-                    bounds[part] = top.clone()
-                bounds[part][cuts] = 0
+                hset = holder_sets.get(part)
+                if hset is None:
+                    hset = set()
+                    holder_sets[part] = hset
+                hset.add(container)
+                bound = bounds.get(part)
+                if bound is None:
+                    bound = top.clone()
+                    bounds[part] = bound
+                    # If this part already has a stored chunk row from an earlier batch, alias it now.
+                    wrow = identity.word_rows.get(bytes_of(atom[1]))
+                    if wrow is not None and wrow != part:
+                        bounds[wrow] = bound
+                        holder_sets[wrow] = hset
+                        part_aliases.setdefault(part, []).append(wrow)
+                        holders_dirty.add(wrow)
+                        dirty_bank.add(wrow)
+                bound[cuts] = 0
+                holders_dirty.add(part)
+                dirty_bank.add(part)
+                aliases = part_aliases.get(part)
+                if aliases:
+                    holders_dirty.update(aliases)
+                    dirty_bank.update(aliases)
         # A stored chunk and its constituent seat have the same containers.
-        for raw, row in identity.word_rows.items():
+        new_rows = identity.word_rows.items() if rebuild else islice(identity.word_rows.items(), prev_rows, None)
+        for raw, row in new_rows:
             part = identity.atoms.get(('part', text_of(raw)))
-            if part in bounds:
-                bounds[row], holders[row] = bounds[part], holders[part]
-        self._top, self._bounds = top, bounds
-        self._holders = {row: tuple(sorted(values)) for row, values in holders.items()}
+            if part in bounds and row not in bounds:
+                bounds[row] = bounds[part]
+                holder_sets[row] = holder_sets[part]
+                part_aliases.setdefault(part, []).append(row)
+                holders_dirty.add(row)
+                dirty_bank.add(row)
+        if holders_dirty:
+            for row in holders_dirty:
+                self._holders[row] = tuple(sorted(holder_sets[row]))
+            holders_dirty.clear()
+        self._words_id = id(identity.words)
+        self._width = width
+        self._indexed_words_len = n_words
+        self._indexed_rows_len = n_rows
         self._stamp = stamp
-        self._bank = None
 
     def holders(self, identity, row):
         """Distinct proper containers of a native constituent row."""
@@ -23342,13 +23400,23 @@ class WholeSpace(_BoundaryCut, nn.Module):
     def stage(self, identity, parts):
         """Join whole bounds on the existing ordered cover, before the loop."""
         self._index(identity)
-        if self._bank is None or self._bank.device != parts.device:
-            last = max(max(identity.atoms.values(), default=-1),
-                       max(identity.word_rows.values(), default=-1))
-            bank = self._top.expand(last + 2, -1).clone()
+        last = max(max(identity.atoms.values(), default=-1),
+                   max(identity.word_rows.values(), default=-1))
+        needed = last + 2
+        dirty_bank = self._dirty_bank_rows
+        if self._bank is None or self._bank.device != parts.device or needed > len(self._bank):
+            bank = self._top.expand(needed, -1).clone()
             for row, bound in self._bounds.items():
                 bank[row] = bound
             self._bank = bank.to(parts.device)
+            dirty_bank.clear()
+        elif dirty_bank:
+            dirty = [r for r in dirty_bank if r < len(self._bank)]
+            if dirty:
+                idx = torch.tensor(dirty, dtype=torch.long, device=parts.device)
+                vals = torch.stack([self._bounds[r] for r in dirty]).to(parts.device)
+                self._bank.index_copy_(0, idx, vals)
+            dirty_bank.clear()
         valid = parts >= 0
         rows = torch.where(valid & (parts < len(self._bank) - 1), parts, -1)
         upper = self._bank[rows].masked_fill(~valid[..., None], 0).amax(-2)
