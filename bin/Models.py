@@ -14523,7 +14523,11 @@ class BasicModel(BaseModel):
         ``meronomy`` analysis is live; legacy cuts keep ``None``."""
         isp = getattr(self, "inputSpace", None)
         ws = getattr(self, "wholeSpace", None)
-        if isp is None or ws is None:
+        if isp is None:
+            return
+        if ws is None:
+            from Meronomy import percept_spans
+            isp._unit_span_fn = percept_spans
             return
         fn = None
         if (getattr(ws, "analysis_mode", "byte") == "meronomy"
@@ -14676,10 +14680,14 @@ class BasicModel(BaseModel):
             ps._physical_slots = getattr(self.inputSpace, '_sentence_slots', None) is not None
             ps._staged_unit_bytes = analysis_input
             if _ss is None and self.word_brackets and torch.is_tensor(analysis_input):
-                from Meronomy import percept_span_table
-                ps._staged_unit_spans = percept_span_table(ps._stem_bytes(analysis_input.shape[0]))
-            ps._staged_delimiter_values = (_ss.delimiter_values(analysis_input.device)
-                                           if hasattr(_ss, 'delimiter_values') else None)
+                from Meronomy import default_delimiter_values, percept_span_table
+                _spans_full = percept_span_table(ps._stem_bytes(analysis_input.shape[0]))
+                ps._staged_unit_spans = _spans_full
+                ps._staged_delimiter_values = default_delimiter_values(analysis_input.device)
+            elif hasattr(_ss, 'delimiter_values'):
+                ps._staged_delimiter_values = _ss.delimiter_values(analysis_input.device)
+            else:
+                ps._staged_delimiter_values = None
             if getattr(self, '_delivery_seated', None) is None and hasattr(ps, 'seat_bytes'):
                 # No delivery was seated before the sentence; its surfaces were read here.
                 ps.seat_bytes(getattr(self.inputSpace, '_analyse_surfaces', None) or ())

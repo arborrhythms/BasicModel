@@ -575,8 +575,11 @@ def read(model, bank, concepts):
     surface = model._staged_concepts_in
     surface = surface[:, 0] if surface.ndim == 3 else surface
     looked_at = bank.span.clamp(0, surface.shape[-1])
-    delimiting = (model.propertySpace.delimiter_values() if model.propertySpace is not None
-                  else torch.zeros(256, dtype=torch.bool, device=surface.device))
+    if model.propertySpace is not None:
+        delimiting = model.propertySpace.delimiter_values()
+    else:
+        from Meronomy import default_delimiter_values
+        delimiting = default_delimiter_values(surface.device)
     content = grammar_leaves(surface, looked_at, left, delimiter_spans(surface, looked_at, delimiting))
     # The delimiters read between two leaves ride the pair that joins them.
     ps = model.perceptualSpace

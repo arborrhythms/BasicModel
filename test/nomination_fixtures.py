@@ -26,8 +26,8 @@ def lexical_forms(model, texts):
         units = ws.unit_spans_of_bytes
         delimiter = ws.delimiter_values('cpu').tolist()
     else:
-        from Meronomy import percept_spans as units
-        delimiter = [False] * 256
+        from Meronomy import default_delimiter_values, percept_spans as units
+        delimiter = default_delimiter_values('cpu').tolist()
     forms = set()
     for text in texts:
         raw = text.encode('ascii', errors='replace')

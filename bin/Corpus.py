@@ -32,8 +32,8 @@ def admit_training_forms(model, texts, answers=(), *, split='train'):
         units = ws.unit_spans_of_bytes
         delimiter = ws.delimiter_values('cpu').tolist()
     else:
-        from Meronomy import percept_spans as units
-        delimiter = [False] * 256
+        from Meronomy import default_delimiter_values, percept_spans as units
+        delimiter = default_delimiter_values('cpu').tolist()
     forms=set()
     answers = tuple(answers)
     supplied = set(getattr(model, '_supplied_training_forms', ()))
