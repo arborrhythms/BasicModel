@@ -43,9 +43,9 @@ def test_independent_delayed_questions_keep_their_document_and_final_short_batch
     assert (data.train_input, data.source_addresses, data.text_answers, data.has_supervised_outputs) == old
 
 
-@pytest.mark.parametrize('restored_age, expected_exit', [(0., 1), (.7, 0)])
+@pytest.mark.parametrize('restored_age, expected_exit, ceiling', [(0., 1, .7), (.7, 0, .7), (.7, 0, None)])
 def test_gate_requires_clean_reload_and_keeps_training_disjoint(tmp_path, monkeypatch,
-                                                              restored_age, expected_exit):
+                                                              restored_age, expected_exit, ceiling):
     import os
     from Models import BaseModel
     import Teacher as module
@@ -86,17 +86,23 @@ def test_gate_requires_clean_reload_and_keeps_training_disjoint(tmp_path, monkey
         return students[-1], {}
 
     def assess(model, *, all_rows, through_age):
-        assert through_age == .7
+        assert through_age == ceiling
         assert not all_rows
         events.append('assess')
         age = restored_age if model is not students[0] else (.7 if model.trained else 0.)
         model.age.fill_(age)
-        return dict(age=age, rows=[dict(measure='one word', status='passed' if age else 'failed',
-                                        passed=8 if age else 0, total=8)],
-                    speed={'sentences_per_second': 3.})
+        rows = [dict(measure='one word', status='passed' if age else 'failed',
+                     passed=8 if age else 0, total=8)]
+        if age and ceiling is None:
+            rows.append(dict(measure='recognise a form', status='failed', passed=4, total=8))
+        return dict(age=age, rows=rows, speed={'sentences_per_second': 3.})
 
     def teach(model, cases, optimizer, *, previous_input):
-        assert previous_input and cases == early_lessons('train')['one word']
+        if not previous_input:
+            assert ceiling is None and cases == early_lessons('train')['recognise a form']
+            events.append('forms')
+            return
+        assert cases == early_lessons('train')['one word']
         events.append('teach')
         model.trained = True
 
@@ -115,9 +121,13 @@ def test_gate_requires_clean_reload_and_keeps_training_disjoint(tmp_path, monkey
     monkeypatch.setattr(Teacher, 'load_speech', staticmethod(lambda root: ['speech']))
     monkeypatch.setattr(Teacher, 'reinforce', staticmethod(lambda *a: events.append('reinforce') or {'ok': True}))
     output = tmp_path/'run'
-    assert main(['--gate', '--local-root', str(tmp_path), '--min-age', '.7',
+    options = ['--no-review'] if ceiling is None else ['--target', str(ceiling)]
+    assert main(['--gate', '--local-root', str(tmp_path), '--min-age', '.7', *options,
                  '--output', str(output)]) == expected_exit
-    assert events == ['assess', 'prepare', 'practice', 'teach', 'reinforce', 'assess', 'load', 'assess']
+    expected = ['assess', 'prepare', 'practice', 'teach', 'reinforce', 'assess', 'load', 'assess']
+    if ceiling is None:
+        expected += ['forms', 'reinforce', 'assess'] * 2 + ['load', 'assess']
+    assert events == expected
     assert json.loads((output/'report.json').read_text())['reinforcement'][0]['validation'] == {'ok': True}
     report = json.loads((output/'gate.json').read_text())
     assert report['achieved_age'] == restored_age
@@ -242,3 +252,22 @@ def test_age_audit_distinguishes_different_contexts_and_prompts():
     assert report['tasks'][1]['repeated_from_younger'] == 1
     assert len(report['conflicts']) == 1
     assert report['conflicts'][0]['presentation'] == [[], 'a', None]
+
+
+@pytest.mark.parametrize('floor, expected', [(None, 0), ('1.00', 0), ('1.5', 1)])
+def test_minimum_is_only_an_admission_floor(tmp_path, monkeypatch, floor, expected):
+    def educate(config, output, target, epochs, **kwargs):
+        assert target is None and kwargs['gate']
+        output.mkdir()
+        return dict(status='exhausted', speed=dict(sentences_per_second=1.),
+                    reload=dict(age=1., rows=[dict(measure='Felix', status='failed',
+                                                  passed=10, total=11)]))
+    monkeypatch.setattr(Teacher, 'educate_to_age', staticmethod(educate))
+    out = tmp_path / 'run'
+    args = ['--gate', '--output', str(out)]
+    if floor is not None:
+        args.extend(['--min-age', floor])
+    assert main(args) == expected
+    receipt = json.loads((out/'gate.json').read_text())
+    assert receipt['next_barrier'] == dict(age=1.5, measures=['Felix'], status='failed')
+    assert receipt['achieved_age'] == 1.

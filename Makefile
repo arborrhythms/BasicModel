@@ -118,8 +118,8 @@ compare : $(VENV_STAMP)
 test : $(VENV_STAMP)
 	BASICMODEL_DEVICE=cpu PYTHONPATH=bin $(VENV_PYTHON) test/test_report.py $(TEST_ARGS)
 
-# A fresh student must reproduce age 1.00 after reload. Pin the recipe
-# independently of MODEL and TRAIN_ARGS used by other targets.
+# Teach until progress stalls. Age 1.00 is the reload floor, not a ceiling.
+# Pin the recipe independently of MODEL and TRAIN_ARGS used by other targets.
 .PHONY: age_gate
 age_gate : $(VENV_STAMP)
 	PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 \

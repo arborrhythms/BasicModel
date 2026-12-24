@@ -1395,7 +1395,8 @@ class Teacher:
             raise ValueError('gate requires a fresh student and a positive batch size')
         from Models import BaseModel
         from data import Data
-        if target not in {age for age, _, _ in chart()} or epochs < 1:
+        if (target is None and not gate) or (target is not None and
+                target not in {age for age, _, _ in chart()}) or epochs < 1:
             raise ValueError('choose a measured target age and a positive epoch limit')
         if attention_heads is not None and attention_heads < 1:
             raise ValueError('attentionHeads must be positive')
@@ -1505,10 +1506,10 @@ class Teacher:
                     best = age
                     optimizer = model.getOptimizer()
                     model._optimizer = optimizer
-                    if age < target:
-                        report['first_unmet'] = next(row['measure'] for row in verified['rows']
-                                                     if row['status'] != 'passed')
-                if age >= target:
+                    unmet = next((r for r in verified['rows'] if r['status'] != 'passed'), None)
+                    if unmet:
+                        report['first_unmet'] = unmet['measure']
+                if (target is None and unmet is None) or (target is not None and age >= target):
                     report.pop('first_unmet', None)
                     record('passed')
                     break
@@ -2143,7 +2144,7 @@ def main(argv=None):
     parser.add_argument('--no-backprop', action='store_true', default=True, help='Local learning during age training and reload')
     parser.add_argument('--epochs', type=int)
     parser.add_argument('--target', type=float)
-    parser.add_argument('--min-age', type=float)
+    parser.add_argument('--min-age', type=float, help='reload admission floor only. Without --target, continue until stalled.')
     parser.add_argument('--review', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--batch-size', type=int, default=16)
     parser.add_argument('--lesson', type=Path, default=LESSON)
@@ -2168,8 +2169,8 @@ def main(argv=None):
                       help='teach and assess developmental/visual/exam stages with strict mastery gating')
     args = parser.parse_args(argv)
     age_run = args.gate or args.target is not None
-    if args.gate != (args.min_age is not None):
-        parser.error('--gate requires --min-age and vice versa')
+    if args.min_age is not None and not args.gate:
+        parser.error('--min-age requires --gate')
     if age_run and (args.resume_course or args.reading or args.cut_only or args.smoke or args.teach_stages or
                     (args.gate and args.resume_early)):
         parser.error('incompatible course or resume options for age training')
@@ -2253,12 +2254,12 @@ def main(argv=None):
         torch.set_num_threads(1)
         return int(not Teacher.pretrain_reading(args.model, args.lesson, args.output)['passed'])
     if age_run:
-        if args.gate and (args.min_age < 0 or not math.isfinite(args.min_age)):
+        if args.min_age is not None and (args.min_age < 0 or not math.isfinite(args.min_age)):
             parser.error('--min-age must be finite and nonnegative')
-        target = args.target if args.target is not None else args.min_age
+        target = args.target
         if target == 0 and args.gate:
             target = chart()[0][0]
-        if args.gate and target < args.min_age:
+        if target is not None and args.min_age is not None and target < args.min_age:
             parser.error('--target must cover --min-age')
         output = args.output or Path(tempfile.mkdtemp(prefix='teacher-'))/'run'
         start = time.monotonic()
@@ -2282,7 +2283,7 @@ def main(argv=None):
             return int(report['status'] != 'passed')
         certified = report.get('reload', {})
         age = certified.get('age')
-        passed = (age is not None and age >= args.min_age and
+        passed = (age is not None and (args.min_age is None or age >= args.min_age) and
                   report['status'] in ('passed', 'exhausted', 'missing lesson'))
         from AgeChart import next_barrier
         receipt = dict(achieved_age=age, min_age=args.min_age, passed=passed,
