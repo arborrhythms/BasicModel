@@ -21207,3 +21207,13 @@ property subspace. This separate fixture is still open.
 
 Final push, link, cover, symbol and while-loop gradient checks passed
 193 tests in 28.03 s.
+
+### Integration of `fix/wholespace-review` + `origin/codex/item09-closeout-opt-parity-cleanup` (2026-12-23)
+
+Merged `fix/wholespace-review` (`42aee0ba08`: `max_wholes=8` cap in `ConceptualSpace.add_enclosing_wholes` and symmetric `@wholeSpace.setter` with `__setattr__` dispatch ahead of `nn.Module`) and `origin/codex/item09-closeout-opt-parity-cleanup` (`b61707c3b6`) onto `int/codex-closeout` (`135c64efe9`).
+
+- Local CPU: `262 passed, 6 skipped, 0 failed in 197.91 s` (whole-space incremental, property gate, Item 0.9 Metal audit, admission, meronomy ladder, paired host, query phase fullgraph, push gate, doc links/covers, symbol access).
+- Live `ArborStudio.local` `make -o .venv/.installed-bin age_gate speed_gate` (`135c64efe9`, default `architecture.propertySpace=false`, `B=48, S=4`):
+  - `age_gate`: **PASS** (`achieved_age = 1.0`, `177.79 s`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `next_barrier: age 1.5 Felix 10/11`).
+  - `speed_gate`: **PASS** (**`STEADY 301.72 w/s`**, `+9.95 w/s` vs `291.77 w/s`, `291.89 w/s` overall, `9852` words in `33.752 s`, `0` graphs, `0` program_rebuilds, `0` mlx_rebuilds, `mlx_peak_mib = 3918.5`).
+  - `SPEED_GATE_BEST_WPS` remains `306.29` (`95%` floor `290.98 w/s`).
