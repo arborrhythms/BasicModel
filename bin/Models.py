@@ -19041,6 +19041,12 @@ class BasicModel(BaseModel):
         if ws is not None:
             positions, extents = ws.concept_evidence_layout(raw, int(ws.inputShape[0]))
             primitive = getattr(ws.subspace.what, 'primitive_properties', None)
+        elif torch.is_tensor(raw):
+            raw2 = raw[:, 0] if raw.ndim == 3 else raw
+            live_end = torch.where(raw2 != 0, torch.arange(raw2.shape[1], device=raw2.device) + 1, 0).amax(-1)
+            positions = None
+            extents = torch.stack((torch.zeros_like(live_end), live_end), -1).unsqueeze(1)
+            primitive = None
         else:
             positions, extents, primitive = None, None, None
         from PerceptProperties import uniform_spans
