@@ -53,7 +53,7 @@ def test_loop_reloads_before_advancing_and_stops_on_exhaustion(tmp_path, monkeyp
         return models[-1], {}
     monkeypatch.setattr(BaseModel, 'from_config', fresh)
     ages = iter([0., .7, .7, .7])
-    def assess(model, all_rows):
+    def assess(model, all_rows, through_age=None):
         age = next(ages)
         model.age.fill_(age)
         return dict(age=age, rows=[dict(status='failed', measure='recognise a form' if age else 'one word')])

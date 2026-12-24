@@ -174,7 +174,10 @@ def _native_answer_model(tmp_path, output_loop=False, *, concept_width=272, answ
     replacements = [(cs, native_cs), (ws, native_ws), (output, native_output)]
     if not answer_synthesis:
         replacements.append(("<answerSynthesis>true</answerSynthesis>", "<answerSynthesis>false</answerSynthesis>"))
-    m = _build_ladder_variant(tmp_path, "native_answer", replacements)
+    # The widths asserted below are the property tower's.
+    from property_wholes import property_wholes
+    with property_wholes():
+        m = _build_ladder_variant(tmp_path, "native_answer", replacements)
     m._tensor_peer_while_eager = True
     m._chart_compose_per_word = lambda: None
     m.synthesis_bindings = 0  # named percepts must not hide a dead answer operand

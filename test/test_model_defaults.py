@@ -12,7 +12,7 @@ SPACES = ('InputSpace', 'PartSpace', 'ModalSpace', 'ConceptualSpace',
 RETIRED = {'architecture.prediction', 'architecture.sparseReplace',
            'architecture.whatThinkingPrimitives',
            'architecture.training.answerLossWeight', 'architecture.training.predictNextLossWeight',
-           'conceptIds', 'lexer', 'chunking'}
+           'conceptIds', 'lexer'}
 # Absent, these are made from another key or from the codebook as built.
 DERIVED = {'architecture.sentenceProtocol', 'architecture.reasoningIterations',
            'architecture.truthSet', 'commitmentDecay', 'codebookEmaDeadThreshold'}

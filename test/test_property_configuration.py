@@ -4,6 +4,7 @@ import pytest
 import torch
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_configuration_without_property_element_binds_at_first_sentence(tmp_path, monkeypatch):
     from test_meronomy_ladder import _build_ladder_variant
     import util

@@ -37,10 +37,14 @@ def _build(cfg):
 
 
 def test_perceptualspace_class_removed():
-    """PS/WS/SS subclass Space directly; the thin base is gone."""
+    """PS/SS subclass Space directly; the thin base is gone. The property
+    tower adds the shared boundary cut, and structural wholes are an index
+    over PartSpace's chunks, not a Space."""
+    import torch
     assert not hasattr(Spaces, "PerceptualSpace")
     assert PartSpace.__bases__ == (Space,)
-    assert WholeSpace.__bases__ == (Space,)
+    assert Spaces.PropertySpace.__bases__ == (Spaces._BoundaryCut, Space)
+    assert WholeSpace.__bases__ == (Spaces._BoundaryCut, torch.nn.Module)
     from Language import SymbolSpace
     assert SymbolSpace.__bases__ == (Space,)
 

@@ -173,8 +173,9 @@ def test_all_spaces_have_single_arg_reverse():
     never reads forward bookkeeping.
     """
     import inspect
-    from Spaces import InputSpace, PartSpace, ModalSpace, ConceptualSpace, WholeSpace, OutputSpace
-    for cls in (InputSpace, PartSpace, ModalSpace, ConceptualSpace, WholeSpace, OutputSpace):
+    # Structural wholes (WholeSpace) are an index with no reverse; the property tower is the Space.
+    from Spaces import InputSpace, PartSpace, ModalSpace, ConceptualSpace, PropertySpace, OutputSpace
+    for cls in (InputSpace, PartSpace, ModalSpace, ConceptualSpace, PropertySpace, OutputSpace):
         sig = inspect.signature(cls.reverse)
         params = [p for name, p in sig.parameters.items() if name != "self"]
         assert len(params) == 1, (
