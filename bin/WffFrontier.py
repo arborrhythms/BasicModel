@@ -68,14 +68,11 @@ def take(bank, index):
     return bank[b.reshape(-1, *([1]*(index.ndim-1))), index]
 
 
-def initial(width, device=None, *, materialize=True):
+def initial(width, device=None):
     # Two endpoints of the operator code. Columns are the left, right,
     # product and unary coefficients. Start at the previous response.
-    endpoints = torch.tensor([[.5, .25, .25, .5], [.625, .125, .25, 1.]],
-                             device=device).unsqueeze(-1)
-    # Trainable coefficients need distinct storage. Fixed coefficients
-    # broadcast directly across the width in the native scan.
-    return endpoints.expand(2, 4, width).clone() if materialize else endpoints
+    return torch.tensor([[.5, .25, .25, .5], [.625, .125, .25, 1.]],
+                        device=device).unsqueeze(-1).repeat(1, 1, width)
 
 
 class Composer(torch.nn.Module):
@@ -91,7 +88,7 @@ class Composer(torch.nn.Module):
 
 def compose(left, right, code, pair, negate, weight=None):
     if weight is None:
-        weight = initial(left.size(-2), left.device, materialize=False)
+        weight = initial(left.size(-2), left.device)
     key = code.to(weight).clamp(0, 1)
     a, b, p, u = torch.lerp(weight[0], weight[1], key.unsqueeze(-2)).unbind(-2)
     binary = a[..., None]*left + b[..., None]*right + p[..., None]*(left*right)
@@ -402,14 +399,18 @@ def plain_frontier(composer, f, address, cache, reachable):
         # The public eager while_loop recompiles under Python dispatch
         # observers. Export once with independent placeholders, including
         # the weights. The loop stays a loop for any operator count.
-        examples = tuple(torch.empty_strided(t.shape, t.stride(), device=t.device, dtype=t.dtype)
-                         for t in args)
-        from WffKernel import cpu_compiler
-        native = (f.values.dtype in (torch.float32, torch.bfloat16) and f.weight.dtype == torch.float32
-                  and f.values.size(1) <= 256 and
-                  (f.values.device.type == 'mps' or
-                   (f.values.device.type == 'cpu' and cpu_compiler() is not None)))
-        graph = torch.export.export(_PlainFrontier(native), examples, strict=True).module()
+        # Export builds its own example tensors. Only the invocation on
+        # live arguments belongs in the enclosing resident page.
+        from RoundTensors import outside_page
+        with outside_page():
+            examples = tuple(torch.empty_strided(t.shape, t.stride(), device=t.device, dtype=t.dtype)
+                             for t in args)
+            from WffKernel import cpu_compiler
+            native = (f.values.dtype in (torch.float32, torch.bfloat16) and f.weight.dtype == torch.float32
+                      and f.values.size(1) <= 256 and
+                      (f.values.device.type == 'mps' or
+                       (f.values.device.type == 'cpu' and cpu_compiler() is not None)))
+            graph = torch.export.export(_PlainFrontier(native), examples, strict=True).module()
         object.__setattr__(composer, '_frontier', (signature, graph))
     else:
         graph = previous[1]

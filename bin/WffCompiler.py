@@ -102,7 +102,7 @@ def _write_column(bank, value, live, address):
     return bank
 
 
-def evaluate(request: Request, state: State, codes, capacity, pool=None, scorer=None, composer=None, write_if=None, superposition=None, prepared=None) -> Effects:
+def evaluate(request: Request, state: State, codes, capacity, pool=None, scorer=None, composer=None, write_if=None, superposition=None) -> Effects:
     """Only an explicit read or a well-formed close can produce effects."""
     from OrderContract import rule_id
     syntax = request.syntax
@@ -155,21 +155,12 @@ def evaluate(request: Request, state: State, codes, capacity, pool=None, scorer=
     f = Formula(links, op, tree[C.RULE] == rule_id('not'), valid, values, generation,
                 None if composer is None else composer.weight, (binding | project) if temporal is None else project)
     address = Address(target, generation)
-    # Reuse committed children privately. Understanding a target must still
-    # own its one public receipt and its one local composition witness.
-    work_cache = cache
-    if prepared is not None and temporal is None:
-        usable = (prepared.ready & ~cache.ready & valid & reachable & ~dirty
-                  & (generation == prepared.generation)[:, None]
-                  & (torch.arange(links.size(1), device=links.device) != target[:, None]))
-        work_cache = Cache(torch.where(usable[..., None, None], prepared.idea, cache.idea),
-                           cache.ready | usable, cache.generation)
     if (temporal is None and composer is not None and not torch.compiler.is_compiling()
             and not torch.is_grad_enabled() and not free(target)):
         from WffFrontier import plain_frontier
-        result = plain_frontier(composer, f, address, work_cache, reachable)
+        result = plain_frontier(composer, f, address, cache, reachable)
     else:
-        result = understand(f, address, work_cache, capacity=capacity, temporal=temporal,
+        result = understand(f, address, cache, capacity=capacity, temporal=temporal,
                             reachable=reachable)
     overflow = overflow | result.overflow
     publish = closing & result.complete & ~overflow
@@ -185,9 +176,6 @@ def evaluate(request: Request, state: State, codes, capacity, pool=None, scorer=
     # on its generation.
     result_cache = Cache(result.cache.idea, torch.where(live[:, None], result.cache.ready, state.cache.ready),
                          state.cache.generation)
-    if prepared is not None and temporal is None:
-        result_cache = Cache(torch.where(usable[..., None, None], cache.idea, result_cache.idea),
-                             result_cache.ready & ~usable, cache.generation)
     work = state._replace(cache=result_cache, pinned=pinned, published=published,
                         packet_overflow=state.packet_overflow | overflow,
                         overflow=overflow, statistics=state.statistics + stats,

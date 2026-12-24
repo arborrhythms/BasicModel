@@ -606,17 +606,14 @@ class Attention(nn.Module):
         from CognitiveState import CognitiveState
         return CognitiveState(**fields)
 
-    def ascend(self, walk, cognitive, descent=None):
+    def ascend(self, walk, cognitive):
         """Finalize conceptual orders after the last cross-order MTM contribution."""
         cognitive = walk.model.mtm.summit_coactivate(cognitive)
         fields = self.network.cortex.ascend(*cognitive.conceptual_fields(),
-            beta=walk.model.expectation_beta, alpha=float(getattr(walk.model, 'attention_alpha', 0.0)),
-            descent=descent)
-        if descent is None:
-            return cognitive, fields
-        return (cognitive, fields[0]), fields[1]
+            beta=walk.model.expectation_beta, alpha=float(getattr(walk.model, 'attention_alpha', 0.0)))
+        return cognitive, fields
 
-    def read(self, walk, cognitive, held_stack, leaf, inputs, open_rows, critic, ac=None):
+    def read(self, walk, cognitive, held_stack, leaf, inputs, open_rows, critic, ac=None, seats=None):
         """Coactivate the current field before the cortex reads it."""
         if ac is None:
             cognitive = walk.model.mtm.summit_coactivate(cognitive)
@@ -645,7 +642,13 @@ class Attention(nn.Module):
                                 alpha=float(getattr(walk.model, 'attention_alpha', 0.0)))
             if summit is not None:
                 field = net.encoding._geometry.take(inputs.current.transpose(0, 1))
-                contact, emphasis, heads = net.downward.read(hidden, field.transpose(0, 1), walk._downward_basis)
+                previous = None
+                if net.downward.heads > 1 and seats is not None:
+                    from Proprioception import SEATS
+                    previous = seats[:, SEATS:SEATS + net.field_width]
+                contact, emphasis, heads = net.downward.read(
+                    hidden, field.transpose(0, 1), walk._downward_basis, previous=previous,
+                    beta=walk.model.expectation_beta, alpha=float(getattr(walk.model, 'attention_alpha', 0.0)))
                 highlight = (heads, emphasis)
             else:
                 read = None if torch.compiler.is_compiling() else getattr(net, '_compiled_downward', None)
@@ -668,11 +671,6 @@ class Attention(nn.Module):
         peak = s.owner.select_concept(field, ascent[6], ascent[5], eligible,
                                       located=s.bank.native_width is not None)
         snapshot_tree = WffCompiler.view(grammar[2][0], carry.compilation.cache) if carry.compilation is not None else grammar[2][0]
-        if carry.pipeline is not None and carry.compilation is None:
-            # The ordinary menu has no precomputed type or reach tables.
-            # Preserve its lazy lookup instead of resolving the full arena.
-            cache = carry.pipeline.cache
-            snapshot_tree = (*snapshot_tree, None, None, cache.idea, cache.ready)
         step = incoming.turn.expand_as(active) if stream_carry is None else stream_carry[-1]
         leaf = GraphPump.propose(walk, ascent, peak, snapshot_tree, arrive[0],
                                  GraphPump.pump_time(walk.model, step))

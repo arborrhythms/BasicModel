@@ -18,7 +18,6 @@ class Pump(NamedTuple):
     # What the last pump found of each physical row, both lanes.
     sensed: torch.Tensor | None = None
     request: torch.Tensor | None = None
-    pipeline: object = None
 
     def mental_error(self, experience, live):
         """Experience already includes the returned gate. Zero requests owe nothing."""
@@ -35,8 +34,7 @@ class Pump(NamedTuple):
                     None if self.region is None else torch.where(mask[:, None], 0, self.region),
                     None if self.compilation is None else self.compilation.reset(mask),
                     None if self.sensed is None else torch.where(mask[None, :, None], 0., self.sensed),
-                    None if self.request is None else torch.where(mask[:, None, None], 0., self.request),
-                    None if self.pipeline is None else self.pipeline.reset(mask))
+                    None if self.request is None else torch.where(mask[:, None, None], 0., self.request))
 
 
 def opening_signals(model, walk, inputs, live):
@@ -287,7 +285,7 @@ def focus_field(field, focus, geometry, issuing, world):
     return source, delta.ne(0).any((0, 2))
 
 
-def apply(tick: Descent, request, compilation, pool=None, scorer=None, *, write_if=None, prepared=None):
+def apply(tick: Descent, request, compilation, pool=None, scorer=None, *, write_if=None):
     """Compile between ascent and descent. No grammar handle crosses this boundary."""
     import WffCompiler
     from IntensionProcess import apply as activate
@@ -297,7 +295,7 @@ def apply(tick: Descent, request, compilation, pool=None, scorer=None, *, write_
     composer = getattr(getattr(model, 'shared_encoding', None), 'wff_composer', None)
     identity = reader._walk_state.owner.mtm.superposition if scorer is not None else None
     effects = WffCompiler.evaluate(request, compilation, codes, model.wff_assignments, pool, scorer,
-                                   composer, write_if, identity, prepared)
+                                   composer, write_if, identity)
     if effects.witness is not None:
         from LocalLearning import local
         step = local(composer)

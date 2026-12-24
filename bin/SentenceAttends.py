@@ -1583,8 +1583,6 @@ class Attends:
         parallel = getattr(self.model, 'parallel_wff', False)
         from IntensionProjection import Inventory, Query, Examination
         projecting = getattr(self.model.attention.control, 'project_enabled', False)
-        import SentencePipeline
-        pipelined = getattr(getattr(s.attention_network, 'cortex', None), 'incremental', False)
         WffRound = WffCompiler = None
         if parallel or projecting:
             import WffRound, WffCompiler
@@ -1598,8 +1596,6 @@ class Attends:
                                      sensed=sensed)
         else:
             opening = GraphPump.opening(self.model, s, inputs, init_cur_live)
-        if pipelined:
-            opening = opening._replace(pipeline=SentencePipeline.start(grammar[2][0]))
         located = GraphPump.locate(self)
         if parallel or projecting:
             segments = stream_plan.max_packed if stream_plan is not None else 1
@@ -1814,20 +1810,12 @@ class Attends:
             inputs, ascent = self._pump_up(state, incoming, inputs, carry, grammar[2][0], cur_live,
                 None if stream_carry is None else stream_carry[0], active,
                 (carry.seed, place))
-            ac = wave = None
-            if pipelined:
-                entry = grammar[2][0]
-                composer = getattr(getattr(self.model, 'shared_encoding', None), 'wff_composer', None)
-                def descend_previous():
-                    return SentencePipeline.descend(carry.pipeline, entry, s.codebook_w, active,
-                                                    None if composer is None else composer.weight,
-                                                    single=not parallel)
-                if carry.compilation is None or carry.compilation.examination is None:
-                    ac, wave = self.model.attention.ascend(self, inputs.cognitive_state(
-                        tail_seats=_pool_tail_of(pool_carry), bind_slots=s.bind_slots), descend_previous)
-                else:
-                    # A simulated view can still replace the field at Summit.
-                    wave = descend_previous()
+            ac = None
+            if (getattr(getattr(s.attention_network, 'cortex', None), 'incremental', False)
+                    and (carry.compilation is None or carry.compilation.examination is None)):
+                # A simulated view can still replace the field at the Summit.
+                ac = self.model.attention.ascend(self, inputs.cognitive_state(
+                    tail_seats=_pool_tail_of(pool_carry), bind_slots=s.bind_slots))
             if observation is not None:
                 banks, observations = observation
                 for op in banks:
@@ -2150,8 +2138,7 @@ class Attends:
                                               active & terminal & accounted,
                                               torch.where(swapped, node, -1))
                 command, effects = GraphPump.apply(command, request, carry.compilation,
-                    pool_carry if bind_scorer is not None else None, bind_scorer, write_if=write_if,
-                    prepared=None if carry.pipeline is None else carry.pipeline.cache)
+                    pool_carry if bind_scorer is not None else None, bind_scorer, write_if=write_if)
                 if effects.pool is not None:
                     pool_carry = effects.pool
                 if local_costs and critic:
@@ -2221,11 +2208,7 @@ class Attends:
                 intent = (tree == names.index('visualize')) | (tree == names.index('imagine'))
                 span = STMChunks.gather(previous_stm[STMChunks.REGION], root.clamp_min(0))
                 region = torch.where((intent & (root >= 0))[:, None], span, region)
-            pipeline = None
-            if pipelined:
-                pipeline = SentencePipeline.commit(carry.pipeline, wave, entry, grammar[2][0], active)
             outgoing = GraphPump.Pump(expected, focus, motor_feedback, node=node, seed=seed.detach(), region=region,
-                                     pipeline=pipeline,
                                      compilation=compiled,
                                      sensed=torch.where(active[None, :, None],
                                                         ascent[5].values.detach().amax(2).to(carry.sensed),
@@ -3216,7 +3199,7 @@ class Attends:
                 conceptualize=(buffer.percepts >= 0).any(-1),
                 remember=((rooted & STMChunks.closed(held_stack,
                             under=(STMChunks.gather(held_stack[STMChunks.REACH], STMChunks.root(held_stack).clamp_min(0))
-                                   if len(held_stack) > STMChunks.REACH and held_stack[STMChunks.REACH] is not None else None), **open_cues(language)) & ~STMChunks.remembered(held_stack)
+                                   if len(held_stack) > STMChunks.REACH else None), **open_cues(language)) & ~STMChunks.remembered(held_stack)
                            & (rem_carry[0] < rem_carry[REM_VALID].shape[1]))
                           if rem_carry is not None else torch.zeros_like(rooted)),
             )
@@ -3282,7 +3265,7 @@ class Attends:
             state, rounds, inputs, held_stack, buffer, pool_carry, words_left, direct=leaf is not None)
         if concept_ready is not None:
             encoded, prepared, highlight, hidden = self.model.attention.read(
-                self, cognitive, held_stack, leaf, inputs, open_rows, critic, ac)
+                self, cognitive, held_stack, leaf, inputs, open_rows, critic, ac, seats=rounds.seats)
             net = s.attention_network
             if summit is not None:
                 if net.critic.forest and held_stack is not None and done_open is not None:

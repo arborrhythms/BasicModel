@@ -193,12 +193,11 @@ class Cortex(nn.Module):
         record = torch.cat((poles, address[..., None], strength[..., None]), -1)
         return torch.where(strength[..., None] > 0, record, 0.).flatten(1)
 
-    def ascend(self, current, prior, *, beta=0.1, alpha=0.0, descent=None):
+    def ascend(self, current, prior, *, beta=0.1, alpha=0.0):
         """Fold settled orders in physical address order, retaining a split patch."""
         from SensoryField import combine_top_down, world_weight
         patch = (self.rows + self.regions - 1) // self.regions
         fields, winners = [], []
-        wave = None
         addresses = self.read.rf_indices.flatten()
         slots = None
         start = 0
@@ -236,10 +235,6 @@ class Cortex(nn.Module):
                 if records.size(1) > 1:
                     winners.append(records[:, :-1])
                 winners.append(records[:, -1:])
-            if not start and descent is not None:
-                # Issue the independent prior tree wave between settled
-                # orders. Neither branch consumes the other's tensors.
-                wave = descent()
             start = stop
         records = torch.cat(winners, 1)
         records = torch.where(records[..., 3:] > 0, records, 0.)
@@ -250,8 +245,7 @@ class Cortex(nn.Module):
         canopy = self.select(full, mass, self.rows - self.canopy)
         gathered = slots.unflatten(1, (-1, K))
         learned = self.read.project(full.flatten(1), gathered=gathered)
-        ac = full, canopy, surprise, learned, gathered
-        return ac if descent is None else (ac, wave)
+        return full, canopy, surprise, learned, gathered
 
     def forward(self, current, prior, encoded, submit=None, active=None, *, beta=0.1, alpha=0.0):
         from SensoryField import combine_top_down, world_weight
@@ -348,21 +342,55 @@ class SummitHeads(Downward):
         raw = sigma_pi_read(self, hidden.float()).float().view(len(hidden), self.heads, -1)
         return raw[..., :-1].tanh(), raw[..., -1].sigmoid() * (self.orders - 1)
 
-    def project(self, idea, order, basis):
-        """Linear interpolation between adjacent orders. No winner across heads."""
+    def project_heads(self, idea, order, basis):
+        """Keep B and H separate through the interaction with perception."""
         levels = torch.arange(self.orders, device=order.device)
         mix = (1 - (order[..., None] - levels).abs()).relu()
         scores = torch.cat([(idea @ codes.T) * mix[..., i:i+1]
                             for i, codes in enumerate(basis)], -1)
-        return torch.stack((scores.relu(), (-scores).relu()), -1).amax(1).clamp_max(1.)
+        return torch.stack((scores.relu(), (-scores).relu()), -1).clamp_max(1.)
+
+    def project(self, idea, order, basis):
+        """One physical request, retaining both poles of all heads."""
+        return self.project_heads(idea, order, basis).amax(1)
+
+    def perceive(self, current, previous, basis, *, beta=.1, alpha=0.):
+        """Per-head state (experience, mental error) at the returning encounter."""
+        from SensoryField import blend_errors, world_weight
+        prior = previous.float().reshape(len(current), self.heads, self.dim + 1)
+        idea = prior[..., :-1] * 2. - 1.
+        order = prior[..., -1] * max(1, self.orders - 1)
+        request = self.project_heads(idea, order, basis)
+        # A cleared seat has no previous command. An untaught head can
+        # also issue a zero idea. Neither narrows the opening perception.
+        live = prior.ne(0).any(-1) & request.ne(0).any((-1, -2))
+        world = current.float()[:, None]
+        z, mental, _ = blend_errors(world, request, b=world_weight(beta), alpha=alpha)
+        return (torch.where(live[..., None, None], z, world),
+                torch.where(live[..., None, None], mental, 0.))
 
     def encode(self, idea, order):
         return torch.cat(((idea + 1.) * .5, order[..., None] / max(1, self.orders-1)), -1).flatten(1)
 
-    def read(self, hidden, current, basis):
+    def read(self, hidden, current, basis, *, previous=None, beta=.1, alpha=0.):
         with torch.autocast(hidden.device.type, enabled=False):
             idea, order = self.emit(hidden)
             focus = self.project(idea, order, basis)
+            if self.heads > 1 and previous is not None:
+                # Contact is local to a head. The next request cannot
+                # condition its own evidence or another head's read.
+                z, _ = self.perceive(current, previous, basis, beta=beta, alpha=alpha)
+                signed = z[..., 0] - z[..., 1]
+                pieces = signed.split([len(b) for b in basis], -1)
+                mass = torch.stack([x.abs().sum(-1) for x in pieces], -1)
+                centres = torch.stack([x @ b for x, b in zip(pieces, basis, strict=True)], 2)
+                centres = centres / mass.clamp_min(1.)[..., None]
+                levels = torch.arange(self.orders, device=order.device)
+                mix = (1 - (order[..., None] - levels).abs()).relu()
+                observed = mix * mass
+                level = (observed * levels).sum(-1) / observed.sum(-1).clamp_min(1.e-12)
+                contact = self.encode((mix[..., None] * centres).sum(2), level)
+                return contact, focus, self.encode(idea, order)
             # Observe the actual signed CS at each order, not a copy of the
             # command. Project once per order, without a B x V x D expansion.
             signed = current.float()[..., 0] - current.float()[..., 1]

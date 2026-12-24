@@ -205,7 +205,7 @@ class STMChunks:
 
     @staticmethod
     def types(state):
-        if len(state) > STMChunks.TYPES and state[STMChunks.TYPES] is not None:
+        if len(state) > STMChunks.TYPES:
             return state[STMChunks.TYPES].unbind(-1)
         from OrderContract import tree_types
         return tree_types(state)
