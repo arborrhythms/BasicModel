@@ -17821,6 +17821,11 @@ class BasicModel(BaseModel):
         self.world_model_inversion = TheXMLConfig.get("architecture.worldModelInversion", default=True)
         # Summit issues perception and motor commands alongside grammar.
         self.property_space = bool(TheXMLConfig.get("architecture.propertySpace", default=False))
+        from Expectation import unit as _unit
+        self.surprise_remember_threshold = _unit(
+            TheXMLConfig.get("architecture.surpriseRememberThreshold", default=1.0),
+            "surpriseRememberThreshold",
+        )
         self.rounds_per_unit = 2 if TheXMLConfig.get("architecture.fourCortices", default=True) else 4
         self.two_way_pump = (TheXMLConfig.get("architecture.twoWayPump", default=False)
                              or TheXMLConfig.get("architecture.fourCortices", default=True))

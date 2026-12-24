@@ -29,6 +29,7 @@
     <attentionHeads>1</attentionHeads>
     <fourCortices>true</fourCortices>
     <propertySpace>false</propertySpace>
+    <surpriseRememberThreshold>1.0</surpriseRememberThreshold>
     <twoWayPump>false</twoWayPump>
     <openingEverything>true</openingEverything>
     <viterbiCredit>true</viterbiCredit>

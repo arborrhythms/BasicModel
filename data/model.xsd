@@ -136,6 +136,12 @@
       <xs:element name="attentionHeads" type="xs:positiveInteger" minOccurs="0" default="1"/>
       <xs:element name="fourCortices" type="xs:boolean" minOccurs="0" default="true"/>
       <xs:element name="propertySpace" type="xs:boolean" minOccurs="0" default="false"/>
+      <xs:element name="surpriseRememberThreshold" minOccurs="0" default="1">
+        <xs:simpleType><xs:restriction base="xs:double">
+          <xs:minInclusive value="0"/>
+          <xs:maxInclusive value="1"/>
+        </xs:restriction></xs:simpleType>
+      </xs:element>
       <xs:element name="twoWayPump" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="openingEverything" type="xs:boolean" minOccurs="0" default="true"/>
       <!-- Debug hooks: the one file that records what the model did. Absent or empty: off. -->

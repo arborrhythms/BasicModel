@@ -9645,6 +9645,11 @@ class SymbolSubSpace(SubSpace):
             n_sym_rows = int(wholeSpace.outputShape[0])
         except (AttributeError, IndexError, TypeError):
             n_sym_rows = int(getattr(wholeSpace, 'nVectors', 0) or 0)
+        if n_sym_rows <= 0:
+            try:
+                n_sym_rows = int(conceptualSpace.outputShape[0])
+            except (AttributeError, IndexError, TypeError):
+                n_sym_rows = int(getattr(conceptualSpace, 'nVectors', 0) or 0)
         self._expectation_options = (dict(
             n_symbols=n_sym_rows,
             max_depth=int(getattr(self.__dict__.get('subspace'), 'max_depth', 256) or 256),

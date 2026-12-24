@@ -23281,8 +23281,8 @@ class WholeSpace(_BoundaryCut, nn.Module):
 
     def carrier(self, event):
         """Expose structural events to the eager reader using its normal carrier."""
-        if self.subspace is None:
-            shape = list(event.shape[-2:])
+        shape = list(event.shape[-2:])
+        if self.subspace is None or int(self.subspace.muxedSize) != int(event.shape[-1]):
             self.subspace = SubSpace(shape, shape)
         self.subspace.set_event(event)
         return self.subspace
@@ -23293,11 +23293,23 @@ class WholeSpace(_BoundaryCut, nn.Module):
         identity = getattr(ps.percept_store, 'identity', None)
         staged = getattr(ps, '_forward_input', None) or {}
         ids = staged.get('indices')
+        target_width = self.nWhat
+        if cs_out is not None and not cs_out.is_empty():
+            target_width = max(target_width, int(cs_out.materialize().shape[-1]))
+        else:
+            cs = getattr(self._model, 'conceptualSpace', None)
+            cs_sub = getattr(cs, 'subspace', None)
+            if cs_sub is not None and getattr(cs_sub, 'muxedSize', None):
+                target_width = max(target_width, int(cs_sub.muxedSize))
         if in_sub is not None and identity is not None and torch.is_tensor(ids):
             parts = ids[..., None] if ids.dim() == 2 else ids
-            return self.carrier(self.stage(identity, parts))
-        sample = in_sub if torch.is_tensor(in_sub) else cs_out.materialize()
-        return self.carrier(sample.new_zeros(sample.shape[0], 1, self.nWhat))
+            event = self.stage(identity, parts)
+        else:
+            sample = in_sub if torch.is_tensor(in_sub) else cs_out.materialize()
+            event = sample.new_zeros(sample.shape[0], 1, self.nWhat)
+        if event.shape[-1] < target_width:
+            event = torch.nn.functional.pad(event, (0, target_width - event.shape[-1]))
+        return self.carrier(event)
 
     def _index(self, identity):
         stamp = (id(identity.words), len(identity.words), len(identity.atoms),

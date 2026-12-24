@@ -2054,8 +2054,11 @@ class Attends:
                         composed_deq = dequeuing & ~known_base
                         inputs, buffer = self._field_step('apply', composed_deq, stm, inputs, buffer)
                     stm = STMChunks.dequeue(stm, leaving)
-                need_remember = (rem_carry is not None and ('remember' in enabled_tree)
-                                 and (active_trees is None or names.index('remember') in active_trees))
+                surprise_threshold = float(getattr(self.model, 'surprise_remember_threshold', 1.0))
+                need_remember = (rem_carry is not None and (
+                    ('remember' in enabled_tree and (active_trees is None or names.index('remember') in active_trees))
+                    or surprise_threshold < 1.0
+                ))
                 if need_remember:
                     rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_birth, rem_cover = rem_carry
                     # remember requires a closed root that it has not
@@ -2063,13 +2066,24 @@ class Attends:
                     # Otherwise it does nothing, and is charged as any
                     # operator whose precondition fails.
                     rem_cap = rem_valid.shape[1]
-                    chose_remember = tree == names.index('remember')
-                    remembering = (chose_remember & STMChunks.closed(stm, **open_cues(getattr(getattr(self.model, 'attention', None), 'control', None))) & ~STMChunks.remembered(stm)
+                    chose_by_chooser = ((tree == names.index('remember'))
+                                        if 'remember' in names else torch.zeros_like(active))
+                    if surprise_threshold < 1.0:
+                        from SensoryField import surprise_remember_gate
+                        forced_remember = surprise_remember_gate(
+                            ascent[5].values.detach().amax(2), carry.expected,
+                            surprise_threshold, active & (step > 0),
+                        )
+                    else:
+                        forced_remember = torch.zeros_like(active)
+                    remembering = ((chose_by_chooser | forced_remember)
+                                   & STMChunks.closed(stm, **open_cues(getattr(getattr(self.model, 'attention', None), 'control', None)))
+                                   & ~STMChunks.remembered(stm)
                                    & (rem_count < rem_cap))
                     clause = STMChunks.clause(stm)
                     if getattr(self.model.attention.control, '_typed_orders', False):
                         remembering &= admissible_clause(clause, stm[STMChunks.BLOCK_ENDS])
-                    remember_failed = chose_remember & ~remembering
+                    remember_failed = chose_by_chooser & ~remembering
                     root_vec = STMChunks.parse_read(stm[STMChunks.BUFFER], clause['root'].clamp_min(0))
                     joined = remember_clause(
                         rem_cover, root_vec, s.held[:, :int(s.owner.nVectors), :],

@@ -140,6 +140,16 @@ def truth_lane_errors(evidence, attention) -> TruthLaneErrors:
     )
 
 
+def surprise_remember_gate(evidence, attention, threshold, live) -> torch.Tensor:
+    """Force ``remember`` when ``mean(LuminosityError, ReconstructionError) > threshold``."""
+    threshold = float(threshold)
+    if threshold >= 1.0 or not evidence.numel():
+        return torch.zeros_like(live, dtype=torch.bool)
+    errors = truth_lane_errors(evidence, attention)
+    surprise = (0.5 * (errors.luminosity_error + errors.reconstruction_error)).amax((0, 2))
+    return live & (surprise > threshold)
+
+
 def world_weight(beta):
     """The world's weight ``b`` at which the rational blend with no
     attachment is ``I ((1 - beta) + beta O)``: ``(1 - beta) / beta``, and

@@ -67,3 +67,43 @@ def test_truth_discrepancies_shape_mask_and_empty():
 
 def test_summit_width_includes_four_discrepancy_scalars():
     assert summit_width(dim=8, heads=2) == (8 + 1) * 2 + 4
+
+
+def test_surprise_remember_gate_and_config_default():
+    from pathlib import Path
+    import tempfile
+    from Models import BaseModel
+    from SensoryField import surprise_remember_gate
+    from data import Data
+
+    # Shape is [V, B, 2] matching GraphPump.discrepancies / truth_discrepancies.
+    p = torch.tensor([[[0.8, 0.0], [0.2, 0.5]]])
+    live = torch.tensor([True, True])
+    assert not surprise_remember_gate(p, p, 0.1, live).any()
+
+    # Open attention A=(1,1) on P=(0.8,0.0): lum_err=(0,0), recon_err=(0.04,1.0), mean_max=0.5.
+    ev = torch.tensor([[[0.8, 0.0], [0.0, 0.0]]])
+    open_a = torch.tensor([[[1.0, 1.0], [0.0, 0.0]]])
+    assert torch.equal(
+        surprise_remember_gate(ev, open_a, 0.4, live),
+        torch.tensor([True, False]),
+    )
+    assert not surprise_remember_gate(ev, open_a, 0.6, live).any()
+    # Threshold >= 1.0 disables forcing entirely.
+    assert not surprise_remember_gate(ev, open_a, 1.0, live).any()
+    # Masked out by live=False.
+    assert not surprise_remember_gate(ev, open_a, 0.1, torch.tensor([False, False])).any()
+    # Empty tensor returns all-False.
+    assert not surprise_remember_gate(torch.empty(0, 2, 2), torch.empty(0, 2, 2), 0.1, live).any()
+
+    # Config default is 1.0 and custom XML threshold is parsed cleanly.
+    base = Path(__file__).resolve().parents[1] / 'data' / 'MM_early.xml'
+    xml = base.read_text().replace('<architecture>', '<architecture><surpriseRememberThreshold>0.35</surpriseRememberThreshold>')
+    with tempfile.NamedTemporaryFile('w', suffix='.xml') as f:
+        f.write(xml)
+        f.flush()
+        model, _ = BaseModel.from_config(f.name, data=Data())
+        try:
+            assert model.surprise_remember_threshold == 0.35
+        finally:
+            model.End()
