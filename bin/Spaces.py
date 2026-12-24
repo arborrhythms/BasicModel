@@ -11244,10 +11244,13 @@ class PartSpace(Space):
                     raw = bytes(spelling[:n])
                     native = identity.admit(raw, form_row=row)
                     dur_row = None
-                    if model is not None and getattr(model, 'wholeSpace', None) is not None:
+                    if model is not None:
                         owner = model._concept_owner()
                         owner.interpret._sync_identity(identity)
-                        dur_row = identity.basic.reserve(native, model.wholeSpace.property_rows_for_bytes(raw))
+                        ws = model.propertySpace
+                        wholes = (ws.property_rows_for_bytes(raw) if ws is not None
+                                  else self.enclosing_wholes(native))
+                        dur_row = identity.basic.reserve(native, wholes)
                     retired_row = identity.basic.retire_ephemeral_run(raw)
                     if retired_row is not None and owners:
                         with torch.no_grad():
