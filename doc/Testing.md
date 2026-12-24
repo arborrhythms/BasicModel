@@ -20948,3 +20948,15 @@ Applied lazy `Counter()` allocation in [QueryWork.py](../bin/QueryWork.py), hois
   - **Warm B1–9 means vs `efd0be46da`:** `outside_execute_s` `1.822 s → 1.814 s` (`-8 ms/brick`), `STEADY` `261.69 → 262.09 w/s` (`+0.39 w/s`), `execute_s=1.942s` (`caller_execute_s=1.155s`, `scan_ms=16.32ms/tick`), `prepare_s=0.203s`, `admit_cpu_s=0.071s`, `mlx_peak_mib_max=3,949.9 MiB`, `alloc_max=3,014.7 MiB`, `driver_max=7,983.4 MiB`. Prewarm `118.66s`.
   - Note: earlier `cProfile` attribution of `Counter.__init__` (`186 ms`) included async MPS wait time on the caller thread rather than pure Python allocation time; the unprofiled wall-clock gain was `8 ms/brick`.
   - No `SPEED_GATE_BEST_WPS` ratchet (`262.09 < 266.57`).
+
+### ArborStudio `propertySpace=false` Default + `PartSpace.enclosing_wholes` Gate Receipt (`3c63c75b11`, 2026-12-23)
+
+Flips `architecture.propertySpace` default from `true` → `false` (`data/model.xsd`, `data/model.xml`, `bin/Models.py`), adds `PartSpace.enclosing_wholes` (`bin/Spaces.py`) into `add_whole` when `PropertySpace` is disabled, adds `BasicPercepts` fallback to `self.native._basis` (`bin/BasicPercepts.py`), keeps durable `basic_percepts` reservation active via `enclosing_wholes` (`bin/Spaces.py:11247`), adds `Meronomy.default_delimiter_values`, and guards `Teacher.train_cut`, `Corpus.py`, `GroundedSequence.py`, `ModelAttention.py`, `ReadingMemory.py`, `WordSurfaces.py`, and `nomination_fixtures.py`.
+
+- **Local CPU verification:** `test_property_space_gate.py test_item09_projection.py test_item135_symbol_access.py test_wholespace_property_migration.py test_doc_links.py` → **`194 passed in 46.01s`** (plus CPU `one word` check: **`passed 4/4`**, `basic_len=72`).
+- **ArborStudio `make -o .venv/.installed-bin age_gate speed_gate`** (`mps bf16`, `0.35/0.30` watermark, `--four-cortices`, `MLX_MAX_FUSE_DISTANCE=8`, `BASICMODEL_MLX_SUPERSTEP=4`, `BASICMODEL_MLX_EVAL_EVERY=16`, `BASICMODEL_MLX_LAYOUT_CAPACITY=64`, `SPEED_GATE_PYTHONPATH=/private/tmp/arbor-mx:bin:test`): **`EXIT=0`**.
+  - **`age_gate`**: **PASS** — **`achieved_age=1.0`**, `speed=1.4323`, `chart_speed=4.9942`, `wall_seconds=168.34s` (**`-40.0s` / `-19.2%`** vs `208.36s`), **`next_barrier: age 1.5, measures: ["Felix"]`**.
+  - **`speed_gate`**: **PASS — NEW BEST `STEADY: 306.29 w/s`** (`8,859` words in `28.924s`, 9 bricks; **`+44.20 w/s` / `+16.9%`** vs `262.09 w/s`, **`+39.72 w/s`** above old record `266.57 w/s`; overall **`298.80 w/s`**, `9,852` words / `1,920` sentences in `32.972s`, `100.0%` word units). `0` graphs, `0` program rebuilds, `0` warm MLX rebuilds.
+  - **B0–B9 (w/s):** `360.75 / 330.04 / 309.59 / 303.04 / 317.79 / 301.75 / 313.90 / 307.98 / 278.57 / 298.16`.
+  - **Warm B1–9 means vs `ce19c3bc3b`:** `seconds=3.214s` (`-542 ms`), `outside_execute_s=1.319s` (**`-495 ms/brick`, `-27.3%`**), `execute_s=1.895s` (`caller_execute_s=1.116s`, `scan_ms=15.92ms/tick`), `prepare_s=0.188s`, `admit_cpu_s=0.098s`, `mlx_peak_mib_max=3,917.1 MiB`, `alloc_max=2,978.8 MiB`, `driver_max=7,973.4 MiB`. Prewarm `124.18s`.
+  - **Ratchet:** `SPEED_GATE_BEST_WPS` updated **`266.57 → 306.29`** in `Makefile` (`95%` floor = **`290.98 w/s`**).
