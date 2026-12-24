@@ -20536,3 +20536,192 @@ Ran on `ArborStudio.local` (`mps`, `MODEL_AMP=bf16`, `MODEL_COMPILE=none`, water
 
 - `.venv/bin/python -m pytest -q test/test_item09_projection.py test/test_item09_discrimination.py test/test_item09_operator_seats.py test/test_mtm_tree.py`: **`23 passed in 21.24s`** (`0` failures).
 - Covers explicit unary `project()` (`k:k`, zero `WorldReceipts` writes, waking `alpha = 0` isolation alongside projected stream, `symbolize(project(x))` / `imagine(project(x))`), two-tick static-shape separate-operand descent, discrimination checks, operator seat checks, and `MTM_TREE` traversal on Metal. Learned compound `interpret()` / `symbolize()` round-trips beyond explicit lexical definitions remain open.
+
+## Item 0.9 closeout experiments
+
+Base `4b01290a64`, branch `codex/item09-closeout-and-500ws`. No default changed.
+All CPU checks use `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test` and `.venv/bin/python`.
+
+### Attention, composition and identity
+
+* `abca9895b` removes the two BaseModel properties. Access control through
+  `attention.control` and the network through `attention.network`. Checkpoint
+  keys and the network cached in a walk have separate lifetimes. External
+  clients outside this repository must migrate too. `71ad545fe` removes two
+  unused key builders. Keep the standalone grammar adapters, `LanguageLayer`,
+  `SyntacticLayer`, `choose_generate` and `generate_unary_step`. They still
+  serve the router, syntax, lessons or generation. Keep Delimiter1 through
+  Delimiter16 until the positional flags and chooser embeddings have a
+  versioned migration. The two delimiter checkpoint tests exercise this.
+* `f18409ca0`, `test/test_item09_projection.py::test_learned_compound_round_trip_in_both_directions`.
+  Train the shared unary coefficients locally on 16 composed examples for
+  64 publications. Compile two new binary intersections with opposite unary
+  orders. Both initial readings attenuate both poles. After learning,
+  intermediate and returned STM ideas agree with the untouched compound
+  under the standard tensor check. No lexical entries, autograd or supplied
+  definitions. This tests the compiler's learned transfer, not acquisition
+  of new names or choice of grammar by a student.
+* `8ba7c8d7e` prepares frozen port addresses once per pump loop. Gather values
+  still follow the returning Ascent and the committed cross-order MTM return.
+  Reuse ends before port adoption. A simulated lane sees its hypothetical
+  reading at Summit and neither sends nor receives waking chain mass. The
+  waking peer's next encounter with the same evidence changes the winning
+  percept from row 1 to row 0 (0.75 versus 0.625). The isolated lane stays
+  at 0.50 versus 0.625. At `e8b80ce27`, 32/32 constructed active-chain lanes
+  match the ordinary return on AC, critic prices and grammar decisions.
+  `test/test_mtm_tree.py test/test_operator_catalogue.py` passed 42/42 in
+  34.83 s after restoring the missing unary project contract in both
+  inventories and the sentence production. No grammar rule changed.
+
+### ArborStudio measurements
+
+At `8ba7c8d7e`, one fresh shared trial and member stream file, B=48 S=4,
+four cortices, native MLX, bf16 AMP, high/low 0.35/0.30, superstep 4,
+evaluation every 16, fuse 8, capacity 64 and caches off. Four bricks per
+arm with prewarm and timeline. All arms match words, lane counts, lane
+rounds, schedule and input reconstruction on all four bricks. Each has
+2,963 warm words and zero warm graph, program and MLX rebuilds.
+
+| MTM tree | Incremental AC | Warm batch seconds | Steady w/s | Mean outside execution, s | Peak warm MLX MiB |
+|---|---|---:|---:|---:|---:|
+| off | off | 11.43017 | 259.23 | 1.92244 | 3516.09 |
+| on | off | 11.47149 | 258.29 | 1.92750 | 3520.90 |
+| on | on | 11.53573 | 256.85 | 1.93022 | 3532.65 |
+
+This short comparison does not establish GPU overlap, workload-wide active
+chain coverage or a speedup. Both switches remain off. The current WFF
+composer already combines both child ports and their product on the way up.
+`GraphPump.apply` publishes one masked vector before `imagine`. The explicit
+query path retains the idea until projection. No second merge or traversal
+was added.
+
+`test/bench_item09_boundary.py` on `f18409ca0` measures isolated medians
+over seven batches of 100 operations. B=48, 8192 rows, width 64, mixed
+publication masks. MPS projection plus application took 762.94 µs, versus
+686.42 µs with masking deferred until the final selection and bitwise equal
+outputs. At one application per sentence the saving alone cannot close the
+throughput gap. MLX 48×256 by 256×8 forward and local update with one sync
+per pair took 130.22 µs separately compiled, 129.77 µs together (both outputs
+exact), 134.82 µs with bf16 forward (maximum output and update errors
+0.257477 and 0.028404). This is a kernel probe. No mixed-precision scan
+change was promoted.
+
+`71ad545fe` reuses broadcast rung addresses and staged sentence layouts,
+and decodes only the what channel for field reversal. The existing
+[MemberCut prefetch experiment](#interbrick-cpu-overlap-and-shared-tree-probes)
+already dispatches ordered host work to a worker. It remains opt-in.
+The native executable cache still records a Python page to bind fresh
+storage, draws, mutations and sample counts. A shape-only cache could
+silently reuse the preceding brick. Remaining work includes explicit
+rebindable inputs and mutation records, compiling the opening and priming
+regions, and validating the complete ordered member recurrence.
+
+### CPU verification
+
+* `c225e4e91`, fresh `test/check_ring_parity.py --engine resident-cpu --rounds 32 --unexplained-mass --audit-sigma-steps 128`, new output path per run. Default trial 2910158914 and `--no-four-cortices` trial 3912166884 both exited 0 with exact sequential tick parity on both bricks.
+* The focused run covered hierarchy, phases, online and identity credit,
+  MTM tree, projection, four cortices, Attention, parallel WFF, reverse
+  gradients, percept banks, delimiters, catalogue, reciprocal naming,
+  reconstruction and slots. 170 passed, 3 catalogue failures in 482.97 s.
+  The three catalogue failures and the old raw terminal expectation
+  reproduced on `4b01290a64` (4/4 failed in 9.54 s). The catalogue and MTM
+  rerun above passed. The online-credit test now computes the exact
+  compressed terminal for each episode and checks equality.
+* 29/29 in 23.25 s for Item 0.9 Metal harness tests on CPU, batch sizing,
+  MemberCut recurrence and prefetch, Item 2.5 repair and presentation
+  memory. 25/25 in 13.58 s for superposition and triangulation, Stage 5
+  boundary, online credit, hierarchy and the compound test. Another 24
+  fresh compound trials passed. At `e943da04f`, hierarchy and online credit
+  passed 16/16 in 8.93 s including simultaneous motor and grammar targets.
+  These counts overlap.
+* Separately, `RUN_TRAINED=1` with `test/test_stage_models.py` produced
+  5 passes and 3 setup errors in 8.82 s. No producing lesson is registered
+  for the required stage_words, stage_sentences and stage_math artifacts.
+  No artifact was synthesized or waived.
+
+### Stage 5 close credit
+
+A full answer and a decision have different budgets. In a serial forest
+the final grammar command now receives one round's share of the compressed
+loss. An ordinary motor command retains the full return. A delegated option
+still pays its own addressed cost. Training credits a successful closed
+reservation separately. No action is forced. `93deb1025` tried converting
+successor bids into physical units and disturbed intake. A diagnostic
+default run resolved 0/32. `fa3c31aae` reverted that experiment and changed
+only the terminal allocation. `c225e4e91` also covers an unattached book.
+
+Run twice per reader from a frozen `c225e4e91` archive, using distinct
+paths outside the source tree and fresh random draws. Add
+`--no-four-cortices` to the training command for the second reader.
+
+```sh
+.venv/bin/python test/trace_done_credit.py --trace "$p.trace" --out "$p" \
+  --stage5 bind --epochs 1 --batch-size 4 --normalize-concepts \
+  --two-way-pump --unexplained-mass
+.venv/bin/python test/stage5_round_trace.py --summarize "$p.trace"
+```
+
+The trace wrapper runs the round trace in process and records every critic
+correction separately. Earlier baseline diagnostics saw 164/164 immediate
+stops or 1,148 extra measure actions on the default reader. One other-reader
+trial missed bind entirely. These diagnostics failed the end-of-run source
+immutability check during concurrent edits and are excluded from acceptance.
+
+All four completed with exit 0, 494 training documents, 52 held-out
+documents and 164 held-out sentences each. Each had 164 successful binds,
+164 immediately following done commands, zero failed operations, 32/32
+resolved and 16/32 correct. Trial numbers below are generated run IDs.
+
+| Reader | Trial | Reading order | Minimum actual bind lead | Training done labels | Target range |
+|---|---:|---|---:|---:|---|
+| Default | 2833255631 | join during intake | 0.006242815 | 3 | 0.02144–0.02244 |
+| Default | 2660056396 | join during intake | 0.008374857 | 3 | 0.02134–0.02223 |
+| Single | 234185005 | join during intake | 0.000188166 | 24 | 0.02171–0.02318 |
+| Single | 699739768 | read first | 0.000143794 | 37 | 0.02134–0.02322 |
+
+At `0f17b9dd5`, `--summarize` on these same traces reports
+`bind_choice_lead` separately. In the last trial, two steps after the
+last enqueue the reader was still joining roots. The original probe
+reported rank 25 and a minimum lead of −0.008274663 there. At selection
+the bid led every time. Action-budget tests passed 3/3 in 4.49 s.
+The actual-choice margin is conditional on choosing bind. Retain the
+sentence counts to detect a missed bind. No Failure B occurred here.
+Two default draws cannot establish its elimination. Antecedent choice
+remains at recency chance and stays outside the age-one assessment.
+
+### Acceptance and remaining performance gap
+
+On ArborStudio, `make -o .venv/.installed-bin age_gate speed_gate` used
+the installed environment, caches off, four cortices and a fresh trial
+override in SPEED_GATE_ARGS. The threshold stayed 253.24 w/s (95% of
+266.57). Each measurement covered 8,859 warm words over nine bricks and
+reported zero warm graph, program and MLX rebuilds.
+
+| Revision | Age | Seconds for age | Warm seconds | Steady w/s | Mean outside execution, s | Result |
+|---|---:|---:|---:|---:|---:|---|
+| 71ad545fe, superseded credit experiment | 1.00 | 202.3733 | 35.64346 | 248.54 | 2.01416 | speed failed |
+| f18409ca0, review training path | 1.00 | 202.0267 | 35.78345 | 247.57 | 2.02161 | speed failed |
+| f18409ca0, speed only with BASICMODEL_MEMBER_PREFETCH=1 | — | — | 35.69943 | 248.16 | 2.01264 | speed failed |
+
+Both age runs stopped at Felix, age 1.50. The combined make commands
+exited 2. The worker probe matched words, schedules and lane counts but
+differed in lane rounds and reconstruction, so its small difference is
+inconclusive. The review run averaged 1.95433 s inside execution and
+3.97594 s total, with 3949.89 MiB peak warm MLX and 7983.06 MiB peak
+reported driver allocation. At this work size 500 w/s allows 1.96867 s
+per brick. That leaves about 14 ms outside execution at today's scan
+speed. Both scan cost and boundary time need to fall. No ratchet or
+default change. Item 0.9 remains open.
+
+The live gate preceded the checkpoint-only production fix `b49a61b05`.
+Its new regression reproduced a 128-column projection left unchanged
+after the prefix migration. Both old and canonical keys now widen to
+256. Ten ownership, checkpoint, inverse audit and rule-flag tests passed
+in 10.68 s. After this fix both resident CPU parity commands above passed
+again on two bricks each (default 1553759238, single 3541191557).
+
+Final CPU guard suite at `0f17b9dd5` with the updated documentation
+passed 188/188 in 24.76 s. It covered `test_push_gate.py`,
+`test_doc_links.py`, `test_document_covers.py` and
+`test_item135_symbol_access.py`. The complete repository suite was
+collected during migration and was not run in full.
