@@ -731,6 +731,8 @@ def _answer(model, case, index, answers, inputs, state, *, timing=None, previous
 
 def _answers(model, cases, index, answers, inputs, state, *, timing, previous_input):
     from What import What
+    from AgeChart import sensory_question
+    cases = tuple(sensory_question(case) for case in cases)
     with preserved(model, state):
         data = model.inputSpace.data
         _sync_device(model)
@@ -748,7 +750,9 @@ def _answers(model, cases, index, answers, inputs, state, *, timing, previous_in
             questions = tuple(What.past(2*i + 1, prompt=c.prompt) for i, c in enumerate(cases))
         else:
             data.has_supervised_outputs = True
-            data.train_input = inputs
+            data.train_input = list(inputs)
+            for offset, case in enumerate(cases, index):
+                data.train_input[offset] = case.text
             data.text_answers = {'train': answers}
             questions = tuple(What.supervised(i, split='train', prompt=c.prompt)
                               for i, c in enumerate(cases, index))
@@ -781,13 +785,26 @@ def _xor_result(model, pairs=None):
     from AgeChart import xor_mse_bar
     with preserved(model):
         pairs = torch.tensor(pairs if pairs else [(0, 0), (0, 1), (1, 0), (1, 1)], dtype=torch.float32)
-        source = model.inputSpace.prepInput(list(pairs))
+        text_model = model.inputSpace.model_type == 'embedding'
+        # The chart assesses this student's ordinary modalities. Never borrow
+        # the separate numeric XOR model's weights or answers.
+        inputs = ([f'{int(a)} xor {int(b)}' for a, b in pairs.tolist()]
+                  if text_model else list(pairs))
+        source = model.inputSpace.prepInput(inputs)
         target = model.outputSpace.prepOutput([torch.tensor([v]) for v in (pairs[:, 0] != pairs[:, 1]).float().tolist()])
         batch, _ = model.runBatch(train=False, optimizer=None, batchSize=4, split='train',
                                   batch_override=(source, target))
         if batch is None or batch.outputPred is None:
             return dict(status='failed', returned=None)
-        actual = batch.outputPred.detach()
+        if text_model:
+            from Output import intensity
+            construction = getattr(model, '_last_answer_construction', None)
+            actual = None if construction is None else intensity(model, construction)
+            if actual is None:
+                return dict(status='failed', returned=None, reason='no scalar answer')
+            actual = actual.detach()
+        else:
+            actual = batch.outputPred.detach()
         if actual.numel() != 4:
             return dict(status='failed', returned=actual.tolist())
         mse = float((actual.reshape(4) - target.reshape(4).to(actual)).square().mean())
@@ -938,7 +955,7 @@ def assess_age(model, *, all_rows=True, through_age=None, synthetic_seed=None, s
         first = len(rows)
         for _, name, cases in group:
             if name == 'exclusive or':
-                result = (_xor_result(model, cases) if xor_model else
+                result = (_xor_result(model, cases) if xor_model or text_model else
                           dict(status='unavailable', reason='requires the two-input XOR presentation'))
             elif cases and text_model:
                 result = (_text_row(model, cases, previous_input=True) if name == 'one word'

@@ -12,6 +12,21 @@ class Question:
     context: tuple = ()
 
 
+def sensory_question(case):
+    """Present a legacy prompt as a real turn after its supplied context.
+
+    A multimodal statement retains its object on the question turn. The
+    desired answer is untouched and never contributes to either input.
+    """
+    if not case.prompt:
+        return case
+    from dataclasses import replace
+    source = (dict(case.text, text=case.prompt) if isinstance(case.text, dict)
+              else case.prompt)
+    context = case.context + ((case.text,) if case.text != source else ())
+    return replace(case, text=source, prompt=None, context=context)
+
+
 DATA = Path(__file__).resolve().parents[1] / 'data'
 
 
