@@ -63,6 +63,30 @@ def _memory_snapshot(device: torch.device) -> dict:
     return snap
 
 
+def _cut_cache_path(value):
+    """An empty CLI argument disables caching, including in child processes."""
+    return Path(value) if value else None
+
+
+def _load_cut_cache(whole, path):
+    """Load only a complete compatible snapshot; stale caches need calibration.
+
+    Validate before loading because load_state_dict can copy matching tensors
+    before raising for a different key or shape.
+    """
+    if not path.is_file():
+        return False
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    expected = whole.state_dict()
+    if not (isinstance(state, dict) and state.keys() == expected.keys()
+            and all(isinstance(state[key], torch.Tensor)
+                    and state[key].shape == value.shape
+                    for key, value in expected.items())):
+        return False
+    whole.load_state_dict(state)
+    return True
+
+
 def _build_model_and_data(model_path: Path, dataset: str, seed: int, cut_cache: Path | None = None):
     import util
     from Models import BaseModel
@@ -78,13 +102,11 @@ def _build_model_and_data(model_path: Path, dataset: str, seed: int, cut_cache: 
 
     def _ensure_cut(model):
         model._install_unit_span_fn()
-        if cut_cache is None or model.wholeSpace is None:
+        if cut_cache is None or cut_cache == "" or model.wholeSpace is None:
             return
         cache_path = Path(cut_cache)
         t_cut0 = time.perf_counter()
-        if cache_path.is_file():
-            state = torch.load(cache_path, map_location="cpu", weights_only=True)
-            model.wholeSpace.load_state_dict(state)
+        if _load_cut_cache(model.wholeSpace, cache_path):
             cut_source = f"loaded cache {cache_path}"
         else:
             words = ("the", "cat", "dog", "saw", "big", "red", "ball", "ran", "old", "man", "fox", "hat")
@@ -507,7 +529,7 @@ def main():
     ap.add_argument("--measure-bricks", type=int, default=3)
     ap.add_argument("--sentences-per-brick", type=int, choices=tuple(range(1, 17)))
     ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--cut-cache", type=Path, default=ROOT / "output/item1-2/cut_state.pt")
+    ap.add_argument("--cut-cache", type=_cut_cache_path, default=ROOT / "output/item1-2/cut_state.pt")
     ap.add_argument("--output", type=Path, default=None)
     ap.add_argument("--calibrate-only", action="store_true")
     ap.add_argument(
@@ -552,8 +574,7 @@ def main():
                 "--data", str(args.data),
                 "--seed", str(args.seed),
             ]
-            if args.cut_cache is not None:
-                cmd.extend(["--cut-cache", str(args.cut_cache)])
+            cmd.extend(["--cut-cache", "" if args.cut_cache is None else str(args.cut_cache)])
             sub_env = dict(os.environ)
             sub_env["MODEL_COMPILE"] = "none"
             proc = subprocess.run(cmd, env=sub_env, text=True, capture_output=True, check=True)
@@ -888,7 +909,7 @@ def main():
                 "--batch-size", str(batch_size),
                 "--warmup-bricks", "0",
                 "--measure-bricks", "1",
-                "--cut-cache", str(args.cut_cache),
+                "--cut-cache", "" if args.cut_cache is None else str(args.cut_cache),
                 "--seed", str(args.seed),
                 "--mode", m,
                 "--output", str(args.output),
@@ -923,7 +944,7 @@ def main():
                 "--data", args.data,
                 "--batch-size", str(batch_size),
                 "--warmup-bricks", str(gb_warmup),
-                "--cut-cache", str(args.cut_cache),
+                "--cut-cache", "" if args.cut_cache is None else str(args.cut_cache),
                 "--seed", str(args.seed),
                 *(["--sentences-per-brick", str(args.sentences_per_brick)] if args.sentences_per_brick else []),
                 *schedule_flags,
