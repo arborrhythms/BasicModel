@@ -6632,6 +6632,8 @@ class BasicModel(BaseModel):
         store = getattr(getattr(self, 'symbolSpace', None), 'ltm_store', None)
         if store is not None and hasattr(store, 'flush_pending_writes'):
             store.flush_pending_writes()
+        from GroundedSequence import release_indexicals
+        release_indexicals(self, keep_discourse=True)
         for space in self.spaces:
             if hasattr(space, 'End'):
                 space.End()
@@ -9202,6 +9204,8 @@ class BasicModel(BaseModel):
         """One bottom-up analysis pass returning its ``Understanding``."""
         execution = self._present_input_sentence(input_data, executor)
         understanding = self._capture_understanding(execution)
+        from GroundedSequence import bind_indexicals
+        bind_indexicals(self)
         self._last_understanding = understanding
         return understanding
 
@@ -16586,6 +16590,8 @@ class BasicModel(BaseModel):
         every Reset-capable space. Every Reset accepts the per-row
         signature now (the §8d legacy zero-arg fallback was removed).
         """
+        from GroundedSequence import release_indexicals
+        release_indexicals(self, streams=[b for b, flag in enumerate(hard_eos) if flag] if hard_eos else None)
         try:
             self._clear_recall_history(
                 [b for b, flag in enumerate(hard_eos) if flag]

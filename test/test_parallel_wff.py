@@ -634,3 +634,34 @@ def test_shared_publication_destination_and_projection():
         expected = (idea.transpose(1, 2) @ codes[:, :16].T).transpose(1, 2)
         expected = torch.where(publish[:, None, None], expected.to(current), 0.)
         assert torch.equal(projection(None, current, codes, idea, publish), expected)
+
+
+def test_parallel_wff_conjoins_multiple_remembers_via_s1_conjunction():
+    """Multiple remember() calls under parallel_wff link clauses via S1 conjunction nodes in STM."""
+    from Memory import STMChunks
+    from OrderContract import rule_id
+
+    B, N, D = 1, 8, 4
+    stm = STMChunks.empty(B, N, D)
+    stm, c1 = STMChunks.allocate_chunk(stm, torch.tensor([True]))
+    result = list(stm)
+    result[STMChunks.ROOTS] = torch.tensor([[int(c1), -1, -1, -1, -1, -1, -1, -1]])
+    result[STMChunks.DEPTH] = torch.tensor([1])
+    stm, c2 = STMChunks.allocate_chunk(tuple(result), torch.tensor([True]))
+    result = list(stm)
+    result[STMChunks.ROOTS] = torch.tensor([[int(c2), int(c1), -1, -1, -1, -1, -1, -1]])
+    result[STMChunks.DEPTH] = torch.tensor([2])
+    result[STMChunks.BUFFER][0, int(c1)] = torch.tensor([1., 0., 0., 0.])
+    result[STMChunks.BUFFER][0, int(c2)] = torch.tensor([0., 1., 0., 0.])
+    result[STMChunks.TRUTH][0, int(c1)] = torch.tensor([0.9, 0.1])
+    result[STMChunks.TRUTH][0, int(c2)] = torch.tensor([0.8, 0.2])
+    stm = STMChunks.mark_remembered(tuple(result), torch.tensor([True]))
+
+    conj_rule = rule_id('conjunction')
+    stm, conj_root = STMChunks.conjoin(stm, torch.tensor([True]), c1, c2, op_concept=42, rule=conj_rule, order=1)
+    assert int(STMChunks.root(stm)[0]) == int(conj_root[0])
+    assert int(stm[STMChunks.DEPTH][0]) == 1
+    assert stm[STMChunks.CHILDREN][0, int(conj_root[0])].tolist() == [int(c1), int(c2)]
+    assert int(stm[STMChunks.RULE][0, int(conj_root[0])]) == conj_rule
+    assert int(stm[STMChunks.OPERATOR][0, int(conj_root[0])]) == 42
+    assert torch.allclose(stm[STMChunks.TRUTH][0, int(conj_root[0])], torch.tensor([0.8, 0.2]))

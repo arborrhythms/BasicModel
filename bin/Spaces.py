@@ -13541,20 +13541,28 @@ class ConceptualSpace(Space):
                 store._external_memory = lambda: owner_ref()._closed_clause_store() if owner_ref() is not None else None
             for stores in self._local_stm._thought_stores:
                 stores.each(external)
+        mtm_cap = int(TheXMLConfig.space(section, "mtmCapacity"))
+        from architecture import WHERE_WIRES
+        from MTMSuperposition import MTMIdentitySuperposition
+        self.bind_links = MTMIdentitySuperposition(
+            batch_size=max(1, int(self.nStreams)),
+            bind_slots=min(8, max(2, mtm_cap)),
+            where_wires=WHERE_WIRES,
+            max_chains=min(16, max(4, mtm_cap)),
+            max_participants=8,
+            width=max(1, int(concept_dim)),
+        )
+        self.bind_links.forest_order = max(1, self._order_limit)
         if mtm is False:
             pass
         elif mtm is not None:
             object.__setattr__(self, '_mtm_ref', weakref.ref(mtm))
         else:
             from Memory import MediumTermMemory
-            self._local_mtm = MediumTermMemory(int(TheXMLConfig.space(
-                section, "mtmCapacity")), horizon=int(TheXMLConfig.space(
+            self._local_mtm = MediumTermMemory(mtm_cap, horizon=int(TheXMLConfig.space(
                 section, "mtmHorizon")), n_vectors=self.nVectors, field_width=int(self.outputShape[0]),
                 streams=self.nStreams, concept_dim=concept_dim)
             self._local_mtm._owner = weakref.ref(self)
-        links = getattr(self.mtm, 'bind_links', None)
-        if links is not None:
-            links.forest_order = max(1, self._order_limit)
         # CSLang is the ConceptualSpace-owned language transaction lane,
         # exposed as a property over ``self.stm`` (owner handle).
 
@@ -13823,6 +13831,8 @@ class ConceptualSpace(Space):
         dev = self._priming_seen.device
         self.stm.resize_streams(batch, device=dev)
         self.stm.reserve_sentence_seen_rows(seen_cap, batch=batch, device=dev)
+        if getattr(self, 'bind_links', None) is not None:
+            self.bind_links.resize_streams(batch, device=dev)
         if getattr(self, 'mtm', None) is not None and hasattr(self.mtm, 'resize_streams'):
             self.mtm.resize_streams(batch, device=dev)
         if self.percept_delay or self._delay_state('concept') is not None or self._delay_state('percept') is not None:

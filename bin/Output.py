@@ -124,6 +124,28 @@ def single_output(model, derivation, field):
     amounts = activity.amounts
     texts = tuple(bytes(row).rstrip(b'\0').decode('utf8', 'replace')
                   for row in surface[:, 0].detach().long().cpu().tolist())
+    from Understanding import MotorCortex
+    if isinstance(field, MotorCortex):
+        owner = model._concept_owner()
+        spoken = field.motor_activity.any(dim=(0, 2)).tolist()
+        sources = getattr(derivation, 'row_sources', ())
+        meanings = getattr(derivation, 'answer_meanings', ())
+        from GroundedSequence import indexical_form
+        updated = list(texts)
+        for row, text in enumerate(updated):
+            if text or row >= len(spoken) or spoken[row]:
+                continue
+            if row >= len(sources) or sources[row] != 'grounded' or row >= len(meanings) or not meanings[row]:
+                continue
+            refs = getattr(meanings[row][0], 'role_refs', ())
+            if not refs or refs[0] is None:
+                continue
+            obj = refs[0][1]
+            word_cid = owner.word_concept_of_object(obj)
+            form = (None if word_cid is None else owner.interpret.lexical_form(word_cid)) or indexical_form(model, obj, row)
+            if form:
+                updated[row] = form
+        texts = tuple(updated)
     return AnswerConstruction(actual=surface, derivation=derivation, byte_amounts=amounts,
         # No walk names concepts: the one output is the field's own reversal.
         concepts=surface.new_zeros(len(surface), 0, 1, dtype=torch.float32),
@@ -196,6 +218,23 @@ def intensity(model, construction):
                 felt = (weights * motor_levels(owner, atoms).to(weights)[:, None]).sum(0) / weights.sum(0).clamp_min(1.)
                 live = values.new_tensor(grounded, dtype=torch.bool) & (peak > 0)
                 values = torch.where(live.reshape_as(values), felt.to(values).reshape_as(values), values)
+        from ScalarPercepts import number
+        spoken_list = spoken.tolist()
+        for row, is_grounded in enumerate(grounded):
+            if not is_grounded or (row < len(spoken_list) and spoken_list[row]):
+                continue
+            meanings = getattr(construction.derivation, 'answer_meanings', ())
+            if row >= len(meanings) or not meanings[row]:
+                continue
+            concept = meanings[row][0].role_refs[0][1]
+            c_row = owner._concept_row_of(concept)
+            if c_row is None:
+                continue
+            percepts = owner.concept_percepts(c_row)
+            if len(percepts) == 1 and basic.is_value(percepts[0]):
+                val = number(basic.felt(percepts)).to(values)
+                values = values.index_copy(0, torch.tensor([row], device=values.device), val.reshape_as(values[row:row+1]))
+                spoken = spoken | (torch.arange(len(spoken), device=spoken.device) == row)
         return torch.where(spoken.reshape(-1, *([1] * (values.ndim - 1))), values, 0.)
     if not getattr(model, 'answers_intensity', False) or not len(values) or values[0].numel() != 1:
         return values

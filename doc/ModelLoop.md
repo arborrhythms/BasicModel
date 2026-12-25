@@ -147,7 +147,7 @@ Head roles: `bind`, `symbolize`, `pending` take `I1`; `surface` takes `I2`; `who
 S    → IDEA | REL
 IDEA → event | pending(IDEA)
      | add(IDEA, IDEA) | subtract(IDEA, IDEA) | multiply(IDEA, IDEA) | divide(IDEA, IDEA)
-REL  → part(S, S) | whole(S, S) | implies(S, S)
+REL  → part(S, S) | whole(S, S) | implies(S, S) | define(S, S)
      | overlap(S, S) | underlap(S, S) | complement(S, S) | connected(S, S)
      | internalIdentity(S, S) | externalIdentity(S, S) | referentialIdentity(S, S)
      | conjunction(REL, REL) | disjunction(REL, REL) | not(REL)

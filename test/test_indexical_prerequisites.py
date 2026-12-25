@@ -162,3 +162,84 @@ def test_the_object_keeps_its_name_after_sleep_and_reload(tmp_path):
         assert check(model) == expected
     finally:
         model.End()
+
+
+def test_this_and_that_bidirectional_symbol_grounding(tmp_path):
+    """Self is 0 at the origin; 'this' and 'that' name intensity values 1 and 2.
+
+    Tests both directions so we verify symbol grounding rather than just a sign:
+    1. Echo the name of the identity: intensity 1 -> 'this', intensity 2 -> 'that', 0 -> ''.
+    2. Identify the object given the name: 'this' -> 1.0, 'that' -> 2.0.
+    """
+    from Assessment import assess_math_examples
+    from probe_concept_movement import student
+    from pretrain_to_age import save_checkpoint, teach
+    from ScalarPercepts import declare
+    from SyntheticMath import Example
+
+    taught = [
+        Example('paired word and feeling', dict(text='this', scalar=1.0), None),
+        Example('paired word and feeling', dict(text='that', scalar=2.0), None),
+    ]
+    object_to_name = [
+        Example('object to name', dict(text='', scalar=1.0), 'this'),
+        Example('object to name', dict(text='', scalar=2.0), 'that'),
+        Example('object to name', dict(text='', scalar=0.0), ''),
+    ]
+    name_to_object = [
+        Example('name to object', 'this', 1.0),
+        Example('name to object', 'that', 2.0),
+    ]
+    path = tmp_path / 'this_that.ckpt'
+
+    def check(model):
+        model.answers_intensity = True
+        assert answers(model, object_to_name) == ['this', 'that', '']
+        records = assess_math_examples(model, name_to_object)
+        assert [r['correct'] for r in records] == [True, True], records
+
+    model = student(CONFIG, None)
+    try:
+        owner = model._concept_owner()
+        with torch.no_grad():
+            declare(owner, 0.0)
+            owner.admit_pending()
+        for _ in range(2):
+            teach(model, taught, None)
+        check(model)
+        save_checkpoint(model, path)
+    finally:
+        model.End()
+
+    model = student(CONFIG, path)
+    try:
+        check(model)
+    finally:
+        model.End()
+
+
+def test_define_in_stm_and_varied_is_corpus():
+    """'is' maps to WFF operator 'define' in STM with parallel WFF & MTM tree enabled,
+    and the varied indexical naming corpus spans distinct referents and names."""
+    from OrderContract import rule_id
+    from probe_concept_movement import student
+    from pretrain_to_age import teach
+    from TeachingMaterials import indexical_lessons, object_levels
+
+    assert rule_id('define') >= 0
+    names = ('Felix', 'Ciao', 'Aster')
+    levels = object_levels(names)
+    lessons = indexical_lessons(tuple(levels))['indexical_name']
+    premises = [case for case in lessons if case.task == 'paired word and feeling']
+    varied = [case for case in lessons if case.task == 'indexical_name']
+    assert len(varied) == 2 * len(names)
+    assert {case.answer for case in varied} == set(names)
+
+    model = student(CONFIG, None)
+    try:
+        assert model.attention.network.cortex.mtm_tree is True
+        for _ in range(2):
+            teach(model, premises, None)
+        assert answers(model, varied) == [case.answer for case in varied]
+    finally:
+        model.End()

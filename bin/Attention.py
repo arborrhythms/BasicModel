@@ -607,7 +607,10 @@ class Attention(nn.Module):
         return CognitiveState(**fields)
 
     def ascend(self, walk, cognitive, *, tree=None, routes=None):
-        """Finalize conceptual orders after the last cross-order MTM contribution."""
+        """Finalize conceptual orders after graph temporary-node spreading and MTM return."""
+        owner = walk.model._concept_owner() if hasattr(walk.model, '_concept_owner') else None
+        if owner is not None and getattr(owner, 'bind_links', None) is not None:
+            cognitive = owner.bind_links.spread(cognitive)
         cognitive = (walk.model.mtm.summit_coactivate(cognitive) if tree is None
                      else tree.ascend(cognitive))
         if not self.network.cortex.incremental:
@@ -619,6 +622,9 @@ class Attention(nn.Module):
     def read(self, walk, cognitive, held_stack, leaf, inputs, open_rows, critic, ac=None, seats=None):
         """Coactivate the current field before the cortex reads it."""
         if ac is None:
+            owner = walk.model._concept_owner() if hasattr(walk.model, '_concept_owner') else None
+            if owner is not None and getattr(owner, 'bind_links', None) is not None:
+                cognitive = owner.bind_links.spread(cognitive)
             cognitive = walk.model.mtm.summit_coactivate(cognitive)
         else:
             cognitive, fields = ac

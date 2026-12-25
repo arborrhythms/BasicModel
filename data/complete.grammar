@@ -71,6 +71,7 @@
       <rule orders="i j:j" sentence="S S:REL">O1 = part(I1, I2)</rule>
       <rule orders="i j:i" family="part" permutation="I2,I1" sentence="S S:REL">O1 = whole(I1, I2)</rule>
       <rule orders="i j:max(i,j)" clause="implies" sentence="S S:REL">O1 = implies(I1, I2)</rule>
+      <rule orders="i j:max(i,j)" predicate="operation:define" sentence="S S:REL">O1 = define(I1, I2)</rule>
       <rule orders="k:k" stm="field" sentence="REL:REL">O1 = not(I1)</rule>
       <rule orders="k:k" sentence="S:I1">O1 = non(I1)</rule>
       <rule orders="i j:max(i,j)" sentence="REL REL:REL">O1 = conjunction(I1, I2)</rule>

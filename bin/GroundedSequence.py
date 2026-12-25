@@ -46,16 +46,22 @@ def observed(model):
     scenes = model.inputSpace._scenes
     pixels = getattr(model.inputSpace, '_scene_value_reading', None)
     result = []
+    scalars = model.inputSpace._scalar_values
+    raw_sentences = getattr(model.inputSpace, '_last_sentences', None)
     for stream, (seats, mask) in enumerate(zip(concepts.tolist(), active.tolist(), strict=True)):
         words = [cid for cid, live in zip(seats, mask, strict=True) if live]
         scene = None if scenes is None else scenes[stream]
         cue = None
-        scalars = model.inputSpace._scalar_values
         if scalars is not None and scalars[stream] is not None:
             from ScalarPercepts import observed_atom
             atom = observed_atom(model, stream)
             row = owner._concept_allocator.brought.get(atom)
-            result.append(owner.concept_id_at_row(row) if not words and row is not None else None)
+            raw = '' if raw_sentences is None or stream >= len(raw_sentences) else str(raw_sentences[stream])
+            non_punct = [tok.strip('.,?!;:').lower() for tok in raw.split() if tok.strip('.,?!;:')]
+            from AssessmentStages import INDEXICALS, indexicals_in
+            only_indexicals = bool(non_punct) and all(tok in INDEXICALS for tok in non_punct)
+            indexical_question = '?' in raw and bool(indexicals_in(raw))
+            result.append(owner.concept_id_at_row(row) if (not words or only_indexicals or indexical_question) and row is not None else None)
             continue
         if len(words) == 1 and words[0] >= 0 and not scene:
             cue = words[0]
@@ -156,6 +162,98 @@ def record(store, point, cue):
     return store.row_name(row)
 
 
+def bind_indexicals(model):
+    """Bind perceived intensity objects to indexicals in the graph's temporary nodes."""
+    scalars = getattr(getattr(model, 'inputSpace', None), '_scalar_values', None)
+    raw_sentences = getattr(getattr(model, 'inputSpace', None), '_last_sentences', None)
+    if scalars is None or raw_sentences is None:
+        return
+    owner = model._concept_owner()
+    from AssessmentStages import indexicals_in
+    from ScalarPercepts import observed_atom
+    links = getattr(owner, 'bind_links', None)
+    bindings = owner.__dict__.setdefault('_indexical_bindings', {})
+    objects = owner.__dict__.setdefault('_indexical_objects', {})
+    slots_map = owner.__dict__.setdefault('_discourse_indexical_slots', {})
+    for stream, scalar in enumerate(scalars):
+        if scalar is None or stream >= len(raw_sentences):
+            continue
+        raw = str(raw_sentences[stream])
+        if '?' in raw:
+            continue
+        found = indexicals_in(raw)
+        if not found:
+            continue
+        atom = observed_atom(model, stream)
+        row = None if atom is None else owner._concept_allocator.brought.get(atom)
+        if row is None:
+            continue
+        obj = owner.concept_id_at_row(row)
+        if obj is None:
+            continue
+        stream_bindings = bindings.setdefault(stream, {})
+        stream_objects = objects.setdefault(stream, {})
+        stream_slots = slots_map.setdefault(stream, {})
+        for idx_word in found:
+            stream_bindings[idx_word] = obj
+            stream_objects[obj] = idx_word
+            if links is not None and stream < links.batch_size:
+                slot = stream_slots.get(idx_word, -1)
+                if slot < 0:
+                    slot = links._reserve_slot(stream)
+                    if slot >= 0:
+                        links._clear_slot(stream, slot)
+                        links.sigma_active[stream, slot] = True
+                        links.sigma_kind[stream, slot] = links.KIND_BIND
+                        stream_slots[idx_word] = slot
+                if slot >= 0:
+                    word_cid = owner.interpret.word_for_form(idx_word)
+                    word_row = None if word_cid is None else owner._concept_row_of(word_cid)
+                    rows_to_bind = [int(row)] + ([int(word_row)] if word_row is not None else [])
+                    for pos, c_row in enumerate(rows_to_bind[:links.max_members]):
+                        links.sigma_concept_row[stream, slot, pos] = c_row
+                        links.sigma_weight[stream, slot, pos] = 1.0
+                        links.link_valid[stream, slot, pos] = True
+
+
+def release_indexicals(model, *, keep_discourse=False, streams=None):
+    """Release discourse-local indexical bindings at close or document reset."""
+    owner = model._concept_owner() if hasattr(model, '_concept_owner') else None
+    if owner is None:
+        return
+    links = getattr(owner, 'bind_links', None)
+    slots_map = owner.__dict__.get('_discourse_indexical_slots') if keep_discourse else owner.__dict__.pop('_discourse_indexical_slots', None)
+    if links is not None and slots_map:
+        for stream, word_slots in list(slots_map.items()):
+            if streams is not None and stream not in streams:
+                continue
+            if stream < links.batch_size:
+                for slot in word_slots.values():
+                    if 0 <= slot < links.bind_slots:
+                        links._clear_slot(stream, slot)
+            if keep_discourse:
+                word_slots.clear()
+    if keep_discourse:
+        return
+    if streams is None:
+        owner.__dict__.pop('_indexical_bindings', None)
+        owner.__dict__.pop('_indexical_objects', None)
+    else:
+        for key in ('_indexical_bindings', '_indexical_objects'):
+            mapping = owner.__dict__.get(key)
+            if mapping:
+                for stream in streams:
+                    mapping.pop(stream, None)
+
+
+def indexical_form(model, obj, stream):
+    """Return the discourse-bound indexical form for ``obj`` on ``stream``, if any."""
+    owner = model._concept_owner() if hasattr(model, '_concept_owner') else None
+    if owner is None:
+        return None
+    return owner.__dict__.get('_indexical_objects', {}).get(stream, {}).get(obj)
+
+
 def answer(model, cue, like, stream):
     """Resolve an isolated naming cue through the stored reciprocal columns."""
     if cue is None:
@@ -163,8 +261,15 @@ def answer(model, cue, like, stream):
     owner = model._concept_owner()
     if cue in owner._word_definition_ids():
         obj = owner.interpret.referent(cue, batch=stream)
+        if obj is None:
+            form = owner.interpret.lexical_form(cue)
+            if form is not None:
+                obj = owner.__dict__.get('_indexical_bindings', {}).get(stream, {}).get(form.lower())
     else:
-        obj = cue if owner.word_concept_of_object(cue) is not None else None
+        if owner.word_concept_of_object(cue) is not None or indexical_form(model, cue, stream) is not None:
+            obj = cue
+        else:
+            obj = None
     if obj is None:
         return None
     from Meaning import ConceptualMeaning

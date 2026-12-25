@@ -328,7 +328,7 @@ def test_model_loop_inventory_matches_complete_grammar_and_chooser():
     assert rules('Synthesize') == rules('Analyze') == table['Percept synthesis and analysis']
     accepted_generate = set(("conjunction disjunction symbolize interpret part whole implies not non "
                              "lift lower add subtract multiply divide modifier surface swap marker").split())
-    accepted_compose = accepted_generate | set("project overlap underlap complement connected internalIdentity externalIdentity referentialIdentity sign bind measure pending".split())
+    accepted_compose = accepted_generate | set("define project overlap underlap complement connected internalIdentity externalIdentity referentialIdentity sign bind measure pending".split())
     assert rules('compose') == accepted_compose
     assert rules('generate') == accepted_generate == shared
     assert rules('compose') == shared | table['Additional compose rules']

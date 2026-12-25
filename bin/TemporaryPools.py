@@ -211,6 +211,7 @@ class BindSymbolLinks(nn.Module):
 
         self.register_buffer("sigma_weight", torch.zeros((B, Kb, M), device=device, dtype=dtype), persistent=False)
         self.register_buffer("sigma_occ", torch.full((B, Kb, M), -1, device=device, dtype=torch.long), persistent=False)
+        self.register_buffer("sigma_concept_row", torch.full((B, Kb, M), -1, device=device, dtype=torch.long), persistent=False)
         self.register_buffer("sigma_intension", torch.zeros((B, Kb, M, D), device=device, dtype=dtype), persistent=False)
         self.register_buffer("sigma_evidence", torch.zeros((B, Kb, M, 2), device=device, dtype=dtype), persistent=False)
         self.register_buffer("sigma_where", torch.zeros((B, Kb, M, ww), device=device, dtype=dtype), persistent=False)
@@ -235,7 +236,7 @@ class BindSymbolLinks(nn.Module):
 
     @staticmethod
     def _empty(name):
-        return -1 if name in ('sigma_occ', 'sigma_tick', 'sigma_order', 'chain_last_tick',
+        return -1 if name in ('sigma_occ', 'sigma_tick', 'sigma_order', 'sigma_concept_row', 'chain_last_tick',
                               'chain_bind_seat', 'part_concept_row', 'part_tick') else 0
 
     @torch.no_grad()
@@ -295,6 +296,7 @@ class BindSymbolLinks(nn.Module):
                 buf[s, slot].zero_()
         self.sigma_weight[s, slot].zero_()
         self.sigma_occ[s, slot].fill_(-1)
+        self.sigma_concept_row[s, slot].fill_(-1)
         self.sigma_intension[s, slot].zero_()
         self.sigma_evidence[s, slot].zero_()
         self.sigma_where[s, slot].zero_()
@@ -853,6 +855,62 @@ class BindSymbolLinks(nn.Module):
     def sync_to_cognitive_state(self, cog_state) -> Any:
         """Write current temporary ``Sigma`` activations into ``CognitiveState.bind_slice``."""
         return cog_state.write_bind_seats(self.sigma_activations())
+
+    def spread(self, cog_state, *, gain: float = 1.0):
+        """Spread activation across reserved temporary MTM neurons and their bound concept rows."""
+        symbols = cog_state.symbols
+        base = int(cog_state.effective_base)
+        batch = min(len(symbols), self.batch_size)
+        if not batch or not base or not cog_state.bind_slots:
+            return cog_state
+        rows = self.sigma_concept_row[:batch]
+        valid = (self.sigma_active[:batch, :, None]
+                 & self.link_valid[:batch] & (rows >= 0) & (rows < base))
+        mass = self.sigma_weight[:batch][..., None].to(symbols)
+        index = rows.clamp(0, base - 1).flatten(1)[..., None].expand(-1, -1, 2)
+        member_act = symbols[:batch].gather(1, index).reshape(*rows.shape, 2)
+        drive = (member_act * mass).masked_fill(~valid[..., None], -torch.inf).amax(2)
+        seats = min(self.bind_slots, cog_state.bind_slots)
+        tail = cog_state.bind_slice[:batch, :seats]
+        drive = torch.maximum(drive[:, :seats], tail)
+        live = valid[:, :seats].any(-1) & (drive.abs().sum(-1) > 0)
+        drive = torch.where(live[..., None], drive, 0.)
+        new_tail = torch.maximum(tail, torch.where(live[..., None], drive, 0.))
+        updated = cog_state.write_bind_seats(
+            torch.cat((new_tail, cog_state.bind_slice[:batch, seats:]), 1)
+            if seats < cog_state.bind_slots else new_tail)
+        source = (float(gain) * drive[:, :, None] * mass[:, :seats]).clamp(0., 1.)
+        source = source.masked_fill(~(valid[:, :seats] & live[..., None])[..., None], -torch.inf).flatten(1, 2)
+        idx_s = rows[:, :seats].clamp(0, base - 1).flatten(1)[..., None].expand(-1, -1, 2)
+        out_base = updated.symbols[:batch].scatter_reduce(1, idx_s, source, 'amax')
+        if batch < len(updated.symbols):
+            out_base = torch.cat((out_base, updated.symbols[batch:]), 0)
+        return updated.with_symbols(out_base)
+
+    @torch.no_grad()
+    def forget_temporary(self, stream: Optional[int] = None, *, min_weight: float = 2.0 ** -10) -> int:
+        """Unified forgetting for temporary graph nodes and candidate slots.
+
+        Reclaims scheduled deletions, zero-refcount seats, and expired low-weight
+        members in one pass across ``BindSymbolLinks``.
+        """
+        reclaimed = self.sweep_deleted(stream)
+        streams = range(self.batch_size) if stream is None else (int(stream),)
+        for s in streams:
+            if not (0 <= s < self.batch_size):
+                continue
+            for slot in range(self.bind_slots):
+                if not bool(self.sigma_active[s, slot]):
+                    continue
+                if int(self.sigma_refcount[s, slot]) <= 0 and not bool(self.sigma_presented[s, slot]):
+                    self._clear_slot(s, slot)
+                    reclaimed += 1
+                    continue
+                live_members = self.link_valid[s, slot] & (self.sigma_weight[s, slot].abs() >= float(min_weight))
+                if bool(self.link_valid[s, slot].any()) and not bool(live_members.any()):
+                    self._clear_slot(s, slot)
+                    reclaimed += 1
+        return reclaimed
 
     def query_timeline(
         self,

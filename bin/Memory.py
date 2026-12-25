@@ -549,6 +549,51 @@ class STMChunks:
         return tuple(result)
 
     @staticmethod
+    def conjoin(state, gate, left, right, *, op_concept=-1, rule=-1, order=1):
+        """Link two remembered clause roots under a new S1 ``conjunction`` node in STM.
+
+        Used when ``parallel_wff`` is enabled and a sentence calls ``remember()``
+        multiple times so the single STM WFF tree holds one conjoined sentence.
+        """
+        free = (~STMChunks.held(state)).any(-1)
+        live = gate.reshape(-1).bool() & (left >= 0) & (right >= 0) & (left != right) & free
+        if not bool(live.any()):
+            return state, torch.where(gate.reshape(-1).bool(), right, -1)
+        state, conj = STMChunks.allocate_chunk(state, live)
+        result = list(state)
+        pair = torch.stack((left.clamp_min(0), right.clamp_min(0)), -1)
+        result[STMChunks.CHILDREN] = STMChunks.write(state[STMChunks.CHILDREN], conj, pair, live)
+        if op_concept >= 0:
+            op_val = torch.full_like(conj, int(op_concept))
+            result[STMChunks.OPERATOR] = STMChunks.write(state[STMChunks.OPERATOR], conj, op_val, live)
+        if rule >= 0:
+            rule_val = torch.full_like(conj, int(rule))
+            result[STMChunks.RULE] = STMChunks.write(state[STMChunks.RULE], conj, rule_val, live)
+        l_buf = STMChunks.gather(state[STMChunks.BUFFER], left.clamp_min(0)[:, None])[:, 0]
+        r_buf = STMChunks.gather(state[STMChunks.BUFFER], right.clamp_min(0)[:, None])[:, 0]
+        result[STMChunks.BUFFER] = STMChunks.write(state[STMChunks.BUFFER], conj, 0.5 * (l_buf + r_buf), live)
+        l_truth = STMChunks.gather(state[STMChunks.TRUTH], left.clamp_min(0)[:, None])[:, 0]
+        r_truth = STMChunks.gather(state[STMChunks.TRUTH], right.clamp_min(0)[:, None])[:, 0]
+        c_truth = torch.stack((torch.minimum(l_truth[:, 0], r_truth[:, 0]),
+                               torch.maximum(l_truth[:, 1], r_truth[:, 1])), -1)
+        result[STMChunks.TRUTH] = STMChunks.write(state[STMChunks.TRUTH], conj, c_truth, live)
+        result[STMChunks.REMEMBERED] = STMChunks.write(state[STMChunks.REMEMBERED], conj, torch.ones_like(conj), live)
+        roots = STMChunks.vine(tuple(result))
+        depth = result[STMChunks.DEPTH]
+        # Replace left/right on the vine with conj at the head if present, keeping a single conjoined root.
+        pos = torch.arange(roots.shape[1], device=conj.device)[None]
+        keep = (roots >= 0) & (roots != left[:, None]) & (roots != right[:, None])
+        kept = torch.where(keep, roots, -1)
+        # Compact kept entries after conj at position 0.
+        order_idx = (~keep).long() * roots.shape[1] + pos
+        compacted = kept.gather(1, order_idx.argsort(1))
+        new_roots = torch.cat((conj[:, None], compacted[:, :-1]), 1)
+        result[STMChunks.ROOTS] = torch.where(live[:, None], new_roots, roots)
+        new_depth = (keep.sum(-1) + 1).clamp_max(roots.shape[1])
+        result[STMChunks.DEPTH] = torch.where(live, new_depth, depth)
+        return tuple(result), torch.where(live, conj, right)
+
+    @staticmethod
     def closed(state, *, pending=None, modifier=None, under=None):
         """``[B]`` bool: whether each row's root is a clause that can be
         remembered: there is a root, and no node at or under it holds an
@@ -4972,10 +5017,16 @@ class MediumTermMemory(Memory):
 
     @property
     def bind_links(self):
+        owner = self._owner() if getattr(self, '_owner', None) is not None else None
+        if owner is not None and getattr(owner, 'bind_links', None) is not None:
+            return owner.bind_links
         return self.identity
 
     @property
     def superposition(self):
+        owner = self._owner() if getattr(self, '_owner', None) is not None else None
+        if owner is not None and getattr(owner, 'bind_links', None) is not None:
+            return owner.bind_links
         return self.identity
 
     @torch.no_grad()
@@ -4998,7 +5049,7 @@ class MediumTermMemory(Memory):
             use_count_weight=use_count_weight, record_hits=record_hits)
 
     def summit_coactivate(self, cog_state, *, gain=1.0):
-        """Co-activate stitched ``S_0`` participants of active MTM ``S_1`` chains at summit."""
+        """Co-activate stitched ``S_0`` participants of active ``S_1`` chains at summit."""
         sup = getattr(self, 'superposition', None)
         return cog_state if sup is None else sup.coactivate_at_summit(cog_state, gain=gain)
 

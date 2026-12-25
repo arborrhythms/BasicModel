@@ -1484,7 +1484,7 @@ class Attends:
             buffer = buffer._replace(painted=empty_canvas(
                 B_init, columns, width, WHERE_WIRES, device=like.device, dtype=like.dtype,
                 index_dtype=tree[STMChunks.PERCEPTS].dtype if tree is not None else torch.long))
-        bind_links = getattr(getattr(s.owner, 'mtm', None), 'bind_links', None)
+        bind_links = getattr(s.owner, 'bind_links', None)
         resolver = getattr(getattr(s.owner, 'components', None), 'reference_close', None)
         bind_scorer = getattr(resolver, 'bind_target', None)
         stm0 = grammar[2][0]
@@ -2115,6 +2115,15 @@ class Attends:
                     # STM keeps the clause: only the root's flag is set,
                     # so later clauses of the WFF can share its parts.
                     stm = STMChunks.mark_remembered(stm, remembering)
+                    if parallel:
+                        from OrderContract import rule_id
+                        prev_root = rem_root.gather(1, (rem_count - 1).clamp_min(0)[:, None])[:, 0]
+                        conjoin_gate = remembering & (rem_count >= 1)
+                        conj_op = getattr(getattr(s.owner, 'operations', None), 'concept', lambda _n: -1)('conjunction')
+                        stm, joined_root = STMChunks.conjoin(
+                            stm, conjoin_gate, prev_root, clause['root'],
+                            op_concept=conj_op, rule=rule_id('conjunction'), order=1)
+                        rem_root = torch.where(slot_mask & conjoin_gate[:, None], joined_root[:, None], rem_root)
                     rem_carry = (rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_birth, rem_cover)
                     failures = failures + remember_failed.long()
                 grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
@@ -2410,7 +2419,7 @@ class Attends:
             *final_rem_carry, cover_loss(final_rem_carry[-1], s.held[:, :int(s.owner.nVectors), :])))
         self._final_pool_tail = _pool_tail_of(final_pool_carry)
         if not torch.compiler.is_compiling() and isinstance(final_pool_carry, tuple):
-            mtm_bl = getattr(getattr(s.owner, 'mtm', None), 'bind_links', None)
+            mtm_bl = getattr(s.owner, 'bind_links', None)
             if mtm_bl is not None:
                 if bind_scorer is None:
                     mtm_bl.sync_from_carry(final_pool_carry)
@@ -2947,7 +2956,7 @@ class Attends:
         if codebook_w is not None:
             codebook_w = codebook_w.clone()
         mtm_store = getattr(owner, 'mtm', None)
-        bind_links = getattr(mtm_store, 'bind_links', None)
+        bind_links = getattr(owner, 'bind_links', None) or getattr(mtm_store, 'bind_links', None)
         bind_slots = int(bind_links.bind_slots) if bind_links is not None else 0
         from types import SimpleNamespace
         # A supplied word sequence is exhausted when its last word is

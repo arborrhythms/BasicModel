@@ -341,10 +341,13 @@ def indexical_lessons(names=None):
             context = frames[::-1] if order else frames
             bind.append(Example('indexical_bind', dict(text='this or that ?', scalar=level), 'this', context=context))
             bind.append(Example('indexical_bind', dict(text='this or that ?', scalar=other), 'that', context=context))
+        other_name = names[(index + 1) % len(names)]
         # The premise of naming: the word and the object, witnessed together.
         name_it.append(Example('paired word and feeling', dict(text=name, scalar=level), None))
         name_it.append(Example('indexical_name', dict(text='What is this ?', scalar=level), name,
                                context=(dict(text=f'This is {name}.', scalar=level),)))
+        name_it.append(Example('indexical_name', dict(text='What is that ?', scalar=other), other_name,
+                               context=(dict(text=f'That is {other_name}.', scalar=other),)))
     lessons = dict(zip(INDEXICAL_PREREQUISITES, (perceive, bind, name_it), strict=True))
     for cases in lessons.values():
         for case in cases:
