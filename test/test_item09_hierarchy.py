@@ -240,3 +240,27 @@ def test_forest_close_charges_one_round_and_leaves_simultaneous_motor_whole():
     assert torch.equal(prices[:, 0], cost + base * compressed)
     assert torch.equal(prices[:, 1], cost + compressed)
     assert base < prices[0, 0] < prices[1, 0] < 2 * base
+
+
+def test_graph_owned_bind_store_is_the_checkpoint_and_resize_authority():
+    import weakref
+    from Memory import MediumTermMemory
+    class Owner:
+        pass
+    owner = Owner()
+    mtm = MediumTermMemory(streams=1, concept_dim=4)
+    owner.bind_links = MediumTermMemory(streams=1, concept_dim=4).identity
+    mtm._owner = weakref.ref(owner)
+    links = owner.bind_links
+    gate = torch.ones(1, dtype=torch.bool)
+    one = gate.long()
+    links.bind_batch(gate, one, one + 1, torch.ones(1, 4),
+                     torch.zeros(1, links.where_wires), one)
+    saved = mtm.state()
+    assert saved['identity_graph']['sigma_weight'].sum() > 0
+    links.reset()
+    mtm.restore(saved)
+    for name, value in links.named_buffers():
+        assert torch.equal(value.cpu(), saved['identity_graph'][name]), name
+    mtm.resize_streams(2)
+    assert links.batch_size == 2 and mtm.identity.batch_size == 1

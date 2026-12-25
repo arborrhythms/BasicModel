@@ -5031,7 +5031,7 @@ class MediumTermMemory(Memory):
 
     @torch.no_grad()
     def resize_streams(self, batch, device=None):
-        self.identity.resize_streams(batch, device=device)
+        self.bind_links.resize_streams(batch, device=device)
 
     def query(self, model, cue, *, top_k=None, min_score=0.0, normalize=True,
               where=None, order=None, active_only=True,
@@ -5163,7 +5163,7 @@ class MediumTermMemory(Memory):
 
     def state(self):
         saved = self.reference_ledger.state()
-        snapshot = self.identity.snapshot()
+        snapshot = self.bind_links.snapshot()
         saved['identity_graph'] = snapshot.pop('buffers')
         saved['identity_metadata'] = snapshot
         return saved
@@ -5174,11 +5174,11 @@ class MediumTermMemory(Memory):
         metadata = (state or {}).get('identity_metadata', legacy)
         if graph is not None:
             graph = {**legacy.get('buffers', {}), **graph}
-            for key, buf in self.identity.named_buffers():
+            for key, buf in self.bind_links.named_buffers():
                 if key == 'link_dispute' and key not in graph:
                     graph[key] = torch.zeros_like(graph['sigma_weight'], dtype=buf.dtype)
                 if key not in graph and key.startswith(('chain_', 'part_')) and not metadata:
-                    graph[key] = buf.new_full((len(graph['sigma_weight']), *buf.shape[1:]), self.identity._empty(key))
+                    graph[key] = buf.new_full((len(graph['sigma_weight']), *buf.shape[1:]), self.bind_links._empty(key))
                 if key not in graph or graph[key].shape[1:] != buf.shape[1:] or graph[key].dtype != buf.dtype:
                     raise ValueError('invalid identity graph column ' + key)
             if any(len(value) != len(graph['sigma_weight']) for value in graph.values()):
@@ -5187,14 +5187,14 @@ class MediumTermMemory(Memory):
         self.__dict__.pop('_tree_store', None)
         self.reference_ledger.restore(state, device=device)
         if graph is None:
-            self.identity.reset()
+            self.bind_links.reset()
         else:
-            self.identity.resize_streams(len(graph['sigma_weight']), device)
-            self.identity.restore(dict(token_chain=[], handles=[], mentions=[]) | metadata | {'buffers': graph})
+            self.bind_links.resize_streams(len(graph['sigma_weight']), device)
+            self.bind_links.restore(dict(token_chain=[], handles=[], mentions=[]) | metadata | {'buffers': graph})
             if legacy:
-                for stream in range(self.identity.batch_size):
-                    for chain in range(self.identity.max_chains):
-                        self.identity._seat_prototype(stream, chain)
+                for stream in range(self.bind_links.batch_size):
+                    for chain in range(self.bind_links.max_chains):
+                        self.bind_links._seat_prototype(stream, chain)
 
     def __getattr__(self, name):
         try:

@@ -220,7 +220,7 @@ def test_bind_and_birth_config_in_training_brick(tmp_path, monkeypatch):
         model.mtm.restore(saved)
         for name, value in model.mtm.bind_links.named_buffers():
             saved_tensor = saved['identity_graph'][name]
-            assert torch.equal(value.to(saved_tensor.device), saved_tensor)
+            assert torch.equal(value.to(saved_tensor.device), saved_tensor), name
     finally:
         model.End()
 
@@ -513,7 +513,9 @@ def test_closed_bind_replaces_partial_lesson_and_ignores_terminal_sum(monkeypatc
         decision = Decision(x, zero, zero.float() + step._td.base, zero, one.bool(),
                             one, zero, zero, zero.bool())
         step.cost_credit(net, decision, torch.tensor([9.]))
-    price = step._td.base + step._td.penalty
+    # A successful partial reservation consumes a turn, not an illegal
+    # action. Its complete-root witness settles once against the answer.
+    price = step._td.base
     step.finish_online(net, torch.zeros(1))
     assert [goal for action, goal in recorded if action == 0] == [price, 0.]
     assert [goal for action, goal in recorded if action == 1] == [9., 9.]

@@ -37,3 +37,13 @@ def test_prediction_backs_off_to_known_kind_without_equating_unknowns():
         return ReferenceClose.prediction(resolver, identity, torch.ones(8), 0)
     assert read(1) == read(0) == .5
     assert read(2) == read(4) == 0
+
+
+def test_successful_partial_bind_pays_a_round_not_a_failure():
+    from LocalLearning import LocalTrainingStep
+    base, penalty = 1 / 64, .25
+    # Positive: partial success; negative: completed success (settled later);
+    # zero: no successful reservation, including a failed bind.
+    charge = torch.tensor([penalty, -penalty, 0.])
+    assert torch.equal(LocalTrainingStep.binding_price(charge, base, penalty),
+                       torch.tensor([base, base, base + penalty]))
