@@ -290,3 +290,44 @@ def test_operator_age_table_matches_chart_and_execution_tiers():
                 assert operator_tier('lower' if name == 'lower_unary' else name) is tier
                 found.append((float(age), name))
     assert Counter(found) == Counter(operator_order())
+
+
+def test_prompt_is_a_sensory_turn_after_trusted_context_and_sleep():
+    data = Data()
+    events = []
+    noop = lambda: None
+    model = SimpleNamespace(
+        trust=.3, inputSpace=SimpleNamespace(data=data, prepInput=lambda rows: rows),
+        train=lambda: events.append('train'), End=noop, begin_presentation=noop,
+        flush_word_buffers=noop, dispatch_soft_reset=noop, post_tick_compact=noop,
+        dispatch_per_row_reset=lambda rows: None)
+    model.conceptualSpaces = [SimpleNamespace(_trust=.2)]
+    def understand(source):
+        assert model.conceptualSpaces[0]._trust == 1.
+        events.append(('context', source, model.trust))
+    model.understand = understand
+    model.sleep = lambda **options: events.append(('sleep', options['max_repeats'], model.trust))
+    class Source(list):
+        device = 'cpu'
+    model.inputSpace.prepInput = Source
+    def run(**options):
+        events.append(('question', options['batch_override'][0], model.trust))
+        assert options['questions'][0].prompt is None
+        assert data.what(options['questions'][0]).what == 'Ada'
+        return object(), None
+    model.runBatch = run
+    Teacher.teach_stage(model, [Question('This is Ada.', 'Ada', prompt='What is this?')], None)
+    assert events == ['train', ('context', ['This is Ada.'], 1.),
+                      ('sleep', 1, .3), 'train', ('question', ['What is this?'], .3)]
+    assert model.trust == .3 and model.conceptualSpaces[0]._trust == .2
+
+
+def test_sensory_question_retains_the_presented_object():
+    from AgeChart import sensory_question
+    scene = [[0, 0, 0, 50]]
+    original = Question(dict(text='This is Ada.', scene=scene), 'Ada', prompt='What is this?')
+    asked = sensory_question(original)
+    assert asked.text == dict(text='What is this?', scene=scene)
+    assert asked.context == (original.text,)
+    assert asked.answer == original.answer and asked.prompt is None
+    assert sensory_question(asked) is asked

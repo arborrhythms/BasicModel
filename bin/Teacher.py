@@ -300,7 +300,8 @@ class Teacher:
         # Temporal lessons are questions about the preceding observation.
         # The model's explicit past request supplies answer supervision
         # without a parallel text-answer table.
-        cases = tuple(cases)
+        from AgeChart import sensory_question
+        cases = tuple(sensory_question(case) for case in cases)
         data = model.inputSpace.data
         previous = data.train_input, data.text_answers, data.has_supervised_outputs, data.source_addresses
         try:
@@ -322,7 +323,22 @@ class Teacher:
                 try:
                     model.begin_presentation()
                     data.has_supervised_outputs = not previous_input and group[0].answer is not None
-                    present_contexts(model, group)
+                    # Teacher assertions carry explicit trust. Restore runtime
+                    # trust before the question and even if a prefix fails.
+                    trust_owners = [(model, 'trust')]
+                    trust_owners.extend((space, '_trust') for space in getattr(model, 'conceptualSpaces', ()))
+                    trusts = [(owner, name, getattr(owner, name))
+                              for owner, name in trust_owners if hasattr(owner, name)]
+                    try:
+                        for owner, name, value in trusts:
+                            setattr(owner, name, 1.0)
+                        present_contexts(model, group)
+                    finally:
+                        for owner, name, value in trusts:
+                            setattr(owner, name, value)
+                    if not previous_input and any(case.context for case in group):
+                        model.sleep(max_repeats=1, transition_steps=1, optimizer=optimizer)
+                        model.train()
                     source = model.inputSpace.prepInput([case.text for case in group])
                     questions = tuple(
                         What.past(2 * i + 1) if previous_input else

@@ -291,6 +291,8 @@ def cost_proposals(critic, tape, targets, destinations, *, chunk_rows=2048, bind
     """
     rows, active, goals = tape.witnesses(targets)
     if bind_price is not None:
+        if torch.is_tensor(bind_price) and bind_price.ndim:
+            bind_price = bind_price[..., None]
         goals = torch.where(rows == critic.names.index('bind'), bind_price, goals)
     # Concurrent witnesses fan out to two log coordinates, signed updates
     # and inverse buffers. Bound the number of expanded hidden-by-input
@@ -532,7 +534,7 @@ class LocalTrainingStep:
             # targets retain their ordinary temporal return.
             take = torch.stack((take[:, 0] & ~complete, take[:, 1]), 1)
             local_bind = decision.active & td.bind_menu[decision.action.clamp_min(0)]
-            price = torch.where(local_bind, td.base + td.penalty, goals)
+            price = torch.where(local_bind, self.binding_price(charge, td.base, td.penalty), goals)
         width = network.field_width
         features = decision.state
         dx = features.new_zeros(len(features), width)
@@ -694,6 +696,15 @@ class LocalTrainingStep:
             closed = root & ~pending & ~pair
         return kept.float() * (1 - 2 * closed.float()) * penalty
 
+    @staticmethod
+    def binding_price(charge, base, penalty):
+        """A successful partial reservation spends a round, not a failure.
+
+        Complete reservations are excluded from immediate credit and settle
+        with the answer. Zero charge denotes no successful reservation.
+        """
+        return torch.where(charge.ne(0), base, base + penalty)
+
     def reservation_credit(self, critic, state, charge, base, penalty=None, answer=None):
         """Teach the local cost of a bind on its single operand.
 
@@ -765,7 +776,8 @@ class LocalTrainingStep:
                 charge = self.binding_charge(network, state, round_cost(), illegal_operator_cost())
                 self.reservation_credit(network.critic, state, charge, round_cost(), illegal_operator_cost(), answer)
                 state = state._replace(action=state.action.masked_fill(charge < 0, -1))
-                return self.cost_credit(network, state, returns, bind_price=round_cost() + illegal_operator_cost())
+                return self.cost_credit(network, state, returns,
+                    bind_price=self.binding_price(charge, round_cost(), illegal_operator_cost()))
         return self.cost_credit(network, state, returns)
 
     @torch.no_grad()
@@ -1145,7 +1157,7 @@ class LocalLearningSession(LocalTrainingStep):
                       prediction=(query, displacement))
         self.stroke_count = 0
 
-    def numeric_target(self, target, mask=None):
+    def numeric_target(self, target, mask=None, *, input_credit=True):
         if self.numeric is None:
             return
         layer, x, y = self.numeric
@@ -1176,6 +1188,8 @@ class LocalLearningSession(LocalTrainingStep):
         # features a shared offset would move every absent coordinate.
         absent = ~x.ne(0).any(1)
         self.answer(layer.bias, (err * absent[:, None]).sum(0) / absent.sum().clamp_min(1))
+        if not input_credit:
+            return dx
         owner = self.model._concept_owner()
         field = getattr(owner, '_percept_field', None)
         sigma = getattr(owner, 'order_zero', None)
