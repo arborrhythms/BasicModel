@@ -1157,7 +1157,7 @@ class LocalLearningSession(LocalTrainingStep):
                       prediction=(query, displacement))
         self.stroke_count = 0
 
-    def numeric_target(self, target, mask=None):
+    def numeric_target(self, target, mask=None, *, input_credit=True):
         if self.numeric is None:
             return
         layer, x, y = self.numeric
@@ -1188,6 +1188,8 @@ class LocalLearningSession(LocalTrainingStep):
         # features a shared offset would move every absent coordinate.
         absent = ~x.ne(0).any(1)
         self.answer(layer.bias, (err * absent[:, None]).sum(0) / absent.sum().clamp_min(1))
+        if not input_credit:
+            return dx
         owner = self.model._concept_owner()
         field = getattr(owner, '_percept_field', None)
         sigma = getattr(owner, 'order_zero', None)

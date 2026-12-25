@@ -15873,7 +15873,7 @@ class BasicModel(BaseModel):
                     q.relation is WhatRelation.SUPERVISED or (
                         self._has_answer_supervision() and q.relation is WhatRelation.PAST)) else None
                              for q,a in zip(what_questions,desired))
-                return self._output_target_cost(construction,values)
+                return self._output_target_cost(construction, values)
             _what_answers = self._what_or_think(
                 what_questions, inputTensor, executor=_fwd,
                 record=True, score=(score_answer if train and trial_mode != 'predict'
@@ -15996,6 +15996,10 @@ class BasicModel(BaseModel):
                 None if _answer_mask is not None else outputTensor)
             try:
                 if self._answer_target_texts is not None and _answer_mask.any():
+                    if train and self.answer_synthesis and optimizer.active:
+                        # An empty emitted field must not reuse an earlier
+                        # forward-head or trial readout receipt.
+                        optimizer.numeric = None
                     costs = self._output_target_cost(self._last_answer_construction, self._answer_target_texts)
                     lossOut = costs[_answer_mask].mean()
                     output_errors.error('answer.pyramid', costs, 1., mask=_answer_mask,
@@ -16029,6 +16033,25 @@ class BasicModel(BaseModel):
                     "output_loss_exception",
                     f"supervised output loss zeroed by "
                     f"{type(_out_exc).__name__}: {_out_exc}")
+            # The kept synthesized answer's final score just read its emitted
+            # field. Apply its numeric residual once, before local publication;
+            # trial scoring above remains read-only.
+            if (train and self.answer_synthesis and optimizer.active and output_weight
+                    and self._answer_target_texts is not None and optimizer.numeric is not None):
+                values = self._answer_target_texts
+                numeric = tuple(value is not None and not isinstance(value, str) for value in values)
+                if any(numeric):
+                    _, _, read = optimizer.numeric
+                    target = torch.zeros_like(read)
+                    mask = torch.tensor(numeric, device=read.device, dtype=torch.bool) & _answer_mask
+                    from Understanding import MotorCortex
+                    field = self._last_answer_construction.answer_field
+                    if isinstance(field, MotorCortex):
+                        mask = mask & field.motor_activity.any(dim=(0, 2))
+                    for row, supplied in enumerate(numeric):
+                        if supplied:
+                            target[row] = self.outputSpace.prepOutput([values[row]]).reshape_as(target[row])
+                    optimizer.numeric_target(target, mask, input_credit=False)
             self.record_loss(
                 "output", lossOut,
                 weight=output_weight,
