@@ -16,6 +16,30 @@ SELECTION_SCALE = 5e-4
 DRIVE_START = .1 * SELECTION_SCALE
 
 
+def painted_labels(table, index, painted, words):
+    """Match each painted percept to the target at its own output position.
+
+    The canvas reserves the dominant spelling's width even for an attempted
+    silent stroke. Targets enter only this post-response learning boundary.
+    """
+    ids, activity = painted[:2]
+    slots = index[ids.clamp_min(0)]
+    spelling = table[slots.clamp_min(0)]
+    lengths = (spelling >= 0).sum(-1) * (slots >= 0) * (ids >= 0)
+    winner = activity.masked_fill(ids < 0, -1).argmax(-1, keepdim=True)
+    widths = lengths.gather(-1, winner).squeeze(-1)
+    starts = widths.cumsum(-1) - widths
+    targets = [([-2] * int(getattr(word, 'place', 0)) + list(word.encode('utf8')))
+               if word else [] for word in words]
+    extent = max(1, max(map(len, targets), default=0))
+    wanted = table.new_tensor([row + [-2] * (extent - len(row)) for row in targets])
+    positions = starts[..., None, None] + torch.arange(table.size(1), device=table.device)
+    positions = positions.expand_as(spelling)
+    expected = wanted.gather(1, positions.clamp_max(extent - 1).flatten(1)).reshape_as(spelling)
+    matched = ((spelling < 0) | ((positions < extent) & (spelling == expected))).all(-1)
+    return matched & (lengths > 0)
+
+
 class Articulation(NamedTuple):
     """One sentence's fixed addresses and learned lexical response logits.
 
@@ -366,12 +390,16 @@ class Temporal(NamedTuple):
             occupied = written >= 0
             valid = torch.cat((valid & ~occupied.any(1, keepdim=True), occupied), 1)
             ids = torch.cat((ids, written), 1)
-            wrote = index[written.clamp_min(0)]
-            matches = (wrote >= 0) & (table[wrote.clamp_min(0)] == wanted[:, None]).all(-1)
+            matches = painted_labels(table, index, painted, words).flatten(1)
             labels = torch.cat((labels, matches), 1)
+        # A sentence assembled from several percepts has no whole-answer
+        # candidate in the temporal menu. Its actual component strokes still
+        # teach the writer, including a silent space at a requested position.
+        fragmented = (labels & valid).any(-1) & ~(positive & self.live).any(-1)
         known = (labels & valid).any(-1) | silence
-        response = motor.response.loss(ids, labels, valid & (known & ~competing)[:, None], session)
-        loss = torch.where(competing, self.credit(positive, silence), response)
+        response = motor.response.loss(ids, labels,
+            valid & (known & (~competing | fragmented))[:, None], session)
+        loss = torch.where(competing & ~fragmented, self.credit(positive, silence), response)
         return loss if self.lexical is None else loss + self.lexical.loss(model)
 
 
