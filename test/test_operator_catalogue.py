@@ -328,7 +328,7 @@ def test_model_loop_inventory_matches_complete_grammar_and_chooser():
     assert rules('Synthesize') == rules('Analyze') == table['Percept synthesis and analysis']
     accepted_generate = set(("conjunction disjunction symbolize interpret part whole implies not non "
                              "lift lower add subtract multiply divide modifier surface swap marker").split())
-    accepted_compose = accepted_generate | set("define project overlap underlap complement connected internalIdentity externalIdentity referentialIdentity sign bind measure pending".split())
+    accepted_compose = accepted_generate | set("define project overlap underlap complement connected internalIdentity externalIdentity referentialIdentity sign bind measure pending is is_not measure_rel measure_lp collapse".split())
     assert rules('compose') == accepted_compose
     assert rules('generate') == accepted_generate == shared
     assert rules('compose') == shared | table['Additional compose rules']
@@ -377,7 +377,7 @@ def test_measure_cancels_shared_evidence_in_scope():
     from Language import MeasureLayer
     pairs = torch.tensor([[.8, .5], [.5, .8], [1., 1.]])
     torch.testing.assert_close(MeasureLayer(representation='poles')(pairs),
-                               torch.tensor([[.5, 0.], [0., .5], [0., 0.]]))
+                               torch.tensor([[.3, 0.], [0., .3], [0., 0.]]))
 
 
 def test_pending_preserves_the_operator_cue():
@@ -389,6 +389,7 @@ def test_pending_preserves_the_operator_cue():
 
 
 LINKED_BEHAVIOR = {
+    'is is_not measure_rel measure_lp collapse': 'test_explicit_state_readouts_and_oriented_ties',
     'boundary': 'test_boundary_thought_finds_contiguous_whole_and_rejects_intruder',
     'synthesize': 'test_synthesis_analysis_recomposes_the_percept',
     'project': 'test_live_project_menu_in_serial_and_parallel',

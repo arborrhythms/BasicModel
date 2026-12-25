@@ -54,7 +54,7 @@ class Contract:
 
     def category(self, categories):
         if len(categories) != self.arity or any(
-                cat not in ('IDEA', 'REL') or expected not in ('S', cat)
+                cat not in ('IDEA', 'REL') or expected not in ('S', 'NODE', cat)
                 for expected, cat in zip(self.sentence, categories)):
             return None
         output = self.sentence[-1]
@@ -173,7 +173,29 @@ def tables(limit, revision, device):
 def attachment_tables(ends):
     """Bind the complete contract outside the compiled attachment frame."""
     revision = len(_contracts)
-    return (*_tables(ends.size(1), revision, ends.device), _sources(revision, ends.device))
+    return (*_tables(ends.size(1), revision, ends.device), _sources(revision, ends.device),
+            node_inputs(revision, ends.device))
+
+
+@torch.compiler.assume_constant_result
+@lru_cache(maxsize=32)
+def node_inputs(revision, device):
+    return torch.tensor([tuple(x == 'NODE' for x in c.sentence[:-1]) +
+                         (False,) * (2-c.arity) for c in _contracts[:revision]],
+                        dtype=torch.bool, device=device)
+
+
+@torch.compiler.assume_constant_result
+@lru_cache(maxsize=32)
+def truth_actions(revision, device):
+    from FieldLogic import TRUTH_ACTION
+    return torch.tensor([TRUTH_ACTION.get(c.name, 0) for c in _contracts[:revision]],
+                        dtype=torch.long, device=device)
+
+
+def state_action(rules):
+    actions = truth_actions(len(_contracts), rules.device)
+    return torch.where(rules >= 0, actions[rules.clamp(0, len(actions)-1)], 0)
 
 
 def derive(rule_ids, left, right, limit, *, contracts=None):
@@ -424,11 +446,13 @@ def _resolve_tree_types(state, *, by_level=False, with_reach=False, forest=None,
     choices = table.index_select(0, ids.flatten()).view(*ids.shape, width, width)
     binding = column((rules == _names['bind']) & unary)
     seat = column(seated)
-    choices = torch.where(binding, torch.where(seat > 0, seat, a), choices)
+    choices = torch.where(binding, torch.where(a <= limit, torch.where(seat > 0, seat, a), 0), choices)
     fixed = column(primitive | ((rules == _names['interpret']) & (seated > 0)))
     choices = torch.where(fixed, seat, choices)
     # Column zero is a missing second operand only for unary rules.
     ready = column(valid) & (a > 0) & ((b > 0) | column(unary))
+    # Fixed-seat interpretation still requires an intensional operand.
+    ready = ready & (~column(rules == _names['interpret']) | (a <= limit))
     choices = torch.where(ready & projected(choices, ends), choices, column(known))
     # A unary rule answers the same whatever its absent operand reads.
     choices = torch.where(column(unary), choices[..., :1], choices).flatten(2)
@@ -516,5 +540,11 @@ def permits(state, rules, first, second, binding, *, contracts=None):
     result = table[rules.clamp(0, len(_contracts)-1), left, torch.where(second >= 0, right, 0)]
     legal = (result > 0) & projected(result[:, None], ends)[:, 0]
     legal = legal & ((second < 0) | (right > 0))
-    legal = legal | (binding & (rules == _names['bind']) & (left > 0))
+    legal = legal | (binding & (rules == _names['bind']) & (left > 0) & (left <= limit))
+    required = (contracts[3] if contracts is not None else node_inputs(len(_contracts), rules.device))[rules.clamp(0, len(_contracts)-1)]
+    # Dictionary rows and preallocated bind identities are defined nodes.
+    defined = (state[C.ROWS] >= 0) | (state[C.IDENTITY] >= 0)
+    a = defined.gather(1, first.clamp_min(0)[:, None])[:, 0] & (first >= 0)
+    b = defined.gather(1, second.clamp_min(0)[:, None])[:, 0] & (second >= 0)
+    legal = legal & (~required[:, 0] | a) & (~required[:, 1] | b)
     return (rules == -1) | ((rules >= 0) & (rules < len(_contracts)) & legal)

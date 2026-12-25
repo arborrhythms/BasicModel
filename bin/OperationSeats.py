@@ -20,7 +20,7 @@ class OperatorTier(Enum):
 
 WFF_OPERATORS = frozenset((
     'intersection', 'union', 'conjunction', 'disjunction',
-    'not', 'non',
+    'not', 'non', 'is', 'is_not', 'measure_rel', 'measure_lp', 'collapse',
     'overlap', 'underlap', 'complement', 'connected',
     'part', 'whole',
     'internalIdentity', 'externalIdentity', 'referentialIdentity',

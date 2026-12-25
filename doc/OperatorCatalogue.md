@@ -10,7 +10,7 @@ The dispatch spellings of [complete.grammar](../data/complete.grammar), by the l
 | --- | --- |
 | Percept synthesis and analysis | `boundary`, `synthesize` |
 | Compose and generate | `conjunction`, `disjunction`, `symbolize`, `interpret`, `part`, `whole`, `implies`, `not`, `non`, `lift`, `lower`, `add`, `subtract`, `multiply`, `divide`, `modifier`, `surface`, `swap`, `marker` |
-| Additional compose rules | `define`, `project`, `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `referentialIdentity`, `sign`, `bind`, `measure`, `pending` |
+| Additional compose rules | `define`, `project`, `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `referentialIdentity`, `sign`, `bind`, `measure`, `pending`, `is`, `is_not`, `measure_rel`, `measure_lp`, `collapse` |
 | Thought operators | `recall`, `part`, `whole`, `not`, `non`, `bind`, `define`, `is-a`, `has-a`, `infer`, `inferBackward`, `intuit`, `implies`, `act`, `measure`, `boundary`, `internalIdentity`, `externalIdentity`, `referentialIdentity` |
 | Loop controls | `look`, `enqueue`, `dequeue`, `apply`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `extend`, `intend`, `intersection`, `union`, `nothing`, `everything`, `remember`, `imagine`, `noun`, `verb`, `act`, `done` |
 
@@ -21,6 +21,7 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `project` | Unary WFF. Retain the input order and project its idea onto neighboring concepts without recording a world observation. | [test_live_project_menu_in_serial_and_parallel](../test/test_item09_projection.py) |
 | `symbolize`, `interpret` | T1. A concept to its symbol; a symbol to the other concept it holds. | [test_the_same_two_take_a_word_to_its_object_and_an_object_to_its_word](../test/test_item14_symbolize.py) |
 | `sign` | T1. Keep the word as its lexical carrier. | [test_sign_keeps_the_lexical_carrier](../test/test_operator_catalogue.py) |
+| `is`, `is_not`, `measure_rel`, `measure_lp`, `collapse` | Defined-node OA/FA readouts: parallel/crossed alignment, K3/LP measurement, and oriented Boolean collapse; retain their syntax and source. | [test_explicit_state_readouts_and_oriented_ties](../test/test_item08_state.py) |
 | `measure` | T1 and S2. Cancel shared evidence; the remainder stays on the winning lane. | [test_measure_cancels_shared_evidence_in_scope](../test/test_operator_catalogue.py) |
 | `lift`, `lower` | T1. One order up; one order down; inverses. | [test_72_lift_and_lower_have_opposite_orders_and_kernels](../test/test_item18_operators_a.py) |
 | `marker` | T1. Shift the lanes by the form; keep the form. | [test_86_marker_preserves_form_and_has_an_exact_selected_inverse](../test/test_item18_marker.py) |

@@ -43,8 +43,10 @@ POINT_WIRES = AXIS_WIRES * WHERE_AXES
 WHERE_WIRES = 2 * POINT_WIRES
 #: The width of the `.when` band.
 WHEN_WIRES = 4
-#: The width of the `.state` quadrature channel (`state` in `[0, 1]`).
-STATE_WIRES = 2
+#: Wordline phase remains a two-coordinate quadrature.
+PHASE_WIRES = 2
+#: Node `.state`: perception (t,f), attention (t,f).
+STATE_WIRES = NODE_STATE_WIRES = 4
 
 _CANONICAL_SHAPE = {
     "InputSpace":      (WHERE_WIRES, WHEN_WIRES),

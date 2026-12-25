@@ -39,8 +39,8 @@ def test_sentence_categories_are_independent_of_order_and_checked_after_selectio
     g.load_from_grammar_file('complete.grammar')
     rules = {r.method_name: r for r in g.rules_upward if r.method_name}
     assert rules['lift'].order_delta == 1 and rules['lower_unary'].order_delta == -1
-    assert rules['part'].sentence == ('S', 'S', 'REL')
-    assert rules['implies'].sentence == ('S', 'S', 'REL')
+    assert rules['part'].sentence == ('NODE', 'NODE', 'REL')
+    assert rules['implies'].sentence == ('NODE', 'NODE', 'REL')
     binary = ['part', 'conjunction', 'add', 'implies']
     unary = ['not', 'non', 'lift', 'lower_unary']
     scope = ClauseScope([rules[n] for n in binary], [rules[n] for n in unary])
@@ -64,7 +64,10 @@ def test_sentence_categories_are_independent_of_order_and_checked_after_selectio
     relation = run(run(ideas, 'lift'), 'part')
     run(relation, 'add', False)
     run(relation, 'conjunction', False)
-    run(run(run(relation, 'lift'), 'lower_unary'), 'not')
+    run(relation, 'lift', False)
+    run(relation, 'lower_unary', False)
+    run(run(ideas, 'lift'), 'lower_unary')
+    run(relation, 'not')
     nested = run(relation, 'implies')
     both = torch.cat((nested[:, :1], relation[:, :1]), dim=1)
     run(run(both, 'conjunction'), 'not')

@@ -46,9 +46,9 @@ def test_operator_order_variables_and_reverse():
             '_': 'O1 = part(I1, I2)', 'sentence': 'S S:REL', 'orders': 'i j:k'}}}})
 
 
-@pytest.mark.parametrize('op,category', [('bind', 1), ('modifier', 2)])
+@pytest.mark.parametrize('op,category', [('bind', 1), ('modifier', 1)])
 def test_derived_type_changes_with_seats_and_ordered_operands_in_one_graph(op, category):
-    state = apply(tree([4, 7]), 'part')
+    state = apply(tree([4, 7]), 'surface')
     # The same live node can become an operand in another expression.
     state, _ = C.deposit(state, torch.ones(1, 6), torch.tensor([True]), row=torch.tensor([0]))
     if op == 'bind':
@@ -63,8 +63,8 @@ def test_derived_type_changes_with_seats_and_ordered_operands_in_one_graph(op, c
         eager = tree_types(state)
         torch.testing.assert_close(compiled(state), eager, atol=0, rtol=0)
         assert eager[0][0, [2, 4]].tolist() == [expected, expected]
-        # The modifier keeps its head's category: the part's judgment.
-        assert eager[1][0, [2, 4]].tolist() == ([2, category] if row >= 0 else [0, 0])
+        # The modifier and bind keep the intension category; REL is rejected.
+        assert eager[1][0, [2, 4]].tolist() == ([1, category] if row >= 0 else [0, 0])
     state[C.ROWS][0, 1] = 7
     state[C.CHILDREN][0, 2, 0] = 4
     assert C.orders(state)[0, [2, 4]].tolist() == [-1, -1]
@@ -150,13 +150,13 @@ def test_path_resolution_follows_the_longest_chain_of_orders():
     blocks, nodes = (2,) * 8, 128
     state = list(C.empty(1, nodes, 2, order_caps=blocks, nodes=nodes))
     state[C.ROWS][0, 0] = 0
-    up, down, join = (rule_id(name) for name in ('lift', 'lower', 'implies'))
+    up, down, join = (rule_id(name) for name in ('lift', 'lower', 'modifier'))
     orders = [0]
     for n in range(1, nodes):
         rule = join if n % 5 == 0 else up if orders[-1] < 7 and (n // 7) % 2 == 0 else down if orders[-1] else up
         state[C.RULE][0, n] = rule
         state[C.CHILDREN][0, n] = torch.tensor([n - 1, n - 2 if rule == join else -1])
-        orders.append(max(orders[-1], orders[-2]) if rule == join else orders[-1] + (1 if rule == up else -1))
+        orders.append(orders[-1] if rule == join else orders[-1] + (1 if rule == up else -1))
     got = O._resolve_tree_types(tuple(state))
     assert got[0][0, :nodes].tolist() == orders
     assert all(map(torch.equal, got, O._resolve_tree_types(tuple(state), by_level=True)))

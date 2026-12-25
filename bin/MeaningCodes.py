@@ -146,12 +146,14 @@ def repeated_symbol(value, form_width, presence=None):
 
 
 def compose(name, left, right=None):
-    if name == 'not':
+    if name == 'is':
+        return left
+    if name in ('not', 'is_not'):
         return exchange(left)
-    if name == 'measure':
-        from FieldLogic import measured_difference
-        signed = measured_difference(*left.chunk(2, -1))
-        return torch.cat((signed.relu(), (-signed).relu()), -1)
+    if name in ('measure', 'measure_rel', 'measure_lp', 'collapse'):
+        from FieldLogic import reduce
+        pair = reduce(torch.stack(left.chunk(2, -1), -1), operation=name)
+        return torch.cat(pair.unbind(-1), -1)
     if name == 'non':
         return torch.zeros_like(left)
     if name == 'sum':

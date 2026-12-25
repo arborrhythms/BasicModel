@@ -84,7 +84,8 @@ def test_binary_field_rules_opt_in_to_the_stm_menu_per_grammar():
     complete = _fresh('complete.grammar')
     assert {r.method_name for r in complete.rules_upward if r.stm_field} == {
         'not', 'overlap', 'underlap', 'complement', 'connected',
-        'internalIdentity', 'externalIdentity', 'referentialIdentity'}
+        'internalIdentity', 'externalIdentity', 'referentialIdentity',
+        'is', 'is_not', 'measure_rel', 'measure_lp', 'collapse'}
     grammar = L.Grammar()
     grammar.configure({'Symbolic': {'compose': {'rule': 'F = union(F, F)'}}})
     assert not next(r for r in grammar.rules_upward if r.method_name == 'union').stm_field

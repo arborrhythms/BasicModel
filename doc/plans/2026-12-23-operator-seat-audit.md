@@ -12,8 +12,8 @@ existence alone does not implement the operation.
 [PartsOfSpeech.order_reservations](../../bin/PartsOfSpeech.py) counts
 non-predicate thought identities at order 0, formal inputs and outputs
 at order 1, and distinct upward operation names at order 2.
-`complete.grammar` reserves 13, 83 and 31 respectively. Across all seven
-shipped grammars there are 42 distinct upward names and 23 thought
+`complete.grammar` reserves 13, 93 and 36 respectively. Across all seven
+shipped grammars there are 47 distinct upward names and 23 thought
 identities. Some names occur on both faces. A thought predicate with a
 declared identity does not consume another order-0 seat. Generate faces
 reuse the rule contract. Pump controls such as `enqueue` do not acquire
@@ -37,7 +37,9 @@ with the current primitives, not universal approximation.
 
 | Names | Class | Construction or missing operation |
 |---|---|---|
-| `not` | Direct | Cross the For and Against wires. Keep the form and scope unchanged. |
+| `not` | Direct | Complement the bounded form with `1-v` and cross the For and Against wires; retain scope. |
+| `is`, `is_not` | Direct | Products and sums of independent OA/FA poles give parallel/crossed alignment; IS NOT also complements the form. |
+| `measure_rel`, `measure_lp`, `collapse` | Hybrid | K3/LP require min/max subtraction or addition; Boolean collapse needs comparison and oriented tie bias. Retain the source node and syntax. |
 | `project` | Hybrid | Score each pole separately, then mask by order and select occupied neighbors. |
 | `null` | Direct | Unit-weight copy of the operand. |
 | `sum` | Direct | Weight the two inputs by one half each in their common chart. |

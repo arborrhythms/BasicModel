@@ -770,7 +770,7 @@ def deposit(tree, peak, rows, codes, where, when, when_start, percepts, activity
     return STMChunks.deposit(
         tree, value, rows & (peak.row >= 0), row=peak.row,
         activation=peak.evidence.sum(-1), truth=peak.evidence,
-        where=where, when=when, chunk_state=stamp, region=peak.span,
+        where=where, when=when, chunk_phase=stamp, region=peak.span,
         percepts=percepts, percept_activity=activity,
         replace_lowest_recency=len(tree) <= STMChunks.TYPES)
 

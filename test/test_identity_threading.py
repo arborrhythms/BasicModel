@@ -565,8 +565,13 @@ def test_transparent_wrapper_retains_one_completed_event(monkeypatch):
     row = f.store.write_clause(prepared, written_rows=written, )
     resolver.commit(plan, row, written, document='wrapped-event', position=0, training=False)
     events = {event.occurrence for token in f.cs.mtm.entries.values() for event in token.events}
-    assert events == {written[('occurrence', id(prepared))]}
-    assert len(f.store) == 3
+    # The complemented clause form differs from its retained event content.
+    # There is still exactly one event, stored separately from that clause.
+    event = written[('event_occurrence', id(prepared))]
+    assert events == {event}
+    assert event != written[('occurrence', id(prepared))]
+    assert not torch.equal(prepared.point, prepared.identity['result'])
+    assert len(f.store) == 4
 
 
 @pytest.mark.parametrize('role', (0, 2))

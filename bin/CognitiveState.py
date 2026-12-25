@@ -66,6 +66,21 @@ class CognitiveState(NamedTuple):
     # Round-local graph view. The sentence owns its storage.
     tree: Optional[TreeSymbols] = None
 
+    @property
+    def state(self):
+        """Uncollapsed OA/FA for every concept, temporary node and percept seat."""
+        from FieldLogic import node_state
+        return node_state(self.opened, self.symbols)
+
+    def alignment(self, speaker_attention=None):
+        from FieldLogic import align, node_state
+        state = self.state if speaker_attention is None else node_state(self.opened, speaker_attention)
+        return align(state)
+
+    def logic_lanes(self, *, mode='not-both', beta=1., negate=False):
+        from FieldLogic import logic_lanes
+        return logic_lanes(self.state, mode=mode, beta=beta, negate=negate)
+
     @classmethod
     def from_open(
         cls,

@@ -101,8 +101,8 @@ def test_pole_operators_preserve_identity_and_keep_both_and_neither():
     torch.testing.assert_close(conjunction(p, q), torch.stack((torch.minimum(p[:, 0], q[:, 0]),
                                                             torch.maximum(p[:, 1], q[:, 1])), -1))
     assert not torch.equal(conjunction(p, q), conjunction(negate(p), q))
-    code = torch.tensor([[.6, -.2, .3]])
-    assert torch.equal(NotLayer()(code), code) and torch.equal(NonLayer()(code), code)
+    code = torch.tensor([[.6, .2, .3]])
+    assert torch.equal(NotLayer()(code), 1 - code) and torch.equal(NonLayer()(code), code)
 
 
 @pytest.mark.parametrize('attribute', ['footprintReads', 'footprintWrites'])
@@ -164,8 +164,8 @@ def test_shipped_rule_footprints_and_alias_are_exhaustive():
             OperatorEffects(rule.effect_reads, rule.effect_writes))
     rules = []
     grammar._fill_rule_list(rules, {'rule': dict(_='S = alias.forward(S)', implementation='not',
-        footprintReads='meaning,poles', footprintWrites='meaning,poles')})
-    assert rules[0].footprint_reads == rules[0].footprint_writes == ('meaning', 'poles')
+        footprintReads='meaning,poles,form', footprintWrites='meaning,poles,form')})
+    assert rules[0].footprint_reads == rules[0].footprint_writes == ('meaning', 'poles', 'form')
 
 
 @pytest.mark.parametrize('kind', ['verb', 'modifier'])

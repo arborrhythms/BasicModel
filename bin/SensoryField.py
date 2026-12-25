@@ -194,6 +194,27 @@ class SensoryField(NamedTuple):
     img_mean: torch.Tensor
     img_count: torch.Tensor
 
+    @property
+    def state(self):
+        """OA is the observed source; FA is the separately covered top-down source."""
+        from FieldLogic import node_state
+        neutral = torch.stack((torch.ones_like(self.obs_mean[..., 0]),
+                               torch.zeros_like(self.obs_mean[..., 0])), -1)
+        attention = torch.where((self.img_count > 0)[..., None], self.img_mean, neutral)
+        perception = torch.where((self.obs_count > 0)[..., None], self.obs_mean, 0.)
+        return node_state(perception, attention)
+
+    def alignment(self, speaker_attention=None):
+        from FieldLogic import align, node_state
+        state = self.state
+        if speaker_attention is not None:
+            state = node_state(state[..., :2], speaker_attention)
+        return align(state)
+
+    def logic_lanes(self, *, mode='not-both', beta=1., negate=False):
+        from FieldLogic import logic_lanes
+        return logic_lanes(self.state, mode=mode, beta=beta, negate=negate)
+
     @classmethod
     def empty(cls, shape, device=None):
         mean = torch.zeros((*shape, 2), dtype=torch.float32, device=device)

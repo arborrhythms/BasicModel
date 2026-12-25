@@ -51,6 +51,11 @@
    "externalIdentity_argout1 -> externalIdentity.forward(externalIdentity_argin1, externalIdentity_argin2)",
    "referentialIdentity_argout1 -> referentialIdentity.forward(referentialIdentity_argin1, referentialIdentity_argin2)",
    "project_argout1 -> project.forward(project_argin1)",
+   "is_argout1 -> is.forward(is_argin1)",
+   "is_not_argout1 -> is_not.forward(is_not_argin1)",
+   "measure_rel_argout1 -> measure_rel.forward(measure_rel_argin1)",
+   "measure_lp_argout1 -> measure_lp.forward(measure_lp_argin1)",
+   "collapse_argout1 -> collapse.forward(collapse_argin1)",
    "interpret_argin1 -> interpret.reverse(interpret_argout1)",
    "symbolize_argin1 -> symbolize.reverse(symbolize_argout1)",
    "part_argin1,part_argin2 -> part.reverse(part_argout1)",
@@ -113,8 +118,8 @@
     null,
     null,
     [
-     "S",
-     "I1"
+     "IDEA",
+     "IDEA"
     ]
    ],
    [
@@ -137,8 +142,8 @@
     null,
     null,
     [
-     "S",
-     "I1"
+     "IDEA",
+     "IDEA"
     ]
    ],
    [
@@ -161,8 +166,8 @@
     null,
     null,
     [
-     "S",
-     "I1"
+     "NODE",
+     "IDEA"
     ]
    ],
    [
@@ -187,8 +192,8 @@
     null,
     "part",
     [
-     "S",
-     "S",
+     "NODE",
+     "NODE",
      "REL"
     ]
    ],
@@ -217,8 +222,8 @@
     null,
     "part",
     [
-     "S",
-     "S",
+     "NODE",
+     "NODE",
      "REL"
     ]
    ],
@@ -244,8 +249,8 @@
     null,
     "implies",
     [
-     "S",
-     "S",
+     "NODE",
+     "NODE",
      "REL"
     ]
    ],
@@ -271,8 +276,8 @@
     null,
     "operation:define",
     [
-     "S",
-     "S",
+     "NODE",
+     "NODE",
      "REL"
     ]
    ],
@@ -320,8 +325,8 @@
     null,
     "non",
     [
-     "S",
-     "I1"
+     "IDEA",
+     "IDEA"
     ]
    ],
    [
@@ -422,8 +427,8 @@
     null,
     "lift",
     [
-     "S",
-     "I1"
+     "IDEA",
+     "IDEA"
     ]
    ],
    [
@@ -556,9 +561,9 @@
     null,
     "modifier",
     [
-     "S",
-     "S",
-     "I1"
+     "IDEA",
+     "IDEA",
+     "IDEA"
     ]
    ],
    [
@@ -583,9 +588,9 @@
     null,
     "surface",
     [
-     "S",
-     "S",
-     "I2"
+     "IDEA",
+     "IDEA",
+     "IDEA"
     ]
    ],
    [
@@ -633,8 +638,8 @@
     null,
     "lower",
     [
-     "S",
-     "I1"
+     "IDEA",
+     "IDEA"
     ]
    ],
    [
@@ -657,8 +662,8 @@
     null,
     "marker",
     [
-     "S",
-     "I1"
+     "IDEA",
+     "IDEA"
     ]
    ],
    [
@@ -683,9 +688,9 @@
     null,
     "bind",
     [
-     "S",
-     "S",
-     "I1"
+     "IDEA",
+     "IDEA",
+     "IDEA"
     ]
    ],
    [
@@ -708,8 +713,8 @@
     null,
     "measure",
     [
-     "S",
-     "I1"
+     "IDEA",
+     "IDEA"
     ]
    ],
    [
@@ -734,8 +739,8 @@
     null,
     null,
     [
-     "S",
-     "S",
+     "NODE",
+     "NODE",
      "REL"
     ]
    ],
@@ -761,8 +766,8 @@
     null,
     null,
     [
-     "S",
-     "S",
+     "NODE",
+     "NODE",
      "REL"
     ]
    ],
@@ -788,8 +793,8 @@
     null,
     null,
     [
-     "S",
-     "S",
+     "NODE",
+     "NODE",
      "REL"
     ]
    ],
@@ -815,8 +820,8 @@
     null,
     null,
     [
-     "S",
-     "S",
+     "NODE",
+     "NODE",
      "REL"
     ]
    ],
@@ -842,8 +847,8 @@
     null,
     null,
     [
-     "S",
-     "S",
+     "NODE",
+     "NODE",
      "REL"
     ]
    ],
@@ -869,8 +874,8 @@
     null,
     null,
     [
-     "S",
-     "S",
+     "NODE",
+     "NODE",
      "REL"
     ]
    ],
@@ -896,8 +901,8 @@
     null,
     null,
     [
-     "S",
-     "S",
+     "NODE",
+     "NODE",
      "REL"
     ]
    ],
@@ -921,8 +926,128 @@
     null,
     "project",
     [
-     "S",
-     "I1"
+     "NODE",
+     "IDEA"
+    ]
+   ],
+   [
+    "is",
+    "is",
+    1,
+    "is_argout1",
+    [
+     "is_argin1"
+    ],
+    0,
+    [],
+    null,
+    null,
+    [
+     "field"
+    ],
+    true,
+    null,
+    null,
+    "is",
+    [
+     "NODE",
+     "REL"
+    ]
+   ],
+   [
+    "is_not",
+    "is_not",
+    1,
+    "is_not_argout1",
+    [
+     "is_not_argin1"
+    ],
+    0,
+    [],
+    null,
+    null,
+    [
+     "field"
+    ],
+    true,
+    null,
+    null,
+    "is_not",
+    [
+     "NODE",
+     "REL"
+    ]
+   ],
+   [
+    "measure_rel",
+    "measure_rel",
+    1,
+    "measure_rel_argout1",
+    [
+     "measure_rel_argin1"
+    ],
+    0,
+    [],
+    null,
+    null,
+    [
+     "field"
+    ],
+    true,
+    null,
+    null,
+    "measure_rel",
+    [
+     "NODE",
+     "REL"
+    ]
+   ],
+   [
+    "measure_lp",
+    "measure_lp",
+    1,
+    "measure_lp_argout1",
+    [
+     "measure_lp_argin1"
+    ],
+    0,
+    [],
+    null,
+    null,
+    [
+     "field"
+    ],
+    true,
+    null,
+    null,
+    "measure_lp",
+    [
+     "NODE",
+     "REL"
+    ]
+   ],
+   [
+    "collapse",
+    "collapse",
+    1,
+    "collapse_argout1",
+    [
+     "collapse_argin1"
+    ],
+    0,
+    [],
+    null,
+    null,
+    [
+     "field"
+    ],
+    true,
+    null,
+    null,
+    "collapse",
+    [
+     "NODE",
+     "REL"
     ]
    ],
    [
@@ -1870,7 +1995,12 @@
    "(('internalIdentity_argin1', 'internalIdentity_argin2'), 'internalIdentityReverse', ('internalIdentity_argout1',))",
    "(('externalIdentity_argin1', 'externalIdentity_argin2'), 'externalIdentityReverse', ('externalIdentity_argout1',))",
    "(('referentialIdentity_argin1', 'referentialIdentity_argin2'), 'referentialIdentityReverse', ('referentialIdentity_argout1',))",
-   "(('project_argin1',), 'projectReverse', ('project_argout1',))"
+   "(('project_argin1',), 'projectReverse', ('project_argout1',))",
+   "(('is_argin1',), 'isReverse', ('is_argout1',))",
+   "(('is_not_argin1',), 'is_not', ('is_not_argout1',))",
+   "(('measure_rel_argin1',), 'measure_relReverse', ('measure_rel_argout1',))",
+   "(('measure_lp_argin1',), 'measure_lpReverse', ('measure_lp_argout1',))",
+   "(('collapse_argin1',), 'collapseReverse', ('collapse_argout1',))"
   ],
   "anchors": {
    "partof": "part",

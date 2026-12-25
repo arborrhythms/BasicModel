@@ -1587,7 +1587,7 @@ class Grammar:
                     inputs = tuple(args.split())
                     outputs = ('IDEA', 'REL', 'I1') + (('I2',) if rule.arity == 2 else ())
                     if (target is not self.rules_upward or len(inputs) != rule.arity
-                            or any(x not in ('S', 'IDEA', 'REL') for x in inputs)
+                            or any(x not in ('S', 'IDEA', 'REL', 'NODE') for x in inputs)
                             or result not in outputs):
                         raise ValueError(f"invalid sentence signature for {implementation}: {attributes['sentence']}")
                     rule = rule._replace(sentence=(*inputs, result))
@@ -2403,9 +2403,10 @@ TheGrammar = Grammar()
 # =====================================================================
 
 class NotLayer(UnaryOperation):
-    footprint_reads = footprint_writes = ('meaning', 'poles')
+    footprint_reads = footprint_writes = ('meaning', 'poles', 'form')
     field_only = True
-    """Exchange evidence poles, including every pair on the meaning face."""
+    """Complement the cube intension and independently exchange evidence poles."""
+    form_transform = staticmethod(lambda form: 1 - form)
     inverse_kind = 'unary'
     scope_transparent = True
     polarity_effect = 'invert'
@@ -2426,9 +2427,9 @@ class NotLayer(UnaryOperation):
         self.representation = representation
 
     def forward(self, x):
-        """Exchange explicit evidence; serial code slots retain their identity."""
+        """Use cube complement on forms; meaning faces only exchange poles."""
         if self.representation == 'code':
-            return self.compose_blocks(lambda form: form, x)
+            return self.compose_blocks(self.form_transform, x)
         self._check_bivector_shape(x)
         bivector = x[..., :2].flip(dims=(-1,))
         rest     = x[..., 2:]
@@ -2441,7 +2442,7 @@ class NotLayer(UnaryOperation):
         return self.forward(y)
 
 class MeasureLayer(UnaryOperation):
-    """Collapse each evidence pair of the scoped operand in its chart."""
+    """Remove shared conflict mass from each scoped evidence pair (K3)."""
     footprint_reads = footprint_writes = ('meaning', 'poles')
     scope_transparent = True
     field_eligible = True
@@ -2468,6 +2469,51 @@ class MeasureLayer(UnaryOperation):
         self.raise_no_inverse('measure discards common evidence')
 
     generate = reverse
+
+
+class IsLayer(UnaryOperation):
+    """Explicit parallel OA/FA relation; the graph retains its operand."""
+    rule_name = meaning_rule = predicate_identity = 'is'
+    field_only = True
+    footprint_reads = footprint_writes = ('meaning', 'poles')
+    scope_transparent = field_eligible = True
+    space_role = 'CS'
+    invertible = False
+    lossy = True
+    reverse_dispatchable = False
+
+    def __init__(self, *, representation='code'):
+        super().__init__(0, 0)
+        if representation not in ('code', 'poles'):
+            raise ValueError('state readout requires code or poles representation')
+        self.representation = representation
+
+    def forward(self, value):
+        if self.representation == 'code':
+            return self.compose_blocks(lambda form: form, value)
+        from FieldLogic import reduce
+        return torch.cat((reduce(value[..., :2], operation=self.rule_name), value[..., 2:]), -1)
+
+    def reverse(self, value):
+        self.raise_no_inverse('a state readout requires its retained OA/FA operand')
+
+    generate = reverse
+
+
+class IsNotLayer(NotLayer):
+    rule_name = meaning_rule = predicate_identity = 'is_not'
+
+
+class MeasureRelationLayer(IsLayer):
+    rule_name = meaning_rule = predicate_identity = 'measure_rel'
+
+
+class MeasureLPLayer(IsLayer):
+    rule_name = meaning_rule = predicate_identity = 'measure_lp'
+
+
+class CollapseLayer(IsLayer):
+    rule_name = meaning_rule = predicate_identity = 'collapse'
 
 
 class NonLayer(UnaryOperation):
@@ -4948,6 +4994,8 @@ GRAMMAR_LAYER_CLASSES = {
     'not':          NotLayer,
     'non':          NonLayer,
     'measure':      MeasureLayer,
+    'is': IsLayer, 'is_not': IsNotLayer,
+    'measure_rel': MeasureRelationLayer, 'measure_lp': MeasureLPLayer, 'collapse': CollapseLayer,
     'intersection': IntersectionLayer,
     'union':        UnionLayer,
     'synthesize':   SynthesizeLayer,
@@ -7205,7 +7253,7 @@ class OperationSelectionLayer(nn.Module):
         # (:func:`LookNetwork.lit_symbols`), projected to the chooser's
         # width. Drawn by the layer's own initialiser from a fork of the
         # CPU stream, so that no module built after draws differently.
-        from architecture import STATE_WIRES
+        from architecture import NODE_STATE_WIRES as STATE_WIRES
         hidden = int(self.chooser.hidden)
         sym_rank = min(self.d_model, hidden)
         if self.use_sigma_pi:
