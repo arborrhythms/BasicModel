@@ -726,7 +726,7 @@ def test_recorded_compose_step_keeps_the_same_structural_context_contract():
     from types import SimpleNamespace
     import torch
     import torch.nn as nn
-    from Language import LanguageSpace, _BinaryGrammarOpAdapter
+    from Language import OperatorControl, _BinaryGrammarOpAdapter
     from Queries import StructuralGrammarContext
 
     class Capture(nn.Module):
@@ -749,7 +749,7 @@ def test_recorded_compose_step_keeps_the_same_structural_context_contract():
             word_stream=("older", "newer"), conceptual_space=ConceptualSpaceCapability(4),
             primed_symbols=(), phase="compose"))
     binary = SimpleNamespace(ops=[_BinaryGrammarOpAdapter(capture)])
-    language = LanguageSpace.__new__(LanguageSpace)
+    language = OperatorControl.__new__(OperatorControl)
     nn.Module.__init__(language)
     model = SimpleNamespace(symbolSpace=SimpleNamespace(ltm_store=SimpleNamespace(when_start=None)))
     object.__setattr__(language, "_symbol_space", SimpleNamespace(subspace=owner,
@@ -770,7 +770,7 @@ def test_live_tree_choice_keeps_the_same_structural_context_contract():
     import torch
     import torch.nn as nn
     from Language import (
-        OperationSelectionLayer, LanguageSpace, _BinaryGrammarOpAdapter,
+        OperationSelectionLayer, OperatorControl, _BinaryGrammarOpAdapter,
     )
     from Queries import StructuralGrammarContext
 
@@ -795,7 +795,7 @@ def test_live_tree_choice_keeps_the_same_structural_context_contract():
     owner = SimpleNamespace(_last_structural_compose_context=context)
     reducer = OperationSelectionLayer(
         d_model=4, ops=[_BinaryGrammarOpAdapter(capture)],)
-    language = LanguageSpace.__new__(LanguageSpace)
+    language = OperatorControl.__new__(OperatorControl)
     nn.Module.__init__(language)
     model = SimpleNamespace(symbolSpace=SimpleNamespace(ltm_store=SimpleNamespace(when_start=None)))
     object.__setattr__(language, "_symbol_space", SimpleNamespace(subspace=owner,
@@ -1111,7 +1111,7 @@ def test_normal_boundary_execution_uses_the_thought_registry_and_common_context(
 def test_completed_structural_whole_program_forms_one_canonical_request():
     """Program recovery uses grammar forms, not `query` flags or alias tables."""
     import torch
-    from Language import LanguageSpace
+    from Language import OperatorControl
     from Queries import GrammaticalThoughtRegistry
     from Understanding import Reading
 
@@ -1137,7 +1137,7 @@ def test_completed_structural_whole_program_forms_one_canonical_request():
         space._csw_concept_row(space._concept_source_order(reference[1]), reference[1])
     whole_rule = next(rule for rule in grammar.rules_upward
                       if rule.method_name == "whole")
-    owner = LanguageSpace.__new__(LanguageSpace)
+    owner = OperatorControl.__new__(OperatorControl)
     object.__setattr__(owner, "_compose_binary_rules", (whole_rule,))
     object.__setattr__(owner, "_compose_unary_rules", ())
     leaves = torch.stack((torch.full((_D,), -0.25), torch.full((_D,), 0.75)))

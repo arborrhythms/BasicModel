@@ -87,12 +87,12 @@ def test_free_trial_uses_no_reference_or_offsets_and_keeps_identity_audit(monkey
 
 
 def test_terminal_copies_share_one_explanation_but_different_ties_do_not():
-    from Language import LanguageSpace
+    from Language import OperatorControl
     parent = torch.tensor([[.4, .2]])
     available = torch.ones(1, 1, dtype=torch.bool)
     valid = torch.ones(1, 2, dtype=torch.bool)
     def eligible(bank):
-        return LanguageSpace.decoder_eligibility(parent, (), (), available, (), bank, valid)
+        return OperatorControl.decoder_eligibility(parent, (), (), available, (), bank, valid)
     copies = parent[:, None].expand(1, 2, 2).clone()
     assert bool(eligible(copies)[0, 0])
     distinct = torch.stack((parent, parent * 2), 1)

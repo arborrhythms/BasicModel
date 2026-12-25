@@ -364,6 +364,7 @@ def test_reference_witness_records_a_same_address_bank_read():
     torch.testing.assert_close(result['unary'][0, 0, valid][0], value[0, 0]*.5)
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_comprehension_uses_the_observed_words_form_for_a_higher_order_object(tmp_path, monkeypatch):
     from test_compiled_word_chunk import _tiny_canonical_model
     from order_fixtures import force_order
@@ -400,6 +401,7 @@ def test_comprehension_uses_the_observed_words_form_for_a_higher_order_object(tm
         model.End()
 
 
+@pytest.mark.usefixtures('property_wholes')
 def test_pending_constituent_with_unknown_order_closes_without_allocating_an_order(tmp_path, monkeypatch):
     from test_compiled_word_chunk import _tiny_canonical_model
     from Understanding import Reading

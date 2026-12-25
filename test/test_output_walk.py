@@ -58,9 +58,9 @@ def _walk_control_oracle(monkeypatch):
     The historical STOP/undo assertions are retained against declared legal
     transitions. Production support eligibility has separate real-op probes.
     """
-    from Language import LanguageSpace
+    from Language import OperatorControl
     from generation_fixtures import all_available
-    monkeypatch.setattr(LanguageSpace,'decoder_eligibility',staticmethod(all_available))
+    monkeypatch.setattr(OperatorControl,'decoder_eligibility',staticmethod(all_available))
 
 
 def _independent_split(m, rule, event):

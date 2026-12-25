@@ -680,7 +680,7 @@ def inverse_menu(language, parent, live, *, basis, basis_valid, priming=None,
                  limit=16, constituents=None,
                  constituent_valid=None, constituent_families=None, require_symbols=True,
                  terminal_valid=None, whole_bank=None,action_candidates=None):
-    from Language import LanguageSpace
+    from Language import OperatorControl
     words, word_valid = basis, basis_valid
     terminals = word_valid if terminal_valid is None else word_valid & terminal_valid
     basis, basis_valid, priming = inverse_basis(
@@ -726,7 +726,7 @@ def inverse_menu(language, parent, live, *, basis, basis_valid, priming=None,
                dict(terminal_basis=words, terminal_valid=terminals))
     from GenerateOccupation import features as occupation_features
     if require_symbols:
-        menu = LanguageSpace.decoder_eligibility(parent,lefts,rights,available,
+        menu = OperatorControl.decoder_eligibility(parent,lefts,rights,available,
             binary,basis,basis_valid,whole_bank=whole_bank,
             details=True,unary_ops=unary,action_candidates=action_candidates,**options)
         return menu._replace(occupation=occupation_features(language, parent, menu.left, menu.right))

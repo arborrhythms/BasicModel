@@ -118,14 +118,17 @@ def test_runbatch_reverse_cost_equals_reconstruct_of_its_understanding(model):
         u = model._last_understanding
         assert isinstance(u, Understanding)
         recorded = {name: value for name, value, *_ in model.environment.teacher.errors.terms()}
-        # The same reconstruction, scored as runBatch scores it: under the
-        # batch's autocast (util.amp_context) and into an Error registry,
+        # The same reconstruction, scored as runBatch scores it: over the
+        # batch's one signed map each way (SparseGraph.prepared, without which
+        # the inverse goes down two unsigned lanes the field was not read by),
+        # under its autocast (util.amp_context) and into an Error registry,
         # whose term is normalized by the target, not a mean.
         from Layers import Error
+        from SparseGraph import prepared
         from util import amp_context
         again = Error()
         autocast, _ = amp_context()
-        with autocast:
+        with prepared(model), autocast:
             rev, cost = model.reverseReconstruct(u, target=u.execution[0], registry=again)
         redone = {name: value for name, value, *_ in again.terms()}
     if "reconstruction_reverse" in recorded and cost is not None:

@@ -181,7 +181,7 @@ def test_observed_pair_teaches_the_tied_inverse_on_a_held_out_operand():
 
 
 def test_complete_grammar_householder_temporal_verb_learns_without_solve(monkeypatch):
-    from Language import LanguageSpace
+    from Language import OperatorControl
     from VerbLearning import observe_temporal_verb
     from test_basicmodel import _populate_test_config
 
@@ -192,10 +192,10 @@ def test_complete_grammar_householder_temporal_verb_learns_without_solve(monkeyp
     monkeypatch.setattr(torch.linalg, 'solve_ex', _forbid_solve)
     _populate_test_config()
 
-    teacher_model = LanguageSpace.temporal_verb(
+    teacher_model = OperatorControl.temporal_verb(
         SimpleNamespace(_symbol_space=None, _concept_width=4, parameters=lambda: []), dim=4, reflections=4
     )
-    student_model = LanguageSpace.temporal_verb(
+    student_model = OperatorControl.temporal_verb(
         SimpleNamespace(_symbol_space=None, _concept_width=4, parameters=lambda: []), dim=4, reflections=4
     )
     with torch.no_grad():

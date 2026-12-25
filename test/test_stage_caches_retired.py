@@ -130,12 +130,16 @@ class TestReverseRoundtripStillCompletes(unittest.TestCase):
         self.assertGreater(int(held.sentence_records[-1].end_depth.sum()), 0)
 
     def testreverse_via_terminal_stm(self):
-        """The owned inverse completes after its working STM has dissolved."""
+        """The owned inverse completes after its working STM has dissolved:
+        the kept close leaves the sentence's one idea, where the untaught
+        reader enqueued anything, and nothing else."""
         model = _make_plain_model()
         with torch.no_grad():
             result = model.forward(_one_input(model))
             held = model._capture_understanding(result)
-            self.assertIsNone(model.conceptualSpace.stm.snapshot())
+            kept = model.conceptualSpace.stm.snapshot()
+            if kept is not None:
+                self.assertEqual(tuple(kept.shape[:2]), (1, 1))
             recovered, _ = model.reverseReconstruct(held)
         self.assertTrue(torch.isfinite(recovered).all())
 

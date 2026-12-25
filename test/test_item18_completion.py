@@ -76,7 +76,7 @@ def test_surface_projects_and_recovers_right_meaning(meaning_blocks):
 
 
 def test_free_inverse_cannot_erase_both_named_operands_to_fit_an_empty_meaning(meaning_blocks):
-    from Language import ConjunctionLayer, DisjunctionLayer, LanguageSpace
+    from Language import ConjunctionLayer, DisjunctionLayer, OperatorControl
     conjunction, disjunction = ConjunctionLayer(12, 12), DisjunctionLayer(12, 12)
     left = torch.tensor([[1., 0., 0., 0., 1., 0., 0., 0., 0., 0., 0., 0.]])
     right = torch.tensor([[0., 1., 0., 0., 0., 1., 0., 0., 0., 0., 0., 0.]])
@@ -85,7 +85,7 @@ def test_free_inverse_cannot_erase_both_named_operands_to_fit_an_empty_meaning(m
     valid = torch.ones(1, 2, dtype=torch.bool)
     absent = torch.zeros(1, dtype=torch.bool)
     for operation, expected in ((conjunction, True), (disjunction, False)):
-        a, b, available = LanguageSpace._bounded_binary_reconstruction(
+        a, b, available = OperatorControl._bounded_binary_reconstruction(
             operation, parent, torch.zeros_like(parent), absent, absent,
             bank, valid, 2, require_progress=True)
         assert available.tolist() == [expected]

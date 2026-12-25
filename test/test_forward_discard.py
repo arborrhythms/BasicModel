@@ -98,7 +98,7 @@ def test_forward_discard_is_absent_from_the_loop(monkeypatch, eager_reading):
 def test_search_inverse_is_exempt_while_field_coordinates_stay_undefined():
     from DerivationReconstruction import inverse_step
     from Interpret import activate_code
-    from Language import DisjunctionLayer, LanguageSpace
+    from Language import DisjunctionLayer, OperatorControl
     op = DisjunctionLayer()
     op.meaning_layout = (2, 6)
     codes = torch.tensor([[[1., 0., 1., 0., 0., 0.], [0., 1., 0., 1., 0., 0.]]])
@@ -106,7 +106,7 @@ def test_search_inverse_is_exempt_while_field_coordinates_stay_undefined():
     right = activate_code(codes[:, 1], torch.ones(1), 2, evidence=torch.tensor([[.3, .9]]))
     parent = op.compose(left, right)
     flag = torch.zeros(1, dtype=torch.bool)
-    recovered_left, recovered_right, ready = LanguageSpace._bounded_binary_reconstruction(
+    recovered_left, recovered_right, ready = OperatorControl._bounded_binary_reconstruction(
         op, parent, torch.zeros_like(parent), flag, flag, codes, torch.ones(1, 2, dtype=torch.bool), 2)
     assert ready.all()
     torch.testing.assert_close(op.compose(recovered_left, recovered_right), parent, rtol=0, atol=0)

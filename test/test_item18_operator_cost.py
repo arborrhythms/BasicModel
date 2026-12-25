@@ -148,12 +148,12 @@ def test_no_choice_is_charged_for_its_operator(config):
 
 
 def test_generate_choice_is_the_policy_argmax(config):
-    from Language import LanguageSpace, SumLayer
+    from Language import OperatorControl, SumLayer
     from test_item20_round5_unary import Half
     config['architecture.minimalWFF'] = 8
     language = NS(_generate_binary_ops=(SumLayer(),), _generate_unary_ops=(Half(),))
     scores = torch.tensor([[.5, .7, 0.]])
-    choice, logits = LanguageSpace.choose_generate(language, scores, return_logits=True)
+    choice, logits = OperatorControl.choose_generate(language, scores, return_logits=True)
     assert choice.tolist() == [1] and torch.equal(logits, scores)
 
 

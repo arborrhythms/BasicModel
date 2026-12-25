@@ -67,14 +67,13 @@ def test_two_names_survive_stream_reset_and_replay(tmp_path, monkeypatch, concep
         assert float(replay_transitions(predictor, store, len(store.parts)).detach()) < float(initial.detach())
         from AssessmentMath import number_modalities
         records = number_modalities(model, (2, 5))
-        # The assessment reads each quantity and chooses no act, so nothing is
-        # said or felt back: speech requires an act emission (a6802ab33b;
-        # Alec, 2026-12-07: "if act() is not voluntary chosen, no action
-        # happens").
-        assert [(r['source'], r['word'], r['value']) for r in records] == [
-            ('word', '', 0.), ('pixel', '', 0.)] * 2, records
+        # No stroke is made here. The linked partner itself answers, in both
+        # directions (634ccf7cc8): the name of an intensity, and the
+        # intensity as it was felt.
+        assert [(r['source'], r['word'], r['status']) for r in records] == [
+            (source, name, 'passed') for name in names for source in ('word', 'pixel')], records
         # Practice voluntary speech on the words alone. The held-out
-        # probes below are the first named responses to either intensity.
+        # probes below are the first spoken responses to either intensity.
         said_back(model, monkeypatch, names)
         from SyntheticMath import ECHO_LEARNING_RATE
         optimizer = model.getOptimizer(lr=ECHO_LEARNING_RATE)

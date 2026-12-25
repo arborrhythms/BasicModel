@@ -25,6 +25,7 @@
    "part_argout1 -> part.forward(part_argin1, part_argin2)",
    "whole_argout1 -> whole.forward(whole_argin1, whole_argin2)",
    "implies_argout1 -> implies.forward(implies_argin1, implies_argin2)",
+   "define_argout1 -> define.forward(define_argin1, define_argin2)",
    "not_argout1 -> not.forward(not_argin1)",
    "non_argout1 -> non.forward(non_argin1)",
    "conjunction_argout1 -> conjunction.forward(conjunction_argin1, conjunction_argin2)",
@@ -242,6 +243,33 @@
     "implies",
     null,
     "implies",
+    [
+     "S",
+     "S",
+     "REL"
+    ]
+   ],
+   [
+    "define",
+    "define",
+    2,
+    "define_argout1",
+    [
+     "define_argin1",
+     "define_argin2"
+    ],
+    0,
+    [],
+    null,
+    null,
+    [
+     "symbol",
+     "symbol"
+    ],
+    false,
+    null,
+    null,
+    "operation:define",
     [
      "S",
      "S",
@@ -1804,23 +1832,7 @@
    "noun",
    "verb",
    "act",
-   "done",
-   "Delimiter1",
-   "Delimiter2",
-   "Delimiter3",
-   "Delimiter4",
-   "Delimiter5",
-   "Delimiter6",
-   "Delimiter7",
-   "Delimiter8",
-   "Delimiter9",
-   "Delimiter10",
-   "Delimiter11",
-   "Delimiter12",
-   "Delimiter13",
-   "Delimiter14",
-   "Delimiter15",
-   "Delimiter16"
+   "done"
   ],
   "generate_operators": [
    "act"
@@ -1833,6 +1845,7 @@
    "(('part_argin1', 'part_argin2'), 'partReverse', ('part_argout1',))",
    "(('whole_argin1', 'whole_argin2'), 'wholeReverse', ('whole_argout1',))",
    "(('implies_argin1', 'implies_argin2'), 'impliesReverse', ('implies_argout1',))",
+   "(('define_argin1', 'define_argin2'), 'defineReverse', ('define_argout1',))",
    "(('not_argin1',), 'not', ('not_argout1',))",
    "(('non_argin1',), 'nonReverse', ('non_argout1',))",
    "(('conjunction_argin1', 'conjunction_argin2'), 'conjunctionReverse', ('conjunction_argout1',))",
@@ -9275,24 +9288,7 @@
   "thought_rules": [],
   "synthesize": [],
   "analyze": [],
-  "compose_operators": [
-   "Delimiter1",
-   "Delimiter2",
-   "Delimiter3",
-   "Delimiter4",
-   "Delimiter5",
-   "Delimiter6",
-   "Delimiter7",
-   "Delimiter8",
-   "Delimiter9",
-   "Delimiter10",
-   "Delimiter11",
-   "Delimiter12",
-   "Delimiter13",
-   "Delimiter14",
-   "Delimiter15",
-   "Delimiter16"
-  ],
+  "compose_operators": [],
   "generate_operators": [
    "act"
   ],

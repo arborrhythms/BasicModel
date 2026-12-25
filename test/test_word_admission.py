@@ -163,7 +163,9 @@ def test_29_each_reading_publishes_only_its_words(configuration, monkeypatch):
     # against. A concept above order zero publishes nothing there.
     sigma = cs.order_zero
     n0 = sigma.nOutput
-    fn, read, at = next(item for item in reads if item[1].shape[1:3] == evidence.shape[1:3])
+    # A pooled read holds the readings and, last, their maximum (``_order_zero_read``).
+    B, E = evidence.shape[1:3]
+    fn, read, at = next(item for item in reads if item[1].shape[1:3] in ((B, E), (B, E + 1)))
     checked = 0
     for b, text in enumerate(texts):
         reading = bytes(inp[b].reshape(-1).long().tolist()).split(b'\0', 1)[0]

@@ -70,13 +70,13 @@ def test_free_lift_inverse_searches_both_operands_from_the_bank(tmp_path):
 
 
 def test_free_discarding_operator_still_searches_both_bank_operands():
-    from Language import LanguageSpace
+    from Language import OperatorControl
     class Part:
         rule_name='part'
         def compose(self,left,right):return right
     basis=torch.tensor([[[.2,.5],[.9,.3]]])
     parent=torch.tensor([[.8,.4]])
-    a,b,ready=LanguageSpace._bounded_binary_reconstruction(Part(),parent,torch.zeros_like(parent),
+    a,b,ready=OperatorControl._bounded_binary_reconstruction(Part(),parent,torch.zeros_like(parent),
         torch.tensor([False]),torch.tensor([False]),basis,torch.ones(1,2,dtype=torch.bool),2)
     assert ready.all()
     for value in (a,b):

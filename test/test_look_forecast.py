@@ -89,6 +89,10 @@ def test_percept_and_concept_targets_cover_the_same_place(tmp_path, monkeypatch)
     try:
         # Only the Sigma/Pi predictor has a local learner.
         assert model._concept_owner().concept_expectation.predictor.use_sigma_pi
+        # Reading creates no words (b6ee83f84e), and a concept with no
+        # definition has an empty code, which no predictor learns from.
+        from test_item17_places import nominate
+        nominate(model, ('alpha', 'gamma'))
         read(model, 'alpha gamma')
         owner = model._concept_owner()
         opened = model._sentence_open_fields[0]

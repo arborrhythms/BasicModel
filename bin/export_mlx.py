@@ -132,7 +132,8 @@ def forward_core(model, staged):
         # it is not an input to this prediction-only export.
         model.symbol_states = []
         model._unified_j_iterations = 0
-        model.symbolic_state = model.wholeSpace.empty_state(batch=staged.shape[0]).to(staged.device)
+        model.symbolic_state = (model.propertySpace.empty_state(batch=staged.shape[0]).to(staged.device)
+                                if model.propertySpace is not None else None)
         body = model._forward_body(in_sub)
         head = model._forward_head(body)
         out = head.materialize() if head is not None else None

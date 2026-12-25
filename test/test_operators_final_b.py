@@ -7,7 +7,7 @@ import torch
 
 
 def test_one_signless_form_per_word_and_two_independent_recovered_lanes():
-    from Language import LanguageSpace, DisjunctionLayer
+    from Language import OperatorControl, DisjunctionLayer
     from Interpret import activate_code
     from DecompositionChooser import DecompositionChooser
     op = DisjunctionLayer(); op.meaning_layout = (2, 6)
@@ -16,7 +16,7 @@ def test_one_signless_form_per_word_and_two_independent_recovered_lanes():
     right_input = activate_code(codes[:, 1], torch.ones(1), 2, evidence=torch.tensor([[.3, .9]]))
     parent = op.compose(left_input, right_input)
     flag = torch.zeros(1, dtype=torch.bool)
-    left, right, ready, details = LanguageSpace._bounded_binary_reconstruction(
+    left, right, ready, details = OperatorControl._bounded_binary_reconstruction(
         op, parent, torch.zeros_like(parent), flag, flag, codes,
         torch.ones(1, 2, dtype=torch.bool), 2, chooser=DecompositionChooser(), return_details=True)
     assert ready.all() and details['left_indices'].shape == (1, 2)
@@ -25,10 +25,10 @@ def test_one_signless_form_per_word_and_two_independent_recovered_lanes():
 
 
 def test_unknown_alias_does_not_destroy_single_symbol_stop():
-    from Language import LanguageSpace, DisjunctionLayer
+    from Language import OperatorControl, DisjunctionLayer
     op = DisjunctionLayer(); op.meaning_layout = (2, 6)
     code = torch.tensor([[1., 0., 0., 0., 0., 0.]])
-    eligible = LanguageSpace.decoder_eligibility(code, [code], [code], torch.ones(1, 2, dtype=torch.bool),
+    eligible = OperatorControl.decoder_eligibility(code, [code], [code], torch.ones(1, 2, dtype=torch.bool),
         [op], code[:, None], torch.ones(1, 1, dtype=torch.bool))
     assert eligible[0, -1]
 
@@ -75,7 +75,7 @@ def test_prediction_has_neutral_one_and_desire_is_a_separate_channel():
 def forced_prefix_certificate():
     """Two untrained readings of the XOR grammar with B and C enabled."""
     from Models import BasicModel
-    from Language import OperationSelectionLayer, LanguageSpace
+    from Language import OperationSelectionLayer, OperatorControl
     from test_mm_xor import _fresh_model
     from MereologicalCodes import MereologicalCodes
     original_forward = OperationSelectionLayer.forward
@@ -113,7 +113,7 @@ def forced_prefix_certificate():
         record = m._trial_understanding(state, sid, active)
         basis, available, _ = inverse_basis(root, bank.codes, bank.valid, bank.weights,
                                             record.constituents, record.constituent_valid)
-        left, right, valid = LanguageSpace._bounded_binary_reconstruction(
+        left, right, valid = OperatorControl._bounded_binary_reconstruction(
             op, root, torch.zeros_like(root), flag, flag, basis, available, 16, whole_bank=bank.form_wholes)
         ratio, whole = fit(root[..., :bank.meaning_start], left, right, bank.form_wholes)
         folded = op.compose(left, right, counts=(ratio, 1 - ratio), whole=whole)

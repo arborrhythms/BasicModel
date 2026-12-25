@@ -70,7 +70,7 @@ def test_tree_flags_are_read_before_recording_and_refresh_between_bricks(monkeyp
     import torch
     import MLXTraining
     import ModelAttention
-    from Language import LanguageSpace
+    from Language import OperatorControl
 
     packet = NS(eager=False, mlx_page=None)
     monkeypatch.setattr(ModelAttention, 'prepare_symbol_bank', lambda owner, device: None)
@@ -81,12 +81,12 @@ def test_tree_flags_are_read_before_recording_and_refresh_between_bricks(monkeyp
         rule_names = ('act',)
         tree_available = torch.tensor([False])
         parts_of_speech = NS(prepare_values=lambda: None)
-        enabled_tree_operators = LanguageSpace.enabled_tree_operators
+        enabled_tree_operators = OperatorControl.enabled_tree_operators
 
         def sync_enabled_tree_ops(self):
             # MPS tolist() needs a real device copy, never a Page placeholder.
             assert packet.mlx_page is None
-            LanguageSpace.sync_enabled_tree_ops(self)
+            OperatorControl.sync_enabled_tree_ops(self)
             reads.append(self._enabled_tree_ops)
 
     language = Language()

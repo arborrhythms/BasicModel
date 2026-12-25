@@ -7,7 +7,7 @@ import torch
 def decoder(monkeypatch=None):
     # A walk captured by ``torch.while_loop`` runs without the default-device
     # mode: the stubs give their masks on the parent's device.
-    from Language import LanguageSpace
+    from Language import OperatorControl
     from generation_fixtures import FixedChoices
     from Models import BasicModel
     if monkeypatch is not None:
@@ -16,7 +16,7 @@ def decoder(monkeypatch=None):
         # support mask is exercised in test_review11_contracts instead.
         from generation_fixtures import all_available
         import Generative
-        monkeypatch.setattr(LanguageSpace,'decoder_eligibility',staticmethod(all_available))
+        monkeypatch.setattr(OperatorControl,'decoder_eligibility',staticmethod(all_available))
         monkeypatch.setattr(Generative,'selected_residual',lambda lang,parent,*a,**k:parent.new_zeros(len(parent),3))
     policy = FixedChoices(2, 3)
     with torch.no_grad():

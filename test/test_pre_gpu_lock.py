@@ -139,7 +139,7 @@ def test_worked_example_bellman_and_column_transfer():
     # Check the analytic, bounded readout update separately from Pi credit.
     update = LocalTrainingStep(.5)
     change = (torch.tensor([.1, .8, 1.]) - q)[:, None] * positive
-    update.simplex.add(critic.cost_sigma)
+    update.simplex[critic.cost_sigma] = True
     update.q(critic.cost_sigma, change[:, None])
     update.publish_offline()
     weight, unknown = critic.columns()

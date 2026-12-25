@@ -753,7 +753,7 @@ def test_compose_leaf_decisions_match_eager_and_compiled(tmp_path):
     from ChunkJournal import ChunkJournal, empty_scope, SOURCE, IDENTITY, WORD, LEAVES
     from ClauseScope import ClauseScope
     from Interpret import InterpretLayer, SignLayer, SymbolizeLayer
-    from Language import OperationSelectionLayer, LanguageSpace, _UnaryGrammarOpAdapter
+    from Language import OperationSelectionLayer, OperatorControl, _UnaryGrammarOpAdapter
     from ReferenceContext import ReferenceBank
     from operation_fixtures import selected_action
     from test_one_backward import receipt
@@ -792,7 +792,7 @@ def test_compose_leaf_decisions_match_eager_and_compiled(tmp_path):
         return state, scope
 
     def choose(state, scope):
-        return LanguageSpace.choose_operation(owner, state, torch.tensor([True]), slots=1, reference_scope=scope)
+        return OperatorControl.choose_operation(owner, state, torch.tensor([True]), slots=1, reference_scope=scope)
 
     records = []
     # Unforced, ``symbolize`` is the word's first step (action 0) and marks

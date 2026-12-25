@@ -83,7 +83,7 @@ def test_program_reads_the_journal_by_its_column_and_keeps_value_gradients():
 
 
 def test_deep_meaning_projection_accepts_configured_sentences():
-    from Language import LanguageSpace
+    from Language import OperatorControl
     words = 1200
     rows = [(0, -1, 0)]
     for word in range(1, words):
@@ -95,7 +95,7 @@ def test_deep_meaning_projection_accepts_configured_sentences():
     registry = SimpleNamespace(form=lambda *a, **k: None)
     # A sum-only selected program makes no grammatical claim. Recovery is
     # bounded, but projecting its structure must accept the configured length.
-    assert LanguageSpace.program_meaning(owner, entry, registry) is None
+    assert OperatorControl.program_meaning(owner, entry, registry) is None
 
 
 def test_program_keeps_the_identity_leaf_stamp_before_reference_resolution():
@@ -144,7 +144,7 @@ def test_program_keeps_the_identity_leaf_stamp_before_reference_resolution():
 
 
 def test_unresolved_typed_admission_keeps_the_scored_source_reference():
-    from Language import LanguageSpace
+    from Language import OperatorControl
     rule = SimpleNamespace(method_name='kind', head_role=1, determiner_mode='kind',
         reference_roles=('argin1',), reference_modes=())
     language = SimpleNamespace(_compose_binary_rules=(), _compose_unary_rules=(rule,))
@@ -155,14 +155,14 @@ def test_unresolved_typed_admission_keeps_the_scored_source_reference():
         interpret=SimpleNamespace(forward=lambda *a, **k: None))
     arguments = (owner, torch.tensor([10]), torch.tensor([101]),
                  torch.tensor([[0, -1, 0], [2, 0, 0]]))
-    results = [LanguageSpace.resolve_lexical_references(language, *arguments,
+    results = [OperatorControl.resolve_lexical_references(language, *arguments,
         leaf_orders=torch.tensor([2]), admit=admit) for admit in (False, True)]
     assert results[0][0].tolist() == results[1][0].tolist() == [101]
     assert results[0][1].tolist() == results[1][1].tolist() == [2]
 
 
 def test_ambiguous_typed_reading_is_open_in_preview_and_admission():
-    from Language import LanguageSpace
+    from Language import OperatorControl
     rule = SimpleNamespace(method_name='kind', head_role=1, determiner_mode='kind',
         reference_roles=('argin1',), reference_modes=())
     language = SimpleNamespace(_compose_binary_rules=(), _compose_unary_rules=(rule,))
@@ -173,7 +173,7 @@ def test_ambiguous_typed_reading_is_open_in_preview_and_admission():
         interpret=SimpleNamespace(forward=lambda *a, **k: None))
     arguments = (owner, torch.tensor([10]), torch.tensor([101]),
                  torch.tensor([[0, -1, 0], [2, 0, 0]]))
-    results = [LanguageSpace.resolve_lexical_references(language, *arguments,
+    results = [OperatorControl.resolve_lexical_references(language, *arguments,
         leaf_orders=torch.tensor([2]), admit=admit) for admit in (False, True)]
     assert results[0][0].tolist() == results[1][0].tolist() == [-1]
     assert results[0][1].tolist() == results[1][1].tolist() == [2]

@@ -95,11 +95,12 @@ def test_mm_early_end_to_end_local_boundary_cut_zero_retained_graphs(tmp_path):
         opt = model.getOptimizer()
         session = getattr(model, '_inverse_session', None)
         assert session is not None and session.cut_upstream is True
-        # The local session's dense Sigma/Pi learners, by the weights it publishes.
-        assert session is opt and session.predictors
-        before_weights = [p.detach().clone() for p in session.predictors]
+        assert session is opt
+        # Attention reads through the Summit cortex (fourCortices): its weights are the ones credited.
+        learned = list(model.attention.network.cortex.parameters())
+        before_weights = [p.detach().clone() for p in learned]
         model.runEpoch(optimizer=opt, batchSize=2, split='train', max_batches=1)
-        after_weights = [p.detach() for p in session.predictors]
+        after_weights = [p.detach() for p in learned]
         assert all(torch.isfinite(a).all() for a in after_weights)
         assert any(not torch.equal(b, a) for b, a in zip(before_weights, after_weights))
         assert model.held_graphs() == []

@@ -239,8 +239,8 @@ def _native_step_comparison(tmp_path, monkeypatch):
             choose_look = chooser.choose_look
             names = list(operation.op_names) + list(operation.unary_names)
             assert len(operation.op_names) == chooser.r_reduce
-            from Language import LanguageSpace
-            remember = LanguageSpace.TREE_OPERATORS.index('remember')
+            from Language import OperatorControl
+            remember = OperatorControl.TREE_OPERATORS.index('remember')
             walk, observed = {}, []
             def round_choice(key, can_look, **options):
                 rules = options.get('rules')

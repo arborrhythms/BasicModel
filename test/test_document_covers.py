@@ -68,7 +68,7 @@ def test_free_inverse_reads_native_wholes_from_candidates_without_a_span(monkeyp
     # Use the common paired-layout setup directly; no parse or target bytes
     # are supplied to the inverse search.
     paired.__wrapped__(monkeypatch)
-    from Language import LanguageSpace, ProductLayer
+    from Language import OperatorControl, ProductLayer
     from FormCentroids import CandidateWholes
     op = ProductLayer(12, 12).double()
     a, b = torch.linspace(.1, .7, 12, dtype=torch.float64), torch.linspace(.8, .2, 12, dtype=torch.float64)
@@ -81,7 +81,7 @@ def test_free_inverse_reads_native_wholes_from_candidates_without_a_span(monkeyp
     native = wholes.read(a[None], b[None])
     value = op.compose_blocks(op.compose, a[None], b[None], counts=(3, 1),
                               whole=native if centered else None)
-    left, right, valid = LanguageSpace._bounded_binary_reconstruction(op, value,
+    left, right, valid = OperatorControl._bounded_binary_reconstruction(op, value,
         torch.zeros_like(value), torch.zeros(1, dtype=torch.bool), torch.zeros(1, dtype=torch.bool),
         torch.stack((a, b))[None], torch.ones(1, 2, dtype=torch.bool), 2, whole_bank=wholes)
     assert valid.all()
@@ -94,7 +94,7 @@ def test_free_inverse_reads_native_wholes_from_candidates_without_a_span(monkeyp
 def test_free_unary_inverse_uses_the_same_native_form_equations(monkeypatch, centered, membership):
     from test_meaning_kernels import paired
     paired.__wrapped__(monkeypatch)
-    from Language import LanguageSpace, SurfaceLayer, SurfaceUnaryLayer
+    from Language import OperatorControl, SurfaceLayer, SurfaceUnaryLayer
     from FormCentroids import CandidateWholes
     op = SurfaceUnaryLayer(SurfaceLayer(12, 12)).double()
     value = torch.linspace(.15, .65, 12, dtype=torch.float64)[None]
@@ -106,7 +106,7 @@ def test_free_unary_inverse_uses_the_same_native_form_equations(monkeypatch, cen
         properties, torch.tensor([[.9, .7, .6, .3]], dtype=torch.float64))
     parent = op.compose_blocks(op.compose, value, whole=bank.read(value) if centered else None)
     language = SimpleNamespace(_generate_unary_ops=(op,))
-    actual = LanguageSpace.generate_unary_step(language, parent, torch.tensor([0]),
+    actual = OperatorControl.generate_unary_step(language, parent, torch.tensor([0]),
         torch.tensor([True]), whole_bank=bank)
     torch.testing.assert_close(actual, value, rtol=0, atol=1e-12)
 

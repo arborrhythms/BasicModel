@@ -190,7 +190,7 @@ def operator_count(language, observation, output_trace, like):
 
 def answer_part(language, cost):
     """The answer's error as a path's cost holds it beside its operators':
-    times MAX_N (``LanguageSpace.not_trying_cost``, above the most a path's
+    times MAX_N (``OperatorControl.not_trying_cost``, above the most a path's
     operators can be charged), so that a path whose answer is right costs
     less than one whose answer is wrong however long the first answer and
     however many illegal operators it took (Alec, 2026-12-05: "The the
@@ -226,7 +226,7 @@ def answer_length_charge(observation, construction, like):
 
 def not_trying(language, observation, count, like):
     """The cost of taking no operator, graded in the loop's choice. Its
-    value is MAX_N (``LanguageSpace.not_trying_cost``) where the path took
+    value is MAX_N (``OperatorControl.not_trying_cost``) where the path took
     none but ``done`` (``count`` less the loop's ``done`` zero) and zero
     where it took one; its gradient is that
     of MAX_N × the probability the compose loop's first round put on

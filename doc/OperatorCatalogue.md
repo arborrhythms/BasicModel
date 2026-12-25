@@ -12,7 +12,7 @@ The dispatch spellings of [complete.grammar](../data/complete.grammar), by the l
 | Compose and generate | `conjunction`, `disjunction`, `symbolize`, `interpret`, `part`, `whole`, `implies`, `not`, `non`, `lift`, `lower`, `add`, `subtract`, `multiply`, `divide`, `modifier`, `surface`, `swap`, `marker` |
 | Additional compose rules | `define`, `project`, `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `referentialIdentity`, `sign`, `bind`, `measure`, `pending` |
 | Thought operators | `recall`, `part`, `whole`, `not`, `non`, `bind`, `define`, `is-a`, `has-a`, `infer`, `inferBackward`, `intuit`, `implies`, `act`, `measure`, `boundary`, `internalIdentity`, `externalIdentity`, `referentialIdentity` |
-| Loop controls | `look`, `enqueue`, `dequeue`, `apply`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `extend`, `intend`, `intersection`, `union`, `nothing`, `everything`, `remember`, `imagine`, `noun`, `verb`, `act`, `done`, and `Delimiter1` through `Delimiter16` |
+| Loop controls | `look`, `enqueue`, `dequeue`, `apply`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `extend`, `intend`, `intersection`, `union`, `nothing`, `everything`, `remember`, `imagine`, `noun`, `verb`, `act`, `done` |
 
 Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a binary one; P, C and A are perception, cognition and action at a round; S2 is a thought on available operands.
 
@@ -39,7 +39,6 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `look` | P. One look replaces the attended buffer. | [test_8_the_request_is_formed_only_for_the_rows_that_look](../test/test_attention_look_act.py) |
 | `enqueue` | P. The buffer's unit becomes a leaf at the end of the vine. | [test_i_a_look_alone_keeps_nothing_in_stm_and_an_enqueue_keeps_its_percepts](../test/test_item14_single_output.py) |
 | `conceptualize`, `visualize` | P. Buffer to field through one Σ; field or rooted STM entry back to buffer. | [test_conceptualize_then_visualize_uses_one_sigma_and_preserves_other_rows](../test/test_item14_tree_operators.py) |
-| `Delimiter1–Delimiter16` | P. Each delimiter has its own operator flag, restored by name from positional checkpoints. | [test_positional_checkpoints_restore_the_flags_of_the_named_operators](../test/test_item135_delimiters.py) |
 | `apply` | C. Present the root to the field and remove it. | [test_apply_presents_the_oldest_entry_and_removes_it](../test/test_item14_tree_operators.py) |
 | `parts`, `wholes`, `cognize` | C. The field down, up, or up then down with the delay (`look`/`cognize` decay STM recency by `1/8`). | [test_field_directions_and_one_pump_delay](../test/test_item14_tree_operators.py) |
 | `extend`, `intend` | C. Illuminate parts (`.reverse()`) and wholes (`.forward()`) independently; triangulate spreading activation back to peak concept. | [test_extend_illuminates_parts_and_wholes_without_sibling_bleed](../test/test_graph_idea_homomorphism.py) |
@@ -80,7 +79,7 @@ For lane-pipelined Ascent/Descent and Thought scheduling, [OperationSeats.py](..
 ## Review: active code vs. grammar gaps
 
 1. **`swap` has no generate operator.** Generate drops rules that keep their pair.
-2. **Control declarations:** `parts` and `wholes` dispatch through `LanguageSpace`; the sixteen delimiters share one learned mixture without distinct per-delimiter effects.
+2. **Control declarations:** `parts` and `wholes` dispatch through `OperatorControl` (`bin/Language.py`). The sixteen retired delimiter names run nothing and are on no menu; `<retired>` keeps their chooser rows and positional flag places so that older checkpoints load at the same addresses.
 3. **`PartSpace` rules** (`boundary`) are parsed without a dedicated layer.
 4. **Unpenalized / silent no-ops:** `visualize`, `parts`, `wholes`, and `cognize` carry no precondition failure charge; `act` pops even when no stroke is painted; `look`/`visualize` overwrite an unenqueued unit silently; `apply` removes its STM root while its field contribution clears on the next `look`.
 5. **Overloaded names / semantics:** `act` names the loop op, thought op, and generate terminal; `boundary` names the percept rule, least-whole thought, `Ops` asymmetry score, and legacy controller hook; `non` clears both lanes on the tree vs. clearing all roles in thought; `infer` vs. `inferBackward` differ only in operand permutation; arithmetic subtraction/division clip or zero rather than commuting.

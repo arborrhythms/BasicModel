@@ -392,7 +392,7 @@ class LocalTrainingStep:
         self.stats = {}
         self.progress_widths = {}
         self.composers = set()
-        self.simplex = set()
+        self.simplex = {}  # ordered, and a dict of tensors traces where a set does not
         self.active = True
 
     def propose(self, parameter, change, objective):
@@ -454,7 +454,7 @@ class LocalTrainingStep:
             rows, seen, closed = td.reservations
             self._teach_reservations(critic, rows, seen, td.base, td.penalty, answer, closed)
         if critic.normalized:
-            self.simplex.add(critic.cost_sigma)
+            self.simplex[critic.cost_sigma] = True
         for p, change in zip((critic.cost_pi, critic.cost_sigma, critic.bias), td.deltas):
             divisor = td.coverage.clamp_min(1).view(-1, *([1] * (p.ndim-1)))
             change.div_(divisor)
@@ -601,7 +601,7 @@ class LocalTrainingStep:
             return self._online_credit(network, tape, targets, terminal)
         critic = network.critic
         if critic.normalized:
-            self.simplex.add(critic.cost_sigma)
+            self.simplex[critic.cost_sigma] = True
         params = critic.cost_pi, critic.cost_sigma, critic.bias
         destinations = tuple(self.accumulator(p, 'Q') for p in params)
         coverage, dx = cost_proposals(critic, tape, targets, destinations, bind_price=bind_price)
@@ -894,10 +894,10 @@ class LocalLearningSession(LocalTrainingStep):
         if critic is not None and store is not None:
             from IdentityCredit import configure
             configure(store, critic, self)
-        self.predictor_columns = set()
+        self.predictor_columns = {}
         for module in model.modules():
             if type(module).__name__ == "Sigma4" and module.normalized:
-                self.predictor_columns.add(module.weight)
+                self.predictor_columns[module.weight] = True
             if type(module).__name__ in {
                 'MLPTransformChooser', 'ReferenceClose', 'Composer',
                 'FieldReadout', 'ActivationPredictor', 'MotorNetwork', 'LookNetwork'

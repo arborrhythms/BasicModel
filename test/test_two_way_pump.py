@@ -378,9 +378,9 @@ def test_world_receipts_mask_only_the_changed_physical_rows():
 def test_world_switch_never_changes_the_matched_inverse(monkeypatch):
     import Salience
     from GraphPump import Descent, WorldReceipts
-    from Language import LanguageSpace
+    from Language import OperatorControl
     from Spaces import ConceptualSpace
-    assert {'nothing', 'everything'} <= set(LanguageSpace.TREE_OPERATORS)
+    assert {'nothing', 'everything'} <= set(OperatorControl.TREE_OPERATORS)
     source = torch.rand(4, 2, 1, 2)
     before = NS(observed=None, current=source.squeeze(2).transpose(0, 1))
     session = NS(active=True, receipts=[])

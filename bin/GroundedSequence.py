@@ -208,7 +208,7 @@ def bind_indexicals(model):
                         stream_slots[idx_word] = slot
                 if slot >= 0:
                     word_cid = owner.interpret.word_for_form(idx_word)
-                    word_row = None if word_cid is None else owner._concept_row_of(word_cid)
+                    word_row = None if word_cid is None else owner.symbol_row_and_order(word_cid)[0]
                     rows_to_bind = [int(row)] + ([int(word_row)] if word_row is not None else [])
                     for pos, c_row in enumerate(rows_to_bind[:links.max_members]):
                         links.sigma_concept_row[stream, slot, pos] = c_row

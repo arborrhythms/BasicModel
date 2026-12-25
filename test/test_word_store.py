@@ -882,6 +882,8 @@ def test_missing_surface_snapshot_is_a_staging_error_without_input_fallback():
         # (``Interpret.objectless``); its surface is missing once its
         # description is.
         owner._concept_allocator.word_descriptions.clear()
+        # The store indexes the forms again at each sentence it stages.
+        m.perceptualSpace.percept_store.identity.prepare_forms(m)
         m._stage_snapshot_bytes()
         ready, bank, values, valid = m._snapshot_tables(reference)
         assert ready and not bool(valid.any())

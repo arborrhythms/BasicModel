@@ -139,7 +139,7 @@ def test_order_zero_decode_reaches_the_grammar_inverse_and_selected_definition(m
     from SentenceUnderstanding import PrimedSymbols
     from Understanding import ConceptualField
     from OutputOccurrences import generated, realize
-    from Language import LanguageSpace, SurfaceLayer
+    from Language import OperatorControl, SurfaceLayer
     from generation_fixtures import FixedChoices
     from DecompositionChooser import DecompositionChooser
     from Layers import Error
@@ -177,8 +177,8 @@ def test_order_zero_decode_reaches_the_grammar_inverse_and_selected_definition(m
     native_policy(language)
     language.inverse_scores = policy
     for name in ('reverse_binary_step', '_reverse_of_binary_op'):
-        setattr(language, name, MethodType(getattr(LanguageSpace, name), language))
-    language._bounded_binary_reconstruction = LanguageSpace._bounded_binary_reconstruction
+        setattr(language, name, MethodType(getattr(OperatorControl, name), language))
+    language._bounded_binary_reconstruction = OperatorControl._bounded_binary_reconstruction
     bank = PrimedSymbols(torch.tensor([rows]), codes, torch.ones(1, 2), torch.ones(1, 2, dtype=torch.bool),
         torch.tensor([[[97], [98]]]), torch.ones(1, 2, 1, dtype=torch.bool), meaning_start=4)
     from WhereRegistry import WhereRegistry

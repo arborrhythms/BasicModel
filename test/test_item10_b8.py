@@ -19,8 +19,6 @@ def test_reset_replays_the_matching_opening_across_bricks(batch, monkeypatch):
         cs.refine_over_collected(field=history, collect_requests=False)
     ws = SimpleNamespace(subspace=SimpleNamespace(what=cs.similarity_codebook))
     ps = torch.nn.Module()
-    ps._forward_input = dict(indices=torch.full((batch, 1), -1),
-        seed_event=torch.zeros(batch, 1, 2), percept_where=torch.zeros(batch, 1, 2))
     for key, value in [('terminalSymbolSpace_ref', ws), ('wholeSpace_ref', ws),
                        ('perceptualSpace_ref', ps)]:
         object.__setattr__(cs, key, value)
@@ -39,6 +37,9 @@ def test_reset_replays_the_matching_opening_across_bricks(batch, monkeypatch):
                             _clear_recall_history=lambda rows: None)
     for step, length in enumerate((2, 3), 2):
         cs._model.environment.training_step_count = step
+        # Each brick stages its own input, which its first reset settles once.
+        ps._forward_input = dict(indices=torch.full((batch, 1), -1),
+            seed_event=torch.zeros(batch, 1, 2), percept_where=torch.zeros(batch, 1, 2))
         raw = torch.tensor([[49, 48, 49][:length]] * batch)
         native, spans = binary_features(cs, raw, property_rows=())
         ws._staged_analysis_spans = spans

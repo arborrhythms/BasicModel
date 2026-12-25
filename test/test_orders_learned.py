@@ -217,7 +217,7 @@ def test_argument_concepts_stay_above_words_when_their_denotations_change_order(
     with pytest.raises(ValueError, match='schema'):
         restored.set_extra_state(_pack_state(old))
     (tmp_path/'certificate.json').write_text(json.dumps(dict(first=first.tolist(), second=second.tolist(),
-        concepts=parts.concepts), indent=2)+'\n')
+        concepts=dict(parts.concepts)), indent=2)+'\n')
 
 
 def test_relation_handles_read_their_tagged_reference_orders():

@@ -297,6 +297,8 @@ def _compile_grammar_list(section, face, name, space_roles=False):
     ``<symbols>`` (in compose and generate, ``space_roles``) hold rules of
     the same list tagged with the space that runs them."""
     allowed = {'rule', 'operator', *(_GRAMMAR_SPACE_ROLE_LISTS if space_roles else ())}
+    if name == 'compose':
+        allowed.add('retired')
     for key in section:
         if key not in allowed:
             raise ValueError(
@@ -853,6 +855,7 @@ class Grammar:
         self.thought_rules = []
         self.thought_operations = ()
         self.compose_operators = ()
+        self.retired_operators = ()
         self.thought_operators = ()
         self.generate_operators = ()
         # PartSpace meronymic rule tables. Populated only when a
@@ -1129,6 +1132,7 @@ class Grammar:
         self.thought_rules = []
         self.thought_operations = ()
         self.compose_operators = ()
+        self.retired_operators = ()
         self.thought_operators = ()
         self.generate_operators = ()
         self._configured = True
@@ -1152,6 +1156,7 @@ class Grammar:
                                ps_block.get('Analyze') or {},
                                default_space_role='subsymbolic')
         self.compose_operators = self._read_loop_operators(ws_block.get('compose') or {}, 'compose')
+        self.retired_operators = self._read_retired_operators(ws_block.get('compose') or {})
         self.thought_operators = self._read_loop_operators(ws_block.get('thought') or {}, 'thought')
         self._read_generate_operators(ws_block.get('generate') or {})
         self._fill_section(self.rules_upward,
@@ -1470,24 +1475,32 @@ class Grammar:
 
     def _read_loop_operators(self, section_dict, list_name):
         """The loop operators a list declares by ``<operator>name</operator>``:
-        ``look``, ``enqueue``, the tree operators, ``done`` and the
-        delimiters. They are not rules of the chart; the one loop holds each
-        whatever the grammar declares (``LanguageSpace.LOOK_OPERATORS``,
-        ``LanguageSpace.TREE_OPERATORS``), so a list only says where an
+        ``look``, ``enqueue``, the tree operators and ``done``. They are not rules of the chart; the one loop holds each
+        whatever the grammar declares (``OperatorControl.LOOK_OPERATORS``,
+        ``OperatorControl.TREE_OPERATORS``), so a list only says where an
         operator is listed."""
         if not isinstance(section_dict, dict):
             return ()
         declared = section_dict.get('operator') or ()
         declared = (declared,) if isinstance(declared, str) else tuple(declared)
         names = tuple(str(name).strip() for name in declared)
-        operators = LanguageSpace.TREE_OPERATORS
+        operators = OperatorControl.TREE_OPERATORS
         if TheXMLConfig.get('architecture.sensoryField', default=False):
             operators = (*operators, 'blink')
-        unknown = [name for name in names if name not in ('look', 'done', 'enqueue', *operators)
-                   and re.fullmatch(r'Delimiter[1-9][0-9]*', name) is None]
+        unknown = [name for name in names if name not in ('look', 'done', 'enqueue', *operators)]
         if unknown:
             raise ValueError(f'<{list_name}> declares operators the loop does not have: {unknown}')
         return names
+
+    def _read_retired_operators(self, section_dict):
+        """The names a ``<retired>`` list holds. Each keeps its chooser row
+        and its place in a positional checkpoint; none is on the menu."""
+        listed = section_dict.get('retired') if isinstance(section_dict, dict) else None
+        listed = (listed,) if isinstance(listed, str) else tuple(listed or ())
+        retired = tuple(name for text in listed for name in str(text).split())
+        if len(set(retired)) != len(retired) or set(retired) & set(self.compose_operators):
+            raise ValueError(f'<retired> names must be distinct and no longer declared: {retired}')
+        return retired
 
     def _read_generate_operators(self, section_dict):
         """Terminal actions offered by this generate grammar."""
@@ -4168,7 +4181,7 @@ class _SearchedBinaryLayer(BinaryOperation):
         def weights(value):
             return None if value is None else value.reshape(1, -1).expand_as(valid)
         limit = int(TheXMLConfig.training('reconstructionBasisLimit'))
-        left, right, available = LanguageSpace._bounded_binary_reconstruction(
+        left, right, available = OperatorControl._bounded_binary_reconstruction(
             self, flat, torch.zeros_like(flat), torch.zeros_like(flat[:, 0], dtype=torch.bool),
             torch.zeros_like(flat[:, 0], dtype=torch.bool), candidates, valid, limit,
             left_valid=allowed(left_rows), right_valid=allowed(right_rows),
@@ -4814,6 +4827,16 @@ class ImpliesLayer(SumLayer):
         return super().reverse(parent, basis=basis, **kwargs)
 
 
+class DefineLayer(ImpliesLayer):
+    """Structural carrier over a definition's two sides; the clause closing keeps both.
+
+    A definition is read in both directions, so it closes as an equality.
+    """
+    relation_kind = 'equal'
+    predicate_identity = 'define'
+    rule_name = 'define'
+
+
 
 
 # Hardcoded module-level lookup -- replaces the retired
@@ -4960,6 +4983,7 @@ GRAMMAR_LAYER_CLASSES = {
     'assertPart':   AssertPartLayer,
     'generic':      GenericLayer,
     'implies':      ImpliesLayer,
+    'define':       DefineLayer,
     'null':         NullLayer,
     'pending':      PendingLayer,
     # false/swap/copy/area/luminosity/isaPart parked in bin/Legacy.py
@@ -6048,7 +6072,7 @@ class LanguageLayer(Layer):
                 _no_inverse('a meaning fold requires the symbol bank')
             if bank.ndim == 2:
                 bank = bank[None].expand(parent.shape[0], -1, -1)
-            left, right, available = LanguageSpace._bounded_binary_reconstruction(layer, parent,
+            left, right, available = OperatorControl._bounded_binary_reconstruction(layer, parent,
                 torch.zeros_like(parent), torch.ones(len(parent), dtype=torch.bool, device=parent.device),
                 torch.zeros(len(parent), dtype=torch.bool, device=parent.device), bank,
                 torch.ones(bank.shape[:2], dtype=torch.bool, device=parent.device), 16)
@@ -7026,7 +7050,7 @@ NEEDS = len(NEED_KINDS)
 # concept), the concept store, LTM, the discourse (the identities MTM holds at
 # the front of the symbol array) and the percept store. Every other store is
 # written by no operator. ``test/test_item14_operator_writes.py`` reads the
-# table (:meth:`LanguageSpace.writes`) and checks each operator against it.
+# table (:meth:`OperatorControl.writes`) and checks each operator against it.
 STORE_STM, STORE_ACTIVATION, STORE_CONCEPTS, STORE_LTM, STORE_DISCOURSE, STORE_PERCEPTS = STORES = (
     'stm', 'activation', 'concepts', 'ltm', 'discourse', 'percepts')
 # What each kind of operator declares. A rule of the grammar rewrites the end
@@ -7171,7 +7195,7 @@ class OperationSelectionLayer(nn.Module):
         self.register_buffer('argument_inputs', torch.empty((self.r_reduce+self.r_apply, 2), dtype=torch.long), persistent=False)
         # The menu: one row of the chooser's table for each operator, all
         # read from the same state. Until a language space names its
-        # inventory (:meth:`LanguageSpace._configure_rule_availability`) it is
+        # inventory (:meth:`OperatorControl._configure_rule_availability`) it is
         # the rules and the compose loop's operators, in the table's order.
         offset = self.chooser.n_copy
         rows = torch.cat((torch.arange(self.r_reduce + self.r_apply) + offset, self._look_operator_rows + offset))
@@ -7386,14 +7410,14 @@ class OperationSelectionLayer(nn.Module):
 
     def operator_runs(self, name):
         """Whether the operator ``name`` runs, a 0-dim bool tensor read from
-        the language space's running flags (:meth:`LanguageSpace.runs`);
+        the language space's running flags (:meth:`OperatorControl.runs`);
         None for a chooser with no language space, which gates nothing, as
         its compose menu gates no rule."""
         owner = getattr(self, '_rule_owner', None)
         return None if owner is None else owner.runs(name)
 
     def fragments_running(self):
-        """Whether any fragment operator runs (:meth:`LanguageSpace.fragments_run`,
+        """Whether any fragment operator runs (:meth:`OperatorControl.fragments_run`,
         a host read); False for a chooser with no language space or none held."""
         owner = getattr(self, '_rule_owner', None)
         return bool(self.fragment_kinds) if owner is None else owner.fragments_run()
@@ -7423,7 +7447,7 @@ class OperationSelectionLayer(nn.Module):
         no ``enqueue``, it is not on the round's choice.
 
         ``tree_open`` ``[B, T]`` bool offers the tree's operators
-        (``LanguageSpace.TREE_OPERATORS``), each where the row
+        (``OperatorControl.TREE_OPERATORS``), each where the row
         has what it needs and the operator runs: the actions after ``enqueue``,
         each scored by its own column of the same menu. A round that takes
         one makes no look. Not given, or on a menu with none, they are not
@@ -7435,7 +7459,7 @@ class OperationSelectionLayer(nn.Module):
         action ``2 + K + j`` for ``K`` fragments, scored by its own column
         of the same menu. A round that takes a rule makes no look and does
         not close the sentence; the grammar applies that rule alone
-        (``only_rule`` of :meth:`LanguageSpace.choose_operation`). Not given,
+        (``only_rule`` of :meth:`OperatorControl.choose_operation`). Not given,
         no rule is on the round's choice. ``done_open`` ``[B]``: with the
         rules on the choice, ``done`` can also be taken where the grammar's
         closing could stop (no word is left and the tree fits its close),
@@ -11764,7 +11788,7 @@ class OperatorControl(nn.Module):
         # language layer remains the sole owner of compose parameters.
         def snapshot_compose_rules(rule_ids, arity):
             rules = tuple(TheGrammar.rules_upward)
-            # A non-output LanguageSpace can legitimately be assembled from a
+            # A non-output OperatorControl can legitimately be assembled from a
             # small chooser harness with synthetic local rule IDs.  It has no
             # completed grammar program to recover, so retain no misleading
             # structural metadata.  Production construction has already
@@ -12013,23 +12037,29 @@ class OperatorControl(nn.Module):
         # operations that defines none holds none.
         fragments = tuple(getattr(operations, 'fragment_kinds', ()))
         self._fragment_kinds = fragments
-        delimiters = tuple(name for name in TheGrammar.compose_operators if name.startswith('Delimiter'))
+        # Retired names run nothing and are on no menu; they only hold places.
+        retired = tuple(getattr(TheGrammar, 'retired_operators', ()))
         self.generate_operators = TheGrammar.generate_operators
-        self.delimiter_names = delimiters
         grammar_names = tuple(rule.method_name for rules in groups for rule in rules)
         common = (*self.LOOK_OPERATORS, 'interpret', *(n for n in thoughts if isinstance(n, str)))
         kinds = tuple(name for name, _ in fragments)
         base = grammar_names + common
-        names = tuple(dict.fromkeys((*base, *self.TREE_OPERATORS, self.ENQUEUE_OPERATOR, *delimiters,
+        names = tuple(dict.fromkeys((*base, *self.TREE_OPERATORS, self.ENQUEUE_OPERATOR, *retired,
                                      *self.generate_operators, *kinds)))
         if self.sensory_field_enabled:
             # Keep every existing named menu column in place.
             names = tuple(name for name in names if name != 'blink') + ('blink',)
         if TheXMLConfig.get("architecture.parallelWff", default=False):
             names = (*names, 'understand')
+        clash = [name for name in retired if name in (*base, *self.TREE_OPERATORS, *self.generate_operators, *kinds)]
+        if clash:
+            raise ValueError(f'<retired> names operators the model still runs: {clash}')
+        # Every place, retired ones included, in the order the chooser's rows follow.
+        self._operator_places = names
+        names = tuple(name for name in names if name not in retired)
         # Positional checkpoints from before operator names were saved.
         historical_base = tuple(name for name in base if name not in self.DIRECTED_RELATIONS)
-        self._post_delimiter_rules = tuple(dict.fromkeys((*historical_base, *kinds, *delimiters, *self.generate_operators)))
+        self._post_delimiter_rules = tuple(dict.fromkeys((*historical_base, *kinds, *retired, *self.generate_operators)))
         self.rule_names = names
         raw = TheXMLConfig.get('SymbolSpace.language.rulesAvailable')
         listed = () if raw is None else tuple(str(raw).split())
@@ -12138,13 +12168,12 @@ class OperatorControl(nn.Module):
         # What each operator may write (:data:`STORES`): the union of what
         # each of its faces declares.
         writes = torch.zeros(len(names), len(STORES), dtype=torch.bool)
-        delimiters = set(getattr(self, 'delimiter_names', ()))
 
         def declare(row, stores):
             for store in stores:
                 writes[row, STORES.index(store)] = True
         for i, name in enumerate(names):
-            if name in binary or name in unary or name == 'interpret' or name in kinds_of_fragments or name in delimiters:
+            if name in binary or name in unary or name == 'interpret' or name in kinds_of_fragments:
                 declare(i, RULE_WRITES)
             if name == 'look':
                 declare(i, LOOK_WRITES)
@@ -12188,7 +12217,7 @@ class OperatorControl(nn.Module):
         offset = chooser.n_copy
         looks = (operations._look_operator_rows + offset).tolist()
         tools = len(chooser.tool_embedding)
-        own = [name for name in names
+        own = [name for name in self._operator_places
                if name not in binary and name not in unary and name not in generate
                and name not in ('look', 'done') and name not in kinds_of_fragments]
         # Old menu embeddings are positional. Append the new controls after every old row.
@@ -13502,7 +13531,7 @@ class OperatorControl(nn.Module):
         if ops is None:
             binary = self._tree_layer(2)
             if binary is None:
-                raise RuntimeError("LanguageSpace requires a CS binary tree layer")
+                raise RuntimeError("OperatorControl requires a CS binary tree layer")
             ops = list(binary.ops)
         if not ops:
             return (parent, parent, valid.to(torch.bool)) if return_status else (parent, parent)
@@ -14128,7 +14157,7 @@ class OperatorControl(nn.Module):
         """
         binary = self._tree_layer(2)
         if binary is None:
-            raise RuntimeError("LanguageSpace requires a CS binary tree layer")
+            raise RuntimeError("OperatorControl requires a CS binary tree layer")
         B, D = int(left.shape[0]), int(left.shape[-1])
         ops = list(binary.ops)
         local = op_local.reshape(B).clamp(0, len(ops) - 1)
@@ -14276,7 +14305,7 @@ class OperatorControl(nn.Module):
             *, like):
         """Convert the tree step's actual local choices to global feedback.
 
-        No chooser is re-run here.  LanguageSpace owns the local-to-global
+        No chooser is re-run here.  OperatorControl owns the local-to-global
         grammar map and emits one normalized plan from the binary/unary
         decisions that actually built the tree.
         """
@@ -14347,21 +14376,21 @@ class OperatorControl(nn.Module):
             return value.detach().clone()
         if isinstance(value, RoutingState):
             return RoutingState(
-                rules_by_space_role=LanguageSpace._snapshot_plan_value(
+                rules_by_space_role=OperatorControl._snapshot_plan_value(
                     value.rules_by_space_role),
-                selected_rules=LanguageSpace._snapshot_plan_value(
+                selected_rules=OperatorControl._snapshot_plan_value(
                     value.selected_rules),
-                rule_probs=LanguageSpace._snapshot_plan_value(
+                rule_probs=OperatorControl._snapshot_plan_value(
                     value.rule_probs),
             )
         if isinstance(value, dict):
-            return {key: LanguageSpace._snapshot_plan_value(item)
+            return {key: OperatorControl._snapshot_plan_value(item)
                     for key, item in value.items()}
         if isinstance(value, list):
-            return [LanguageSpace._snapshot_plan_value(item)
+            return [OperatorControl._snapshot_plan_value(item)
                     for item in value]
         if isinstance(value, tuple):
-            return tuple(LanguageSpace._snapshot_plan_value(item)
+            return tuple(OperatorControl._snapshot_plan_value(item)
                          for item in value)
         return value
 
@@ -14373,9 +14402,6 @@ class OperatorControl(nn.Module):
             "routing": self._snapshot_plan_value(coordinator.routing_state),
             "generation": int(getattr(coordinator, "_compose_generation", 0)),
         }
-
-
-LanguageSpace = OperatorControl  # compatibility for standalone grammar clients
 
 
 class SymbolSpace(Space):

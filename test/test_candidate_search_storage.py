@@ -31,7 +31,7 @@ def test_chosen_pair_preserves_values_eligibility_gradients_and_optimizer_step(p
     reference=torch.stack((a,b,a))
     known=torch.tensor([False,True,True]);right=torch.tensor([False,True,False])
     outcomes=[]
-    for search in (previous(),Language.LanguageSpace._bounded_binary_reconstruction):
+    for search in (previous(),Language.OperatorControl._bounded_binary_reconstruction):
         operator_copy=copy.deepcopy(op);chooser=DecompositionChooser().to(dtype=dtype)
         root=parent.clone().requires_grad_()
         parameters=(root,*operator_copy.parameters(),*chooser.parameters())
@@ -71,14 +71,14 @@ def test_chosen_pair_preserves_values_eligibility_gradients_and_optimizer_step(p
 
 
 def test_native_selected_search_compiles_with_the_same_pullback(paired):
-    from Language import LanguageSpace,ConjunctionLayer
+    from Language import OperatorControl,ConjunctionLayer
     op=ConjunctionLayer();op.meaning_layout=(4,12)
     bank=torch.tensor([[[.2,.4,.2,.4,.2,.3,.4,.2,.2,.3,.4,.2],
                        [.4,.2,.4,.2,.6,.6,.6,.6,.6,.6,.6,.6]]],dtype=torch.float64)
     parent=op.compose_blocks(op.compose,bank[:,0],bank[:,1],counts=(2,1)).detach().requires_grad_()
     def search(root):
         flag=torch.zeros(1,dtype=torch.bool)
-        return LanguageSpace._bounded_binary_reconstruction(op,root,torch.zeros_like(root),
+        return OperatorControl._bounded_binary_reconstruction(op,root,torch.zeros_like(root),
             flag,flag,bank,torch.ones(1,2,dtype=torch.bool),2)
     eager=search(parent)
     compiled=torch.compile(search,backend='aot_eager',fullgraph=True)(parent)

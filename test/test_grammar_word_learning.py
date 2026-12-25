@@ -184,15 +184,15 @@ def test_normal_text_reconstruction_updates_the_grammar_chooser(tmp_path, monkey
     generate_before = [p.detach().clone() for p in generator.parameters()]
     # A masked one-action policy has exactly zero softmax derivative. Count
     # choices on live values only; padding rows can expose unused unaries.
-    from Language import LanguageSpace
-    eligibility = LanguageSpace.decoder_eligibility
+    from Language import OperatorControl
+    eligibility = OperatorControl.decoder_eligibility
     live_choices = []
     def observe_eligibility(parent, *args, **kwargs):
         legal = eligibility(parent, *args, **kwargs)
         mask=legal.admissible if hasattr(legal, "admissible") else legal
         live_choices.append(bool((parent.ne(0).any(-1) & mask.sum(-1).gt(1)).any()))
         return legal
-    monkeypatch.setattr(LanguageSpace, 'decoder_eligibility', staticmethod(observe_eligibility))
+    monkeypatch.setattr(OperatorControl, 'decoder_eligibility', staticmethod(observe_eligibility))
     optimizer = model.getOptimizer(lr=1e-3)
     words = ["a b c d e", "f g h i j"]
     inputs = model.inputSpace.prepInput(words)

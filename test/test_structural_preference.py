@@ -68,7 +68,7 @@ def test_preference_never_overturns_a_better_score_or_unmasks_a_rule(dtype, requ
 
 @pytest.mark.parametrize('sigma_pi', (False, True), ids=('linear', 'sigma_pi'))
 def test_unary_and_generate_use_the_same_exact_tie_order(sigma_pi):
-    from Language import OperationSelectionLayer, LanguageSpace
+    from Language import OperationSelectionLayer, OperatorControl
     from types import SimpleNamespace as NS
     class Unary(_Candidate):
         def forward(self, x):
@@ -92,7 +92,7 @@ def test_unary_and_generate_use_the_same_exact_tie_order(sigma_pi):
     assert routing['op'].reshape(-1).tolist() == [1, 1]
     owner = NS(_generate_binary_ops=(), _generate_unary_ops=ops)
     scores = torch.tensor([[2., 2., -1.], [3., 2., -1.]])
-    assert LanguageSpace.choose_generate(owner, scores).tolist() == [1, 0]
+    assert OperatorControl.choose_generate(owner, scores).tolist() == [1, 0]
 
 
 def test_preference_compiles_fullgraph_without_host_reads():

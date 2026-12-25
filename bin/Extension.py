@@ -82,7 +82,7 @@ JOIN = frozenset(('union', 'disjunction', 'sigma', 'max'))
 DETERMINERS = frozenset(('definite', 'definite_unary', 'lower', 'lower_unary', 'universal', 'some'))
 CONTENT = frozenset(('pending', 'preposition', 'preposition_unary', 'surface', 'surface_unary', 'sign',
     'symbolize', 'interpret', 'project', 'bind', 'lift', 'swap', 'generic', 'equal',
-    'implies', 'focus', 'add', 'subtract', 'multiply', 'divide',
+    'implies', 'define', 'focus', 'add', 'subtract', 'multiply', 'divide',
     'sum', 'product', 'synthesize', 'assertPart', 'change', 'verb', 'modifier'))
 
 

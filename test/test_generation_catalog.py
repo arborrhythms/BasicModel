@@ -114,7 +114,7 @@ def test_alias_catalog_reordering_preserves_shared_identity_and_separate_policy(
             space_role=role, arity=2, method_name="sum", lhs="X,Y", rhs_symbols=('Z',),
             canonical="X,Y = sum.reverse(Z)", width_min=None, width_max=None)
             for role in roles]
-        result = Language.LanguageSpace(SimpleNamespace(subspace=coordinator))
+        result = Language.OperatorControl(SimpleNamespace(subspace=coordinator))
         assert result.resolve_generation_op("CS", "sum") is source
         assert result.resolve_generation_op("SS", "sum") is source
         # The walk's choices are rows of the operation layer's one chooser;
@@ -149,7 +149,7 @@ def test_default_catalog_does_not_borrow_a_natural_fold_from_another_space(monke
         _resolve_rule_layer=lambda role, name: shared)
     monkeypatch.setattr(Language, "TheGrammar", grammar)
     monkeypatch.setattr(util.TheXMLConfig, "training", lambda name, default=None: False)
-    language = Language.LanguageSpace(SimpleNamespace(subspace=coordinator))
+    language = Language.OperatorControl(SimpleNamespace(subspace=coordinator))
     assert language._generate_unary_rule_ids.tolist() == [1]
     assert language._generate_unary_ops == (shared,)
     assert language.resolve_generation_op("SS", "sigma") is shared

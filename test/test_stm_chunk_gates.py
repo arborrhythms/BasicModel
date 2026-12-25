@@ -188,7 +188,7 @@ def test_prepend_transients_do_not_prime_or_place_and_promoted_symbol_registers(
         perceptualSpace = None
         from types import SimpleNamespace as Namespace
         attention = Namespace(control=SimpleNamespace(_compose_binary_rules=()))
-        wholeSpace = None
+        wholeSpace = propertySpace = None
         symbolSpace = SimpleNamespace(ltm_store=store)
         def _concept_owner(self):return cs
     model = Model()

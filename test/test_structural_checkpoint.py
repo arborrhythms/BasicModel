@@ -49,7 +49,7 @@ def _model_with(cs, ws):
     model.name = "StructuralCheckpointTest"
     model.spaces = []
     model.conceptualSpaces = [cs]
-    model.wholeSpace = ws
+    model.wholeSpace = model.propertySpace = ws
     return model
 
 

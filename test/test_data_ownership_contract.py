@@ -174,13 +174,16 @@ def test_data_ownership_contract_audit_and_ratchet():
         assert isinstance(model.ltm, LongTermMemory) and isinstance(model.ltm.parts, Relations)
         assert isinstance(model.stm, ShortTermMemory) and isinstance(model.mtm, MediumTermMemory)
         assert all(isinstance(x, Memory) for x in (model.stm, model.mtm, model.ltm))
-        assert {"stm", "mtm", "ltm", "perceptualSpace", "symbolSpace"}.issubset(model._modules)
+        # Attention owns the short and medium term stores; the model reads through it.
+        assert {"attention", "ltm", "perceptualSpace", "symbolSpace"}.issubset(model._modules)
+        assert {"stm", "mtm"}.issubset(model.attention._modules)
+        assert model.stm is model.attention.stm and model.mtm is model.attention.mtm
         assert all(cs.stm is model.stm and cs.mtm is model.mtm for cs in model.conceptualSpaces)
         assert model.symbolSpace.ltm_store is model.ltm
         assert model.percept_expectation is model.perceptualSpace.percept_expectation
         assert model.where_registry is model.perceptualSpace.where_registry
-        assert [n for n, mod in model.named_modules() if isinstance(mod, ShortTermMemory)] == ["stm"]
-        assert [n for n, mod in model.named_modules() if isinstance(mod, MediumTermMemory)] == ["mtm"]
+        assert [n for n, mod in model.named_modules() if isinstance(mod, ShortTermMemory)] == ["attention.stm"]
+        assert [n for n, mod in model.named_modules() if isinstance(mod, MediumTermMemory)] == ["attention.mtm"]
         assert [
             n for n, mod in model.named_modules()
             if isinstance(mod, LongTermMemory)

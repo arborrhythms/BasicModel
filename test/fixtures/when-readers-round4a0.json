@@ -580,18 +580,6 @@
     },
     {
       "file": "bin/Spaces.py",
-      "function": "ConceptualSpace._commit_autobind_from_stash",
-      "attributes": [
-        "when"
-      ],
-      "role": "carrier",
-      "previous_absolute_time": false,
-      "now": "Writes, transports, decodes, reports or identifies a model-time band; no learned scorer receives its absolute phase.",
-      "line": 13920,
-      "reads": "absolute"
-    },
-    {
-      "file": "bin/Spaces.py",
       "function": "ConceptualSpace.cs_read_percept_field",
       "previous_absolute_time": false,
       "attributes": [
@@ -1037,50 +1025,50 @@
     },
     {
       "file": "bin/Spaces.py",
-      "function": "WholeSpace._stage0_unity_forward",
+      "function": "PropertySpace._stage0_unity_forward",
       "attributes": [
         "nWhen"
       ],
       "role": "carrier",
       "previous_absolute_time": false,
       "now": "Writes, transports, decodes, reports or identifies a model-time band; no learned scorer receives its absolute phase.",
-      "line": 20324,
+      "line": 22588,
       "reads": "absolute"
     },
     {
       "file": "bin/Spaces.py",
-      "function": "WholeSpace.compute_stage0_carrier",
+      "function": "PropertySpace.compute_stage0_carrier",
       "attributes": [
         "nWhen"
       ],
       "role": "carrier",
       "previous_absolute_time": false,
       "now": "Writes, transports, decodes, reports or identifies a model-time band; no learned scorer receives its absolute phase.",
-      "line": 20208,
+      "line": 22472,
       "reads": "absolute"
     },
     {
       "file": "bin/Spaces.py",
-      "function": "WholeSpace.compute_stage0_unity_event",
+      "function": "PropertySpace.compute_stage0_unity_event",
       "attributes": [
         "nWhen"
       ],
       "role": "carrier",
       "previous_absolute_time": false,
       "now": "Writes, transports, decodes, reports or identifies a model-time band; no learned scorer receives its absolute phase.",
-      "line": 20249,
+      "line": 22520,
       "reads": "absolute"
     },
     {
       "file": "bin/Spaces.py",
-      "function": "WholeSpace.compute_word_property_event",
+      "function": "PropertySpace.compute_word_property_event",
       "attributes": [
         "nWhen"
       ],
       "role": "carrier",
       "previous_absolute_time": false,
       "now": "Writes, transports, decodes, reports or identifies a model-time band; no learned scorer receives its absolute phase.",
-      "line": 20278,
+      "line": 22563,
       "reads": "absolute"
     },
     {
@@ -1761,6 +1749,18 @@
       "now": "Keeps the shared instant's one tick column for the indexed input and expands it back over the bank's band; it moves the band and reads no phase.",
       "line": 39,
       "reads": "absolute"
+    },
+    {
+      "file": "bin/MLXTraining.py",
+      "function": "run",
+      "attributes": [
+        "when_encoding"
+      ],
+      "role": "carrier",
+      "previous_absolute_time": false,
+      "now": "Writes, transports, decodes, reports or identifies a model-time band; no learned scorer receives its absolute phase.",
+      "line": 713,
+      "reads": "absolute"
     }
   ],
   "dynamic_readers": [
@@ -1969,7 +1969,7 @@
     },
     {
       "file": "bin/Language.py",
-      "function": "LanguageSpace.choose_operation",
+      "function": "OperatorControl.choose_operation",
       "previous_absolute_time": true,
       "reads": "age",
       "now": "STM and reference operand views are relative to the present tick; the result regains its source stamp."

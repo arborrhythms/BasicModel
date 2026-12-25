@@ -24,7 +24,7 @@ def test_nearby_composed_value_is_neither_a_bank_observation_nor_attenuated():
 
 @pytest.mark.parametrize('gain',[0.,.4,1.])
 def test_native_compose_reads_dimmed_content_and_preserves_raw_candidates(gain,monkeypatch):
-    from Language import OperationSelectionLayer, LanguageSpace
+    from Language import OperationSelectionLayer, OperatorControl
     class Mean(torch.nn.Module):
         def forward(self,a,b,**kwargs): return (a+b)/2
     layer=OperationSelectionLayer(d_model=4,ops=[Mean()])
@@ -47,7 +47,7 @@ def test_native_compose_reads_dimmed_content_and_preserves_raw_candidates(gain,m
         seen.append((x.clone(),candidates.clone()))
         return original(x,candidates,*args,**kwargs)
     monkeypatch.setattr(layer.chooser,'score_binary',scores)
-    choice=LanguageSpace.choose_operation(host,state,torch.tensor([True]),slots=2,sample=False)
+    choice=OperatorControl.choose_operation(host,state,torch.tensor([True]),slots=2,sample=False)
     raw=values.flip(1)
     torch.testing.assert_close(seen[0][0],raw)
     if gain:
@@ -71,7 +71,7 @@ def test_order_zero_pole_handoff_keeps_the_full_percept_signal():
 
 
 def test_norm_and_leaf_coefficients_receive_one_explicit_gain_in_compose_view():
-    from Language import OperationSelectionLayer, LanguageSpace
+    from Language import OperationSelectionLayer, OperatorControl
     calls = []
     class Weighted(torch.nn.Module):
         uses_operand_activation = True
@@ -92,7 +92,7 @@ def test_norm_and_leaf_coefficients_receive_one_explicit_gain_in_compose_view():
              torch.tensor([[-1,1]]), torch.tensor([[0.,.7]]))
     from chunk_fixtures import from_stack
     state = from_stack(*state)
-    LanguageSpace.choose_operation(host, state, torch.tensor([True]), slots=2, sample=False)
+    OperatorControl.choose_operation(host, state, torch.tensor([True]), slots=2, sample=False)
     assert len(calls) == 2
     torch.testing.assert_close(calls[0][0], torch.tensor([[.7]]))
     torch.testing.assert_close(calls[0][1], torch.ones(1,1))

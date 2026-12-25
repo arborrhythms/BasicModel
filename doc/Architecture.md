@@ -690,13 +690,13 @@ Environment      input ↓                                           ↑ answer
 │                       ↕                                           │                          │
 │             SensoryField (observed and imagined)                  │                          │
 │                       ↕                                           │                          │
-│ Cognition   ConceptualSpace ↔ SymbolSpace ↔ LanguageSpace ────────┘                          │
+│ Cognition   ConceptualSpace ↔ SymbolSpace ↔ OperatorControl ──────┘                          │
 │                       ↕                                                                      │
 │ Attention   AttentionNetwork and operator loop ↔ STM, MTM, LTM                               │
 └──────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-SymbolSpace hosts symbols and LanguageSpace operates on their structure.
+SymbolSpace hosts symbols and OperatorControl operates on their structure.
 STM, MTM and LTM serve the entire Model. The diagram groups functions,
 while Python registers the look and motor networks on the model. Storage
 for memory is still distributed across the model and its spaces.
@@ -3234,7 +3234,7 @@ A whole's total membership `t` supplies presence `p = min(1, t)`. A form centroi
 
 `DecompositionChooser` selects the fixed joint residual argmin over form and both meaning lanes. Its device-following constant is `[1, 0, 0, 0, 0]`, outside every optimizer group. Selection is top-down: a pair is chosen by its joint residual, with meaning in the score, independently of the order in which the derivation composed its operands, because meaning matters most with a large lexicon. No operand-identity teacher trains the choice: a commutative operator such as `intersection` or `union` ties every target with its swap exactly and such a teacher's cross-entropy never reaches zero. Selection is not biased toward exact lexical reconstruction to pass a small fixture; a learned top-down pair policy, if one is ever wanted, is credited only by output.
 
-Two exactness tests coexist. The pair search (`LanguageSpace._bounded_binary_reconstruction`) calls a decomposition pair exact when its joint residual is at most $(8\epsilon)^2$ for the parent's dtype (about $9.1 \times 10^{-13}$ in float32); any exact pair outranks every approximate one, and among exact pairs the joint residual still decides. The generate walk calls a proposal exact when its form and both meaning lanes are each at most `EXACT_RESIDUAL_TOLERANCE` ($10^{-8}$, an RMS code error of $10^{-4}$).
+Two exactness tests coexist. The pair search (`OperatorControl._bounded_binary_reconstruction`) calls a decomposition pair exact when its joint residual is at most $(8\epsilon)^2$ for the parent's dtype (about $9.1 \times 10^{-13}$ in float32); any exact pair outranks every approximate one, and among exact pairs the joint residual still decides. The generate walk calls a proposal exact when its form and both meaning lanes are each at most `EXACT_RESIDUAL_TOLERANCE` ($10^{-8}$, an RMS code error of $10^{-4}$).
 
 ### Constructed word surfaces
 

@@ -19,7 +19,7 @@ from Spaces import (
     guard_peer_views,
 )
 from Models import StaticPeerPipeline, TensorPeerWhilePipeline
-from Language import LanguageSpace, RoutingState
+from Language import OperatorControl, RoutingState
 from Memory import ShortTermMemory
 from chooser_steering import stand_in
 
@@ -61,7 +61,7 @@ def test_language_chooses_and_conceptual_space_alone_applies_stm_update(monkeypa
     owner = SimpleNamespace(operation_layer=layer, _binary_rule_ids={'CS': (0,)},
                             _unary_rule_ids={'CS': (1,)})
     model = SimpleNamespace(symbolSpace=SimpleNamespace(ltm_store=SimpleNamespace(when_start=None)))
-    language = LanguageSpace(SimpleNamespace(subspace=SimpleNamespace(languageLayer=owner),
+    language = OperatorControl(SimpleNamespace(subspace=SimpleNamespace(languageLayer=owner),
         conceptualSpace=SimpleNamespace(_model=model)))
     state = (torch.tensor([[[1., 2.], [3., 4.], [5., 6.]],
                            [[10., 20.], [30., 40.], [50., 60.]]]),
@@ -141,7 +141,7 @@ def test_language_plan_snapshots_routing_before_latch():
     coordinator = SimpleNamespace(
         current_rules=rules, routing_state=routing, _compose_generation=7,
         languageLayer=SimpleNamespace(operation_layer=SimpleNamespace(ops=(), unary_ops=(), d_model=8)))
-    language = LanguageSpace(SimpleNamespace(subspace=coordinator))
+    language = OperatorControl(SimpleNamespace(subspace=coordinator))
     plan = language.reduction_plan()
     # A later Language C-stage may replace its mutable coordinator state; the
     # plan held for B[p+2] must continue to describe the source C-stage.

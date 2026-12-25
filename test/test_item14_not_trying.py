@@ -5,7 +5,7 @@ nothing at ``minimalWFF`` 0), a quarter of ``operatorCost`` for each illegal
 operator, and, where it took no operator but ``done``
 (``SentencePath.operator_count``: each round of the compose loop, a miss
 among them, its ``done``; its compose and generated applications), MAX_N
-(``LanguageSpace.not_trying_cost``), the least power of two above MAX_O ×
+(``OperatorControl.not_trying_cost``), the least power of two above MAX_O ×
 C(O) (``Language.operator_ceiling``), which is above the most the rest can
 be. The last is graded in the loop's choice: its gradient is that of MAX_N
 × the probability the first round put on ``done``
@@ -113,6 +113,22 @@ def test_c_rounds_done_and_words_count_as_operators():
     assert operator_count(language, words, None, like).tolist() == [3., 1.]
     trace = (torch.tensor([[0, 1, 2, -1], [2, -1, -1, -1]]),)
     assert operator_count(language, words, trace, like).tolist() == [5., 1.]
+
+
+def test_c2_the_round_a_whole_rises_in_is_no_operator_and_offers_no_done():
+    """The first round of a sentence has only idle (1faa01bbf2): it is not
+    counted, and the first ``done`` is graded where one was first offered."""
+    from SentenceAttends import Attends
+    logits = torch.zeros(3, 2, 4)
+    logits[1, 0, 1] = 1.
+    # Idle is the column past the menu's. The second row took a look.
+    history = NS(action=torch.tensor([[4, 4], [1, 0], [-1, 1]]), logits=logits,
+                 eligible=torch.tensor([[False, False], [True, True], [False, True]]))
+    path = NS(_compose_rounds=NS(history=history), present=torch.ones(2, dtype=torch.bool),
+              completed_sentences=None, _painted=None)
+    seen = Attends.operators(path)
+    assert seen.rounds.tolist() == [0, 1] and seen.dones.tolist() == [1, 1]
+    torch.testing.assert_close(seen.first_done, logits[1].softmax(-1)[:, 1])
 
 
 def _finished(monkeypatch):

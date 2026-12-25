@@ -2816,7 +2816,9 @@ class Attends:
         the ``done`` that ended each row ``[B]``, one in every row of the
         sentence, chosen or forced at its last action (a row that pays for
         ``done`` only where it chose it would find it cheaper not to; Alec,
-        2026-12-04); the probability the first round put on ``done`` ``[B]``, with
+        2026-12-04); the probability the first round that offered a choice
+        put on ``done`` ``[B]`` (the round a whole rises in offers only idle
+        and is no operator the row took; 1faa01bbf2), with
         its gradient on the compose chooser's scores; zero where ``done``
         was not chosen against another operator there; and the length of
         the row's one output: the readings ``act`` painted, of all the
@@ -2825,15 +2827,18 @@ class Attends:
         if self._compose_rounds is None:
             return None
         history = self._compose_rounds.history
-        rounds = ((history.action >= 0) & (history.action != 1)).sum(0)
+        rising = (history.action == history.logits.size(-1)) & ~history.eligible
+        rounds = ((history.action >= 0) & (history.action != 1) & ~rising).sum(0)
+        opened = (~rising).long().argmax(0)[None]
         dones = (self.completed_sentences.clamp_min(0) if self.completed_sentences is not None
                  else ((history.action == 1).any(0) & self.present).long())
         stages = getattr(self._compose_rounds, 'stages', None)
-        first_logits = history.logits[0] if stages is None else stages.logits[0, :, 2]
-        first = first_logits.softmax(-1)[:, 1]
+        logits = history.logits if stages is None else stages.logits[:, :, 2]
+        first = logits.gather(0, opened[..., None].expand(-1, -1, logits.size(-1)))[0].softmax(-1)[:, 1]
+        eligible = history.eligible.gather(0, opened)[0]
         answer = (None if self._painted is None else
                   (self._painted[3], int(self._painted[0].shape[1])))
-        return LoopOperators(rounds, dones, torch.where(history.eligible[0], first, 0.),
+        return LoopOperators(rounds, dones, torch.where(eligible, first, 0.),
                              failed=getattr(self, '_failed_ops', None), answer=answer)
 
     def begin(self, stack=None):
@@ -3119,7 +3124,7 @@ class Attends:
         """The compose rules offered to each row at a round, ``[B, C]`` bool,
         the binary rules and then the unary ones, and where ``done`` can be
         taken beside them, ``[B]`` bool. The rules: those on the row's menu
-        (:meth:`LanguageSpace.needs`: the flag up, the need met by the row's
+        (:meth:`OperatorControl.needs`: the flag up, the need met by the row's
         tree) that the grammar could take at the row's next slot
         (``compose_state``'s last entry, ``packed_legal``: the compose
         choice's own reading of the tree, its references and its cases),

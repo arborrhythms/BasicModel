@@ -43,7 +43,7 @@ def test_selected_grammar_context_selects_order(context, order):
              for r in grammar.rules if r.method_name == 'lower']
     language = SimpleNamespace(_compose_binary_rules=rules, _compose_unary_rules=[])
     actions = torch.tensor([[0, 0, 0], [0, 0, 1], [1, 0, -1]])
-    got, orders = Language.LanguageSpace.resolve_lexical_references(
+    got, orders = Language.OperatorControl.resolve_lexical_references(
         language, cs, torch.tensor([-1, row]), torch.tensor([-1, ids[0]]), actions,
         leaf_orders=torch.tensor([0, order+1 if order else 0]))
     # The source kind survives the member-order request. Closing chooses
@@ -57,7 +57,7 @@ def test_capture_owns_grammar_resolution_without_changing_reconstruction():
     cs, ids, row = vocabulary()
     rule = SimpleNamespace(reference_roles=('argin2',))
     language = SimpleNamespace(_compose_binary_rules=[rule], _compose_unary_rules=[])
-    language.resolve_lexical_references = lambda *args, **kwargs: Language.LanguageSpace.resolve_lexical_references(language, *args, **kwargs)
+    language.resolve_lexical_references = lambda *args, **kwargs: Language.OperatorControl.resolve_lexical_references(language, *args, **kwargs)
     host = SimpleNamespace(attention=SimpleNamespace(control=language), _concept_owner=lambda: cs,
                            symbolSpace=SimpleNamespace(ltm_store=SimpleNamespace(names_issued=0), _word_reference_orders=torch.tensor([[0, 1]])),
                            _reconstruction_stack=lambda: None,
@@ -105,7 +105,7 @@ def test_order_three_relation_over_kinds_is_read_from_its_stamp():
     language = SimpleNamespace(_compose_binary_rules=(), _compose_unary_rules=(rule,))
     actions = torch.tensor([[0, -1, 0], [2, 0, -1]])
     stamps = torch.tensor([cs._concept_source_order(relation)])
-    refs, orders = Language.LanguageSpace.resolve_lexical_references(language, cs,
+    refs, orders = Language.OperatorControl.resolve_lexical_references(language, cs,
         torch.tensor([cs._concept_row_of(raw)]), torch.tensor([relation]), actions, leaf_orders=stamps)
     assert refs.tolist() == [relation] and orders.tolist() == [3]
     assert reference_requests(language, actions, leaf_orders=stamps) == {0: (3, 'generic')}
@@ -198,7 +198,7 @@ def test_order_zero_reference_agrees_before_and_after_admission(ambiguous):
     rule = next(r for r in grammar.rules if r.method_name == 'generic')
     language = SimpleNamespace(_compose_binary_rules=(), _compose_unary_rules=(rule,))
     bank, next_id = cs.similarity_codebook.W.clone(), _concept_alloc_of(cs).next_id
-    results = [Language.LanguageSpace.resolve_lexical_references(language, cs,
+    results = [Language.OperatorControl.resolve_lexical_references(language, cs,
         torch.tensor([cs._concept_row_of(word)]), torch.tensor([word]),
         torch.tensor([[0, -1, 0], [2, 0, -1]]), leaf_orders=torch.tensor([0]), admit=admit)
         for admit in (False, True)]

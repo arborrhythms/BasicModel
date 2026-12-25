@@ -1,7 +1,7 @@
 """Semantic category grouping from explicit operator consequences/signatures.
 
 The retired WholeSpace operator shaper supplied these inputs previously.
-These are grouping mechanisms; chooser training is tested on LanguageSpace.
+These are grouping mechanisms; chooser training is tested on OperatorControl.
 """
 
 import os

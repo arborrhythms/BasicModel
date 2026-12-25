@@ -162,14 +162,17 @@ def test_the_shared_encoding_is_computed_once_a_round(tmp_path, monkeypatch):
 
         spy(model.shared_encoding, "forward")
         spy(model.shared_encoding, "stm")
-        spy(model.attention.network, "units")
+        # What reads that encoding: the Summit's cortex by default, else the units.
+        cortex = model.attention.network.cortex
+        reader = "units" if cortex is None else "finish"
+        spy(model.attention.network if cortex is None else cortex, reader)
         for training in (False, True):
             model.train(training)
             for name in counts:
                 counts[name] = 0
             model.understand(model.inputSpace.prepInput(["alpha beta"]))
-            assert counts["units"] >= 1
-            assert counts["forward"] == counts["units"]
+            assert counts[reader] >= 1
+            assert counts["forward"] == counts[reader]
             # The pump reads STM as the tree's own nodes, with no encoding of it.
             assert counts["stm"] == 0
     finally:

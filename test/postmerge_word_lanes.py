@@ -150,13 +150,16 @@ def native_provenance(sink):
             record = owner.order_zero_reads()
             basic = owner.basic_percepts
             entries=[]
-            for b, row in enumerate(forms):
+            # Attention hands over the read words' concept IDs.
+            ids_given = torch.is_tensor(forms)
+            for b, row in enumerate(forms.tolist() if ids_given else forms):
                 identities = ids if ids.ndim == 1 else ids[:, b]
                 for p, form in enumerate(row[:result.shape[2]]):
                     if not bool(known[b,p]): continue
-                    word = owner.interpret.word_for_form(form)
+                    word = form if ids_given else owner.interpret.word_for_form(form)
+                    if ids_given: form = owner.interpret.lexical_form(word)
                     concepts=[]
-                    for cid in dict.fromkeys((word, *owner.definitions.objects(word))):
+                    for cid in (() if word is None else dict.fromkeys((word, *owner.definitions.objects(word)))):
                         physical = owner._concept_row_of(cid)
                         indices = (identities == cid).nonzero().flatten()
                         evidence = result[indices,b,p].amax(0) if len(indices) else result.new_zeros(2)

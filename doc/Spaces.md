@@ -88,17 +88,17 @@ it forwards to.
 
 ```
 Forward (space ownership): InputSpace -> {PartSpace, WholeSpace, SymbolSpace,
-                              LanguageSpace} -> ConceptualSpace -> OutputSpace
+                              OperatorControl} -> ConceptualSpace -> OutputSpace
 Reverse:                    OutputSpace -> SymbolSpace -> ConceptualSpace
                               -> {PartSpace, WholeSpace} -> InputSpace
 ```
 
 The forward line describes ownership rather than a same-tick linear chain:
 PS/WS form the subsymbolic peer result; SS returns a symbol reference; and
-LanguageSpace returns a grammar/routing plan. ConceptualSpace is the sole
+OperatorControl returns a grammar/routing plan. ConceptualSpace is the sole
 reducer and owner of its `CSsub`, `CSsym`, and `CSLang`/STM commits.
 
-### SymbolSpace and LanguageSpace: reference, grammar, and scheduling
+### SymbolSpace and OperatorControl: reference, grammar, and scheduling
 
 `SymbolSpace` is the discrete, inspectable boundary of the model: a symbol is
 a typed, zero-dimensional reference to a ConceptualSpace concept, carrying its
@@ -110,7 +110,7 @@ continuous concept store; concept allocation, conceptual STM, and their
 mutation remain ConceptualSpace responsibilities.
 
 The grammar operator inventory is executed by `LanguageLayer`, registered once
-under `SymbolSubSpace.languageLayer`.  `LanguageSpace` is the runtime
+under `SymbolSubSpace.languageLayer`.  `OperatorControl` is the runtime
 scheduling facade for that same layer: in the serial peer pipeline it consumes
 the completed symbolic result, chooses grammar operations, returns immutable
 choice tensors, and owns the grammar latch timing. It does not duplicate
@@ -124,7 +124,7 @@ inspectable separation between:
 - **concept references** (`SymbolSpace`),
 - **grammar execution and its persistent state** (`SymbolSubSpace` /
   `LanguageLayer`), and
-- **pipeline timing** (`LanguageSpace`).
+- **pipeline timing** (`OperatorControl`).
 
 `SymbolSubSpace.reconstruction_stack` holds the temporary reading record:
 selected operations, actual operands, native references and the owned spelling

@@ -145,7 +145,7 @@ def test_parameterized_form_map_cannot_read_or_normalize_the_meaning_complement(
 
 def test_unary_lowering_reads_existing_order_without_minting_a_composing_argument(monkeypatch):
     from test_clause_acceptance import SentenceFixture
-    from Language import LanguageSpace
+    from Language import OperatorControl
     f = SentenceFixture(monkeypatch)
     source = f.noun('cat', order=2)
     word = f.words['cat'][0]
@@ -155,7 +155,7 @@ def test_unary_lowering_reads_existing_order_without_minting_a_composing_argumen
     f.cs.interpret.define(word, member)
     program = f.program(application('sleeps', ('lower_unary', 'cat')))
     before = len(f.cs._concept_allocator.parts), len(f.cs._concept_allocator.concepts)
-    refs, orders = LanguageSpace.resolve_lexical_references(f.language, f.cs,
+    refs, orders = OperatorControl.resolve_lexical_references(f.language, f.cs,
         program.word_rows, program.concept_ids, program.actions,
         leaf_orders=2 * (program.word_ids == word).long(), admit=True)
     assert (len(f.cs._concept_allocator.parts), len(f.cs._concept_allocator.concepts)) == before

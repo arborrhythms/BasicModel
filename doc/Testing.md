@@ -21401,3 +21401,156 @@ Merged `origin/claude/clean-make-test` (`dc6b255047`) onto `int/claude-clean-mak
 - Live `ArborStudio.local` `make -o .venv/.installed-bin age_gate speed_gate` (`37799427a5`, default `architecture.propertySpace=false`, `B=48, S=4`):
   - `age_gate`: **PASS** (`achieved_age = 1.0`, `168.34 s`, `one word 8/8`, `recognise a form 8/8`, `echo 19/19`, `next_barrier: age 1.5 Felix 10/11`).
   - `speed_gate`: **PASS** (**`STEADY 301.32 w/s`**, `291.57 w/s` overall, `9852` words in `33.789 s`, `0` graphs, `0` program_rebuilds, `0` mlx_rebuilds, `mlx_peak_mib = 3918.3`).
+
+## Item 0.9 remaining tasks on `634ccf7cc8`: structural-wholes sweep, Stage 5 Failure B, Metal recurrence and resident scan, grammar alias retirement (Claude, 2026-12-25)
+
+All work is uncommitted on `main` at `634ccf7cc8`. CPU checks used
+`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test`.
+No seed was fixed to pass a test, no test was skipped or marked `xfail`, no tolerance was loosened, and
+`test/failures_ok.txt` was not touched. The `_concept_row_of(` ratchet fell by one (`bin/Output.py` 2 → 1).
+
+### Structural wholes: `make test`
+
+| Source | Run | Cases | Passed | Failed | Skipped | xfailed | xpassed | Seconds |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `634ccf7cc8`, untouched (pytest-xdist, 6 workers, not the bounded runner) | baseline sweep | 9714 | 8970 | 406 + 2 errors | 327 | 7 | 2 | about 1440 |
+| repairs, before the last three fixes | `20261225-040141-bee44b` | 9718 | 9330 | 52 | 327 | 6 | 3 | 2239.0 |
+| final source | `20261225-044416-cede97` | 9718 | 9329 | 53 | 327 | 6 | 3 | 2181.6 |
+
+**Not green.** Of the 53, four passed twice when rerun alone (`test_item135_sentence_loop` topology,
+`test_item16_scene_field::test_c4_put_back`, `test_operators_round1` look request `[sigma_pi]`,
+`test_sentence_end_state`); `test_c4_put_back` was already listed as intermittent on `ade1a47449`.
+
+**Rulings settled by `848f5564ea`.** (a) Under `propertySpace=false` the sentence and word expectation is
+built from the conceptual rows when there are no property rows, so it exists again with discourse priming
+and LTM consolidation. (b) `WholeSpace.forward` pads the whole stream to the conceptual width, so aligned
+binding no longer receives 128 where it expects 156. No failure of either kind remains. (`SigmaPiVerb` coverage
+was settled earlier and passes.)
+
+**Product defects repaired.**
+
+- `define` (`634ccf7cc8` adds the compose rule) had no layer class: `KeyError: 'define'` in about 200 tests.
+  `DefineLayer` in `bin/Language.py` is an `equal` relation (`predicate_identity='define'`), registered in
+  `GRAMMAR_LAYER_CLASSES`; `bin/Extension.py` lists it as content. The operator seat audit now counts 42 upward names.
+- Structural wholes: `nWhat` read from the percept space's `whatSpace` when modal; `WholeSpace.prepare` before the
+  body; `ConceptualSpace.percepts_of_concept` for `bin/Output.py` and `bin/GroundedSequence.py`;
+  `bin/export_mlx.py` exports no symbolic state without a property space; `bin/ConceptLessons.py` refuses
+  a model without property wholes with a clear error, and `data/XOR_symbols.xml` opts into them.
+- `ChunkJournal._apply_core` back in the native region tuple (dropped by `c06073ed8b`).
+- `LocalTrainingStep.simplex` and `predictor_columns` are ordered dicts (a dict of tensors traces where a set does not).
+- The form inventory was never published (`prepare_forms` waited on `form_identity`, which the first index sets), so every word read concept row −1.
+- `ParseForest`: an application whose STM node was released is no longer recorded in the reading.
+- `ThoughtReferences.closing_question`: a closed clause asks from its own row.
+- `IdeaRead.complete`: the idea stack proposes its expectation change to the local session.
+- Delimiter leaves were never masked (the mask read `propertySpace`); idle rising rounds were counted as operators (`SentenceAttends.operators`, new `test_c2`); a captured loop wrote the field cache.
+- `Output.teach_intensity`: a synthesis readout receives its intensity target under local learning; grounded values decode on `motor_levels`.
+
+**Test contracts restated**, each against its commit: XOR fixtures with `property_wholes`; `item18` modifier
+gain re-pinned to `SigmaPiVerb` (`a93d2c3c2b`, checked against `x + w·x(1−x)` by hand); one rising round
+before intake (`1faa01bbf2`); sentence-end motor credit shared by both strokes (`ff2fec1326`); linked partners
+answer (`634ccf7cc8`); Summit heads widen proprioception (`f05458add0`); LTM1 link handles at sentence close
+(`540bcfc9a1`); `project` has no chart age (`59a7b778b5`); retired delimiters declare no operation signature.
+
+**Rejected repair.** Turning off Inductor buffer reuse on CPU made the compose chooser replay test exact, but
+it also made Inductor specialize one batch axis of the compiled `GraphPump.deposit` kernel, so every Stage 5
+evaluation crashed when the batch changed from the last training batch (494 = 123 × 4 + 2). The untouched
+`634ccf7cc8` evaluates; the change is reverted, and `test_item10_operator_loop::test_replay_scores_both_variants_like_full_legal_menu`
+fails again on the CPU Inductor miscompile (wrong candidate, maximum difference about 2).
+
+**Still failing, by cause** (details in the fork receipts above this section are not repeated):
+
+- XOR numeric certificates, 16 tests (`test_grounded_xor` ×6, `test_word_admission::test_33` ×5, `test_item16_alphabet::test_a5_xor`, `test_item16_values::test_v5_xor…`, `test_item17_code::test_49`, `test_item18_places::test_66`, `test_item18_stack::test_80`): answers are exact (error about 1e-14) but no read-out seat has both place weights above 1e-3. Fresh trials qualifying: default 0/12, `fourCortices=false` 1/12, `propertySpace=true` 0/12. It starts in `7d9c78d25c..b141446a35`, where local learning became the default.
+- Open Summit defects that pass with `fourCortices=false`: `test_attention_look_act::test_6`, `test_output_percept_pyramid`, `test_reduction_pressure`, `test_sentence_path` ×2.
+- Needs a ruling on `24b7ef65c8` (only explicit `remember` writes a closed clause in training): `test_item18_trust::test_51[False]`, `test_math_chain_section14`.
+- Autograd retired, no stated replacement contract: `test_item14_not_trying::test_e`, `test_mtm_remember_and_states` (Summit stage learns through `Downward.teach`), `test_mind_generativity` (no grad_fn), `test_mnist` ×2 (no parameter groups, no proposals), `test_objective_ownership` (expectation reaches no expecting module), `test_thought_intuition` (identical candidate scores).
+- Learning below its bar: `test_item13_opening_transitions` ×2 (first bad sampled commit for linear: `208fc64bae`), `test_item17_code::test_48` (10/13), `test_item17_word_from_concept` (12–15 of 19 misspelled), `test_item17_word_said_back` (`say` for the name; passes at `b141446a35`, fails at `82a0a67737`), `test_learned_legality` (0.19099 against 0.125), `test_item17_echo::test_echo_a_sentence_of_two_words` (stalls at age 1.50 on Felix), `test_item18_expect::test_81`, `test_forgetting`, `test_reading_curriculum`, `test_reference_description` ×2, `test_joint_objectives` (silent sentence, root depth −1), `test_item14_full_matrices::test_3`.
+- Already failing on `634ccf7cc8` and not diagnosed here: `test_candidate_budget`, `test_identity_credit::test_bind_and_birth_config_in_training_brick`, `test_item17_one_reconstruction` (reshape `[1, 1]` of 2), `test_item20_round7_episodes` (0.5056 against 0.5029).
+
+### Stage 5 default reader: Failure B
+
+Eight fresh default-reader trials from a frozen copy of the final source, distinct output paths outside the
+source tree, `trace_done_credit.py --stage5 bind --epochs 1 --batch-size 4 --normalize-concepts --two-way-pump
+--unexplained-mass`, summarized by `stage5_round_trace.py --summarize`. Each trained on 494 documents and held
+out 52 documents and 164 sentences, and exited 0 in 505–549 s.
+
+| Trial | Draw | Resolved | Correct | Held-out sentences with bind | Done after bind | Failed ops | Minimum actual bind lead (`bind_choice_lead`) | Binds in training |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| t1 | 2408768905 | 32/32 | 16/32 | 164/164 | 164 | 0 | 0.008379072 | 272 |
+| t2 | 3419409111 | 32/32 | 16/32 | 164/164 | 164 | 0 | 0.010935921 | 266 |
+| t3 | 1318951584 | 32/32 | 16/32 | 164/164 | 164 | 0 | 0.008360624 | 299 |
+| t4 | 1979404436 | 32/32 | 16/32 | 164/164 | 0 | 0 | 0.010307790 | 269 |
+| t5 | 4272846704 | 32/32 | 16/32 | 164/164 | 164 | 0 | 0.008383423 | 243 |
+| t6 | 1958277372 | 32/32 | 16/32 | 164/164 | 164 | 0 | 0.008364676 | 291 |
+| t7 | 2646667480 | 32/32 | 16/32 | 164/164 | 164 | 0 | 0.008373640 | 272 |
+| t8 | 266489269 | 32/32 | 16/32 | 164/164 | 164 | 0 | 0.011208103 | 279 |
+
+**Failure B occurred in 0 of 8.** Every held-out sentence took `bind`, and its lead over the best legal
+alternative was positive at every actual choice. Accuracy stayed at recency chance (16/32); discrimination
+remains deferred. In t4 no held-out sentence chose `done`: 1,148 `marker` actions followed the binds,
+the never-stopping pattern of the earlier baselines. That is a stopping failure, not Failure B.
+
+### Metal: weighted member product and complete recurrence against MPS
+
+**Weighted member product (1 × 256 by 256 × 8, float32).** Every MLX form (`@`, transposed, padded gemm,
+`sum(x * w)`, `einsum`) differs from MPS in 38–40 of 40 random trials, at rounding size: 7.6e-6–1.5e-5 on dense
+sums of about 64, up to 9.5e-7 on sparse weights. No simple lane or tile order reproduces MPS (best 83% of
+elements), and MPS itself gives different bits for the same row inside a 48-row batch than alone. The opening
+mismatch is summation order; no lowering change is warranted.
+
+**Complete recurrence.** `BASICMODEL_MLX_DRIFT_SURVEY=<json>` (new, `bin/NativeScan.py`) checks every lowered op of
+the resident replay against ATen on identical inputs, records the worst disagreement per op, dtype and shape, and
+continues. A product (`mm`, `bmm`, `mv`) is measured element by element against `|a| @ |b|`, which bounds any
+summation order. The first survey stopped at a float32 × bfloat16 `mm`: autocast casts a real weight but not the
+page's recorded placeholder, so the resident recording handed MLX a mixed product that MLX promotes to float32
+(`AttentionRF.project`). `Page` now casts the remaining float32 operand of an autocast product to the reduced dtype
+(`test_page_casts_the_operand_autocast_did_not_reach`). With it the replay completes and brick 0 reconstruction matches exactly.
+
+Two resident bricks (`check_ring_parity.py --engine mlx-brick --native-reference --rounds 8 --unexplained-mass --bricks 2`):
+8,565 op kinds, 616,337 checks, 9,288 drifted, **0 nonfinite**. All drift is float rounding: `mm` ≤ 10 of its
+own bound, `sum` ≤ 2, `pow` ≤ 1, `mean` ≤ 2.8, `sigmoid` ≤ 1.4, `norm` ≤ 1.7, `_softmax` ≤ 1, `mv` ≤ 2,
+`index_add` ≤ 0.81, `scatter_add` ≤ 0.33 units in the last place. `bmm` reaches 85.5 on one `[80, 8, 8]` float32
+kind (`bmm_17`, peak 128 on values near 1e7) and on subnormal bfloat16 outputs. The only discrete differences are
+6 entries of two integer `scatter` writes whose indices repeat; they fall only in the last slot of each axis,
+where PyTorch leaves the winner of a duplicate write undefined. Strict parity still fails: brick 0 parameters
+(≤ 1.2e-7), brick 1 reconstruction and parameters (orders ≤ 1.7e-7, `small_fp32_same_support` false for `orders.0`).
+
+### Resident scan and commit
+
+Per-brick timers (profiling copy only) at speed-gate settings, B=48 S=4, `mlx-brick`, steady bricks, on a machine
+loaded by the test suite. Stage times are synchronized with `BASICMODEL_PROFILE_STAGES=1`.
+
+| Part of a steady brick | 128 MiB cache cap (old) | MLX's own cache limit |
+| --- | ---: | ---: |
+| scan | 3.60–4.02 s | 2.16–2.27 s |
+| commit | 0.70–0.86 s | 0.74–0.82 s |
+| open | 0.33–0.39 s | 0.32–0.33 s |
+| recording one round (`Page.repeat`) | 1.12–1.16 s | 1.16–1.17 s |
+| prune and hash of about 58,000 slots | 0.23 s | 0.24–0.35 s |
+| steady words/s | 108.28 | 127.99 |
+
+The native scan of the same round body (about 9,800 slots against 9,500) took 1.86–2.28 s in the same
+conditions (288.71 w/s). The difference was the allocator: `_allocator(page=True)` capped the MLX cache
+at 128 MiB, so the resident scan freed and reallocated its buffers every step, while the native scan keeps
+MLX's own limit. Pages now keep it too; `BASICMODEL_MLX_CACHE_LIMIT_MIB` still sets a cap. Peak MLX memory
+went from 4,343.5 to 4,359.5 MiB. What remains between resident and native is page recording and the Python
+that drives it (about 2.7 s), commit and open: reusing the recording plan with live storage and draws is the
+next step and is not built.
+
+On a quiet ArborStudio (M4 Max) from a frozen copy of the final source, 4 bricks, `--prewarm-native --require-warm`,
+`mlx-brick`: with `BASICMODEL_MLX_CACHE_LIMIT_MIB=128` (the old page default) steady **140.23 w/s**; with the new
+default **161.64 w/s** (+15.3%), 2,963 measured words each, zero graphs and rebuilds in both. The previous
+receipt measured 149.06 w/s without PropertySpace at `7aac5458a9`.
+
+### External grammar alias retirement
+
+`client/` and `bin/` of the superproject reference none of `Delimiter`, `language.grammar` or `LanguageSpace`.
+The `LanguageSpace` alias is removed (callers use `OperatorControl`) in 75 files and the docs. The sixteen
+`Delimiter` names are declared once as `<retired>` in `data/complete.grammar` (and in `data/model.xml`,
+`data/grammar.xsd`): `Grammar.retired_operators` keeps their chooser rows and saved flag places, so every other
+operator keeps its positional address. They declare no operation signature.
+
+### Gates
+
+On a quiet ArborStudio after the final source: `make -o .venv/.installed-bin speed_gate` **PASS**, steady
+**311.80 w/s** over 9 bricks (8,859 words in 28.41 s; 299.55 w/s over all ten), zero graphs, program and MLX
+rebuilds, `mlx_peak_mib` 3,930.8, against the 290.98 floor. Before any edit it measured 296.95 w/s.

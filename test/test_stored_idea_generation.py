@@ -8,7 +8,7 @@ import pytest
 from DecompositionChooser import DecompositionChooser
 from FieldReverse import NativeActivity
 from WhereRegistry import WhereRegistry
-from Language import LanguageSpace
+from Language import OperatorControl
 
 
 def additive_language():
@@ -23,8 +23,8 @@ def additive_language():
     undeclared_arguments(language)
     for name in ('reverse_binary_step', '_reverse_of_binary_op', '_finish_binary_inverse',
                  'generate_unary_step', 'choose_generate'):
-        setattr(language, name, MethodType(getattr(LanguageSpace, name), language))
-    language._bounded_binary_reconstruction = LanguageSpace._bounded_binary_reconstruction
+        setattr(language, name, MethodType(getattr(OperatorControl, name), language))
+    language._bounded_binary_reconstruction = OperatorControl._bounded_binary_reconstruction
     language.inverse_scores = lambda value, features=None: value.new_tensor([1., 0.]).expand(len(value), -1)
     return language
 

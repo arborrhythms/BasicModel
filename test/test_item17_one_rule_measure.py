@@ -12,7 +12,7 @@ walk's own inverse of the parent alone gives back to the operand as read
 (`test_item17_free_undo_measure.FreeUndo`). At the root of each word and its
 mark: whether the rule is on the walk's menu (`Generative.inverse_menu`) and,
 where it is not, which of the menu's tests refuses it
-(`LanguageSpace.decoder_eligibility`'s admissibility, read again here). A
+(`OperatorControl.decoder_eligibility`'s admissibility, read again here). A
 round runs until every word is said back in two rounds running, or for
 ``ROUNDS`` rounds (3 in the suite; the pass measured 30): the measure's patience, no bar. A record: a start
 drawn afresh and printed; nothing is asserted of what a start gives."""

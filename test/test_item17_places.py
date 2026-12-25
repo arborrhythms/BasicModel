@@ -207,7 +207,11 @@ def test_place_cones_expose_sensory_rows_without_allocating_concepts(tmp_path, m
                 # publication waits for the close (flush_observations).
                 assert rows and rows <= basic.sensory_rows()
                 assert not concept
-                assert set(owner._concept_allocator.concepts) == before
+                # The Summit reader (default since 540bcfc9a1) writes the
+                # sentence it closes, and its LTM1 links take their handles
+                # from the same allocator. No other id is new.
+                assert all(owner._concept_allocator.parts.contains(new)
+                           for new in set(owner._concept_allocator.concepts) - before)
                 assert all(len(point) == 2 for point in basic.place_rows.values())
                 model.End()
         for row in range(len(basic.index)):

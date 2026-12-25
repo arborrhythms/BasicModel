@@ -269,7 +269,7 @@ def test_selected_relation_grammar_ends_the_interpreted_kinds(monkeypatch):
     from test_selected_relation_meaning import _program_owner
     # A word of order zero reads a kind of order two at its ladder's rung
     # of order three: the inventory has that order.
-    cs, _, registry, language, _, make_program, _, _ = _program_owner(monkeypatch, order_limit=3)
+    cs, _, registry, language, _, make_program, _, _ = _program_owner(monkeypatch, order_limit=3, capacity=176)
     words = [recurrent_word(cs.interpret, [part], [], form=form)
              for part, form in ((7, 'cats'), (8, 'animals'))]
     for word in words:

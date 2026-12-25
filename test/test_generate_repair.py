@@ -16,9 +16,9 @@ def controlled_walk(monkeypatch, mode):
     owner = SimpleNamespace(_generate_binary_ops=(SimpleNamespace(meaning_layout=None),)*binary,
         _generate_unary_ops=(SimpleNamespace(meaning_layout=None),)*unary, _concept_width=2)
     owner.inverse_scores = lambda x,features=None: x.new_zeros(len(x), binary+unary+1)
-    from Language import LanguageSpace
+    from Language import OperatorControl
     owner.parts_of_speech = SimpleNamespace(_space=None)
-    owner.choose_generate = MethodType(LanguageSpace.choose_generate, owner)
+    owner.choose_generate = MethodType(OperatorControl.choose_generate, owner)
     def menu(language, parent, live, **options):
         value = parent[:, 0]
         stop = binary+unary

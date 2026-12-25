@@ -4,11 +4,11 @@ import torch
 
 
 def test_symmetric_reverse_returns_one_least_residual_pair_without_search_gradient():
-    from Language import LanguageSpace, ConjunctionLayer
+    from Language import OperatorControl, ConjunctionLayer
     operation = ConjunctionLayer()
     basis = torch.tensor([[[.2, 0.], [0., .2]]])
     parent = torch.tensor([[-.03, .02]], requires_grad=True)
-    left, right, available = LanguageSpace._bounded_binary_reconstruction(
+    left, right, available = OperatorControl._bounded_binary_reconstruction(
         operation, parent, torch.zeros_like(parent), torch.tensor([False]),
         torch.tensor([False]), basis, torch.ones(1, 2, dtype=torch.bool), 2)
     assert available.tolist() == [True]

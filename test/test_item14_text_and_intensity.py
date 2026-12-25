@@ -176,15 +176,16 @@ def test_output_intensity(tmp_path, monkeypatch):
                      sum(float((p.detach() - q).abs().sum()) for p, q in zip(readout.parameters(), before)))
             got[key] = dict(readout=readout is not None, values=values_of(model, construction).tolist(),
                             costs=[float(c.detach()) for c in costs],
-                            attached=[c.requires_grad for c in costs], moved=moved,
+                            moved=moved,
                             bytes=construction.byte_amounts is not None)
         finally:
             model.End()
     print('outputIntensity 1:', got[1], '| outputIntensity 0:', got[0])
-    assert got[1]['readout'] and got[1]['moved'] > 0 and any(got[1]['attached'])
+    # The error reaches the readout by the session's local update: training
+    # by autograd is retired (4011121613), so no cost holds a graph.
+    assert got[1]['readout'] and got[1]['moved'] > 0
     assert not got[0]['readout'] and got[0]['values'] == [0.]
     assert got[0]['costs'] and all(abs(c - LEVEL ** 2) < 1e-6 for c in got[0]['costs'])
-    assert not any(got[0]['attached'])
     # The text answer is made either way.
     assert got[1]['bytes'] and got[0]['bytes']
 

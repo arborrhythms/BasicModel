@@ -7,7 +7,7 @@ from test_meaning_kernels import paired
 @pytest.mark.parametrize('dtype',[torch.float32,torch.float64])
 def test_pair_residual_at_vanishing_parent_has_native_squared_error(dtype):
     from DecompositionChooser import DecompositionChooser
-    from Language import LanguageSpace, SumLayer
+    from Language import OperatorControl, SumLayer
 
     op=SumLayer()
     basis=torch.tensor([[[.1,.2],[.8,.6]]],dtype=dtype)
@@ -17,7 +17,7 @@ def test_pair_residual_at_vanishing_parent_has_native_squared_error(dtype):
     residuals=[]
     for scale in (1.e-6,0.):
         parent=torch.tensor([[scale,2*scale]],dtype=dtype)
-        _,_,ready,details=LanguageSpace._bounded_binary_reconstruction(
+        _,_,ready,details=OperatorControl._bounded_binary_reconstruction(
             op,parent,torch.zeros_like(parent),flag,flag,basis,valid,2,chooser=chooser,return_details=True)
         folded=op.compose(basis[:,:,None],basis[:,None,:])
         expected=(folded-parent[:,None,None]).square().mean(-1)
@@ -32,7 +32,7 @@ def test_lower_pair_residual_reads_tiny_evidence_in_its_own_chart(monkeypatch,dt
     import copy
     from util import TheXMLConfig
     from DecompositionChooser import DecompositionChooser
-    from Language import LanguageSpace, LowerLayer
+    from Language import OperatorControl, LowerLayer
 
     # Construct the fixture's actual two-form/four-meaning chart. Assigning
     # a layout after construction leaves a default-sized learned kernel.
@@ -49,7 +49,7 @@ def test_lower_pair_residual_reads_tiny_evidence_in_its_own_chart(monkeypatch,dt
     chooser=DecompositionChooser().to(dtype=dtype)
     for stance in (5e-8,0.):
         parent=torch.tensor([[.5,.5,stance,0.,0.,stance]],dtype=dtype)
-        _,_,ready,details=LanguageSpace._bounded_binary_reconstruction(op,parent,torch.zeros_like(parent),
+        _,_,ready,details=OperatorControl._bounded_binary_reconstruction(op,parent,torch.zeros_like(parent),
             flag,flag,basis,valid,2,chooser=chooser,return_details=True)
         assert ready.all() and details['allowed'][0,0,1]
         # The form of this orientation folds exactly to the parent. Its
@@ -63,13 +63,13 @@ def test_committed_centroids_invert_the_operand_each_step_actually_read(paired,d
     """A refreshed STM field is a different point from the preceding result."""
     from types import MethodType, SimpleNamespace
     from DerivationReconstruction import reconstruct
-    from Language import LanguageSpace, PrepositionLayer, PrepositionUnaryLayer
+    from Language import OperatorControl, PrepositionLayer, PrepositionUnaryLayer
 
     op=PrepositionUnaryLayer(PrepositionLayer(12,12)).to(dtype)
     op.percept_band=(2,4,12)
     layer=SimpleNamespace(unary_ops=[op])
     language=SimpleNamespace(_tree_layer=lambda _:layer,_compose_unary_rules=[op])
-    language.reverse_unary_step=MethodType(LanguageSpace.reverse_unary_step,language)
+    language.reverse_unary_step=MethodType(OperatorControl.reverse_unary_step,language)
     leaf=torch.tensor([[.125,.75,.25,.5]+[0.]*8],dtype=dtype)
     field=torch.tensor([[.75,.25,.625,.875]+[0.]*8],dtype=dtype)
     mean=torch.tensor([[.5,.125]],dtype=dtype)
@@ -100,13 +100,13 @@ def test_committed_centroids_invert_the_operand_each_step_actually_read(paired,d
 def test_retained_lower_transports_reread_evidence_in_its_native_chart(paired, dtype):
     from types import MethodType, SimpleNamespace
     from DerivationReconstruction import reconstruct
-    from Language import LanguageSpace, LowerLayer, LowerUnaryLayer
+    from Language import OperatorControl, LowerLayer, LowerUnaryLayer
     from Layers import cube_chart, cube_unchart
 
     op = LowerUnaryLayer(LowerLayer(12, 12)).to(dtype)
     layer = SimpleNamespace(unary_ops=[op])
     language = SimpleNamespace(_tree_layer=lambda _: layer, _compose_unary_rules=[op])
-    language.reverse_unary_step = MethodType(LanguageSpace.reverse_unary_step, language)
+    language.reverse_unary_step = MethodType(OperatorControl.reverse_unary_step, language)
     # The second node rereads a different identity. Two coordinates remain
     # direct numerical edges, including one at each of the cube's rails.
     leaf = torch.tensor([[.25] * 4 + [.96, 0., 1., .4, .04, 1., 0., .6]], dtype=dtype)

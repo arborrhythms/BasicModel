@@ -157,9 +157,10 @@ def test_unattended_stream_retains_its_previous_observation():
     torch.testing.assert_close(retained.state.symbols[1], new[1])
 
 
-def test_motor_credit_compares_the_final_answer_to_each_draws_prefix(monkeypatch):
-    """With no remember operator and a single stream, a helpful first
-    stroke and harmful repetition should push the policy opposite ways."""
+def test_motor_credit_compares_the_final_answer_to_the_untouched_canvas(monkeypatch):
+    """With no remember operator and a single stream, the output error is
+    found once at the sentence's end, for all the strokes together against
+    the canvas none had touched (ff2fec1326): both strokes share it."""
     from types import SimpleNamespace
     import Output
     from SentenceAttends import Attends
@@ -198,14 +199,14 @@ def test_motor_credit_compares_the_final_answer_to_each_draws_prefix(monkeypatch
                                                          byte_amounts=torch.zeros(1, 2, 256))
     path._answer_charge = torch.tensor([1.])
     difference, mask = path.clause_credit(0.)
-    assert seen == [[0., 0.], [1., 0.]]
+    assert seen == [[0., 0.]]
     assert not hasattr(path, '_answer_construction')
-    torch.testing.assert_close(difference, torch.tensor([[-7., .5, 0.]]))
+    torch.testing.assert_close(difference, torch.tensor([[-7., -7., 0.]]))
     logits = torch.zeros(3, 3, requires_grad=True)
     probabilities = logits.softmax(-1).gather(1, history.action).T
     policy, _ = segment_score_function(probabilities, history.proposal.T, mask, difference)
     policy.sum().backward()
-    assert logits.grad[0, 2] < 0 < logits.grad[1, 2]
+    assert logits.grad[0, 2] < 0 and logits.grad[1, 2] < 0
     assert not logits.grad[2].any() and activity.grad is None
 
 

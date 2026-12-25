@@ -43,7 +43,7 @@ HELD = {
     'ModelAttention.py': 1,
     'Models.py': 13,
     'NumericPercepts.py': 1,
-    'Output.py': 2,
+    'Output.py': 1,
     'OutputOccurrences.py': 1,
     'PartClosing.py': 3,
     'PartsOfSpeech.py': 12,

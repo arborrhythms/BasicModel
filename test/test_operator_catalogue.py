@@ -35,7 +35,7 @@ def test_non_excludes_without_affirming_or_claiming_an_inverse():
 
 
 def test_sum_is_a_mean_and_witness_inverse_is_exact():
-    from Language import SumLayer, LanguageSpace
+    from Language import SumLayer, OperatorControl
     from types import SimpleNamespace, MethodType
     op = SumLayer()
     left, right = torch.tensor([[.2, .8]]), torch.tensor([[.6, .4]])
@@ -43,7 +43,7 @@ def test_sum_is_a_mean_and_witness_inverse_is_exact():
     torch.testing.assert_close(parent, (left+right)/2)
     owner = SimpleNamespace()
     for name in ('_reverse_of_binary_op', '_finish_binary_inverse', 'reverse_binary_step'):
-        setattr(owner, name, MethodType(getattr(LanguageSpace, name), owner))
+        setattr(owner, name, MethodType(getattr(OperatorControl, name), owner))
     a,b,bad = owner.reverse_binary_step(parent, torch.tensor([0]), torch.tensor([True]),
         right, ops=[op], inverses=[None], return_status=True)
     assert not bad.any()
@@ -103,12 +103,12 @@ def test_explicit_effects_and_operand_kinds_are_checked_at_load():
 
 
 def test_inverse_dispatch_uses_declared_computation_not_operator_name():
-    from Language import SumLayer, LanguageSpace, NotLayer, NonLayer
+    from Language import SumLayer, OperatorControl, NotLayer, NonLayer
     from types import SimpleNamespace, MethodType
     owner = SimpleNamespace()
     for method in ('_reverse_of_binary_op', '_finish_binary_inverse',
                    'reverse_binary_step', 'reverse_unary_step'):
-        setattr(owner, method, MethodType(getattr(LanguageSpace, method), owner))
+        setattr(owner, method, MethodType(getattr(OperatorControl, method), owner))
     left, right = torch.tensor([[.2, .8]]), torch.tensor([[.6, .4]])
     mean = SumLayer()
     mean.rule_name = 'renamed_mean'
@@ -309,7 +309,7 @@ def test_model_loop_inventory_matches_complete_grammar_and_chooser():
     import re
     from pathlib import Path
     from xml.etree import ElementTree
-    from Language import LanguageSpace
+    from Language import OperatorControl
 
     root = Path(__file__).resolve().parents[1]
     grammar = ElementTree.parse(root / 'data/complete.grammar')
@@ -336,12 +336,12 @@ def test_model_loop_inventory_matches_complete_grammar_and_chooser():
                             "inferBackward intuit implies act measure boundary internalIdentity externalIdentity "
                             "referentialIdentity").split())
     assert rules('thought') == accepted_thought == table['Thought operators']
-    controls = set(LanguageSpace.TREE_OPERATORS + LanguageSpace.LOOK_OPERATORS) | {LanguageSpace.ENQUEUE_OPERATOR}
-    delimiters = {f'Delimiter{i}' for i in range(1, 17)}
-    assert table['Loop controls'] == controls | {'Delimiter1', 'Delimiter16'}
+    controls = set(OperatorControl.TREE_OPERATORS + OperatorControl.LOOK_OPERATORS) | {OperatorControl.ENQUEUE_OPERATOR}
+    assert table['Loop controls'] == controls
+    assert grammar.findtext('.//compose/retired').split() == [f'Delimiter{i}' for i in range(1, 17)]
     listed = [op.text for op in grammar.findall('.//compose/operator')]
     listed += [op.text for op in grammar.findall('.//thought/operator')]
-    assert sorted(listed) == sorted(controls | delimiters)
+    assert sorted(listed) == sorted(controls)
     assert not grammar.findall('.//thought/operator')
     assert 'parts' in [op.text for op in grammar.findall('.//compose/operator')]
     assert [op.text for op in grammar.findall('.//generate/operator')] == ['act']
@@ -428,7 +428,6 @@ LINKED_BEHAVIOR = {
     'noun verb': 'test_concept_temporal_arity_identifies_one_time_nouns_and_two_time_verbs',
     'remember': 'test_remember_writes_directly_to_ltm_with_recon_loss',
     'done': 'test_done_without_act_leaves_motor_output_empty',
-    'Delimiter1–Delimiter16': 'test_positional_checkpoints_restore_the_flags_of_the_named_operators',
 }
 
 
@@ -450,8 +449,6 @@ def linked_operator_cases():
         names, definition, link = row.strip('|').split('|')
         names = re.findall(r'`([^`]+)`', names)
         group = ' '.join(names)
-        if names == ['Delimiter1–Delimiter16']:
-            names = [f'Delimiter{i}' for i in range(1, 17)]
         covered.extend(names)
         assert definition.strip(), names
         match = re.fullmatch(r'\s*\[(test_\w+)\]\(\.\./(test/test_\w+\.py)\)\s*', link)

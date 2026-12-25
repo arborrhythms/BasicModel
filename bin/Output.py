@@ -177,6 +177,26 @@ def values_only(model, derivation, field, forward):
         trace=derivation.grammar_trace + ({'operation': 'output:values'},), texts=('',) * len(actual)), field)
 
 
+def teach_intensity(model, optimizer, construction, values, mask):
+    """The local update of the readout by the intensities asked of
+    ``construction``. A row learns only where its answer is the readout's own
+    value: one that said nothing, or whose value an atom gave, does not."""
+    asked = [value is not None and not isinstance(value, str) for value in values]
+    if not any(asked) or model.outputSpace.field_readout is None:
+        return
+    read = intensity(model, construction)
+    if read is None or optimizer.numeric is None:
+        return
+    raw = optimizer.numeric[2].detach()
+    target = raw.clone()
+    for row, value in enumerate(values):
+        if asked[row]:
+            target[row] = model.outputSpace.prepOutput([value]).to(raw).reshape(-1)
+    taught = torch.tensor(asked, device=raw.device) & mask.to(raw.device)
+    taught = taught & (read.detach().reshape(raw.shape).to(raw) == raw).all(-1)
+    optimizer.numeric_target(target, taught)
+
+
 def intensity(model, construction):
     """The answer of values of ``construction``, ``[batch, *outputShape]``:
     the field it is made from read by the output's readout
@@ -218,7 +238,7 @@ def intensity(model, construction):
                 felt = (weights * motor_levels(owner, atoms).to(weights)[:, None]).sum(0) / weights.sum(0).clamp_min(1.)
                 live = values.new_tensor(grounded, dtype=torch.bool) & (peak > 0)
                 values = torch.where(live.reshape_as(values), felt.to(values).reshape_as(values), values)
-        from ScalarPercepts import number
+        from ScalarPercepts import motor_levels
         spoken_list = spoken.tolist()
         for row, is_grounded in enumerate(grounded):
             if not is_grounded or (row < len(spoken_list) and spoken_list[row]):
@@ -227,12 +247,9 @@ def intensity(model, construction):
             if row >= len(meanings) or not meanings[row]:
                 continue
             concept = meanings[row][0].role_refs[0][1]
-            c_row = owner._concept_row_of(concept)
-            if c_row is None:
-                continue
-            percepts = owner.concept_percepts(c_row)
+            percepts = owner.percepts_of_concept(concept)
             if len(percepts) == 1 and basic.is_value(percepts[0]):
-                val = number(basic.felt(percepts)).to(values)
+                val = motor_levels(owner, percepts).to(values)
                 values = values.index_copy(0, torch.tensor([row], device=values.device), val.reshape_as(values[row:row+1]))
                 spoken = spoken | (torch.arange(len(spoken), device=spoken.device) == row)
         return torch.where(spoken.reshape(-1, *([1] * (values.ndim - 1))), values, 0.)
@@ -245,7 +262,7 @@ def intensity(model, construction):
             continue
         meaning, = construction.derivation.answer_meanings[row]
         concept = meaning.role_refs[0][1]
-        percepts = owner.concept_percepts(owner._concept_row_of(concept))
+        percepts = owner.percepts_of_concept(concept)
         if len(percepts) == 1 and owner.basic_percepts.is_value(percepts[0]):
             values = values.index_copy(0, torch.tensor([row], device=values.device),
                 owner.basic_percepts.felt(percepts).to(values).reshape_as(values[row:row+1]))

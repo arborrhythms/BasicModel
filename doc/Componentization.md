@@ -101,11 +101,11 @@ table, rather than rescanning the padded sentence. Within CSSym,
 CS decodes that promotion before the next of the fixed `K` iterations
 (`K = conceptLayers - 1`). CSLang then deposits the completed word concept in
 CS STM. Treating that entry as a reference automatically replaces it with the
-paired object concept before `LanguageSpace` builds the object concepts into a
+paired object concept before `OperatorControl` builds the object concepts into a
 syntax tree.
 
 Within CSLang, choosing and applying are separate ownership operations, not
-separate mutable stacks. `LanguageSpace` owns the registered grammar modules
+separate mutable stacks. `OperatorControl` owns the registered grammar modules
 and returns immutable tensor choices containing the selected parent/candidate,
 validity, rule identity, and loss metadata. `ConceptualSpace` alone applies
 those choices to its buffer, depth, derivation orders, grammar orders, and
@@ -174,7 +174,7 @@ non-owner receives a writable CS carrier and no non-owner commits CS state. In
 shorthand, the ownership reduction is `{PS, WS, SS, LS} -> CS`; this describes
 write ownership, not simultaneous execution of all four spaces.
 
-`LanguageSpace` is a scheduling and choice owner only: its `LanguageLayer`
+`OperatorControl` is a scheduling and choice owner only: its `LanguageLayer`
 parameters and grammar state continue to be registered exactly once under
 `SymbolSubSpace`.
 Grammar results use one timestamped CSLang→CSSym register and first reach

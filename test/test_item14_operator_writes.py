@@ -3,7 +3,7 @@
 "It may be better to remove all arguments from the signature, and enforce the
 contract that they touch only certain datastructures by a unit test." The
 declared set of each operator is one table beside ``operator_needs``
-(``Language.STORES``, ``LanguageSpace.writes``). Each operator here is run on
+(``Language.STORES``, ``OperatorControl.writes``). Each operator here is run on
 a small state with every store of the model snapshotted before and after: the
 STM tree, the conceptual activation, the concept store, LTM, the discourse
 and the percept store. Only what the operator declares may change.

@@ -116,7 +116,9 @@ def _run_forward(model):
     S = getattr(model, "_stm_single_S", None)
     isp = model.inputSpace
     rows = isp._ar_grammar_object_rows
-    active = isp._ar_grammar_leaf_mask & isp._word_active_mask
+    # A delimiter is a leaf as any other and no word (``grammar_leaves``).
+    active = (isp._ar_grammar_leaf_mask & isp._word_active_mask
+              & ~model.perceptualSpace._forward_input['unit_delimiters'])
     # Grammar leaves now denote OBJECT rows. The native percept dictionary
     # no longer manufactures one word ID per input position.
     model._test_word_columns = torch.stack([row.nonzero().reshape(-1) for row in active])

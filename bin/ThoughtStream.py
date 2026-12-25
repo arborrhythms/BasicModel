@@ -78,7 +78,7 @@ def query_pattern(goal, kind, left, right, values=None, excluded=()):
 def candidates(registry, root, active, current, records, descriptions=(), *, stm, operands=(),
                focused=False, chooser=None):
     """The thought operations that can be taken next: those of
-    :func:`_candidates` whose operator runs (``LanguageSpace.runs``, the
+    :func:`_candidates` whose operator runs (``OperatorControl.runs``, the
     flags set by ``rulesAvailable`` and raised by ``make_available``)."""
     requests = _candidates(registry, root, active, current, records, descriptions,
                            stm=stm, operands=operands, focused=focused)

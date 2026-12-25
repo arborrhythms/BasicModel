@@ -38,7 +38,7 @@ def teach(step, critic, index, features, target, active):
         for param, change in zip((critic.cost_pi, critic.cost_sigma, critic.bias), (dp, ds, db)):
             step.accumulator(param, 'Q')[index].add_(change.sum(0) / scale)
         if critic.normalized:
-            step.simplex.add(critic.cost_sigma)
+            step.simplex[critic.cost_sigma] = True
 
 
 def option_cost(inner, round_cost):

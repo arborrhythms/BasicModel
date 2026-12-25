@@ -117,7 +117,7 @@ with role masks, polarity, bindings, scope, and typed provenance. It is pure:
 it does not execute, write memory, or mint a concept.
 
 For an unreduced lexical `[NP1, VP, NP2]` program, the eager forward resolves
-the segmented word through the `LanguageSpace` instance's copied grammar
+the segmented word through the `OperatorControl` instance's copied grammar
 anchor table when its WORD row is admitted or reused. InputSpace retains that
 form keyed by the WORD row for the current staging. Capture gathers the
 resolved form by the retained WORD row and freezes it alongside the leaf,

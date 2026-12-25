@@ -10,7 +10,7 @@ One controller runs every thought. The measured wording gate is recorded in
 `Reading` (`bin/Understanding.py`) holds one open sentence reading's signed
 full-width leaves, native identities, WORD rows, lexical provenance and the
 forward's actual compose actions.
-`LanguageSpace.program_meaning` only recovers that selected derivation. It has
+`OperatorControl.program_meaning` only recovers that selected derivation. It has
 no trainable fallback, surface interpreter or separate decoder. Technical
 anchors are grammar provenance; natural words acquire no predefined operator.
 BasicModel configures `reverseOutput` to use the declared generate walk and

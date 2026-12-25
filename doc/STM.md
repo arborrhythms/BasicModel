@@ -498,7 +498,7 @@ does the STM bookkeeping ([Spaces.py](../bin/Spaces.py)):
    back to the original per-slot path.
 2. **Language dispatch.** The signal router dispatches grammar ops over
    the STM contents (read-only via CS, write-required via SS).
-3. **One operation per round.** `LanguageSpace.choose_operation` presents
+3. **One operation per round.** `OperatorControl.choose_operation` presents
    the newest two occupied slots to the shared `OperationSelectionLayer`.
    Binary candidates and unary candidates at both positions compete in one
    softmax. Three fixed rounds follow each word, with early STOP; the sentence
@@ -659,7 +659,7 @@ when the router fires on the serial path:
 | `off` | neither fires |
 
 The **per-word fire** is the C stage of the peer pipeline:
-`LanguageSpace.compose` runs over the B-stage STM snapshot and its timestamped
+`OperatorControl.compose` runs over the B-stage STM snapshot and its timestamped
 result becomes visible to B two symbolic indices later. On the normal MPS
 fullgraph it is part of the tensor `while_loop` and the serial grammar route
 remains capture-clean. With `BASICMODEL_MPS_WORD_LOOP_FULLGRAPH=0`, the same C

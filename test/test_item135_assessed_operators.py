@@ -16,16 +16,16 @@ def test_assessed_operators_open_at_their_earned_age(tmp_path, monkeypatch):
         assert open_assessed_operators(language, 1.5) == ('symbolize', 'interpret')
         # The order in which the operators are learned is the chart's: every
         # operator of the grammar is opened once, but for look (which runs
-        # from the start), done (the echo lesson raises it), the fragments
-        # and the delimiters; negation comes after the first
-        # sentences are read.
+        # from the start), done (the echo lesson raises it), project (which has
+        # no chart age and runs only where it is named, 59a7b778b5) and the
+        # fragments; negation comes after the first sentences are read.
         order = operator_order()
         names = [name for _, name in order]
         assert [age for age, _ in order] == sorted(age for age, _ in order)
         assert len(names) == len(set(names))
         held = {name for name in language.rule_names
-                if not name.endswith('Fragment') and not name.startswith('Delimiter')}
-        assert held - set(names) == {'look', 'done'}
+                if not name.endswith('Fragment')}
+        assert held - set(names) == {'look', 'done', 'project'}
         assert set(names) <= held
         opened = dict((name, age) for age, name in order)
         assert opened['not'] > opened['bind']

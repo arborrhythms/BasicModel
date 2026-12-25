@@ -29,7 +29,7 @@ if str(_BIN) not in sys.path:
 import Salience  # noqa: E402
 from BasicPercepts import BasicPercepts, stamp_bank_state  # noqa: E402
 from Layers import SelectedSigma  # noqa: E402
-from Language import LanguageSpace  # noqa: E402
+from Language import OperatorControl  # noqa: E402
 from Memory import LTM0, STMChunks  # noqa: E402
 from LookNetwork import LookNetwork  # noqa: E402
 from chooser_fixtures import module_weights  # noqa: E402
@@ -511,7 +511,7 @@ def _script_tree_ops(model, monkeypatch, plan):
             name = plan[len(taken) - 2]
             taken.append(name)
             action = can_look.long().new_full(
-                can_look.shape, push_col + 1 + LanguageSpace.TREE_OPERATORS.index(name))
+                can_look.shape, push_col + 1 + OperatorControl.TREE_OPERATORS.index(name))
         elif bool(can_look.any()):
             action = torch.zeros_like(can_look, dtype=torch.long)
         else:

@@ -232,7 +232,7 @@ def test_whole_presence_free_unary_decodes_the_common_rail_candidate(monkeypatch
     from types import SimpleNamespace
     from test_meaning_kernels import paired
     paired.__wrapped__(monkeypatch)
-    from Language import LanguageSpace, SurfaceLayer, SurfaceUnaryLayer
+    from Language import OperatorControl, SurfaceLayer, SurfaceUnaryLayer
     from FormCentroids import CandidateWholes
     op = SurfaceUnaryLayer(SurfaceLayer(12, 12)).to(dtype)
     value = torch.tensor([[1., .7, .55, .3, .2, .3, .4, .5, .6, .4, .3, .2]], dtype=dtype)
@@ -246,7 +246,7 @@ def test_whole_presence_free_unary_decodes_the_common_rail_candidate(monkeypatch
     bank = CandidateWholes(value[:, None, :4], support, torch.ones(1, 1, dtype=torch.bool), properties, codes)
     parent = op.compose_blocks(op.compose, value, whole=bank.read_presence(value))
     language = SimpleNamespace(_generate_unary_ops=(op,))
-    actual = LanguageSpace.generate_unary_step(language, parent, torch.tensor([0]),
+    actual = OperatorControl.generate_unary_step(language, parent, torch.tensor([0]),
                                               torch.tensor([True]), whole_bank=bank)
     torch.testing.assert_close(actual, value, rtol=0, atol=torch.finfo(dtype).eps)
     assert actual[0, 0] == 1.

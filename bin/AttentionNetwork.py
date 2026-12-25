@@ -754,7 +754,9 @@ class AttentionNetwork(nn.Module):
         # Separate storage for each order: a captured loop takes no aliases.
         basis = unit if self.cortex is not None else self._project(unit)
         directions = tuple(d.clone() for d in basis.split(geo.order_widths))
-        enc._field_cache['downward'] = weights, geo, directions
+        # A captured loop writes no state outside itself.
+        if not torch.compiler.is_compiling():
+            enc._field_cache['downward'] = weights, geo, directions
         return directions
 
     def field_read(self, fields, directions=None):

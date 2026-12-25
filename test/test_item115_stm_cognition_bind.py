@@ -431,7 +431,7 @@ def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, mon
     """End-to-end live-loop check on BasicModel: look 1/8 recency decay,
     dequeue() returning STM concept directly back to CognitiveState (after nothing() darkens),
     and bind() -> BindSymbolLinks refcount/scheduled-delete + CognitiveState.bind_slice -> AttentionNetwork."""
-    from Language import LanguageSpace
+    from Language import OperatorControl
     from SentenceAttends import Attends
     from reading_fixtures import push_action, pushing, use_eager_reading
     from test_compiled_word_chunk import _tiny_canonical_model
@@ -447,7 +447,8 @@ def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, mon
         dimension=16,
         ltm_capacity=64,
         language_overrides={"rulesAvailable": "look done enqueue dequeue apply cognize nothing everything"},
-        architecture_overrides={"stmSentenceReset": True, "sigmaPiPredictors": sigma_pi},
+        # The encoder's units and its tail projection are the legacy reader's.
+        architecture_overrides={"stmSentenceReset": True, "sigmaPiPredictors": sigma_pi, "fourCortices": "false"},
     )
     try:
         nominate(model, ("alpha", "beta"))
@@ -457,7 +458,7 @@ def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, mon
 
         chooser = model._stm_reducer()
         choose_look = chooser.choose_look
-        names = LanguageSpace.TREE_OPERATORS
+        names = OperatorControl.TREE_OPERATORS
         deq_idx = names.index("dequeue")
         nothing_idx = names.index("nothing")
         cog_idx = names.index("cognize")

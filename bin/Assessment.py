@@ -496,6 +496,8 @@ def _native_word_fields(model):
                 owner.cs_read_bank = override
             else:
                 del owner.cs_read_bank
+        # Attention hands over the read words' concept IDs; a text caller, forms.
+        forms = forms.tolist() if torch.is_tensor(forms) else forms
         readings = [[None for _ in row] for row in forms]
         if captured:
             field, ids = captured[-1]
@@ -504,9 +506,10 @@ def _native_word_fields(model):
                 for position, form in enumerate(row[:field.shape[2]]):
                     if not bool(known[batch, position]):
                         continue
-                    word = owner.interpret.word_for_form(form)
+                    word = form if isinstance(form, int) else owner.interpret.word_for_form(form)
                     concepts = []
-                    for concept in dict.fromkeys((word, *owner.definitions.objects(word))):
+                    for concept in (() if word is None else
+                                    dict.fromkeys((word, *owner.definitions.objects(word)))):
                         selected = native == concept
                         pair = (field[selected, batch, position].amax(0) if bool(selected.any())
                                 else field.new_zeros(2))

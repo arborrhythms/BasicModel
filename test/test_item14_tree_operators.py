@@ -88,9 +88,13 @@ def supplied(model, monkeypatch, after):
 
 def speaking(model):
     """State a present drive: an untrained temporal selection drives neither
-    source, and the motor then says nothing of the leaf the tree holds."""
+    source, and the motor then says nothing of the leaf the tree holds. The
+    Summit's own pressure (``AttentionRF.SummitMotor``) starts silent and is
+    supplied whole."""
     with torch.no_grad():
         model.outputSpace.motor_network.temporal_selection[:, 0].fill_(4.)
+    if model.attention.network.cortex is not None:
+        model.attention.network.motor.forward = lambda hidden: hidden.new_ones(len(hidden))
 
 
 def read(tmp_path, monkeypatch, after, architecture=None, *, speak=False, own_rows=False):
@@ -133,11 +137,16 @@ def read(tmp_path, monkeypatch, after, architecture=None, *, speak=False, own_ro
 UNITS = 5
 
 
+#: The rounds before the first leaf is taken: the first whole rises alone
+#: (``intake_ready`` of ``Attention.step``, 1faa01bbf2), and no unit is taken.
+RISING = 1
+
+
 def kept(trees, rounds):
     """How many leaves STM holds once the reading is taken, ``rounds`` the
-    supplied rounds that follow it: one for each round before them, a full
-    STM keeping its newest."""
-    took = len(trees) - rounds
+    supplied rounds that follow it: one for each round before them but the
+    rising one, a full STM keeping its newest."""
+    took = len(trees) - rounds - RISING
     assert took >= UNITS
     return min(took, trees[0][C.ROOTS].shape[1])
 
@@ -205,19 +214,22 @@ def said(readings):
 
 def test_act_says_each_leaf_the_tree_takes_and_leaves_stm(tmp_path, monkeypatch):
     trees = read(tmp_path, monkeypatch, [], speak=True)
-    # Every round but the last takes one leaf, and no stroke pops one: the
-    # tree grows by a leaf a round until it is full.
+    # Every round but the rising one and the last takes one leaf, and no
+    # stroke pops one: the tree grows by a leaf a round until it is full.
     entries = trees[0][C.ROOTS].shape[1]
-    assert [len(leaves(tree)) for tree in trees] == [min(turn, entries) for turn in range(len(trees))]
-    taken = [tuple(row for row in of(tree, leaves(tree)[-1]) if row >= 0) for tree in trees[1:]]
+    assert [len(leaves(tree)) for tree in trees] == [min(max(0, turn - RISING), entries) for turn in range(len(trees))]
+    taken = [tuple(row for row in of(tree, leaves(tree)[-1]) if row >= 0) for tree in trees[1 + RISING:]]
     assert len(taken) >= UNITS and all(taken)
     # The round that reads a leaf on the tree says it, as the next is taken:
     # one stroke a round, each the leaf's own percepts, kept in their order.
-    # The last leaf is read by the round that chooses done, which says nothing.
-    assert [int(buffer.painted[3][0]) for buffer in buffers] == [max(0, turn - 1) for turn in range(len(trees))]
-    assert said(painted[-1]) == taken[:-1]
+    # The last leaf is read by the round that chooses done, and the Summit's
+    # pressure is no column of that choice: done withholds the next request
+    # and not the stroke being made.
+    assert [int(buffer.painted[3][0]) for buffer in buffers] == [
+        max(0, turn - 1 - RISING) for turn in range(len(trees))]
+    assert said(painted[-1]) == taken
     length, capacity = answers[-1]
-    assert int(length[0]) == len(taken) - 1 and capacity == painted[-1][0].shape[1]
+    assert int(length[0]) == len(taken) and capacity == painted[-1][0].shape[1]
 
 
 def _way_back_halves(monkeypatch, calls, *, when):
@@ -254,11 +266,12 @@ def _way_back_halves(monkeypatch, calls, *, when):
 def test_act_is_offered_on_empty_stm_while_motor_cortex_has_room(tmp_path, monkeypatch):
     # ``act`` is offered by the canvas's room alone (``supplied`` checks the
     # offer). The pump's motor says the leaf the tree holds, and an emptied
-    # tree holds none: the act is taken and nothing is painted.
+    # tree holds none: the act is taken and nothing is painted. The Summit's
+    # stroke stands beside the grammar's choice and takes no round of it.
     trees = read(tmp_path, monkeypatch, ['dequeue*', 'act'])
-    assert leaves(trees[-2]) == leaves(trees[-1]) == []
+    assert leaves(trees[-1]) == []
     assert max(len(leaves(tree)) for tree in trees) >= UNITS
-    assert int(buffers[-2].painted[3][0]) < buffers[-2].painted[0].shape[1]
+    assert int(buffers[-1].painted[3][0]) < buffers[-1].painted[0].shape[1]
     assert filled(painted[-1]) == []
     length, _ = answers[-1]
     assert int(length[0]) == 0
@@ -266,12 +279,15 @@ def test_act_is_offered_on_empty_stm_while_motor_cortex_has_room(tmp_path, monke
 
 def test_act_is_not_offered_when_motor_cortex_canvas_is_full(tmp_path, monkeypatch):
     # Each round's stroke takes a column of its own; with every column
-    # painted the next act has no room.
+    # painted the next act has no room. The legacy reader's act is a round of
+    # the grammar; the Summit's stroke moves on only with a new source, so
+    # repeating one leaf never fills its canvas (``MotorNetwork.junctions``).
     with pytest.raises(AssertionError, match='act'):
-        read(tmp_path, monkeypatch, ['act'] * 17, speak=True)
+        read(tmp_path, monkeypatch, ['act'] * 17, {'fourCortices': 'false'}, speak=True)
     count, columns = buffers[-1].painted[3], buffers[-1].painted[0].shape[1]
     assert int(count[0]) == columns == 16
-    assert [int(buffer.painted[3][0]) for buffer in buffers] == [max(0, turn - 1) for turn in range(columns + 2)]
+    assert [int(buffer.painted[3][0]) for buffer in buffers] == [
+        max(0, turn - 1 - RISING) for turn in range(columns + 2 + RISING)]
 
 
 def test_dequeue_is_not_offered_on_an_empty_tree(tmp_path, monkeypatch):
@@ -387,14 +403,14 @@ def test_dequeue_advances_which_entry_is_visualized(tmp_path, monkeypatch):
 
 
 def test_the_loop_holds_no_retain_drop_push_think_or_next(tmp_path, monkeypatch):
-    from Language import LanguageSpace
-    assert LanguageSpace.TREE_OPERATORS == (
+    from Language import OperatorControl
+    assert OperatorControl.TREE_OPERATORS == (
         'act', 'dequeue', 'apply', 'conceptualize', 'visualize',
         'parts', 'wholes', 'cognize', 'extend', 'intend',
         'intersection', 'union', 'nothing', 'everything', 'remember',
         'imagine', 'noun', 'verb',
     )
-    assert LanguageSpace.ENQUEUE_OPERATOR == 'enqueue'
+    assert OperatorControl.ENQUEUE_OPERATOR == 'enqueue'
     from test_item18_expect import lesson
     for gone in ('retain', 'drop', 'push', 'think', 'next'):
         with pytest.raises(ValueError, match='rulesAvailable'):
@@ -437,6 +453,7 @@ def test_full_grammar_returns_the_motor_emission_after_another_read(tmp_path, mo
             # This row never acts.
             with torch.no_grad():
                 model.outputSpace.motor_network.temporal_selection.zero_()
+            vars(model.attention.network.motor).pop('forward', None)
             quiet = model.understand(model.inputSpace.prepInput(['alpha']))
             silent = model.reverseOutput(quiet, model.resolveAnswer(quiet, question))
             assert silent.texts == ('',)

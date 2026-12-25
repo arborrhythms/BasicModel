@@ -46,12 +46,14 @@ def test_word_and_intensity_predict_their_partners_observed_fields(tmp_path, mon
         stage_symbol_bank(model, predictor)
         active = torch.ones(train_before.shape[1], dtype=torch.bool, device=train_before.device)
         assert predictor.word_predictor.use_sigma_pi is sigma_pi
-        # A linear predictor is an optimizer's. A Sigma/Pi one is no
-        # optimizer's: the same backward
-        # leaves its error on its stages' receipts, and the session's
-        # commit applies it as the local update.
-        session = model._inverse_session if sigma_pi else None
-        optimizer = None if sigma_pi else torch.optim.Adam(predictor.parameters(), lr=.015)
+        # A linear predictor is an optimizer's: the model holds its own
+        # parameters without gradients (4011121613), so the test's optimizer
+        # opens them. A Sigma/Pi one is taught by local proposals, as sleep's
+        # rehearsal teaches it (``SymbolField.replay_transitions``).
+        from LocalLearning import LocalTrainingStep
+        session = getattr(predictor.word_predictor, '_local_session', None)
+        optimizer = None if sigma_pi else torch.optim.Adam(
+            predictor.requires_grad_(True).parameters(), lr=.015)
         predictor.train()
         # Replay only the two observed fields. No labels or referents enter the objective.
         # Rare native readings can have less than .02 total activation
@@ -61,12 +63,14 @@ def test_word_and_intensity_predict_their_partners_observed_fields(tmp_path, mon
         training = train_after[seats].transpose(0, 1)
         self_pair = torch.eye(len(cases), device=training.device, dtype=torch.bool)
         for step in range(8192):
-            loss, live = opening_transition_loss(predictor, train_before, train_after, active)
             if sigma_pi:
-                session.clear()
-                loss[live].mean().backward()
-                session.commit()
+                with torch.no_grad():
+                    local = LocalTrainingStep(.015)
+                    predictor.sequence_logits(train_before[seats].transpose(0, 1),
+                                              credit=(training, local.expectation, active))
+                    local.publish_offline(session)
             else:
+                loss, live = opening_transition_loss(predictor, train_before, train_after, active)
                 optimizer.zero_grad()
                 loss[live].mean().backward()
                 optimizer.step()

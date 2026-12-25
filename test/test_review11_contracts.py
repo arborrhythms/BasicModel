@@ -26,7 +26,7 @@ def test_numeric_head_does_not_call_learned_retrieval():
 
 
 def decoder():
-    from Language import LanguageSpace
+    from Language import OperatorControl
     from generation_fixtures import FixedChoices
     from Models import BasicModel
     class Sum:
@@ -44,8 +44,8 @@ def decoder():
     from generation_fixtures import undeclared_arguments
     undeclared_arguments(language)
     for name in ('reverse_binary_step', '_reverse_of_binary_op'):
-        setattr(language, name, MethodType(getattr(LanguageSpace, name), language))
-    language._bounded_binary_reconstruction = LanguageSpace._bounded_binary_reconstruction
+        setattr(language, name, MethodType(getattr(OperatorControl, name), language))
+    language._bounded_binary_reconstruction = OperatorControl._bounded_binary_reconstruction
     from generation_fixtures import undeclared_arguments
     undeclared_arguments(language)
     model = SimpleNamespace(attention=SimpleNamespace(control=language))

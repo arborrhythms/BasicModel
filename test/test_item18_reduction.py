@@ -240,8 +240,9 @@ def test_41_relations_keep_pair_trust_activity_and_operand_position():
 def test_41_44_52_ideas_keep_flat_entries_and_immutable_signed_trust():
     from Memory import LTM0
     store = LTM0(_D, capacity=4, episodic_concepts=2)
-    # The tree columns hold the durable STM roots (eaeed6868d).
-    assert set(store.columns) == {'slots', 'episodic_concepts', 'episodic_values', 'trust', 'referent', 'activity', 'row_names',
+    # The tree columns hold the durable STM roots (eaeed6868d); use_count
+    # counts a row's recall hits (77fe15eb93).
+    assert set(store.columns) == {'slots', 'episodic_concepts', 'episodic_values', 'trust', 'referent', 'activity', 'use_count', 'row_names',
                                   'tree_links', 'tree_bands'}
     assert store.episodic_concepts.shape == (4, 2)
     first = store.append_idea(torch.ones(_D), trust=-.6)

@@ -48,7 +48,7 @@ def test_language_owns_rule_meaning_for_each_local_compose_action(monkeypatch):
     layer = SimpleNamespace(
         _binary_rule_ids={"CS": binary}, _unary_rule_ids={"CS": unary},
         operation_layer=operations)
-    owner = Language.LanguageSpace(SimpleNamespace(
+    owner = Language.OperatorControl(SimpleNamespace(
         subspace=SimpleNamespace(languageLayer=layer, muxedSize=0)))
     captured = owner._compose_binary_rules
     assert isinstance(captured, tuple)

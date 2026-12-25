@@ -65,9 +65,10 @@ def test_live_walk_commits_motor_output_before_one_sensory_descent(tmp_path, mon
             tick = events.count('choose')
             events.append('choose')
             f = torch.full_like(scores, -8.)
-            if tick == 0:
+            # The first round has only idle while the whole rises (1faa01bbf2).
+            if tick <= 1:
                 f[:, pushes] = 8.
-            elif tick == 1:
+            elif tick == 2:
                 f[:, 0] = 80.
                 f[:, trees + model.attention.control.TREE_OPERATORS.index('imagine')] = 8.
                 f[:, act] = 8.
@@ -102,6 +103,8 @@ def test_live_walk_commits_motor_output_before_one_sensory_descent(tmp_path, mon
         monkeypatch.setattr(model.outputSpace.motor_network, 'express', forbidden)
         with torch.no_grad():
             model.outputSpace.motor_network.temporal_selection[:, 0].fill_(.01)
+        # The Summit's own pressure starts silent (``AttentionRF.SummitMotor``).
+        monkeypatch.setattr(model.attention.network.motor, 'forward', lambda hidden: hidden.new_ones(len(hidden)))
         committed, feedback, received = [], [], []
         register = GraphPump.register
         def registered(reader, rounds, state, inputs, buffer, outgoing, *args, **kwargs):
@@ -114,6 +117,8 @@ def test_live_walk_commits_motor_output_before_one_sensory_descent(tmp_path, mon
         def check(reader, ascent, peak, pushing, grammar, callback):
             result, written = publish(reader, ascent, peak, pushing, grammar, callback)
             if not committed:
+                assert not written.any()
+            elif len(committed) == 1:
                 assert written.all()
                 tree = result[2][0]
                 slot = STMChunks.at(tree)
@@ -143,15 +148,15 @@ def test_live_walk_commits_motor_output_before_one_sensory_descent(tmp_path, mon
         wrap(GraphPump, 'output', 'output')
         from RoundProfile import measure
         _, profile = measure(lambda: model.understand(model.inputSpace.prepInput(['alpha'])))
-        assert events == ['up','choose','output','down'] * 3
-        assert path == ['M', 'PS', 'CS', 'SS', '-M', '-SS', '-CS', '-PS'] * 3
+        assert events == ['up','choose','output','down'] * 4
+        assert path == ['M', 'PS', 'CS', 'SS', '-M', '-SS', '-CS', '-PS'] * 4
         assert torch.stack(committed).sum() == 1
-        offset, stroke = feedback[1]
+        offset, stroke = feedback[2]
         assert stroke[0, -1] > 0
-        assert not received[1][:, offset:offset+2].any()
-        torch.testing.assert_close(received[2][:, offset:offset+2], stroke[:, -2:])
+        assert not received[2][:, offset:offset+2].any()
+        torch.testing.assert_close(received[3][:, offset:offset+2], stroke[:, -2:])
         for stage in ('Ascent', 'Attention', 'Descent', 'Feedback'):
-            assert profile['networks'][stage]['calls'] == 3
+            assert profile['networks'][stage]['calls'] == 4
     finally:
         model.End()
 
@@ -612,8 +617,9 @@ def test_grammar_attachment_uses_next_ascent_without_legacy_compose(tmp_path, mo
                    looks, pushes, trees, reverses, act, temperature, *options, **named):
             # Closed lanes continue through the masked schedule.
             i = events.count('choose')
-            action = (pushes, looks + rule, 1)[min(i, 2)]
-            if i < 3:
+            # The first round has only idle while the whole rises (1faa01bbf2).
+            action = (pushes, pushes, looks + rule, 1)[min(i, 3)]
+            if i < 4:
                 events.append('choose')
             forced_scores = torch.full_like(scores, -8.)
             forced_scores[:, action] = 8.
@@ -655,7 +661,7 @@ def test_grammar_attachment_uses_next_ascent_without_legacy_compose(tmp_path, mo
         monkeypatch.setattr(GraphTree, 'finish', evaluated)
         with torch.no_grad(), accelerator_rules():
             model.understand(model.inputSpace.prepInput(['alpha']))
-        assert events == ['choose', 'choose', 'attach', 'evaluate', 'choose']
+        assert events == ['choose', 'choose', 'choose', 'attach', 'evaluate', 'choose']
     finally:
         model.End()
 
@@ -689,9 +695,10 @@ def test_remember_is_offered_only_for_a_tree_it_accepts(tmp_path, monkeypatch, t
 
         def forced(scores, legal, idle, available, opened, push_open,
                    looks, pushes, trees, reverses, act, temperature, *options, **named):
-            if len(offered) < 3:
+            # The first round has only idle while the whole rises (1faa01bbf2).
+            if len(offered) < 4:
                 offered.append(bool(legal[0, trees + remember]))
-            action = (pushes, looks + rule, 1)[len(offered) - 1]
+            action = (pushes, pushes, looks + rule, 1)[len(offered) - 1]
             forced_scores = torch.full_like(scores, -8.)
             forced_scores[:, action] = 8.
             return choose(forced_scores, legal, torch.zeros_like(idle), available, opened,
@@ -717,8 +724,8 @@ def test_remember_is_offered_only_for_a_tree_it_accepts(tmp_path, monkeypatch, t
         monkeypatch.setattr(GraphTree, 'finish', answered)
         with torch.no_grad(), accelerator_rules():
             model.understand(model.inputSpace.prepInput(['alpha']))
-        assert seated and len(offered) == 3
-        assert offered == [False, True, typed]
+        assert seated and len(offered) == 4
+        assert offered == [False, False, True, typed]
     finally:
         model.End()
 

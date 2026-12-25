@@ -20,6 +20,16 @@ def complete(model, record, present, registry):
         raise ValueError('field-to-idea read and kept semantic root have different shapes')
     error = (prediction - target).square().mean(-1)
     registry.error('expectation.idea', error, 1., mask=present, category='expectation')
+    # Under local learning the stack is out of autograd: its own target,
+    # the kept root, is proposed to the session as expectation's change.
+    session = getattr(model, '_inverse_session', None)
+    if (session is not None and session.active and session.only is None and model.training
+            and not torch.compiler.is_compiling()):
+        from LocalLearning import teach
+        direction = (target - prediction) * present.to(prediction)[:, None]
+        with torch.no_grad():
+            teach(owner.idea_stack, model._idea_observation.transpose(-1, -2).float(),
+                  direction.float(), session.expectation, input_credit=False)
 
 
 def expected_point(owner, *, streams):

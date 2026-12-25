@@ -231,7 +231,7 @@ def test_one_native_sentence_owns_only_its_end_state_after_the_boundary(tmp_path
 
 from dataclasses import replace
 import torch
-from Language import LanguageSpace
+from Language import OperatorControl
 from test_clause_acceptance import SentenceFixture
 
 
@@ -245,7 +245,7 @@ def test_program_meaning_reads_ended_points_from_their_rows(monkeypatch):
     refs = entry.concept_ids.clone()
     refs[0] = identity
     entry = replace(entry, reference_ids=refs)
-    meaning = LanguageSpace.program_meaning(f.language, entry, f.registry)
+    meaning = OperatorControl.program_meaning(f.language, entry, f.registry)
     assert meaning is not None
     torch.testing.assert_close(meaning.roles[0], f.store.point_of_row(identity))
     torch.testing.assert_close(meaning.roles[2], f.registry._payload(('sym', int(refs[1]))))

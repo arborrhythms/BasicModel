@@ -1256,7 +1256,7 @@ loop, `look` or a fragment, a look that found nothing among them (where no
 look reads, each word that arrived), each compose application, each
 generated one, and the `done` that ends the loop, which every sentence
 takes, chosen or forced at its last action. MAX_N
-(`LanguageSpace.not_trying_cost`) is the least power of two above MAX_O ×
+(`OperatorControl.not_trying_cost`) is the least power of two above MAX_O ×
 C(O), which is above the most a path's operators can be charged (C(O) for
 a full answer and ¼ C(O) for an illegal operator at each round, C(O) (1 +
 rounds / 4) ≤ MAX_O × C(O)), so a right answer always costs less than a

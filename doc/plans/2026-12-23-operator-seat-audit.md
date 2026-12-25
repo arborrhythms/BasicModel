@@ -13,7 +13,7 @@ existence alone does not implement the operation.
 non-predicate thought identities at order 0, formal inputs and outputs
 at order 1, and distinct upward operation names at order 2.
 `complete.grammar` reserves 13, 83 and 31 respectively. Across all seven
-shipped grammars there are 41 distinct upward names and 23 thought
+shipped grammars there are 42 distinct upward names and 23 thought
 identities. Some names occur on both faces. A thought predicate with a
 declared identity does not consume another order-0 seat. Generate faces
 reuse the rule contract. Pump controls such as `enqueue` do not acquire
@@ -55,7 +55,7 @@ with the current primitives, not universal approximation.
 | `part`, `whole` | Hybrid | Reverse the two roles for whole. Compare aligned containment evidence and retain the relation witness. These are distinct from traversing parts and wholes. |
 | `overlap`, `underlap`, `complement`, `connected` | Hybrid | Multiply aligned support only after retrieving the two extensions. The relation test needs its own witness, exclusion or boundary conditions. |
 | `equal`, `internalIdentity`, `externalIdentity`, `referentialIdentity` | Hybrid | Products can compare evidence. The relevant equality also depends on the domain, object address or identity chain. |
-| `implies` | Hybrid | A mean can carry the two inputs. Closing an oriented implication retains both operands and their roles. |
+| `implies`, `define` | Hybrid | A mean can carry the two inputs. Closing an oriented implication retains both operands and their roles. |
 | `measure` | Hybrid | Pole differences can be represented as opposing contributions. Collapse and chart-specific selection require a separate decision. |
 | `swap` | External | A permutation of wires is easy. The instruction actually edits ordered STM addresses and produces two results. |
 | `bind` | External | Score candidates with Σ/Π. Reserving a seat, publishing the occurrence and settling its identity links are MTM transactions. |

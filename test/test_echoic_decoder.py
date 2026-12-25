@@ -18,7 +18,7 @@ def test_answer_record_has_no_derivation_fields():
 
 
 def test_generate_unary_calls_generate_face():
-    from Language import LanguageSpace
+    from Language import OperatorControl
     class Unary:
         def generate(self, value):
             return -value
@@ -26,7 +26,7 @@ def test_generate_unary_calls_generate_face():
             raise AssertionError('decoder must use the generate face')
     language = SimpleNamespace(_generate_unary_ops=[Unary()])
     x = torch.tensor([[1., 2.], [3., 4.]])
-    y, unavailable = LanguageSpace.generate_unary_step(language, x, torch.zeros(2, dtype=torch.long),
+    y, unavailable = OperatorControl.generate_unary_step(language, x, torch.zeros(2, dtype=torch.long),
         torch.tensor([True, False]), return_status=True)
     torch.testing.assert_close(y, torch.tensor([[-1., -2.], [3., 4.]]))
     assert not unavailable.any()
@@ -88,7 +88,7 @@ def test_output_spelling_uses_the_echoic_shortlist():
 @pytest.mark.parametrize('compiled', [False, True])
 def test_same_walk_infers_binary_and_unary_without_a_journal(monkeypatch, compiled):
     import Models, util
-    from Language import LanguageSpace, ConjunctionLayer, GrammarLayer
+    from Language import OperatorControl, ConjunctionLayer, GrammarLayer
     class Reflection(GrammarLayer):
         inverse_kind = "unary"
         invertible = True
@@ -107,8 +107,8 @@ def test_same_walk_infers_binary_and_unary_without_a_journal(monkeypatch, compil
         inverse_scores=lambda top, features=None: top.detach() @ weight.T + bias))
     for name in ('reverse_binary_step', '_reverse_of_binary_op', '_finish_binary_inverse',
                  'generate_unary_step', 'choose_generate'):
-        setattr(language, name, MethodType(getattr(LanguageSpace, name), language))
-    language._bounded_binary_reconstruction = LanguageSpace._bounded_binary_reconstruction
+        setattr(language, name, MethodType(getattr(OperatorControl, name), language))
+    language._bounded_binary_reconstruction = OperatorControl._bounded_binary_reconstruction
     owner = SimpleNamespace(attention=SimpleNamespace(control=language))
     def forbidden():
         raise AssertionError('decoding accessed the compose journal')
@@ -142,7 +142,7 @@ def test_same_walk_infers_binary_and_unary_without_a_journal(monkeypatch, compil
         legal=available & (~leaf[:, None] | stop)
         from generation_fixtures import exact_menu
         return exact_menu(lefts,rights,legal,len(ops)) if kwargs.get("details") else legal
-    monkeypatch.setattr(LanguageSpace, 'decoder_eligibility', staticmethod(choice_at_compound))
+    monkeypatch.setattr(OperatorControl, 'decoder_eligibility', staticmethod(choice_at_compound))
     credited = fn(event, bank)[0]
     torch.testing.assert_close(credited, out)
     out = credited

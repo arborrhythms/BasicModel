@@ -6,7 +6,7 @@ import torch
 
 
 @pytest.mark.usefixtures('taught_models')
-def test_native_kept_readings_have_transitive_percept_codes(tmp_path, monkeypatch, eager_reading):
+def test_native_kept_readings_have_transitive_percept_codes(tmp_path, monkeypatch, eager_reading, property_wholes):
     from Models import BasicModel
     from Layers import Ops
     from PrependedSymbols import word_view

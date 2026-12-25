@@ -44,7 +44,7 @@ def test_inverse_exclusion_is_local_and_leaves_other_unaries_eligible(monkeypatc
 
 
 def test_serial_window_excludes_the_inverse_at_the_same_physical_slot(monkeypatch):
-    from Language import LanguageSpace
+    from Language import OperatorControl
     from ChunkJournal import ChunkJournal
     layer = _prefer_unary(monkeypatch)
     # A rule's head role is read from the chunk journal's rule tables (item
@@ -62,10 +62,10 @@ def test_serial_window_excludes_the_inverse_at_the_same_physical_slot(monkeypatc
     from chunk_fixtures import from_stack
     state = from_stack(*state)
     # Physical slot 0 holds the end of the vine, where a unary acts.
-    choice = LanguageSpace.choose_operation(owner, state, torch.tensor([True]), slots=2,
+    choice = OperatorControl.choose_operation(owner, state, torch.tensor([True]), slots=2,
         sample=False, previous_unary=torch.tensor([[0] + [-1] * 5]))
     assert choice.kind.tolist() != [2]
-    choice = LanguageSpace.choose_operation(owner, state, torch.tensor([True]), slots=2,
+    choice = OperatorControl.choose_operation(owner, state, torch.tensor([True]), slots=2,
         sample=False, previous_unary=torch.tensor([[-1, 0] + [-1] * 4]))
     assert choice.kind.tolist() == [2]
     assert choice.position.tolist() == [0]

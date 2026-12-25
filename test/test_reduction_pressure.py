@@ -41,7 +41,7 @@ def test_online_deadline_uses_full_depth_behind_the_two_slot_window():
              torch.full((1, 8), -1, dtype=torch.long), torch.ones(1, 8))
     from chunk_fixtures import from_stack
     state = from_stack(*state)
-    choice = Language.LanguageSpace.choose_operation(owner, state, torch.tensor([True]),
+    choice = Language.OperatorControl.choose_operation(owner, state, torch.tensor([True]),
         slots=1, allowance=7, rounds_left=1)
     assert choice.kind.tolist() == [1]
     following = ConceptualSpace.apply_language_choice(state, choice)

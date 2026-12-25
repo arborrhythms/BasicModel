@@ -46,22 +46,8 @@
       <operator>verb</operator>
       <operator>act</operator>
       <operator>done</operator>
-      <operator>Delimiter1</operator>
-      <operator>Delimiter2</operator>
-      <operator>Delimiter3</operator>
-      <operator>Delimiter4</operator>
-      <operator>Delimiter5</operator>
-      <operator>Delimiter6</operator>
-      <operator>Delimiter7</operator>
-      <operator>Delimiter8</operator>
-      <operator>Delimiter9</operator>
-      <operator>Delimiter10</operator>
-      <operator>Delimiter11</operator>
-      <operator>Delimiter12</operator>
-      <operator>Delimiter13</operator>
-      <operator>Delimiter14</operator>
-      <operator>Delimiter15</operator>
-      <operator>Delimiter16</operator>
+      <!-- Retired names keep their chooser rows and saved flag places. -->
+      <retired>Delimiter1 Delimiter2 Delimiter3 Delimiter4 Delimiter5 Delimiter6 Delimiter7 Delimiter8 Delimiter9 Delimiter10 Delimiter11 Delimiter12 Delimiter13 Delimiter14 Delimiter15 Delimiter16</retired>
       <!-- Structural rules. Part covers material inclusion and membership.
            Lift the type only when needed. Implies records temporal following.
            Isomorphism is the conjunction of internal and external identity. -->

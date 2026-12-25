@@ -3,7 +3,7 @@ import torch
 import pytest
 from itertools import permutations
 from DecompositionChooser import DecompositionChooser
-from Language import LanguageSpace
+from Language import OperatorControl
 
 
 class Product:
@@ -14,7 +14,7 @@ class Product:
 
 def search(bank, parent, chooser=None, **kwargs):
     b = len(bank)
-    return LanguageSpace._bounded_binary_reconstruction(Product(), parent,
+    return OperatorControl._bounded_binary_reconstruction(Product(), parent,
         torch.zeros_like(parent), torch.zeros(b, dtype=torch.bool),
         torch.zeros(b, dtype=torch.bool), bank,
         torch.ones(bank.shape[:2], dtype=torch.bool), bank.shape[1],

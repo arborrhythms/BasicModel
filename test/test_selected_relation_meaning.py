@@ -14,9 +14,9 @@ from test_query_vp_boundaries import _world
 
 
 def _program_owner(monkeypatch, *, face="part", order_limit=None,
-                   grammar_file='complete.grammar'):
+                   grammar_file='complete.grammar', capacity=160):
     cs, grammar, _legacy_registry, a, b, _context = _world(
-        capacity=160, order_limit=order_limit, reserve_grammar=True, grammar_file=grammar_file)
+        capacity=capacity, order_limit=order_limit, reserve_grammar=True, grammar_file=grammar_file)
     with torch.no_grad():
         cs.similarity_codebook.W.copy_(cs.similarity_codebook.W.sigmoid())
     registry = GrammaticalThoughtRegistry.install(cs, grammar)
@@ -47,7 +47,7 @@ def _program_owner(monkeypatch, *, face="part", order_limit=None,
         _binary_rule_ids={"CS": binary}, _unary_rule_ids={"CS": unary},
         operation_layer=operations)
     monkeypatch.setattr(Language, "TheGrammar", grammar)
-    owner = Language.LanguageSpace(SimpleNamespace(
+    owner = Language.OperatorControl(SimpleNamespace(
         subspace=SimpleNamespace(languageLayer=layer, muxedSize=0)))
     local = binary.index(selected)
     leaves = torch.stack((

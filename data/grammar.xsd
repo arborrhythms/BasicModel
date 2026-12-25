@@ -220,7 +220,8 @@
   </xs:complexType>
 
   <!-- <operator> lists an operator of the one loop (look, enqueue, the
-       tree operators, done, the delimiters) that is not a rule.
+       tree operators, done) that is not a rule. <retired> names operators
+       that no longer run but keep their positional checkpoint addresses.
        <percepts>, <concepts> and <symbols> in compose or generate hold rules
        of that list tagged with the space that runs them (space_role
        subsymbolic, CS, SS; Grammar._fill_section); a rule outside them is
@@ -231,6 +232,7 @@
     <xs:choice minOccurs="0" maxOccurs="unbounded">
       <xs:element name="rule" type="composeRuleType"/>
       <xs:element name="operator" type="operatorName"/>
+      <xs:element name="retired" type="xs:NMTOKENS"/>
       <xs:element name="percepts" type="composeSpaceType"/>
       <xs:element name="concepts" type="composeSpaceType"/>
       <xs:element name="symbols" type="composeSpaceType"/>

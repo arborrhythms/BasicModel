@@ -94,8 +94,8 @@ def unfold_idea(language, basis, idea, limit, *, work=None, activation=None,
         if not bool(legal.any()):
             complete = False
             break
-        from Language import LanguageSpace
-        action = int(LanguageSpace.choose_generate(language,
+        from Language import OperatorControl
+        action = int(OperatorControl.choose_generate(language,
             language.inverse_scores(top).masked_fill(~legal, -torch.inf)))
         if action < len(binary):
             operations.append(('binary', action))

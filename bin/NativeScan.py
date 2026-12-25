@@ -446,8 +446,62 @@ def _prune_overwrites(body):
     body.graph.eliminate_dead_code(is_impure_node=keep)
 
 
-def _check_lowering(node, args, kwargs, result, convert):
-    """Debug one functional op on identical inputs, stopping at the first bit of drift."""
+# Products whose rounding is bounded by the same product of magnitudes.
+_PRODUCTS = {"mm": torch.mm, "bmm": torch.bmm, "mv": torch.mv}
+
+
+def _survey(drift, node, target, x, y, operands=()):
+    """Keep the worst disagreement of one op over a whole recurrence.
+
+    A float op whose order of summation differs is off by rounding: ``ulps``
+    counts it in units of the largest magnitude in the output. A product
+    that cancels is measured element by element against ``|a| @ |b|``, the
+    sum of its terms' magnitudes, which bounds any order's rounding.
+    ``discrete`` counts differing integer and boolean entries, and
+    ``nonfinite`` entries finite on one side only.
+    """
+    key = (target._schema.name.split("::")[1], tuple(x.shape), str(x.dtype).split(".")[-1])
+    row = drift.setdefault(key, dict(checks=0, drifted=0, max_abs=0., ulps=0., discrete=0,
+                                     nonfinite=0, node=node.name))
+    row['checks'] += 1
+    if torch.equal(x, y):
+        return
+    if not x.is_floating_point():
+        row['drifted'] += 1
+        row['discrete'] += int((x != y).sum())
+        return
+    a, b = x.cpu().double(), y.cpu().double()
+    finite = a.isfinite() & b.isfinite()
+    row['nonfinite'] += int(((a != b) & ~finite & ~(a.isnan() & b.isnan())).sum())
+    peak = float((a - b).abs()[finite].amax()) if bool(finite.any()) else 0.
+    if peak:
+        row['drifted'] += 1
+        eps = torch.finfo(x.dtype).eps
+        product = _PRODUCTS.get(key[0])
+        if product is not None:
+            bound = product(*(t.cpu().double().abs() for t in operands[:2]))
+            gap = (a - b).abs()[finite] / (bound[finite] * eps)
+            ulps = float(gap.nan_to_num(0., posinf=float('inf')).amax())
+        else:
+            ulps = peak / ((float(a[finite].abs().amax()) or peak) * eps)
+        row['max_abs'] = max(row['max_abs'], peak)
+        row['ulps'] = max(row['ulps'], ulps)
+
+
+def _write_survey(drift, path):
+    import json
+    rows = [dict(op=op, shape=list(shape), dtype=dtype, **row) for (op, shape, dtype), row in drift.items()]
+    rows.sort(key=lambda r: (-r['discrete'], -r['nonfinite'], -r['ulps']))
+    with open(path, 'w') as out:
+        json.dump(rows, out, indent=1)
+
+
+_DRIFT = {}
+
+
+def _check_lowering(node, args, kwargs, result, convert, drift=None):
+    """Debug one functional op on identical inputs, stopping at the first bit
+    of drift, or recording it in ``drift`` and going on."""
     target = node.target
     if target._schema.is_mutable or target._schema.name.split("::")[1] in (
             "empty", "new_empty", "empty_like", "empty_strided", "view", "_unsafe_view"):
@@ -466,6 +520,9 @@ def _check_lowering(node, args, kwargs, result, convert):
             raise RuntimeError(f"{where} ATen {x.shape} {x.dtype}, MLX {y.shape} {y.dtype}")
         if x.device != y.device:
             y = y.to(x.device)
+        if drift is not None:
+            _survey(drift, node, target, x, y, operands)
+            continue
         if not torch.equal(x, y):
             x, y = x.cpu().reshape(-1), y.cpu().reshape(-1)
             first = int((x != y).int().argmax())
@@ -501,6 +558,13 @@ def compile_step(step, inputs, *, loop=None, round_methods=None, allow_superstep
     # Whole-brick FX tracing uses CPU specs even when the actual
     # sequential kernels run on MPS. Select the comparison device explicitly.
     audit_mode = os.getenv('BASICMODEL_MLX_FIRST_DIFF')
+    survey = os.getenv('BASICMODEL_MLX_DRIFT_SURVEY')
+    if survey:
+        # Every op against MPS on the values the recurrence really carries.
+        audit_mode = 'mps'
+        if not _DRIFT:
+            import atexit
+            atexit.register(_write_survey, _DRIFT, survey)
     audit = audit_mode in ('1', 'mps')
     device = torch.device('mps') if audit_mode == 'mps' else inputs[0].device
 
@@ -562,7 +626,8 @@ def compile_step(step, inputs, *, loop=None, round_methods=None, allow_superstep
             if audit:
                 # The FX graph already includes its AMP casts.
                 with torch.no_grad(), torch.autocast(device.type, enabled=False):
-                    _check_lowering(node, original, kwargs, result, reference_input)
+                    _check_lowering(node, original, kwargs, result, reference_input,
+                                    _DRIFT if survey else None)
             return result
 
     def _superstep():
@@ -997,7 +1062,10 @@ def _allocator(mx, *, page):
             raise ValueError('negative MLX memory limit')
         return int(raw) << 20
 
-    cache = mib('CACHE', '128' if page else None)
+    # A page uses MLX's own cache limit, as the native scan does. A 128 MiB
+    # cap made a resident scan free and reallocate its buffers every step:
+    # about 1.7 times the native scan of the same round at B=48 S=4.
+    cache = mib('CACHE', None)
     wired = mib('WIRED', None)
     keep = os.getenv('BASICMODEL_MLX_KEEP_CACHES') == '1'
     old_cache = old_wired = None

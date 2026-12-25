@@ -52,7 +52,7 @@ def fixed_choices(language, width, choices):
 def prefer(language, choice, *, strength=5.):
     """The generate walk's choices scored to prefer one (a rule index, or the
     last, stop): a fixed score added to one choice of the chooser's rows
-    (``LanguageSpace.inverse_scores``), which keep scoring and
+    (``OperatorControl.inverse_scores``), which keep scoring and
     learning every choice, as a raised bias of one row would."""
     # A tensor, not a Python number, so a compiled walk lifts it as an input.
     fixed = torch.zeros(int(language._generate_choices))
@@ -67,10 +67,10 @@ def prefer(language, choice, *, strength=5.):
 
 
 def native_policy(language):
-    """A stub language's generate choice, the one ``LanguageSpace`` makes."""
+    """A stub language's generate choice, the one ``OperatorControl`` makes."""
     from types import MethodType
-    from Language import LanguageSpace
-    language.choose_generate = MethodType(LanguageSpace.choose_generate, language)
+    from Language import OperatorControl
+    language.choose_generate = MethodType(OperatorControl.choose_generate, language)
     return language
 
 

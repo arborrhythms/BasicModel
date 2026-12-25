@@ -13,7 +13,7 @@ from Language import (
     ConjunctionLayer,
     DisjunctionLayer,
     Grammar,
-    LanguageSpace,
+    OperatorControl,
     Ops,
 )
 from Memory import STMChunks as C
@@ -155,10 +155,10 @@ def test_conjunction_disjunction_on_ideas_in_complete_grammar(tmp_path, monkeypa
     assert {"conjunction", "disjunction"} <= compose_names
     assert {"conjunction", "disjunction"} <= generate_names
     assert "intersection" not in compose_names and "union" not in compose_names
-    assert {"extend", "intend", "intersection", "union"} <= set(LanguageSpace.FIELD_OPERATORS)
-    assert {"extend", "intend", "intersection", "union"} <= set(LanguageSpace.TREE_OPERATORS)
+    assert {"extend", "intend", "intersection", "union"} <= set(OperatorControl.FIELD_OPERATORS)
+    assert {"extend", "intend", "intersection", "union"} <= set(OperatorControl.TREE_OPERATORS)
 
-    # Full LanguageSpace construction compiles cleanly with conjunction/disjunction + graph field controls.
+    # Full OperatorControl construction compiles cleanly with conjunction/disjunction + graph field controls.
     model = lesson(
         tmp_path,
         monkeypatch,

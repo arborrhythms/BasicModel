@@ -585,3 +585,40 @@ def test_reverse_paste_preserves_functional_gradients():
     def grad(pair):
         return torch.autograd.grad(sum(x.sum() for x in pair), inputs)
     torch.testing.assert_close(grad(captured), grad(eager), rtol=0, atol=0)
+
+
+def test_page_casts_the_operand_autocast_did_not_reach():
+    # Autocast casts a real weight but not a recorded placeholder. The
+    # product must stay in the reduced dtype, as eager autocast computes it,
+    # rather than being promoted to float32 by meta or MLX type promotion.
+    from MLXTraining import Page
+    x, w = torch.rand(2, 6), torch.rand(6, 3)
+    for low in (torch.bfloat16, torch.float16):
+        with Page(None) as page:
+            y = torch.ops.aten.mm.default(x, w.to(low))
+            z = torch.ops.aten.mm.default(x, w)
+        assert (y.dtype, z.dtype) == (low, torch.float32)
+        casts = [n for n in page.graph.nodes if n.target is torch.ops.aten._to_copy.default]
+        assert [n.kwargs['dtype'] for n in casts] == [low, low]
+
+
+def test_drift_survey_scales_a_product_by_its_terms_and_counts_discrete_changes():
+    from types import SimpleNamespace
+    from NativeScan import _survey
+    drift = {}
+    node = SimpleNamespace(name='n')
+    a = torch.tensor([[1., -1.]])
+    w = torch.tensor([[1.], [1.]])
+    exact = a @ w   # cancels to 0; |a| @ |w| is 2
+    off = exact + 2 * torch.finfo(torch.float32).eps
+    _survey(drift, node, torch.ops.aten.mm.default, exact, off, (a, w))
+    _survey(drift, node, torch.ops.aten.mm.default, exact, exact.clone(), (a, w))
+    row, = drift.values()
+    assert (row['checks'], row['drifted'], row['discrete'], row['nonfinite']) == (2, 1, 0, 0)
+    assert row['ulps'] == 1.
+    ids = torch.tensor([1, 2, 3])
+    _survey(drift, node, torch.ops.aten.add.Tensor, ids, torch.tensor([1, 0, 3]))
+    x = torch.tensor([1., 2.])
+    _survey(drift, node, torch.ops.aten.add.Tensor, x, torch.tensor([1., float('inf')]))
+    rows = {key[2]: row for key, row in drift.items() if key[0] == 'add'}
+    assert rows['int64']['discrete'] == 1 and rows['float32']['nonfinite'] == 1

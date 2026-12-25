@@ -20,7 +20,6 @@ from OperationSeats import (
 REPO_ROOT = Path(__file__).resolve().parents[1]
 COMPLETE_GRAMMAR = REPO_ROOT / 'data' / 'complete.grammar'
 _RULE_OP_RE = re.compile(r'=\s*([A-Za-z][A-Za-z0-9_-]*)\s*\(')
-_DELIMITER_RE = re.compile(r'Delimiter[1-9][0-9]*')
 
 
 def _grammar_declared_operators() -> set[str]:
@@ -52,10 +51,7 @@ def test_tiers_are_disjoint_and_indexed():
 
 
 def test_complete_grammar_operators_are_fully_classified():
-    declared = {
-        name for name in _grammar_declared_operators()
-        if _DELIMITER_RE.fullmatch(name) is None
-    }
+    declared = _grammar_declared_operators()
     assert declared, 'expected operators in data/complete.grammar'
     unclassified = sorted(name for name in declared if operator_tier(name) is None)
     assert unclassified == [], f'unclassified operators in complete.grammar: {unclassified}'

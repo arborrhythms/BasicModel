@@ -386,8 +386,9 @@ def test_38a_the_pump_reads_every_unit_whole_or_letter_by_letter(tmp_path, monke
     """With each push supplied the pump leaves no unit of a sentence unread
     and reads none twice over: a unit is taken in one push, as a whole, or in
     one push a letter (``BasicPercepts.consume`` withdraws every cover of
-    what a push took, so no letter comes again). One round a push and one
-    more to stop. Which of the two a unit gets, and the order, are the
+    what a push took, so no letter comes again). One round for the opening
+    to rise before any intake (1faa01bbf2), one a push and one more to
+    stop. Which of the two a unit gets, and the order, are the
     draw's."""
     from collections import Counter
     from test_item18_expect import read
@@ -419,7 +420,7 @@ def test_38a_the_pump_reads_every_unit_whole_or_letter_by_letter(tmp_path, monke
             assert all(taken[unit] in (1, size) for unit, size in enumerate(letters)), (text, taken, letters)
             assert all(reading['accepted'][0][:len(letters)])
             pushes = [int(event['push'][0]) for event in rounds]
-            assert pushes == [1] * sum(taken.values()) + [0], (text, pushes)
+            assert pushes == [0] + [1] * sum(taken.values()) + [0], (text, pushes)
             print(text, dict(taken))
     finally:
         model.End()

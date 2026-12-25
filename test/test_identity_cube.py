@@ -118,7 +118,7 @@ def test_question_conditioner_preserves_signed_chunk_percepts_and_content_gradie
 @pytest.mark.parametrize('gain', (0., .5, 1.))
 def test_wide_cube_identity_length_is_not_a_compose_activation(gain):
     from types import SimpleNamespace
-    from Language import ConjunctionLayer, DisjunctionLayer, OperationSelectionLayer, LanguageSpace
+    from Language import ConjunctionLayer, DisjunctionLayer, OperationSelectionLayer, OperatorControl
     from Expectation import SymbolRead
     layer = OperationSelectionLayer(d_model=4, ops=[ConjunctionLayer(), DisjunctionLayer()])
     values = torch.tensor([[[1., 1., 1., .5], [1., .8, 1., 1.]]])
@@ -145,7 +145,7 @@ def test_wide_cube_identity_length_is_not_a_compose_activation(gain):
         return result
     layer._stacked_reduced = record
     try:
-        LanguageSpace.choose_operation(host, state, torch.tensor([True]), sample=False)
+        OperatorControl.choose_operation(host, state, torch.tensor([True]), sample=False)
     finally:
         hook.remove()
     torch.testing.assert_close(calls[0], torch.ones(1,2), atol=0, rtol=0)

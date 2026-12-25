@@ -337,7 +337,7 @@ def test_48_on_the_dictionary():
     assert kinds['run']
 
 
-@pytest.mark.usefixtures('taught_models')
+@pytest.mark.usefixtures('taught_models', 'property_wholes')
 def test_48_the_lessons_concepts_told_apart():
     """On the lesson, each nominated form read through the first Pi with
     every nominated row, then the Not and the Sigma of order zero: how many

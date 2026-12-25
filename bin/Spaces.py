@@ -16040,6 +16040,11 @@ class ConceptualSpace(Space):
         return sorted(percept for percept, brought in _concept_alloc_of(self).brought.items()
                       if brought == int(row))
 
+    def percepts_of_concept(self, concept_id):
+        """The basic percepts that brought ``concept_id``; none where it holds no row."""
+        row = self._concept_row_of(concept_id)
+        return [] if row is None else self.concept_percepts(row)
+
     def _row_order(self, row):
         """Read order from the fixed contiguous block, without concept metadata."""
         row = int(row)
@@ -20687,7 +20692,7 @@ class ConceptualSpace(Space):
             event_tensor, owner=self, context=context)
 
     def clear_language_plan(self):
-        """Begin a sentence with no stale LanguageSpace feedback latch."""
+        """Begin a sentence with no stale OperatorControl feedback latch."""
         object.__setattr__(self, "_language_feedback_plan", None)
 
     def commit_symbolic_peer_results(self, event_tensor, *,
@@ -20719,7 +20724,7 @@ class ConceptualSpace(Space):
         return self.commit_symbolic_peer_results(event_tensor)
 
     def accept_language_plan(self, plan):
-        """Latch a LanguageSpace result for the next CS-owned reduction.
+        """Latch a OperatorControl result for the next CS-owned reduction.
 
         Language owns grammar execution and returns a descriptive plan; it
         never writes conceptual storage.  Keeping the latest plan on CS makes
@@ -23258,6 +23263,10 @@ class WholeSpace(_BoundaryCut, nn.Module):
         self.boundary_learning_rate = float(TheXMLConfig.space('PropertySpace', 'boundaryLearningRate'))
         self.boundary_update_every = int(TheXMLConfig.space('PropertySpace', 'boundaryUpdateEvery'))
         self.boundary_recurrence = int(TheXMLConfig.space('PartSpace', 'chunkPromotionThreshold'))
+        self._prepared = None
+        # Declared before a compiled body asks for them: a later first write is a failed guard.
+        for name in ('_stage0_recon_loss', '_stage0_semantic_loss'):
+            object.__setattr__(self, name, None)
         self.register_buffer('atom_level', torch.full((self._ATOMIC_COLUMNS,), -4.))
         self._prime_predicate_masks()
 
@@ -23292,35 +23301,52 @@ class WholeSpace(_BoundaryCut, nn.Module):
 
     def carrier(self, event):
         """Expose structural events to the eager reader using its normal carrier."""
-        shape = list(event.shape[-2:])
-        if self.subspace is None or int(self.subspace.muxedSize) != int(event.shape[-1]):
-            self.subspace = SubSpace(shape, shape)
+        self._open_carrier(event)
         self.subspace.set_event(event)
         return self.subspace
 
+    def _open_carrier(self, event):
+        shape = list(event.shape[-2:])
+        if self.subspace is None or int(self.subspace.muxedSize) != int(event.shape[-1]):
+            self.subspace = SubSpace(shape, shape)
+
+    def _presented(self):
+        ps = self._model.perceptualSpace
+        ids = (getattr(ps, '_forward_input', None) or {}).get('indices')
+        return getattr(ps.percept_store, 'identity', None), ids
+
+    def _padded(self, event, cs_out=None):
+        """Give the bounds the concept field's width where that is wider."""
+        width = self.nWhat
+        if cs_out is not None and not cs_out.is_empty():
+            width = max(width, int(cs_out.materialize().shape[-1]))
+        else:
+            cs_sub = getattr(getattr(self._model, 'conceptualSpace', None), 'subspace', None)
+            if cs_sub is not None and getattr(cs_sub, 'muxedSize', None):
+                width = max(width, int(cs_sub.muxedSize))
+        missing = max(0, width - event.shape[-1])
+        return torch.nn.functional.pad(event, (0, missing)) if missing else event
+
+    def prepare(self):
+        """Read the presentation's bounds before the body: indexing the store
+        and building the carrier are host work."""
+        identity, ids = self._presented()
+        self._prepared = None
+        if identity is not None and torch.is_tensor(ids):
+            self._prepared = self.stage(identity, ids[..., None] if ids.dim() == 2 else ids)
+            self._open_carrier(self._padded(self._prepared))
+
     def forward(self, in_sub, cs_out=None):
         """Read the native store addresses in a whole-slab presentation."""
-        ps = self._model.perceptualSpace
-        identity = getattr(ps.percept_store, 'identity', None)
-        staged = getattr(ps, '_forward_input', None) or {}
-        ids = staged.get('indices')
-        target_width = self.nWhat
-        if cs_out is not None and not cs_out.is_empty():
-            target_width = max(target_width, int(cs_out.materialize().shape[-1]))
-        else:
-            cs = getattr(self._model, 'conceptualSpace', None)
-            cs_sub = getattr(cs, 'subspace', None)
-            if cs_sub is not None and getattr(cs_sub, 'muxedSize', None):
-                target_width = max(target_width, int(cs_sub.muxedSize))
+        identity, ids = self._presented()
         if in_sub is not None and identity is not None and torch.is_tensor(ids):
-            parts = ids[..., None] if ids.dim() == 2 else ids
-            event = self.stage(identity, parts)
+            event = self._prepared
+            if event is None:
+                event = self.stage(identity, ids[..., None] if ids.dim() == 2 else ids)
         else:
             sample = in_sub if torch.is_tensor(in_sub) else cs_out.materialize()
             event = sample.new_zeros(sample.shape[0], 1, self.nWhat)
-        if event.shape[-1] < target_width:
-            event = torch.nn.functional.pad(event, (0, target_width - event.shape[-1]))
-        return self.carrier(event)
+        return self.carrier(self._padded(event, cs_out))
 
     def _index(self, identity):
         stamp = (id(identity.words), len(identity.words), len(identity.atoms),

@@ -11,7 +11,7 @@ import pytest
 @pytest.mark.parametrize('compiled', [False, True])
 def test_saved_roots_follow_operand_unaries(monkeypatch, compiled):
     import Models
-    from Language import LanguageSpace, ConjunctionLayer, NotLayer
+    from Language import OperatorControl, ConjunctionLayer, NotLayer
     folder = Path(__file__).resolve().parents[1] / 'test/fixtures/2026-10-03-item6-9-free-readback/xor-ownership'
     saved = torch.load(folder/'geometry-start-stage-1.pt', weights_only=True)
     codes = {int(row): code for row, code in zip(saved['rows'], saved['codes'])}
@@ -22,9 +22,9 @@ def test_saved_roots_follow_operand_unaries(monkeypatch, compiled):
     language = SimpleNamespace(decomposition_chooser=DecompositionChooser())
     for name in ('reverse_binary_step', '_reverse_of_binary_op', '_finish_binary_inverse',
                  'reverse_unary_step'):
-        setattr(language, name, MethodType(getattr(LanguageSpace, name), language))
-    language._bounded_binary_reconstruction = LanguageSpace._bounded_binary_reconstruction
-    language.local_op_from_rule_ids = LanguageSpace.local_op_from_rule_ids
+        setattr(language, name, MethodType(getattr(OperatorControl, name), language))
+    language._bounded_binary_reconstruction = OperatorControl._bounded_binary_reconstruction
+    language.local_op_from_rule_ids = OperatorControl.local_op_from_rule_ids
     # The saved roots encode two independent negation choices. Check the
     # exact inverse law from the same saved candidate bank; the decoder no
     # longer reads a compose journal to discover these choices.

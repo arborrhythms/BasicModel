@@ -252,7 +252,7 @@ def test_group_fit_recurrence_join_capacity_and_checkpoint():
 
 
 def test_free_search_scores_meaning_and_centroid_and_trains_inverse(paired):
-    from Language import LanguageSpace, ProductLayer
+    from Language import OperatorControl, ProductLayer
     op = ProductLayer(12, 12)
     a = torch.tensor([.2, .4, .2, .4, .2, .3, .4, .2, .2, .3, .4, .2])
     b = torch.tensor([.4, .2, .4, .2, .6, .6, .6, .6, .6, .6, .6, .6])
@@ -260,7 +260,7 @@ def test_free_search_scores_meaning_and_centroid_and_trains_inverse(paired):
     wrong[4:] = .8
     parent = op.compose_blocks(op.compose, a, b, counts=(2, 1))[None].detach()
     bank = torch.stack((wrong, a, b))[None]
-    left, right, valid, details = LanguageSpace._bounded_binary_reconstruction(op, parent,
+    left, right, valid, details = OperatorControl._bounded_binary_reconstruction(op, parent,
         torch.zeros_like(parent), torch.tensor([True]), torch.tensor([False]),
         bank, torch.ones(1, 3, dtype=torch.bool), 3, return_details=True)
     assert valid.all()
@@ -373,7 +373,7 @@ def test_selected_inverse_matches_full_menu_values_and_pullbacks(paired):
     from types import MethodType, SimpleNamespace
     from DecompositionChooser import DecompositionChooser
     from Generative import inverse_menu, selected_inverse
-    from Language import LanguageSpace, SurfaceLayer, LowerLayer, NullLayer
+    from Language import OperatorControl, SurfaceLayer, LowerLayer, NullLayer
     binary = (SurfaceLayer(12, 12).double(), LowerLayer(12, 12).double())
     unary = (NullLayer().double(),)
     for index, op in enumerate((*binary, *unary), 1):
@@ -386,8 +386,8 @@ def test_selected_inverse_matches_full_menu_values_and_pullbacks(paired):
     undeclared_arguments(language)
     for name in ('reverse_binary_step', '_reverse_of_binary_op', '_finish_binary_inverse',
                  'generate_unary_step'):
-        setattr(language, name, MethodType(getattr(LanguageSpace, name), language))
-    language._bounded_binary_reconstruction = LanguageSpace._bounded_binary_reconstruction
+        setattr(language, name, MethodType(getattr(OperatorControl, name), language))
+    language._bounded_binary_reconstruction = OperatorControl._bounded_binary_reconstruction
     words = torch.tensor([[.1,.2,.3,.4,.1,.2,.3,.4,.5,.6,.7,.8],
                           [.7,.6,.5,.4,.2,.3,.4,.5,.6,.7,.8,.9],
                           [.3,.1,.7,.2,.4,.1,.6,.2,.3,.6,.5,.8]], dtype=torch.float64)
@@ -419,7 +419,7 @@ def test_selected_inverse_matches_full_menu_values_and_pullbacks(paired):
 def test_selected_walk_matches_live_gradients_and_steps_only_used_parameters(paired, monkeypatch, compound):
     from types import MethodType, SimpleNamespace
     from DecompositionChooser import DecompositionChooser
-    from Language import LanguageSpace, SurfaceLayer, LowerLayer, NullLayer
+    from Language import OperatorControl, SurfaceLayer, LowerLayer, NullLayer
     from Models import BasicModel
     import util
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
@@ -431,8 +431,8 @@ def test_selected_walk_matches_live_gradients_and_steps_only_used_parameters(pai
     undeclared_arguments(language)
     for name in ('reverse_binary_step', '_reverse_of_binary_op', '_finish_binary_inverse',
                  'generate_unary_step', 'choose_generate'):
-        setattr(language, name, MethodType(getattr(LanguageSpace, name), language))
-    language._bounded_binary_reconstruction = LanguageSpace._bounded_binary_reconstruction
+        setattr(language, name, MethodType(getattr(OperatorControl, name), language))
+    language._bounded_binary_reconstruction = OperatorControl._bounded_binary_reconstruction
     language.inverse_scores = lambda p,features=None: p.new_tensor([2., 1., 0., 3.]).expand(len(p), -1)
     words = torch.tensor([[[.1,.2,.3,.4,.1,.2,.3,.4,.5,.6,.7,.8],
                            [.7,.6,.5,.4,.2,.3,.4,.5,.6,.7,.8,.9]]], dtype=torch.float64)

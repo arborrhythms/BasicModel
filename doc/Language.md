@@ -1,6 +1,6 @@
 # Language
 
-The live grammar is owned by `LanguageSpace` in `bin/Language.py`.
+The live grammar is owned by `OperatorControl` in `bin/Language.py`.
 A sentence stores its end state and discards its temporary reading record
 after reconstruction and the comparison of its paths.
 WholeSpace supplies primitive properties; ConceptualSpace owns word and
@@ -78,7 +78,7 @@ participation, and part/whole support in the codebooks.
 
 The grammar's historical `<WholeSpace>` section name denotes symbolic
 rules (`ws_rules`); it does not give the property tower a word dictionary.
-PartSpace rules describe perceptual analysis. LanguageSpace shares numerical
+PartSpace rules describe perceptual analysis. OperatorControl shares numerical
 operators across compose, generation and the declared thought faces.
 ConceptualSpace's index supplies native concept references; WholeSpace has
 no operator codebook, terminal emitter, word rows or META taxonomy.
@@ -365,7 +365,7 @@ rules.
 **Space lists.** In `<compose>` and `<generate>`, `<percepts>`, `<concepts>`
 and `<symbols>` hold rules of that list tagged with the space that runs them,
 space role `subsymbolic`, `CS` and `SS` (`Grammar._fill_section`,
-`bin/Language.py:1420`); a rule outside them is tagged `SS`, and the tagged
+`bin/Language.py:1452`); a rule outside them is tagged `SS`, and the tagged
 lists are read before it. A grammar file's rules are then re-tagged from their
 operator's layer class, so the lists matter for `sigma` and `pi`, which have
 none: `data/model.xml` lists `P = sigma(P)` under `<percepts>`, `C = pi(C)`
@@ -377,12 +377,14 @@ input roles name formals: `head="I1"`, `reference="I2"`,
 `permutation="I2,I1"`.
 
 **Loop operators.** `<operator>name</operator>` lists a loop operator
-(`look`, `enqueue`, the tree operators, `done`, the delimiters) in a list
-(`Grammar._read_loop_operators`, `bin/Language.py:1444`). The listing does
+(`look`, `enqueue`, the tree operators, `done`) in a list
+(`Grammar._read_loop_operators`, `bin/Language.py:1476`). The listing does
 not start a loop: the one loop holds every operator the model has.
 `complete.grammar` lists `parts` in `<thought>` ("parts(x) does not return an
 intension, so it belongs in thought") and the rest in `<compose>`; `<generate>`
-lists `act`, its walk's terminal.
+lists `act`, its walk's terminal. `<retired>` in `<compose>` names operators
+that no longer run (`Delimiter1` to `Delimiter16`); each keeps its chooser row
+and its place in a positional checkpoint, so no later operator moves.
 
 Only `<thought>` creates `Grammar.thought_operations`; compose/generate
 membership does not imply thought permission. Matching faces share one
@@ -467,7 +469,7 @@ again, goes through the vine in order and comes round, which is how a row does
 one thing after another. Each is taken by a round of the compose loop, an
 action of its choice after `enqueue`, where the tree has a root. They are
 operators of the model's inventory whatever the grammar declares
-(`LanguageSpace.TREE_OPERATORS`), each with a running flag in `rule_available`.
+(`OperatorControl.TREE_OPERATORS`), each with a running flag in `rule_available`.
 
 Every look is perceived and conceptualized, whether or not it returns a
 word: the concepts of every order are given from its activity, and its field
@@ -861,13 +863,13 @@ representation to an object, for which there is no initial basis."
 
 #### Tensor reverses for the compiled loops
 
-`LanguageSpace.reverse_binary_step(parent, op_local, valid, reference,
+`OperatorControl.reverse_binary_step(parent, op_local, valid, reference,
 inverses)` and `reverse_unary_step(x, op_local, valid)` are the fixed-shape
 forms of the inventory above for a `torch.while_loop` body: every op's
 reverse is evaluated on the parent and the recorded op selects
 (`local_op_from_rule_ids` inverts the rule map).
 The generate walk's choices are rows of the one chooser
-(`LanguageSpace.generate_policy_logits`, `OperationSelectionLayer.generate_logits`):
+(`OperatorControl.generate_policy_logits`, `OperationSelectionLayer.generate_logits`):
 each choice, a binary undo, a unary undo or STOP, has its row of the chooser's
 table, and its menu features enter the chooser's first hidden layer through a
 projection that starts at zero. It is the conceptual decoder for both
@@ -938,7 +940,7 @@ The property tower has no grammar dictionary. The symbolic sentence finishes
 as one `S` slot or three `S REL S` slots. A relation's middle slot holds the
 native identity of `part` or `implies`, supplied by the declared thought
 registry; no relation carries an operator, and a sentence whose verb takes a
-completed relation closes as an idea row. Numerical operators live in LanguageSpace and their
+completed relation closes as an idea row. Numerical operators live in OperatorControl and their
 conceptual identities live in ConceptualSpace.
 
 ### Chooser architecture capacity
@@ -947,7 +949,7 @@ One chooser scores every operator. `MLPTransformChooser` scores an operator
 from the state it reads, a candidate result, role context, its row of the
 chooser's table and position. Its table has a row for each compose rule and for
 `look`, `done` and each fragment, a row for each operator of the inventory
-that has none of these (each thought operator, `act`, the delimiters,
+that has none of these (each thought operator, `act`,
 `next`, `dequeue`), and a row for each choice of the generate walk (`extend`, `table`).
 It is the only chooser of acts ("The Transform chooser should be
 MLP-only"). `<architecture><transformChooserHidden>` selects its
@@ -973,7 +975,7 @@ bootstrap aliases. Structural preference and language-quality studies remain
 the design goals in [SelectedMeaning](SelectedMeaning.md).
 
 **One menu.** At a round of the sentence loop Attention scores every operator of
-`LanguageSpace.rule_names` from the cognitive state and STM
+`OperatorControl.rule_names` from the cognitive state and STM
 ([Attention](Attention.md)). After the looks, the thought phase reads the
 STM tree's read, the value at the end of the vine with the mean of every held
 node's value, and the read of the activations over symbols, each lit symbol's
@@ -984,7 +986,7 @@ symbols are the `attendedPercepts` most active of the field's activation as
 the sentence's looks left it (`CarriedState.field_activation`,
 `LookNetwork.field_symbols`). An operator is on the menu where its flag in
 `rule_available` is up and what it reads exists, a comparison on the row's tree
-and its words left (`LanguageSpace.needs`, `operator_needs`): a binary rule
+and its words left (`OperatorControl.needs`, `operator_needs`): a binary rule
 needs two nodes on the vine, a unary rule and `interpret` one, swap a node a
 binary rule made anywhere in the tree, `look` and a fragment a word left, a
 thought operator the nodes it reads (one for a unary operator and `recall`, two
@@ -1008,7 +1010,7 @@ does not build the `SelectedThoughtChooser` class, which remains for
 
 ### Learned argument concepts
 
-`LanguageSpace.parts_of_speech` maps every declared formal input and output to a prebuilt native concept, including distinct semantic faces and both outputs of `swap`. Word concepts have native order 0, these argument concepts order 1, and classes over arguments order 2. Declaration gives each argument a seat and a zero vector, radius and view count; it supplies no learned evidence.
+`OperatorControl.parts_of_speech` maps every declared formal input and output to a prebuilt native concept, including distinct semantic faces and both outputs of `swap`. Word concepts have native order 0, these argument concepts order 1, and classes over arguments order 2. Declaration gives each argument a seat and a zero vector, radius and view count; it supplies no learned evidence.
 
 Each carried lexical occurrence in a kept application supplies a member view through `ConceptHierarchy.observe_member`. Members teach the same centroid and view-and-agreement confidence as other explicit classes. Shared words can belong to several arguments, and draw those arguments together among arguments; an argument draws its words together among words. Neither a word's position nor an argument's moves the other's. Parts of speech have special construction and grammar use only; their learning and hierarchical feedback are ordinary concept mechanisms. Operator names are not inserted into lexical context. Annotation operands and unkept trials supply no member views.
 
@@ -1378,7 +1380,7 @@ wholes. Formation does not execute. A selected question dispatches from its
 middle VP and occupancy through the grammar-selected descriptor. No keyword
 matching is used in this API.
 
-`LanguageSpace.program_meaning()` is the direct linguistic derivation
+`OperatorControl.program_meaning()` is the direct linguistic derivation
 adapter. It recovers a completed binary relation from its immutable local
 compose-action snapshot and preserves the actual signed leaves that a lossy
 fold may have discarded. It also accepts an unreduced lexical

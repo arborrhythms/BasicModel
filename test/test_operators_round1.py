@@ -57,7 +57,7 @@ def test_look_gives_a_request_over_concepts_on_two_lanes(sigma_pi):
 
 
 def test_saved_review22_roots_recover_multisets_and_recompose_exactly():
-    from Language import ConjunctionLayer, LanguageSpace
+    from Language import ConjunctionLayer, OperatorControl
     from DecompositionChooser import DecompositionChooser
     path = Path(__file__).resolve().parents[1] / 'test/fixtures/2026-10-05-operators-update/review22-miss.json'
     saved = json.loads(path.read_text())
@@ -66,7 +66,7 @@ def test_saved_review22_roots_recover_multisets_and_recompose_exactly():
     chooser = DecompositionChooser()
     # The captured roots retain their multisets and exact recomposition. The old
     # learned context weights are retired and are never installed.
-    left, right, available, details = LanguageSpace._bounded_binary_reconstruction(
+    left, right, available, details = OperatorControl._bounded_binary_reconstruction(
         ConjunctionLayer(), roots, torch.zeros_like(roots), torch.zeros(4, dtype=torch.bool),
         torch.zeros(4, dtype=torch.bool), bank, torch.ones(4, 4, dtype=torch.bool), 4,
         chooser=chooser, return_details=True)

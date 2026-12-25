@@ -41,6 +41,8 @@ def teach_concept_lessons(model):
     cs, ws = model.conceptualSpaces[0], model.wholeSpace
     if not (cs._sparse_active() and cs._promotion_enabled):
         raise ValueError('concept lessons require symbolic order and promotion')
+    if model.propertySpace is None:
+        raise ValueError('concept lessons teach property rows and require architecture.propertySpace')
     primitive = ws.subspace.what.primitive_properties
     from Spaces import _concept_alloc_of
     alloc = _concept_alloc_of(cs)

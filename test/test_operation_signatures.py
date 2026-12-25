@@ -26,6 +26,9 @@ def test_every_grammar_declaration_has_a_directional_signature():
         for node in document.find('.//' + section):
             if node.tag == 'operator':
                 expected.append((section, node.text, (0, 0)))
+            elif node.tag == 'retired':
+                # Retired names keep their positional rows and declare no operation.
+                continue
             else:
                 outputs, call = node.text.split('=')
                 name, arguments = call.split('(')

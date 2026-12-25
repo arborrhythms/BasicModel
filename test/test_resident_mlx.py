@@ -762,8 +762,14 @@ def test_allocator_limits_are_scoped_and_cache_retention_is_explicit(monkeypatch
     mx = Limits()
     for suffix in ('CACHE_LIMIT_MIB', 'KEEP_CACHES', 'WIRED_LIMIT_MIB'):
         monkeypatch.delenv('BASICMODEL_MLX_' + suffix, raising=False)
+    # A page keeps MLX's own cache limit, as the native scan does: a 128 MiB
+    # cap made the resident scan reallocate every step.
     with _allocator(mx, page=True) as keep:
-        assert not keep and mx.cache == 128 << 20 and mx.wired == 52
+        assert not keep and mx.cache == 27 and mx.wired == 52
+    monkeypatch.setenv('BASICMODEL_MLX_CACHE_LIMIT_MIB', '128')
+    with _allocator(mx, page=True) as keep:
+        assert mx.cache == 128 << 20
+    assert mx.cache == 27
     monkeypatch.setenv('BASICMODEL_MLX_CACHE_LIMIT_MIB', '0')
     monkeypatch.setenv('BASICMODEL_MLX_KEEP_CACHES', '1')
     monkeypatch.setenv('BASICMODEL_MLX_WIRED_LIMIT_MIB', '768')

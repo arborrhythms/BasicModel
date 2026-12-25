@@ -22,11 +22,11 @@ class Unary(torch.nn.Module):
 
 
 def language(ops):
-    from Language import LanguageSpace
+    from Language import OperatorControl
     owner = SimpleNamespace(_tree_layer=lambda arity: SimpleNamespace(), _generate_binary_ops=(), _generate_unary_ops=ops)
     from generation_fixtures import undeclared_arguments
     undeclared_arguments(owner)
-    owner.generate_unary_step = MethodType(LanguageSpace.generate_unary_step, owner)
+    owner.generate_unary_step = MethodType(OperatorControl.generate_unary_step, owner)
     return owner
 
 

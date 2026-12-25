@@ -356,7 +356,7 @@ def test_reserved_mention_teaches_isolated_cost_only_at_the_break():
     before = critic(closing)
     for successful in (False, True):
         step = LocalTrainingStep(.0005)
-        step.simplex.add(critic.cost_sigma)
+        step.simplex[critic.cost_sigma] = True
         step.reservation_credit(critic, tape, torch.full((2, 4), .25 if successful else 0.), 1/64)
         assert torch.equal(critic(closing), before)
         step.publish_offline()

@@ -57,13 +57,13 @@ def test_retired_room_pass_cannot_move_native_wholes():
 
 
 def pair(parent, bank):
-    from Language import LanguageSpace
+    from Language import OperatorControl
     class Product:
         @staticmethod
         def compose(x,y):
             return x*y
     B = len(parent)
-    return LanguageSpace._bounded_binary_reconstruction(Product(), parent,
+    return OperatorControl._bounded_binary_reconstruction(Product(), parent,
         torch.zeros_like(parent), torch.zeros(B,dtype=torch.bool),
         torch.zeros(B,dtype=torch.bool), bank,
         torch.ones(bank.shape[:2],dtype=torch.bool), bank.shape[1])

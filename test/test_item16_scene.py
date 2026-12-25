@@ -69,7 +69,9 @@ owner, durable = model._concept_owner(), model.symbolSpace.ltm_store
 print("@@" + json.dumps(dict(ranges=ranges, capacity=int(reg.capacity),
                              period=int(reg.encoding.maxVal), encoded=int(reg.encoding.capacity),
                              mtm=int(owner.mtm.capacity),
-                             ltm=int(durable.capacity) if durable is not None else 0)))
+                             ltm=int(durable.capacity) if durable is not None else 0,
+                             structural=model.propertySpace is None,
+                             proprioceptive=int(owner.proprioceptive_rows))))
 '''
 
 
@@ -198,6 +200,14 @@ def test_s1_every_range_is_where_it_was(name):
     grown = pool - (addresses["conceptual"][1] - addresses["conceptual"][0])
     assert addresses["conceptual"][1] == max(hi for _, hi in addresses.values())
     addresses["conceptual"][1] += grown
+    # Structural wholes (the default since ea9cafbf6f) are PartSpace's own
+    # rows under a role address of their own: as many as the parts. Only the
+    # wholes' end and the conceptual range after it move by the difference.
+    if now["structural"]:
+        assert addresses["wholes"][1] == addresses["conceptual"][0], name
+        parts, wholes = (hi - lo for lo, hi in (addresses["parts"], addresses["wholes"]))
+        addresses["wholes"][1] += parts - wholes
+        addresses["conceptual"] = [at + parts - wholes for at in addresses["conceptual"]]
     # c7eea0514e leaves the conceptual interval and the concept rows
     # unassigned and keeps the symbols where cb2fbcbf52 appended them,
     # after the concept rows (as many as the symbols); proprioception
@@ -210,7 +220,8 @@ def test_s1_every_range_is_where_it_was(name):
     lo, hi = ranges.pop("symbols")
     assert lo - conceptual[1] == hi - lo >= 0, name
     from Proprioception import SEATS
-    assert proprio_lo == hi and proprio_hi - proprio_lo == SEATS
+    # Summit's heads are rows of proprioception too (f05458add0).
+    assert proprio_lo == hi and proprio_hi - proprio_lo == max(SEATS, now["proprioceptive"])
     # The period is the encoding's for the capacity it is set to (a
     # configuration whose stores carry it past its former period takes the
     # next one).

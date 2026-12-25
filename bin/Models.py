@@ -220,8 +220,8 @@ def _reading_references(model, selected_words, selected_ids, action_index, selec
             from Interpret import leaf_readings
             readings = leaf_readings(language, action_index, len(selected_words), forced=False)
             options['interpreted'] = tuple(value != 'no_op' for value in readings)
-        from Language import LanguageSpace
-        if getattr(resolve, '__func__', None) is LanguageSpace.resolve_lexical_references:
+        from Language import OperatorControl
+        if getattr(resolve, '__func__', None) is OperatorControl.resolve_lexical_references:
             reference_ids, reference_orders = resolve(*args, **options, omit_empty=True)
         else:
             reference_ids, reference_orders = resolve(*args, **options)
@@ -8227,7 +8227,8 @@ class BasicModel(BaseModel):
         import SymbolField
         # Sparse single-pump traversal owns an exact seat list per brick.
         # Keep the orchestration native and compile its tensor kernels.
-        native = (SentenceAttends.narrow, FieldReverse._reverse_core)
+        native = (SentenceAttends.narrow, FieldReverse._reverse_core,
+                  ChunkJournal.ChunkJournal._apply_core)
         packed_wff = (device_type in ('cpu', 'mps')
                       and getattr(self, 'parallel_wff', False) and getattr(self, 'dynamic_batch_rounds', 0))
         if packed_wff:
@@ -9220,7 +9221,7 @@ class BasicModel(BaseModel):
         commit_ltm=False,
         sample=False,
     ):
-        """Inject isolated symbols straight into STM and parse in ``LanguageSpace``.
+        """Inject isolated symbols straight into STM and parse in ``OperatorControl``.
 
         Bypasses sensory spelling (``inputSpace`` / ``perceptualSpace``) while
         running ``STMChunks`` deposits and ``OperationSelectionLayer`` compose
@@ -9246,7 +9247,7 @@ class BasicModel(BaseModel):
         lang_layer = None if lang is None else getattr(lang, "language_layer", None)
         op_layer = None if lang_layer is None else getattr(lang_layer, "operation_layer", None)
         if lang is None or op_layer is None:
-            raise RuntimeError("transmit_symbols requires LanguageSpace.operation_layer")
+            raise RuntimeError("transmit_symbols requires OperatorControl.operation_layer")
 
         dev = stm_mod._live_buffer.device
         dtype = stm_mod._live_buffer.dtype
@@ -10646,7 +10647,7 @@ class BasicModel(BaseModel):
         unless the loop's act painted none and a thought-level act emitted:
         then that emission is realized by the generate walk.
         Where no generate rule and no thought operator runs
-        (:meth:`LanguageSpace.answers_once`) the answer is one output: the
+        (:meth:`OperatorControl.answers_once`) the answer is one output: the
         conceptual field as it stands at ``done`` reversed once
         (:func:`Output.single_output`). ``field`` is that field for the path
         being scored; where it is not given, the field each stream kept at
@@ -12345,7 +12346,7 @@ class BasicModel(BaseModel):
             attention = getattr(self, '_attention_words', None)
             isp._ar_grammar_leaf_mask = leaves if attention is None else leaves & attention.accepted
             return
-        whole_space = getattr(self, 'propertySpace', None)
+        whole_space = getattr(self, 'wholeSpace', None)
         values = (whole_space.delimiter_values().to('cpu')
                   if hasattr(whole_space, 'delimiter_values') else torch.zeros(256, dtype=torch.bool))
         texts = percepts.get('word_texts')
@@ -13853,14 +13854,22 @@ class BasicModel(BaseModel):
         kind = torch.where(binary, 1, torch.where(unary, 2, -1)).reshape_as(rule_ids)
         local = torch.where(binary, local_b, local_u).reshape_as(rule_ids)
         # A transpose remains a chooser event for its cost/diagnostics, and
-        # owns no parse pair or operator application at the close.
+        # owns no parse pair or operator application at the close. Any other
+        # application without a pair made a node that STM has since released
+        # (dequeue, act, apply or a full vine), so the held tree does not
+        # contain it and the reading does not record it.
+        order = trace._parse_order
         if trace._parse_pairs.size(1):
-            parent = trace._parse_pairs[:, 1:2*rule_ids.size(1):2, 0, 0]
-            kind = torch.where((trace._parse_order >= 0) & (kind == 1) & (parent == 0), 3, kind)
+            unpaired = trace._parse_pairs[:, 1:2*rule_ids.size(1):2, 0, 0] == 0
+            rewrites = language.language_layer.operation_layer._pair_rewrite_rules.to(local.device)
+            swaps = torch.zeros_like(unpaired) if not len(rewrites) else (
+                (kind == 1) & rewrites[local.clamp(0, len(rewrites) - 1)])
+            kind = torch.where((order >= 0) & unpaired & swaps, 3, kind)
+            order = torch.where(unpaired & ~swaps, -1, order)
         owners, word_owners, last = self._compose_round_owners(rule_ids)
         from STMParse import program
         n_binary = language._cs_binary_rule_ids.numel()
-        return program(trace._parse_word_events, trace._parse_order, kind, local,
+        return program(trace._parse_word_events, order, kind, local,
             trace._choice_positions, word_owners, owners, last if sentence is None else sentence,
             n_binary, n_binary + language._cs_unary_rule_ids.numel(), self._derivation_trace_capacity())
 
@@ -14729,7 +14738,11 @@ class BasicModel(BaseModel):
             if getattr(self, '_delivery_seated', None) is None and hasattr(ps, 'seat_bytes'):
                 # No delivery was seated before the sentence; its surfaces were read here.
                 ps.seat_bytes(getattr(self.inputSpace, '_analyse_surfaces', None) or ())
-                identity = self._concept_owner().form_identity
+                # ``form_identity`` is None until the first index, which declared forms open.
+                owner = self._concept_owner()
+                identity = owner.form_identity
+                if identity is None and owner._concept_allocator.word_descriptions:
+                    identity = getattr(ps.percept_store, 'identity', None)
                 if identity is not None:
                     identity.prepare_forms(self)
             ps._staged_unit_longest = (getattr(self, '_delivery_longest', None)
@@ -15998,6 +16011,10 @@ class BasicModel(BaseModel):
                 if self._answer_target_texts is not None and _answer_mask.any():
                     costs = self._output_target_cost(self._last_answer_construction, self._answer_target_texts)
                     lossOut = costs[_answer_mask].mean()
+                    if train and optimizer.active:
+                        from Output import teach_intensity
+                        teach_intensity(self, optimizer, self._last_answer_construction,
+                                        self._answer_target_texts, _answer_mask)
                     output_errors.error('answer.pyramid', costs, 1., mask=_answer_mask,
                         category='prediction', objective='output')
                     output_weight = 1.0
@@ -16174,7 +16191,7 @@ class BasicModel(BaseModel):
                 # Already trained inside the sentence; this detached term
                 # keeps the batch's reported total complete without replay.
                 self.record_loss('grammar_lesson', grammar_lesson,
-                    weight=self.grammar_lesson_weight, space='LanguageSpace', category='grammar', trained=False)
+                    weight=self.grammar_lesson_weight, space='OperatorControl', category='grammar', trained=False)
             _cscale = float(getattr(
                 self.loss, "conceptual_similarity_scale", 0.0) or 0.0)
             if train and not self.word_brackets and _cscale > 0.0:
@@ -18307,7 +18324,9 @@ class BasicModel(BaseModel):
                     self.propertySpace = None
                     self._structural_wholes = WholeSpace()
                     identity = getattr(self.perceptualSpace.percept_store, 'identity', None)
-                    self._structural_wholes.nWhat = self.perceptualSpace.basic_percepts.width
+                    # A modal space keeps its percepts on its what tower.
+                    percepts = getattr(self.perceptualSpace, 'whatSpace', self.perceptualSpace)
+                    self._structural_wholes.nWhat = percepts.basic_percepts.width
                     object.__setattr__(self._structural_wholes, '_model', self)
                     if identity is not None:
                         object.__setattr__(identity, 'structural_wholes', self._structural_wholes)
@@ -21271,7 +21290,9 @@ class BasicModel(BaseModel):
         optimizer = self._sentence_optimizer
         # Typed answer inspection follows publication. Teacher batches
         # with late labels instead publish after those targets arrive.
-        if (getattr(self, '_brick_grad_last', True) and not self._has_answer_supervision()
+        # A traced forward leaves the step to its host caller (runBatch).
+        if (not torch.compiler.is_compiling()
+                and getattr(self, '_brick_grad_last', True) and not self._has_answer_supervision()
                 and not getattr(self, '_late_grammar_targets', False)
                 and not getattr(self, '_preflight_active', False) and optimizer.active):
             losses = [v.float().sum() for v in self._single_sentence_objectives.values()
@@ -23330,7 +23351,7 @@ class BasicModel(BaseModel):
         separate compiler-visible stages: CSSub performs ``IS->{PS,WS}`` and
         reduces word ``w``; CSSym performs the fixed ``CS->SS->CS`` recurrence
         for ``w-1``; CSLang deposits/resolves the reference and applies
-        LanguageSpace's explicit tree plan for ``w-2``.  Grammar feedback has
+        OperatorControl's explicit tree plan for ``w-2``.  Grammar feedback has
         its own register and first reaches CSSym two symbolic indices after
         the Language decision that produced it.
         """
@@ -24894,7 +24915,7 @@ class BasicModel(BaseModel):
         snap = self.conceptualSpace.stm.snapshot()
         if snap is None:
             return
-        # LanguageSpace schedules the existing SymbolSpace-owned parser and
+        # OperatorControl schedules the existing SymbolSpace-owned parser and
         # returns its reduction plan. CS remains the only owner that commits
         # any conceptual/STM mutation from that plan.
         self.attention.control.forward(snap)
@@ -25575,6 +25596,8 @@ class BasicModel(BaseModel):
         # applied once inside the cell on pass 0's perceptual event
         # (``_ir_pre_mask_input`` / ``_ir_mask_positions`` for
         # ``runBatch``). Chart-at-C reads ``ConceptualSpace.stm``.
+        if not self.word_brackets and self.propertySpace is None and not torch.compiler.is_compiling():
+            self.wholeSpace.prepare()
         body_result = self._forward_body(
             in_sub, return_sentence_state=return_sentence_state, incoming_trust=incoming_trust)
         if not self.word_brackets and not torch.compiler.is_compiling():

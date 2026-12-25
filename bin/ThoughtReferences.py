@@ -461,7 +461,11 @@ def closing_question(meaning, clause, parsed=None, program=None, *, store=None, 
     if isinstance(index, tuple) and index[:1] == ('sym',) and not store.parts.contains(index[1]):
         return None  # a referenced concept is not a second sentence entry
     written_meaning = ('meaning', id(clause))
-    if written_rows is not None and written_meaning in written_rows:
+    # The live close keeps the parser's working roles. They are a relation's
+    # or an open binder's; a closed idea asks from the row that holds it.
+    closed_idea = (clause.relation is None and type(index) is int
+                   and not open_slots(clause.meaning, selected=clause.refs))
+    if written_rows is not None and written_meaning in written_rows and not closed_idea:
         committed = written_rows[written_meaning]
     elif retained is not None and index == retained[0]:
         committed = retained[1]

@@ -273,9 +273,9 @@ def commit_reading(language, registry, entry, store, *, discourse=None, sid=0,
             for rule in rules for face, count in (('argin',arity),('argout',1)) for i in range(count)}
         language.parts_of_speech = PartsOfSpeech(sorted(arguments))
     if not hasattr(language, 'program_meaning'):
-        from Language import LanguageSpace
+        from Language import OperatorControl
         from types import MethodType
-        language.program_meaning = MethodType(LanguageSpace.program_meaning, language)
+        language.program_meaning = MethodType(OperatorControl.program_meaning, language)
     from SentenceStrata import SentenceStrata
     from Environment import Clock, Environment
     from Memory import ModelState, ShortTermMemory
@@ -665,10 +665,10 @@ def remember_at_close(model, monkeypatch):
     fixture that supplies the rest of the rounds, which then runs first.
     ``remember`` must be in ``rulesAvailable``. Returns the count of
     remembers taken, one entry a round with any."""
-    from Language import LanguageSpace
+    from Language import OperatorControl
     chooser = model._stm_reducer()
     choose_look = chooser.choose_look
-    column = LanguageSpace.TREE_OPERATORS.index('remember')
+    column = OperatorControl.TREE_OPERATORS.index('remember')
     taken = []
 
     def round_choice(key, can_look, **options):

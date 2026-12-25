@@ -203,7 +203,7 @@ def test_cold_reference_is_exact_and_pronoun_proposal_is_maskable():
 
 def test_operation_runs_on_the_selected_occurrence_eager_and_compiled():
     from types import SimpleNamespace
-    from Language import OperationSelectionLayer, LanguageSpace
+    from Language import OperationSelectionLayer, OperatorControl
 
     class Sum(torch.nn.Module):
         def forward(self, left, right): return left+right
@@ -237,7 +237,7 @@ def test_operation_runs_on_the_selected_occurrence_eager_and_compiled():
     scope[0,:2,1]=torch.tensor([3,5])
 
     def choose(state, scope):
-        return LanguageSpace.choose_operation(owner, state, torch.tensor([True]), slots=1, reference_scope=scope)
+        return OperatorControl.choose_operation(owner, state, torch.tensor([True]), slots=1, reference_scope=scope)
     from operation_fixtures import selected_action
     with selected_action(layer, torch.tensor([0])):
         eager = choose(state, scope)

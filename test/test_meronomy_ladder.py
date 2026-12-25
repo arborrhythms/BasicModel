@@ -47,12 +47,12 @@ def test_meronomy_cut_with_no_unity_stages_nothing():
 
 def test_language_space_forward_and_reverse_are_the_entries():
     import inspect
-    from Language import LanguageSpace
-    assert callable(getattr(LanguageSpace, "forward", None))
-    assert callable(getattr(LanguageSpace, "reverse", None))
+    from Language import OperatorControl
+    assert callable(getattr(OperatorControl, "forward", None))
+    assert callable(getattr(OperatorControl, "reverse", None))
     # The legacy spellings delegate to the entries (no second implementation).
-    assert "self.forward(" in inspect.getsource(LanguageSpace.compose)
-    assert "self.reverse(" in inspect.getsource(LanguageSpace.generate)
+    assert "self.forward(" in inspect.getsource(OperatorControl.compose)
+    assert "self.reverse(" in inspect.getsource(OperatorControl.generate)
 
 
 def test_model_calls_the_symbolic_loop_as_forward():
@@ -80,7 +80,7 @@ def test_forward_equals_compose_on_a_live_snapshot(eager_reading):
     m = m.to("cpu").eval()
     ls = getattr(getattr(m, 'attention', None), 'control', None)
     if ls is None:
-        pytest.skip("fixture has no LanguageSpace")
+        pytest.skip("fixture has no OperatorControl")
     loader = m.inputSpace.data.data_loader(split="train", num_streams=2)
     inputs, _ = next(iter(loader))
     x = m.inputSpace.prepInput(inputs)

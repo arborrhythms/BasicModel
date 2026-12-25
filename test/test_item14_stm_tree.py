@@ -268,12 +268,12 @@ def test_kept_close_leaves_one_node():
 
 
 def test_apply_is_an_operator_of_the_inventory_and_runs(tmp_path, monkeypatch):
-    from Language import Grammar, LanguageSpace
+    from Language import Grammar, OperatorControl
     from test_item17_places import model_for
     listed = Grammar._read_loop_operators(SimpleNamespace(), {'operator': ['look', 'done', 'apply']}, 'compose')
     assert listed == ('look', 'done', 'apply')
-    assert 'apply' in LanguageSpace.TREE_OPERATORS
-    assert 'next' not in LanguageSpace.TREE_OPERATORS
+    assert 'apply' in OperatorControl.TREE_OPERATORS
+    assert 'next' not in OperatorControl.TREE_OPERATORS
     model = model_for(tmp_path, monkeypatch)
     try:
         language = model.attention.control

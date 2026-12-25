@@ -14,10 +14,10 @@ class Pair(torch.nn.Module):
 
 
 def menu_at(parent):
-    from Language import LanguageSpace
+    from Language import OperatorControl
     op=Pair()
     bank=torch.tensor([[[.2,.8],[.6,.4]]])
-    return LanguageSpace.decoder_eligibility(parent,[bank[:,0],parent],
+    return OperatorControl.decoder_eligibility(parent,[bank[:,0],parent],
         [bank[:,1],parent],torch.ones(1,2,dtype=torch.bool),(op,),bank,
         torch.ones(1,2,dtype=torch.bool),details=True),op,bank
 
@@ -39,11 +39,11 @@ def test_exact_native_pair_keeps_pair_first_and_exact_stop_keeps_activation():
 
 
 def test_inverse_domain_guard_survives_approximate_eligibility():
-    from Language import LanguageSpace
+    from Language import OperatorControl
     op=Pair()
     parent=torch.tensor([[.35,.65]])
     bank=torch.tensor([[[1.2,.8],[.6,.4]]])
-    menu=LanguageSpace.decoder_eligibility(parent,[bank[:,0],parent],
+    menu=OperatorControl.decoder_eligibility(parent,[bank[:,0],parent],
         [bank[:,1],parent],torch.ones(1,2,dtype=torch.bool),(op,),bank,
         torch.ones(1,2,dtype=torch.bool),details=True)
     assert not menu.admissible[0,0]

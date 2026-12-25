@@ -19,7 +19,7 @@ if str(_BIN) not in sys.path:
     sys.path.insert(0, str(_BIN))
 
 from CognitiveState import CognitiveState  # noqa: E402
-from Language import LanguageSpace  # noqa: E402
+from Language import OperatorControl  # noqa: E402
 from Memory import STMChunks  # noqa: E402
 from ValueOps import cover_loss, remember_clause  # noqa: E402
 from reading_fixtures import push_action, pushing, use_eager_reading  # noqa: E402
@@ -90,7 +90,7 @@ def test_remember_writes_directly_to_ltm_with_recon_loss(tmp_path, monkeypatch):
         nominate(model, ("alpha", "beta", "gamma"))
         chooser = model._stm_reducer()
         choose_look = chooser.choose_look
-        names = LanguageSpace.TREE_OPERATORS
+        names = OperatorControl.TREE_OPERATORS
         remember_idx = names.index("remember")
 
         # A root is remembered once as it stands: the first leaves before
@@ -202,7 +202,7 @@ def test_remember_legality_needs_a_root_not_remembered_as_it_stands(tmp_path, mo
         nominate(model, ("alpha", "beta", "gamma"))
         chooser = model._stm_reducer()
         choose_look = chooser.choose_look
-        remember_idx = LanguageSpace.TREE_OPERATORS.index("remember")
+        remember_idx = OperatorControl.TREE_OPERATORS.index("remember")
         rootless_illegal = 0
         remembered_illegal = 0
         remembers = 0

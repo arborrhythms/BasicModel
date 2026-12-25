@@ -67,12 +67,12 @@ def test_rejected_inverse_cannot_write_one_conditioner_lane(dtype, monkeypatch):
 @pytest.mark.parametrize('dtype', (torch.float32, torch.float64))
 def test_unary_chosen_by_another_stream_does_not_differentiate_a_rejected_operand(dtype):
     from Generative import selected_inverse
-    from Language import LanguageSpace
+    from Language import OperatorControl
 
     class OneUnary:
         _generate_binary_ops = ()
         _generate_unary_ops = (SimpleNamespace(generate=torch.sqrt),)
-        generate_unary_step = LanguageSpace.generate_unary_step
+        generate_unary_step = OperatorControl.generate_unary_step
 
     parent = torch.tensor([[.25], [0.]], dtype=dtype, requires_grad=True)
     choice = torch.tensor([0, 1])
@@ -85,7 +85,7 @@ def test_unary_chosen_by_another_stream_does_not_differentiate_a_rejected_operan
 
 @pytest.mark.parametrize('dtype', (torch.float32, torch.float64))
 def test_native_sum_inverse_has_finite_pullback_on_nearly_collinear_codes(dtype):
-    from Language import LanguageSpace, SumLayer
+    from Language import OperatorControl, SumLayer
     operator = SumLayer()
     operator.meaning_layout = (328, 392)
     weight, parent = conditioned_root(dtype, form_value=.25, for_value=0., against_value=.25, symbolic=True)
@@ -96,7 +96,7 @@ def test_native_sum_inverse_has_finite_pullback_on_nearly_collinear_codes(dtype)
     left[:, 328:360], right[:, 328:360] = torch.finfo(torch.float32).eps, 1.
     valid = torch.ones(1, 1, dtype=torch.bool)
     flag = torch.zeros(1, dtype=torch.bool)
-    a, b, available = LanguageSpace._bounded_binary_reconstruction(
+    a, b, available = OperatorControl._bounded_binary_reconstruction(
         operator, parent, torch.zeros_like(parent), flag, flag, left[:, None], valid, 1,
         left_basis=left[:, None], right_basis=right[:, None], left_valid=valid, right_valid=valid)
     assert available.all() and torch.isfinite(a).all() and torch.isfinite(b).all()

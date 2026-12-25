@@ -242,6 +242,13 @@ def _dispatch_flags(op):
             mutable, alias is not None and alias.is_write)
 
 
+# Products autocast runs in reduced precision (see :meth:`Page.__torch_dispatch__`).
+_AUTOCAST_PRODUCTS = frozenset((
+    torch.ops.aten.mm.default, torch.ops.aten.bmm.default, torch.ops.aten.mv.default,
+    torch.ops.aten.addmm.default, torch.ops.aten.baddbmm.default, torch.ops.aten.addmv.default,
+))
+
+
 class Page(TorchDispatchMode):
     """Keep ordinary Python bookkeeping, replacing ATen evaluation by FX nodes.
 
@@ -336,6 +343,15 @@ class Page(TorchDispatchMode):
             return op(*args, **kwargs)
         # Avoid walking the outer pair and the usually empty kwargs dict
         # for every ATen instruction in the recording.
+        if op in _AUTOCAST_PRODUCTS:
+            low = {x.dtype for x in args if torch.is_tensor(x) and x.dtype in (torch.bfloat16, torch.float16)}
+            if len(low) == 1 and any(torch.is_tensor(x) and x.dtype == torch.float32 for x in args):
+                # Eager refuses a mixed product, so this one comes from autocast,
+                # which casts the real operands but not a recorded placeholder.
+                # Cast the rest as autocast casts them, or MLX promotes to float32.
+                low, = low
+                args = tuple(self.__torch_dispatch__(torch.ops.aten._to_copy.default, types, (x,), {'dtype': low})
+                             if torch.is_tensor(x) and x.dtype == torch.float32 else x for x in args)
         a = tuple(self.node(x) if isinstance(x, torch.Tensor) else _map(self.node, x) for x in args)
         k = _map(self.node, kwargs) if kwargs else kwargs
         n = self.graph.call_function(op, a, k)

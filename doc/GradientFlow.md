@@ -329,7 +329,7 @@ In a stage whose products share one unit of evidence
 - **The decomposition chooser is fixed.** `DecompositionChooser` has the
   constant weights `[1, 0, 0, 0, 0]`, outside every optimizer group, and
   selects the joint residual argmin over form and both meaning lanes; no
-  teacher trains it. `LanguageSpace._bounded_binary_reconstruction` scores
+  teacher trains it. `OperatorControl._bounded_binary_reconstruction` scores
   each shortlisted dictionary pair with `Generative.absolute_residual` on its
   fold and its observed parent, in the code's own coordinates: the selected
   feature is the negative of the sum of the form MSE and the mean of the two
@@ -872,7 +872,7 @@ residual. It is used four ways:
 
 1. *Chooser features.* Each proposal carries five detached numbers into the
    generate chooser (`InverseMenu.features`, scored by
-   `LanguageSpace.generate_policy_logits`): the form residual, the two lane
+   `OperatorControl.generate_policy_logits`): the form residual, the two lane
    residuals, an exactness flag and the stack effect ($+1$ binary, $0$
    unary, $-1$ STOP).
 2. *Exactness.* A proposal is exact when its residuals are at most
@@ -892,7 +892,7 @@ residual is an absolute error in the code's own chart, in all four uses:
 - *Symbolic codes* are membership vectors in the unit cube (every admissible
   symbolic proposal is checked `in_cube`), so the mean squared error per
   lane is already bounded in $[0, 1]$ and in fixed units. The symbolic
-  exact-pair test in `LanguageSpace.decoder_eligibility` uses the same
+  exact-pair test in `OperatorControl.decoder_eligibility` uses the same
   measure.
 - *Numeric codes* (the math chain's walks, `cube_domain=False`) are not
   membership coordinates and span magnitudes. Their error is the squared

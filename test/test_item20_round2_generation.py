@@ -10,7 +10,7 @@ from test_meaning_kernels import paired
 
 def proposal(kind):
     from DecompositionChooser import DecompositionChooser
-    from Language import LanguageSpace, ChangeLayer, VerbLayer, ModifierLayer
+    from Language import OperatorControl, ChangeLayer, VerbLayer, ModifierLayer
     from Generative import propose_actions, verb_groups
     lift = (ModifierLayer if kind == 'modifier' else ChangeLayer)(12, 12).double()
     vp = VerbLayer(12, 12).double()
@@ -32,8 +32,8 @@ def proposal(kind):
                                decomposition_chooser=DecompositionChooser()))
     for name in ('reverse_binary_step', '_reverse_of_binary_op', '_finish_binary_inverse',
                  'generate_unary_step', 'choose_generate', 'verb_group_table'):
-        setattr(language, name, MethodType(getattr(LanguageSpace, name), language))
-    language._bounded_binary_reconstruction = LanguageSpace._bounded_binary_reconstruction
+        setattr(language, name, MethodType(getattr(OperatorControl, name), language))
+    language._bounded_binary_reconstruction = OperatorControl._bounded_binary_reconstruction
     language.verb_action = lambda: lift.meaning_action
     lift.meaning_action.groups.assignments[21] = 0
     lift.meaning_action.groups.used = 1
