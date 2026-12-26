@@ -298,6 +298,17 @@ Standing rules:
 
 - **0. Full Training Session:** FineWeb long run once Items 1.0, 0.5, and 0.1 exit, including the first run with `minimalWFF > 0` ([DevelopmentHistory](doc/DevelopmentHistory.md#live-items-15-to-0-as-they-stood-in-todomd)).
 
+- **-1. [Personas](doc/Personalities.md#where-the-personas-are-going-alecs-journal-2026-12-24)** *(after an intelligent being has been aged, Alec, 2026-12-26; proposal, nothing built)*:
+  - [ ] **`bindingPersistence` (p, from -1 to 1): one parameter from Heraclitus to Plato.** It replaces the boolean `stmSentenceReset`.
+    - **No bind is ever undone (Alec, 2026-12-26).** The binding of an indexical to its object is long-term. Binds of different objects to `this` raise `this` to a type, with those objects as its tokens; nothing is rebound. `ReferenceLedger.bind` detaches an occurrence from its previous identity today; it would add the new object beside the old one instead. `this` may end up as a high-order kind that takes anything as a token, so that it needs no short-term binding.
+    - **Reading `this`** is a choice among its tokens, the most recent one (`mention_lag` already ranks live mentions), and not a question of binding.
+    - **Negative half, reach.** A bind may reach back at most R = (1 + p) / (-p) mentions: none at p = -1 (`bind` is not a legal action), one at p = -0.5 (only the immediately preceding mention, so `this` stays a single object and never becomes a type), unlimited as p approaches 0.
+    - **p = 0** is the default of today: binds cross sentences and fade in Sleep at the present rate (Basis).
+    - **Positive half, retention.** The Sleep decay factor d becomes d^(1 - p). At p = 1 no bind fades, so `this` is a type over everything ever pointed to and a name bound to a thing that has changed becomes a type over both (Plato, who binds to identities that have ceased to exist). The last clause is Claude's inference from the rule above.
+    - **Memory.** Only capacity removes a bind at p = 1. Forgetting protects every row whose activity is 1, so the high-water pass must then evict the oldest binds.
+    - **Open.** The fading must act on binds alone: neither Heraclitus nor Plato has trouble remembering (Alec, 2026-12-25), and which rows are binds has not been traced. Heraclitus moves from `stmSentenceReset` (a sentence rule) to a negative p (a mention rule), which changes it slightly. Whether a kind can take tokens of any order today has not been checked.
+  - [ ] Also waiting here, from the [rulings on the journal](doc/Personalities.md#rulings-on-the-journal-alec-2026-12-25): Basho thinking concretely after learning high-order thought; what Erasmus does on reading the word `not`.
+
 ### Done
 
 - **Item 0.9 Attention** (`c2b75ac609`). Summit, graph-backed grammar seats, operator and cortex ownership, checkpoint migration and retirement of the dedicated output policy and stacks. [CPU age 1.00, 19/19 echo and two exact resident bricks](doc/Testing.md#item-09-attention-ownership-and-legacy-retirement).
