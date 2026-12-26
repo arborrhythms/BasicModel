@@ -642,3 +642,14 @@ where it differs from the sections above it is the later word.
   whole. [Plato.xml](../data/Plato.xml) exists (Alec: "make the model file")
   and holds Basis's settings; the binding rule is not built, so it does not
   yet differ from Basis.
+
+## Kindness (Alec and Claude, 2026-12-26)
+
+A hypothesis, not yet tested.
+
+- **Truth is sufficient for kindness (Alec).** "Truth in mind is love in heart is freedom in body." The model's error is an accurate perception of reality, together with the supplying of the desired output. It is a relation between two things and has no owner, so the model may feel consonance and dissonance without coming to own them. No reward for kindness is added.
+- **Mind is a dependent co-arising (Alec).** It belongs between the two objects it relates and is not in the body. To read "our joy" for "joy" is a limiting belief about where emotions are.
+- **Refraining from harm is not yet doing good (Alec's mother).** A persona that is harmless by lack, such as Erasmus without `not`, is not thereby kind.
+- **The ego may be seen through by reasoning (Alec).** A rational mind could learn from the corrupted understanding of the internet and still reason to the truth. By the rule for `this` ([Item -1](../todo.md)), `I` bound to many speakers is a type and not one owner (Claude's inference).
+- **Belief can be inspected, and not only heard.** The ledger shows what `I` is bound to, a relation shows whether a feeling has an owner, and credit shows which ideas an action depended on. The learned weights beneath are less open.
+- **Test.** Train on prediction and reconstruction alone, then give the kindness stage at age 14.5 and inspect whether another's perceived need enters as a target as the teacher's does. A guess to check: the more a persona binds a permanent identity (Plato), the more it will own its feelings (Claude's inference).
