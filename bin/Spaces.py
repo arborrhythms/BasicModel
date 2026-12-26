@@ -23017,7 +23017,16 @@ class OutputSpace(Space):
                 x = self.forwardBegin(vspace, returnVectors=True)
         else:
             x = self.forwardBegin(vspace, returnVectors=True)
-        output = self.forwardLinear(x)
+        if (type(self.layers[0]) is LinearLayer and x.device.type == 'cpu'
+                and torch.is_autocast_enabled('cpu')):
+            # The local delta is applied to float weights. Keep its witness
+            # in the same precision so a small improvement is measurable
+            # against the original prediction, including under CPU AMP.
+            with torch.autocast('cpu', enabled=False):
+                x = x.to(self.layers[0].W)
+                output = self.forwardLinear(x)
+        else:
+            output = self.forwardLinear(x)
         if type(self.layers[0]) is LinearLayer:
             from LocalLearning import local
             learner = local(self)
