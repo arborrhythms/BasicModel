@@ -21756,3 +21756,41 @@ The probe does not trace per-round port activation. Neither arm chose
 done and candidate coverage was zero throughout. Conditional accuracy
 is undefined. These trials give no evidence to switch prices and cannot
 establish equivalence on examples with available candidates.
+
+## Structural wholes on fee457b29e (2026-12-26)
+
+The bounded CPU `make -o .venv/.installed-bin test` ran in a separate
+clean worktree at `fee457b29e8a0ca783f34869af630073f103b300` with the
+default structural wholes. The make override reused the installed environment.
+Run `20261226-014610-57df6e` completed **9,780/9,780** cases in 2,521.9 s
+with exit 1 from the runner. The ordinary phase allowed three 8 GiB workers,
+then the ten large cases ran singly under a 28 GiB limit.
+
+| Passed | Failed at call | Setup errors | Skipped | xfailed | xpassed |
+|---:|---:|---:|---:|---:|---:|
+| 9,352 | 79 | 6 | 334 | 7 | 2 |
+
+Counts use distinct node IDs. Four passing reports for
+`TestOrthogonalFlags::test_flags_match_expected` represent one case.
+No new exclusions, seed overrides or changes to the failure allowlist.
+
+* **44 of the 85 failures and errors** reach `bin/Language.py:14163`
+  in `generate_unary_step`. The call to `torch.where` mixes an
+  `Intension` with a tensor. This includes all six fixture errors
+  (five order-zero cases and one sparse LDU case). This failure family
+  was absent from the 21 listed on the older tree. It occurs before
+  the scan changes on this branch.
+* All ten previously listed below-bar cases failed again. The XOR misses
+  here were `test_item16_values::test_v5` and `test_word_admission::test_33`
+  at `[8-1]` and `[8-2]`. The parthood/imagination case passed.
+  This leaves 28 other failing cases outside those three groups.
+* Six MNIST cases, including the historical `[False]` case, were among
+  the existing skips because the isolated checkout lacked the CSV files.
+  With local CSVs mounted on `08d0556503`, a separate CPU replay ran all
+  72 selectors completed by worker 055 in original order, then the four
+  other MNIST cases. **76 passed** in 41.66 s. This does not establish
+  that the intermittent suite failure is fixed.
+
+This full receipt measures the requested baseline. The branch checks
+cover the edited paths separately. The full-suite totals alone cannot
+establish a branch regression or rule out failures elsewhere.
