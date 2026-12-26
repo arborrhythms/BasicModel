@@ -21707,3 +21707,11 @@ Intersect the preparation window with each metal_sample interval
 (time_ns to end_ns) to check hardware overlap. Each sample covers only one
 existing command buffer per MLX submission. Gaps are unobserved. Neither
 lookahead_s nor the time inside mx.eval measures GPU busy time.
+
+Use `python3 test/brick_timing.py output/brick-debug.jsonl` to extract
+one timing row per brick. The first hardware sample and host evaluation
+completion bound the observed scan. The interval between scans includes
+both batches' work outside the scan and the benchmark's own reporting.
+Per-round times are submission intervals divided by group size. They include
+host encoding, queue pressure and the final drain. Individual kernel durations
+require a GPU profiler.

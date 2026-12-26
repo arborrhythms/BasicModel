@@ -58,3 +58,61 @@ class Timing:
         with self.path.open("w", buffering=256 * 1024) as out:
             for event in sorted(self.events, key=lambda row: row["time_ns"]):
                 out.write(json.dumps(event) + "\n")
+
+
+def summarize(events):
+    """One row per brick. Hardware starts are samples, eval_end bounds completion."""
+    from collections import defaultdict
+    bricks = defaultdict(list)
+    for event in events:
+        if event['brick'] >= 0:
+            bricks[event['brick']].append(event)
+    previous = None
+    for index, group in sorted(bricks.items()):
+        t = {e['event']: e['time_ns'] for e in group}
+        if 'brick_end' not in t:
+            continue
+        samples = [e for e in group if e['event'] == 'metal_sample']
+        submits = [e for e in group if e['event'] == 'mlx_submit']
+        result = dict(brick=index, scan_begin_ns=t['scan_begin'],
+                      first_gpu_sample_ns=samples[0]['time_ns'] if samples else None,
+                      eval_complete_ns=t['eval_end'])
+        if previous is not None:
+            result['between_scans_ms'] = (t['scan_begin'] - previous['eval_end']) / 1e6
+            result['between_batches_ms'] = (t['brick_begin'] - previous['brick_end']) / 1e6
+        previous = t
+        for key, start, stop in (
+                ('opening', 'brick_begin', 'record_begin'),
+                ('record', 'record_begin', 'record_end'),
+                ('bind', 'record_end', 'scan_begin'),
+                ('scan', 'scan_begin', 'eval_end'),
+                ('before_commit', 'eval_end', 'commit_begin'),
+                ('commit', 'commit_begin', 'commit_end'),
+                ('after_commit', 'commit_end', 'brick_end'),
+                ('worker', 'next_prep_begin', 'next_prep_end')):
+            if start in t and stop in t:
+                result[key + '_ms'] = (t[stop] - t[start]) / 1e6
+        if 'worker_ms' in result:
+            result['sampled_overlap_ms'] = sum(
+                max(0, min(e['end_ns'], t['next_prep_end']) -
+                    max(e['time_ns'], t['next_prep_begin'])) for e in samples) / 1e6
+        # Submission cadence includes host encoding and queue backpressure.
+        # The short final group includes the drain. Never call it kernel time.
+        last_tick = 0
+        groups = {}
+        for i, event in enumerate(submits):
+            tick = event['tick']
+            end = submits[i+1]['time_ns'] if i+1 < len(submits) else t['eval_end']
+            groups[f'{last_tick+1}-{tick}'] = (end - event['time_ns']) / (tick - last_tick) / 1e6
+            last_tick = tick
+        result['submission_ms_per_round'] = groups
+        yield result
+
+
+if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser(description=summarize.__doc__)
+    parser.add_argument('trace', type=Path)
+    with parser.parse_args().trace.open() as source:
+        for row in summarize(map(json.loads, source)):
+            print(json.dumps(row))

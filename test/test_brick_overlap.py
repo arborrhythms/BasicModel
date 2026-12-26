@@ -134,3 +134,21 @@ def test_host_slabs_alternate_and_erase_previous_suffixes():
     assert torch.equal(other, before)
     assert torch.equal(reused, torch.stack([Data.stringTensor(data, s) for s in rows])[:, None])
     assert slabs.encode(["changed size"]).shape == (1, 1, 8)
+
+
+def test_timing_summary_separates_submission_and_hardware_overlap():
+    from brick_timing import summarize
+    events = [
+        dict(event='scan_begin', time_ns=0),
+        dict(event='mlx_submit', time_ns=100, tick=2),
+        dict(event='next_prep_begin', time_ns=120),
+        dict(event='metal_sample', time_ns=150, end_ns=170),
+        dict(event='next_prep_end', time_ns=160),
+        dict(event='mlx_submit', time_ns=200, tick=3),
+        dict(event='eval_end', time_ns=280),
+        dict(event='brick_end', time_ns=300),
+    ]
+    row, = summarize(dict(brick=0, **event) for event in events)
+    assert row['worker_ms'] == 40 / 1e6
+    assert row['sampled_overlap_ms'] == 10 / 1e6
+    assert row['submission_ms_per_round'] == {'1-2': 50 / 1e6, '3-3': 80 / 1e6}
