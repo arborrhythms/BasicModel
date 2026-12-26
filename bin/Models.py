@@ -15536,13 +15536,12 @@ class BasicModel(BaseModel):
             object.__setattr__(self.perceptualSpace, '_radix_optimizer', call['optimizer'])
         if getattr(self.inputSpace, '_host_input_slab', None) is not None:
             self._stage_host_surface()
-        if (os.getenv('BASICMODEL_PINGPONG') == '1' and
+        if (os.getenv('BASICMODEL_PINGPONG', '1') != '0' and
                 getattr(getattr(self.environment, 'packet', None), 'prepare_next', None) is not None and
                 self.serial_object_meta and self.word_brackets and self.perceptualSpace.form_links is not None):
             from FormLinks import OpeningIndex
             ps = self.perceptualSpace
-            self._opening_index = OpeningIndex(ps.form_links, ps.form_part_rows,
-                                               self.wholeSpace.delimiter_values("cpu"))
+            self._opening_index = OpeningIndex.snapshot(ps, self.wholeSpace)
         self._concept_owner().mtm.reference_ledger.finish_requests(prune=True)
         # Each stream can publish a different tick. Reserve those columns
         # before opening the transaction, as in the captured reader.

@@ -409,6 +409,32 @@ class OpeningIndex:
             x.detach().to('cpu', copy=True)
             for x in (table.pair_keys, table.pair_rows, table.count, part_rows))
 
+    @classmethod
+    def snapshot(cls, ps, whole_space):
+        """Return a cached read-only CPU snapshot when form tables and delimiters are unchanged."""
+        table = ps.form_links
+        part_rows = ps.form_part_rows
+        atom = getattr(whole_space, 'atom_level', None)
+        subspace = getattr(whole_space, 'subspace', None)
+        what = None if subspace is None else getattr(subspace, 'what', None)
+        props = None if what is None else getattr(what, 'primitive_properties', None)
+        if props is not None:
+            idx = cls(table, part_rows, whole_space.delimiter_values("cpu"))
+            return idx
+        key = (
+            id(table.pair_keys), table.pair_keys._version,
+            id(table.pair_rows), table.pair_rows._version,
+            id(table.count), table.count._version,
+            id(part_rows), part_rows._version,
+            None if atom is None else (id(atom), atom._version),
+        )
+        cached = getattr(ps, '_cached_opening_index', None)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        idx = cls(table, part_rows, whole_space.delimiter_values("cpu"))
+        ps._cached_opening_index = (key, idx)
+        return idx
+
     def activate(self, rows, depth):
         """Reconstruct the private physical slots with SentenceReplay's NUL pitch."""
         from Meronomy import unit_tiling

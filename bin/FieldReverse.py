@@ -811,9 +811,15 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     q = q.to(value)
     place = drawn(q.detach(), noise=rand_where)
     if P:
-        spelt = (table[..., None] == index_range(256, table.device)).to(w)
-        offsets = ((w * presence[..., None]).reshape(B * E, P) @ spelt.reshape(P, L * 256)).reshape(B, E, L, 256)
-        del spelt
+        spelt_key = (id(table), table._version, table.device, w.dtype)
+        cached_spelt = getattr(basic, '_cached_spelt_2d', None)
+        if cached_spelt is not None and cached_spelt[0] == spelt_key:
+            spelt_2d = cached_spelt[1]
+        else:
+            spelt_2d = (table[..., None] == index_range(256, table.device)).to(w).reshape(P, L * 256)
+            if not torch.compiler.is_compiling():
+                basic._cached_spelt_2d = (spelt_key, spelt_2d)
+        offsets = ((w * presence[..., None]).reshape(B * E, P) @ spelt_2d).reshape(B, E, L, 256)
     else:
         offsets = value.new_zeros(B, E, L, 256)
     A = t1 - t0

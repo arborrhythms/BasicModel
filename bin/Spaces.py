@@ -11790,7 +11790,23 @@ class PartSpace(Space):
                                        prepared=opening[1][0].shape[1])
         if (opening is not None and opening[0] == L
                 and opening[1][0].shape == (batch, W, P)):
-            parts, extents, counts = (x.to(compact.device, non_blocking=True) for x in opening[1])
+            slots_buf = getattr(self, '_pingpong_cover_slots', None)
+            if slots_buf is None:
+                slots_buf = [None, None]
+                self._pingpong_cover_slots = slots_buf
+                self._pingpong_cover_idx = 0
+            slot_idx = self._pingpong_cover_idx
+            self._pingpong_cover_idx = slot_idx ^ 1
+            slot = slots_buf[slot_idx]
+            if (slot is None
+                    or any(d.shape != s.shape or d.dtype != s.dtype or d.device != compact.device
+                           for d, s in zip(slot, opening[1]))):
+                slot = tuple(torch.empty(s.shape, dtype=s.dtype, device=compact.device)
+                             for s in opening[1])
+                slots_buf[slot_idx] = slot
+            for d, s in zip(slot, opening[1]):
+                d.copy_(s, non_blocking=True)
+            parts, extents, counts = slot
             import DebugTrace
             if DebugTrace.timing is not None:
                 DebugTrace.timing.mark('lagged_cover')
