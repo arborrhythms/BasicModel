@@ -21794,3 +21794,106 @@ No new exclusions, seed overrides or changes to the failure allowlist.
 This full receipt measures the requested baseline. The branch checks
 cover the edited paths separately. The full-suite totals alone cannot
 establish a branch regression or rule out failures elsewhere.
+
+## Native opening and reconstruction timing (2026-12-26)
+
+Use the same environment and saved admission streams for both worktrees.
+The first run creates `pair.pt`. Reuse that file for the other runs.
+Use a distinct receipt and debug path for each. For the experimental
+arm only, set `BASICMODEL_PINGPONG=1` in the environment.
+
+```sh
+make -o .venv/.installed-bin speed_gate SPEED_GATE_ARGS='--four-cortices --member-streams output/pair.pt --parity-receipt output/stage1.jsonl --timing-debug output/stage1-debug.jsonl'
+python3 test/brick_timing.py output/stage1-debug.jsonl
+cmp output/serial.jsonl output/stage1.jsonl
+```
+
+After the CPU jobs ended, the serial and strict runs used the same Metal
+host in sequence. The flagged experiment followed separately. Each run
+rehearsed ten layouts and measured ten bricks (48 streams, four sentences,
+seed 1). The numbers below average bricks 1–9, totaling 8,859 words.
+Deltas use unrounded means. All arms had zero program and MLX rebuilds.
+The MLX peak measurements stayed near 4 GiB with the MPS high
+watermark ratio at 0.35. No second scan workspace was allocated.
+
+| Buffered events, ms/brick | fee457b29e | Strict 08d0556503 | Strict − base | Lag 1 | Lag − strict |
+|---|---:|---:|---:|---:|---:|
+| Opening | 413.527 | 339.249 | −74.278 | 251.780 | −87.469 |
+| Record | 76.527 | 77.456 | +0.930 | 77.639 | +0.183 |
+| Bind | 187.837 | 68.533 | −119.304 | 188.299 | +119.766 |
+| Scan | 2,101.175 | 2,105.417 | +4.243 | 2,107.318 | +1.901 |
+| Eval to commit | 358.678 | 194.194 | −164.484 | 173.762 | −20.432 |
+| Commit | 17.448 | 24.647 | +7.199 | 19.436 | −5.211 |
+| Post-commit | 313.657 | 247.486 | −66.171 | 296.728 | +49.242 |
+| Between scans | 1,501.190 | 1,105.831 | −395.359 | 1,157.392 | +51.561 |
+
+| Gate measurement | Base | Strict | Strict − base | Lag 1 | Lag − strict |
+|---|---:|---:|---:|---:|---:|
+| execute_s | 2.107498 | 2.111807 | +0.004309 | 2.113776 | +0.001969 |
+| outside_execute_s − prepare_s | 1.175486 | 0.878266 | −0.297220 | 0.814733 | −0.063533 |
+| prepare_s | 0.185864 | 0.066910 | −0.118955 | 0.186453 | +0.119543 |
+| Total s | 3.468848 | 3.056983 | −0.411866 | 3.114962 | +0.057979 |
+| STEADY w/s | 283.764 | 321.995 | +38.231 | 316.002 | −5.993 |
+| Mean mlx_peak_mib | 4058.584 | 4058.655 | +0.071 | 4058.696 | +0.041 |
+| Maximum mlx_peak_mib | 4058.584 | 4058.655 | +0.071 | 4058.762 | +0.107 |
+| Mean MPS alloc MiB | 3124.930 | 3123.858 | −1.072 | 3124.394 | +0.536 |
+| Maximum MPS alloc MiB | 3219.402 | 3219.114 | −0.288 | 3220.021 | +0.906 |
+| Gate at 290.98 w/s | FAIL | PASS | | PASS | |
+
+The strict run saved 0.412 s/brick and gained 13.47% throughput. Each
+of `baseline.jsonl`, `stage1.jsonl` and `lag1.jsonl` compared equal to
+the original ten-line `serial.jsonl` including RNG digests, commit order,
+reconstruction, lane counts and words. All four have SHA-256
+`dd8cb95655d9c81d6e4282d051aea330b4b16b6fd6b7f28b42b9ec90539f33a1`.
+Lagged training can diverge when promotion crosses a threshold. The
+snapshot test exercises that case.
+
+### What the measurements establish
+
+* The structural path made zero `MemberCut.observe_ordered` calls. Its
+  actual work was the boundary candidate observation and count merge.
+  The worker counts changed runs directly, prepares symbol prefix counts
+  and answer encodings, and checks FineWeb source eligibility. Only the
+  owner admits evidence, verifies current masks, counts completed
+  presentations and commits. Learned symbol priming stayed on the owner.
+* In the strict run the two reverse calls averaged 166.46 ms combined.
+  Consecutive spelling offsets use ordered slice additions. The one brick
+  scoring answers used one batched content lookup and retained each
+  original pyramid width and noise draw. Answer embedding and scoring
+  ran after commit on that brick and averaged 0.63 and 0.93 ms over nine.
+* The worker ran inside the host scan interval (5.37 ms strict, 17.57 ms
+  lagged per measured handoff). The Metal command buffers sampled at
+  submission boundaries intersected the worker for **0 ms**. The probe
+  cannot prove concurrent device execution between samples. Count the
+  reduction in total work and elapsed time. The timing shifts between
+  opening, bind and synchronization make attribution to overlap alone
+  unreliable. A separate strict run under CPU load missed at 281.30 w/s.
+* The opt-in experiment double-buffers the learned form cover only. The
+  owner copies pair keys, pair rows, promotion counts, part addresses and
+  delimiter flags before page recording. The worker builds the next
+  activation while the current cover is in use. The owner validated the
+  cut and geometry and consumed the private cover on **9/9** steady
+  bricks. The initial diagnostic used the wrong delimiter source and
+  consumed zero covers. Its 316.19 w/s is excluded.
+* The rest of opening still writes live state. `begin_forward` refreshes
+  the shared codebook, and `open_sentence` publishes bank, delay and
+  teaching state. Running those methods on a second thread would race
+  the current brick. The experiment therefore stops at the form cover.
+  With 58 ms more wall time per brick, there is no demonstrated net gain
+  from lagging it. Leave the flag off.
+
+### Gate checks on the review branch
+
+The final default rerun on `9672b4b803` passed at **319.224 w/s**,
+0 warm rebuilds, 3.08352 s/brick, 4058.692 MiB peak MLX. All ten
+receipts again compared byte-for-byte equal to `serial.jsonl`.
+`make age_gate` passed at 1.00 both for strict execution (555.75 s)
+and with the flag set (548.28 s). Both scored one word 8/8, recognise
+a form 8/8 and echo 19/19. The gate uses `MODEL_COMPILE=none`, so it
+checks compatibility. The Metal trace verifies native activation use.
+
+The focused strict reconstruction and runtime run passed 206/206
+(`20261226-021623-76b342`). The flagged form, ring, indexical and
+Metal regression run passed 201/201 (`20261226-024615-ebebdd`).
+The earlier broader check (`20261226-020250-98181d`) had 234 passes
+and three pre-existing slow-test skips.
