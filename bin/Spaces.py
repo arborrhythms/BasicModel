@@ -11782,10 +11782,23 @@ class PartSpace(Space):
         suffix = layout[:, W:]
         sentence_truncated = (suffix[..., 1] > suffix[..., 0]).any(1)
         # A longer form is read only once it has a store row.
-        rows, _ = table.recognise(compact, compact.new_full((batch,), L), top)
-        longer = torch.arange(rows.shape[1], device=rows.device)[None, :, None] > 0
-        rows = torch.where(longer & (self.form_part_rows[rows.clamp_min(0)] < 0), -1, rows)
-        parts, extents, counts = table.cover(compact, slots, P, rows)
+        opening = getattr(self, '_opening_cover', None)
+        if opening is not None:
+            import DebugTrace
+            if DebugTrace.timing is not None:
+                DebugTrace.timing.mark('cover_offered', length=L, words=W, expected=opening[0],
+                                       prepared=opening[1][0].shape[1])
+        if (opening is not None and opening[0] == L
+                and opening[1][0].shape == (batch, W, P)):
+            parts, extents, counts = (x.to(compact.device, non_blocking=True) for x in opening[1])
+            import DebugTrace
+            if DebugTrace.timing is not None:
+                DebugTrace.timing.mark('lagged_cover')
+        else:
+            rows, _ = table.recognise(compact, compact.new_full((batch,), L), top)
+            longer = torch.arange(rows.shape[1], device=rows.device)[None, :, None] > 0
+            rows = torch.where(longer & (self.form_part_rows[rows.clamp_min(0)] < 0), -1, rows)
+            parts, extents, counts = table.cover(compact, slots, P, rows)
         positions = torch.arange(P, device=compact.device)
         part_mask = positions < counts[..., None]
         word_truncated = counts > P
@@ -21537,15 +21550,8 @@ class _BoundaryCut:
 
     def _device_unit_tiling(self, idx, *, padded):
         """Apply the learned atom predicate at every byte."""
-        from Meronomy import span_table
-        atomic = self.delimiter_values(idx.device)[idx]
-        live = idx != 0
-        if not idx.shape[1]:
-            return span_table(live, live, padded=padded)
-        # A byte at the atom level cuts on both its sides.
-        cut = atomic[:, 1:].logical_or(atomic[:, :-1]).logical_or(live[:, 1:] != live[:, :-1])
-        edge = torch.ones_like(live[:, :1])
-        return span_table(live & torch.cat((edge, cut), 1), live & torch.cat((cut, edge), 1), padded=padded)
+        from Meronomy import unit_tiling
+        return unit_tiling(idx, self.delimiter_values(idx.device), padded=padded)
 
     def stage_units(self, idx, *, padded):
         """The same byte, unit and clause addresses for both whole sources."""

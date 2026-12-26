@@ -14817,8 +14817,13 @@ class BasicModel(BaseModel):
                     compact = ps._stem_bytes(ps._staged_unit_bytes.shape[0])
                     ps._forward_input = ps._native_target(compact, compact)
                     return in_sub
+                if cut is not None and admitted and not target_only and _ss is None:
+                    cover = getattr(cuts[1], 'cover', None)
+                    if cover is not None and torch.equal(cover[2], cut.delimiter_values('cpu')):
+                        ps._opening_cover = cover
                 self.perceptualSpace.embed_stem(in_sub)
             finally:
+                ps._opening_cover = None
                 ps._staged_unit_spans = None
                 ps._staged_unit_bytes = None
                 ps._staged_delimiter_values = None
@@ -15531,6 +15536,13 @@ class BasicModel(BaseModel):
             object.__setattr__(self.perceptualSpace, '_radix_optimizer', call['optimizer'])
         if getattr(self.inputSpace, '_host_input_slab', None) is not None:
             self._stage_host_surface()
+        if (os.getenv('BASICMODEL_PINGPONG') == '1' and
+                getattr(getattr(self.environment, 'packet', None), 'prepare_next', None) is not None and
+                self.serial_object_meta and self.word_brackets and self.perceptualSpace.form_links is not None):
+            from FormLinks import OpeningIndex
+            ps = self.perceptualSpace
+            self._opening_index = OpeningIndex(ps.form_links, ps.form_part_rows,
+                                               self.wholeSpace.delimiter_values("cpu"))
         self._concept_owner().mtm.reference_ledger.finish_requests(prune=True)
         # Each stream can publish a different tick. Reserve those columns
         # before opening the transaction, as in the captured reader.
@@ -17565,7 +17577,8 @@ class BasicModel(BaseModel):
                                 lanes = tuple(tuple(row) for row in following.lane_texts)
                                 width = int(self.inputSpace.data.inputLength)
                                 pending_opening = following, opening_pool.submit(
-                                    StructuralOpening, lanes, producer.depth, width, masks, trace)
+                                    StructuralOpening, lanes, producer.depth, width, masks, trace,
+                                    self.__dict__.pop("_opening_index", None))
                             packet.prepare_next = prepare_next
                     try:
                         result, _ = self.runBatch(
@@ -17592,6 +17605,7 @@ class BasicModel(BaseModel):
                     finally:
                         if opening_pool is not None:
                             packet.prepare_next = None
+                            self.__dict__.pop("_opening_index", None)
                             self._host_opening = self._training_addresses = None
                         self._packed_replay = None
                         self._curriculum_generated_questions = False

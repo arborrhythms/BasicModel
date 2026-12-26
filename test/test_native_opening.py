@@ -90,3 +90,30 @@ def test_unpainted_noise_keeps_the_single_row_rng_cursor(model):
     actual = text_costs(model, construction, values, [False] * len(values), prepared, rows, mass)
     assert torch.equal(cursor, torch.random.get_rng_state())
     torch.testing.assert_close(actual, torch.cat(expected), rtol=0, atol=0)
+
+
+def test_lagged_form_cover_reads_only_the_precommit_snapshot():
+    from FormLinks import FormLinks, OpeningIndex
+    from concurrent.futures import ThreadPoolExecutor
+    table = FormLinks(512, 4, threshold=2)
+    word = torch.tensor([list(b'cat')])
+    lengths = torch.tensor([3])
+    unit = int(table.read(word, lengths)[0])
+    parts = torch.arange(512)
+    delimiters = torch.arange(256) == 32
+    snapshot = OpeningIndex(table, parts, delimiters)
+    # The owner publishes the second observation after snapshot capture.
+    table.read(word, lengths)
+    assert int(table.count[unit]) == 2
+    masks = tuple(i == 32 for i in range(256)), tuple(i == 0 for i in range(256))
+    lanes = (('cat', 'cat a'), ('a',))
+    with ThreadPoolExecutor(1) as pool:
+        lag = pool.submit(StructuralOpening, lanes, 2, 8, masks, None, snapshot).result()
+    live = StructuralOpening(lanes, 2, 8, masks, index=OpeningIndex(table, parts, delimiters))
+    assert lag.cover[0] == live.cover[0] == 12
+    assert lag.cover[1][2].tolist() == [[3, 3, 1, 1], [1, 0, 0, 0]]
+    assert live.cover[1][2].tolist() == [[1, 1, 1, 1], [1, 0, 0, 0]]
+    assert live.cover[1][0][0, 0, 0] == unit
+    assert live.cover[1][1][0, 1, 0].tolist() == [6, 9]
+    assert torch.equal(lag.cover[1][0][0, 0, :3], word[0])
+    assert int(table.count[unit]) == 2

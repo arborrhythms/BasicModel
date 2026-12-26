@@ -10,7 +10,7 @@ class StructuralOpening:
     No learned table is read here. The owner verifies both masks again after
     publication. Split only the current runs containing the candidate byte.
     """
-    def __init__(self, lanes, depth, width, masks, trace=None):
+    def __init__(self, lanes, depth, width, masks, trace=None, index=None):
         from collections import Counter
         import re
         if trace is not None:
@@ -66,6 +66,9 @@ class StructuralOpening:
             if address:
                 self.entries.pop(address, None)
                 self.entries[address] = entry
+        self.cover = None
+        if index is not None and max(map(len, self.surfaces), default=0) <= width:
+            self.cover = index.activate(rows, depth)
         if trace is not None:
             trace.mark('next_prep_end')
 
