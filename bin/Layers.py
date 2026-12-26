@@ -14497,6 +14497,8 @@ class SymbolExpectation(Layer, ExpectationBase):
         self.sentence_dim = self.word_dim = self.concept_dim
         self._init_expectation_predictor(
             self.concept_dim, 64 if hidden_dim is None else hidden_dim, isolate_rng=False)
+        from Expectation import OpeningAssociation
+        self.opening_association = OpeningAssociation()
         self.layers = []  # nn.Module registration owns the shared predictor.
         self.ltm_capacity = int(ltm_capacity)
         self._inter_chain_window = max(1, min(self.ltm_capacity, 8))
@@ -14600,9 +14602,9 @@ class SymbolExpectation(Layer, ExpectationBase):
         # Same mean/recent layout as STM, here over two successive openings.
         context = torch.cat((mean, point), -1)
         args = self._prediction_inputs((keys, context, source), orders=orders)
-        if credit is not None:
-            return self.word_predictor(*args, credit=credit)
-        return self.word_predictor(*args)
+        logits = (self.word_predictor(*args, credit=credit) if credit is not None
+                  else self.word_predictor(*args))
+        return self.opening_association(source, self._bank_addresses, logits, credit, previous)
 
     def expect(self, level, *args, **kwargs):
         if level not in self.levels or level not in self.enabled_levels:
