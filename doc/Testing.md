@@ -21717,3 +21717,42 @@ both batches' work outside the scan and the benchmark's own reporting.
 Per-round times are submission intervals divided by group size. They include
 host encoding, queue pressure and the final drain. Individual kernel durations
 require a GPU profiler.
+
+## Item 0.9 matched bind credit trials (2026-12-26)
+
+On `fee457b29e`, each fresh CPU process trained on all 494 documents for
+one epoch and read the same 52 held-out documents (164 sentences, 32
+pronouns). Run `PYTHONPATH=bin:test BASICMODEL_DEVICE=cpu MODEL_COMPILE=none
+MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+.venv/bin/python test/compare_option_credit.py --arm ARM --seed SEED --out DIR`
+once per row with a separate directory. Seeds were drawn for the experiment
+and replayed across arms.
+
+| Seed | Caller price | Active targets | Operands (count, digest) | RF ports + nursery seats (digest) | Done / sentences | Rounds | Resolved | Correct |
+|---|---|---:|---|---|---:|---:|---:|---:|
+| 3487284730 | inner + round cost | 114 | 2,256 (154ef5a5375c) | 23,671 + 25 (ee65c0026266) | 0/164 | 3,896 | 0/32 | 0/32 |
+| 3487284730 | empirical E[Q_inner] | 114 | 2,256 (154ef5a5375c) | 23,671 + 25 (ee65c0026266) | 0/164 | 3,896 | 0/32 | 0/32 |
+| 1084618801 | inner + round cost | 111 | 2,256 (8a9b6fc29e3a) | 23,671 + 25 (efa1b53178f3) | 0/164 | 3,896 | 0/32 | 0/32 |
+| 1084618801 | empirical E[Q_inner] | 111 | 2,256 (8a9b6fc29e3a) | 23,671 + 25 (efa1b53178f3) | 0/164 | 3,896 | 0/32 | 0/32 |
+
+The inner scorer learns link mass. To estimate expected cost in the
+caller's units, average the realized per-link outcome of the larger of
+answer error and link dispute, weighted by normalized pending routing
+mass within each episode and lane. Use the realized inner outcome when
+the menu has no mass. Only the alternative caller omits the round charge.
+The probe scopes this substitution to `settle_bind` and leaves the
+production default unchanged.
+
+The two prices differed on all 114 and 111 active targets respectively
+before any normalized-critic clamp. In 1,165 port update proposals per
+trial, the first pair changed 1,104 port addresses (ordered digest
+`77efcb54e026`), the second 1,141 (`a9b36ce490d2`). Each change records
+the proposal ordinal, output row, port and new input address.
+
+Full SHA-256 digests match within each pair. Operands include rule,
+child slot and concept row for applied attachments. Ports describe
+the learned RF address and nursery seat layout at evaluation entry.
+The probe does not trace per-round port activation. Neither arm chose
+done and candidate coverage was zero throughout. Conditional accuracy
+is undefined. These trials give no evidence to switch prices and cannot
+establish equivalence on examples with available candidates.
