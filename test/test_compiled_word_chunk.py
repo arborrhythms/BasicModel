@@ -304,7 +304,7 @@ def _tiny_canonical_model(
         chooser_depth=None, training_overrides=None, architecture_overrides=None,
         conceptual_overrides=None, language_overrides=None,
         part_rows=256, stm_capacity=None, ltm_capacity=None, episodic_concepts=None,
-        form_capacity=None, grammar=None):
+        form_capacity=None, grammar=None, data=None):
     """Build the real aligned serial model with 16-coordinate events."""
     tree = ET.parse(_ROOT / "data" / "BasicModel.xml")
     root = tree.getroot()
@@ -411,7 +411,7 @@ def _tiny_canonical_model(
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore")
         model, _ = Models.BasicModel.from_config(
-            str(config), data=Models.Data())
+            str(config), data=Models.Data() if data is None else data)
     model.train()
     return model
 
