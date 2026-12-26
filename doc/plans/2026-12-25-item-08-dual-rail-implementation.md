@@ -218,3 +218,92 @@ an `identity map requires finite coordinates in [0, 1]` failure in serialized
 training replay. Do not treat the prototype as accepted or the earlier speed
 measurements as measurements of its corrected workload. No commit or push
 has been made.
+
+## Ordered paired graph reference
+
+`WffExecution.execute_ordered` now implements actual graph-side paired
+execution using each operator's declared `compose_extend`, with named
+`ConceptSet` operands and an `Extension.Node` syntax trace. Inorder visitation
+and operand-ready application have separate receipts. Shared addresses are
+executed once; distinct equal-valued occurrences remain separate. Structural
+validation precedes any operator call. Missing graph contracts fail rather
+than falling back to a code-space approximation.
+
+`execute_stm_ordered` reads the actual stored STM syntax at an explicit host
+inspection boundary, with independently grounded graph leaves. It refuses to
+read a native page or implicitly transfer an accelerator tree to the host.
+The first combined ordered/tensor-prototype run passed 14/14 tests:
+`output/tests/20261225-160939-72ef80/result.json`. The real graph-membership
+mutation test changes only the extension; grounded graph negation agrees
+exactly with independent projection followed by extension. These results
+establish a semantic reference, not completion of native descent migration.
+
+The current ordered reference additionally preserves explicit focused attention
+on grounded leaves and exposes the retained four-place graph state. Its
+regression selection passed **263/263**, zero failures:
+`output/tests/20261225-161253-978e3e/result.json`. This includes the requested
+Item 0.8, negation, operator catalogue/tiers, order-contract, indexical,
+projection, and tetralemma files plus both paired-execution files.
+
+The subsequent unchanged Metal gate stopped before scoring at unsupported
+`frexp`. The native float decomposition has now been repaired with IEEE bit
+operations, including signed zeros, subnormals, infinities/NaNs, and correctly
+rounded `ldexp` underflow. The prior logarithm/power formulation produced
+incorrect extreme exponents and overflowed intermediate powers. Four exact
+CPU regression cases pass in
+`output/tests/20261225-161701-87ac44/result.json`. The implementation also
+matched PyTorch on 1,532 `frexp` inputs and 26,044 `ldexp` combinations on MLX
+CPU, and under MLX CPU compilation for float16/float32. These numeric receipts
+do not establish Metal throughput; a current speed-gate receipt is still
+required. A competing Metal benchmark is being allowed to finish before that
+measurement, as requested.
+
+### Native repair follow-through
+
+The operator publisher now refuses to cache deferred page tensors. Both
+serialized real-training comparisons that previously raised the cube-domain
+error pass after that producer repair. The full fixed-source selection passed
+**275/275** in `output/tests/20261225-163202-09d1dc/result.json`.
+
+The bounded native loop now hoists pure fixed-input expressions into a separate
+opening program and uses the existing multi-tick compiler for its recurrent
+body. State-dependent operations and assertions remain inside the loop; no
+iteration bound, assertion, tolerance, or device-read constraint was relaxed.
+The paired WFF native probe still matches eager output exactly.
+
+Metal exposed an additional bfloat16 cast behavior: tiny `ldexp` results were
+flushed to zero. Packing the correctly rounded bfloat16 bits directly preserves
+these results. All **11/11** focused native checks pass in
+`output/tests/20261225-163514-ff705f/result.json`. Actual compiled Metal numeric
+probes now match PyTorch exactly for float16, float32, and bfloat16, including
+signed zero and subnormal cases. The reproducible probe is
+`output/benchmarks/item08-dual-rails/ordered/metal_numeric_probe.py`.
+The unchanged full Metal speed gate was stopped after three prewarm bricks
+because execution remained severely slower than the required threshold.
+Prewarm velocities were 9.5156, 14.4841, and 14.4316 w/s; these are neither
+steady scored results nor a passing receipt. Each reported a rebuild.
+
+A subsequent two-brick host profile completed. The nested `_run_steps`
+accounted for 55.626 and 56.420 seconds of internal time respectively.
+There were 119 bounded WFF invocations per brick. The native recorder runs
+the recurrence to its fixed node-capacity bound even after the readiness
+frontier is empty; the eager reference stops when no application is ready.
+Hoisting invariants did not remove this repeated execution. The profiles and
+logs are retained under
+`output/benchmarks/item08-dual-rails/ordered/native-host-profile/`.
+
+The native performance defect remains open. The functional repairs and
+ordered graph reference are not an accepted native implementation or a
+throughput receipt. Runtime readiness reads have not been introduced;
+page construction and the recurrent implementation remain device-resident.
+
+
+### Non-main checkpoint publication
+
+At the user's request, this unfinished state is published on
+`codex/item08-paired-wff-checkpoint`, without merging into main or claiming
+integration-gate acceptance. Final affected checks passed **28/28**, zero
+failures, in `output/tests/20261225-180301-bde8b4/result.json` via `make test`.
+This selected run covers ordered and joint WFF execution, bounded invariants,
+float decomposition, and deferred operator publication. No new complete
+suite or successful speed gate is claimed for this checkpoint.

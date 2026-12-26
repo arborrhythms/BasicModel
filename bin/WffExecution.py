@@ -195,6 +195,7 @@ class OrderedNode(NamedTuple):
     intension: object = None
     extension: object = None
     context: object = None
+    attention: object = None
 
 
 class PairedValue(NamedTuple):
@@ -267,7 +268,8 @@ def execute_ordered(nodes, roots):
         node = nodes[at]
         if node.operator is None:
             visits.append(at)
-            values[at] = PairedValue(node.intension, Node(node.extension))
+            attention = None if node.attention is None else node.attention.expand_as(node.extension.values)
+            values[at] = PairedValue(node.intension, Node(node.extension, attention=attention))
         elif phase == 0:
             pending.extend(((at, 1), (node.children[0], 0)))
         elif phase == 1:
@@ -277,13 +279,64 @@ def execute_ordered(nodes, roots):
                 pending.append((node.children[1], 0))
         else:
             operands = tuple(values[child] for child in node.children)
-            context = Context() if node.context is None else node.context
+            context = Context(name=node.operator.rule_name) if node.context is None else node.context
             intension = node.operator.compose_intension(*(child.intension for child in operands))
             extension = node.operator.compose_extend(*(child.extension for child in operands), context=context)
             if not isinstance(intension, Intension) or not isinstance(extension, ConceptSet):
                 raise TypeError('a WFF application must return an Intension and a ConceptSet')
-            graph = Node(extension, tuple(child.graph for child in operands), node.operator, context)
+            attention = None if node.attention is None else node.attention.expand_as(extension.values)
+            graph = Node(extension, tuple(child.graph for child in operands), node.operator, context, attention=attention)
             # Publish one value only after both computations have succeeded.
             values[at] = PairedValue(intension, graph)
             applications.append(at)
     return OrderedRun(tuple(values[at] for at in roots), values, tuple(visits), tuple(applications))
+
+
+def execute_stm_ordered(tree, table, leaf_extensions, *, owner=None, stream=0):
+    """Evaluate an explicit host STM snapshot against independently grounded leaves.
+
+    Use at the host inspection boundary. No implicit device transfer, leaf
+    projection, identity reservation, or fallback for an unknown rule occurs.
+    This adapter lets the reference execute the actual stored word-tree rather
+    than requiring a separately reconstructed expression.
+    """
+    from Extension import Context
+    from torch.utils._python_dispatch import _get_current_dispatch_mode
+    if torch.compiler.is_compiling() or getattr(_get_current_dispatch_mode(), 'records_page', False):
+        raise RuntimeError('ordered STM reference requires the host inspection boundary')
+    if tree[C.CHILDREN].device.type != 'cpu':
+        raise ValueError('supply an explicit CPU STM snapshot to the ordered reference')
+    if not 0 <= stream < tree[C.CHILDREN].size(0):
+        raise ValueError('undefined STM stream')
+    rules = {}
+    for identity, arity, name, operator in table:
+        if identity < 0 or identity in rules:
+            raise ValueError('ordered execution needs unique, defined operator addresses')
+        rules[identity] = arity, name, operator
+    roots = tuple(at for at in C.vine(tree)[stream].tolist() if at >= 0)
+    links = tree[C.CHILDREN][stream].tolist()
+    ids = tree[C.RULE][stream].tolist()
+    nodes = [OrderedNode() for _ in links]
+    todo, seen = list(roots), set()
+    while todo:
+        at = todo.pop()
+        if not 0 <= at < len(nodes):
+            raise ValueError('WFF operand has no defined node address')
+        if at in seen:
+            continue
+        seen.add(at)
+        children = tuple(child for child in links[at] if child >= 0)
+        if not children:
+            if at not in leaf_extensions:
+                raise ValueError(f'node {at} has no independently grounded graph extension')
+            nodes[at] = OrderedNode(intension=Intension.from_packed(tree[C.INTENSION][stream:stream+1, at]),
+                                    extension=leaf_extensions[at], attention=tree[C.STATE][stream, at, 2:])
+        else:
+            if links[at][0] < 0 or ids[at] not in rules:
+                raise ValueError(f'node {at} has no defined ordered application')
+            arity, name, operator = rules[ids[at]]
+            if len(children) != arity:
+                raise ValueError(f'node {at} does not match its declared arity')
+            nodes[at] = OrderedNode(children, operator, context=Context(owner, name=name, stream=stream))
+            todo.extend(children)
+    return execute_ordered(nodes, roots)

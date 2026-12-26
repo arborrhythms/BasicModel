@@ -214,3 +214,50 @@ page recorder: promoting the native descent path requires graph-operation
 parity, the existing numerical tolerances, zero page-construction host reads,
 and the unchanged speed gate. The tensor prototype's passing tests alone do
 not certify that promotion.
+
+`execute_stm_ordered` adapts the stored STM children, rule addresses, roots,
+and canonical intensions directly to this reference. The caller supplies a
+ConceptSet for each grounded leaf; missing groundings and unknown or ambiguous
+operator addresses are errors. The adapter accepts an explicit CPU snapshot
+and rejects invocation inside a native recording page, so it cannot introduce
+hidden tensor-to-host reads into the speed gate. Tests distinguish physical
+storage order from traversal order, confirm paired operation events, exercise
+shared subtrees and distinct equal-valued occurrences, and change a real graph
+membership edge while retaining identical intensions. The latter must change
+the extension without changing the intension.
+
+### Open native execution performance defect (2026-12-25 checkpoint)
+
+This checkpoint is not ready for integration. The unchanged Metal speed gate
+was stopped during prewarm after 9.5156, 14.4841, and 14.4316 words/second;
+the required steady threshold remains 290.98 words/second with zero scored
+rebuilds. These prewarm measurements are not a completed steady-state score.
+All three prewarm bricks rebuilt. No successful current speed receipt exists.
+
+A completed two-brick host profile attributes 55.626 and 56.420 seconds of
+internal time to the nested native `_run_steps`. There are 119 bounded WFF
+invocations per brick. Unlike the eager evaluator, the native page executes
+to the full node-capacity bound even after no pending application is ready.
+Operator candidates are evaluated before masking unselected results, adding
+unnecessary work inside that recurrence. Hoisting fixed-input expressions
+preserved results but did not resolve the slowdown. The profile identifies
+the recurrence as the dominant cost; it does not separately quantify each
+candidate operator or prove that dual-rail representation itself is costly.
+
+The repair must eliminate completed iterations and unnecessary operator work
+without skipping sentence WFF execution, reducing configured capacities,
+weakening assertions, or changing paired application semantics. Preserve
+inorder visitation, operand-ready application order, independent graph
+operations, and simultaneous publication of both faces. Runtime readiness
+reads have not been introduced; page construction remains host-read-free.
+The ordered CPU reference remains a semantic reference, not a substitute for
+native graph-operation parity or performance acceptance.
+
+Functional evidence: the broad repair selection passed 275/275 tests in
+`output/tests/20261225-163202-09d1dc/result.json`; after the final bfloat16
+subnormal repair, the affected native selection passed 11/11 in
+`output/tests/20261225-163514-ff705f/result.json`. These are separate runs,
+not one aggregate suite. Logs and profiles are locally retained under
+`output/benchmarks/item08-dual-rails/ordered/native-host-profile/`.
+Publishing this non-main checkpoint records unfinished work; it does not
+waive the full-suite, graph-parity, or speed requirements for integration.

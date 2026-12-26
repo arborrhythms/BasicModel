@@ -114,3 +114,44 @@ def test_ordered_graph_negation_matches_independently_projected_intension():
         expected = extend(owner, independently_projected.transpose(0, 1))[:, 0, 0]
     torch.testing.assert_close(result.extension.values, expected[live], rtol=0, atol=0)
     assert result.extension.values[:, 1].sum() > 0
+
+
+def test_actual_stm_tree_uses_same_ordered_pair_without_reconstructing_syntax():
+    from test_wff_joint_execution import fixture
+    from WffExecution import execute_stm_ordered, advance, start, root
+    from Memory import STMChunks as C
+    tree, codes, table = fixture()
+    names = torch.tensor([101, 202])
+    grounded = {at: ConceptSet(names, codes[at, :, None] * tree[C.TRUTH][0, at]) for at in (0, 1)}
+    run = execute_stm_ordered(tree, table, grounded)
+    updated, state = advance(tree, tree, start(tree), table, codes, torch.tensor([True]))
+    intension, extension, ready = root(state, updated)
+    assert ready.item()
+    assert run.visits == (0, 2, 1, 3)
+    assert run.applications == (2, 3)
+    torch.testing.assert_close(run.roots[0].intension.packed(), intension, rtol=0, atol=0)
+    torch.testing.assert_close(run.roots[0].extension.values, extension[0], rtol=0, atol=0)
+    assert run.roots[0].extension.ids.tolist() == [101, 202]
+    assert run.roots[0].graph.negated
+    with pytest.raises(ValueError, match='independently grounded'):
+        execute_stm_ordered(tree, table, {})
+
+
+def test_stm_reference_cannot_read_a_live_native_page():
+    from test_wff_joint_execution import fixture
+    from WffExecution import execute_stm_ordered
+    from MLXTraining import Page
+    tree, _, table = fixture()
+    with Page(None, resident=True), pytest.raises(RuntimeError, match='host inspection boundary'):
+        execute_stm_ordered(tree, table, {})
+
+
+def test_ordered_state_readout_preserves_independent_focused_attention():
+    from Language import IsLayer
+    from FieldLogic import align
+    a = leaf(101, [.8, .3], [.1, .2], [.9, .2])._replace(attention=torch.tensor([.25, .75]))
+    result = execute_ordered((a, OrderedNode((0,), IsLayer())), (1,)).roots[0]
+    expected_state = torch.tensor([[.9, .2, .25, .75]])
+    torch.testing.assert_close(result.graph.children[0].state, expected_state, rtol=0, atol=0)
+    torch.testing.assert_close(result.extension.values, align(expected_state), rtol=0, atol=0)
+    torch.testing.assert_close(result.intension, a.intension, rtol=0, atol=0)
