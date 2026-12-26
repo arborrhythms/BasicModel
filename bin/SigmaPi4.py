@@ -315,7 +315,11 @@ class WeightNoise(nn.Module):
 # ---------------------------------------------------------------------------
 
 def _published(layer, parameter, chart):
-    """Publish one operator per weight version. Never retain a differentiable graph."""
+    """Publish real operators only; deferred recording tensors never escape."""
+    recording = False
+    if not torch.compiler.is_compiling():
+        from torch.utils._python_dispatch import _get_current_dispatch_mode
+        recording = getattr(_get_current_dispatch_mode(), 'records_page', False)
     if getattr(layer, '_factor_learning', False) and hasattr(layer, '_local_s'):
         frame = frame_of(layer)
         def published():
@@ -330,7 +334,7 @@ def _published(layer, parameter, chart):
                           literal=chart == 'pi', projected=nonneg or (noise is not None and layer.training))
             op.local_frame = True
             return op
-        if torch.compiler.is_compiling():
+        if torch.compiler.is_compiling() or recording:
             return published()
         noise = getattr(layer, 'noise', None)
         key = (tuple((id(p), p._version, p.device) for p in frame),
@@ -342,7 +346,7 @@ def _published(layer, parameter, chart):
 
     def build():
         return Operator(layer.coefficients(), chart=chart, lazy=True, nonneg=True)
-    if (torch.compiler.is_compiling() or parameter.is_inference()
+    if (torch.compiler.is_compiling() or recording or parameter.is_inference()
             or (torch.is_grad_enabled() and parameter.requires_grad)):
         return build()
     noise = getattr(layer, "noise", None)
