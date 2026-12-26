@@ -411,7 +411,7 @@ def _tiny_canonical_model(
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore")
         model, _ = Models.BasicModel.from_config(
-            str(config), data=Models.TheData)
+            str(config), data=Models.Data())
     model.train()
     return model
 

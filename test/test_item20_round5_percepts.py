@@ -256,8 +256,14 @@ def test_native_typed_slots_and_composed_whole_keep_the_basic_member_pullback(tm
     # The pullback reaches the taught primitive properties: since
     # 077c6932c0 a new inventory starts from ignoto unless
     # ``perceptsFromIgnoto`` is false.
+    # A previous numeric lesson in the same worker used supervised data.
+    from data import TheData
+    monkeypatch.setattr(TheData, 'has_supervised_outputs', True)
+    monkeypatch.setattr(TheData, 'input_presence', False)
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8',
         concept_rows=256, part_rows=128, architecture_overrides={'perceptsFromIgnoto': False})
+    assert model.inputSpace.data is not TheData
+    assert not model.inputSpace.data.has_supervised_outputs
     model._tensor_peer_while_eager = True
     model.reconstruction_placement = 'eager'
     model._chart_compose_per_word = lambda: None

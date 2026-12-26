@@ -22482,10 +22482,12 @@ class BasicModel(BaseModel):
                     # chain view, without executing the thought again.
                     canonical = fields[row].meaning if query is None else query
                     result = replace(result, meaning=canonical)
-                    # An occurrence read above came straight from the
-                    # admitted row. A separate query or chain still needs
-                    # its own comparison against the retained proposition.
-                    if query is None and indices[row] in metadata:
+                    # A query may expand a compressed chain into working
+                    # roles. Its unchanged view still belongs to that same
+                    # occurrence, even if the stored roles differ.
+                    source = None if query is None else bindings(query).get('_query_occurrence')
+                    if ((query is None and indices[row] in metadata)
+                            or (source is not None and store.location(source) == indices[row])):
                         admitted_source = indices[row]
             occurrence = None if query is None else bindings(query).get('_query_occurrence')
             if occurrence is None and fields[row] is not None and fields[row].row_id not in (-1, 0):
