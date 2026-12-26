@@ -461,7 +461,7 @@ def audit_lowering(body):
         print('MLX lowering', lowering_counts(body), flush=True)
 
 
-def _run_steps(mx, fn, state, fixed, count, valid):
+def _run_steps(mx, fn, state, fixed, count, valid, trace=None):
     eval_every = int(os.getenv("BASICMODEL_MLX_EVAL_EVERY", "16"))
     if eval_every < 0:
         raise ValueError("BASICMODEL_MLX_EVAL_EVERY must be >= 0")
@@ -476,6 +476,8 @@ def _run_steps(mx, fn, state, fixed, count, valid):
             valid = valid & result[-1]
             i += k
             if i >= next_eval and i < count:
+                if trace is not None:
+                    trace.sample(i)
                 mx.async_eval(state, valid)
                 next_eval += eval_every
     while i < count:
@@ -484,6 +486,8 @@ def _run_steps(mx, fn, state, fixed, count, valid):
         valid = valid & result[-1]
         i += 1
         if i >= next_eval and i < count:
+            if trace is not None:
+                trace.sample(i)
             mx.async_eval(state, valid)
             next_eval += eval_every
     return state, valid
@@ -1273,9 +1277,26 @@ class NativeRuntime:
         )
         state, fixed = arrays[:width], arrays[width:]
         valid = mx.array(True)
-        state, valid = _run_steps(mx, fn, state, fixed, count, valid)
+        import DebugTrace
+        trace = DebugTrace.timing
+        packet = current()
+        next_slot = getattr(packet, 'lookahead', None)
+        if trace is not None:
+            trace.mark("scan_begin")
+        state, valid = _run_steps(mx, fn, state, fixed, count, valid, trace)
         live_arrays = tuple(state[j] for j in live)
+        if trace is not None:
+            trace.sample(count)
+            trace.mark("eval_begin")
+        # Use the final blocking submission. The worker needs only a few
+        # milliseconds and the pending slot need not live for the full scan.
+        if next_slot is not None:
+            ahead, ring = next_slot
+            ahead.submit(ring, packet.pack_layout)
         mx.eval(*live_arrays, valid)
+        if trace is not None:
+            trace.mark("eval_end")
+        evaluated = time.perf_counter()
         valid_t = _from_mlx(mx, valid)
         if valid_t.device != device:
             valid_t = valid_t.to(device, non_blocking=True)
@@ -1287,6 +1308,7 @@ class NativeRuntime:
         elapsed = time.perf_counter() - bound
         self.last_call = {
             "rebuilt": rebuild,
+            "lookahead_s": ahead.overlap(evaluated) if next_slot is not None else 0.,
             "prepare_s": bound - start,
             "execute_s": elapsed,
             "caller_execute_s": time.thread_time() - caller,

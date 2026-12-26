@@ -447,6 +447,10 @@ class Page(TorchDispatchMode):
                     op = layer._graph_matrix.op
                     samples_before[op] = getattr(op, 'sample_count', 0)
         native_scan = standalone and getattr(self.execute, 'backend', None) == 'mlx-native'
+        import DebugTrace
+        trace = DebugTrace.timing if native_scan else None
+        if trace is not None:
+            trace.mark("record_begin")
         nested = Page(None, resident=self.resident or native_scan)
         nested._fake = metadata
         with outside(), nested:
@@ -479,6 +483,8 @@ class Page(TorchDispatchMode):
                    for x, y in zip(values, ports, strict=True)):
                 raise ValueError('unstable MLX round carry')
             nested.graph.output(tuple(nested.node(x) for x in values))
+        if trace is not None:
+            trace.mark("record_end")
         if not nested.resident:
             nested.graph.eliminate_dead_code()
         inputs = {id(x): node for node, x in nested.inputs.items()}

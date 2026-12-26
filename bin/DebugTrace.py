@@ -24,6 +24,9 @@ import json
 import torch
 from torch.fx.experimental.proxy_tensor import get_proxy_mode
 
+# Timing-only diagnostics never enable the tensor-reporting hooks below.
+# The benchmark owns the buffer and drains it once, after all workers join.
+timing = None
 _sink = None
 _path = None
 

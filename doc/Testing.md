@@ -21675,3 +21675,35 @@ Quiet ArborStudio, final source: `make -o .venv/.installed-bin speed_gate` **PAS
 bricks (8,859 words in 28.46 s), zero graphs, program and MLX rebuilds, `mlx_peak_mib` 3,930.7, floor 290.98.
 `test/test_indexical_prerequisites.py`, `test_push_gate`, `test_doc_links`, `test_document_covers`,
 `test_item135_symbol_access`, `test_operation_signatures`: pass.
+
+## Checking native brick overlap on Metal
+
+Overlap is opt-in. Run two seed-1 replays from the same member streams. Use a fresh streams path
+for each pair of runs. The first invocation creates it. Both runs keep the
+gate's usual warm-up, watermarks and minimum speed.
+
+```sh
+mkdir -p output
+BASICMODEL_BRICK_OVERLAP=0 make speed_gate SPEED_GATE_ARGS='--four-cortices --member-streams output/pair.pt --parity-receipt output/serial.jsonl'
+BASICMODEL_BRICK_OVERLAP=1 make speed_gate SPEED_GATE_ARGS='--four-cortices --member-streams output/pair.pt --parity-receipt output/overlap.jsonl --timing-debug output/brick-debug.jsonl'
+cmp output/serial.jsonl output/overlap.jsonl
+```
+
+Compare all ten post-commit receipts, including brick zero. Throughput uses
+bricks 1 through 9. Only 1 through 8 have a successor in the scored set.
+The worker owns one pending CPU delivery. It prepares the lane plan, byte
+counts and pure ring and packet programs. The model thread binds the actual
+ports after publication. Recurrent recording still touches the live journal,
+draws and model state and runs on the model thread. The benchmark starts
+its brick timer at runBatch, after input staging. Consequently moving work
+from staging cannot save the entire outside-execute interval.
+
+The optional timing probe needs clang++ and the installed MLX Metal headers.
+It buffers events in memory and writes JSON lines after training. Timestamps
+are monotonic nanoseconds. Match next_prep_begin and next_prep_end to the
+current brick and use target for the delivery being prepared. Subtract
+cpu_ns only within a thread. Encoding has its own worker threads.
+Intersect the preparation window with each metal_sample interval
+(time_ns to end_ns) to check hardware overlap. Each sample covers only one
+existing command buffer per MLX submission. Gaps are unobserved. Neither
+lookahead_s nor the time inside mx.eval measures GPU busy time.

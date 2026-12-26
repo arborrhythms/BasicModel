@@ -354,6 +354,26 @@ def end(stopped: torch.Tensor, completed: torch.Tensor, count: torch.Tensor,
     return valid, used, following, next_reset, sequence
 
 
+def sentence_metadata(brick, depth, device):
+    lengths = [[len(x) for x in row] + [0]*(depth-len(row)) for row in brick.lane_texts]
+    flags = [[1+int(x) for x in row] + [0]*(depth-len(row)) for row in brick.lane_hard_eos]
+    meta = torch.tensor([x+y for x,y in zip(lengths, flags, strict=True)],
+                        device=device, dtype=torch.long)
+    return meta, max(map(max, lengths)) + 1
+
+
+def stage_sentences(page, meta, data, boundary, read, written, stopped, fault, pitch):
+    """Pure dense admission. Read and written always come from the committed ring."""
+    b, q, width = page.shape
+    r = Ring(data, boundary, read, written, None, None, None, None, fault, stopped, None, None)
+    r, ok = offer_sentences(r, page, meta[:, :q], meta[:, q:].to(boundary), written)
+    # A NUL separates even two full slots at the property and form cuts.
+    slots = (read[:, None] + torch.arange(q, device=page.device)) % q
+    source = r.data[torch.arange(b, device=page.device)[:, None], slots, :pitch]
+    source = torch.where(meta[:, :q, None] > 0, source, 0)
+    return r.data, r.boundary, r.written, ok, torch.nn.functional.pad(source, (0, max(0, pitch-width)))
+
+
 class SentenceReplay:
     """A transactional ring of independent encoded sentences per lane."""
     def __init__(self):
@@ -368,23 +388,15 @@ class SentenceReplay:
             return self._refill(page, brick)
         self.admitted = None
         b, q, width = page.shape
-        lengths = [[len(x) for x in row] + [0]*(q-len(row)) for row in brick.lane_texts]
-        flags = [[1+int(x) for x in row] + [0]*(q-len(row)) for row in brick.lane_hard_eos]
-        meta = torch.tensor([x+y for x,y in zip(lengths, flags, strict=True)],
-                            device=page.device, dtype=torch.long)
+        meta, pitch = sentence_metadata(brick, q, page.device)
         r = self.committed
         if r is None:
             r = open_ring(State((), (), ()), page[:, :, 0], page.new_zeros(b, 1, dtype=torch.long))
             r = r._replace(data=torch.zeros_like(page))
-        r, ok = offer_sentences(r, page, meta[:, :q], meta[:, q:].to(r.boundary), r.written)
-        self.pending = r, ok
-        # Keep one independent address range per slot. The extra NUL
-        # separates even two full slots at the property and form cuts.
-        pitch = max(map(max, lengths)) + 1
-        slots = (r.read[:, None] + torch.arange(q, device=page.device)) % q
-        source = r.data[torch.arange(b, device=page.device)[:, None], slots, :pitch]
-        source = torch.where(meta[:, :q, None] > 0, source, 0)
-        return torch.nn.functional.pad(source, (0, max(0, pitch-width)))
+        data, boundary, written, ok, source = stage_sentences(
+            page, meta, r.data, r.boundary, r.read, r.written, r.stopped, r.fault, pitch)
+        self.pending = r._replace(data=data, boundary=boundary, written=written), ok
+        return source
 
     def _refill(self, page, brick):
         b, q = len(page.retained), page.capacity

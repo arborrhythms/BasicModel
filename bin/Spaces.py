@@ -9448,6 +9448,7 @@ class InputSpace(Space):
         See class docstring for the operation contract.
         """
         self._sentence_slots = None
+        self._slot_surfaces = self._slot_counts = None
         self._scalar_values = None
         self._scenes = None
         self._scene_value_reading = None
@@ -9486,6 +9487,9 @@ class InputSpace(Space):
             if isinstance(inputBatch, SentenceRows):
                 host, page = inputBatch.receive()
                 self._sentence_slots = inputBatch.sentences
+                prepared = getattr(inputBatch, 'prepared', None)
+                if prepared is not None:
+                    self._slot_surfaces, self._slot_counts = prepared.surfaces, prepared.counts
                 self._last_sentences = None
                 self._host_input_slab = host
                 return page
@@ -9614,7 +9618,9 @@ class InputSpace(Space):
             return
         slots = getattr(self, '_sentence_slots', None)
         if slots is not None:
-            surfaces = [text.encode('ascii', 'replace').decode('ascii') for lane in slots for text in lane]
+            surfaces = getattr(self, '_slot_surfaces', None)
+            if surfaces is None:
+                surfaces = [text.encode('ascii', 'replace').decode('ascii') for lane in slots for text in lane]
             pitch = max(map(len, surfaces)) + 1
             used = pitch * slab.size(1)
             self._staged_delivery = slab, surfaces, used, True, used

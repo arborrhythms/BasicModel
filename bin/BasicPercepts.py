@@ -531,19 +531,25 @@ def least_of_greater(x, c, chunk=1 << 24):
     return torch.maximum(taken, kept)
 
 
-def delivery_capacity(surfaces, byte_rows):
+def surface_counts(surfaces):
+    from collections import Counter
+    counts = []
+    for surface in surfaces:
+        raw = surface.encode('utf-8', 'surrogateescape')
+        counts.append((raw, Counter(zip(raw, raw[1:]))))
+    return counts
+
+
+def delivery_capacity(surfaces, byte_rows, counts=None):
     """Count adjacent bytes in the existing delivery, before opening a packet.
 
     This is a size bound only. The native device lookup remains responsible
     for every match, including overlapping forms. No extents are staged.
     """
-    from collections import Counter
     if byte_rows is None:
         return None
-    counts = []
-    for surface in surfaces:
-        raw = surface.encode('utf-8', 'surrogateescape')
-        counts.append((raw, Counter(zip(raw, raw[1:]))))
+    if counts is None:
+        counts = surface_counts(surfaces)
     reverse = {}
     for byte, row in enumerate(byte_rows):
         if row >= 0:

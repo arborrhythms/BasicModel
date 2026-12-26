@@ -79,6 +79,19 @@ class _Delivery:
         return (self.payload if self.host is None else self.host).tolist()
 
 
+def pack_values(groups, device, *values):
+    """Only the tensor layout can be prepared before the checks arrive."""
+    failed, flags, identities = groups
+    parts = [values[0].reshape(-1)] if failed else []
+    at = failed + flags
+    if flags:
+        parts.append(torch.stack([value.to(device) != 0 for value in values[failed:at]]).long())
+    if identities:
+        parts.append(torch.stack(values[at:at+identities]))
+    parts.extend(values[at+identities:])
+    return torch.cat(parts)
+
+
 class BreakPacket:
     def __init__(self, *, eager=False):
         self.eager = eager
@@ -94,6 +107,7 @@ class BreakPacket:
         self._reports = []
         self._identities = []
         self._rollback = {}
+        self.lookahead = self.prepared_pack = self.pack_layout = None
 
     @contextmanager
     def training_brick(self, streams, device, *, queued=False):
@@ -296,18 +310,22 @@ class BreakPacket:
     def _pack(self):
         failed, flags = self._fold(), self._flags
         width = 0 if failed is None else failed.numel()
-        parts = [] if failed is None else [failed.reshape(-1)]
-        if flags:
-            parts.append(torch.stack([value.to(self.device) != 0 for value, _ in flags]).long())
         identities, self._identities = self._identities, []
-        if identities:
-            parts.append(torch.stack([identity for identity, _ in identities]))
         reports, self._reports = self._reports, []
-        parts.extend(counts for counts, _ in reports)
         self._failed, self._flags, self._was_read = None, [], True
-        if not parts:
+        values = (() if failed is None else (failed,)) + tuple(
+            value for group in (flags, identities, reports) for value, _ in group)
+        if not values:
             return
-        return _Delivery(torch.cat(parts), self.streams, width,
+        groups = (int(failed is not None), len(flags), len(identities))
+        prepared = self.prepared_pack
+        if self.lookahead is not None or prepared is not None:
+            from BrickOverlap import layout
+            self.pack_layout = groups, layout(values)
+            if prepared is not None and prepared[0] != self.pack_layout:
+                prepared = None
+        payload = prepared[1](*values) if prepared is not None else pack_values(groups, self.device, *values)
+        return _Delivery(payload, self.streams, width,
                          [raises for _, raises in flags],
                          [decode for _, decode in identities],
                          [(report.numel(), publish) for report, publish in reports])

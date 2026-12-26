@@ -27,6 +27,34 @@ class EncodedRows(list):
         return host, page
 
 
+class SentenceSlabs:
+    """Two CPU slots for fixed-width Data.stringTensor deliveries.
+
+    Used only by the single-pending native producer. By the next reuse the
+    previous transfer has crossed the MPS-to-MLX handoff fence. No event or
+    device operation belongs on the encoding thread.
+    """
+    def __init__(self, width):
+        self.width = width
+        self.slots = [None, None]
+        self.next = 0
+
+    def encode(self, rows):
+        slot = self.next
+        self.next ^= 1
+        shape = (len(rows), 1, self.width)
+        host = self.slots[slot]
+        if host is None or host.shape != shape:
+            host = self.slots[slot] = torch.empty(shape, dtype=torch.int8, device='cpu')
+        host.zero_()
+        target = memoryview(host.numpy()).cast('B')
+        for i, row in enumerate(rows):
+            raw = row.encode('ascii', 'replace')[:self.width]
+            start = i * self.width
+            target[start:start + len(raw)] = raw
+        return host
+
+
 class InputWorkers:
     """A single FIFO transfer stream joins independent lane shards in order.
 
@@ -45,8 +73,18 @@ class InputWorkers:
         self.stream = (torch.cuda.Stream(device=self.device) if self.device.type == 'cuda'
                        else None)
 
-    def _encode(self, rows):
-        return torch.stack([self.encode(item) for item in rows])
+    def _encode(self, rows, slabs=None):
+        import DebugTrace
+        trace = DebugTrace.timing
+        if trace is not None:
+            trace.mark("encode_begin", rows=len(rows))
+        if slabs is None:
+            encoded = torch.stack([self.encode(item) for item in rows])
+        else:
+            encoded = slabs.encode(rows), self.device, None
+        if trace is not None:
+            trace.mark("encode_end")
+        return encoded
 
     def _retire(self):
         host, page, ready = self.pending[0]
@@ -78,9 +116,11 @@ class InputWorkers:
         self.pending.append(delivery)
         return delivery
 
-    def submit(self, rows):
+    def submit(self, rows, *, slabs=None):
         if not rows or not all(isinstance(row, str) for row in rows):
             return rows
+        if slabs is not None:
+            return EncodedRows(rows, self.executor.submit(self._encode, tuple(rows), slabs))
         width = (len(rows) + self.workers - 1) // self.workers
         jobs = tuple(self.executor.submit(self._encode, tuple(rows[i:i+width]))
                      for i in range(0, len(rows), width))
@@ -110,15 +150,19 @@ class SentenceProducer:
         self.encode = encode
         self.bounds = bounds
         self.pending = None
+        self.deferred = False
 
-    def fill(self):
+    def fill(self, *, slabs=None):
         if self.pending is not None:
             return
         brick = self.cursor.sentence_stream_brick(self.depth, **self.bounds)
         if brick is None:
             return
         texts = [text for lane in brick.lane_texts for text in lane + ['']*(self.depth-len(lane))]
-        delivery = self.workers.submit(texts) if self.workers else texts
+        if slabs is not None:
+            delivery = self.workers.submit(texts, slabs=slabs)
+        else:
+            delivery = self.workers.submit(texts) if self.workers else texts
         self.pending = brick, delivery, self.cursor.cursor_state()
 
     def take(self, device):
@@ -128,7 +172,7 @@ class SentenceProducer:
         brick, delivery, cursor = self.pending
         self.pending = None
         # Never encode the next stage against the previous vocabulary.
-        if not self.cursor._brick_boundary():
+        if not self.deferred and not self.cursor._brick_boundary():
             self.fill()
         if self.workers:
             host, page = delivery.receive()

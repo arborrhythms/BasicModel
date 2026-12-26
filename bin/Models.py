@@ -8897,7 +8897,8 @@ class BasicModel(BaseModel):
             byte_rows = seat(delivery[1])
             if getattr(self, 'no_backprop', False):
                 from BasicPercepts import delivery_capacity
-                capacity = delivery_capacity(delivery[1], byte_rows)
+                counts = getattr(self.inputSpace, '_slot_counts', None)
+                capacity = delivery_capacity(delivery[1], byte_rows, counts)
                 slots = getattr(self.inputSpace, '_sentence_slots', None)
                 if slots is not None and capacity is not None:
                     from BasicPercepts import SlotCounts
@@ -17278,10 +17279,15 @@ class BasicModel(BaseModel):
                 'Cannot resume multi-sentence training from a mid-epoch checkpoint '
                 'without lane positions. Restart from an epoch boundary.')
         workers = None
+        ahead = None
+        overlap = (ring_training and not getattr(self, 'continuous_refill', False)
+                   and os.getenv('MODEL_COMPILE', '').lower() == 'mlx-native'
+                   and os.getenv('BASICMODEL_BRICK_OVERLAP') == '1'
+                   and getattr(getattr(self.inputSpace, '_unit_span_fn', None), '__self__', None) is None)
         if use_sentence_cursor and num_workers > 0 and self.inputSpace.reads_text:
             from InputWorkers import InputWorkers
             workers = InputWorkers(self.inputSpace.data.stringTensor, num_workers, TheDevice.get(),
-                                   model_transfer=programmed)
+                                   model_transfer=programmed or overlap)
             if not use_stream_bricks:
                 advance = sentence_next
                 def sentence_next():
@@ -17306,6 +17312,16 @@ class BasicModel(BaseModel):
                 attention_budget=self.attention_budget, rounds_per_unit=self.rounds_per_unit,
                 max_words=int(self.occurrence_capacity), word_counter=self.inputSpace.sentence_unit_count,
                 max_bytes=int(self.inputSpace.data.inputLength))
+            if overlap and workers is not None:
+                from BrickOverlap import Ahead
+                from Meronomy import percept_spans
+                span = self.inputSpace._unit_span_fn or percept_spans
+                # The worker uses an immutable cut, never a bound model method.
+                producer.bounds['word_counter'] = lambda text, cut=span: len(cut(str(text).encode('ascii', 'replace')))
+                producer.deferred = True
+                ahead = Ahead(producer, dict(unit_span_fn=span, attention_budget=self.attention_budget,
+                                             ring=True, rounds_per_unit=self.rounds_per_unit,
+                                             pack_drain=getattr(self, 'pack_drain', False)))
         prefetcher = (
             BasicModel._TickPrefetcher(
                 ds, queue_size=num_workers,
@@ -17346,6 +17362,8 @@ class BasicModel(BaseModel):
         with ExitStack() as lifetime, ctx:
             if workers is not None:
                 lifetime.callback(workers.close)
+            if ahead is not None:
+                lifetime.callback(ahead.close)
             if prefetcher is not None:
                 lifetime.callback(prefetcher.close)
             step = int(self.environment.epoch_batches_seen) * B_eff if resuming_corpus else 0
@@ -17419,6 +17437,7 @@ class BasicModel(BaseModel):
                 if use_stream_bricks:
                     from StreamBrick import build_lane_stream_plan
                     from Corpus import admit_stage
+                    prepared = ahead.take() if ahead is not None else None
                     if replay is not None:
                         delivery = producer.take(TheDevice.get())
                         if delivery is None:
@@ -17426,7 +17445,11 @@ class BasicModel(BaseModel):
                         brick, host, page, next_cursor = delivery
                         admit_stage(self, ds, brick.all_sources)
                         from InputWorkers import SentenceRows
-                        rows = SentenceRows(host, replay.stage(page, brick), brick)
+                        if prepared is not None and prepared.brick is not brick:
+                            raise RuntimeError('lookahead cursor mismatch')
+                        staged = replay.stage(page, brick) if prepared is None else prepared.stage(replay, page)
+                        rows = SentenceRows(host, staged, brick)
+                        rows.prepared = prepared
                     else:
                         brick = ds.sentence_stream_brick(
                             brick_sentences, max_words=int(self.occurrence_capacity),
@@ -17436,10 +17459,10 @@ class BasicModel(BaseModel):
                             break
                         rows = workers.submit(brick.joined_texts) if workers else brick.joined_texts
                         admit_stage(self, ds, brick.all_sources)
-                    plan = build_lane_stream_plan(brick, unit_span_fn=self.inputSpace._unit_span_fn,
-                                                  attention_budget=self.attention_budget, ring=ring_training,
-                                                  rounds_per_unit=self.rounds_per_unit,
-                                                  pack_drain=getattr(self, 'pack_drain', False))
+                    plan = prepared.plan if prepared is not None else build_lane_stream_plan(
+                        brick, unit_span_fn=self.inputSpace._unit_span_fn, attention_budget=self.attention_budget,
+                        ring=ring_training, rounds_per_unit=self.rounds_per_unit,
+                        pack_drain=getattr(self, 'pack_drain', False))
                     if replay is not None:
                         plan = replay.bind(plan)
                     inputTensor = self.inputSpace.prepInput(rows)
@@ -17472,6 +17495,13 @@ class BasicModel(BaseModel):
                     self._active_stream_budget = plan.round_bound
                     self._last_stream_completed = None
                     self._packed_replay = replay
+                    if ahead is not None:
+                        packet = self.environment.packet
+                        packet.prepared_pack = prepared.packet if prepared is not None else None
+                        if (not producer.cursor._brick_boundary()
+                                and (not max_batches or max_batches < 0 or batches_run + 1 < max_batches)
+                                and (global_max is None or self.environment.train_batches_seen + 1 < global_max)):
+                            packet.lookahead = ahead, replay.pending[0]
                     try:
                         result, _ = self.runBatch(
                             train=training, batchNum=step,
@@ -17495,6 +17525,8 @@ class BasicModel(BaseModel):
                                 producer.publish(next_cursor, brick, accepted)
                         raise
                     finally:
+                        if ahead is not None:
+                            packet.lookahead = packet.prepared_pack = None
                         self._packed_replay = None
                         self._curriculum_generated_questions = False
                         self._active_stream_plan = None
