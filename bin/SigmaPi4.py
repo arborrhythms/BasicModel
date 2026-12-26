@@ -1133,6 +1133,20 @@ class SparsePi4(SparsePiLDU):
         return len(to_remove)
 
 
+def _certify_endpoints(recovered, weights, target):
+    """Correct solve roundoff only when both observed piles certify it.
+
+    A restricted solve can lose multiple ulps. Do not guess their number
+    or snap a fractional solution that already satisfies the equations.
+    """
+    def matches(x):
+        projected = F.linear(x.float().movedim(0, -1), weights).movedim(-1, 0)
+        return (projected == target).all(0, keepdim=True)
+
+    endpoint = recovered.round()
+    return torch.where(matches(endpoint) & ~matches(recovered), endpoint, recovered)
+
+
 class SparseSigma4(SelectedSigma):
     """Solve-free 4-value drop-in replacement for :class:`Layers.SelectedSigma`.
 
@@ -1542,12 +1556,7 @@ class SparseSigma4(SelectedSigma):
                 # The bounded numeric sensor includes exact off/on states.
                 # Certify a discrete solution against BOTH observed piles
                 # before replacing any roundoff from the restricted solve.
-                nearest = recovered.round()
-                endpoint = torch.where((recovered - nearest).abs() <= torch.finfo(recovered.dtype).eps,
-                                       nearest, recovered)
-                check = F.linear(endpoint.float().movedim(0, -1), w).movedim(-1, 0)
-                exact = (check == target).all(0, keepdim=True)
-                recovered = torch.where(exact, endpoint, recovered)
+                recovered = _certify_endpoints(recovered, w, target)
             return recovered
 
         with torch.autocast(a.device.type, enabled=False):

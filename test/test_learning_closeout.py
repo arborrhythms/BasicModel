@@ -72,3 +72,15 @@ def test_local_lexical_competition_changes_only_a_losing_whole():
     assert (after != sigma.value).nonzero().flatten().tolist() == [2]
     step._separate_lexical_reads(owner, changes)
     assert torch.equal(after, changes[sigma.value])
+
+
+def test_certified_numeric_endpoints_require_both_piles_and_keep_exact_fractions():
+    from SigmaPi4 import _certify_endpoints
+    # The first pile alone cannot distinguish (1, 0) from (.75, .25).
+    matrix = torch.tensor([[1., 1.], [1., 0.]])
+    exact = torch.tensor([[1., .75], [0., .25]])
+    approximate = exact.clone()
+    approximate[0, 0] -= 3 * torch.finfo(torch.float32).eps
+    assert torch.equal(_certify_endpoints(approximate, matrix, matrix @ exact), exact)
+    # An underdetermined but already exact fractional reading stays put.
+    assert torch.equal(_certify_endpoints(exact, matrix[:1], matrix[:1] @ exact), exact)
