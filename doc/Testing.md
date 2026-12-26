@@ -21897,3 +21897,110 @@ The focused strict reconstruction and runtime run passed 206/206
 Metal regression run passed 201/201 (`20261226-024615-ebebdd`).
 The earlier broader check (`20261226-020250-98181d`) had 234 passes
 and three pre-existing slow-test skips.
+
+## Unary generation and structural wholes closeout (2026-12-26)
+
+Branch `codex/unary-rail-closeout` starts at `origin/main` commit
+`b03d89b7c7`. The comparison uses the 85 distinct failing node IDs in
+`20261226-014610-57df6e`. Its 44 direct traceback matches included all six
+setup errors. Eight of the other 41 also reached the same dispatch through
+compiled loops. They stay in the original 41 for counting.
+
+| Bounded CPU run | Cases | Passed | Call failures | Errors | Skipped | xfailed | xpassed | Original 44 passed | Other 41 passed |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `fee457b29e` | 9,780 | 9,352 | 79 | 6 | 334 | 7 | 2 | 0 | 0 |
+| `d176c2446e` | 9,794 | 9,443 | 14 | 0 | 328 | 7 | 2 | 44 | 29 |
+| `26326d648d` | 9,794 | 9,439 | 18 | 0 | 328 | 7 | 2 | 44 | 29 |
+
+Both branch runs used `make -o .venv/.installed-bin test` with the existing
+environment, default structural wholes, three ordinary CPU workers and
+the large-case phase. Counts use distinct node IDs. The two local MNIST
+CSVs made six previously skipped cases runnable. The first run was
+`20261226-045804-4622d2`. The final run was `20261226-054004-ccc6c5`
+and completed in 2,279.9 s with runner exit 1.
+No skip, expected-failure mark, selected seed, tolerance or gate changed.
+
+### What changed
+
+* `80518bf8b5` generates ordinary operators independently on POS and NEG.
+  Code negation exchanges them once. A graph caller receives the projected
+  result. Its reverse cannot recover discarded NEG and reports unavailable.
+  The proposal scorer also projects its recomposition. STM split keeps the
+  packed pair and applies a seated lexical reference only to the graph-facing
+  rail. `681847ad8a` ports older single-code fixtures to those contracts.
+* `897767b359` keeps sustained sensory pressure on the existing stroke.
+  The two naming cases and the alternation case no longer repeat a word at
+  successive offsets. Unpainted CPU answer noise retains its original page
+  width, avoiding a one-ULP change from padding. Metal still batches pages.
+* `d176c2446e` keeps the CPU linear field coefficients and opposing sums
+  wide through cancellation. Small input columns produced coefficients
+  above 100,000 and float32 updates below one ULP. Widening just the sums
+  still lost updates. The three XOR cases and the separate stack certificate
+  passed with their original bars.
+* On the first sweep, MNIST `[True]` compared a bfloat16 loss of 2.0
+  with a float32 loss of 2.0025773. The captured failure reproduced on
+  both the base and branch under CPU autocast. Both passed in float32.
+  `f1a17a77e9` keeps the plain CPU answer projection and its local witness
+  at parameter precision. The captured failure and all three fresh MNIST
+  file tests passed. `26326d648d` gives the dequeue test the same explicit
+  return links as its neighboring visualization test. Otherwise a random
+  nonpositive inverse can leave row 14 dark even when the root advances.
+  All exact row, order and identity assertions remain. This only covers
+  nominated links. The final sweep still found an unlinked singleton.
+
+### Verification
+
+The direct unary replay passed **44/44**. The separate 41-case replay on
+`d176c2446e` passed 30 and failed 11. Dequeue passed in isolation and
+failed in that revision's full run. Only the final row above determines
+the final full-suite counts. The eleven-file CPU selection passed
+**423/423** on `26326d648d` in 231.85 s. It covered Item 0.8 state, NOT,
+tetralemma leaves, operator catalogue, projection, root execution, operator
+writes, tree evaluation, native opening, option credit and document links.
+
+The unchanged Metal speed gate passed at **317.30 words/s**, 8,859 words
+in 27.9203 s across nine steady bricks, zero program rebuilds and zero MLX
+rebuilds. The age gate passed at **1.00** with one word 8/8, form recognition
+8/8 and echo 19/19. The next barrier remains in Item 0.5.
+
+### Failure analysis
+
+These are observations from the branch runs. A failed learning bar alone
+does not identify a unique parameter or establish a regression.
+
+| Case | Diagnosis and ownership |
+|---|---|
+| `test_forgetting` unforced turnover | Sleep reports 8 before, 8 protected, 0 relations dropped, no cutoff. The pressure target of 6 cannot override retained references. Decide whether this fixture should supply evictable heads or permit wholly protected documents. |
+| `test_item135_sentence_loop` grammar through done | The selected second transition was adjacent in episode zero. Its minimum legal successor Q was 0, so online credit correctly added 0 to 1/64. A later successor was positive. A strict increase on every transition assumes a positive initial Q floor. |
+| `test_item13_opening_transitions` linear and Sigma/Pi | Training and fresh fields matched exactly. The two intensity cues were distinct but only 0.0033 and 0.0092 apart in the two diagnostic runs. Both missed nearest-partner ranking on the training fields themselves after 8,192 updates. This is a shared predictor fit problem before generalization. |
+| `test_item14_tree_operators` dequeue | The roots advanced correctly. The captured row 14 was a singleton with no brought concept. Its decoded strength was exactly zero, so the attended set was empty. The saved hash order and streams reproduced this on both revisions. Decide whether the fixture must supply whole-word roots or the inverse must support arbitrary singleton leaves. |
+| `test_item17_code` concept discrimination | The first-Pi and order-zero signed responses do not always rank the nominated form highest. The final run distinguished 12/13, a separate run 9/13 and another all 13. This depends on the initial concept mapping. |
+| `test_item17_echo` two words | Teacher stopped at age 1.00 with Felix 10/11. The 1.75 student was unavailable before the test body. Deferred to Item 0.5. |
+| `test_item17_word_from_concept` inverse | The expected concept was present, but the field inverse materialized a different surface. The failure occurs after admission, at reconstruction. |
+| `test_item17_word_said_back` command | The supplied reading reached the command, but both affirmative answers emitted the shared verb “say” rather than the requested objects. The silent controls stayed silent. Request and referent learning belongs to Item 0.5. |
+| `test_item18_expect` omitted word | The earlier cue is present and the hidden row is absent as required. Its predicted positive pole ties the strongest other absent row after 200 presentations. The predictor has no positive ranking margin. |
+| `test_learned_legality` words left | The standalone Sigma/Pi policy receives a nonzero encoder gradient but ends with the same look probability (0.190988) on both rows. It lacks the production rule owner and uses the standalone policy head. The two cues remain indistinguishable at the head. |
+| `test_reading_curriculum` shared work | The old comparison reader charged `space-read` for a selected space. That call was removed in `b35a4bd316`. The single reader produces an answer with no such selection and the meters remain empty. Decide which actual operation should own this charge before introducing a new budget cost. |
+| `test_item17_reading_memory` repeated word | The first branch sweep lost the second byte of each “is” in the eight-repeat surface after the occurrence checks passed. The same captured failure returned the identical NUL-padded surface on `b03d89b7c7` and `d176c2446e`. This predates the branch. |
+
+The repeated-word case passed in the final sweep. The first eleven rows
+account for the twelve outstanding cases from the 41 (the two opening
+predictors share a row). The other six final failures were outside the
+original 85. All six also failed on the pinned base in diagnostic comparisons.
+Replays used the failed cases' stored streams and did not replace suite results.
+
+| Additional failures | Evidence on the base and branch |
+|---|---|
+| `test_item11_age100_echo_forms` silent candidates | The order-zero inverse selected row 1 for row 0 after undoing the shared divisor. The divisor check passed. |
+| `test_item14_parthood_imagine` own words and harness parity (2) | One weakly lit member cleared the world's admission threshold of 0.5 but missed unit activity by 0.0305274. The same magnitude separated harness and loop. Both reproduced with the recorded process hash order. |
+| `test_item20_round5_percepts` typed slots and `test_output_synthesis` order independence (2) | Sentence commit reached `ThoughtStream.write` with multiple roles and no admissible semantic chain or checked binding. Both stopped before their intended assertions. The typed-slot case passed alone on both checkouts and failed on both with worker 041's 147 selectors in order. The order-independence failure reproduced alone. |
+| `test_output_synthesis` numeric field inverse | The identity round trip incurred squared error 3.552713678800501e-15 on both revisions. The assertion requires exact zero. |
+
+The eight Item 0.8 files passed **245/245** inside the final sweep.
+All eleven closeout files passed **423/423** there too. Item 0.8 is ready
+for Done. The experimental paired interpreter remains separate. Item 0.9
+has a green unary boundary and an outstanding repository-wide CPU gate.
+The protection, initial Q, singleton visualization and work-meter contracts
+above need decisions. The other red learning and inverse cases need
+further investigation. The evidence does not establish any new branch-only
+failure.
