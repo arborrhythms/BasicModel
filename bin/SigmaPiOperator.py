@@ -578,7 +578,14 @@ class Operator:
     @property
     def triple(self):
         if self._triple is None:
-            self._triple = factors(self.weight)
+            # Forming the Gram matrix squares the condition number.
+            # Accumulate the lazy CPU factorization in double precision,
+            # then publish in the operator's working dtype. A published
+            # learning frame and the Metal path never pass through this cast.
+            if self.weight.device.type == 'cpu' and self.weight.dtype == torch.float32:
+                self._triple = tuple(x.float() for x in factors(self.weight.double()))
+            else:
+                self._triple = factors(self.weight)
         return self._triple
 
     @property

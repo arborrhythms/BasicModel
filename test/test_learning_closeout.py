@@ -142,3 +142,18 @@ def test_bind_without_a_witness_leaves_a_working_request():
                  role_refs=(None, ('sym', 42), None), sentence_kind='relation',
                  role_mask=torch.ones(3, dtype=torch.bool))
     assert write(model, request, row=0) is None
+
+
+def test_lazy_literal_inverse_preserves_close_directions():
+    from SigmaPiOperator import Operator
+    # A measured Pi bank. Squaring its condition number in the row Gram
+    # lost 2.53e-5 in the inverse even though every mode was retained.
+    bank = torch.tensor([
+        [.148169801, .103179492, .0523463041, .0802852511, .0303212535, .0856978744],
+        [.107909597, .0937244818, .102841936, .0853321627, .0273559764, .0828358382],
+        [.0394206867, .114334390, .0756644234, .0194632821, .152871832, .0982453376],
+        [.0688398629, .0860885605, .0988222584, .0946045369, .0823710859, .0692736730],
+    ], dtype=torch.float32)
+    op = Operator(bank, chart='pi', nonneg=True, lazy=True)
+    torch.testing.assert_close(op.M, torch.linalg.pinv(bank.double()).float())
+    torch.testing.assert_close(op.M, torch.linalg.pinv(bank))
