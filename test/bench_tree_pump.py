@@ -203,8 +203,14 @@ def main(native=None, warming=False):
                         help='lower the recurrent round only, with eager admission and commit')
     parser.add_argument('--prewarm-native', action='store_true',
                         help='admit the scan layouts on a disposable student before timing a fresh run')
+    parser.add_argument('--timing-debug', type=Path,
+                        help='Buffer CPU events and Metal command-buffer samples until the replay ends')
+    parser.add_argument('--parity-receipt', type=Path,
+                        help='Write post-commit RNG and FIFO receipts outside the timed region')
     parser.add_argument('--member-streams', type=Path, help='Record or replay independent member RNG states for paired trials')
     args = parser.parse_args()
+    if args.timing_debug and (args.assess_every is not None or os.getenv("MODEL_COMPILE") != "mlx-native"):
+        parser.error("--timing-debug requires an uninterrupted mlx-native training run")
     # Patch exactly once per actual run. With native prewarming, the
     # rehearsal records the paired streams and measurement reopens them.
     if args.member_streams is not None and (not args.prewarm_native or native is not None):
@@ -660,6 +666,29 @@ def run(args, parser, native, warming):
                               staticmethod(timed(ConceptualSpace.strongest_concept, rounds_only=True)))
                 for name in ('field', 'order_fields'):
                     patch.setattr(FieldPi, name, staticmethod(timed(getattr(FieldPi, name), rounds_only=True)))
+            trace = None
+            if args.timing_debug and not warming:
+                import DebugTrace
+                from brick_timing import Timing
+                trace = Timing(args.timing_debug)
+                patch.setattr(DebugTrace, 'timing', trace)
+            if (args.parity_receipt or trace is not None) and not warming:
+                import hashlib
+                from LocalLearning import LocalLearningSession
+                commits = []
+                commit = LocalLearningSession.commit
+
+                def checked_commit(session, *a, **kw):
+                    if trace is not None:
+                        trace.mark("commit_begin")
+                    value = commit(session, *a, **kw)
+                    if trace is not None:
+                        trace.mark("commit_end")
+                    commits.append(len(results))
+                    return value
+                patch.setattr(LocalLearningSession, 'commit', checked_commit)
+                if args.parity_receipt:
+                    args.parity_receipt.write_text('')
             orig = BasicModel.runBatch
             results = []
             previous = last_event = None
@@ -733,11 +762,14 @@ def run(args, parser, native, warming):
                 process_start = time.process_time()
                 thread_start = time.thread_time()
                 start = time.perf_counter()
+                if trace is not None:
+                    trace.brick = len(results)
+                    trace.mark("brick_begin")
                 packets = owner.environment.packet.enqueued
                 if args.host_profile:
                     import cProfile
-                    trace = cProfile.Profile()
-                    with trace:
+                    profile = cProfile.Profile()
+                    with profile:
                         result = orig(owner, *a, **kw)
                 else:
                     result = orig(owner, *a, **kw)
@@ -746,6 +778,9 @@ def run(args, parser, native, warming):
                     end.record()
                 _sync(device)
                 finished = time.perf_counter()
+                if trace is not None:
+                    trace.mark("brick_end")
+                    trace.collect()
                 wall = finished - start
                 thread_cpu = time.thread_time() - thread_start
                 process_cpu = time.process_time() - process_start
@@ -773,7 +808,7 @@ def run(args, parser, native, warming):
                     calls=dict(calls), exclusive_ms={k:round(v*1000,2) for k,v in counters.items()})
                 if args.host_profile:
                     args.host_profile.mkdir(parents=True, exist_ok=True)
-                    trace.dump_stats(str(args.host_profile / f'brick-{len(results)}.prof'))
+                    profile.dump_stats(str(args.host_profile / f'brick-{len(results)}.prof'))
                 if args.audit_critic:
                     critic_history[0], report['critic'] = audit_critic(model, critic_history[0])
                 if args.audit_retention:
@@ -795,7 +830,7 @@ def run(args, parser, native, warming):
                     if 'execute_s' in runtime.last_call:
                         report['outside_execute_s'] = wall - runtime.last_call['execute_s']
                 if args.host_profile:
-                    report['host_inclusive'] = host_shares(trace, report.get('outside_execute_s', wall))
+                    report['host_inclusive'] = host_shares(profile, report.get('outside_execute_s', wall))
                 if args.profile_submit:
                     report['exclusive_thread_ms'] = report.pop('exclusive_ms')
                 if stream and (owner._active_stream_plan.refill_until or args.continuous_refill):
@@ -846,6 +881,15 @@ def run(args, parser, native, warming):
                     elif reference:
                         prior = reference[len(results)]
                         report['replay_differences'] = {k: prior[k] for k in metrics if prior[k] != metrics[k]}
+                if args.parity_receipt and not warming:
+                    def digest(state):
+                        return hashlib.sha256(state.cpu().numpy().tobytes()).hexdigest()
+                    receipt = {k: report[k] for k in ('brick', 'words', 'input_reconstruction', 'lane_counts')}
+                    receipt.update(commits=list(commits), cpu=digest(torch.get_rng_state()),
+                                   mps=digest(torch.mps.get_rng_state()) if device.type == 'mps' else None,
+                                   sources=context['brick'].all_sources if stream else None)
+                    with args.parity_receipt.open('a') as out:
+                        print(json.dumps(receipt), file=out)
                 results.append(report)
                 print("TREE", json.dumps(report), flush=True)
                 if gap_dir is not None and len(results) % args.bricks:
@@ -886,7 +930,11 @@ def run(args, parser, native, warming):
                             if gap is not None:
                                 gap.disable()
             if args.assess_every is None:
-                train()
+                try:
+                    train()
+                finally:
+                    if trace is not None:
+                        trace.close()
             else:
                 from Teacher import Teacher
                 Teacher.track_reading(model, train, results, every=args.assess_every, size=args.batch_size,
