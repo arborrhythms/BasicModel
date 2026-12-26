@@ -60,7 +60,11 @@ def test_negation_agrees_across_meaning_field_and_layer_forms(meaning_blocks,lan
     form=torch.tensor([.1,.2,.3,.4])
     code=torch.cat((form,pair[:1].expand(4),pair[1:].expand(4)))
     result=cls(representation='code')(code)
-    torch.testing.assert_close(result[:4],1-form if operation=='not' else form)
+    if operation == 'not':
+        from Intensions import Intension
+        torch.testing.assert_close(result, Intension(torch.zeros_like(code), code))
+        return
+    torch.testing.assert_close(result[:4], form)
     torch.testing.assert_close(result[4:],torch.cat((expected[:1].expand(4),expected[1:].expand(4))))
 
 def test_surface_projects_and_recovers_right_meaning(meaning_blocks):

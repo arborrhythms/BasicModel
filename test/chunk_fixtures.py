@@ -347,7 +347,8 @@ def record(f,tree,*,frames=(),dummy_binds=(),branch_binds=(),bind_targets=None,n
                 point, reference = resolve_order(operands[:, :1], native, source-1, types)
                 operands = torch.cat((point, operands[:, 1:]), 1)
                 refs[:, 0] = reference[:, 0]
-            result = f.operation(rule).compose(*(operands[:,i] for i in range(arity))).reshape(1,-1)
+            from Intensions import collapse_edge
+            result = collapse_edge(f.operation(rule).compose(*(operands[:,i] for i in range(arity)))).reshape(1,-1)
         stamps = chunks.stack_view(stm)[2][0,:arity].tolist()
         referent_row = None
         if bind:

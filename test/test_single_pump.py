@@ -462,6 +462,7 @@ def test_deposit_reinitializes_recycled_leaf_and_preserves_other_streams():
             continue
         assert torch.equal(field[0, 0], dirty[i][0, 0])
         expected = {chunks.BUFFER: value[0], chunks.IDENTITY: 19, chunks.NAMED: 1,
+                    chunks.INTENSION: torch.stack((value[0], torch.zeros_like(value[0])), -1),
                     chunks.READ: 4, chunks.RECENCY: 1,
                     chunks.STATE: torch.tensor([0., 0., 1., 0.])}.get(i, clean[i][0, 1])
         assert (field[0, 1] == expected).all()

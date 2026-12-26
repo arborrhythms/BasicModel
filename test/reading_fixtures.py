@@ -102,7 +102,8 @@ def record_reading(language, entry):
         arguments = [value.reshape(1,1,-1) for value,_ in operands]
         if field_bind:
             arguments.append(torch.zeros_like(arguments[0]))
-        result = operations[kind, local].compose(*arguments).reshape(-1)
+        from Intensions import collapse_edge
+        result = collapse_edge(operations[kind, local].compose(*arguments)).reshape(-1)
         head = getattr(rule, 'head_role', 0)
         if not head and name in ('lower', 'bind', 'surface', 'preposition'):
             head = 2

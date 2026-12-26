@@ -111,7 +111,9 @@ class SentenceFixture:
             actions.append((1 if len(children) == 2 or field_bind else 2, local, -1))
             if field_bind:
                 values = (*values,torch.zeros_like(values[0]))
-            return self.operation(catalog[local]).compose(*(v.reshape(1, 1, -1) for v in values)).reshape(-1)
+            from Intensions import collapse_edge
+            point = self.operation(catalog[local]).compose(*(v.reshape(1, 1, -1) for v in values))
+            return collapse_edge(point).reshape(-1)
         root = visit(tree)
         count = len(leaves)
         stop = len(self.binary) + len(self.unary)

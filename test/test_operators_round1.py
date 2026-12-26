@@ -107,7 +107,9 @@ def test_pole_operators_preserve_identity_and_keep_both_and_neither():
                                                             torch.maximum(p[:, 1], q[:, 1])), -1))
     assert not torch.equal(conjunction(p, q), conjunction(negate(p), q))
     code = torch.tensor([[.6, .2, .3]])
-    assert torch.equal(NotLayer()(code), 1 - code) and torch.equal(NonLayer()(code), code)
+    from Intensions import positive
+    assert torch.equal(NotLayer()(code).packed(), positive(code).swapped().packed())
+    assert torch.equal(NonLayer()(code), code)
 
 
 @pytest.mark.parametrize('attribute', ['footprintReads', 'footprintWrites'])
