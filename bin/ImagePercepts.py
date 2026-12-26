@@ -210,7 +210,8 @@ def _identified_pixels(model, field, place, levels):
                                     observed=torch.ones(shape, device=place.device, dtype=torch.bool))
             bank = replace(bank, rows=tuple(rows), codes=codes)
             values = basic.read_values(bank)[:, :, 0].reshape(len(rows), B, E, 2)
-            expected = owner.order_zero_field(values, rows, seats)
+            # The opening's own read: its divider included, and no step back.
+            expected = owner._read_percept_lanes(values, rows, seats, publish=False, keep=False, present_only=True)
             expected = expected * valid[..., None, None]
             if projection is not None:
                 caps = owner._field_caps()

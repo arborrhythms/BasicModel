@@ -204,8 +204,11 @@ def test_5_two_rounds_of_act_in_a_row_give_attention_different_inputs_on_the_sec
 def test_6_attention_decides_on_the_rounds_encoding_alone_and_the_pump_asks_no_look(tmp_path, monkeypatch):
     """In a sentence's own pump Attention decides each round on the shared
     encoding of the cognitive state and the STM tree alone (check 1), and
-    writes nothing beside its choice. Its units read the very encoding the
-    round carries. The pump has read its own percept window by then: the
+    writes nothing beside its choice. The round's reader (the Summit's
+    Attention Cortex since f05458add0, Attention's own units under the legacy
+    reader) reads the very encoding the round carries, and what it made of it
+    is what the choice is scored from. The pump has read its own percept
+    window by then: the
     percepts' seats of that encoding are empty, and ``look``'s network
     forms no request."""
     tmp_path.mkdir(parents=True, exist_ok=True)
@@ -215,22 +218,25 @@ def test_6_attention_decides_on_the_rounds_encoding_alone_and_the_pump_asks_no_l
     try:
         attention, reader, shared = model.attention.network, model.inputSpace.look_network, model.shared_encoding
         assert attention.encoding is shared
-        encodings, decisions, unit_inputs, looks = [], [], [], []
-        encode, decide, units, look = shared.forward, attention.decide, attention.units, reader.look
+        encodings, decisions, reads, looks = [], [], [], []
+        cortex = attention.cortex
+        assert cortex is not None and not cortex.incremental
+        encode, decide, summit, look = shared.forward, attention.decide, cortex.forward, reader.look
 
         def spied_encode(*args, **kwargs):
             out = encode(*args, **kwargs)
             encodings.append((args, kwargs, out))
             return out
 
-        def spied_decide(encoded, *args, **kwargs):
-            out = decide(encoded, *args, **kwargs)
-            decisions.append((encoded, out))
+        def spied_decide(encoded, stm, phase=None, hidden=None, contact=None):
+            out = decide(encoded, stm, phase, hidden, contact)
+            decisions.append((encoded, hidden, out))
             return out
 
-        def spied_units(encoded):
-            unit_inputs.append(encoded)
-            return units(encoded)
+        def spied_summit(world, mind, encoded, *args, **kwargs):
+            hidden = summit(world, mind, encoded, *args, **kwargs)
+            reads.append((encoded, hidden))
+            return hidden
 
         def spied_look(encoded, rows=None):
             looks.append(rows)
@@ -238,16 +244,16 @@ def test_6_attention_decides_on_the_rounds_encoding_alone_and_the_pump_asks_no_l
 
         monkeypatch.setattr(shared, 'forward', spied_encode)
         monkeypatch.setattr(attention, 'decide', spied_decide)
-        monkeypatch.setattr(attention, 'units', spied_units)
+        monkeypatch.setattr(cortex, 'forward', spied_summit)
         monkeypatch.setattr(reader, 'look', spied_look)
         model.understand(model.inputSpace.prepInput(["alpha beta"]))
-        assert decisions and len(encodings) == len(unit_inputs) == len(decisions)
-        for (args, kwargs, made), read, (encoded, out) in zip(encodings, unit_inputs, decisions, strict=True):
+        assert decisions and len(encodings) == len(reads) == len(decisions)
+        for (args, kwargs, made), (read, seen), (encoded, hidden, out) in zip(encodings, reads, decisions, strict=True):
             # The encoding is of the cognitive state and the tree, without the percepts.
             state, tree = args
             assert isinstance(state, CognitiveState) and tree is not None
             assert kwargs['include_percepts'] is False and set(kwargs) == {'include_percepts', 'leaf'}
-            assert made is encoded and read is encoded and out.encoded is encoded
+            assert made is encoded and read is encoded and out.encoded is encoded and hidden is seen
             assert not bool(encoded.percepts.any())
             assert not hasattr(out, 'percepts')
         assert not looks

@@ -1482,3 +1482,39 @@ def test_ring_reuses_bank_without_learning_an_extra_read():
         count = 2 + int(i != 0)
         assert op.sample_mass == count
         assert torch.equal(op.samples[0][0], torch.full((2, 2), float(count)))
+
+
+def test_recording_collects_only_what_it_made():
+    """While a brick is recorded the collector leaves alone what lived
+    before it, still frees a cycle the recording made, and is as it was
+    afterwards (``MLXTraining.recording_only``)."""
+    import gc
+    import weakref
+    from MLXTraining import recording_only
+
+    class Cell:
+        pass
+
+    def cycle():
+        a, b = Cell(), Cell()
+        a.other, b.other = b, a
+        return weakref.ref(a)
+
+    was = gc.isenabled()
+    gc.enable()
+    try:
+        old = cycle()
+        with recording_only():
+            assert not gc.isenabled() and gc.get_freeze_count() > 0
+            new = cycle()
+            gc.collect()
+            assert new() is None and old() is not None
+        assert gc.isenabled() and gc.get_freeze_count() == 0
+        gc.collect()
+        assert old() is None
+        gc.disable()
+        with recording_only():
+            pass
+        assert not gc.isenabled()
+    finally:
+        gc.enable() if was else gc.disable()

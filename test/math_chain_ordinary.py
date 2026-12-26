@@ -45,7 +45,10 @@ def stage(model, documents):
     data.math_chain_documents = {'train': documents}
 
 
-def train_documents(model, documents, folder, *, epochs=1, after=None, episode=None):
+def train_documents(model, documents, folder, *, epochs=1, after=None, episode=None, kept=True):
+    """``kept``: whether each closing holds a row of LTM. Training by itself
+    writes none (24b7ef65c8), so a caller that takes no ``remember`` says
+    ``False`` and its observations read the field's own meaning."""
     from MathChainTraining import present
     from ThoughtReferences import open_slots, bindings
     stage(model, documents)
@@ -67,10 +70,11 @@ def train_documents(model, documents, folder, *, epochs=1, after=None, episode=N
             for row, source in enumerate(rows):
                 field = fields[row]
                 index = store.location(field.row_id)
-                assert index is not None, 'ordinary closing was not committed'
-                value = store.meaning_of(index)
+                assert (index is not None) == kept, (
+                    'ordinary closing was not committed' if kept else 'training wrote an unremembered clause')
+                value = store.meaning_of(index) if kept else field.meaning
                 observations.append(dict(epoch=observer.context['epoch'], source=source,
-                    row_id=field.row_id, address=store.occurrence_of(index),
+                    row_id=field.row_id, address=store.occurrence_of(index) if kept else None,
                     open=open_slots(value), forward=bindings(value).get('_forward_references', ()),
                     episode=row in episodes,
                     query_open=() if field.query is None else open_slots(field.query)))

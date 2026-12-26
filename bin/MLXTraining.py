@@ -4,7 +4,7 @@ The scan backends leave opening and checked publication eager. The
 whole-brick backends record both around a single recurrent submodule.
 The host still owns address admission, validation and durable writes.
 """
-from contextlib import nullcontext
+from contextlib import nullcontext, contextmanager
 from functools import lru_cache
 import hashlib
 import operator
@@ -748,6 +748,28 @@ class Page(TorchDispatchMode):
             target[slices].copy_(value[slices])
 
 
+@contextmanager
+def recording_only():
+    """Collect, while a brick is recorded, only what the recording made.
+
+    A resident brick's recording makes some hundred thousand short-lived
+    Python objects beside the model's millions. Each full collection during
+    it, and the one at its publication boundary (:meth:`Page.flush`), walked
+    them all: about 1.3 s of a 6 s brick. What lived before the page is set
+    aside until it closes, and automatic collection waits for the boundary.
+    """
+    import gc
+    collecting = gc.isenabled()
+    gc.disable()
+    gc.freeze()
+    try:
+        yield
+    finally:
+        gc.unfreeze()
+        if collecting:
+            gc.enable()
+
+
 def run(model, call):
     packet = model.environment.packet
     if not (model.no_backprop
@@ -795,7 +817,7 @@ def run(model, call):
         packet.mlx_page = page
     packet.mlx_scan = page
     try:
-        with accelerator_rules(), page if whole else nullcontext():
+        with accelerator_rules(), recording_only() if whole else nullcontext(), page if whole else nullcontext():
             result = model._run_batch_once(**call)
             if not page.modules and getattr(page.execute, 'backend', None) == 'inductor-round':
                 raise RuntimeError('training did not reach the compiled round')

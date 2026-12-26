@@ -668,6 +668,7 @@ presentation.
 | `chunkPromotionMinLength` (PartSpace) | `Spaces.py` (PS init) | `2` | Radix chunk promotion: minimum chunk length. |
 | `demuxed` (InputSpace) | `Models.py` (`_make_perceptual_space`) | `false` | Routes what/where/when through the demuxed `ModalSpace` composite instead of the muxed PartSpace. Not in the schema. |
 | `lrScale` (OutputSpace) | `Models.py` (`getOptimizer`) | `1.0` | Puts OutputSpace params in their own Adam group at `learningRate * lrScale`. |
+| `readout` (OutputSpace) | `Spaces.py` (`FieldReadout`), `LocalLearning.py` (`numeric_target`) | `lanes` | `lanes`: the field readout has one weight for each of a concept's two lanes. `linear`: one weight on the concept's value (for less against), so the output only adds concepts and a function such as XOR has to be learned as a concept. |
 | `definitionFreeSize` (ConceptualSpace) | `Spaces.py` (CS init) | `2` | Symbols a concept's definition may use for free (genus + differentia); the rank-ordered soft-L0 penalizes only surplus ranks. |
 | `lbgThreshold` (WholeSpace) | `Spaces.py` (`maybe_split_property_row`, `Reset`; CS init) | `0.125` | A property row divides when the squared length of its stored centroid is above this. Also the default of `admissionRadius`, `sqrt(lbgThreshold)`. |
 | `lbgMinCount` (WholeSpace) | `Spaces.py` (`maybe_split_property_row`, `Reset`) | `8` | The decayed count of observations a property row needs before it may divide. |

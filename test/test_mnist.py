@@ -46,11 +46,27 @@ def test_real_mnist_subset_trains_one_short_batch(tmp_path, monkeypatch, ergodic
         optimizer=model.getOptimizer(lr=.001)
         raw,target=next(iter(data.TheData.data_loader(split='train',num_streams=2)))
         batch=model.inputSpace.prepInput(raw),model.outputSpace.prepOutput(target)
-        before=[p.detach().clone() for g in optimizer.param_groups for p in g['params']]
+        # The session holds no parameter group: local proposals teach the
+        # model's own weights, the answer's error the output head's.
+        head=model.outputSpace.layers[0].W
+        before={n:p.detach().clone() for n,p in model.named_parameters()}
+        commit,answered=optimizer.commit,[]
+        def publish(*args,**kwargs):
+            answered.append((optimizer.changes.get(head,{}).get('A'),*optimizer.numeric[1:]))
+            return commit(*args,**kwargs)
+        monkeypatch.setattr(optimizer,'commit',publish)
         result,_=model.runBatch(train=True,batchSize=2,split='train',optimizer=optimizer,batch_override=batch)
         assert result is not None and torch.isfinite(result.lossOut)
-        after=[p for g in optimizer.param_groups for p in g['params']]
-        assert any(not torch.equal(a,b) for a,b in zip(before,after))
-        assert all(torch.isfinite(p).all() for p in after)
+        assert len(answered)==1
+        change,read,said=answered[0]
+        assert change is not None and bool(change.any())
+        after=dict(model.named_parameters())
+        named=next(n for n,p in after.items() if p is head)
+        assert not torch.equal(before[named],after[named])
+        assert all(torch.isfinite(p).all() for p in after.values())
+        # What the head learned answers the batch it read at a lower cost.
+        wanted=batch[1].reshape_as(said).to(said)
+        learned=said+read@(after[named]-before[named])
+        assert float((wanted-learned).square().sum())<float((wanted-said).square().sum())
     finally:
         model.End();model.symbolSpace.soft_reset();torch._dynamo.reset()

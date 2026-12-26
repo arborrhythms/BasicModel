@@ -40,6 +40,11 @@ def test_look_gives_a_request_over_concepts_on_two_lanes(sigma_pi):
     with torch.no_grad():
         if sigma_pi:
             randomize_head(read.ask)
+            # Keep a hidden unit above the ReLU threshold here too: its For
+            # row only adds, and its Against row (one width on) only removes.
+            weight = read.encoder.stages[-1].sigma.weight
+            weight[0].abs_()
+            weight[len(weight) // 2].copy_(-weight[0])
         else:
             # Keep a hidden unit above the ReLU threshold for the gradient check.
             read.first.weight[0].zero_()

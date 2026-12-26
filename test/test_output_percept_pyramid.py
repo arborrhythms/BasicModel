@@ -44,37 +44,40 @@ def test_returned_words_pay_for_a_transposition_with_the_same_byte_counts(tmp_pa
         data = model.inputSpace.data
         monkeypatch.setattr(data, 'has_supervised_outputs', True)
         monkeypatch.setattr(data, 'text_answers', {'train': texts})
-        names = model.attention.control.TREE_OPERATORS
+        import GraphPump
+        output = GraphPump.output
         chooser = model._stm_reducer()
         orig_choose = chooser.choose_look
         from reading_fixtures import push_action, pushing
         for index, text in enumerate(texts):
-            # Interleave act() right after each unit is enqueued: ``act``
-            # writes what is active, one stroke on the MotorCortex canvas.
-            # The delimiter between the words is a unit like either.
+            # The Summit presses the motor beside the grammar, on every round
+            # (0e27d5d34d), and a stroke says the unit the round before it
+            # acquired. So the reading supplies the enqueue of each unit in
+            # turn, the motor pressure is supplied whole, and each word is
+            # said as the next arrives. The delimiter between the words is a
+            # unit like either.
             with monkeypatch.context() as reading:
-                painted_flag, pushed, acts = [0], [0], [0]
+                pushed, said = [0], [0]
 
-                def interleave_act(key, can_look, **options):
+                def push_each_unit(key, can_look, **options):
                     push = pushing(chooser, options, can_look)
-                    action = torch.where(push, push_action(chooser, options), torch.where(can_look, 0, 1))
-                    # The pump offers a push at every round with a unit left:
-                    # the word just pushed is said before the next arrives.
-                    if painted_flag[0] > 0:
-                        action = torch.full_like(action, push_action(chooser, options) + 1 + names.index('act'))
-                        painted_flag[0] = 0
-                        acts[0] += 1
-                    elif bool(push.any()):
-                        pushed[0] += 1
-                        painted_flag[0] = 1
-                    options['replay_action'] = action
+                    options['replay_action'] = torch.where(push, push_action(chooser, options), 1)
+                    pushed[0] += int(push.any())
                     return orig_choose(key, can_look, **options)
 
-                reading.setattr(chooser, 'choose_look', interleave_act)
+                def pressing(canvas, junctions, capacity):
+                    painted, feedback = output(canvas, junctions, capacity)
+                    said[0] = int(painted[3].max())
+                    return painted, feedback
+
+                reading.setattr(chooser, 'choose_look', push_each_unit)
+                reading.setattr(model.attention.network.motor, 'forward',
+                                lambda hidden: hidden.new_ones(len(hidden)))
+                reading.setattr(GraphPump, 'output', pressing)
                 batch = echo(model, index, text, train=False, optimizer=None)
             # The three units were pushed and each was said: the words and
             # the space between them, in the order read.
-            assert pushed[0] == 3 and acts[0] == 3
+            assert pushed[0] == 3 and said[0] == 3
             assert answer_text(batch.outputPred) == text
             answer = model._last_answer_construction
             with torch.no_grad():

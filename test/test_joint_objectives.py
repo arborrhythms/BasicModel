@@ -242,10 +242,11 @@ def test_real_runbatch_publishes_local_proposals_once_after_answer_supervision(m
 
 def test_real_sentence_roots_and_final_ends_have_same_canonical_roles(tmp_path, eager_reading, monkeypatch):
     from test_meronomy_ladder import _build_ladder_variant
-    model = _build_ladder_variant(tmp_path, "closing_layout", [
+    from taught_cut import taught
+    model = taught(lambda: _build_ladder_variant(tmp_path, "closing_layout", [
         ("<occurrenceCapacity>8</occurrenceCapacity>", "<occurrenceCapacity>16</occurrenceCapacity>"),
         ("<sentenceExpectation>false</sentenceExpectation>", "<sentenceExpectation>true</sentenceExpectation>"),
-    ])
+    ]))
     # This probes the closing layout on a completed derivation: the reading
     # is supplied in source order, a binary rule taken wherever one is
     # offered and no unary rule. The loop's rounds choose among look,

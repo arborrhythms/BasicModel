@@ -3,8 +3,29 @@ import torch
 from recon_bench import _build_model
 
 
+def linear_readout(config):
+    """``config`` with a linear readout, one weight on each concept's value,
+    and an order above zero for what no sum of the inputs gives (Alec,
+    2026-12-25: "Using the output network to satisfy XOR does not test
+    cognition itself, so let's create an output option that is simply
+    linear (which will force xor to be learned in the right place)")."""
+    import tempfile
+    import xml.etree.ElementTree as ET
+    from pathlib import Path
+    tree = ET.parse(config)
+    root = tree.getroot()
+    output = root.find('OutputSpace')
+    (output.find('readout') if output.find('readout') is not None
+     else ET.SubElement(output, 'readout')).text = 'linear'
+    layers = root.find('architecture/conceptLayers')
+    layers.text = str(max(2, int(layers.text)))
+    path = Path(tempfile.mkdtemp(prefix='numeric-xor-')) / Path(config).name
+    tree.write(path)
+    return path
+
+
 def fit(config='data/MM_xor.xml', *, promotion=True, steps=4096, period=64, backward=None):
-    model, *_ = _build_model(str(config))
+    model, *_ = _build_model(str(linear_readout(config)))
     owner = model._concept_owner()
     owner._promotion_enabled = owner._promotion_enabled and promotion
     values = torch.tensor([[0.,0.],[0.,1.],[1.,0.],[1.,1.]]).unsqueeze(-1)
@@ -110,6 +131,27 @@ def certificate(config='data/MM_xor.xml'):
     return model,prediction,error
 
 
+def carried(model):
+    """How much of XOR's departure from a sum, f(0,0) - f(0,1) - f(1,0) +
+    f(1,1), a linear readout takes from the concepts of order zero and from
+    those above: each concept's own departure times its weight."""
+    owner, readout = model._concept_owner(), model.outputSpace.field_readout
+    values = torch.tensor([[0.,0.],[0.,1.],[1.,0.],[1.,1.]]).unsqueeze(-1)
+    read = []
+    hook = readout.register_forward_pre_hook(lambda _, args: read.append(args[0].detach()))
+    try:
+        model.eval()
+        owner.clear_delay()
+        model.understand(values)
+    finally:
+        hook.remove()
+    lanes = read[-1].reshape(4, -1, 2)
+    value = lanes[..., 0] - lanes[..., 1]
+    share = (value[0] - value[1] - value[2] + value[3]) * readout.weights(lanes.size(1) > readout.capacity)[0]
+    end = owner.order_slice(0)[1]
+    return float(share[:end].sum()), float(share[end:].sum())
+
+
 def full_certificate(model, prediction, error):
     """MTM observes the joint field. Both place concepts learn cross-place reads."""
     owner = model._concept_owner()
@@ -125,7 +167,15 @@ def full_certificate(model, prediction, error):
         # These places now occupy anonymous candidate seats. The fitted
         # solution must use both inputs together on a read-out seat, with
         # distinguishable responses, without naming either place in MTM.
-        if hasattr(sigma, 'full_start'):
+        if model.outputSpace.field_readout.linear:
+            # A linear readout only adds concepts' values (Alec, 2026-12-25:
+            # "Using the output network to satisfy XOR does not test
+            # cognition itself"). What no sum of the two inputs gives, the
+            # -2 of 0 - 1 - 1 + 0, is then held by concepts, and by none of
+            # order zero, which are sums of the places' values themselves.
+            below, above = carried(model)
+            assert abs(below) < 1e-3 and abs(above + 2) < 1e-3
+        elif hasattr(sigma, 'full_start'):
             wp, wn = sigma._full_weights_lanes(places)
             assert torch.linalg.matrix_rank(torch.cat((wp, wn), 0).float()) == 2
             head = model.outputSpace.field_readout.weight.reshape(

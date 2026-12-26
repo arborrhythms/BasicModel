@@ -17489,6 +17489,10 @@ class ConceptualSpace(Space):
 
             # Each seat is of one order, read through that order's Sigma.
             total = None
+            kept = self.__dict__.get('_numeric_columns')
+            if kept is not None and not compiling:
+                # What a numeric answer's credit reads (LocalLearning.numeric_orders).
+                kept.extend((sigma, cols, values_sub.detach()) for sigma, _ in per_order)
             for sigma, local in per_order:
                 part = sigma(values_sub, cols, local, stream_rows=True, paired=True,
                              observer_values=_obs_for(sigma))
@@ -22653,16 +22657,27 @@ class PropertySpace(_BoundaryCut, Space):
 
 
 class FieldReadout(nn.Module):
-    """Paired-pole Sigma readout with a separately checkpointed anonymous tail."""
-    def __init__(self, capacity, width, candidates):
+    """Paired-pole Sigma readout with a separately checkpointed anonymous tail.
+
+    ``linear``: one weight for each concept, on its value (for less against).
+    The two lanes of a concept are then no hidden layer of the answer: what
+    is not a sum of the concepts' values has to be a concept.
+    """
+    def __init__(self, capacity, width, candidates, *, linear=False):
         super().__init__()
         self.capacity = int(capacity)
         self.candidates = int(candidates)
+        self.linear = bool(linear)
         self.in_features = 2 * self.capacity
         self.out_features = int(width)
         self.weight = nn.Parameter(torch.zeros(self.out_features, self.in_features))
         self.bias = nn.Parameter(torch.zeros(self.out_features))
         self.anonymous = nn.Parameter(torch.zeros(self.out_features, 2 * self.candidates))
+
+    def weights(self, tail):
+        """The weight of each feature read: each lane's, or each concept's."""
+        w = torch.cat((self.weight, self.anonymous), 1) if tail else self.weight
+        return w[:, 0::2] if self.linear else w
 
     def forward(self, x):
         from SigmaPiOperator import paired
@@ -22671,16 +22686,15 @@ class FieldReadout(nn.Module):
         else:
             x_flat = x
         n2 = x_flat.shape[-1]
-        if n2 == self.in_features:
-            w = self.weight
-        elif n2 == self.in_features + 2 * self.candidates:
-            w = torch.cat((self.weight, self.anonymous), 1)
-        else:
+        if n2 not in (self.in_features, self.in_features + 2 * self.candidates):
             raise ValueError(
                 f'FieldReadout expected {self.in_features} or '
                 f'{self.in_features + 2 * self.candidates} features, got {n2}'
             )
+        w = self.weights(n2 != self.in_features)
         x_in = x_flat.to(w)
+        if self.linear:
+            x_in = x_in[..., 0::2] - x_in[..., 1::2]
         lanes = torch.stack((x_in.relu(), (-x_in).relu()), -1)
         out = paired(w, lanes.movedim(-2, 0)).movedim(0, -2)
         y = out[..., 0] - out[..., 1] + self.bias.to(w)
@@ -22764,7 +22778,8 @@ class OutputSpace(Space):
             if TheXMLConfig.get('architecture.outputIntensity'):
                 capacity = int(field_capacity if field_capacity is not None else TheXMLConfig.space('ConceptualSpace', 'nVectors'))
                 self.field_readout = FieldReadout(capacity, math.prod(self.outputShape),
-                    int(TheXMLConfig.get('architecture.candidateNodes', default=8)))
+                    int(TheXMLConfig.get('architecture.candidateNodes', default=8)),
+                    linear=str(TheXMLConfig.space(section, 'readout', default='lanes')).strip() == 'linear')
                 nn.init.zeros_(self.field_readout.weight)
                 nn.init.zeros_(self.field_readout.bias)
             self._regression_head = False
@@ -22975,6 +22990,13 @@ class OutputSpace(Space):
         else:
             x = self.forwardBegin(vspace, returnVectors=True)
         output = self.forwardLinear(x)
+        if type(self.layers[0]) is LinearLayer:
+            from LocalLearning import local
+            learner = local(self)
+            if learner is not None:
+                # The answer teaches the head from what it read, as it
+                # teaches a field readout (numeric_target).
+                learner.numeric = self.layers[0], x.flatten(1), output.flatten(1)
         if self._regression_head:
             # Unquantised regression head: NEVER snap (a 1-vector snap is
             # degenerate); apply the linear+bias readout instead.

@@ -226,11 +226,16 @@ def _write_serial(context, value, *, point=False):
     if when is None:
         return value
     if bindings(value).get('_producing_operation') == 'infer' and not open_slots(value):
+        # A role with no reference is named by its content alone: two
+        # unnamed ideas are one proposition only where their content agrees.
+        anonymous = any(filled and ref is None
+                        for filled, ref in zip(value.role_mask_flags(), value.role_refs))
         alternatives = []
         matching = []
         for other_when, other in held(stm, row):
             if (other.role_refs == value.role_refs and torch.equal(other.role_mask, value.role_mask)
-                    and bindings(other).get('_evidence_kind') != 'intuition'):
+                    and bindings(other).get('_evidence_kind') != 'intuition'
+                    and (not anonymous or torch.equal(other.roles, value.roles))):
                 alternatives.append((other_when, evidence_pair(other)))
                 pair = tuple(max(a, b) for a, b in zip(evidence_pair(other), evidence_pair(value)))
                 value = with_slots(value, (), pair=pair)
@@ -253,6 +258,9 @@ def stage(memory, result, row):
     value = result.evidence.get('meaning')
     if value is None:
         return result
+    if (result.semantic_id == 'infer' and result.evidence.get('intuition_derivation') == ()
+            and not result.evidence.get('derivation')):
+        return result  # No rule fired: the focus keeps its idea.
     state = memory.thought_state(b=row)
     context = SimpleNamespace(stm=memory._thought_stm, focus_when=state.focus_when, row=row)
     evidence = dict(result.evidence)

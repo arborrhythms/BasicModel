@@ -91,6 +91,9 @@ def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monke
     from test_item18_expect import READING
     model = lesson(tmp_path, monkeypatch, READING)
     model._attention_supplied_reading = SourceOrder()
+    # Read whole: once the first sentence is reconstructed, the omission
+    # lesson would hide a drawn unit of the second from its reading.
+    monkeypatch.setattr(model.omission, 'target', 1)
     # The pump reads an unknown word by its letters.
     from nomination_fixtures import nominated_forms
     nominated_forms(model, ['cat dog'])

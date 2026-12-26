@@ -912,7 +912,7 @@ class LocalLearningSession(LocalTrainingStep):
                 self.predictor_columns[module.weight] = True
             if type(module).__name__ in {
                 'MLPTransformChooser', 'ReferenceClose', 'Composer',
-                'FieldReadout', 'ActivationPredictor', 'MotorNetwork', 'LookNetwork'
+                'FieldReadout', 'ActivationPredictor', 'MotorNetwork', 'LookNetwork', 'OutputSpace'
             }:
                 object.__setattr__(module, '_local_session', self)
             if type(module).__name__ in {'SparseSigma4', 'SparsePi4', 'OrderFieldPi'}:
@@ -1157,22 +1157,13 @@ class LocalLearningSession(LocalTrainingStep):
                       prediction=(query, displacement))
         self.stroke_count = 0
 
-    def numeric_target(self, target, mask=None, *, input_credit=True):
-        if self.numeric is None:
-            return
-        layer, x, y = self.numeric
-        err = target.reshape_as(y).to(y) - y
-        if mask is not None:
-            err = err * mask.reshape(-1, 1)
-        weight = layer.weight
-        if x.size(1) > layer.in_features:
-            weight = torch.cat((weight, layer.anonymous), 1)
-        with torch.autocast(err.device.type, enabled=False):
-            dx = err.float() @ weight.float()
+    @torch.no_grad()
+    def _presentation(self, x, err):
+        """``[outputs, inputs]`` correction of a linear map for one batch."""
         # Sequential normalized delta within a small presentation. The
         # correction remains private until commit. This avoids cancellation
         # between similar exposures when the row weights are large.
-        proposal = torch.zeros(y.size(-1), x.size(-1), device=x.device)
+        proposal = torch.zeros(err.size(-1), x.size(-1), device=x.device)
         # Balance the feature chart so that low-amplitude witnesses
         # receive as much credit as frequently occupied columns.
         scale = x.abs().amax(0).float().clamp_min(1.e-5)
@@ -1181,6 +1172,42 @@ class LocalLearningSession(LocalTrainingStep):
             with torch.autocast(proposal.device.type, enabled=False):
                 residual = err[i].float() - self.lr * (proposal @ x[i].float())
             proposal = proposal + residual[:, None] * chart[i] / (chart[i].square().sum() + 1.e-12) / scale
+        return proposal
+
+    @torch.no_grad()
+    def _linear_target(self, layer, x, y, target, mask):
+        """The same correction for an output head that is a plain linear map
+        of its whole input (``OutputSpace.forwardLinear``)."""
+        err = target.reshape_as(y).to(y) - y
+        if mask is not None:
+            err = err * mask.reshape(-1, 1)
+        self.answer(layer.W, self._presentation(x, err).T)
+
+    @torch.no_grad()
+    def numeric_target(self, target, mask=None, *, input_credit=True):
+        if self.numeric is None:
+            return
+        layer, x, y = self.numeric
+        if not hasattr(layer, 'anonymous'):
+            return self._linear_target(layer, x, y, target, mask)
+        err = target.reshape_as(y).to(y) - y
+        if mask is not None:
+            err = err * mask.reshape(-1, 1)
+        linear = layer.linear
+        tail = x.size(1) > (layer.capacity if linear else layer.in_features)
+        weight = layer.weights(tail)
+        with torch.autocast(err.device.type, enabled=False):
+            dx = err.float() @ weight.float()
+        owner = self.model._concept_owner()
+        # A linear readout shares the answer's error with the orders above
+        # zero (:meth:`numeric_orders`). Each of the two would correct all of
+        # it, and both together twice: each takes half.
+        shared = (linear and input_credit and getattr(self.model, '_numeric_field', None) is not None
+                  and len(owner._concept_allocator.layer(0).orders) > 0)
+        proposal = self._presentation(x, err)
+        if linear:
+            # One weight for each concept, kept on its first lane.
+            proposal = torch.stack((proposal, torch.zeros_like(proposal)), -1).flatten(1)
         self.answer(layer.weight, proposal[:, :layer.in_features])
         if proposal.size(1) > layer.in_features:
             self.answer(layer.anonymous, proposal[:, layer.in_features:])
@@ -1190,7 +1217,6 @@ class LocalLearningSession(LocalTrainingStep):
         self.answer(layer.bias, (err * absent[:, None]).sum(0) / absent.sum().clamp_min(1))
         if not input_credit:
             return dx
-        owner = self.model._concept_owner()
         field = getattr(owner, '_percept_field', None)
         sigma = getattr(owner, 'order_zero', None)
         if field is not None and hasattr(sigma, 'full_start'):
@@ -1198,18 +1224,48 @@ class LocalLearningSession(LocalTrainingStep):
             source = field.values[..., 0].amax(2).T.float()
             a = sigma.full_start
             n = sigma.n_candidates
-            # The native field decodes a signed row into two exclusive
-            # lanes. Pull the local residual through its witnessed pole.
-            read = x.reshape(len(x), -1, 2)[:, a:a+n]
             scale = weight.square().sum().clamp_min(1)
-            mismatch = dx.reshape(len(x), -1, 2)[:, a:a+n] / scale
-            signed = (mismatch * read.gt(0)).diff(dim=-1).squeeze(-1).neg()
+            if linear:
+                signed = dx[:, a:a+n] / scale
+            else:
+                # The native field decodes a signed row into two exclusive
+                # lanes. Pull the local residual through its witnessed pole.
+                read = x.reshape(len(x), -1, 2)[:, a:a+n]
+                mismatch = dx.reshape(len(x), -1, 2)[:, a:a+n] / scale
+                signed = (mismatch * read.gt(0)).diff(dim=-1).squeeze(-1).neg()
             raw = delta(source, signed) * .01
             for w, direction in ((sigma.candidate_weight, 1), (sigma.candidate_against, -1)):
                 if w is not None:
                     self.answer(w, torch.zeros_like(w).index_add(1, ids, raw.to(w) * direction))
                     self.constraints[w] = lambda t: t.clamp_min(0)
+        if shared:
+            self.numeric_orders(owner, x, dx / weight.square().sum().clamp_min(1))
         return dx
+
+    @torch.no_grad()
+    def numeric_orders(self, owner, x, wanted):
+        """Pull the answer's residual through each order above zero.
+
+        A linear readout cannot make a product of its concepts. Each full
+        seat of a higher order learns, as an order-zero seat does, from the
+        columns it read (the products of the order below) at the reading the
+        output pooled: for where its value should rise, against where fall.
+        """
+        store = owner._concept_allocator.layer(0)
+        for sigma, cols, values in owner.__dict__.get('_numeric_reads', ()):
+            if not getattr(sigma, 'n_candidates', 0) or not hasattr(sigma, 'full_start'):
+                continue
+            first = store.order_start(sigma.candidate_order) + sigma.full_start
+            if first + sigma.n_candidates > wanted.size(1):
+                continue
+            signed = wanted[:, first:first + sigma.n_candidates]
+            source = (values[..., 0] - values[..., 1]).amax(2).T.float()
+            raw = delta(source, signed) * .01
+            at = cols.clamp(0, sigma.nInput - 1)
+            for w, direction in ((sigma.candidate_weight, 1), (sigma.candidate_against, -1)):
+                if w is not None:
+                    self.answer(w, torch.zeros_like(w).index_add(1, at, raw.to(w) * direction))
+                    self.constraints[w] = _nonnegative
 
     @torch.no_grad()
     def commit(self, packet=None, loss=None):
@@ -1223,6 +1279,7 @@ class LocalLearningSession(LocalTrainingStep):
                 updates[parameter] = constrain(updates[parameter])
         # A session over a lone stack has no conceptual graph to adopt.
         graph = hasattr(self.model, '_concept_owner')
+        owner = self.model._concept_owner() if graph else None
         if self.only is not None:
             updates = {p: v for p, v in updates.items() if p is self.only}
         elif graph:
@@ -1230,7 +1287,6 @@ class LocalLearningSession(LocalTrainingStep):
                 self.placement.stage(updates)
                 self.placement = None
             from SparseGraph import adopt
-            owner = self.model._concept_owner()
             store = owner._concept_allocator.layer(0)
             for sigma in (owner.order_zero, *store.orders):
                 if not hasattr(sigma, 'rf_live') or not hasattr(sigma, '_graph_matrix'):
@@ -1281,6 +1337,11 @@ class LocalLearningSession(LocalTrainingStep):
         def publish():
             for parameter, value in updates.items():
                 parameter.copy_(value)
+            if graph and getattr(self.model, 'normalize_candidates', False):
+                # The step keeps each candidate's input budget, as the
+                # construction and a legacy load do.
+                import CandidateBudget
+                CandidateBudget.project(owner, updated={id(p) for p in updates})
             from SparseGraph import mark_empty
             for layer in empty_banks:
                 mark_empty(layer)

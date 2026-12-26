@@ -227,11 +227,81 @@ def test_55_served_truths_forget_nothing_and_sleep_brings_the_store_down(truth_m
     assert store.row(len(store)-1)['trust'] == pytest.approx(trust)
 
 
+def _training_keeps_a_clause_by_remember(model, monkeypatch, row, closed):
+    """The training leg of test_51. A remembered clause is kept as a tree of
+    named rows (``write_wff``), its episodic entry empty: it is found by its
+    point and read through its operands, not by an extension's concepts."""
+    from EpisodicMemory import recall
+    from Queries import ThoughtLTMCapability, QueryWorkBudget
+    from RecalledTrees import CONCEPT, LEFT, OPERATOR, RIGHT
+    from What import What
+    from reading_fixtures import remember_at_close, take_binary_rules, wrap_ltm_method
+    owner, store = model._concept_owner(), model.symbolSpace.ltm_store
+    trees = []
+
+    def observe(write, _target):
+        def observed(clauses, **kwargs):
+            written = write(clauses, **kwargs)
+            if written is not None:
+                trees.append((clauses, written['roots']))
+            return written
+        return observed
+    wrap_ltm_method(store, 'write_wff', observe, monkeypatch)
+
+    def train():
+        with model._runtime_batch(['hello hello']):
+            inputs = model.inputSpace.prepInput(list(model.environment.data.train_input))
+            model.runBatch(train=True, optimizer=model.getOptimizer(lr=.001), batchSize=1,
+                split='runtime', batch_override=(inputs, torch.empty(1, 0)), source_rows=[0],
+                questions=(What.present(0, split='runtime'),))
+
+    # The clause closes, and by itself a training close stores nothing.
+    with monkeypatch.context() as patch:
+        take_binary_rules(model, patch, operation='conjunction')
+        train()
+    assert not bool(model._sentence_silence.any())
+    assert len(store) == row and not trees and not closed
+    taken = remember_at_close(model, monkeypatch)
+    take_binary_rules(model, monkeypatch, operation='conjunction')
+    train()
+    assert taken == [1] and not closed
+    ((clause,), (index,)), = trees
+    root = int(clause['root'])
+    pair = tuple(clause['truth'][root].clamp(0., 1.).tolist())
+    # The owner's trust in its source is 1, so the clause keeps its own evidence.
+    assert pair[0] > 0 and store.row(index)['trust'] == pytest.approx(pair[0])
+    # ``conjunction`` is the only binary rule on this menu: the one node over
+    # two operands is the reading's.
+    record = store.tree_links[index].tolist()
+    assert record[OPERATOR] == int(clause['operator'][root]) >= 0
+    operands = [store.index_of_row(record[place]) for place in (LEFT, RIGHT)]
+    assert None not in operands and operands[0] != operands[1]
+    # Each names the concept its own occurrence was read as: the word has
+    # more than one, and its two occurrences can be read as different ones.
+    seats = [int(clause['rows'][child]) for child in clause['children'][root].tolist()]
+    assert min(seats) >= 0
+    assert [int(store.tree_links[at, CONCEPT]) for at in operands] == [int(owner.concept_id_at_row(seat)) for seat in seats]
+    # The clause answers its address with that certainty, the evidence
+    # against it kept as the next row of the same syntax.
+    reader = ThoughtLTMCapability(store=lambda: store, equal=lambda a,b: 0., tau_id=.5)
+    occurrence = store.occurrence_of(index)
+    found = reader.end_evidence(occurrence, max_records=8, work=QueryWorkBudget(128))
+    assert (found['support_true'], found['support_false']) == (pytest.approx(pair[0]), 0.)
+    assert pair[1] > 0 and store.row(index + 1)['trust'] == pytest.approx(-pair[1])
+    assert store.tree_links[index + 1].tolist() == record
+    # Its own point recalls it.
+    frame, = recall(store, store.slots[index].clone(), max_records=1)['value']
+    assert frame['index'] in (index, index + 1)
+
+
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize(('conversation', 'truth_model'),
-    [(conversation, 'look enqueue symbolize interpret conjunction') for conversation in (False, True)],
+    [(conversation, 'look enqueue symbolize interpret conjunction remember') for conversation in (False, True)],
     indirect=['truth_model'], ids=['False', 'True'])
 def test_51_training_and_serving_keep_the_same_open_answer_and_different_authority(truth_model, monkeypatch, conversation):
+    """Serving keeps each completed clause without authority. Training keeps
+    a clause by ``remember`` alone (24b7ef65c8): the same reading writes
+    nothing without it, and with it stores the clause at its certainty."""
     from Queries import ThoughtLTMCapability, QueryWorkBudget
     from ThoughtReferences import with_slots
     from What import What
@@ -256,32 +326,27 @@ def test_51_training_and_serving_keep_the_same_open_answer_and_different_authori
         return observed
     wrap_ltm_method(store, 'write_clause', observe, monkeypatch)
     expected = identified_reading(model, monkeypatch, exact=True)
-    take_binary_rules(model, monkeypatch, operation='conjunction')
-    if conversation:
-        model.infer('hello hello')
-    else:
-        with model._runtime_batch(['hello hello']):
-            inputs = model.inputSpace.prepInput(list(model.environment.data.train_input))
-            model.runBatch(train=True, optimizer=model.getOptimizer(lr=.001), batchSize=1,
-                split='runtime', batch_override=(inputs, torch.empty(1, 0)), source_rows=[0],
-                questions=(What.present(0, split='runtime'),))
     row = model._lesson_rows
+    if not conversation:
+        _training_keeps_a_clause_by_remember(model, monkeypatch, row, closed)
+        return
+    take_binary_rules(model, monkeypatch, operation='conjunction')
+    model.infer('hello hello')
     assert len(store) == row + 1 and len(closed) == 1
     clause = closed[0]
     root, = clause.meaning.extension
     assert root.context.name == 'conjunction' and len(root.children) == 2
     certainty = max(clause.evidence)
     assert certainty > 0
-    assert store.row(row)['trust'] == pytest.approx(0. if conversation else certainty)
+    assert store.row(row)['trust'] == 0.
     reader = ThoughtLTMCapability(store=lambda: store, equal=lambda a,b: 0., tau_id=.5)
-    # Ask about the same identified concepts on both ingestion paths.
+    # Ask about the identified concepts.
     children = tuple(replace(child, field=expected) for child in root.children)
     root = replace(root, children=children, field=root.operator.compose_extend(
         *(child.field for child in children), context=root.context))
     cue = replace(clause.meaning, extension=(root,))
     complete = reader.best_match(cue, max_records=8, work=QueryWorkBudget(128))
-    assert (complete['support_true'], complete['support_false']) == pytest.approx(
-        (0., 0.) if conversation else (certainty, 0.))
+    assert (complete['support_true'], complete['support_false']) == (0., 0.)
     from test_item18_extend import open_node
     hole = open_node(root.children[1])
     children = (root.children[0], hole)
@@ -306,5 +371,4 @@ def test_51_training_and_serving_keep_the_same_open_answer_and_different_authori
     torch.testing.assert_close(actual.aligned(expected.ids), expected.values)
     assert int(actual.values.any(-1).sum()) > 1
     assert opened['witnesses'] == (store.occurrence_of(row),)
-    assert dict(chunk.bindings)['_evidence_pair'] == pytest.approx(
-        (0., 0.) if conversation else (certainty, 0.))
+    assert dict(chunk.bindings)['_evidence_pair'] == (0., 0.)

@@ -69,10 +69,12 @@ def test_trial_consumers_share_one_record_and_answer_cannot_write_it(monkeypatch
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
     optimizer = model.getOptimizer(lr=.01)
-    discourse = model.symbolSpace.expectation
-    expecting = [m for m in (*(cs.concept_expectation for cs in model.conceptualSpaces),
-                             getattr(discourse, '_inter_predictor', None),
-                             getattr(model, 'percept_expectation', None)) if m is not None]
+    # The next idea's reader is the module this trial's expectation teaches
+    # (IdeaRead): the concept, percept and sentence predictors read no
+    # withheld occurrence in it.
+    expecting = [cs.idea_stack for cs in model.conceptualSpaces
+                 if getattr(cs, 'idea_stack', None) is not None]
+    assert expecting
     before = [{k: v.detach().clone() for k, v in m.named_parameters()} for m in expecting]
     # The local session keeps each objective's proposals apart until it
     # publishes them: R the reconstruction's, A the answer's, E the
@@ -99,7 +101,11 @@ def test_trial_consumers_share_one_record_and_answer_cannot_write_it(monkeypatch
         print('writers', writers, {tuple(sorted(v)) for v in proposed.values()})
         # The trial's reconstruction and its answer each wrote.
         assert {'R', 'A'} <= writers
-        # Expectation learns locally from the error it took. The trial moved it.
+        # Expectation learns locally from the error it took, and no other
+        # objective writes what it writes. The trial moved it.
+        assert 'E' in writers
+        assert all(w == {'E'} for w in proposed.values() if 'E' in w)
+        assert all(proposed.get(id(p), set()) <= {'E'} for m in expecting for p in m.parameters())
         assert any(not torch.equal(held[k], v) for m, held in zip(expecting, before)
                    for k, v in m.named_parameters())
         # Candidate selection has no pathwise derivative. A scorer writes

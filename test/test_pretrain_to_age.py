@@ -138,6 +138,8 @@ def test_guided_scene_training_reads_each_cue_before_the_same_field():
                             understand=lambda x: None, begin_presentation=lambda: None,
                             flush_word_buffers=lambda: None, dispatch_soft_reset=lambda: None,
                             post_tick_compact=lambda: None, dispatch_per_row_reset=lambda mask: None,
+                            # f8201c1e41: a group's contexts are slept on before its questions.
+                            sleep=lambda **kwargs: None,
                             runBatch=batch)
     teach(model, cases, None)
     assert events == [value for case in cases for value in (*case.context, case.text, case.answer)]

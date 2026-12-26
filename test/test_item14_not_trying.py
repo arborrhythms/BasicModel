@@ -147,60 +147,86 @@ def _finished(monkeypatch):
     return seen
 
 
-def test_e_the_gradient_reaches_the_compose_chooser_and_lowers_done(tmp_path, monkeypatch, eager_reading):
-    """With ``look`` and ``done`` running, the cost of not trying on a
-    sentence has a gradient on the compose chooser's weights, and a step
-    against it lowers the probability the first round puts on ``done``."""
+def test_e_the_cost_reaches_the_compose_chooser_and_lowers_done(tmp_path, monkeypatch, eager_reading):
+    """With ``look`` and ``done`` running, the cost of not trying proposes a
+    higher price of ``done`` to the compose chooser's critic and to no other
+    operator, and committing it lowers the probability the first round puts
+    on ``done``.
+
+    The critic learns prices, not gradients: any lesson moves the price of
+    the operator taken from its first quote toward what it cost. What the
+    term does is therefore read against the same lesson, from the same
+    weights and by the same path, without the term."""
     from Assessment import begin_echo_lesson
     from What import What
     from test_item14_single_output import running
     from test_item17_places import nominate
+    import SentencePath
     model = running(tmp_path, monkeypatch, 'look')
     try:
         begin_echo_lesson(model)
         nominate(model, ('This', 'is', 'Felix', 'Felix This is'))
-        import SentencePath
-        chooser_mod = getattr(getattr(model, 'attention', None), 'network', None) or model._stm_reducer()
-        weights = [p for p in chooser_mod.parameters() if p.requires_grad]
+        chooser, critic = model._stm_reducer(), model.attention.network.critic
+        choose = chooser.choose_look
+
+        def taking_nothing(key, can_look, **options):
+            options['replay_action'] = torch.ones_like(can_look, dtype=torch.long)
+            return choose(key, can_look, **options)
+        monkeypatch.setattr(chooser, 'choose_look', taking_nothing)
         finish, seen = SentencePath.finish, []
 
         def finished(*args, **kwargs):
-            # The first path's term, differentiated where it is made.
             path = finish(*args, **kwargs)
-            if not seen:
-                term = sum(path.registry._terms['compose.not_trying']['values'])
-                seen.append((path.observation['operators'].first_done.detach(),
-                             torch.autograd.grad(term.sum(), weights, retain_graph=True, allow_unused=True)))
+            seen.append((float(path.observation['operators'].first_done[0]),
+                         float(sum(path.registry._terms['compose.not_trying']['values'])[0])))
             return path
         monkeypatch.setattr(SentencePath, 'finish', finished)
-
         optimizer = model.getOptimizer()
+        resolve, proposed = optimizer.resolve, []
 
-        def first_done():
+        def resolved(*args, **kwargs):
+            change = optimizer.changes.get(critic.cost_sigma, {}).get('Q')
+            if change is not None:
+                proposed.append(change.detach().clone())
+            return resolve(*args, **kwargs)
+        monkeypatch.setattr(optimizer, 'resolve', resolved)
+
+        def lesson():
             seen.clear()
-            # A training step, its weights put back after it: only the
-            # step against the term's gradient below moves them.
-            held = [p.detach().clone() for p in model.parameters()]
-            with torch.enable_grad():
-                model.runBatch(train=True, optimizer=optimizer, batchSize=1, split='train',
-                               questions=(What.supervised(0, split='train'),),
-                               batch_override=(model.inputSpace.prepInput(['Felix This is']), torch.empty(1, 0)))
+            model.runBatch(train=True, optimizer=optimizer, batchSize=1, split='train',
+                           questions=(What.supervised(0, split='train'),),
+                           batch_override=(model.inputSpace.prepInput(['Felix This is']), torch.empty(1, 0)))
             model.End()
+            return seen[0]
+
+        graded = SentencePath.not_trying
+        held = [p.detach().clone() for p in model.parameters()]
+
+        def learned(term):
+            """The first round's chance of ``done`` before and after one
+            lesson, the term it was charged, and the critic's proposal."""
+            monkeypatch.setattr(SentencePath, 'not_trying', term)
+            proposed.clear()
+            before, charge = lesson()
+            assert proposed, 'the lesson proposed nothing to the critic'
+            change = proposed[0]
+            after, _ = lesson()
             with torch.no_grad():
                 for p, value in zip(model.parameters(), held):
                     p.copy_(value)
-            return seen[0]
+            return before, after, charge, change
 
-        before, grads = first_done()
-        moved = [g for g in grads if g is not None and bool(g.abs().sum() > 0)]
-        print('P(done first)', float(before[0]), '| weights with a gradient', len(moved), 'of', len(weights))
-        assert 0 < float(before[0]) < 1 and moved
-        with torch.no_grad():
-            for weight, grad in zip(weights, grads):
-                if grad is not None:
-                    weight -= 1e-4 * grad
-        after, _ = first_done()
-        print('P(done first) after one step', float(after[0]))
-        assert float(after[0]) < float(before[0])
+        before, charged, charge, with_term = learned(graded)
+        same, free, none, without = learned(lambda *args: graded(*args) * 0)
+        print('P(done first)', before, 'after the charge', charged, 'after no charge', free)
+        assert 0 < before < 1 and same == before
+        assert charge == model.attention.control.not_trying_cost and none == 0
+        # Every product the critic bids with pays more for ``done``.
+        raised = (with_term - without).flatten(1)
+        done = critic.names.index('done')
+        assert bool((raised[done] >= 0).all()) and float(raised[done].sum()) > 0
+        raised[done] = 0
+        assert not bool(raised.any())
+        assert charged < free
     finally:
         model.End()

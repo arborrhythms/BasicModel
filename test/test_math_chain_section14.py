@@ -283,7 +283,13 @@ def test_forced_ordinary_answer_fills_committed_question_without_its_own_episode
 
 
 def test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage(tmp_path, monkeypatch, eager_reading, taught_models):
-    """g is a structural query/conclude exercise on the forced c/e grammars."""
+    """g is a structural query/conclude exercise on the forced c/e grammars.
+
+    Training writes no clause by itself (24b7ef65c8): the sentences have no
+    row, and the store gains only what the closing thought concludes.
+    ``remember`` is not taken here. It refuses this reading's composites,
+    whose pump seats lie at another order than ``part`` gives them
+    (admissible_clause); test_item18_trust::test_51 stores one by it."""
     import json
     import ThoughtStream
     from forced_math_grammar import ForcedGrammar
@@ -392,13 +398,15 @@ def test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage(tmp
         documents = [ChainDocument('declarative', ('y is x plus two.',)),
                      ChainDocument('question', ('what is y ?',), question=0)]
         with ForcedGrammar(model, open_names=('what','x')) as forced:
-            rows = train_documents(model, documents, tmp_path, episode=episode)
+            rows = train_documents(model, documents, tmp_path, episode=episode, kept=False)
         (tmp_path/'certificate.json').write_text(json.dumps(dict(forced=True,
             forcing='c/e operation and binding choices; structural query then conclude with empty eligible query scope',
             empty_query_scopes=empty_scopes,
             examples=examples, rows=rows, choices=forced.records),indent=2)+'\n')
         assert len(examples) == 2
         store = model.symbolSpace.ltm_store
+        concluded = [index for index in commits if index is not None]
+        assert len(store) == len(set(concluded))
         for item in examples:
             if item['already_closed']:
                 assert not item['before'] and not item['after'] and not item['history']
@@ -409,25 +417,22 @@ def test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage(tmp
             assert 'recall' in item['operations']
             assert item['history'][-1] == 'finish'
             assert item['work'] <= item['allowance']
-            index = store.location(item['occurrence'])
-            # The close persists the working conclusion at its own address.
-            # The original occurrence retains its open reference.
-            committed = store.meaning_of(item['committed'])
-            assert open_slots(store.raw_meaning_of(index))
+            # The sentence has no occurrence; its own meaning stays open. A
+            # conclusion that adds to it persists at its own address.
+            assert item['occurrence'] is None and item['before']
             if 'cutoff' in item['history']:
                 # A live departure may spend the whole allowance before a
                 # complete empty search. Budget exhaustion cannot authorize
                 # minting, even when the source supplied evidence.
                 assert item['work'] == item['allowance']
-                assert item['after'] == item['before'] and open_slots(committed)
-                assert not item['minted'] and item['committed'] == item['occurrence']
+                assert item['after'] == item['before']
+                assert not item['minted'] and item['committed'] is None
             elif tuple(item['source_pair']) == (0.,0.):
-                assert item['after'] and open_slots(committed)
-                assert open_slots(store.raw_meaning_of(index))
-                assert not item['minted']
+                assert item['after']
+                assert not item['minted'] and item['committed'] is None
             else:
+                committed = store.meaning_of(item['committed'])
                 assert item['minted'] and not item['after'] and not open_slots(committed)
-                assert item['committed'] != index
     finally:
         model.End()
 

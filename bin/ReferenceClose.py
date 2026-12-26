@@ -744,7 +744,11 @@ class ReferenceClose(nn.Module):
                     candidate['content'].detach().to(content), codebook=codebook)
             # A bare reference has no descriptive restriction. Its content
             # overlap is a feature, not a claim of geometric containment.
-            if not anaphoric and matched is None and not bool((candidate_coverage == 1) | (request_coverage == 1)):
+            # Whole up to one rounding step: a composed member can hold a full
+            # coordinate as 1 - 2**-24.
+            whole = 1. - torch.finfo(candidate_coverage.dtype).eps
+            if not anaphoric and matched is None and not bool(
+                    (candidate_coverage >= whole) | (request_coverage >= whole)):
                 continue
             form = (content.sum()*0 if region is None else match(region.to(value),
                 candidate['content'].detach().to(value), codebook=codebook)[0])

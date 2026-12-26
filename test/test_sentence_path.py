@@ -379,21 +379,26 @@ def test_old_twin_checkpoint_keys_are_dropped_and_named(tmp_path, monkeypatch):
 
 
 @pytest.mark.usefixtures('taught_models')
-@pytest.mark.parametrize('cut', (True, False), ids=('inverse_sigma_pi', 'inverse_sigma_pi-uncut'))
-def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_path, monkeypatch, cut):
-    """A kept stroke teaches the motor network. The network is no
-    optimizer's: the session journals the stroke with what the network read
-    of cognition as it was issued (``record_stroke``) and proposes the
-    network's change from it at publication, cut at its input
-    (``localBoundaryCut``) or not."""
+@pytest.mark.parametrize('summit, cut', ((True, True), (True, False), (False, True), (False, False)),
+                         ids=('inverse_sigma_pi', 'inverse_sigma_pi-uncut', 'legacy', 'legacy-uncut'))
+def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_path, monkeypatch, summit, cut):
+    """A kept stroke teaches the network that issued it. The network is no
+    optimizer's. The Summit's motor head (f05458add0, the default) folds
+    what it read of cognition at each stroke into its sentence's book
+    (``accumulate_motor``) and is taught once, at the sentence's close, by
+    the answer's error. Under the legacy reader the session journals the
+    stroke (``record_stroke``) and proposes the motor network's change at
+    publication, cut at its input (``localBoundaryCut``) or not."""
     import SentencePath
     from What import What, WhatAnswer
     from reading_fixtures import SourceOrder, push_action, pushing
     from test_motor_cortex import _small_model
     from test_item17_places import nominate
 
-    model = _small_model(tmp_path, monkeypatch, rules="look done enqueue act")
+    model = _small_model(tmp_path, monkeypatch, rules="look done enqueue act",
+                         architecture={'fourCortices': str(summit).lower()})
     assert not hasattr(model, '_inverse_session')
+    assert (model.attention.network.cortex is not None) is summit
     model.local_boundary_cut = cut
     try:
         nominate(model, ("alpha", "beta"))
@@ -430,16 +435,28 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
             return cost, construction, trace
         monkeypatch.setattr(SentencePath, 'output', capture_output)
         optimizer = model.getOptimizer(lr=.003)
-        assert not any(p.requires_grad for p in motor.parameters())
-        # What the stroke read of the field, as the session journals it.
+        issuer = model.attention.network.motor if summit else motor
+        assert not any(p.requires_grad for p in issuer.parameters())
+        # What the stroke read of the field, as its credit keeps it.
         journal, record = [], optimizer.record_stroke
+        from ViterbiCredit import OnlineCredit
+        accumulate = OnlineCredit.accumulate_motor
+        def folded(book, episode, hidden, witness, issuing):
+            assert summit
+            if bool(issuing.any()):
+                journal.append(hidden[issuing].detach().clone())
+            return accumulate(book, episode, hidden, witness, issuing)
+        monkeypatch.setattr(OnlineCredit, 'accumulate_motor', folded)
         def recorded(network, encoded, code, feedback, query, displacement):
-            assert network is motor
+            assert network is motor and not summit
             journal.append(encoded.fields.detach().clone())
             return record(network, encoded, code, feedback, query, displacement)
         monkeypatch.setattr(optimizer, 'record_stroke', recorded)
-        # The products the stroke's error teaches (``stroke_target``).
-        weights = (motor.sparse.sigma, motor.sparse.pi)
+        # What the stroke's error teaches (``SummitMotor.teach``,
+        # ``stroke_target``). The drive has one row, and it is its wide
+        # seat, so its narrow weights hold nothing to teach.
+        weights = ((issuer.query.rf_weights, issuer.query.candidate_weight, issuer.drive.candidate_weight)
+                   if summit else (motor.sparse.sigma, motor.sparse.pi))
         proposed, commit = [], optimizer.commit
         def published(*args, **kwargs):
             optimizer.flush_strokes()
