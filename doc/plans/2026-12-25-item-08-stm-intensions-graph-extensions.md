@@ -335,3 +335,58 @@ on the same gate. A competing workload was reported during benchmarking.
 These runs cannot isolate the cost of full-field execution or establish
 which face dominates. The separate timing probe was stopped before scoring.
 No integration into main is proposed on the strength of these measurements.
+
+#### End-of-sentence execution in sentence waves
+
+This schedule supersedes execution on every descent. Word ticks still
+select and edit syntax, perform attention and record local credit. A lane
+that closes or reaches its sentence allowance parks until its peers finish.
+The host computes one duration per column from the longest admitted
+sentence cap in that column. Their sum reserves the history. The widest
+lane can change at every boundary. The packer orders independent sentences
+by length within each lane and moves their source indices with them.
+Document streams retain their original order.
+
+At the barrier, evaluate the completed trees before resetting any lane.
+One dependency frontier drives both the POS/NEG intension and the full
+graph field. Temporary storage is indexed by application, with leaves read
+directly from their graph seats. Serial syntax can add one application per
+tick. Parallel syntax reserves the complete tree capacity. All graph
+coordinates remain present and the existing applicability masks protect
+dark seats. A continuing document receives its root as a new leaf
+without the prior tree's child links with both rails and evidence, plus the graph field in cognitive state.
+A document boundary clears this context. An exhausted lane keeps its
+final result without opening another sentence.
+
+The native recorder builds one word program and a separate pure boundary
+program. After the eager opening tick, the word program advances through
+each wave on the same queue. Its exploration cursor and learning journal
+span the entire brick. Each boundary updates the next wave's inputs
+before its first tick. The runtime charges both programs to the same
+receipt, including a rebuild of either one. The bounded traversal reads
+its application limit only during execution. No device scalar is read
+during page construction.
+
+#### Wave checkpoint receipt
+
+At `53c7b9d98e`, the CPU runner passed 103 of 103 cases, including the
+seven WFF and Item 0.8 files, sentence bricks, two real training replay
+budgets, continuous refill, sentence ring and indexical prerequisites.
+The local receipt is `output/tests/20261225-200033-bf2be6/result.json`.
+An independent Metal recurrence check matched eager output exactly across
+four unequal waves and rebound different input values without rebuilding.
+
+The Metal speed gate used the existing environment with
+`make -o .venv/.installed-bin speed_gate` to avoid reinstalling the shared
+environment. All ten rehearsal and ten replay bricks finished without an
+MPS allocation failure. Each scored brick ran four boundary calls and
+119 recurrent word ticks following the opening tick. The nine scored
+bricks processed 8,859 words in 34.3905 seconds, or **257.60 words/s**.
+Torch graphs, program rebuilds and MLX rebuilds were all zero in replay.
+Mean execution time was 2.369 s per brick including the four boundaries,
+with 1.452 s outside execution. This measurement does not isolate the
+cost of the word program. Meeting 290.98 words/s on the same workload
+requires saving about 0.44 s per brick.
+
+The speed gate failed. Keep this checkpoint off main. The separate
+age investigation was outside this run.
