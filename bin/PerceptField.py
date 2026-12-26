@@ -37,6 +37,9 @@ class PerceptField:
     gain: torch.Tensor | None = None
 
     concept_gains: tuple = ()
+    # The linear order-zero observation before softmax and associative
+    # spread. Only the opening that owns the normalization can undo it.
+    order_zero_read: tuple | None = None
 
     def normalized(self, *, enabled=True, bias=False):
         if self.gain is not None:
@@ -88,7 +91,8 @@ class PerceptField:
             self.narrowed, None if self.row_tensor is None else self.row_tensor.clone(), self.codes,
             self.shared_instant, None if self.selected_table is None else self.selected_table.clone(),
             None if self.gain is None else self.gain.clone(),
-            tuple(offset.clone() for offset in self.concept_gains))
+            tuple(offset.clone() for offset in self.concept_gains),
+            None if self.order_zero_read is None else tuple(x.clone() for x in self.order_zero_read))
 
     def select(self, batch, reading):
         """One stream's one reading: its attended percepts are those the
@@ -104,7 +108,10 @@ class PerceptField:
                           self.narrowed, self.row_tensor, self.codes, self.shared_instant,
                           None if self.selected_table is None else self.selected_table[b],
                           None if self.gain is None else self.gain[:, b, e],
-                          tuple(offset[:, b, e] for offset in self.concept_gains))
+                          tuple(offset[:, b, e] for offset in self.concept_gains),
+                          None if self.order_zero_read is None else (
+                              self.order_zero_read[0][:, b, e],
+                              self.order_zero_read[1] if self.order_zero_read[1].ndim == 1 else self.order_zero_read[1][:, b]))
 
     def selected(self, keys):
         lookup = {key: i for i, key in enumerate(self.keys)}

@@ -17594,7 +17594,8 @@ class ConceptualSpace(Space):
                                     pooled_oz.to(self._concept_delay_opening))
         if scales:
             from dataclasses import replace
-            object.__setattr__(self, '_percept_field', replace(reading, concept_gains=tuple(scales)))
+            object.__setattr__(self, '_percept_field', replace(reading, concept_gains=tuple(scales),
+                order_zero_read=(a_0, inventory[:len(a_0)])))
         return field
 
     def _publish_levels(self, acts, selected):
@@ -17709,7 +17710,8 @@ class ConceptualSpace(Space):
 
 
     def bound_content(self, percepts, previous=None, field_caps=None, *, opening=False, row_filter=None,
-                      proprio=None, attachment=None, held=None, sensed=None, prediction=None, alpha=0., beta=.1):
+                      proprio=None, attachment=None, held=None, sensed=None, prediction=None, alpha=0., beta=.1,
+                      retained=False):
         """Read the conceptual field from the percepts at this look's inventory rows.
         ``proprio`` ``[B, SEATS]``: proprioception's rows, which the order-zero
         Sigma reads beside the percepts' (``ConceptualSpace.proprioceptive_input``)."""
@@ -17726,11 +17728,11 @@ class ConceptualSpace(Space):
         if opening and self.percept_delay:
             previous = zero.new_zeros(self.nVectors, zero.shape[1], 2)
         knowing, acts, selected = self._compose_at_rows(zero, caps, inventory, packed=True, previous=previous, reading=percepts, held=held,
-                                                       prediction=prediction, alpha=alpha, beta=beta, **({} if attachment is None else dict(attachment=attachment)))
+                                                       retained=retained, prediction=prediction, alpha=alpha, beta=beta, **({} if attachment is None else dict(attachment=attachment)))
         return knowing, binding, zero.detach(), acts, selected
 
 
-    def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None, reading=None, attachment=None, held=None, scales=None, prediction=None, alpha=0., beta=.1):
+    def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None, reading=None, attachment=None, held=None, scales=None, prediction=None, alpha=0., beta=.1, retained=False):
         """Read each higher order at the seats selected for this look."""
         from ConceptEvidence import symbols, placement, coincidence
         store = _concept_alloc_of(self).layer(0)
@@ -17746,7 +17748,7 @@ class ConceptualSpace(Space):
         ly = store
         S, B, L = sum(caps), a_0.shape[1], a_0.shape[2]
         from SigmaPiOperator import concept_softmax, unexplained_bias, unused_outgoing_mass
-        normalize = getattr(self, 'normalize_concepts', False)
+        normalize = not retained and getattr(self, 'normalize_concepts', False)
         norm_bias = getattr(self, 'normalization_bias', False)
         use_unexplained = bool(getattr(self, 'normalization_unexplained_mass', False) and norm_bias)
         if normalize:

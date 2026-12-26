@@ -483,13 +483,31 @@ def _located(owner, readings, locations):
     import Salience
     planes = field_concepts(owner, readings)[:owner.order_zero.nOutput]
     all_rows = torch.arange(len(owner.basic_percepts.index), device=planes.device)
-    if locations.concept_gains:
+    receipt = getattr(locations, 'order_zero_read', None)
+    if receipt is not None:
+        # Priming adds association mass after the softmax. Inverting it
+        # with the sensory gain attributes that mass to weak input edges.
+        values, seats = receipt
+        if seats.ndim == 1:
+            seats = seats[:, None].expand(-1, values.size(1))
+        index = torch.where((seats >= 0) & (seats < len(planes)), seats, len(planes))
+        planes = values.new_zeros(len(planes) + 1, *values.shape[1:]).scatter_add(
+            0, index[..., None, None].expand_as(values), values)[:-1]
+    elif locations.concept_gains:
         from SigmaPiOperator import restore_concepts
         planes = restore_concepts(planes, locations.concept_gains[0])
+    # Solve only the columns in this opening's inventory. Free candidate
+    # columns admitted elsewhere can fit the same residual with unrelated
+    # characters. Selection uses addresses alone, never observed strengths.
+    inputs = locations.row_tensor
+    if inputs is None:
+        inputs = all_rows.new_tensor([key[1] for key in locations.keys])
     projected = Salience.rows_asked(
-        owner.order_zero, all_rows, planes, charted=True,
+        owner.order_zero, inputs, planes, charted=True,
         known=Salience.past(owner, planes[..., 0], present_only=True))
-    return planes, projected, locations, all_rows
+    index = torch.where((inputs >= 0) & (inputs < len(all_rows)), inputs, len(all_rows))
+    restored = projected.new_zeros(len(all_rows) + 1, *projected.shape[1:])
+    return planes, restored.index_add(0, index, projected)[:-1], locations, all_rows
 
 
 def locate(reader):
