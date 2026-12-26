@@ -104,6 +104,11 @@ def test_a_word_is_declined_only_where_the_sentence_holds_one_to_say():
         tree, at = C.deposit(C.empty(2, 1, 4, percepts=2), torch.ones(2, 4), every)
         return C.hold(tree, torch.tensor([percepts] * 2), torch.ones(2, 2), every, at)[0]
     assert path.holds_declined(top([7, 2]), declined).tolist() == [True, False]
+    # Continuous motor commands bypass the discrete menu. A refused
+    # present word must not reactivate a delayed word in its place.
+    driving = path._replace(scores=torch.tensor([[2., 1.], [2., 1.]]))
+    assert driving.from_tree(top([2, 7])).live.tolist() == [[False, False], [True, False]]
+    assert driving.from_tree(top([4, 7])).live.tolist() == [[True, False], [True, False]]
     assert path.holds_declined(top([7, 4]), declined).tolist() == [False, False]
     assert path.holds_declined(C.empty(2, 1, 4, percepts=2), declined).tolist() == [False, False]
 

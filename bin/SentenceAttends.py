@@ -3644,7 +3644,13 @@ class Attends:
             own = inputs.own
             if isinstance(self.articulation, Temporal) and s.bank.native_width is not None:
                 import GraphPump
-                own = self.articulation.illuminate(s.bank.span, own, GraphPump.last_place(tree))
+                if self.supplied is None:
+                    own = self.articulation.illuminate(s.bank.span, own, GraphPump.last_place(tree))
+                else:
+                    # Summit selects only the requested word. The temporal
+                    # aperture must not hide it behind an unsupplied space.
+                    target = self._supplied(state)
+                    own = torch.where(s.bank.token == target[:, None], own, 0.)
             ascent = self._ascend(state, modality, own, s.concepts,
                                   live & ~state.accepted & active[:, None],
                                   inputs.current.transpose(0, 1).unsqueeze(2),
