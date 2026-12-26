@@ -320,6 +320,7 @@ class SparseCritic(OperatorCritic):
         if hidden != K:
             sigma = nn.Parameter(sigma[..., :K].contiguous(), requires_grad=False)
         self.sigma = Ports(hidden, cols, sigma)
+        self.sigma.candidate_weight.zero_()
 
     @property
     def cost_pi(self):

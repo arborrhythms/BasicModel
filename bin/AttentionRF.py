@@ -27,7 +27,8 @@ class Ports(nn.Module):
         self.candidate_weight = nn.Parameter(self.seed(seats, indices, weights), requires_grad=False)
 
     def seed(self, seats, ids, w):
-        wide = w.new_full((len(seats), self.inputs), 1. / (256 * self.inputs))
+        floor = 0. if self.inputs <= K else 1. / (256 * self.inputs)
+        wide = w.new_full((len(seats), self.inputs), floor)
         src = ids.index_select(0, seats)
         return wide.scatter_add(1, src.clamp_min(0), w.reshape(-1, K)[seats].masked_fill(src < 0, 0))
 

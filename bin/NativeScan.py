@@ -36,6 +36,59 @@ def _axis(x, dim, index):
     return (slice(None),) * (dim % x.ndim) + (index,)
 
 
+# IEEE-754 decomposition avoids log2 rounding and intermediate power overflow.
+# All decisions remain device tensor operations, including subnormal rounding.
+def _frexp(mx, x):
+    """Exact binary32 decomposition; lower-precision inputs promote losslessly."""
+    work = x.astype(mx.float32)
+    bits = mx.view(work, mx.uint32)
+    fraction = bits & 0x7fffff
+    exponent = ((bits >> 23) & 255).astype(mx.int32)
+    shifted, position = fraction, mx.zeros_like(exponent)
+    for shift in (16, 8, 4, 2, 1):
+        high = shifted >= (1 << shift)
+        shifted = mx.where(high, shifted >> shift, shifted)
+        position = position + mx.where(high, shift, 0)
+    normal = exponent != 0
+    payload = mx.where(normal, fraction, (fraction << (23 - position).astype(mx.uint32)) & 0x7fffff)
+    mantissa = mx.view((bits & 0x80000000) | (126 << 23) | payload, mx.float32)
+    finite_nonzero = (exponent != 255) & (normal | (fraction != 0))
+    e = mx.where(finite_nonzero, mx.where(normal, exponent - 126, position - 148), 0).astype(mx.int32)
+    m = mx.where(finite_nonzero, mantissa, work).astype(x.dtype)
+    return m, e
+
+
+def _restore_float(mx, bits, dtype):
+    """Preserve bfloat16 subnormals instead of using Metal's flushing cast."""
+    if dtype == getattr(mx, 'bfloat16', None):
+        rounded = bits + 0x7fff + ((bits >> 16) & 1)
+        return mx.view((rounded >> 16).astype(mx.uint16), dtype)
+    return mx.view(bits, mx.float32).astype(dtype)
+
+
+def _ldexp(mx, x, power):
+    """Scale by a binary exponent, rounding subnormal results to nearest even."""
+    work = x.astype(mx.float32)
+    m, e = _frexp(mx, work)
+    bits = mx.view(m, mx.uint32)
+    raw = mx.view(work, mx.uint32)
+    # Beyond these bounds every finite nonzero binary32 value has already
+    # overflowed or rounded to zero. Clip before narrowing an int64 power.
+    target = e + mx.clip(power, -1000, 1000).astype(mx.int32)
+    sign, fraction = bits & 0x80000000, bits & 0x7fffff
+    normal = sign | ((target + 126).astype(mx.uint32) << 23) | fraction
+    shift = mx.clip(-target - 125, 1, 24).astype(mx.uint32)
+    significant = fraction | 0x800000
+    whole = significant >> shift
+    remainder = significant & ((mx.ones_like(shift) << shift) - 1)
+    half = mx.ones_like(shift) << (shift - 1)
+    rounding = (remainder > half) | ((remainder == half) & ((whole & 1) != 0))
+    tiny = sign | mx.where(target >= -149, whole + rounding.astype(mx.uint32), mx.zeros_like(whole))
+    packed = mx.where(target > 128, sign | 0x7f800000, mx.where(target < -125, tiny, normal))
+    special = ((raw & 0x7fffffff) == 0) | ((raw & 0x7f800000) == 0x7f800000)
+    return _restore_float(mx, mx.where(special, raw, packed), x.dtype)
+
+
 def _lower(mx, op, args, kw, dtype, shape):
     """Functional ATen subset emitted by the recurrent body. Fail closed."""
     x, *a = args
@@ -265,6 +318,12 @@ def _lower(mx, op, args, kw, dtype, shape):
         return mx.softmax(x, axis=a[0], precise=True)
     if op == "exp2":
         return mx.power(2.0, x)
+    if op == "frexp":
+        return _frexp(mx, x)
+    if op == "ldexp":
+        return _ldexp(mx, x, a[0])
+    if op == "div" and kw.get("rounding_mode") == "floor":
+        return mx.floor_divide(x, a[0])
     if op == "logit":
         eps = a[0] if a else kw.get("eps")
         p = x if eps is None or eps < 0 else mx.clip(x, eps, 1. - eps)
