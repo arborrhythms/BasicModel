@@ -1328,7 +1328,7 @@ class NativeRuntime:
                 json.dumps(receipt, indent=2))
             self._sequence += 1
         results = self._run(key, build,
-                            args, live, width, count, start)
+                            args, live, width, count, start, getattr(directory, "waves", None))
         return [x[:sizes[i]] if i in sizes else x for i, x in zip(live, results, strict=True)]
 
     def _compile(self, body, args):
@@ -1344,15 +1344,26 @@ class NativeRuntime:
         self.methods[key] = fn
         return fn, rebuild
 
-    def _run(self, key, build, args, live, width, count, start):
+    def _run(self, key, build, args, live, width, count, start, waves=None):
         import mlx.core as mx
         with _allocator(mx, page=False) as keep:
-            return self._execute(mx, keep, key, build, args, live, width, count, start)
+            return self._execute(mx, keep, key, build, args, live, width, count, start, waves)
 
-    def _execute(self, mx, keep, key, build, args, live, width, count, start):
+    def _execute(self, mx, keep, key, build, args, live, width, count, start, waves=None):
         from BreakPacket import current
         device = args[0].device
         fn, rebuild = self._method(key, build, args)
+        if waves is not None:
+            durations, boundary, indices, changed, constants = waves
+            def bind(state, fixed):
+                values = iter(fixed)
+                return tuple(state[i] if i is not None else next(values) for i in indices)
+            example = bind(args, constants)
+            signature = ('eos', boundary.signature(), tuple((x.device, x.dtype, x.shape) for x in example))
+            finish, cold = self._method(signature, boundary.module, example)
+            rebuild |= cold
+            split = len(args)
+            args = (*args, *constants)
         args = tuple(_torch_port(x) for x in args)
         # MPS and MLX submit to distinct command queues. DLPack shares
         # storage, not command order. Synchronize once at the handoff.
@@ -1372,7 +1383,22 @@ class NativeRuntime:
         )
         state, fixed = arrays[:width], arrays[width:]
         valid = mx.array(True)
-        state, valid = _run_steps(mx, fn, state, fixed, count, valid)
+        if waves is None:
+            state, valid = _run_steps(mx, fn, state, fixed, count, valid)
+        else:
+            # Only the word program advances the exploration cursor and journal.
+            # Feed each EOS result directly into the next word on the same queue.
+            for duration in durations:
+                state, valid = _run_steps(mx, fn, state, arrays[width:split], duration, valid)
+                # Complete the full word carry together. Otherwise evaluating the
+                # AST limit can retain the other word outputs' intermediate graph.
+                mx.async_eval(state, valid)
+                outputs = finish(*bind(state, arrays[split:]))
+                valid = valid & outputs[-1]
+                state = list(state)
+                for i, value in zip(changed, outputs[:-1], strict=True):
+                    state[i] = value
+                state = tuple(state)
         live_arrays = tuple(state[j] for j in live)
         mx.eval(*live_arrays, valid)
         valid_t = _from_mlx(mx, valid)
@@ -1390,6 +1416,7 @@ class NativeRuntime:
             "execute_s": elapsed,
             "caller_execute_s": time.thread_time() - caller,
             "ticks": count,
+            "sentence_waves": len(durations) if waves is not None else 0,
             "scan_ms": 1000 * elapsed / count,
             "mlx_peak_mib": mx.get_peak_memory() / 2**20,
         }

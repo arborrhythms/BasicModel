@@ -274,6 +274,7 @@ class Page(TorchDispatchMode):
         self.draws = []
         self.done = False
         self.materialized = False
+        self.wave_plan = None
         self._fake = None
 
     def _placeholder(self, meta):
@@ -506,6 +507,10 @@ class Page(TorchDispatchMode):
             for x in current:
                 nested.node(x)
             after = step(current)
+            if not nested.resident:
+                # The next FX iteration uses the contiguous layouts recorded
+                # at entry, including for carries returned as transposed views.
+                after = tuple(x.contiguous() for x in after)
             for op, seen in samples_before.items():
                 added = getattr(op, 'sample_count', 0) - seen
                 if added:
@@ -619,6 +624,36 @@ class Page(TorchDispatchMode):
             session.strokes = None
         return tuple(result)
 
+    def _record_waves(self, ports, count):
+        """Record a pure EOS transform once, separate from the word program."""
+        durations, width, finish = self.wave_plan
+        self.wave_plan = None
+        if sum(durations) != count or min(durations) < 0:
+            raise ValueError('wave schedule does not cover the recorded scan')
+        boundary = Page(None, resident=True)
+        current = ports[:width]
+        with boundary:
+            for x in current:
+                boundary.node(x)
+            result = finish(current)
+            if boundary.written or boundary.draws:
+                raise ValueError('sentence boundary must be pure')
+            changed = []
+            for i, (x, y) in enumerate(zip(current, result, strict=True)):
+                if x.shape != y.shape or x.dtype != y.dtype:
+                    raise ValueError(f'unstable sentence boundary port {i}')
+                if x is not y:
+                    changed.append(i)
+            boundary.graph.output(tuple(boundary.node(result[i]) for i in changed))
+        graph, sources = boundary.graph.prune()
+        sources = boundary.graph.sources if sources is None else sources
+        positions = {id(x): i for i, x in enumerate(current)}
+        inputs = tuple(boundary.inputs[node] for node in sources)
+        # Keep captured constants separate from the recurrent state.
+        fixed = tuple(x.detach().contiguous() for x in inputs if id(x) not in positions)
+        indices = tuple(positions.get(id(x)) for x in inputs)
+        return durations, graph, indices, tuple(changed), fixed
+
     def _execute_scan(self, name, arguments, ports, width, private):
         """Lower just one recurrent body. Setup and publication remain eager."""
         live = [i for i, x in enumerate(ports) if x.numel()]
@@ -641,6 +676,8 @@ class Page(TorchDispatchMode):
                        for x in originals)
         with torch.autocast(inputs[0].device.type, enabled=False):
             if direct:
+                if self.wave_plan is not None:
+                    self.graph.waves = self._record_waves(ports, self.graph.rounds[-2])
                 result = self.execute.scan(self.graph, inputs, live)
             else:
                 result = self.execute(module, inputs)
