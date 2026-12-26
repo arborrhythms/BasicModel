@@ -71,32 +71,37 @@ def _read_leaves(language, actions, count, *, forced):
     symbolized = set()
     if parse is not None:
         readings = ['symbol' if forced else 'no_op'] * count
+        # Each journal edge reads its own child's stage. Sibling
+        # operations may refer to the same leaf, so the aggregate result
+        # for that word cannot also serve as a mutable operand.
         heads = {}
         for at in parse.visits:
             kind, local, word = parse.steps[at]
             if kind == 0:
-                heads[at] = word
+                heads[at] = word, 'symbol' if forced else 'no_op'
                 continue
             children = parse.operands[at]
-            leaf = heads[children[0]] if len(children) == 1 else None
+            leaf, stage = heads[children[0]] if len(children) == 1 else (None, None)
             rule = (language._compose_binary_rules if kind == 1 else language._compose_unary_rules)[local]
             if rule.method_name == 'symbolize':
-                if leaf is None or readings[leaf] != 'no_op' or leaf in symbolized:
+                if stage != 'no_op':
                     raise ValueError('symbolize requires an uninterpreted leaf')
-                symbolized.add(leaf)
+                stage = 'symbolized'
             elif rule.method_name == 'interpret':
-                if leaf is None or readings[leaf] != 'no_op' or leaf not in symbolized:
+                if stage != 'symbolized':
                     raise ValueError('interpret requires a symbolized leaf')
-                readings[leaf] = 'symbol'
+                stage = 'symbol'
+                if readings[leaf] != 'sign':
+                    readings[leaf] = stage
             elif rule.method_name == 'sign':
-                if leaf is None or readings[leaf] != 'symbol':
+                if stage != 'symbol':
                     raise ValueError('sign requires an interpreted leaf')
                 readings[leaf] = 'sign'
-                leaf = None
+                leaf, stage = None, None
             else:
-                leaf = None
-            heads[at] = leaf
-        return tuple(readings), tuple(heads[root] for root in parse.roots)
+                leaf, stage = None, None
+            heads[at] = leaf, stage
+        return tuple(readings), tuple(heads[root][0] for root in parse.roots)
     stack, readings, shifted = [], ['symbol' if forced else 'no_op'] * count, set()
     for kind, local, position in recorded_steps(actions):
         if kind < 0:

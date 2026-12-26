@@ -100,3 +100,22 @@ def test_shared_predictor_keeps_opening_weights_across_reload():
     del state['_inter_predictor.opening_association.weight']
     restored.load_state_dict(state)
     assert not weight.any()
+
+
+def test_sibling_signs_share_an_interpreted_leaf_but_cannot_sign_a_sign():
+    from types import SimpleNamespace
+    import pytest
+    from ParseForest import ParseForest
+    from Interpret import leaf_readings
+
+    language = SimpleNamespace(_compose_unary_rules=[SimpleNamespace(method_name='sign')])
+    journal = ParseForest.__new__(ParseForest)
+    journal.steps = [(0, -1, 0), (2, 0, 0), (2, 0, 0)]
+    journal.visits = (0, 1, 2)
+    journal.operands = [(), (0,), (0,)]
+    journal.roots = (1, 2)
+    assert leaf_readings(language, journal, 1, forced=True) == ('sign',)
+    journal.operands[2] = (1,)
+    journal.roots = (2,)
+    with pytest.raises(ValueError, match='interpreted leaf'):
+        leaf_readings(language, journal, 1, forced=True)
