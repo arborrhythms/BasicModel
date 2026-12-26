@@ -119,3 +119,26 @@ def test_sibling_signs_share_an_interpreted_leaf_but_cannot_sign_a_sign():
     journal.roots = (2,)
     with pytest.raises(ValueError, match='interpreted leaf'):
         leaf_readings(language, journal, 1, forced=True)
+
+
+def test_located_spelling_needs_support_to_fill_the_bracket():
+    from FieldReverse import spelling_scores
+    held = torch.tensor([.30, .10])[:, None, None]
+    empty = torch.empty(0, dtype=torch.long)
+    inventory = torch.arange(2), (empty, empty)
+    extent = torch.tensor([1, 2]), torch.tensor([[2]])
+    assert spelling_scores(held, torch.eye(2), inventory).argmax() == 0
+    assert spelling_scores(held, torch.eye(2), inventory, extent=extent).argmax() == 1
+    held[1] = 0
+    assert spelling_scores(held, torch.eye(2), inventory, extent=extent).argmax() == 0
+
+
+def test_bind_without_a_witness_leaves_a_working_request():
+    from types import SimpleNamespace as NS
+    from ThoughtStream import write
+
+    model = NS(symbolSpace=NS(ltm_store=object()))
+    request = NS(bindings=(('_producing_operation', 'bind'), ('_bind_role', 0)),
+                 role_refs=(None, ('sym', 42), None), sentence_kind='relation',
+                 role_mask=torch.ones(3, dtype=torch.bool))
+    assert write(model, request, row=0) is None

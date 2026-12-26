@@ -608,7 +608,7 @@ def drawn(score, *, noise=None):
     return (tied * draws).argmax(-1)
 
 
-def spelling_scores(held, kept, inventory, *, promoted=None):
+def spelling_scores(held, kept, inventory, *, promoted=None, extent=None):
     """Cosine match for a percept on its own or together with its native parts."""
     spelled, (wholes, parts) = inventory
     # Small differences distinguish a whole from a contained word. Casting
@@ -658,6 +658,15 @@ def spelling_scores(held, kept, inventory, *, promoted=None):
         deficit = support.amax(-1, keepdim=True) - support
         scores = torch.where(magnitude > 0, torch.maximum(single, combined) - deficit,
                              torch.maximum(isolated, nested))
+        if extent is not None:
+            # A located input occupies a known bracket. A candidate for
+            # one byte cannot fill a wider reading when the inverse also
+            # supports a complete spelling there. Keep the graded fallback
+            # if the whole has no positive evidence.
+            lengths, widths = extent
+            fits = (support > 0) & (widths[..., None] == lengths)
+            scores = torch.where(fits.any(-1, keepdim=True) & ~fits,
+                                 scores.amin(-1, keepdim=True) - 1., scores)
         if promoted is not None:
             # Direct, admitted readings identify a lexical whole. Candidate
             # projections of its letters supply evidence for the mixture,
@@ -798,7 +807,10 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     P, L = table.shape
     position = index_range(L, value.device)
     if P:
-        score = spelling_scores(held, kept, (spelled, pull),
+        extent = None
+        if prediction is None and not is_motor and not is_held:
+            extent = ((table >= 0).sum(-1), field.where[..., 1] - field.where[..., 0])
+        score = spelling_scores(held, kept, (spelled, pull), extent=extent,
                                 promoted=basic.promoted if prediction is not None else None)
         w = torch.softmax(float(TheXMLConfig.get('architecture.reconstructionWhatSharpness')) * score, -1).to(presence.dtype)
         choice = drawn(score.detach(), noise=rand_what)

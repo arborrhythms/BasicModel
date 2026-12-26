@@ -490,6 +490,12 @@ def write(model, meaning, *, row, _active=None, _bound=None):
         from FamiliarTier import finish_definitions
         finish_definitions(store._concept_owner())
         return result
+    # A failed bind may return the working request itself. Keep it in
+    # STM when it has neither an admissible chain (handled above) nor
+    # a filled role. An attempted search is not a new proposition.
+    if (data.get('_producing_operation') == 'bind' and '_bind_role' in data
+            and not read_binding and has_open_slots(meaning)):
+        return None
     if _active is None:
         visited, checking = set(), set()
         def check(value):
