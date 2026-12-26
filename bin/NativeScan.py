@@ -125,6 +125,8 @@ def _lower(mx, op, args, kw, dtype, shape):
         return mx.eye(x, dtype=dtype)
     if op == "arange":
         return mx.arange(*args, dtype=dtype)
+    if op == "repeat":
+        return mx.tile(x, tuple(a[0]))
     if op == "expand":
         return mx.broadcast_to(x, shape)
     if op == "permute":
@@ -346,6 +348,7 @@ def _lower(mx, op, args, kw, dtype, shape):
         "div": "divide",
         "neg": "negative",
         "atan2": "arctan2",
+        "atanh": "arctanh",
         "pow": "power",
         "ge": "greater_equal",
         "gt": "greater",
@@ -372,6 +375,8 @@ def _lower(mx, op, args, kw, dtype, shape):
         "exp",
         "log",
         "log2",
+        "log1p",
+        "expm1",
         "exp2",
         "sigmoid",
         "reciprocal",

@@ -453,6 +453,10 @@ class Page(TorchDispatchMode):
             for x in current:
                 nested.node(x)
             after = step(current)
+            if not nested.resident:
+                # The next FX iteration uses the contiguous layouts recorded
+                # at entry, including for carries returned as transposed views.
+                after = tuple(x.contiguous() for x in after)
             for op, seen in samples_before.items():
                 added = getattr(op, 'sample_count', 0) - seen
                 if added:
