@@ -316,5 +316,7 @@ def join(model, sid, field):
                                           reading=joined, previous=evidence.new_zeros(owner.nVectors, B, 2),
                                           scales=scales)
     if scales:
-        object.__setattr__(owner, '_percept_field', replace(reading_page, concept_gains=tuple(scales)))
+        object.__setattr__(owner, '_percept_field', replace(
+            reading_page, concept_gains=tuple(scales),
+            order_zero_read=(evidence[:caps[0]], addresses[:caps[0]])))
     return replace(joined, evidence=updated, what=None)
