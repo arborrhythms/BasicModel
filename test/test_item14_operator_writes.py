@@ -216,7 +216,9 @@ def test_an_operator_with_no_operands_writes_its_node_at_the_end_of_the_vine(bui
         assert operator.stores is stores and not stores.is_open
         given = list(tree(width, 2, (1,) if kind == 3 else ()))
         # Two different entries (or the node a rule made) at the end.
-        given[C.BUFFER] = torch.rand(given[C.BUFFER].shape)
+        from Intensions import Intension, collapse_edge
+        given[C.INTENSION] = torch.rand(given[C.INTENSION].shape)
+        given[C.BUFFER] = collapse_edge(Intension.from_packed(given[C.INTENSION]))
         given = tuple(given)
         kept = tuple(value.clone() for value in given)
         before = snapshot(built)
@@ -236,18 +238,20 @@ def test_an_operator_with_no_operands_writes_its_node_at_the_end_of_the_vine(bui
         assert same(given, kept), f'{name} wrote the tree it was opened on'
         # The path of the compose rounds: the kernel on the operands, then
         # the choice applied.
-        newest, older = (C.gather(given[C.BUFFER], C.at(given, back)[:, None]) for back in (0, 1))
+        from Intensions import Intension, collapse_edge
+        newest, older = (Intension.from_packed(C.gather(given[C.INTENSION], C.at(given, back))) for back in (0, 1))
         with torch.no_grad():
             # Swap's value is what stands at the end of the vine: it names
             # the binary node to exchange by content.
-            candidate = (newest if kind == 3 else adapter(older, newest) if kind == 1 else adapter(newest))[:, 0]
+            pair = newest if kind == 3 else operator.compose_intension(older, newest) if kind == 1 else operator.compose_intension(newest)
+            candidate = collapse_edge(pair)
         head = int(getattr(operator, 'head_role', 0) or 0) or None
         from FieldLogic import TRUTH_ACTION
         truth_action = TRUTH_ACTION.get(name)
         expected = C.apply_choice(given, SimpleNamespace(
             truth_action=None if truth_action is None else torch.tensor([truth_action]),
             applied=torch.tensor([True]), kind=torch.tensor([kind]), position=torch.tensor([0]),
-            candidate=candidate, order=None, head_role=None if head is None else torch.tensor([head]),
+            candidate=candidate, candidate_intension=pair.packed(), order=None, head_role=None if head is None else torch.tensor([head]),
             stack_arity=torch.tensor([1 if kind == 2 else 2]), identity=None, chunk=None,
             operator=None if kind == 3 else language.operator_concept(torch.tensor([kind]), torch.tensor([place]))))
         assert same(made, expected), name

@@ -89,7 +89,7 @@ def kernels(language):
     return list(_cached_kernels_state(language)[1])
 
 
-def evaluate(language, tree, *, leaves=None, eligible=None):
+def evaluate(language, tree, *, leaves=None, eligible=None, intensions=False):
     """``[B, C, D]``: every node's value computed from the leaves up, and
     ``[B, C]`` where a node was computed (a rule's node whose operator has a
     kernel). ``leaves`` ``[B, C, D]`` gives the leaves' values in place of
@@ -98,13 +98,29 @@ def evaluate(language, tree, *, leaves=None, eligible=None):
     known on CPU. The masked schedule advances one node per lane.
     As in OperatorStores, replay the stored operands directly. Applying
     content_operand here would erase the position bands a second time."""
-    value = tree[STMChunks.BUFFER] if leaves is None else leaves
+    from Intensions import Intension, positive, collapse_edge
+    rails = tree[STMChunks.INTENSION] if leaves is None else positive(leaves).packed()
+    # The schedule has one coordinate axis. Packing preserves both rails;
+    # only the kernel adapter and final graph boundary interpret that axis.
+    width = rails.size(-2)
+    value = rails.flatten(-2)
+    def finish(value, computed):
+        pair = Intension.from_packed(value.reshape(*value.shape[:-1], width, 2))
+        return (pair if intensions else collapse_edge(pair)), computed
+    def apply(adapter, *operands):
+        pairs = tuple(Intension.from_packed(v.reshape(*v.shape[:-1], width, 2)) for v in operands)
+        layer = getattr(adapter, 'gl', adapter)
+        if hasattr(layer, 'compose_intension'):
+            made = layer.compose_intension(*pairs)
+        else:
+            made = Intension(*(adapter(*(v[i] for v in pairs)) for i in range(2)))
+        return made.packed().flatten(-2)
     children, operator = tree[STMChunks.CHILDREN], tree[STMChunks.OPERATOR]
     left, right = children[..., 0], children[..., 1]
     held = STMChunks.held(tree)
     table, concepts = _kernels_and_concepts(language, operator.device)
     if not table:
-        return value, torch.zeros_like(held)
+        return finish(value, torch.zeros_like(held))
     computable = held & (left >= 0) & (operator[..., None] == concepts).any(-1)
     if eligible is not None:
         computable = computable & eligible
@@ -144,7 +160,7 @@ def evaluate(language, tree, *, leaves=None, eligible=None):
                 for concept, arity, adapter, _ in table:
                     match = valid & (op == concept) & ((rhs >= 0) if arity == 2 else (rhs < 0))
                     args = [torch.where(match[..., None], x, .5) for x in (first, second)[:arity]]
-                    result = torch.where(match[..., None], adapter(*args).to(out), result)
+                    result = torch.where(match[..., None], apply(adapter, *args).to(out), result)
                     taken = taken | match
                 out = (result if siblings else
                        out.scatter(1, slot[..., None].expand_as(result), result))
@@ -162,7 +178,7 @@ def evaluate(language, tree, *, leaves=None, eligible=None):
                     context_fn=checkpoint_context)
         else:
             out, known, computed = advance(out, known, computed, seats)
-        return out, computed
+        return finish(out, computed)
 
     for _ in range(held.shape[1]):
         left_known = known.gather(1, left.clamp_min(0)) | (left < 0)
@@ -180,9 +196,9 @@ def evaluate(language, tree, *, leaves=None, eligible=None):
             first = out[row, left[row, node]][:, None]
             if arity == 2:
                 second = out[row, right[row, node]][:, None]
-                made = adapter(first, second)
+                made = apply(adapter, first, second)
             else:
-                made = adapter(first)
+                made = apply(adapter, first)
             updates.append((row, node, made[:, 0]))
         if updates:
             rows = torch.cat([u[0] for u in updates])
@@ -192,7 +208,7 @@ def evaluate(language, tree, *, leaves=None, eligible=None):
         # A ready node no kernel took (its arity differs from its children's
         # count) is known as it stands.
         known = known | ready
-    return out, computed
+    return finish(out, computed)
 
 
 def swapped_root_value(language, tree, root):
@@ -229,7 +245,9 @@ def compiled(language, tree):
     value from the leaves up (:func:`evaluate`). In the loop ``interpret``
     made its node and computed nothing; here it is computed, and each node
     over it again from what it now holds."""
-    values, computed = evaluate(language, tree)
+    from Intensions import collapse_edge
+    values, computed = evaluate(language, tree, intensions=True)
     result = list(tree)
-    result[STMChunks.BUFFER] = torch.where(computed[..., None], values.to(tree[STMChunks.BUFFER]), tree[STMChunks.BUFFER])
+    result[STMChunks.INTENSION] = torch.where(computed[..., None, None], values.packed(), tree[STMChunks.INTENSION])
+    result[STMChunks.BUFFER] = torch.where(computed[..., None], collapse_edge(values).to(tree[STMChunks.BUFFER]), tree[STMChunks.BUFFER])
     return tuple(result)

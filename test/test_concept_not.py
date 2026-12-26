@@ -1,16 +1,19 @@
-"""Negation complements bounded forms and independently exchanges poles."""
+"""Negation swaps sparse intension rails and independently exchanges poles."""
 import torch
 
 
-def test_not_complements_a_full_concept_code():
+def test_not_swaps_a_full_concept_intension():
     from Language import NotLayer
     code = torch.tensor([[0., .125, .25, .375, .5, .625, .75, .875, 1., .5]], requires_grad=True)
     layer = NotLayer()
-    reflected = layer(code)
-    torch.testing.assert_close(reflected, 1 - code, rtol=0, atol=0)
-    torch.testing.assert_close(layer.reverse(reflected), code, rtol=0, atol=0)
-    reflected.sum().backward()
-    torch.testing.assert_close(code.grad, -torch.ones_like(code), rtol=0, atol=0)
+    from Intensions import positive
+    value = positive(code)
+    reflected = layer(value)
+    torch.testing.assert_close(reflected.pos, torch.zeros_like(code), rtol=0, atol=0)
+    torch.testing.assert_close(reflected.neg, code, rtol=0, atol=0)
+    torch.testing.assert_close(layer.reverse(reflected), value, rtol=0, atol=0)
+    reflected.neg.sum().backward()
+    torch.testing.assert_close(code.grad, torch.ones_like(code), rtol=0, atol=0)
 
 
 def test_not_keeps_the_explicit_pole_exchange():

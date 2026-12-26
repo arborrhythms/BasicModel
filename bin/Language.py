@@ -2405,8 +2405,8 @@ TheGrammar = Grammar()
 class NotLayer(UnaryOperation):
     footprint_reads = footprint_writes = ('meaning', 'poles', 'form')
     field_only = True
-    """Complement the cube intension and independently exchange evidence poles."""
-    form_transform = staticmethod(lambda form: 1 - form)
+    """Exchange intension rails and independently exchange evidence poles."""
+    intension_negation = True
     inverse_kind = 'unary'
     scope_transparent = True
     polarity_effect = 'invert'
@@ -2427,9 +2427,10 @@ class NotLayer(UnaryOperation):
         self.representation = representation
 
     def forward(self, x):
-        """Use cube complement on forms; meaning faces only exchange poles."""
+        """Negate a two-rail intension; a single code enters as POS only."""
         if self.representation == 'code':
-            return self.compose_blocks(self.form_transform, x)
+            from Intensions import positive
+            return positive(x).swapped()
         self._check_bivector_shape(x)
         bivector = x[..., :2].flip(dims=(-1,))
         rest     = x[..., 2:]
@@ -5482,6 +5483,9 @@ class _UnaryGrammarOpAdapter(nn.Module):
         return int(getattr(self.gl, 'arity', 1) or 1)
 
     def forward(self, value):
+        from Intensions import collapse_edge
+        if getattr(self.gl, 'intension_negation', False):
+            return collapse_edge(self.gl.compose_intension(value))
         return self.gl.compose_blocks(self.gl.compose, value)
 
     def forward_with_grammar_context(self, value, *, context):
@@ -8432,6 +8436,9 @@ class OperationSelectionLayer(nn.Module):
         passthrough π contract (Spaces._pi_for_pass dispatch), so the stack
         stays width D without resizing the layer."""
         implementation = getattr(op,'gl',op)
+        if getattr(implementation, 'intension_negation', False):
+            from Intensions import collapse_edge
+            return collapse_edge(implementation.compose_intension(x))
         if getattr(implementation, 'rule_name', None) == 'interpret' and not torch.compiler.is_compiling():
             # ``interpret`` is left uncompiled: its node holds what is under
             # it until the tree is computed at ``done``
@@ -14154,6 +14161,27 @@ class OperatorControl(nn.Module):
         Declared CS identities preserve their value. An unknown operation also
         preserves the value, but is unavailable when ``return_status`` is true.
         """
+        from Intensions import Intension
+        if isinstance(x, Intension):
+            if ops is None:
+                unary = self._tree_layer(1)
+                ops = list(unary.unary_ops) if unary is not None else ()
+            result = x
+            available = torch.zeros_like(valid, dtype=torch.bool)
+            for index, adapter in enumerate(ops):
+                op = getattr(adapter, 'gl', adapter)
+                selected = valid.bool() & (op_local == index)
+                if getattr(op, 'intension_negation', False):
+                    result = Intension(torch.where(selected[..., None], x.neg, result.pos),
+                                       torch.where(selected[..., None], x.pos, result.neg))
+                    available |= selected
+                elif getattr(op, 'inverse_kind', None) in ('identity', 'unary'):
+                    a, missing_a = self.reverse_unary_step(x.pos, op_local, selected, ops, True)
+                    b, missing_b = self.reverse_unary_step(x.neg, op_local, selected, ops, True)
+                    result = Intension(torch.where(selected[..., None], a, result.pos),
+                                       torch.where(selected[..., None], b, result.neg))
+                    available |= selected & ~missing_a & ~missing_b
+            return (result, valid.bool() & ~available) if return_status else result
         if ops is None:
             unary = self._tree_layer(1)
             ops = list(unary.unary_ops) if unary is not None else ()
@@ -14181,7 +14209,9 @@ class OperatorControl(nn.Module):
                 # concepts; replay retains that same CS value.
                 available = available | selected
                 continue
-            if inverse != "unary":
+            if inverse != "unary" or getattr(op, 'intension_negation', False):
+                # A graph point has already discarded NEG; negation is
+                # invertible only at the two-rail STM interface above.
                 continue
             available = available | selected
             def apply(value):

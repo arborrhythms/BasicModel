@@ -43,6 +43,7 @@ class Directory:
         self.slots = []
         self.sources = []
         self.rounds = None
+        self.programs = {}
 
     def source(self):
         slot = Slot(len(self.slots))
@@ -58,7 +59,8 @@ class Directory:
     def call_module(self, name, args):
         # Remove unused fixed ports before the outer page is pruned. A dead
         # round input must not keep its opening computation alive for commit.
-        self.rounds, args = self.scan_ports(args)
+        if name not in self.programs:
+            self.rounds, args = self.scan_ports(args)
         return self.call_function(name, args)
 
     def output(self, slots):
@@ -96,6 +98,7 @@ class Directory:
             return self, None
         compact = Directory()
         compact.rounds = self.rounds
+        compact.programs = self.programs
         indices, env = [], {}
         for i, item in enumerate(self.slots):
             if i not in live:
@@ -115,6 +118,9 @@ class Directory:
         h = hashlib.sha256()
         for item in (self.slots, self.results):
             h.update(repr(item).encode())
+        for name, (child, order, count, width) in self.programs.items():
+            h.update(repr((name, order, count, width)).encode())
+            h.update(child.signature())
         return h.digest()
 
     def module(self, order=None, draws=(), cursor=None):
@@ -136,8 +142,12 @@ class Directory:
             op, args, kwargs = item
             args = resolve(args, env)
             if isinstance(op, str):
-                child, places, samples, clock, count, width = self.rounds
-                children[op] = Rounds(child.module(places, samples, clock), count, width)
+                if op in self.programs:
+                    child, places, count, width = self.programs[op]
+                    children[op] = Rounds(child.module(places), count, width)
+                else:
+                    child, places, samples, clock, count, width = self.rounds
+                    children[op] = Rounds(child.module(places, samples, clock), count, width)
                 env[i] = graph.call_module(op, args)
             else:
                 env[i] = graph.call_function(op, args, resolve(kwargs, env) if kwargs else {})

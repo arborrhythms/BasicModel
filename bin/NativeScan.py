@@ -72,6 +72,8 @@ def _lower(mx, op, args, kw, dtype, shape):
         return mx.eye(x, dtype=dtype)
     if op == "arange":
         return mx.arange(*args, dtype=dtype)
+    if op == "repeat":
+        return mx.tile(x, tuple(a[0]))
     if op == "expand":
         return mx.broadcast_to(x, shape)
     if op == "permute":
@@ -287,6 +289,7 @@ def _lower(mx, op, args, kw, dtype, shape):
         "div": "divide",
         "neg": "negative",
         "atan2": "arctan2",
+        "atanh": "arctanh",
         "pow": "power",
         "ge": "greater_equal",
         "gt": "greater",
@@ -313,6 +316,8 @@ def _lower(mx, op, args, kw, dtype, shape):
         "exp",
         "log",
         "log2",
+        "log1p",
+        "expm1",
         "exp2",
         "sigmoid",
         "reciprocal",
@@ -536,11 +541,23 @@ def compile_step(step, inputs, *, loop=None, round_methods=None, allow_superstep
     import mlx.core as mx
     from torch.fx.experimental.proxy_tensor import make_fx
 
-    # Resolve view mutations once, using metadata only.
-    with torch.autocast(inputs[0].device.type, enabled=False):
-        body = make_fx(torch.func.functionalize(step), tracing_mode="fake", _allow_non_fake_inputs=True)(
-            *inputs
-        )
+    # Preserve inner recurrences as cuts, rather than unrolling their bodies
+    # into every outer sentence tick. Their bounds are host layout metadata.
+    from MLXScan import Rounds
+    nested = {name: child for name, child in step.named_children()
+              if isinstance(child, Rounds)} if isinstance(step, torch.nn.Module) else {}
+    for index, (name, child) in enumerate(nested.items()):
+        setattr(step, name, _BoundedMarker(child.width, child.count, index))
+    try:
+        # Resolve view mutations once, using metadata only.
+        with torch.autocast(inputs[0].device.type, enabled=False):
+            body = make_fx(torch.func.functionalize(step), tracing_mode="fake", _allow_non_fake_inputs=True)(
+                *inputs
+            )
+    finally:
+        for name, child in nested.items():
+            setattr(step, name, child)
+    nested = tuple(nested.values())
 
     # Remove dead view writebacks before unrolling. FX preserves mutations
     # and assertions. A whole-axis slice_scatter is just its source when
@@ -639,6 +656,9 @@ def compile_step(step, inputs, *, loop=None, round_methods=None, allow_superstep
 
     def compile_region(module, *, allow_superstep=False):
         for node in module.graph.nodes:
+            if node.target == torch.ops.basicmodel.native_bounded.default:
+                child = nested[node.args[3]]
+                return split_bounded(module, node, child.step, compile_region, mx)
             if str(node.target) == 'basicmodel.member_scan.default':
                 return split_members(
                     module, node, compile_region,
@@ -705,6 +725,38 @@ def _port(graph, original):
     port = graph.placeholder(original.name)
     port.meta.update(original.meta)
     return port
+
+
+def split_bounded(module, marker, step, compile_region, mx):
+    """Execute a bounded inner recurrence with device predicates in its carry."""
+    nodes = tuple(module.graph.nodes)
+    cut = nodes.index(marker)
+    before, after = nodes[:cut], nodes[cut+1:]
+    args, width, count, _ = marker.args
+    needed = {n for inst in after for n in inst.all_input_nodes}
+    ports = tuple(n for n in before if n.op == 'placeholder')
+    direct = tuple(i for i, n in enumerate(ports) if n in needed)
+    saved = tuple(n for n in before if n.op != 'placeholder' and n in needed)
+    graph, env = torch.fx.Graph(), {}
+    for node in before:
+        env[node] = graph.node_copy(node, env.__getitem__)
+    graph.output(tuple(env[n] for n in (*args, *saved)))
+    enter = compile_region(torch.fx.GraphModule(module, graph))
+    graph = torch.fx.Graph()
+    env = {n: _port(graph, n) for n in (marker, *(ports[i] for i in direct), *saved)}
+    for node in after:
+        env[node] = graph.node_copy(node, env.__getitem__)
+    leave = compile_region(torch.fx.GraphModule(module, graph))
+    specs = tuple(node.meta['val'] for node in args)
+    advance = compile_step(step, specs, allow_superstep=False)
+
+    def apply(*values):
+        opened = enter(*values)
+        state, valid = _run_steps(mx, advance, opened[:width],
+                                 opened[width:len(args)], count, opened[-1])
+        closed = leave(list(state), *(values[i] for i in direct), *opened[len(args):-1])
+        return (*closed[:-1], valid & closed[-1])
+    return apply
 
 
 def split_members(module, marker, compile_region, compile_tile, mx):
@@ -1238,6 +1290,25 @@ class NativeRuntime:
         return outputs
 
 
+@torch.library.custom_op('basicmodel::native_bounded', mutates_args=())
+def _bounded(inputs: list[torch.Tensor], width: int, count: int, program: int) -> list[torch.Tensor]:
+    raise RuntimeError('bounded recurrence must be lowered during MLX compilation')
+
+
+@_bounded.register_fake
+def _bounded_metadata(inputs, width, count, program):
+    return [x.contiguous().clone() for x in inputs[:width]]
+
+
+class _BoundedMarker(torch.nn.Module):
+    def __init__(self, width, count, program):
+        super().__init__()
+        self.width, self.count, self.program = width, count, program
+
+    def forward(self, *inputs):
+        return _bounded(list(inputs), self.width, self.count, self.program)
+
+
 @torch.library.custom_op('basicmodel::native_rounds', mutates_args=())
 def _rounds(inputs: list[torch.Tensor], width: int) -> list[torch.Tensor]:
     raise RuntimeError('native rounds must be lowered during MLX compilation')
@@ -1266,7 +1337,9 @@ def compile_page(graph, inputs, *, round_methods=None):
         # The outer page includes CPU-created constants and explicit
         # transfers. Trace metadata in one device domain. The MLX arrays
         # are still imported directly from their original storage.
-        for module in (graph, loop.step):
+        for module in (*graph.modules(), *loop.step.modules()):
+            if not isinstance(module, torch.fx.GraphModule):
+                continue
             for node in module.graph.nodes:
                 if 'device' in node.kwargs:
                     node.kwargs = dict(node.kwargs, device=torch.device('cpu'))

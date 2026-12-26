@@ -33,6 +33,8 @@ def roots():
     tree[C.OPERATOR][:, 7] = 102
     tree[C.RULE][:, 7] = rule_id('pending')
     tree[C.BUFFER].requires_grad_()
+    from Intensions import positive
+    tree[C.INTENSION] = positive(tree[C.BUFFER]).packed()
     positions = torch.tensor([[3, 4, 5, 6], [3, 7, -1, -1], [-1, -1, -1, -1]])
     return C.with_roots(tuple(tree), positions)
 
@@ -55,10 +57,10 @@ def test_real_grammar_kernel_and_shared_roles():
     calls = []
     with adapter.register_forward_hook(lambda op, args, made: calls.append(len(made))):
         reference = field.execute_roots(tree, executor, ticks=3)
-        assert calls == [1] * 5
+        assert calls == [1] * 10  # Five applications, one bounded call per rail.
         calls.clear()
         run = field.execute_roots(tree, executor, ticks=3, concurrent=True)
-        assert calls == [4, 1]
+        assert calls == [4, 4, 1, 1]  # Two independent rails per ready batch.
     assert_same(reference, run)
     assert run.ready.tolist() == [[True] * 4, [True, False, False, False], [False] * 4]
     assert not run.failed.any()
@@ -66,9 +68,11 @@ def test_real_grammar_kernel_and_shared_roles():
     assert [int(t.advanced.sum()) for t in run.history] == [5, 4, 1]
     assert not run.history[1].complete[0, 3]
     values = run.history[-1].values
-    a, b, other = tree[C.BUFFER][0, :3]
-    for index, (first, second) in enumerate(((a, b), (b, a), (other, b), (values[0, 0], b))):
-        assert_same(values[0, index], adapter(first[None, None], second[None, None])[0, 0])
+    from Intensions import Intension, collapse_edge
+    for index, (left, right) in enumerate(((0, 1), (1, 0), (2, 1), (3, 1))):
+        first, second = (Intension.from_packed(run.tree[C.INTENSION][0, node]) for node in (left, right))
+        expected = Intension(*(adapter(first[rail][None, None], second[rail][None, None])[0, 0] for rail in range(2)))
+        assert_same(values[0, index], collapse_edge(expected))
     assert not torch.equal(values[0, 0], values[0, 1])
     assert not torch.equal(values[0, 0], values[0, 2])
     # The old graph and unselected rows stay intact. Re-read the deeper
@@ -236,7 +240,7 @@ def test_sigma_pi_dispatch_and_gradients_over_one_shared_bank():
         with (pair.layer.pi.register_forward_hook(lambda *args: pi.append(1)),
               pair.layer.sigma.register_forward_hook(lambda *args: sigma.append(1))):
             run = executor(field, tree, ticks=3, concurrent=concurrent)
-        assert len(pi) == len(sigma) == calls
+        assert len(pi) == len(sigma) == 2 * calls
         leaf_and_weights = (tree[C.BUFFER], *pair.parameters())
         gradients = torch.autograd.grad(run.history[-1].values.sum(), leaf_and_weights)
         results.append((run, gradients))
@@ -274,6 +278,10 @@ def mixed_bank(batch):
     tree = tuple(t.repeat(batch, *([1] * (t.ndim - 1))) if torch.is_tensor(t) and t.ndim else t
                  for t in tree)
     tree[C.BUFFER].requires_grad_()
+    from Intensions import positive
+    tree = list(tree)
+    tree[C.INTENSION] = positive(tree[C.BUFFER]).packed()
+    tree = tuple(tree)
     tree[C.TRUTH].requires_grad_()
     field = CognitiveState.from_open(torch.zeros(batch, owner.nVectors, 2, requires_grad=True),
                                      previous=torch.rand(batch, owner.nVectors, 2, requires_grad=True))

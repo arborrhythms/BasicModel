@@ -2,6 +2,7 @@
 import torch
 from architecture import WHERE_WIRES
 from dataclasses import replace
+from Intensions import collapse_edge
 from ClauseRow import Composition, source_evidence
 from Meaning import ConceptualMeaning
 from Memory import OCCURRENCE, SYMBOL, RELATION, NULL_CONCEPT
@@ -238,8 +239,9 @@ class PartClosing:
 
     def closing_point(self, record):
         """One entry value: the compressed idea or the chain's head idea."""
+        from Intensions import collapse_edge
         if record['resolved'] and record['value'].operation not in self._assertions:
-            return record['value'].point
+            return collapse_edge(record['value'].point)
         for child in record['children']:
             point = self.closing_point(child)
             if point is not None:
@@ -248,7 +250,7 @@ class PartClosing:
         if reference is not None:
             from ChainRead import point, head_idea
             return head_idea(self.store, reference[1]) if reference[0] == RELATION else point(self.store, reference)
-        return record['value'].point if not record['children'] else None
+        return collapse_edge(record['value'].point) if not record['children'] else None
 
     def occurrence_reference(self, record):
         """The identity a located mention carries, readable before admission."""
@@ -405,10 +407,10 @@ class PartClosing:
             # selected STM row already contains the result of the numerical fold.
             row = destination.consolidate_idea(*stm_idea, pair, marks.get('_identity'), entry, surprise)
         else:
-            content=term.point
+            content=collapse_edge(term.point)
             if 'percept_value' in record or term.operation=='sign':
                 content=record.get('percept_value')
-                if content is None: content=torch.zeros_like(term.point)
+                if content is None: content=torch.zeros_like(collapse_edge(term.point))
             point = self.store._fit(content)
             positive = metadata is None or metadata.polarity
             extension = getattr(term, 'extension', ()) or ()
@@ -454,10 +456,10 @@ class PartClosing:
         if clause.identity is None or clause.identity.get('event') is None:
             return None
         from IdentityRows import carrier
-        point = clause.identity['result']
+        point = collapse_edge(clause.identity['result'])
         record = self.prepare(clause)
         if kind == OCCURRENCE:
-            held = record['value'].point
+            held = collapse_edge(record['value'].point)
             if point is held:
                 # Same journal output. Still validate its carrier.
                 carrier(self.owner, point)

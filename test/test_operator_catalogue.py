@@ -124,7 +124,8 @@ def test_inverse_dispatch_uses_declared_computation_not_operator_name():
         negate(left), torch.tensor([0]), torch.tensor([True]),
         ops=[negate], return_status=True)
     assert not unavailable.any()
-    torch.testing.assert_close(value, left)
+    from Intensions import positive
+    torch.testing.assert_close(value, positive(left))
     _, unavailable = owner.reverse_unary_step(
         left, torch.tensor([0]), torch.tensor([True]),
         ops=[NonLayer()], return_status=True)

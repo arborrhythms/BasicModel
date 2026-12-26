@@ -1,21 +1,20 @@
-# Item 0.8 — Double-Operation Negation, 4-Place `.state`, Collapse Operators, and STM/Graph Separation
+# Item 0.8 — Two-Vector Intensions, Double-Lane Operations, 4-Place `.state`, and Edge-of-Graph Collapse
 
-## 1. Defect: `NotLayer` Only Performs Extensional Pole-Swap
+## 1. Revised Principle: All Intensions Are Two Vectors `(v_pos, v_neg)`
 
-In `bin/Language.py` (`NotLayer`), `NotLayer` subclasses `UnaryOperation` but does not transform the intension/form at all:
+Instead of negating a single form vector via `-v` or `1 - v` (which either leaves the `[0, 1]^d` monotone cone or turns every absent `0` coordinate into `1`), **every intension is defined as a pair of nonnegative vectors `(v_pos, v_neg) ∈ ([0, 1]^d)^2`**:
 
-- In `'code'` representation: `self.compose_blocks(lambda form: form, x)` leaves the form vector untouched (`lambda form: form`) and only swaps the positive and negative halves of the meaning face.
-- In `'poles'` representation: `x[..., :2].flip(dims=(-1,))` only swaps `(t, f) -> (f, t)`.
+- **Positive / For vector (`POS`):** `v_pos ∈ [0, 1]^d`
+- **Negative / Against vector (`NEG`):** `v_neg ∈ [0, 1]^d`
 
-**Why this is a defect:**
-1. `"not X"` and `"X"` have the exact same intensional form vector.
-2. Negation cannot act as a true unary operator on a single scalar/intension (e.g. `0.8`) — it only exists as a swap between two already-split extensional channels.
-
-**Fix — Negation as a Double Operation:**
-- **Intensional (on the form/idea vector `v`):** unary sign inversion, `v -> -v` (e.g. `0.8 -> -0.8`).
-- **Extensional (on the graph / meaning face `(t, f)`):** channel swap, `(t, f) -> (f, t)` (or crossed edge wiring between two nodes).
-
-Both halves are lossless involutions (`-(-v) = v` and `swap(swap(t, f)) = (t, f)`), so negation has both an intensional meaning and an extensional graph action.
+**Consequences:**
+1. **All operations over truth and intensions operate on BOTH vectors `(v_pos, v_neg)`** uniformly.
+2. **Negation (`IS NOT` / `NotLayer`):** swaps the two vectors `(v_pos, v_neg) -> (v_neg, v_pos)` (and swaps `(t, f) -> (f, t)` on `.state` poles). It is a lossless involution, preserves `[0, 1]^d` monotonicity and sparsity (`0` stays `0`), and keeps `"X"` = `(v, 0)` distinct from `"not X"` = `(0, v)`.
+3. **Edge-of-graph collapse into the existing single-vector graph:** wherever a two-vector intension `(v_pos, v_neg)` meets the existing single-vector graph / codebook, collapse it at the boundary via:
+   ```text
+   collapse_edge(v_pos, v_neg) = max(0, v_pos - v_neg)
+   ```
+   This keeps the collapsed vector strictly in `[0, 1]^d` and cancels shared opposing mass (`min(v_pos, v_neg)`), matching K3 measurement.
 
 ---
 
@@ -35,7 +34,7 @@ Every node in perception/conception carries a **4-place `.state` vector** separa
 2. **World-mind interaction (quadratic readout):**
    - `IS` (parallel wiring): `(t_p * t_a + f_p * f_a,  t_p * f_a + f_p * t_a)`
    - `IS NOT` (crossed wiring): `(t_p * f_a + f_p * t_a,  t_p * t_a + f_p * f_a)`
-3. **Trust / speaker alignment (`OA` vs. `FA(speaker)`):** Measured directly as congruence vs. interference (luminosity reduction) between the perception half and the speaker-conditioned attention half:
+3. **Trust / speaker alignment (`OA` vs. `FA(speaker)`):**
    - Alignment (`tau_pos`): `t_p * t_a + f_p * f_a`
    - Interference (`tau_neg`): `t_p * f_a + f_p * t_a`
 
@@ -43,38 +42,175 @@ Every node in perception/conception carries a **4-place `.state` vector** separa
 
 ## 3. Collapse Operators: Intensional & Extensional Definitions
 
-Because `measure` and `collapse` are **lossy**, they cannot be recovered from their extensional outputs alone; they must be represented **intensionally** as explicit relational operators (leaving a syntactic trace in the graph) while their **extensional** action transforms dual-rail truth pairs `x = (t, f)` in `[0, 1]^2`.
-
-Using 4-logic self-combinations of `x = (t, f)` and `not(x) = (f, t)`:
-- `x AND not(x) = (min(t, f), max(t, f))`  (positive lane = conflict mass `Both`)
-- `x OR  not(x) = (max(t, f), min(t, f))`  (positive lane = knownness `not-Neither`)
+Because `measure` and `collapse` are **lossy**, they must be represented **intensionally** as explicit relational operators (leaving a syntactic trace in the graph) while their **extensional** action transforms dual-rail truth pairs `x = (t, f)` in `[0, 1]^2` (and `(v_pos, v_neg)` via `max(0, v_pos - v_neg)` at the graph edge).
 
 | Operator | Intensional Definition (Syntax / Self-Relation) | Extensional Action on `x = (t, f)` | Surviving Subspace |
 | :--- | :--- | :--- | :--- |
-| `IS` (4-logic / FDE) | Identity `x` (parallel wiring) | `(t, f) -> (t, f)` | Full `[0, 1]^2`: `{N, T, F, B}` |
-| `IS NOT` (Negate) | Form: `-v`; Relation: `not(x)` (crossed wiring) | `(t, f) -> (f, t)` | Full `[0, 1]^2` (reflection across `t = f`) |
-| `MEASURE` (`not-both`, K3) | `not(x AND not(x))` — excludes contradiction | `(t - min(t, f), f - min(t, f))` | Lower-left L (`t = 0` or `f = 0`); diag -> `N (0, 0)` |
-| `MEASURE` (`not-neither`, LP) | `x OR not(x)` — excludes unknowing | `(t + 1 - max(t, f), f + 1 - max(t, f))` | Upper-right L (`t = 1` or `f = 1`); diag -> `B (1, 1)` |
-| `COLLAPSE` (2-logic / XOR) | `(x OR not(x)) AND not(x AND not(x))` — excludes both | `t > f -> (1, 0)`, `f > t -> (0, 1)` (tie via bias `beta`) | Only `{T (1, 0), F (0, 1)}` |
+| `IS` (4-logic / FDE) | Identity `(v_pos, v_neg)` / `x` | `(t, f) -> (t, f)` | Full `[0, 1]^2`: `{N, T, F, B}` |
+| `IS NOT` (Negate) | Swap `(v_pos, v_neg) -> (v_neg, v_pos)` and `not(x)` | `(t, f) -> (f, t)` | Full `[0, 1]^2` (reflection across `t = f`) |
+| `MEASURE` (`not-both`, K3) | `not(x AND not(x))` | `(t - min(t, f), f - min(t, f))`; edge `max(0, v_pos - v_neg)` | Lower-left L (`t = 0` or `f = 0`); diag -> `N (0, 0)` |
+| `MEASURE` (`not-neither`, LP) | `x OR not(x)` | `(t + 1 - max(t, f), f + 1 - max(t, f))` | Upper-right L (`t = 1` or `f = 1`); diag -> `B (1, 1)` |
+| `COLLAPSE` (2-logic / XOR) | `(x OR not(x)) AND not(x AND not(x))` | `t > f -> (1, 0)`, `f > t -> (0, 1)` (tie via oriented `beta`) | Only `{T (1, 0), F (0, 1)}` |
 
 **Architectural summary:**
 - Base nodes (`S0`) remain uncollapsed in 4-logic with a 4-place `.state = (t_perc, f_perc, t_attn, f_attn)`.
-- `IS`, `IS NOT`, `MEASURE`, and `COLLAPSE` act as **explicit relational operators** so the intensional trace is preserved in the graph.
-- To evaluate all three n-logics (`4`, `3`, `2`) in a single pass without loss, run them as parallel `(3, 2)` lanes sharing one attention pass, with selective per-phrase `IS NOT` (which commutes with `measure` and `collapse`) applied at the specific phrase heads where negation occurs.
+- `IS`, `IS NOT`, `MEASURE`, and `COLLAPSE` act as **explicit relational operators** preserving the intensional trace in the graph.
+- All three n-logics (`4`, `3`, `2`) run as parallel `(3, 2)` lanes sharing one attention pass, with selective per-phrase `IS NOT` at negated phrase heads.
 
 ---
 
 ## 4. Clean Separation: STM (Intensions) vs. Graph (Extensions over Defined Nodes)
 
-Audit of `<compose>` in [data/complete.grammar](../../data/complete.grammar) against this spec:
+- **STM** handles two-vector intensions `(v_pos, v_neg)` (`IDEA` and `REL` composition; `non`, `lift`, `lower`, `marker`, `measure` tightened to `IDEA:IDEA`; `symbolize`, `interpret`, `modifier`, `surface`, `bind` on `IDEA`).
+- **Graph** handles extensions over defined (and preallocated temporary `bind_links`) `NODE`s (`sign`, `project`, the 11 graph relations, and the 5 state relations), collapsing two-vector intensions at the graph edge via `max(0, POS - NEG)`.
 
-1. **Intensional unary operators (`non`, `lift`, `lower`, `marker`, `measure`):**
-   - Tightened from `S:I1` to `IDEA:IDEA` so intensional operations cannot consume `REL`s.
-   - Note: `non` (`IDEA:IDEA`) and `not` (`REL:REL`) now cleanly reflect the intensional (`-v`) vs extensional (`(t, f) -> (f, t)`) split, while `NotLayer` still needs the intensional `-v` half implemented.
-2. **Grounding / projection unaries (`symbolize`, `interpret`, `sign`, `project`):**
-   - Still typed `S:I1` (`orders="k:k"` or `k:0`), mixing STM intensions and defined graph nodes.
-3. **Binary head-preserving modifiers (`modifier`, `surface`, `bind`):**
-   - Still typed `S S:I1` / `S S:I2`, accepting `REL` in `S` slots.
-4. **Extensional graph relations (`part`, `whole`, `implies`, `define`, `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `referentialIdentity`):**
-   - Typed `S S:REL` (with the 7 mereological/identity relations also carrying `stm="field"`), accepting unresolved `S` instead of requiring defined graph nodes (plus preallocated temporary `bind_links` nodes).
-   - Under this spec, `IS` / `IS NOT` / `MEASURE` / `COLLAPSE` should operate on the 4-place `.state` and leave explicit relational traces in the graph while STM handles intensional composition.
+---
+
+## 5. Arithmetic & Negation/Cancellation on Both Idea and Field
+
+At **Descent**, the leaves of the **word-tree** (word-concepts in STM) map onto the **object-tree** (defined object-concepts in the Graph):
+
+1. **Dual definition for arithmetic (`add`, `subtract`, `multiply`, `divide`):**
+   - **On `IDEA` (STM intension):** same-channel operations on two-vector intensions `(v_pos, v_neg)` (`(a⁺ op b⁺, a⁻ op b⁻)`).
+   - **On `Field` / `NODE` (Graph extension in Descent):** because word-tree leaves resolve onto object-tree `NODE`s at Descent, the arithmetic operators act on a well-defined extension of object nodes as well, giving them an immediate definition on **both idea and field**.
+2. **Negation & cancellation (`non` / `not` and `measure` / `measure_rel` / `measure_lp` / `collapse`):**
+   - **On `IDEA`:** `non` swaps `(v_pos, v_neg) -> (v_neg, v_pos)`; `measure` cancels shared opposing mass `min(v_pos, v_neg)` (and collapses at the graph edge via `max(0, POS - NEG)`).
+   - **On `NODE` / `Field`:** `is_not` / `not` swaps `(t, f) -> (f, t)`; `measure_rel` (K3), `measure_lp` (LP), and `collapse` (2-logic/XOR) act over `.state = (t_perc, f_perc, t_attn, f_attn)` and the mapped object-tree extension.
+3. **`bind` & `define`:**
+   - Accept `(IDEA, NODE)` / `(NODE, NODE)` so word/indexical `IDEA`s tie directly to perceived `NODE`s, with 4-logic truth on the combined value.
+4. **Unified `stm="field"` on Descent graph relations:**
+   - All `NODE NODE:REL` graph relations (`part`, `whole`, `implies`, `define`, `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `referentialIdentity`) unroll onto the conceptual field in Descent consistently.
+
+---
+
+## 6. Unified Operator Taxonomy & Inventory Cleanup
+
+### Retired / Consolidated Operators
+- **Retire:** `pending` (redundant with SR vine), `is_not` (use `not(is(...))`), `is-a` (use `is` with lowered RHS determinant), `boundary` (compose from simpler mereology), `generic` (unused), `assertPart` (replaced by mereology and `imagine`).
+- **Consolidate / Rename:**
+  - `define`, `equal` → synonyms for **`is`** (Sigma).
+  - `has-a` → rename to **`has`** (Pi).
+  - `infer`, `inferBackward` → rename to **`implies`**, **`impliedBy`** (step up/down truth space for what is inferred by / what infers an intension or extension).
+
+### Five Clean Categories
+1. **Intension Only (STM SR-vine & order ops):**
+   - `lift`, `lower`, `swap` *(plus loop/POS controls `look`, `enqueue`, `dequeue`, `apply`, `done`, `noun`, `verb`)*.
+2. **Memory & Side Effects (neither intension nor extension):**
+   - `act` (motor side effect), `remember`, `recall` (memory ops).
+3. **Extension / Graph Only (`NODE`s):**
+   - `intuit`, `imagine`, `bind` (graph operation using preallocated `bind_links` nodes).
+4. **Bridge (Intension ↔ Extension):**
+   - `project`, `symbolize`, `interpret`.
+5. **Both Intension (`(v_pos, v_neg)`) AND Extension (Graph in Descent):**
+   - **Sigma / Pi & truth-value operators:** `is` (`define`/`equal`), `has`, `non`, `not`, `measure`, `measure_rel`, `measure_lp`, `collapse`, `conjunction`/`intersection`, `disjunction`/`union`, `nothing`, `everything`.
+   - **Implication & `k=1` implication:** `implies`, `impliedBy`, `sign` (`k=1` most-likely `implies`).
+   - **Arithmetic (word-tree → object-tree at Descent):** `add`, `subtract`, `multiply`, `divide`.
+   - **WFF modifiers & markers:** `modifier`, `surface`, `marker`.
+   - **Mereology, identity & projections:** `part`, `whole`, `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `referentialIdentity`, `parts`, `wholes`, `cognize`, `extend`, `intend`, `conceptualize`, `visualize`.
+
+---
+
+## 7. Implementation Notes: Strict Unary/Binary Typing (Bivectors vs. `NODE`s)
+
+1. **No mixed `(IDEA, NODE)` or `S` wildcard signatures in `<compose>`:**
+   - **Intension ops** act strictly on **bivectors** (`(v_pos, v_neg)` `IDEA` or `REL`): unary `IDEA -> IDEA` / `REL -> REL`, binary `(IDEA, IDEA) -> IDEA` / `(REL, REL) -> REL`.
+   - **Extension ops** act strictly on **graph `NODE`s**: unary `NODE -> NODE` / `NODE -> REL`, binary `(NODE, NODE) -> NODE` / `(NODE, NODE) -> REL`.
+   - **Dual ops** (Set 5: `is`, `has`, `non`, `not`, `measure`, `measure_rel`, `measure_lp`, `collapse`, `conjunction`, `disjunction`, `implies`, `impliedBy`, `sign`, `add`, `subtract`, `multiply`, `divide`, `modifier`, `surface`, `marker`, `part`, `whole`, `overlap`..`referentialIdentity`) have **two clean, non-mixing overloads**: one on bivector intensions (`IDEA`/`REL`) and one on graph `NODE`s.
+2. **Bridge ops (`project`, `symbolize`, `interpret`) isolate the crossing:**
+   - `project(NODE) -> IDEA` and `symbolize(NODE) -> IDEA` lift a graph `NODE` into an STM bivector `IDEA`.
+   - `interpret(IDEA) -> NODE` resolves an STM bivector `IDEA` (e.g., a word or indexical) onto a defined or temporary (`bind_links`) graph `NODE`.
+   - Because `interpret` handles the `IDEA -> NODE` crossing, **`bind(NODE, NODE)`** and **`is(NODE, NODE)`** (covering `define`/`equal`) remain strictly `NODE`-only on the graph, while `is(IDEA, IDEA)` remains strictly bivector-only in STM.
+3. **Grammar & Seat Checklist (`complete.grammar`, `OrderContract.py`, `OperationSeats.py`):**
+   - Replace `S` wildcards in `data/complete.grammar` with explicit `IDEA`, `REL`, or `NODE` rules.
+   - Move retired names (`pending`, `is_not`, `is-a`, `boundary`, `generic`, `assertPart`, `define`, `equal`) into `<retired>` so chooser rows and saved flag positions remain stable.
+   - Rename `has-a` → `has` and `infer`/`inferBackward` → `implies`/`impliedBy` in `OperationSeats.py`, `complete.grammar`, `Extension.py`, and `Language.py`.
+   - Keep edge-of-graph collapse (`max(0, POS - NEG)`) at the LTM write boundary until `FutureWork` extends `Ideas` / `LTM0` to store `(v_pos, v_neg)` pairs directly.
+
+## 8. Synchronous WFF execution at descent
+
+Every sentence pump must execute the word-tree at its descent boundary,
+regardless of `parallelWff`, availability of the `project` command, or whether
+an optional root executor was enabled. Construction and execution are distinct:
+attaching a parent records its operator and ordered children; it does not by
+itself establish that the parent's meaning has been computed. The evaluator
+reads an immutable child snapshot and advances the intension and extension of
+each ready application together. “Simultaneous” means one semantic transaction
+and one readiness decision, not simultaneous processor instructions.
+
+The intensional face retains two bounded vectors, POS and NEG. Each ordinary
+operator applies its declared bounded kernel independently to the rails;
+negation exchanges them. The extensional face operates on the children's
+grounded evidence with its own declared field operation. An extension's
+for/against evidence is not the POS/NEG axis of its intension, even when their
+physical tensor layouts happen to agree. Neither face may be reconstructed
+from the other's newly computed result merely to make them agree. Graph-side
+readouts preserve OA/FA provenance, and explicit measurement and collapse
+remain applications in the syntax.
+
+Both faces share node addresses, ordered operand links, masks, and the same
+generation of the sentence. A parent becomes ready only when both faces of
+all required operands are ready. Syntax edits invalidate the changed node and
+its dependants; unrelated siblings remain available. Inactive streams, missing
+operands, unresolved nodes, and cycles must not publish a stale result. Memory
+and binding effects retain their existing owners: evaluating a value must not
+reserve a second identity or replay a side effect. Temporary bind nodes are
+valid grounded addresses within their declared lifetime.
+
+The result of the extensional face participates in the current descent, rather
+than waiting until sentence termination. The computed POS/NEG pair remains in
+STM. Only an explicitly single-vector Graph/LTM boundary uses
+`max(0, POS - NEG)`; this lossy cache is not the canonical intension and cannot
+be used as the sole input to a later negation. Both outputs must remain visible
+to the following pump and to an uncompiled execution trace. Compilation may
+fuse their arithmetic, but must preserve this data dependency and readiness
+contract without device-to-host predicates during page construction.
+
+A separate consistency check compares the directly evaluated extension with
+`extend(project(intension))`. Projection for this check retains both POS and
+NEG rather than first discarding negative mass. Exact grounded constructions
+can require exact agreement; approximate codebook projection is assessed using
+its existing numerical/error contract, with discrepancies reported per pole.
+Negation, contradiction, common opposing mass, shared children, and nested
+operators must be included. This check is an independent diagnostic, not an
+assignment that overwrites one face with the other, and it does not justify
+loosening existing assertions or tolerances.
+
+The ordered-execution requirement is stronger than computing two tensors from
+one dependency frontier. The word-tree is visited in left/operator/right
+(inorder) order, with operand positions retained. Visiting an operator and
+applying it are distinct events: a binary application waits until both operand
+results exist. That application must execute the same declared operation on
+the intension operands and on their corresponding graph operands, in one
+shared application order. Scheduling by physical STM slot alone does not
+establish this order. A code-coordinate evidence calculation followed by a
+final graph projection does not establish graph-side operator execution.
+
+### Paired prototype receipt and ordered graph reference
+
+The paired prototype was tested on 2026-12-25 with seven tests passing and
+none failing (`output/tests/20261225-155340-40e976/result.json`). One call for
+`not(conjunction(A, B))` published both faces under one root-readiness decision:
+POS `[0.70710677, 0.70710677]`, NEG `[0.87157553, 0.49026126]`, extension-for
+`[0.20, 0.40]`, and extension-against `[0.125, 0.45]`. These numbers describe
+the prototype's code-coordinate evidence, not a completed graph traversal.
+Its separate grounded-negation fixture matched `extend(project(intension))`
+exactly, preserving negative evidence. That is a fixture-level result, not a
+universal equivalence claim for arbitrary learned codebooks or operators.
+
+The ordered reference takes independently supplied leaf intensions and named
+graph extensions. It visits left/operator/right and applies the operator when
+both child results exist. In that one application event it invokes the declared
+intensional operation on the children's POS/NEG vectors and the declared
+`compose_extend` operation on their graph ConceptSets. There is no generic
+code-space fallback for a missing graph contract. The graph result retains
+its operator and child traces. Both faces are published together only after
+both operations succeed; validation rejects undefined operands and cycles
+before execution. Sharing is by node address, never by equality of values.
+
+`WffExecution.execute_ordered` is the uncompiled semantic reference for this
+contract. Its visit and application traces distinguish inorder visitation
+from operand-ready application order. It does not substitute for the native
+page recorder: promoting the native descent path requires graph-operation
+parity, the existing numerical tolerances, zero page-construction host reads,
+and the unchanged speed gate. The tensor prototype's passing tests alone do
+not certify that promotion.

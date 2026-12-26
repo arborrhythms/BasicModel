@@ -3120,6 +3120,13 @@ class GrammarLayer(Layer):
 
     def compose_blocks(self, kernel, *operands, counts=None, action_context=None, whole=None, **kwargs):
         """Compose meaning; carry the leaf-weighted form centroid alongside it."""
+        from Intensions import Intension
+        if any(isinstance(value, Intension) for value in operands):
+            return self.compose_intension(*operands, kernel=kernel, counts=counts,
+                                          action_context=action_context, whole=whole, **kwargs)
+        if getattr(self, 'intension_negation', False):
+            from Intensions import collapse_edge
+            return collapse_edge(self.compose_intension(*operands))
         layout = self.meaning_layout
         if layout is None or operands[0].shape[-1] != layout[1]:
             return kernel(*operands, **kwargs)
@@ -3152,6 +3159,20 @@ class GrammarLayer(Layer):
         else:
             meaning = meanings[self.meaning_head_role]
         return assert_cube(torch.cat((form, meaning), -1))
+
+    def compose_intension(self, *operands, kernel=None, **options):
+        """Apply the existing bounded kernel independently to POS and NEG.
+
+        Negation is the sole rail permutation; it never complements a form
+        or interprets the internal meaning layout as the intension rails.
+        """
+        from Intensions import Intension, positive
+        values = tuple(positive(value) for value in operands)
+        if getattr(self, 'intension_negation', False):
+            return values[0].swapped()
+        kernel = self.compose if kernel is None else kernel
+        return Intension(*(self.compose_blocks(kernel, *(v[rail] for v in values), **options)
+                           for rail in range(2)))
 
     def reverse_blocks(self, parent, reference, *, counts=(1, 1), reference_right=True,
                        action_context=None, whole=None):
@@ -3747,6 +3768,9 @@ class GrammarLayer(Layer):
         kernel on them."""
         if not operands and not options:
             return self.in_place()
+        from Intensions import Intension
+        if any(isinstance(value, Intension) for value in operands):
+            return self.compose_intension(*operands, **options)
         return super().__call__(*operands, **options)
 
     def in_place(self):
@@ -3766,7 +3790,7 @@ class GrammarLayer(Layer):
         head = int(getattr(self, 'head_role', 0) or 0) or None
         if int(self.arity) == 1:
             value, present = stores.end()
-            made = self.compose_blocks(self.compose, value[:, None])[:, 0]
+            made = self.compose_intension(value)
             from FieldLogic import TRUTH_ACTION
             return stores.write(made, UNARY, present=present, arity=1,
                                 truth_action=TRUTH_ACTION.get(self.rule_name),
@@ -3778,7 +3802,7 @@ class GrammarLayer(Layer):
             value, _ = stores.end()
             return stores.write(value, SWAP, present=stores.binary_node(), head_role=head)
         older, newest, present = stores.pair()
-        made = self.compose_blocks(self.compose, older[:, None], newest[:, None])[:, 0]
+        made = self.compose_intension(older, newest)
         return stores.write(made, BINARY, present=present, head_role=head,
                             operator=stores.concept(BINARY, self.menu_place))
 

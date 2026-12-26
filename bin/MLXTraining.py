@@ -409,6 +409,49 @@ class Page(TorchDispatchMode):
             for i, part in enumerate(value):
                 self._record_result(part, self.graph.call_function(operator.getitem, (node, i)))
 
+    def bounded(self, step, initial, count):
+        """Record a pure, fixed-bound inner recurrence without reading its state."""
+        from torch.utils._python_dispatch import _pop_mode_temporarily
+        from torch._subclasses.fake_tensor import FakeTensorMode
+        from MLXScan import Rounds
+        nested = Page(None, resident=self.resident)
+        nested._fake = FakeTensorMode() if self.resident else None
+        with _pop_mode_temporarily(), nested:
+            for value in initial:
+                nested.node(value)
+            result = tuple(step(initial))
+            if nested.written or nested.draws:
+                raise ValueError('bounded recurrence must be pure and deterministic')
+            if len(result) != len(initial) or any(
+                    a.shape != b.shape or a.dtype != b.dtype
+                    for a, b in zip(initial, result, strict=True)):
+                raise ValueError('unstable bounded recurrence carry')
+            nested.graph.output(tuple(nested.node(x) for x in result))
+        inputs = {id(x): node for node, x in nested.inputs.items()}
+        changing = set(map(id, initial))
+        fixed = tuple(x for x in nested.inputs.values() if id(x) not in changing)
+        order = tuple(inputs[id(x)] for x in (*initial, *fixed))
+        if self.resident:
+            name = 'bounded_' + str(len(self.graph.programs))
+            self.graph.programs[name] = (nested.graph, order, count, len(initial))
+        else:
+            graph, remap = torch.fx.Graph(), {}
+            for old in order:
+                remap[old] = graph.placeholder(old.name)
+            for node in nested.graph.nodes:
+                if node.op != 'placeholder':
+                    remap[node] = graph.node_copy(node, remap.__getitem__)
+            name = 'bounded_' + str(len(self.modules))
+            self.modules[name] = Rounds(torch.fx.GraphModule(nested.modules, graph), count, len(initial))
+        call = self.graph.call_module(name, tuple(self.node(x) for x in (*initial, *fixed)))
+        outputs = []
+        for i, x in enumerate(initial):
+            with _pop_mode_temporarily():
+                out = torch.empty_like(x, memory_format=torch.contiguous_format)
+            self.values[id(out)] = weakref.ref(out), self.graph.call_function(operator.getitem, (call, i))
+            outputs.append(out)
+        return tuple(outputs)
+
     def repeat(self, step, initial, count, session, *, standalone=False):
         """Record one stabilized round. State and learning buffers travel together."""
         started = time.thread_time() if standalone else None
@@ -476,6 +519,7 @@ class Page(TorchDispatchMode):
                 raise ValueError('unstable MLX round carry')
             nested.graph.output(tuple(nested.node(x) for x in values))
         if not nested.resident:
+            torch.fx.GraphModule(nested.modules, nested.graph)
             nested.graph.eliminate_dead_code()
         inputs = {id(x): node for node, x in nested.inputs.items()}
         changing = set(map(id, ports))
@@ -526,7 +570,7 @@ class Page(TorchDispatchMode):
                 output.args = ((*output.args[0], counter),)
                 fixed = tuple(arrays.get(inputs[id(x)], x) for x in fixed)
             args = (*ports, cursor) if arrays else ports
-            self.modules[name] = Rounds(torch.fx.GraphModule({}, g), count, len(args))
+            self.modules[name] = Rounds(torch.fx.GraphModule(nested.modules, g), count, len(args))
         if standalone:
             admission_cpu = time.thread_time() - started
             # The stroke journal belongs exclusively to this scan. Its

@@ -116,6 +116,7 @@ def test_serial_idea_cache_bridge_invalidation_and_aligned_descent():
     tree[C.CHILDREN][:, 2] = torch.tensor([0, 1])
     tree[C.TRUTH][:, :2, 0] = 1.
     tree[C.BUFFER][:, :2] = torch.eye(4)[:2]
+    tree[C.INTENSION][..., 0] = tree[C.BUFFER]
     tree[C.RULE][:, 2] = rule_id('conjunction')
     codes = torch.eye(4)
     inv = Inventory(codes, torch.tensor([0, 0, 1, 1]), torch.ones(4, dtype=torch.bool),
@@ -145,6 +146,7 @@ def test_serial_idea_cache_bridge_invalidation_and_aligned_descent():
     assert not held.reset(live).pending.any()
     edited = tuple(x.clone() for x in tree)
     edited[C.BUFFER][0, 0].zero_()
+    edited[C.INTENSION][0, 0].zero_()
     changed = serial(tree, edited, start(tree, 1)._replace(cache=cache), -slot, codes).cache
     assert changed.ready[:, 2].tolist() == [False, True]
     assert torch.equal(changed.idea[1], cache.idea[1])
@@ -163,6 +165,7 @@ def test_projected_read_respects_stream_referents_and_negated_property():
     tree[C.CHILDREN][:, 2:4, 0] = torch.tensor([1, 2])
     tree[C.TRUTH][:, 0, 0] = 1.
     tree[C.BUFFER][:, 0, 2] = 1.
+    tree[C.INTENSION][..., 0] = tree[C.BUFFER]
     tree[C.RULE][:, 1] = rule_id('overlap')
     tree[C.RULE][:, 2] = rule_id('not')
     tree[C.RULE][:, 3] = rule_id('project')
@@ -307,6 +310,7 @@ def test_two_tick_mixed_mereology_freezes_both_operands():
     tree[C.CHILDREN][:, 2] = torch.tensor([0, 1])
     tree[C.TRUTH][:, :2, 0] = 1.
     tree[C.BUFFER][:, :2] = torch.eye(4)[:2]
+    tree[C.INTENSION][..., 0] = tree[C.BUFFER]
     tree[C.RULE][:, 2] = torch.tensor([rule_id(name) for name in names])
     codes = torch.eye(4)
     inv = Inventory(codes, levels[:4], live[:4], torch.arange(4), torch.tensor([[0, 1]]))
@@ -359,6 +363,7 @@ def test_learned_compound_round_trip_in_both_directions():
     tree[C.CHILDREN][:, 2:5] = torch.tensor([[0, 1], [2, -1], [3, -1]])
     tree[C.TRUTH][:, :2] = torch.tensor([[1., 0.], [0., 1.]])
     tree[C.BUFFER][:, :2] = torch.rand(2, 2, 4)
+    tree[C.INTENSION][..., 0] = tree[C.BUFFER]
     tree[C.RULE][:, 2] = rule_id('intersection')
     tree[C.RULE][:, 3:5] = torch.tensor([[rule_id(a), rule_id(b)] for a, b in
                                          [('interpret', 'symbolize'), ('symbolize', 'interpret')]])

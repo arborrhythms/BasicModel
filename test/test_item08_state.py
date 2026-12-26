@@ -14,11 +14,13 @@ def test_double_negation_transforms_form_and_swaps_meaning_independently():
     op = NotLayer()
     op.meaning_layout = (2, 6)
     value = torch.tensor([[.8, .2, .7, .3, .1, .9]])
-    result = op(value)
-    torch.testing.assert_close(result, torch.tensor([[.2, .8, .1, .9, .7, .3]]))
-    torch.testing.assert_close(op(result), value)
-    assert ((result >= 0) & (result <= 1)).all()
-    torch.testing.assert_close(NotLayer()(torch.tensor([.8])), torch.tensor([.2]))
+    from Intensions import positive
+    pair = positive(value)
+    result = op(pair)
+    torch.testing.assert_close(result, pair.swapped(), rtol=0, atol=0)
+    torch.testing.assert_close(op(result), pair, rtol=0, atol=0)
+    assert ((result.packed() >= 0) & (result.packed() <= 1)).all()
+    torch.testing.assert_close(NotLayer()(positive(torch.tensor([.8]))).neg, torch.tensor([.8]))
 
 
 def test_oa_fa_alignment_and_speaker_interference_are_independent():
@@ -168,3 +170,50 @@ def test_extension_nodes_keep_oa_fa_and_explicit_relational_trace():
     negated = Node(source.field, (source,), context=Context(name='is_not'))
     torch.testing.assert_close(negated.logic_lanes(), source.logic_lanes().flip(-1))
     torch.testing.assert_close(source.field.values, torch.tensor([[.8, .5]]))
+
+
+@pytest.mark.parametrize('name', ['AddLayer', 'SubtractLayer', 'MultiplyLayer', 'DivideLayer',
+    'SumLayer', 'ProductLayer', 'ConjunctionLayer', 'DisjunctionLayer'])
+def test_intensional_binary_kernels_operate_independently_on_both_rails(name):
+    import Language
+    from Intensions import Intension
+    op = getattr(Language, name)()
+    left = Intension(torch.tensor([[.2, .7]]), torch.tensor([[.8, .3]]))
+    right = Intension(torch.tensor([[.4, .6]]), torch.tensor([[.1, .5]]))
+    result = op(left, right)
+    expected = Intension(op.compose_blocks(op.compose, left.pos, right.pos),
+                         op.compose_blocks(op.compose, left.neg, right.neg))
+    torch.testing.assert_close(result, expected, rtol=0, atol=0)
+    assert ((result.packed() >= 0) & (result.packed() <= 1)).all()
+
+
+def test_stm_retains_opposing_mass_until_the_graph_boundary():
+    from Intensions import Intension, collapse_edge
+    pair = Intension(torch.tensor([[.8, .1, 0.]]), torch.tensor([[.3, .5, 0.]]))
+    tree = C.empty(1, 3, 3)
+    tree, node = C.deposit(tree, pair, torch.tensor([True]))
+    torch.testing.assert_close(C.gather(tree[C.INTENSION], node), pair.packed(), rtol=0, atol=0)
+    torch.testing.assert_close(C.gather(tree[C.BUFFER], node), collapse_edge(pair), rtol=0, atol=0)
+    # Real operator stores read the uncollapsed pair, including hidden NEG.
+    from OperatorStores import OperatorStores
+    from Language import NotLayer
+    stores = OperatorStores().open(tree)
+    op = NotLayer()
+    op.stores = stores
+    op()
+    after = stores.close()
+    actual = C.gather(after[C.INTENSION], C.at(after))
+    torch.testing.assert_close(actual, pair.swapped().packed(), rtol=0, atol=0)
+    torch.testing.assert_close(C.gather(after[C.BUFFER], C.at(after)),
+                               collapse_edge(pair.swapped()), rtol=0, atol=0)
+
+
+def test_edge_collapse_cancels_common_mass_without_changing_intensions():
+    from Intensions import Intension, collapse_edge
+    pair = Intension(torch.tensor([[0., 1., .75, .25]]), torch.tensor([[0., 1., .25, .75]]))
+    before = pair.packed().clone()
+    expected = torch.tensor([[0., 0., .5, 0.]])
+    torch.testing.assert_close(collapse_edge(pair), expected, rtol=0, atol=0)
+    torch.testing.assert_close(pair.packed(), before, rtol=0, atol=0)
+    compiled = torch.compile(collapse_edge, backend='eager', fullgraph=True)
+    torch.testing.assert_close(compiled(pair), expected, rtol=0, atol=0)

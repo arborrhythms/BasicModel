@@ -253,6 +253,8 @@ def install(store, state, mtm, *, stream=0, occurrences=None, query=None, top_k=
             if field not in C._ROW_FIELDS:
                 tensor[at].fill_(-1 if field in C._MINUS else 0)
         result[C.BUFFER][at] = store.slots[row].detach()
+        from Intensions import positive
+        result[C.INTENSION][at] = positive(store.slots[row].detach()).packed()
         result[C.ROWS][at] = value.seat
         result[C.NAMED][at] = int(value.seat >= 0)
         result[C.RULE][at] = value.rule

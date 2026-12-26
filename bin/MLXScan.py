@@ -38,7 +38,9 @@ def _enter(p, node):
     for x, slot in zip(values, carry, strict=True):
         _copy(p, x, slot)
     chain = p.new_chain()
-    p.basicmodel_scan = chain, chain.__enter__(), carry
+    if not hasattr(p, "basicmodel_scans"):
+        p.basicmodel_scans = []
+    p.basicmodel_scans.append((chain, chain.__enter__(), carry))
     for slot, output in zip(carry, p.make_or_get_slots(node), strict=True):
         _copy(p, slot, output)
 
@@ -46,11 +48,12 @@ def _enter(p, node):
 @REGISTRY.register(torch.ops.basicmodel.scan_end.default)
 def _leave(p, node):
     values, _, ticks = p.args(node)
-    chain, index, carry = p.basicmodel_scan
+    chain, index, carry = p.basicmodel_scans.pop()
     for x, slot in zip(values, carry, strict=True):
         _copy(p, x, slot)
     chain.__exit__(None, None, None)
-    del p.basicmodel_scan
+    if not p.basicmodel_scans:
+        del p.basicmodel_scans
     _, sliced = p.make_tmp_slot()
     p.emit(ScanNode(originals=[p.slot_to_tid(ticks)], sliced=[p.slot_to_tid(sliced)],
                     outputs=[], carry=[p.slot_to_tid(s) for s in carry],

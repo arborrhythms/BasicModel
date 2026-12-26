@@ -165,10 +165,14 @@ def test_a_sentence_read_by_the_model_is_computed_as_its_rules_stored_it(tmp_pat
         out = attach(*args)
         tree, applied = out[0], out[5]
         if bool(applied.any()):
-            seen.append(tuple(value.detach().clone() for value in tree))
+            import weakref
+            seen.append((weakref.ref(args[0]), tuple(value.detach().clone() for value in tree)))
         return out
     monkeypatch.setattr(GraphTree, '_attach_tree', recorded)
     model, _ = taught_lower(tmp_path, monkeypatch, passes=2)
+    # A cold cut-cache miss may train a different model during construction.
+    # Its operator identities do not belong to the sentence model's grammar.
+    seen = [tree for owner, tree in seen if owner() is model]
     try:
         language = model.attention.control
         names = {concept: name_ for concept, _, _, name_ in kernels(language)}

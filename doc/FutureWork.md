@@ -3137,3 +3137,11 @@ Just as `STMChunks` unified intra-sentence parsing into a single preallocated te
 
 - **Coupled two-timescale habituation on `OperatorCritic`:** track fast/slow habituation rates on repeated operator bids so chronic non-productive actions decay without hard masking.
 - **`0.1×–10×` reversible product-to-unity saturation:** evaluate bounded reversible scaling on MTM superposition product updates during multi-sentence chains.
+
+
+## Two-Vector Truth Values in Ideas / LTM (No Collapse at the Graph Edge, Alec 2026-12-25)
+
+Following Item 0.8 (where every intension is a pair of nonnegative vectors `(v_pos, v_neg) ∈ ([0, 1]^d)^2` and collapses at the edge of the graph via `max(0, POS - NEG)`):
+
+- **Next step:** Extend `Ideas` / `LTM` (`LTM0`, `ConceptualSpace`, `SimilarityCodebook`, `PartClosing`) to store and retrieve two-vector `(v_pos, v_neg)` truth/intension pairs directly so that truth **never collapses** — even when promoted to or recalled from LTM.
+- **Outcome:** Removes the `max(0, POS - NEG)` boundary collapse between STM intensions and LTM ideas, preserving full 4-logic / dual-rail intensional provenance (`POS` vs `NEG`) across long-term memory.

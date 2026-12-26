@@ -1596,6 +1596,12 @@ class Attends:
                                      sensed=sensed)
         else:
             opening = GraphPump.opening(self.model, s, inputs, init_cur_live)
+        import WffExecution
+        joint_rules = WffExecution.prepare(self.model.attention.control)
+        opening = opening._replace(wff=WffExecution.start(grammar[2][0]))
+        from WffCompiler import projection_basis
+        joint_basis = projection_basis(self.model, inputs.current, s.codebook_w,
+                                       grammar[2][0][STMChunks.BUFFER].size(-1))
         located = GraphPump.locate(self)
         if parallel or projecting:
             segments = stream_plan.max_packed if stream_plan is not None else 1
@@ -2150,6 +2156,13 @@ class Attends:
                                                         active & legal.any(1), scheduled[11][4],
                                                         receipt=scheduled[11][5], options=options)
             slots = (word_at, closed + closing.long(), failed_ops)
+            # One semantic transaction before the shared descent, in every mode.
+            composer = getattr(getattr(self.model, 'shared_encoding', None), 'wff_composer', None)
+            evaluated, joint = WffExecution.advance(previous_stm, grammar[2][0], carry.wff,
+                joint_rules, s.codebook_w, active,
+                weight=None if composer is None else composer.weight, refresh=self.model.training)
+            grammar = (*grammar[:2], (evaluated, *grammar[2][1:]), *grammar[3:])
+            joint_intension, joint_extension, joint_live = WffExecution.root(joint, evaluated)
             command = GraphPump.Descent(self, inputs, committed_inputs, previous_stm, buffer,
                                         issuing, tree, enabled_tree, ascent[5], held=ascent[8] if len(ascent) > 8 else (),
                                         sensed=carry.sensed, located=first)
@@ -2191,7 +2204,7 @@ class Attends:
                     composer = getattr(getattr(self.model, 'shared_encoding', None), 'wff_composer', None)
                     compiled = WffCompiler.serial(previous_stm, edited, carry.compilation,
                                                   node, s.codebook_w, composer)
-                view = WffCompiler.view(edited, compiled.cache)
+                view = WffCompiler.view(edited, joint)
                 addressed = torch.where(effects.publish, STMChunks.at(view), edits.understand) if parallel else node
                 query = IntensionProjection.request(inventory, view, addressed, carry.compilation.query,
                     tree == names.index('extend'), tree == names.index('imagine'))
@@ -2208,6 +2221,20 @@ class Attends:
                     query = IntensionProjection.field_request(query, lhs, rhs,
                         tree == names.index('intersection'), tree == names.index('union'))
                 command = command._replace(query=query, active=command.active | query.second)
+            # The direct extensional face drives this descent. Explicit projection
+            # requests can still select their own source in GraphPump.intent.
+            joint_field = WffExecution.realize(s.owner, inputs.current, joint_basis,
+                                               joint_extension, joint_live & issuing)
+            source = joint_field.transpose(0, 1).unsqueeze(2)
+            if command.highlighted is not None:
+                prior_source, prior_changed = command.highlighted
+            else:
+                prior_source = inputs.current.transpose(0, 1).unsqueeze(2)
+                prior_changed = torch.zeros_like(joint_live)
+            use_joint = joint_live & issuing
+            command = command._replace(highlighted=(
+                torch.where(use_joint[None, :, None, None], source, prior_source),
+                prior_changed | use_joint))
             inputs, buffer, expected, focus, latch = self.model.reverse(command, field=None)
             if projecting:
                 following, result = IntensionProjection.answer(
@@ -2242,7 +2269,7 @@ class Attends:
                 span = STMChunks.gather(previous_stm[STMChunks.REGION], root.clamp_min(0))
                 region = torch.where((intent & (root >= 0))[:, None], span, region)
             outgoing = GraphPump.Pump(expected, focus, motor_feedback, node=node, seed=seed.detach(), region=region,
-                                     compilation=compiled,
+                                     compilation=compiled, wff=joint,
                                      sensed=torch.where(active[None, :, None],
                                                         ascent[5].values.detach().amax(2).to(carry.sensed),
                                                         carry.sensed))
