@@ -64,9 +64,10 @@ def _leave(p, node):
 
 class Rounds(torch.nn.Module):
     """Explicit state, local accumulators and shared immutable inputs."""
-    def __init__(self, step, count, width):
+    def __init__(self, step, count, width, *, runtime_limit=False):
         super().__init__()
         self.step, self.count, self.width = step, count, width
+        self.runtime_limit = runtime_limit
         self.lowering = False
 
     def forward(self, *args):

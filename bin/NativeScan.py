@@ -717,7 +717,7 @@ def compile_step(step, inputs, *, loop=None, round_methods=None, allow_superstep
         for node in module.graph.nodes:
             if node.target == torch.ops.basicmodel.native_bounded.default:
                 child = nested[node.args[3]]
-                return split_bounded(module, node, child.step, compile_region, mx)
+                return split_bounded(module, node, child.step, compile_region, mx, runtime_limit=child.runtime_limit)
             if str(node.target) == 'basicmodel.member_scan.default':
                 return split_members(
                     module, node, compile_region,
@@ -831,7 +831,7 @@ def compile_bounded(step, specs, width):
     return prepare, advance
 
 
-def split_bounded(module, marker, step, compile_region, mx):
+def split_bounded(module, marker, step, compile_region, mx, *, runtime_limit=False):
     """Execute a bounded inner recurrence with device predicates in its carry."""
     nodes = tuple(module.graph.nodes)
     cut = nodes.index(marker)
@@ -856,10 +856,15 @@ def split_bounded(module, marker, step, compile_region, mx):
 
     def apply(*values):
         opened = enter(*values)
-        frozen = () if prepare is None else prepare(*opened[:len(args)])
+        # Only at execution, after recording and compilation. The first carry
+        # gives a proven upper bound on productive steps across all lanes.
+        turns = int(opened[0].item()) if runtime_limit else count
+        if not 0 <= turns <= count:
+            raise ValueError('bounded recurrence limit exceeds capacity')
+        frozen = () if not turns or prepare is None else prepare(*opened[:len(args)])
         fixed = (*opened[width:len(args)], *frozen[:-1]) if frozen else opened[width:len(args)]
         valid = opened[-1] & frozen[-1] if frozen else opened[-1]
-        state, valid = _run_steps(mx, advance, opened[:width], fixed, count, valid)
+        state, valid = _run_steps(mx, advance, opened[:width], fixed, turns, valid)
         closed = leave(list(state), *(values[i] for i in direct), *opened[len(args):-1])
         return (*closed[:-1], valid & closed[-1])
     return apply

@@ -409,8 +409,15 @@ class Page(TorchDispatchMode):
             for i, part in enumerate(value):
                 self._record_result(part, self.graph.call_function(operator.getitem, (node, i)))
 
-    def bounded(self, step, initial, count):
-        """Record a pure, fixed-bound inner recurrence without reading its state."""
+    def bounded(self, step, initial, count, *, runtime_limit=False):
+        """Record a pure recurrence without reading its state.
+
+        With runtime_limit the first carry is a scalar upper bound. The
+        caller guarantees that subsequent steps are identities on every
+        output, so fixed-count replay and native execution agree.
+        """
+        if runtime_limit and (initial[0].ndim or initial[0].dtype not in (torch.int32, torch.int64)):
+            raise ValueError('runtime limit requires a scalar integer first carry')
         from torch.utils._python_dispatch import _pop_mode_temporarily
         from torch._subclasses.fake_tensor import FakeTensorMode
         from MLXScan import Rounds
@@ -433,7 +440,7 @@ class Page(TorchDispatchMode):
         order = tuple(inputs[id(x)] for x in (*initial, *fixed))
         if self.resident:
             name = 'bounded_' + str(len(self.graph.programs))
-            self.graph.programs[name] = (nested.graph, order, count, len(initial))
+            self.graph.programs[name] = (nested.graph, order, count, len(initial), runtime_limit)
         else:
             graph, remap = torch.fx.Graph(), {}
             for old in order:
@@ -442,7 +449,7 @@ class Page(TorchDispatchMode):
                 if node.op != 'placeholder':
                     remap[node] = graph.node_copy(node, remap.__getitem__)
             name = 'bounded_' + str(len(self.modules))
-            self.modules[name] = Rounds(torch.fx.GraphModule(nested.modules, graph), count, len(initial))
+            self.modules[name] = Rounds(torch.fx.GraphModule(nested.modules, graph), count, len(initial), runtime_limit=runtime_limit)
         call = self.graph.call_module(name, tuple(self.node(x) for x in (*initial, *fixed)))
         outputs = []
         for i, x in enumerate(initial):
@@ -492,6 +499,9 @@ class Page(TorchDispatchMode):
         native_scan = standalone and getattr(self.execute, 'backend', None) == 'mlx-native'
         nested = Page(None, resident=self.resident or native_scan)
         nested._fake = metadata
+        # A scan updates private accumulators. LocalLearning.commit publishes
+        # learned weights only after replay, so operators are fixed in this scan.
+        nested.fixed_operators = True
         with outside(), nested:
             for x in current:
                 nested.node(x)

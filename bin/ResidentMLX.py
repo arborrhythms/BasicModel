@@ -118,8 +118,8 @@ class Directory:
         h = hashlib.sha256()
         for item in (self.slots, self.results):
             h.update(repr(item).encode())
-        for name, (child, order, count, width) in self.programs.items():
-            h.update(repr((name, order, count, width)).encode())
+        for name, (child, order, count, width, limit) in self.programs.items():
+            h.update(repr((name, order, count, width, limit)).encode())
             h.update(child.signature())
         return h.digest()
 
@@ -143,8 +143,8 @@ class Directory:
             args = resolve(args, env)
             if isinstance(op, str):
                 if op in self.programs:
-                    child, places, count, width = self.programs[op]
-                    children[op] = Rounds(child.module(places), count, width)
+                    child, places, count, width, limit = self.programs[op]
+                    children[op] = Rounds(child.module(places), count, width, runtime_limit=limit)
                 else:
                     child, places, samples, clock, count, width = self.rounds
                     children[op] = Rounds(child.module(places, samples, clock), count, width)
