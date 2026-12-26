@@ -252,7 +252,7 @@ class OpeningAssociation(nn.Module):
         state_dict.setdefault(prefix + 'weight', torch.zeros_like(self.weight))
         super()._load_from_state_dict(state_dict, prefix, *args)
 
-    def forward(self, source, seats, logits, credit=None, previous=None):
+    def forward(self, source, seats, logits, credit=None, previous=None, enabled=None):
         from math import pi
         features, _, width = self.weight.shape
         with torch.autocast(source.device.type, enabled=False):
@@ -273,6 +273,8 @@ class OpeningAssociation(nn.Module):
                 angles = angles + previous.detach().float().flatten(1) @ projection.flip(1)
             angles = angles * torch.exp2((i % 12).float())
             cue = torch.cat((angles.cos(), angles.sin()), 1) / (features // 2) ** .5
+            if enabled is not None:
+                cue = cue * enabled
             delta = (cue @ self.weight.float().flatten(1)).reshape(len(cue), 2, width)
             result = logits.float() + basis @ delta.transpose(1, 2)
             if credit is not None:
@@ -281,8 +283,17 @@ class OpeningAssociation(nn.Module):
                 error = torch.logit(target.detach().float(), eps=1.e-6) - result.detach()
                 if mask and mask[0] is not None:
                     error = error * mask[0][:, None, None]
-                change = cue.T @ (error.transpose(1, 2) @ basis).flatten(1)
-                submit(self.weight, change.reshape_as(self.weight) / max(1, len(cue)))
+                # Near-identical cues have nearly parallel updates. Whiten
+                # the local delta in feature space with a damped inverse.
+                # Matrix products only, including on Metal.
+                gram = cue.T @ cue
+                eye = torch.eye(features, device=cue.device)
+                gram = gram + 1.e-4 * eye
+                inverse = eye / max(1, len(cue))
+                for _ in range(10):
+                    inverse = inverse @ (2 * eye - gram @ inverse)
+                change = (inverse @ cue.T) @ (error.transpose(1, 2) @ basis).flatten(1)
+                submit(self.weight, change.reshape_as(self.weight))
             return result.to(logits)
 
 
@@ -402,7 +413,7 @@ class ActivationPredictor(nn.Module):
             # The dense layers of an earlier checkpoint are not read by the
             # stacks, which start as built.
             from LookNetwork import drop_retired_keys
-            drop_retired_keys(self, state_dict, prefix)
+            drop_retired_keys(self, state_dict, prefix, own=('opening_association',))
             state_dict.setdefault(prefix + 'base_rate', torch.zeros_like(self.base_rate))
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)

@@ -14498,7 +14498,7 @@ class SymbolExpectation(Layer, ExpectationBase):
         self._init_expectation_predictor(
             self.concept_dim, 64 if hidden_dim is None else hidden_dim, isolate_rng=False)
         from Expectation import OpeningAssociation
-        self.opening_association = OpeningAssociation()
+        self.word_predictor.opening_association = OpeningAssociation()
         self.layers = []  # nn.Module registration owns the shared predictor.
         self.ltm_capacity = int(ltm_capacity)
         self._inter_chain_window = max(1, min(self.ltm_capacity, 8))
@@ -14604,7 +14604,13 @@ class SymbolExpectation(Layer, ExpectationBase):
         args = self._prediction_inputs((keys, context, source), orders=orders)
         logits = (self.word_predictor(*args, credit=credit) if credit is not None
                   else self.word_predictor(*args))
-        return self.opening_association(source, self._bank_addresses, logits, credit, previous)
+        # Fully named sequences already have distinct content keys. Applying
+        # high-frequency seat features to their own soft forecasts amplifies
+        # rounding errors at each subsequent step.
+        unnamed = (self._bank_keys.abs().amax(-1) == 0) & (self._bank_addresses >= 0)
+        associated = self.word_predictor.opening_association(
+            source, self._bank_addresses, logits, credit, previous, enabled=unnamed.any())
+        return associated
 
     def expect(self, level, *args, **kwargs):
         if level not in self.levels or level not in self.enabled_levels:
@@ -14667,7 +14673,7 @@ class SymbolExpectation(Layer, ExpectationBase):
                or key.startswith(prefix + 'word_predictor.')
                or key.startswith(prefix + 'cast.')
                or (key.startswith(head) and key != head+'base_rate'
-                   and not key.startswith((head+'context.', head+'local.')))]
+                   and not key.startswith((head+'context.', head+'local.', head+'opening_association.')))]
         if not old:
             return False
         for key in old:

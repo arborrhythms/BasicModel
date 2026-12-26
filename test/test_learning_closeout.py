@@ -84,3 +84,19 @@ def test_certified_numeric_endpoints_require_both_piles_and_keep_exact_fractions
     assert torch.equal(_certify_endpoints(approximate, matrix, matrix @ exact), exact)
     # An underdetermined but already exact fractional reading stays put.
     assert torch.equal(_certify_endpoints(exact, matrix[:1], matrix[:1] @ exact), exact)
+
+
+def test_shared_predictor_keeps_opening_weights_across_reload():
+    from Layers import SymbolExpectation
+    model = SymbolExpectation(3, 4, 8)
+    association = model.word_predictor.opening_association
+    with torch.no_grad():
+        association.weight[0, 0, 0] = .25
+    restored = SymbolExpectation(3, 4, 8)
+    state = model.state_dict()
+    restored.load_state_dict(state)
+    weight = restored.word_predictor.opening_association.weight
+    torch.testing.assert_close(weight, association.weight)
+    del state['_inter_predictor.opening_association.weight']
+    restored.load_state_dict(state)
+    assert not weight.any()
