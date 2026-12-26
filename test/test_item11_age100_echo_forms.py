@@ -190,7 +190,7 @@ def test_order_zero_proprioception_candidates_start_silent_for_reverse(tmp_path_
             publish=False, keep=False, present_only=True, proprio=proprio, partitioned=True,
         )
         pad = torch.nn.functional.pad(z, (0, 0, 0, 0, 0, 0, 0, int(owner.nVectors) - sigma.nOutput))
-        lit = reverse(owner, pad, rows.tolist(), charted=True, present_only=True)[:, 0, 0]
+        lit = reverse(owner, pad, rows.tolist(), charted=True, present_only=True, proprio=proprio)[:, 0, 0]
         lit = divider.reverse(lit.detach(), gain[0, 0, 0, 0])
         assert int(lit.argmax()) == target and float(lit[target]) > 0.5
     finally:

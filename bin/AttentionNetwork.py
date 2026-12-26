@@ -720,7 +720,12 @@ class AttentionNetwork(nn.Module):
             if self._cut_observation:
                 parts = [part.detach() for part in parts]
             cat = torch.cat([part.to(device=w.device, dtype=w.dtype) for part in parts], -1)
-            return cat if self.sigma_pi_critic else F.relu(sigma_pi_read(self.encoder, cat))
+            if self.sigma_pi_critic:
+                return cat
+            # Keep the signed contrast across encoder units. The common
+            # neutral membership otherwise dominates a single active seat.
+            hidden = sigma_pi_read(self.encoder, cat)
+            return F.layer_norm(hidden, (self.width,))
         like = dict(device=self.first.weight.device, dtype=self.first.weight.dtype)
         hidden = self.first(encoded.fields.to(**like))
         hidden = hidden + self.tail_proj(encoded.tail.detach().to(**like))

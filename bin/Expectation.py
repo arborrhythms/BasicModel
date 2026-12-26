@@ -236,6 +236,67 @@ class PerceptMoments(nn.Module):
         self.count.copy_(count)
 
 
+class OpeningAssociation(nn.Module):
+    """Local residual over physical seats, including unnamed, zero-key rows.
+
+    A content centroid loses the identities of unplaced concepts. Encode
+    the observed *lanes* before pooling with multiscale Fourier features.
+    A fixed-width cosine basis gives each destination a direction independent
+    of its position in the compact bank. No examples are retained.
+    """
+    def __init__(self, features=64, width=512):
+        super().__init__()
+        self.weight = nn.Parameter(torch.zeros(features, 2, width))
+
+    def _load_from_state_dict(self, state_dict, prefix, *args):
+        state_dict.setdefault(prefix + 'weight', torch.zeros_like(self.weight))
+        super()._load_from_state_dict(state_dict, prefix, *args)
+
+    def forward(self, source, seats, logits, credit=None, previous=None, enabled=None):
+        from math import pi
+        features, _, width = self.weight.shape
+        with torch.autocast(source.device.type, enabled=False):
+            rows = seats.float()[:, None]
+            # DCT rows are orthogonal in the first block. Shift the phase
+            # in subsequent blocks so distant seats do not repeat.
+            phase = (rows.remainder(width) + .5 + (rows // width * .61803399).frac()) / width
+            freq = torch.arange(width, device=rows.device)
+            basis = (phase * pi * freq).cos() * (2. / width) ** .5
+            basis = torch.where(freq == 0, width ** -.5, basis)
+            basis = basis * (rows >= 0)
+            i = torch.arange(features // 2, device=rows.device)
+            directions = (rows * 2 + 1) * (i + 1) * 2.39996323
+            projection = torch.stack((directions.sin(), directions.cos()), 1).flatten(0, 1)
+            projection = projection * (rows >= 0).repeat_interleave(2, dim=0)
+            angles = source.detach().float().flatten(1) @ projection
+            if previous is not None:
+                angles = angles + previous.detach().float().flatten(1) @ projection.flip(1)
+            angles = angles * torch.exp2((i % 12).float())
+            cue = torch.cat((angles.cos(), angles.sin()), 1) / (features // 2) ** .5
+            if enabled is not None:
+                cue = cue * enabled
+            delta = (cue @ self.weight.float().flatten(1)).reshape(len(cue), 2, width)
+            result = logits.float() + basis @ delta.transpose(1, 2)
+            if credit is not None:
+                target, submit, *mask = credit
+                # Normalized delta in log-odds, with finite endpoints.
+                error = torch.logit(target.detach().float(), eps=1.e-6) - result.detach()
+                if mask and mask[0] is not None:
+                    error = error * mask[0][:, None, None]
+                # Near-identical cues have nearly parallel updates. Whiten
+                # the local delta in feature space with a damped inverse.
+                # Matrix products only, including on Metal.
+                gram = cue.T @ cue
+                eye = torch.eye(features, device=cue.device)
+                gram = gram + 1.e-4 * eye
+                inverse = eye / max(1, len(cue))
+                for _ in range(10):
+                    inverse = inverse @ (2 * eye - gram @ inverse)
+                change = (inverse @ cue.T) @ (error.transpose(1, 2) @ basis).flatten(1)
+                submit(self.weight, change.reshape_as(self.weight))
+            return result.to(logits)
+
+
 class ActivationPredictor(nn.Module):
     """Shared weights over native symbols of every order, in bounded chunks.
 
@@ -352,7 +413,7 @@ class ActivationPredictor(nn.Module):
             # The dense layers of an earlier checkpoint are not read by the
             # stacks, which start as built.
             from LookNetwork import drop_retired_keys
-            drop_retired_keys(self, state_dict, prefix)
+            drop_retired_keys(self, state_dict, prefix, own=('opening_association',))
             state_dict.setdefault(prefix + 'base_rate', torch.zeros_like(self.base_rate))
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
@@ -527,6 +588,7 @@ class ConceptExpectation(ExpectationBase):
         self.width = int(width)
         self.orders = max(1, int(orders))
         self._init_expectation_predictor(self.width, hidden=hidden, isolate_rng=True)
+        self.opening_association = OpeningAssociation()
 
     @staticmethod
     def _context_from_activations(keys, activation, key_orders, count):
@@ -594,19 +656,25 @@ class ConceptExpectation(ExpectationBase):
         has_key = keys.detach().abs().amax(-1) > 0
         return has_key[None].expand(batch, -1) if has_key.ndim == 1 else has_key
 
-    def forecast_concepts(self, keys, activation, *, key_orders=None, context=None):
-        probs = self.score_concepts(keys, activation, key_orders=key_orders, context=context).sigmoid()
+    def forecast_concepts(self, keys, activation, *, key_orders=None, context=None, seats=None):
+        scores = self.score_concepts(keys, activation, key_orders=key_orders, context=context)
+        if seats is not None:
+            scores = self.opening_association(activation, seats, scores)
+        probs = scores.sigmoid()
         if activation.shape[1] == 0:
             return probs
         has_outside = activation.abs().amax((-1, -2)) > 0
         has_key = self._valid_key_mask(keys, probs.shape[0]).to(device=probs.device)
         return torch.where(has_outside[:, None, None] & has_key[..., None], probs, 0.)
 
-    def loss_concepts(self, keys, activation, target, *, key_orders=None, context=None, omitted=False):
+    def loss_concepts(self, keys, activation, target, *, key_orders=None, context=None, omitted=False, seats=None, active=None):
         from LocalLearning import local
         session = local(self.predictor)
         credit = (target, session.expectation) if session is not None else None
         logits = self.score_concepts(keys, activation, key_orders=key_orders, context=context, credit=credit)
+        if seats is not None:
+            gated = None if credit is None else (*credit, active)
+            logits = self.opening_association(activation, seats, logits, gated)
         if logits.shape[1] == 0:
             return activation.new_zeros(activation.shape[0], dtype=logits.dtype) + logits.sum() * 0.
         bce = F.binary_cross_entropy_with_logits(

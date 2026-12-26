@@ -258,7 +258,7 @@ class LookForecast:
         loss = torch.where(
             active,
             ce.loss_concepts(self.allocated_keys, outside_alloc, target_alloc,
-                             key_orders=self.allocated_orders, omitted=True),
+                             key_orders=self.allocated_orders, omitted=True, seats=getattr(self, "allocated", self.address), active=active),
             0.,
         )
         return loss, active
@@ -269,7 +269,8 @@ class LookForecast:
         ce = getattr(self.owner, 'concept_expectation', None)
         if ce is not None and self.allocated_keys is not None:
             live, outside_alloc = self._outside_allocated(extent, looked, observations=observations)
-            pred_alloc = ce.forecast_concepts(self.allocated_keys, outside_alloc, key_orders=self.allocated_orders)
+            pred_alloc = ce.forecast_concepts(self.allocated_keys, outside_alloc,
+                                               key_orders=self.allocated_orders, seats=getattr(self, "allocated", self.address))
             prediction = pred_alloc.new_zeros(len(pred_alloc), self.width, 2)
             if len(self.address):
                 prediction[:, self.address] = pred_alloc

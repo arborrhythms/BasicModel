@@ -402,7 +402,19 @@ class MotorNetwork(nn.Module):
             rows, _, local = bottom_rows(slot[:0], articulation, capacity)
             activity = local.activity(query.new_zeros(len(rows), len(slot)))
             ids, power = strongest(rows, activity, responses)
-            power = power * self.response(ids).clamp(0., 1.).to(power)
+            response = self.response(ids).clamp(0., 1.)
+            words = articulation.lexical
+            if words is not None:
+                # An address alone cannot learn both silence in isolation
+                # and speech in context. Use the learned lexical decision
+                # for a refused word or a choice among accepted words.
+                match = ((ids[:, :, None] == words.percepts[:, None, :, 0])
+                         & words.live[:, None] & ~words.sensory[:, None])
+                drive = words.scores[:, None].masked_fill(~match, -torch.inf).amax(-1)
+                conditional = (drive < 0) | (words.live.sum(-1, keepdim=True) > 1)
+                use = match.any(-1) & conditional & articulation.current_drive()[:, None]
+                response = torch.where(use, drive.tanh().relu(), response)
+            power = power * response.to(power)
             # A word the motor declines is still put out, as zeros.
             silent = (unsaid >= 0) & ~(ids >= 0).any(-1)
             ids = torch.cat((torch.where(silent, unsaid, ids[:, 0])[:, None], ids[:, 1:]), 1)

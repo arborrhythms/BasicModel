@@ -22004,3 +22004,103 @@ The protection, initial Q, singleton visualization and work-meter contracts
 above need decisions. The other red learning and inverse cases need
 further investigation. The evidence does not establish any new branch-only
 failure.
+
+## CPU learning and inverse closeout on e80f3aca69
+
+The starting [failure analysis](#failure-analysis) covers 18 cases. The
+following repairs keep the original learning bars and use the existing
+local proposal and publication step. The linear predictor test still owns
+its optimizer. No runtime training path invokes autograd.
+
+| Cases | Cause and change |
+|---|---|
+| Opening partners (2), omitted word | A content centroid pooled unnamed seats together. One captured bank had only six distinct keys for 215 seats. Add an address-based residual over both observed lanes, with local log-odds error and damped decorrelation of nearly parallel cues. Preserve the prefix in omission credit. Keep fully named recurrent forecasts on content keys, since feeding small forecast errors through high frequencies degraded long sequences. The shared predictor owns and reloads the residual. |
+| Concept discrimination | The first Pi legitimately activates the contained run as well as the whole. Independent initial Sigma gains can put the run first. Resolve violations locally at publication and keep the four routes in sync with the corrected gain. |
+| Concept inverse and silent candidates | Undoing a sensory gain on a field *after* graph spread boosted unrelated seats. Invert the measured order-zero reading at its original addresses, carry joined scalar columns, and prefer supported promoted wholes over contained runs or silent free candidates. |
+| Parthood visualization (2) | Retained STM members already carry measured activity. Applying the sensory divisor and competition again attenuated weak members. The harness and loop now read in the same chart. |
+| Words left | Rectification buried signed differences in the standalone encoder's common activation. Normalize the signed hidden units. Summit keeps its own critic input. |
+| Typed slots | The shared data object retained a supervised numeric lesson's presence flags across fixtures. Isolate tiny text models and explicitly pass prepared data to the calibration test. The focused test contaminates the flags first. Replaying the original 147 selectors in order passed 147/147. |
+| Output order | Compression can expand one admitted chain into several working roles. Reuse an unchanged query only when its occurrence resolves to that row. New writes still require an admissible chain or binding. |
+| Numeric identity | Remove known proprioceptive contributions before solving. A rounded discrete answer is accepted only if it reproduces both observed piles exactly. This avoids a cancellation residual without a numerical tolerance. |
+| Command referents | The supplied reader could stop at a delimiter before the object. The motor also ignored a learned refusal of the shared verb. Honor supplied word order and signed contextual selection. The two requests and two silence controls are scored independently of aging. |
+
+The four fixture changes exercise current contracts. Sleep sees unreferenced
+heads alongside protected ones. Online TD uses the actual legal successor
+minimum, which can be zero. Dequeue uses whole-word roots because a singleton
+without a brought concept has no concept surface to invert. The single reader
+is checked against its live work budget after removal of the space selector.
+
+The two-word echo test requests an educated age-1.75 student before reading
+its first example. The shared course stops at 1.00 with Felix 10/11 at 1.50.
+This blocks any conclusion about the echo body. The test remains active.
+
+### Additional findings during verification
+
+* A native journal with two sibling signs on the same interpreted word
+  validated the second against the first sign's result. The journal now
+  uses each edge's actual child stage. A sign applied to another sign
+  still raises. The original failure and 45 related tests passed.
+* At `6421973f08`, 17 of the starting 18 passed. Run
+  `20261226-081105-a5f04d` finished with 9,460 passed, 4 failed, 0 errors,
+  328 skipped, 7 xfailed and 2 xpassed. Alongside the age prerequisite,
+  this exposed three further cases. A repeated two-byte word decoded as
+  one byte and a NUL. The inverse now prefers supported spellings that
+  fill the reading's bracket, retaining the graded fallback when none fit.
+  An attempted bind in the sparse lesson had two open referents, no
+  admissible chain and no filled role. That request stays transient.
+  Canonical chains still go through the semantic writer.
+* The literal operator inverse missed the float32 reference by up to
+  `2.52724e-5` on a measured four-row Pi bank. Forming the Gram matrix
+  squares the condition number. The lazy CPU factorization now accumulates
+  in double and publishes its three factors in float32. The measured bank
+  passes against both float32 and double references. Metal and published
+  local learning frames keep their original arithmetic.
+
+* Run `20261226-085027-c87ca3` on `e201dc1aba` completed 9,804 cases.
+  It had 9,465 passed, 2 failed, 0 errors, 328 skipped, 7 xfailed and 2
+  xpassed. Besides the age prerequisite, a separate conceptualize fixture
+  drew singleton row 14. Visualization correctly returned an empty buffer
+  and conceptualize was illegal. The fixture now shares the dequeue
+  precondition and checks for attended percepts explicitly. All 32
+  tree-operator tests passed in the fixture check.
+
+### Gate measurements
+
+The eleven closeout files passed 423/423 in 242.13 s on `e201dc1aba`.
+The Metal age gate passed at 1.00 with 8/8 one word, 8/8 recognise a
+form and 19/19 echo. Felix remained at 10/11. The only subsequent
+change before the speed measurement was the conceptualize test fixture.
+
+Both speed runs used the stock ten-brick Metal gate with B=48, S=4
+and the other local test jobs idle. The table covers the nine steady
+bricks, 8,859 words in each run. The branch ran first.
+
+| Revision | Steady w/s | Seconds | Mean execute s | Mean outside s | Peak MiB | Program / MLX rebuilds |
+|---|---:|---:|---:|---:|---:|---:|
+| `e80f3aca69` control | 315.73 | 28.058 | 2.11180 | 1.00580 | 4058.59 | 0 / 0 |
+| `f0cf61a76e` branch | 314.93 | 28.130 | 2.11175 | 1.01384 | 4058.61 | 0 / 0 |
+
+Both cleared 290.98 w/s. The branch was 10.85 w/s below the historical
+325.78 and 0.81 w/s (0.26%) below this control. One run per revision
+cannot establish a difference that small or certify identical throughput.
+
+### Bounded CPU receipt
+
+`make -o .venv/.installed-bin test` completed every selector on
+`f0cf61a76e` in 2,182.57 seconds. Run `20261226-093456-732f27` returned
+a failing status. Counts include the existing skips and expected outcomes.
+
+| Revision | Collected | Passed | Failed | Errors | Skipped | Xfailed | Xpassed |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Starting receipt on `26326d648d` | 9,794 | 9,439 | 18 | 0 | 328 | 7 | 2 |
+| Review branch `f0cf61a76e` | 9,804 | 9,466 | 1 | 0 | 328 | 7 | 2 |
+
+All 12 Group A cases, all four Group B cases and spoken command retrieval
+passed. All ten new focused tests and all 423 closeout selectors passed
+in this run. No targeted diagnostic result replaces a suite outcome.
+
+The only failing selector was
+`test/test_item17_echo.py::test_echo_a_sentence_of_two_words`.
+The teacher exhausted two Felix practice rounds at 10/11 and could only
+certify 1.00. Alec can decide whether this student prerequisite belongs
+in the Item 0.5 assessment. The bounded suite still includes it.

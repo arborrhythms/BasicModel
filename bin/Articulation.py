@@ -300,8 +300,13 @@ class Temporal(NamedTuple):
         ready = (slot >= 0) & (row >= 0) & (power > 0)
         # Coincident sources must not paint the entire prior stimulus over
         # every current constituent. Arbitrate the two learned drives once.
-        now = self.current_drive() & ready
-        valid = torch.stack((now, self.live[:, 1] & ~now), -1)
+        current = self.current_drive()
+        now = current & ready
+        # Summit issues continuous pressure independently of the legacy
+        # menu. Respect the same learned refusal at the actual stroke.
+        if self.lexical is not None and self.wanted is not None:
+            now = now & ~self.holds_declined(tree, self.declined())
+        valid = torch.stack((now, self.live[:, 1] & ~current), -1)
         ids = torch.stack((row, self.percepts[:, 1, 0]), 1)
         return self._replace(percepts=ids[..., None], live=valid)
 

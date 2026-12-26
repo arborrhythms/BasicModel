@@ -1171,7 +1171,7 @@ class Attends:
         owner = self._walk_state.owner
         percepts, activity, where = readings
         B, C, _ = percepts.shape
-        field = slot_readings(self.model, percepts, activity, where)
+        field = slot_readings(self.model, percepts, activity, where, retained=True)
         seats = inventory(owner, field)
         evidence = field.evidence[:, :B].clamp(0., 1.)                                    # [S, B, C, 2]
         S, V = evidence.shape[0], int(owner.nVectors)
@@ -3644,7 +3644,13 @@ class Attends:
             own = inputs.own
             if isinstance(self.articulation, Temporal) and s.bank.native_width is not None:
                 import GraphPump
-                own = self.articulation.illuminate(s.bank.span, own, GraphPump.last_place(tree))
+                if self.supplied is None:
+                    own = self.articulation.illuminate(s.bank.span, own, GraphPump.last_place(tree))
+                else:
+                    # Summit selects only the requested word. The temporal
+                    # aperture must not hide it behind an unsupplied space.
+                    target = self._supplied(state)
+                    own = torch.where(s.bank.token == target[:, None], own, 0.)
             ascent = self._ascend(state, modality, own, s.concepts,
                                   live & ~state.accepted & active[:, None],
                                   inputs.current.transpose(0, 1).unsqueeze(2),
@@ -4280,7 +4286,7 @@ def present_band(model, B, like):
     return encoding.encode(tick).to(like)
 
 
-def slot_readings(model, percepts, activity, wires, *, motor=False):
+def slot_readings(model, percepts, activity, wires, *, motor=False, retained=False):
     """The slots STM holds as readings (plan §9.17.5.10, 4), each slot
     ``e`` one reading, made from the slots alone with no read of the bank:
     the rows of the first Pi it holds, ``percepts`` ``[B, C, A]`` (``-1``
@@ -4310,7 +4316,15 @@ def slot_readings(model, percepts, activity, wires, *, motor=False):
     perception = PerceptField(tuple(('bp', row) for row in range(R)), values, values, where, where, when,
                               None, band, None, None, token, torch.arange(C, device=filled.device)[None].expand(B, -1))
     owner._open_read()
-    knowing, binding, _, _, _ = owner.bound_content(perception, opening=True)
+    if retained:
+        # A retained slot already holds the admitted strengths. Keep them
+        # in the Sigma chart through the round trip. A second sensory
+        # competition or concept softmax would need its own reference
+        # and loses weak edges when the near-equal probabilities round.
+        from dataclasses import replace
+        from SigmaPiOperator import divider
+        perception = replace(perception, gain=divider.unity(values))
+    knowing, binding, _, _, _ = owner.bound_content(perception, opening=True, retained=retained)
     args = binding[2], knowing, where, when, None, wires * filled[..., None]
     if motor:
         from Understanding import MotorCortex

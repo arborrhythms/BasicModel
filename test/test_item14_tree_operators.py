@@ -386,13 +386,18 @@ def test_visualize_is_the_way_back_from_the_root_to_the_percepts_it_holds(tmp_pa
     torch.testing.assert_close(activity, strength[0].to(activity))
 
 
+def read_known_roots(tmp_path, monkeypatch, after):
+    # A singleton letter need not have a brought concept. A downstream
+    # operation that requires a lit buffer needs a nominated word here.
+    def words(model):
+        from reading_fixtures import SourceOrder
+        monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+        return after
+    return read(tmp_path, monkeypatch, words, own_rows=True)
+
+
 def test_dequeue_advances_which_entry_is_visualized(tmp_path, monkeypatch):
-    # Both entries belong to one sentence. An untrained model chooses its own
-    # reading order, so another model's first entry may be this one's second.
-    # Dequeue changes the root, not its inverse weights. Supply the
-    # percept-to-concept links as in the adjacent visualization test so
-    # the two roots are observable even with a dark initial inverse.
-    trees = read(tmp_path, monkeypatch, ['visualize', 'dequeue', 'visualize'], own_rows=True)
+    trees = read_known_roots(tmp_path, monkeypatch, ['visualize', 'dequeue', 'visualize'])
     # ``trees[i]`` and ``buffers[i]`` are what round i's choice read; the
     # last four rounds chose visualize, dequeue, visualize and done.
     before, held, advanced, after = trees[-4:]
@@ -526,7 +531,10 @@ def test_reading_a_known_word_cannot_speak_without_act(tmp_path, monkeypatch, ea
 @pytest.mark.parametrize('operation', ['conceptualize', 'visualize', 'parts', 'wholes', 'cognize', 'nothing', 'everything',
                                        'imagine', 'noun', 'verb'])
 def test_field_operator_runs_a_sentence_round(tmp_path, monkeypatch, operation):
-    trees = read(tmp_path, monkeypatch, ['visualize', operation])
+    reader = read_known_roots if operation == 'conceptualize' else read
+    trees = reader(tmp_path, monkeypatch, ['visualize', operation])
+    if operation == 'conceptualize':
+        assert (buffers[-2].percepts >= 0).any()
     before, after = trees[-2:]
     assert torch.equal(C.positions(before), C.positions(after))
     assert filled(painted[-1]) == []

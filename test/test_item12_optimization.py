@@ -1839,6 +1839,7 @@ def test_step6_resize_streams_and_runtime_calibration(tmp_path, monkeypatch):
     model = _tiny_canonical_model(
         tmp_path,
         monkeypatch,
+        data=TheData,
         training_overrides={'batchSize': '0', 'reconstructionPlacement': 'eager'},
     )
     optimizer = model.getOptimizer(lr=1e-3)

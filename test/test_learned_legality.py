@@ -114,6 +114,7 @@ def test_the_words_left_row_teaches_attention_what_cannot_run():
     assert reached > 0.0
     with torch.no_grad():
         final_probs = chances()
+    assert not torch.equal(final_probs[0], final_probs[1])
     assert float(final_probs[1, 0]) < init_illegal * 0.25
     assert float(final_probs[0, 0]) > float(final_probs[1, 0])
 

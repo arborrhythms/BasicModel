@@ -385,6 +385,7 @@ def test_numeric_field_inverse_scores_identity_and_a_changed_target(synth_config
         u = m.understand(x)
         rev, cost = m.reverseReconstruct(u, target=u.execution[0])
         assert cost is not None and float(cost) == 0.
+        assert torch.equal(rev, u.execution[0].reshape_as(rev))
         _, zero = m.reverseReconstruct(u, target=rev)
         _, changed = m.reverseReconstruct(u, target=rev+1.)
     assert float(zero) == 0. and float(changed) == 1.

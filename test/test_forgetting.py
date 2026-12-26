@@ -260,11 +260,7 @@ def test_real_model_forgets_in_sleep_then_reads_writes_and_reloads(
     _model_turnover(tmp_path, monkeypatch, capsys, declared=True)
 
 
-from ClauseRow import ClauseCapacityError
-
-
 @pytest.mark.usefixtures('taught_models')
-@pytest.mark.xfail(strict=False, raises=ClauseCapacityError, reason='baseline, item 1.8 §43')
 def test_unforced_grammar_turnover_reports_its_retained_occurrences(
         tmp_path, monkeypatch, eager_reading, capsys):
     _model_turnover(tmp_path, monkeypatch, capsys, declared=False)
@@ -348,6 +344,12 @@ def _model_turnover(tmp_path, monkeypatch, capsys, *, declared):
         model.dispatch_soft_reset()
         model.post_tick_compact()
     try:
+        # The live document can protect every occurrence it creates.
+        # Two older, independent heads give Sleep genuine eviction choices.
+        if not declared:
+            append(store, 0)
+            append(store, 1)
+            old_heads = {store.row_name(i) for i in range(2)}
         document('first', ['cat', 'dog', 'bird', 'horse'] * 2)
         # The document's end forgets nothing; Sleep does.
         assert int(store.forget_passes) == 0 and len(store) >= 8
@@ -356,6 +358,8 @@ def _model_turnover(tmp_path, monkeypatch, capsys, *, declared):
         assert int(store.forget_passes) == 1
         assert report['before'] >= 8 and report['after'] == len(store)
         assert 6 <= len(store) < report['before']
+        if not declared:
+            assert old_heads.isdisjoint(store.row_name(i) for i in range(len(store)))
         assert report['target_reached'] == (len(store) == 6)
         assert bool(store.forget_pending) == (len(store) > 6)
         messages = capsys.readouterr().out

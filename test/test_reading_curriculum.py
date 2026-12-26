@@ -191,11 +191,28 @@ def test_supplied_text_reader_preserves_shared_work_spent_during_sentence_scorin
     read_in_source_order(model, monkeypatch)
     stage = dict(fields=['red','blue'],prompts=['which word ?']*2,targets=['red','blue'])
     try:
-        # Scoring the two sentence trials invokes the ordinary output reader
-        # before the chosen bracket work is charged. That shared work must
-        # remain spent, rather than being subtracted from the bracket charge.
+        # The single reader gets the remaining shared presentation budget.
+        # Spend one unit before it opens and verify the debit survives scoring.
+        from QueryWork import QueryWorkBudget
+        from Attention import SentenceReading
+        limits = []
+        init = SentenceReading.__init__
+        def opened(self, *args, **kwargs):
+            init(self, *args, **kwargs)
+            limits.append(self.limit.clone())
+        monkeypatch.setattr(SentenceReading, '__init__', opened)
+        size = QueryWorkBudget.size_for_presentation
+        def reserve(self, per_sentence, sentences):
+            size(self, per_sentence, sentences)
+            self.require('bracket')
+        monkeypatch.setattr(QueryWorkBudget, 'size_for_presentation', reserve)
         trained = present(model,stage,train=True,optimizer=model.getOptimizer(lr=.003))
-        assert all(row.get('space-read',0) > 0 for row in trained['bracket_meter'])
+        assert len(trained['bracket_meter']) == 2
+        assert all(row['bracket'] == 1 for row in trained['bracket_meter'])
+        assert limits and all(bool((limit <= model.attention_budget - 1).all()) for limit in limits)
+        for meter in model._attention_meters:
+            assert meter.spent == sum(meter.counts.values())
+            assert meter.spent + meter.remaining == model.attention_budget
         evaluated = present(model,stage)
         assert evaluated['answer_readbacks'] is not None
         assert len(evaluated['answer_readbacks']) == 2
