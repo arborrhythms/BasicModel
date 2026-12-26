@@ -461,7 +461,7 @@ def audit_lowering(body):
         print('MLX lowering', lowering_counts(body), flush=True)
 
 
-def _run_steps(mx, fn, state, fixed, count, valid, trace=None):
+def _run_steps(mx, fn, state, fixed, count, valid, trace=None, prepare=None):
     eval_every = int(os.getenv("BASICMODEL_MLX_EVAL_EVERY", "16"))
     if eval_every < 0:
         raise ValueError("BASICMODEL_MLX_EVAL_EVERY must be >= 0")
@@ -479,6 +479,9 @@ def _run_steps(mx, fn, state, fixed, count, valid, trace=None):
                 if trace is not None:
                     trace.sample(i)
                 mx.async_eval(state, valid)
+                if prepare is not None:
+                    prepare(trace)
+                    prepare = None
                 next_eval += eval_every
     while i < count:
         result = fn(*state, *fixed)
@@ -489,7 +492,12 @@ def _run_steps(mx, fn, state, fixed, count, valid, trace=None):
             if trace is not None:
                 trace.sample(i)
             mx.async_eval(state, valid)
+            if prepare is not None:
+                prepare(trace)
+                prepare = None
             next_eval += eval_every
+    if prepare is not None:  # Short scans have no intermediate submission.
+        prepare(trace)
     return state, valid
 
 
@@ -1281,7 +1289,11 @@ class NativeRuntime:
         trace = DebugTrace.timing
         if trace is not None:
             trace.mark("scan_begin")
-        state, valid = _run_steps(mx, fn, state, fixed, count, valid, trace)
+        packet = current()
+        prepare = getattr(packet, 'prepare_next', None)
+        if prepare is not None:
+            packet.prepare_next = None
+        state, valid = _run_steps(mx, fn, state, fixed, count, valid, trace, prepare)
         live_arrays = tuple(state[j] for j in live)
         if trace is not None:
             trace.sample(count)

@@ -682,13 +682,16 @@ def _paste_tiles(q_t, offsets, paste_idx, amounts, when, when_code):
     tile = max(1, lanes // max(1, B))
     for start in range(0, L, tile):
         rhs = offsets[:, :, start:start + tile].permute(0, 2, 1, 3)
-        indices = paste_idx[start:start + tile].flatten()
         pasted = torch.matmul(q_t[:, None], rhs).reshape(B, -1, channels).to(amounts)
-        address = indices[None, :, None].expand_as(pasted)
         if functional:
-            amounts = amounts.scatter_add(1, address, pasted)
+            indices = paste_idx[start:start + tile].flatten()
+            amounts = amounts.scatter_add(1, indices[None, :, None].expand_as(pasted), pasted)
         else:
-            amounts.scatter_add_(1, address, pasted)
+            # At offset j every destination is unique and consecutive.
+            # Accumulate in spelling order without an atomic per channel.
+            for j, page in enumerate(pasted.split(A, dim=1), start):
+                amounts[:, j:j + A].add_(page)
+            del page
         del pasted
         if when is not None:
             time_rhs = rhs.sum(-1, keepdim=True) * when_code[:, None]
@@ -696,7 +699,9 @@ def _paste_tiles(q_t, offsets, paste_idx, amounts, when, when_code):
             if functional:
                 when = when.index_add(1, indices, times)
             else:
-                when.index_add_(1, indices, times)
+                for j, page in enumerate(times.split(A, dim=1), start):
+                    when[:, j:j + A].add_(page)
+                del page
             del time_rhs, times
     return amounts, when
 

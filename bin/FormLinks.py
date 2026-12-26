@@ -387,3 +387,38 @@ class FormLinks(nn.Module):
         keep = torch.ones_like(rows, dtype=torch.bool)
         for _ in range(self.rounds if rounds is None else int(rounds)):
             self._pull(rows, keep)
+
+
+class OpeningIndex:
+    """Read-only CPU view of the learned form index at the previous opening.
+
+    Addresses are append-only. Neither codes nor holder statistics are needed
+    to select a cover. The owner makes the copies before recording the page.
+    """
+    find = FormLinks.find
+    _leaves = FormLinks._leaves
+    _level = FormLinks._level
+    _promoted = FormLinks._promoted
+    recognise = FormLinks.recognise
+    cover = FormLinks.cover
+
+    def __init__(self, table, part_rows, delimiters):
+        self.delimiters = delimiters.detach().to("cpu", copy=True)
+        self.capacity, self.longest, self.threshold = table.capacity, table.longest, table.threshold
+        self.pair_keys, self.pair_rows, self.count, self.parts = (
+            x.detach().to('cpu', copy=True)
+            for x in (table.pair_keys, table.pair_rows, table.count, part_rows))
+
+    def activate(self, rows, depth):
+        """Reconstruct the private physical slots with SentenceReplay's NUL pitch."""
+        from Meronomy import unit_tiling
+        pitch = max(map(len, rows)) + 1
+        packed = bytearray().join(raw.ljust(pitch, b'\0') for raw in rows)
+        data = torch.frombuffer(packed, dtype=torch.uint8).view(-1, depth * pitch).long()
+        slots = unit_tiling(data, self.delimiters, padded=False)
+        top = 1 << (max(1, int((slots[..., 1] - slots[..., 0]).max())) - 1).bit_length()
+        length = data.shape[1]
+        forms, _ = self.recognise(data, data.new_full((len(data),), length), top)
+        longer = torch.arange(top, device='cpu')[None, :, None] > 0
+        forms.masked_fill_(longer & (self.parts[forms.clamp_min(0)] < 0), -1)
+        return length, self.cover(data, slots, self.longest, forms), self.delimiters

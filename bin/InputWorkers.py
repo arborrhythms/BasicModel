@@ -4,6 +4,87 @@ from concurrent.futures import ThreadPoolExecutor
 import torch
 
 
+class StructuralOpening:
+    """CPU-only cut evidence for one pending fixed-slot delivery.
+
+    No learned table is read here. The owner verifies both masks again after
+    publication. Split only the current runs containing the candidate byte.
+    """
+    def __init__(self, lanes, depth, width, masks, trace=None, index=None):
+        from collections import Counter
+        import re
+        if trace is not None:
+            trace.mark('next_prep_begin')
+        from BasicPercepts import delivery_counts
+        self.surfaces = [text.encode('ascii', 'replace').decode('ascii') for lane in lanes for text in lane]
+        self.prefixes = delivery_counts(self.surfaces)
+        self.masks = masks
+        self.tokens = {}
+        rows = []
+        for lane in lanes:
+            for text in lane:
+                raw = text.encode('ascii', 'replace')[:width]
+                self.tokens[text] = raw
+                rows.append(raw)
+            rows.extend([b''] * (depth - len(lane)))
+        # Keep loss-side encodings private until Data.what resolves the
+        # actual answers. Missing texts still go through the data encoder.
+        self.tokens[''] = b''
+        self.width = width
+        self.tokens = {text: raw.ljust(width, b'\0') for text, raw in self.tokens.items()}
+        self.longest = max(map(len, rows), default=0)
+        self.presentations = len(rows)
+        atoms, discard = masks
+        split = re.compile(b'([' + re.escape(bytes(i for i in range(256)
+                                                   if atoms[i] or discard[i])) + b'])')
+        columns = sorted({x for row in rows for x in row if not (atoms[x] or discard[x])})
+        self.counts = {('current',): Counter()}
+        self.counts.update({('atom', x): Counter() for x in columns})
+        self.entries = {}
+        for row in rows:
+            units = [x for x in split.split(row) if x and not discard[x[0]]]
+            base = Counter(units)
+            entry = {}
+            present = set(row)
+            for key, total in self.counts.items():
+                if len(key) == 1 or key[1] not in present:
+                    counts = base
+                else:
+                    byte = bytes([key[1]])
+                    counts = Counter()
+                    for unit in units:
+                        parts = unit.split(byte)
+                        if parts[0]:
+                            counts[parts[0]] += 1
+                        for part in parts[1:]:
+                            counts[byte] += 1
+                            if part:
+                                counts[part] += 1
+                total.update(counts)
+                entry[key] = counts, sum(counts.values())
+            address = row.replace(b'\0', b'')
+            if address:
+                self.entries.pop(address, None)
+                self.entries[address] = entry
+        self.cover = None
+        if index is not None and max(map(len, self.surfaces), default=0) <= width:
+            self.cover = index.activate(rows, depth)
+        if trace is not None:
+            trace.mark('next_prep_end')
+
+    def answers(self, texts, data, device):
+        from concurrent.futures import Future
+        from data import Data
+        if (data.inputLength != self.width or getattr(data.stringTensor, '__func__', None) is not Data.stringTensor
+                or not texts or not all(text in self.tokens for text in texts)):
+            return list(texts)
+        packed = bytearray().join(self.tokens[text] for text in texts)
+        host = torch.frombuffer(packed, dtype=torch.int8).view(len(texts), 1, self.width)
+        delivery = Future()
+        delivery.set_result((host, host.to(device), None))
+        return EncodedRows(texts, delivery)
+
+
 class EncodedRows(list):
     """A cursor tick owns its delivery, so provenance cannot drift on read-ahead."""
     def __init__(self, rows, delivery):

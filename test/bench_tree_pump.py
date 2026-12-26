@@ -672,6 +672,31 @@ def run(args, parser, native, warming):
                 from brick_timing import Timing
                 trace = Timing(args.timing_debug)
                 patch.setattr(DebugTrace, 'timing', trace)
+                # Count actual calls on the measured revision. A single
+                # question-bearing brick need not represent all nine.
+                import MemberCut
+                import FieldReverse
+                import SentenceField
+                from functools import wraps
+
+                def measured(fn):
+                    @wraps(fn)
+                    def wrapper(*a, **kw):
+                        trace.mark(fn.__name__ + '_begin')
+                        try:
+                            return fn(*a, **kw)
+                        finally:
+                            trace.mark(fn.__name__ + '_end')
+                    return wrapper
+
+                for owner, names in (
+                        (BasicModel, ('_prime_sentence_symbols', '_embed_answer_texts',
+                                      '_stage_host_surface', '_output_target_cost')),
+                        (FieldReverse, ('_reverse_core',)),
+                        (MemberCut, ('observe_ordered',)),
+                        (SentenceField, ('answer_charges',))):
+                    for name in names:
+                        patch.setattr(owner, name, measured(getattr(owner, name)))
             if (args.parity_receipt or trace is not None) and not warming:
                 import hashlib
                 from LocalLearning import LocalLearningSession

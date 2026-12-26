@@ -11782,10 +11782,23 @@ class PartSpace(Space):
         suffix = layout[:, W:]
         sentence_truncated = (suffix[..., 1] > suffix[..., 0]).any(1)
         # A longer form is read only once it has a store row.
-        rows, _ = table.recognise(compact, compact.new_full((batch,), L), top)
-        longer = torch.arange(rows.shape[1], device=rows.device)[None, :, None] > 0
-        rows = torch.where(longer & (self.form_part_rows[rows.clamp_min(0)] < 0), -1, rows)
-        parts, extents, counts = table.cover(compact, slots, P, rows)
+        opening = getattr(self, '_opening_cover', None)
+        if opening is not None:
+            import DebugTrace
+            if DebugTrace.timing is not None:
+                DebugTrace.timing.mark('cover_offered', length=L, words=W, expected=opening[0],
+                                       prepared=opening[1][0].shape[1])
+        if (opening is not None and opening[0] == L
+                and opening[1][0].shape == (batch, W, P)):
+            parts, extents, counts = (x.to(compact.device, non_blocking=True) for x in opening[1])
+            import DebugTrace
+            if DebugTrace.timing is not None:
+                DebugTrace.timing.mark('lagged_cover')
+        else:
+            rows, _ = table.recognise(compact, compact.new_full((batch,), L), top)
+            longer = torch.arange(rows.shape[1], device=rows.device)[None, :, None] > 0
+            rows = torch.where(longer & (self.form_part_rows[rows.clamp_min(0)] < 0), -1, rows)
+            parts, extents, counts = table.cover(compact, slots, P, rows)
         positions = torch.arange(P, device=compact.device)
         part_mask = positions < counts[..., None]
         word_truncated = counts > P
@@ -21537,15 +21550,8 @@ class _BoundaryCut:
 
     def _device_unit_tiling(self, idx, *, padded):
         """Apply the learned atom predicate at every byte."""
-        from Meronomy import span_table
-        atomic = self.delimiter_values(idx.device)[idx]
-        live = idx != 0
-        if not idx.shape[1]:
-            return span_table(live, live, padded=padded)
-        # A byte at the atom level cuts on both its sides.
-        cut = atomic[:, 1:].logical_or(atomic[:, :-1]).logical_or(live[:, 1:] != live[:, :-1])
-        edge = torch.ones_like(live[:, :1])
-        return span_table(live & torch.cat((edge, cut), 1), live & torch.cat((cut, edge), 1), padded=padded)
+        from Meronomy import unit_tiling
+        return unit_tiling(idx, self.delimiter_values(idx.device), padded=padded)
 
     def stage_units(self, idx, *, padded):
         """The same byte, unit and clause addresses for both whole sources."""
@@ -21627,47 +21633,48 @@ class _BoundaryCut:
         """Charge the actual reading only. Target-only passes contribute nothing."""
         if getattr(self, '_online_learning_frozen', False):
             return
+        from InputWorkers import StructuralOpening
+        if isinstance(observation, StructuralOpening):
+            return self._publish_boundary_counts(observation.counts, observation.presentations,
+                                                 observation.entries)
         vals, candidates = observation
+        fresh = {key: {} for key, _ in candidates}
+        entries = {}
+        for b, row in enumerate(vals):
+            row_key = bytes(v for v in row if v != 0)
+            entry = {}
+            for key, spans in candidates:
+                counts = {}
+                for start, end in spans[b]:
+                    if end > start:
+                        surface = bytes(row[start:end])
+                        counts[surface] = counts.get(surface, 0) + 1
+                        fresh[key][surface] = fresh[key].get(surface, 0) + 1
+                entry[key] = counts, sum(counts.values())
+            if row_key:
+                entries.pop(row_key, None)
+                entries[row_key] = entry
+        self._publish_boundary_counts(fresh, len(vals), entries)
+
+    def _publish_boundary_counts(self, fresh, presentations, entries):
+        """Merge exactly once on the model thread, after admission succeeds."""
         tab = self.__dict__.setdefault("_boundary_evidence", {})
-        # A column missing from a batch would have left its tiling
-        # unchanged. Count those presentations too, including the ones
-        # before a candidate's first occurrence. Otherwise the learner
-        # compares a small, selected subset with the whole window.
+        # A column absent from a delivery leaves the current tiling unchanged.
         baseline = tab.setdefault(("current",), dict(surfaces={}, units=0, presentations=0))
-        fresh = {}
-        for key, spans in candidates:
+        for key in fresh:
             if key not in tab:
                 tab[key] = dict(baseline, surfaces=baseline["surfaces"].copy())
-            counts = {}
-            for b, row_spans in enumerate(spans):
-                for a0, z0 in row_spans:
-                    if z0 > a0:
-                        sk = bytes(vals[b][a0:z0])
-                        counts[sk] = counts.get(sk, 0) + 1
-            fresh[key] = counts
         for key, rec in tab.items():
-            rec["presentations"] += len(vals)
+            rec["presentations"] += presentations
             counts = fresh.get(key, fresh[("current",)])
             rec["units"] += sum(counts.values())
             for surface, count in counts.items():
                 rec["surfaces"][surface] = rec["surfaces"].get(surface, 0) + count
         window_cap = max(int(getattr(self, "boundary_update_every", 32) or 32), 32)
         distinct = self.__dict__.setdefault("_boundary_distinct", {})
-        for b in range(len(vals)):
-            row_key = bytes(v for v in vals[b] if v != 0)
-            if not row_key:
-                continue
-            row_entry = {}
-            for key, spans in candidates:
-                row_counts = {}
-                for a0, z0 in spans[b]:
-                    if z0 > a0:
-                        sk = bytes(vals[b][a0:z0])
-                        row_counts[sk] = row_counts.get(sk, 0) + 1
-                row_entry[key] = (row_counts, sum(row_counts.values()))
-            if row_key in distinct:
-                distinct.pop(row_key)
-            distinct[row_key] = row_entry
+        for row_key, entry in entries.items():
+            distinct.pop(row_key, None)
+            distinct[row_key] = entry
             while len(distinct) > window_cap:
                 distinct.pop(next(iter(distinct)))
 

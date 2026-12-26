@@ -21717,3 +21717,183 @@ both batches' work outside the scan and the benchmark's own reporting.
 Per-round times are submission intervals divided by group size. They include
 host encoding, queue pressure and the final drain. Individual kernel durations
 require a GPU profiler.
+
+## Item 0.9 matched bind credit trials (2026-12-26)
+
+On `fee457b29e`, each fresh CPU process trained on all 494 documents for
+one epoch and read the same 52 held-out documents (164 sentences, 32
+pronouns). Run `PYTHONPATH=bin:test BASICMODEL_DEVICE=cpu MODEL_COMPILE=none
+MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+.venv/bin/python test/compare_option_credit.py --arm ARM --seed SEED --out DIR`
+once per row with a separate directory. Seeds were drawn for the experiment
+and replayed across arms.
+
+| Seed | Caller price | Active targets | Operands (count, digest) | RF ports + nursery seats (digest) | Done / sentences | Rounds | Resolved | Correct |
+|---|---|---:|---|---|---:|---:|---:|---:|
+| 3487284730 | inner + round cost | 114 | 2,256 (154ef5a5375c) | 23,671 + 25 (ee65c0026266) | 0/164 | 3,896 | 0/32 | 0/32 |
+| 3487284730 | empirical E[Q_inner] | 114 | 2,256 (154ef5a5375c) | 23,671 + 25 (ee65c0026266) | 0/164 | 3,896 | 0/32 | 0/32 |
+| 1084618801 | inner + round cost | 111 | 2,256 (8a9b6fc29e3a) | 23,671 + 25 (efa1b53178f3) | 0/164 | 3,896 | 0/32 | 0/32 |
+| 1084618801 | empirical E[Q_inner] | 111 | 2,256 (8a9b6fc29e3a) | 23,671 + 25 (efa1b53178f3) | 0/164 | 3,896 | 0/32 | 0/32 |
+
+The inner scorer learns link mass. To estimate expected cost in the
+caller's units, average the realized per-link outcome of the larger of
+answer error and link dispute, weighted by normalized pending routing
+mass within each episode and lane. Use the realized inner outcome when
+the menu has no mass. Only the alternative caller omits the round charge.
+The probe scopes this substitution to `settle_bind` and leaves the
+production default unchanged.
+
+The two prices differed on all 114 and 111 active targets respectively
+before any normalized-critic clamp. In 1,165 port update proposals per
+trial, the first pair changed 1,104 port addresses (ordered digest
+`77efcb54e026`), the second 1,141 (`a9b36ce490d2`). Each change records
+the proposal ordinal, output row, port and new input address.
+
+Full SHA-256 digests match within each pair. Operands include rule,
+child slot and concept row for applied attachments. Ports describe
+the learned RF address and nursery seat layout at evaluation entry.
+The probe does not trace per-round port activation. Neither arm chose
+done and candidate coverage was zero throughout. Conditional accuracy
+is undefined. These trials give no evidence to switch prices and cannot
+establish equivalence on examples with available candidates.
+
+## Structural wholes on fee457b29e (2026-12-26)
+
+The bounded CPU `make -o .venv/.installed-bin test` ran in a separate
+clean worktree at `fee457b29e8a0ca783f34869af630073f103b300` with the
+default structural wholes. The make override reused the installed environment.
+Run `20261226-014610-57df6e` completed **9,780/9,780** cases in 2,521.9 s
+with exit 1 from the runner. The ordinary phase allowed three 8 GiB workers,
+then the ten large cases ran singly under a 28 GiB limit.
+
+| Passed | Failed at call | Setup errors | Skipped | xfailed | xpassed |
+|---:|---:|---:|---:|---:|---:|
+| 9,352 | 79 | 6 | 334 | 7 | 2 |
+
+Counts use distinct node IDs. Four passing reports for
+`TestOrthogonalFlags::test_flags_match_expected` represent one case.
+No new exclusions, seed overrides or changes to the failure allowlist.
+
+* **44 of the 85 failures and errors** reach `bin/Language.py:14163`
+  in `generate_unary_step`. The call to `torch.where` mixes an
+  `Intension` with a tensor. This includes all six fixture errors
+  (five order-zero cases and one sparse LDU case). This failure family
+  was absent from the 21 listed on the older tree. It occurs before
+  the scan changes on this branch.
+* All ten previously listed below-bar cases failed again. The XOR misses
+  here were `test_item16_values::test_v5` and `test_word_admission::test_33`
+  at `[8-1]` and `[8-2]`. The parthood/imagination case passed.
+  This leaves 28 other failing cases outside those three groups.
+* Six MNIST cases, including the historical `[False]` case, were among
+  the existing skips because the isolated checkout lacked the CSV files.
+  With local CSVs mounted on `08d0556503`, a separate CPU replay ran all
+  72 selectors completed by worker 055 in original order, then the four
+  other MNIST cases. **76 passed** in 41.66 s. This does not establish
+  that the intermittent suite failure is fixed.
+
+This full receipt measures the requested baseline. The branch checks
+cover the edited paths separately. The full-suite totals alone cannot
+establish a branch regression or rule out failures elsewhere.
+
+## Native opening and reconstruction timing (2026-12-26)
+
+Use the same environment and saved admission streams for both worktrees.
+The first run creates `pair.pt`. Reuse that file for the other runs.
+Use a distinct receipt and debug path for each. For the experimental
+arm only, set `BASICMODEL_PINGPONG=1` in the environment.
+
+```sh
+make -o .venv/.installed-bin speed_gate SPEED_GATE_ARGS='--four-cortices --member-streams output/pair.pt --parity-receipt output/stage1.jsonl --timing-debug output/stage1-debug.jsonl'
+python3 test/brick_timing.py output/stage1-debug.jsonl
+cmp output/serial.jsonl output/stage1.jsonl
+```
+
+After the CPU jobs ended, the serial and strict runs used the same Metal
+host in sequence. The flagged experiment followed separately. Each run
+rehearsed ten layouts and measured ten bricks (48 streams, four sentences,
+seed 1). The numbers below average bricks 1–9, totaling 8,859 words.
+Deltas use unrounded means. All arms had zero program and MLX rebuilds.
+The MLX peak measurements stayed near 4 GiB with the MPS high
+watermark ratio at 0.35. No second scan workspace was allocated.
+
+| Buffered events, ms/brick | fee457b29e | Strict 08d0556503 | Strict − base | Lag 1 | Lag − strict |
+|---|---:|---:|---:|---:|---:|
+| Opening | 413.527 | 339.249 | −74.278 | 251.780 | −87.469 |
+| Record | 76.527 | 77.456 | +0.930 | 77.639 | +0.183 |
+| Bind | 187.837 | 68.533 | −119.304 | 188.299 | +119.766 |
+| Scan | 2,101.175 | 2,105.417 | +4.243 | 2,107.318 | +1.901 |
+| Eval to commit | 358.678 | 194.194 | −164.484 | 173.762 | −20.432 |
+| Commit | 17.448 | 24.647 | +7.199 | 19.436 | −5.211 |
+| Post-commit | 313.657 | 247.486 | −66.171 | 296.728 | +49.242 |
+| Between scans | 1,501.190 | 1,105.831 | −395.359 | 1,157.392 | +51.561 |
+
+| Gate measurement | Base | Strict | Strict − base | Lag 1 | Lag − strict |
+|---|---:|---:|---:|---:|---:|
+| execute_s | 2.107498 | 2.111807 | +0.004309 | 2.113776 | +0.001969 |
+| outside_execute_s − prepare_s | 1.175486 | 0.878266 | −0.297220 | 0.814733 | −0.063533 |
+| prepare_s | 0.185864 | 0.066910 | −0.118955 | 0.186453 | +0.119543 |
+| Total s | 3.468848 | 3.056983 | −0.411866 | 3.114962 | +0.057979 |
+| STEADY w/s | 283.764 | 321.995 | +38.231 | 316.002 | −5.993 |
+| Mean mlx_peak_mib | 4058.584 | 4058.655 | +0.071 | 4058.696 | +0.041 |
+| Maximum mlx_peak_mib | 4058.584 | 4058.655 | +0.071 | 4058.762 | +0.107 |
+| Mean MPS alloc MiB | 3124.930 | 3123.858 | −1.072 | 3124.394 | +0.536 |
+| Maximum MPS alloc MiB | 3219.402 | 3219.114 | −0.288 | 3220.021 | +0.906 |
+| Gate at 290.98 w/s | FAIL | PASS | | PASS | |
+
+The strict run saved 0.412 s/brick and gained 13.47% throughput. Each
+of `baseline.jsonl`, `stage1.jsonl` and `lag1.jsonl` compared equal to
+the original ten-line `serial.jsonl` including RNG digests, commit order,
+reconstruction, lane counts and words. All four have SHA-256
+`dd8cb95655d9c81d6e4282d051aea330b4b16b6fd6b7f28b42b9ec90539f33a1`.
+Lagged training can diverge when promotion crosses a threshold. The
+snapshot test exercises that case.
+
+### What the measurements establish
+
+* The structural path made zero `MemberCut.observe_ordered` calls. Its
+  actual work was the boundary candidate observation and count merge.
+  The worker counts changed runs directly, prepares symbol prefix counts
+  and answer encodings, and checks FineWeb source eligibility. Only the
+  owner admits evidence, verifies current masks, counts completed
+  presentations and commits. Learned symbol priming stayed on the owner.
+* In the strict run the two reverse calls averaged 166.46 ms combined.
+  Consecutive spelling offsets use ordered slice additions. The one brick
+  scoring answers used one batched content lookup and retained each
+  original pyramid width and noise draw. Answer embedding and scoring
+  ran after commit on that brick and averaged 0.63 and 0.93 ms over nine.
+* The worker ran inside the host scan interval (5.37 ms strict, 17.57 ms
+  lagged per measured handoff). The Metal command buffers sampled at
+  submission boundaries intersected the worker for **0 ms**. The probe
+  cannot prove concurrent device execution between samples. Count the
+  reduction in total work and elapsed time. The timing shifts between
+  opening, bind and synchronization make attribution to overlap alone
+  unreliable. A separate strict run under CPU load missed at 281.30 w/s.
+* The opt-in experiment double-buffers the learned form cover only. The
+  owner copies pair keys, pair rows, promotion counts, part addresses and
+  delimiter flags before page recording. The worker builds the next
+  activation while the current cover is in use. The owner validated the
+  cut and geometry and consumed the private cover on **9/9** steady
+  bricks. The initial diagnostic used the wrong delimiter source and
+  consumed zero covers. Its 316.19 w/s is excluded.
+* The rest of opening still writes live state. `begin_forward` refreshes
+  the shared codebook, and `open_sentence` publishes bank, delay and
+  teaching state. Running those methods on a second thread would race
+  the current brick. The experiment therefore stops at the form cover.
+  With 58 ms more wall time per brick, there is no demonstrated net gain
+  from lagging it. Leave the flag off.
+
+### Gate checks on the review branch
+
+The final default rerun on `9672b4b803` passed at **319.224 w/s**,
+0 warm rebuilds, 3.08352 s/brick, 4058.692 MiB peak MLX. All ten
+receipts again compared byte-for-byte equal to `serial.jsonl`.
+`make age_gate` passed at 1.00 both for strict execution (555.75 s)
+and with the flag set (548.28 s). Both scored one word 8/8, recognise
+a form 8/8 and echo 19/19. The gate uses `MODEL_COMPILE=none`, so it
+checks compatibility. The Metal trace verifies native activation use.
+
+The focused strict reconstruction and runtime run passed 206/206
+(`20261226-021623-76b342`). The flagged form, ring, indexical and
+Metal regression run passed 201/201 (`20261226-024615-ebebdd`).
+The earlier broader check (`20261226-020250-98181d`) had 234 passes
+and three pre-existing slow-test skips.

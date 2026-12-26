@@ -749,7 +749,7 @@ def prepare_charge_forms(model, field, *, hidden=True, text_width=None):
     return byte_rows(radix).to(dev), (rows_of, spellings, found, cover), True
 
 
-def contents(radix, amounts, raw, scope, asked, *, prepared_forms=None):
+def contents(radix, amounts, raw, scope, asked, *, prepared_forms=None, independent=False):
     """The two sides of a charge (:func:`charge`, :func:`answer_charge`):
     the content (:func:`FieldReverse.content`) of the graded bytes put back
     ``amounts`` ``[B, P, 256]``, and that of the bytes ``raw`` ``[B, P]``
@@ -782,7 +782,85 @@ def contents(radix, amounts, raw, scope, asked, *, prepared_forms=None):
         target = wanted * asked[..., None]
         if rows_of.numel():
             target = target + cover.to(form_codes) @ form_codes
+    if independent and rows_of.numel():
+        # The inventory is a union across lanes. A predicted spelling counts
+        # only in lanes whose own target admitted that spelling.
+        form_codes = form_codes[None] * cover.any(1)[..., None].to(form_codes)
     return content(amounts, codes, spellings, form_codes), target, wanted
+
+
+def answer_charges(store, amounts, texts, widths, prepared_forms, missing_ids):
+    """Share the content lookup, then reduce at the original physical widths."""
+    from PyramidMatch import match
+    width = amounts.shape[1]
+    raw = torch.zeros(len(texts), width, dtype=torch.long, device='cpu')
+    scope = torch.zeros_like(raw, dtype=torch.bool)
+    for i, text in enumerate(texts):
+        start = getattr(text, 'place', 0)
+        data = text.encode('utf8')
+        if data:
+            raw[i, start:start+len(data)] = torch.frombuffer(bytearray(data), dtype=torch.uint8)
+            scope[i, start:start+len(data)] = True
+    raw = raw.to(amounts.device, non_blocking=True)
+    scope = scope.to(amounts.device, non_blocking=True)
+    put, target, _ = contents(store, amounts, raw, scope, scope,
+                              prepared_forms=prepared_forms, independent=True)
+    if missing_ids.numel():
+        put = torch.cat((put, amounts.index_select(-1, missing_ids)), -1)
+        extra = (raw[..., None] == missing_ids) & scope[..., None]
+        target = torch.cat((target, extra.to(amounts)), -1)
+    # Width affects both the summation order and silence's denominator.
+    # The rows are sorted by width so these are views, not device gathers.
+    from itertools import groupby
+    costs = []
+    first = 0
+    for size, group in groupby(widths):
+        last = first + sum(1 for _ in group)
+        emitted = put[first:last, :size]
+        shared, wanted = match(emitted, target[first:last, :size], (1,))
+        total = emitted.clamp_min(0).flatten(1).sum(-1)
+        excess = (wanted - shared) + (total - shared)
+        baseline = torch.where(scope[first:last].any(1), wanted, float(size))
+        # Error.error falls back to one entry at zero baseline.
+        costs.append(excess / torch.where(baseline > 0, baseline, 1.))
+        first = last
+    return torch.cat(costs)
+
+
+def text_costs(model, construction, values, painted, prepared_forms, byte_ids, noise_mass):
+    """Draw unpainted noise in the original row order before packing pages."""
+    amounts = construction.byte_amounts
+    groups = {}
+    for i, value in enumerate(values):
+        if value is None:
+            continue
+        length = len(value.encode('utf8'))
+        if painted is not None and not painted[i]:
+            raw = torch.rand((1, max(1, length), 256), device=amounts.device,
+                             dtype=torch.get_default_dtype())
+            page = raw / raw.sum(-1, keepdim=True).clamp_min(1e-6) * noise_mass
+        else:
+            page = amounts[i:i+1]
+        width = max(page.size(1), getattr(value, 'place', 0) + length, 1)
+        groups.setdefault(page.dtype, []).append((width, i, value, page))
+    missing = (byte_ids < 0).nonzero().flatten().to(amounts.device, non_blocking=True)
+    costs = [None] * len(values)
+    for entries in groups.values():
+        entries.sort()
+        width = entries[-1][0]
+        # Bound the packed page even for unusually long answers.
+        step = max(1, (1 << 22) // (width * 256))
+        for offset in range(0, len(entries), step):
+            widths, ids, texts, pages = zip(*entries[offset:offset+step])
+            width = widths[-1]
+            batch = torch.cat([F.pad(p, (0, 0, 0, width-p.size(1))) if width != p.size(1)
+                               else p for p in pages])
+            result = answer_charges(model.perceptualSpace.percept_store, batch, texts, widths,
+                                    prepared_forms, missing)
+            for i, charge in zip(ids, result.unbind(), strict=True):
+                costs[i] = charge
+    zero = torch.zeros((), device=amounts.device)
+    return torch.stack([zero if x is None else x for x in costs])
 
 
 def answer_charge(model, amounts, text, place=0, *, prepared_forms=None, missing_bytes=None):

@@ -385,6 +385,17 @@ def span_table(starts, ends, *, padded=False):
                         out.scatter_add(1, columns, (positions + 1) * ends)), -1)
 
 
+def unit_tiling(idx, delimiters, *, padded):
+    """A delimiter cuts on both sides. NUL separates physical slots."""
+    atomic = delimiters[idx]
+    live = idx != 0
+    if not idx.shape[1]:
+        return span_table(live, live, padded=padded)
+    # A byte at the atom level cuts on both its sides.
+    cut = atomic[:, 1:].logical_or(atomic[:, :-1]).logical_or(live[:, 1:] != live[:, :-1])
+    edge = torch.ones_like(live[:, :1])
+    return span_table(live & torch.cat((edge, cut), 1), live & torch.cat((cut, edge), 1), padded=padded)
+
 def delivered_bytes(byte_ids):
     """Compact the non-NUL bytes just as InputSpace does for the delivered surface."""
     values = byte_ids.long() & 255
