@@ -1,0 +1,74 @@
+"""Small, deterministic witnesses for the local opening and inverse rules."""
+
+import torch
+
+
+def test_zero_key_associations_keep_lane_and_address_when_compacted():
+    from Expectation import OpeningAssociation
+    layer = OpeningAssociation()
+    seats = torch.tensor([3, 12, 41, -1])
+    current = torch.zeros(2, 4, 2)
+    current[:, 0, 0] = torch.tensor([.250, .253])
+    expected = torch.zeros_like(current)
+    expected[0, 1, 0] = expected[1, 2, 1] = 1.
+    blank = torch.zeros_like(current)
+    changes = []
+    for _ in range(32):
+        layer(current, seats, blank, (expected, lambda p, d: changes.append(d)))
+        with torch.no_grad():
+            layer.weight.add_(changes.pop())
+    scores = layer(current, seats, blank)
+    assert scores.flatten(1).argmax(1).tolist() == [2, 5]
+    assert not scores[:, -1].any()
+    perm = torch.tensor([2, 1, 3, 0])
+    torch.testing.assert_close(layer(current[:, perm], seats[perm], blank), scores[:, perm])
+
+
+def test_inactive_omission_has_no_local_credit():
+    from Expectation import OpeningAssociation
+    layer = OpeningAssociation()
+    seats = torch.tensor([2, 11])
+    values = torch.eye(2)[None]
+    changes = []
+    layer(values, seats, values, (values, lambda p, d: changes.append(d), torch.tensor([False])))
+    assert not changes.pop().any()
+    layer.load_state_dict({}, strict=True)
+    assert torch.equal(layer(values, seats, values), values)
+
+
+def test_established_whole_precedes_free_candidates_and_admitted_runs():
+    from FieldReverse import spelling_scores
+    held = torch.tensor([.5, 1., 1.])[:, None, None]
+    codes = torch.eye(3)
+    inventory = torch.arange(3), (torch.tensor([0]), torch.tensor([1]))
+    named = torch.tensor([True, True, False])
+    assert spelling_scores(held, codes, inventory, promoted=named).argmax() == 0
+    held[0] = 0
+    assert spelling_scores(held, codes, inventory, promoted=named).argmax() == 1
+    held[1] = 0
+    assert spelling_scores(held, codes, inventory, promoted=named).argmax() == 2
+
+
+def test_local_lexical_competition_changes_only_a_losing_whole():
+    from types import SimpleNamespace as NS
+    from LocalLearning import LocalLearningSession
+    # The first Pi lights the run and its holder equally. Give the run
+    # the stronger random-start analogue, plus a separate delay edge.
+    names = (b'is', b'this', b'cat')
+    identity = NS(inside={b'this': {b'is'}}, revision=1)
+    basic = NS(words=dict(enumerate(range(3))), revision=1,
+               _identity=lambda: identity, form_of=names.__getitem__)
+    sigma = NS(owner_table=lambda: torch.tensor([[0, 3], [1, 4], [2, 5]]),
+               value=torch.tensor([.04, .2, .001, .3, .01, .4]), K=2, nOutput=3)
+    owner = NS(basic_percepts=basic, order_zero=sigma,
+               _concept_allocator=NS(brought={0: 0, 1: 1, 2: 2}))
+    sigma.four_routes = sigma.value[:, None, None] * torch.eye(2)
+    step = LocalLearningSession.__new__(LocalLearningSession)
+    changes = {}
+    step._separate_lexical_reads(owner, changes)
+    after = changes[sigma.value]
+    assert after[2] > after[0]
+    assert torch.equal(changes[sigma.four_routes], after[:, None, None] * torch.eye(2))
+    assert (after != sigma.value).nonzero().flatten().tolist() == [2]
+    step._separate_lexical_reads(owner, changes)
+    assert torch.equal(after, changes[sigma.value])
