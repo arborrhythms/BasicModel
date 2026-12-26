@@ -146,14 +146,15 @@ Head roles: `bind`, `symbolize`, `pending` take `I1`; `surface` takes `I2`; `who
 ```text
 S    → IDEA | REL
 IDEA → event | pending(IDEA)
+     | non(IDEA) | lift(IDEA) | lower(IDEA) | measure(IDEA) | marker(IDEA)
      | add(IDEA, IDEA) | subtract(IDEA, IDEA) | multiply(IDEA, IDEA) | divide(IDEA, IDEA)
-REL  → part(S, S) | whole(S, S) | implies(S, S) | define(S, S)
-     | overlap(S, S) | underlap(S, S) | complement(S, S) | connected(S, S)
-     | internalIdentity(S, S) | externalIdentity(S, S) | referentialIdentity(S, S)
+     | symbolize(IDEA) | interpret(IDEA) | sign(NODE) | project(NODE)
+     | surface(IDEA, IDEA) | bind(IDEA, IDEA) | modifier(IDEA, IDEA)
+REL  → part(NODE, NODE) | whole(NODE, NODE) | implies(NODE, NODE) | define(NODE, NODE)
+     | overlap(NODE, NODE) | underlap(NODE, NODE) | complement(NODE, NODE) | connected(NODE, NODE)
+     | internalIdentity(NODE, NODE) | externalIdentity(NODE, NODE) | referentialIdentity(NODE, NODE)
      | conjunction(REL, REL) | disjunction(REL, REL) | not(REL)
-X    → non(X) | lift(X) | lower(X) | measure(X)
-     | symbolize(X) | interpret(X) | project(X) | sign(X) | marker(X)
-     | surface(S, X) | bind(X, S) | modifier(X, S)
+     | is(NODE) | is_not(NODE) | measure_rel(NODE) | measure_lp(NODE) | collapse(NODE)
 ```
 
 Ill-typed reductions are permitted under `learnedLegality=true`: stack unchanged, billed as a failed action. **Invariants:** application consumes arity; recursion consumes time; neither forces an order lift.
@@ -216,3 +217,10 @@ Ill-typed reductions are permitted under `learnedLegality=true`: stack unchanged
 - [Params](Params.md) — XML configuration defaults and contracts.
 - [STM spec](plans/2026-12-09-stm-cognition-and-bind.md) — Decaying activation, temporary pools, `.state`.
 - [Glossary](Glossary.md) — Term definitions.
+
+Item 0.8: `NODE` accepts either syntactic category only at a defined dictionary
+row or a preallocated temporary bind identity. STM intensions retain `IDEA`
+contracts. Node `.state` holds independent OA/FA evidence; `.phase` retains
+the old two-coordinate wordline position. The state readouts preserve the
+source and their operator/child links. Boolean ties use an oriented bias;
+negating a phrase reverses that bias as well as exchanging its lanes.

@@ -25,8 +25,8 @@ def test_item125_exit_experiment_within_wordline_vs_collapse_ab(tmp_path, monkey
     within = measure_select(wordlines, collapse=False)
     assert len(within) == 2
     assert {item['value'] for item in within} == {'reading_A', 'reading_B'}
-    assert within[0]['support_true'] == pytest.approx((0.65 - 0.15) / (1.0 - 0.65 * 0.15))
-    assert within[1]['support_true'] == pytest.approx((0.80 - 0.05) / (1.0 - 0.80 * 0.05))
+    assert within[0]['support_true'] == pytest.approx(0.65 - 0.15)
+    assert within[1]['support_true'] == pytest.approx(0.80 - 0.05)
 
     collapsed = measure_select(wordlines, collapse=True)
     assert len(collapsed) == 1
@@ -64,7 +64,7 @@ def test_personality_eval_separates_prefix_ties_early_selection_and_late_evidenc
             report = compare(model, prefix, continuation)
             assert report["decisive_winner"] == winner
             assert len(report["prefix"]) == len(report["within"]) == 2
-            assert report["late_select"][0]["support_false"] == 1.
+            assert report["late_select"][0]["support_false"] == 1. - .75
             assert report["early_select"][0]["state"] == report["one_ordinate"][0]["state"] == 0.
         compatible = [dict(row, support_true=.9, support_false=0.) for row in prefix]
         report = compare(model, compatible, compatible)

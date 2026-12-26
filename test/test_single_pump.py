@@ -462,7 +462,8 @@ def test_deposit_reinitializes_recycled_leaf_and_preserves_other_streams():
             continue
         assert torch.equal(field[0, 0], dirty[i][0, 0])
         expected = {chunks.BUFFER: value[0], chunks.IDENTITY: 19, chunks.NAMED: 1,
-                    chunks.READ: 4, chunks.RECENCY: 1}.get(i, clean[i][0, 1])
+                    chunks.READ: 4, chunks.RECENCY: 1,
+                    chunks.STATE: torch.tensor([0., 0., 1., 0.])}.get(i, clean[i][0, 1])
         assert (field[0, 1] == expected).all()
     out[chunks.BUFFER].sum().backward()
     assert torch.equal(value.grad, torch.tensor([[1.]*4, [0.]*4, [0.]*4]))
@@ -506,17 +507,18 @@ def test_direct_push_writes_one_unmixed_witness_without_lexical_lookup():
     when = torch.rand(2, 4)
     ids = torch.tensor([[7, 9], [1, 2]])
     power = torch.rand(2, 2)
-    stamp = torch.rand_like(tree[C.STATE][:, 0])
+    stamp = torch.rand_like(tree[C.PHASE][:, 0])
     with accelerator_rules(), HostReads() as census:
         after, slot = deposit(tree, peak, torch.ones(2, dtype=torch.bool),
                               codes, where, when, start, ids, power, stamp)
     census.assert_boundary()
     assert slot.tolist() == [0, -1]
     assert all(torch.equal(a[1], b[1]) for a, b in zip(tree, after, strict=True))
-    for field, expected in ((C.WHERE, where), (C.WHEN, when), (C.STATE, stamp),
+    for field, expected in ((C.WHERE, where), (C.WHEN, when), (C.PHASE, stamp),
                             (C.PERCEPTS, ids), (C.PERCEPT_ACTIVITY, power),
                             (C.TRUTH, peak.evidence), (C.ROWS, peak.row)):
         assert torch.equal(after[field][0, 0], expected[0])
+    assert torch.equal(after[C.STATE][0, 0], torch.tensor([.125, .75, 1., 0.]))
     assert torch.equal(after[C.BUFFER][0, 0], torch.cat((codes[0, :3], where[0], when[0])))
     (after[C.BUFFER].sum() + after[C.TRUTH].sum()).backward()
     assert not codes.grad[1].any() and codes.grad[0, :3].eq(1).all()

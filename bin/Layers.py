@@ -3129,6 +3129,9 @@ class GrammarLayer(Layer):
             from FormCentroids import pad_whole
             whole = pad_whole(whole, form_width)
         form = centroid(tuple(value[..., :form_width] for value in operands), counts, whole=whole)
+        transform = getattr(self, 'form_transform', None)
+        if transform is not None:
+            form = transform(form)
         meanings = tuple(value[..., form_width:] for value in operands)
         from MeaningCodes import compose
         if self.meaning_rule is not None:

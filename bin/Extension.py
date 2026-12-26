@@ -499,6 +499,45 @@ class Node:
     operator: object = None
     context: Context = Context()
     reference: tuple | None = None
+    attention: torch.Tensor | None = None
+
+    @property
+    def negated(self):
+        if len(self.children) == 1 and self.context.name in TRUTH_ACTION:
+            return self.children[0].negated ^ (self.context.name in ('not', 'is_not'))
+        return False
+
+    @property
+    def state(self):
+        from FieldLogic import node_state
+        if len(self.children) == 1 and self.context.name in TRUTH_ACTION:
+            source = self.children[0].state
+            attention = source[..., 2:]
+            if self.context.name in ('not', 'is_not'):
+                attention = attention.flip(-1)
+            return node_state(source[..., :2], attention if self.attention is None else self.attention)
+        return node_state(self.field.values, self.attention)
+
+    def __post_init__(self):
+        # Explicit readouts retain their source node and read its OA/FA once.
+        # The field-only compose interface has no attention provenance of its own.
+        name = self.context.name
+        if name in ('is', 'is_not', 'measure_rel', 'measure_lp', 'collapse'):
+            if len(self.children) != 1:
+                raise ValueError('a state readout requires one defined source node')
+            from FieldLogic import scoped_truth
+            source = self.children[0]
+            action = source.field.ids.new_full(source.field.ids.shape, TRUTH_ACTION[name])
+            values = scoped_truth(source.field.values, action, source.state, beta=1-2*source.negated)
+            object.__setattr__(self, 'field', ConceptSet(source.field.ids, values, source.field.missing))
+
+    def logic_lanes(self, *, mode='not-both', beta=1.):
+        from FieldLogic import logic_lanes
+        return logic_lanes(self.state, mode=mode, beta=(1-2*self.negated)*beta)
+
+    def speaker_alignment(self, attention=None):
+        from FieldLogic import speaker_alignment
+        return speaker_alignment(self.state, attention)
 
     def operand(self, path):
         """Read an operand only under the same declared operators."""

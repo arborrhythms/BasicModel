@@ -98,7 +98,7 @@ def test_not_exchanges_poles_and_interpretation_keeps_the_pair():
     from Language import NotLayer
     layer=NotLayer(); layer.meaning_layout=(2,6)
     value=torch.tensor([[.2,.6,.3,.9,.4,.1]])
-    flipped=torch.tensor([[.2,.6,.4,.1,.3,.9]])
+    flipped=torch.tensor([[.8,.4,.4,.1,.3,.9]])
     torch.testing.assert_close(layer.forward(value),flipped)
     torch.testing.assert_close(layer.reverse(flipped),value)
     expected = torch.tensor([[.1,.3,0.,0.,.15,.45]])

@@ -315,7 +315,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
                  percept_seats=PERCEPT_SEATS, order_caps=None, sigma_pi=None):
         super().__init__()
         from Memory import STMChunks
-        from architecture import WHERE_WIRES, WHEN_WIRES, STATE_WIRES
+        from architecture import WHERE_WIRES, WHEN_WIRES, NODE_STATE_WIRES as STATE_WIRES
         from Proprioception import SEATS
         self.rows = int(rows)
         from util import TheXMLConfig
@@ -484,11 +484,12 @@ class SharedEncoding(_CodebookBank, nn.Module):
         peak = leaf.peak
         ready = peak.row >= 0
         truth = peak.evidence.detach().to(like)
-        stamp = torch.zeros_like(truth) if leaf.stamp is None else leaf.stamp.detach().to(like)
+        from FieldLogic import node_state
+        proposed_state = node_state(truth)
         proposed = torch.cat((F.pad(leaf.codes.detach().to(like), (0, self.stack[1] - leaf.codes.size(1))),
             scalar(ready), truth, like.new_zeros(len(like), 1), scalar(peak.row + 1) / self.rows,
             truth.sum(-1, keepdim=True), like.new_zeros(len(like), 3), leaf.where.detach().to(like),
-            leaf.when.detach().to(like), stamp, like.new_zeros(len(like), self.operators + 2)), -1)
+            leaf.when.detach().to(like), proposed_state, like.new_zeros(len(like), self.operators + 2)), -1)
         proposed = torch.where(ready[:, None], proposed, 0.)
         pieces = (ordered.flatten(1), proposed, torch.zeros_like(proposed),
                   (roots + 1).to(like) / count, scalar(graph[C.DEPTH]) / self.stack[0])

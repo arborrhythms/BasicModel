@@ -7066,7 +7066,7 @@ class BasicModel(BaseModel):
             activation=acts_t,
             named=True,
         )
-        stm_state = STMChunks.set_state(stm_state, sup.state_codes.to(device=dev, dtype=dtype))
+        stm_state = STMChunks.set_phase(stm_state, sup.state_codes.to(device=dev, dtype=dtype))
 
         wordlines = [
             dict(
@@ -23106,7 +23106,7 @@ class BasicModel(BaseModel):
                 # The one path's STM carries the one state there is.
                 from Spaces import StateEncoding, state_ordinates
                 _ordinate = state_ordinates(1, device=words.device, dtype=words.dtype)[0]
-                chosen = (STMChunks.set_state(path.state[0], StateEncoding().encode(_ordinate)),
+                chosen = (STMChunks.set_phase(path.state[0], StateEncoding().encode(_ordinate)),
                           path.state[1], path.state[2])
                 reconstruction = path.reconstruction
             finally:

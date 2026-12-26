@@ -41,7 +41,7 @@ class ClauseScope(nn.Module):
                 signature = getattr(rule, 'sentence', None)
                 inputs = signature[:-1] if signature else ()
                 result = signature[-1] if signature else 'S'
-                codes = {'S': 0, 'IDEA': 1, 'REL': 2, 'I1': 3, 'I2': 4}
+                codes = {'S': 0, 'NODE': 0, 'IDEA': 1, 'REL': 2, 'I1': 3, 'I2': 4}
                 first, second = (inputs + ('S', 'S'))[:2]
                 rows.append((relative, sentence, predicate, head, generic, particular,
                              codes[first], codes[second], codes[result]))

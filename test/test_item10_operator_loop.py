@@ -114,7 +114,7 @@ def test_measure_preserves_both_lanes_without_scalar_reads():
     evidence = (torch.tensor([.5, .25, 1.]), torch.tensor([.25, .5, 1.]))
     result, reads = _run_host_read_census(lambda: measure(None, {'argin1': evidence}))
     assert reads['total'] == 0, reads
-    target = torch.tensor([2 / 7, 0., 0.])
+    target = torch.tensor([.5 - .25, 0., 0.])
     torch.testing.assert_close(result['support_true'], target, rtol=0, atol=0)
     torch.testing.assert_close(result['support_false'], target[[1, 0, 2]], rtol=0, atol=0)
 

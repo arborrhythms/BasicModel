@@ -169,7 +169,8 @@ def test_state_quadrature_encoding_roundtrips_half_circle_and_stm_field():
     from Meaning import ConceptualMeaning
     from Spaces import StateEncoding, state_ordinates
 
-    assert architecture.STATE_WIRES == 2
+    assert architecture.STATE_WIRES == 4
+    assert architecture.PHASE_WIRES == 2
     enc = StateEncoding()
     ords = state_ordinates(5)
     assert torch.allclose(ords, torch.tensor([0.0, 0.25, 0.5, 0.75, 1.0]))
@@ -180,18 +181,20 @@ def test_state_quadrature_encoding_roundtrips_half_circle_and_stm_field():
     assert not torch.allclose(encoded[0], encoded[-1], atol=0.5)
 
     state = STMChunks.empty(2, 4, 8, percepts=2)
-    assert len(state) == len(STMChunks.FIELDS) == 26  # 504bf96374 added ``ready``
-    assert STMChunks.STATE == 21
+    assert len(state) == len(STMChunks.FIELDS) == 28  # independent evidence and syntax orientation
+    assert STMChunks.PHASE == 21
+    assert STMChunks.STATE == 26
     assert STMChunks.RECENCY == 22
     assert STMChunks.REMEMBERED == 23
-    assert state[STMChunks.STATE].shape == (2, 8, 2)
+    assert state[STMChunks.PHASE].shape == (2, 8, 2)
+    assert state[STMChunks.STATE].shape == (2, 8, 4)
     st_list = list(state)
     st_list[STMChunks.ROOTS] = st_list[STMChunks.ROOTS].clone()
     st_list[STMChunks.ROOTS][0, 0] = 0
     st_list[STMChunks.DEPTH] = torch.tensor([1, 0], dtype=torch.long)
-    stamped = STMChunks.set_state(tuple(st_list), encoded[3])  # state=0.75
+    stamped = STMChunks.set_phase(tuple(st_list), encoded[3])  # state=0.75
     flat = STMChunks.flat_view(stamped)
-    torch.testing.assert_close(flat.state[0, 0], encoded[3])
+    torch.testing.assert_close(flat.phase[0, 0], encoded[3])
 
     # No row is reused: a repeated write is a new row, and no label beside
     # the store tells two readings apart.
@@ -262,7 +265,8 @@ def test_four_personalities_validate_xsd_and_exhibit_distinct_behavior(name, tmp
             gate = torch.ones_like(before[STMChunks.DEPTH], dtype=torch.bool)
             state, _ = STMChunks.deposit(before, torch.ones_like(before[STMChunks.BUFFER][:, 0]), gate)
             stm.set_state(state)
-            assert stm.state[STMChunks.STATE].shape[-1] == 2
+            assert stm.state[STMChunks.STATE].shape[-1] == 4
+            assert stm.state[STMChunks.PHASE].shape[-1] == 2
             assert (stm.roots[:, 0] >= 0).all()
             stm.clear(hard=False)
             assert (stm.roots == -1).all()

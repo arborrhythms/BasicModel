@@ -1113,7 +1113,7 @@ class Attends:
         if stm is not None and stm[STMChunks.PERCEPTS].size(-1):
             stm, _ = STMChunks.hold(stm, percepts, activity, pushing, slot)
         if buffer.state is not None and stm is not None:
-            stm = STMChunks.set_slot_state(stm, slot, buffer.state, pushing)
+            stm = STMChunks.set_slot_phase(stm, slot, buffer.state, pushing)
         grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
         if reservation is None:
             reservation = self._release_unit(state, inputs, buffer, pushing, word)

@@ -21,6 +21,7 @@ class Attachment(NamedTuple):
     rule_id: torch.Tensor | None
     identity: torch.Tensor | None = None
     chunk: None = None
+    truth_action: torch.Tensor | None = None
 
 
 def highlight(owner, current, tree, node):
@@ -56,6 +57,8 @@ def attach(model, chooser, rule, column, grammar, inputs):
     """The choice already came from Attention. Only install its syntax here."""
     sub, sym, (before, lang, feedback), latches, percept, field, lanes = grammar
     owner = model._concept_owner()
+    prior_state = before[C.STATE]
+    before = C.attend(before, inputs.current)
     regions = None if torch.compiler.is_compiling() else getattr(model, '_compiled_sentence_regions', None)
     kernel = (regions or {}).get('attach_tree', _attach_tree)
     contracts = None
@@ -72,6 +75,10 @@ def attach(model, chooser, rule, column, grammar, inputs):
                 torch._dynamo.maybe_mark_dynamic(item, 1)
     tree, columns, node, pair, swap, applied, modifier, source, restricted, missed = kernel(
         model, chooser, rule, column, before, lang, contracts)
+    # A rejected or absent attachment writes no stored node, including FA.
+    columns_tree = list(tree)
+    columns_tree[C.STATE] = torch.where(applied[:, None, None], tree[C.STATE], prior_state)
+    tree = tuple(columns_tree)
     if field and field[1].size(1) >= 2:
         arrivals, window, parts = field
         merged = torch.maximum(window[:, :1], window[:, 1:2])
@@ -200,7 +207,8 @@ def _attach_tree(model, chooser, rule, column, before, lang, contracts):
         contract = torch.where(binary, lookup(language._binary_contracts), lookup(language._unary_contracts))
     action = torch.where(binary, local, (before[C.BUFFER].size(1)-1) * chooser.r_reduce + local)
     choice = Attachment(kind, local, torch.zeros_like(rule), arity, attempted, ready,
-                        action, op, row, target, head, value, contract)
+                        action, op, row, target, head, value, contract,
+                        truth_action=torch.where(binary, 0, lookup(journal.unary[:, 10])))
     # A bind keeps the identity chosen at intake, independently of the
     # semantic row that the next ascent will write into its new node.
     if not getattr(model, 'parallel_wff', False):
@@ -263,7 +271,15 @@ def finish(model, grammar, node, place, ascent, seed):
     # content answers; otherwise every later join, and the sentence object
     # a bind reserves, reads an empty operand.
     value = torch.where(codes.ne(0).any(-1, keepdim=True), value, old)
-    tree = C.put(tree, node, {C.ROWS: peak.row, C.BUFFER: value, C.TRUTH: peak.evidence,
+    from OrderContract import state_action
+    readout = state_action(C.gather(tree[C.RULE], node.clamp_min(0))) != 0
+    old_truth = C.gather(tree[C.TRUTH], node.clamp_min(0))
+    old_state = C.gather(tree[C.STATE], node.clamp_min(0))
+    truth = torch.where(readout[:, None], old_truth, peak.evidence)
+    evidence_state = torch.cat((torch.where(readout[:, None], old_state[..., :2], peak.evidence),
+                                old_state[..., 2:]), -1)
+    tree = C.put(tree, node, {C.ROWS: peak.row, C.BUFFER: value, C.TRUTH: truth,
+                              C.STATE: evidence_state,
                               C.ACTIVATIONS: peak.evidence.sum(-1)}, (node >= 0) & (peak.row >= 0))
     return (*grammar[:2], (tuple(tree), lang, feedback), *grammar[3:])
 

@@ -241,7 +241,6 @@ def negate(context, arguments):
 
 def measure(context, arguments):
     from dataclasses import replace
-    from FieldLogic import measured_difference
     from Meaning import ConceptualMeaning
     from ThoughtReferences import evidence_pair, open_slots, with_slots
     from Queries import _vector
@@ -255,7 +254,8 @@ def measure(context, arguments):
         value = _vector(context, value)
         extent = context.conceptual_space.extent(value)
         evidence = extent['support_true'], extent['support_false']
-    signed = measured_difference(*evidence)
+    # K3 removes shared conflict mass without renormalizing the survivor.
+    signed = evidence[0] - evidence[1]
     if torch.is_tensor(signed):
         positive, negative = signed.relu(), (-signed).relu()
     else:
@@ -278,7 +278,6 @@ def measure_select(wordlines, *, collapse=False):
     select the single winning wordline with largest decisive ``|p - n|`` margin
     and suppress competing wordlines.
     """
-    from FieldLogic import measured_difference
     measured = []
     for item in wordlines:
         if isinstance(item, dict):
@@ -297,7 +296,7 @@ def measure_select(wordlines, *, collapse=False):
                 payload = item[2] if len(item) > 2 else None
         else:
             raise ValueError('measure_select expects (pos, neg) or wordline dicts')
-        signed = float(measured_difference(p, n))
+        signed = p - n
         measured.append(dict(
             state=state_ord,
             support_true=max(0.0, signed),

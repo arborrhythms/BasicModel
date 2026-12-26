@@ -15,7 +15,7 @@ def test_measuring_scoped_poles_matches_meaning_and_thought():
     layer = GRAMMAR_LAYER_CLASSES['measure'](representation='poles')
     pairs = torch.tensor([[.8, .5], [.5, .8], [1., 1.], [0., 0.], [0., 1.]],
                          requires_grad=True)
-    target = torch.tensor([[.5, 0.], [0., .5], [0., 0.], [0., 0.], [0., 1.]])
+    target = torch.tensor([[.8-.5, 0.], [0., .8-.5], [0., 0.], [0., 0.], [0., 1.]])
     torch.testing.assert_close(layer(pairs), target)
     torch.testing.assert_close(reduce(pairs, operation='measure'), target)
     torch.testing.assert_close(compose('measure', pairs.T.flatten()), target.T.flatten())
@@ -78,7 +78,7 @@ def test_unary_stm_result_keeps_its_operand_open():
     from FieldLogic import TRUTH_ACTION
     from Memory import STMChunks as Tree
     from OperatorStores import OperatorStores, UNARY
-    for name, expected in (('measure', (.625, 0.)), ('not', (.2, .7333333333)), ('non', (0., 0.))):
+    for name, expected in (('measure', (.7333333333-.2, 0.)), ('not', (.2, .7333333333)), ('non', (0., 0.))):
         poles = torch.tensor([[.7333333333, .2]])
         tree = Tree.empty(1, 4, 3)
         rows = torch.ones(1, dtype=torch.bool)
