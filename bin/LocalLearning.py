@@ -1267,6 +1267,58 @@ class LocalLearningSession(LocalTrainingStep):
                     self.answer(w, torch.zeros_like(w).index_add(1, at, raw.to(w) * direction))
                     self.constraints[w] = _nonnegative
 
+    def _separate_lexical_reads(self, owner, updates):
+        """Contrast a nominated whole with the nominated runs it contains.
+
+        The first Pi deliberately lights both rows. The candidate-bank
+        inverse has no error on either established edge, so it never
+        adjusts their relative gains. Rehearse the admitted part/whole
+        comparisons locally at commit, preserving the random start and
+        leaving unrelated edges (including unit delay) alone.
+        """
+        basic = getattr(owner, 'basic_percepts', None)
+        sigma = getattr(owner, 'order_zero', None)
+        if basic is None or not getattr(basic, 'words', None) or sigma is None:
+            return
+        identity = basic._identity()
+        if identity is None:
+            return
+        brought = owner._concept_allocator.brought
+        revision = (id(basic), basic.revision, identity.revision, len(brought), len(basic.words))
+        if getattr(self, '_lexical_revision', None) != revision:
+            names = {basic.form_of(r): r for r in basic.words.values() if r in brought}
+            pairs = [(brought[r], r, brought[names[part]], names[part])
+                     for text, r in names.items() if isinstance(text, bytes)
+                     for part in identity.inside.get(text, ()) if part in names and part != text]
+            self._lexical_pairs = (torch.tensor(pairs, device=sigma.value.device).T if pairs else None)
+            self._lexical_revision = revision
+        if self._lexical_pairs is None:
+            return
+        whole, w, part, p = self._lexical_pairs
+        table = sigma.owner_table()
+        # An input can be retired or its place reused between commits.
+        present = (table[whole, 0] == w) & (table[part, 0] == p)
+        # Four-route Sigma reads its own paired table. Keep its two
+        # like-pole routes aligned with the scalar representation.
+        routes = getattr(sigma, 'four_routes', None)
+        value = updates.get(sigma.value, sigma.value)
+        own = value.view(sigma.nOutput, sigma.K)[:, 0]
+        if routes is not None:
+            matrix = updates.get(routes, routes)
+            own = matrix[::sigma.K, 0, 0] - matrix[::sigma.K, 0, 1]
+        rivals = torch.zeros_like(own).scatter_reduce(
+            0, whole, torch.where(present, own[part], 0.), 'amax')
+        # A violated comparison borrows its competitor's drive. Stop as
+        # soon as the whole wins. No target gain or sign is stipulated.
+        correction = torch.where((own > 0) & (own <= rivals), rivals, 0.)
+        result = value.clone()
+        result.view(sigma.nOutput, sigma.K)[:, 0].add_(correction)
+        updates[sigma.value] = result
+        if routes is not None:
+            matched = matrix.clone()
+            matched[::sigma.K].diagonal(dim1=-2, dim2=-1).add_(correction[:, None])
+            updates[routes] = matched
+
     @torch.no_grad()
     def commit(self, packet=None, loss=None):
         self.flush_strokes()
@@ -1283,6 +1335,7 @@ class LocalLearningSession(LocalTrainingStep):
         if self.only is not None:
             updates = {p: v for p, v in updates.items() if p is self.only}
         elif graph:
+            self._separate_lexical_reads(owner, updates)
             if self.placement is not None:
                 self.placement.stage(updates)
                 self.placement = None
