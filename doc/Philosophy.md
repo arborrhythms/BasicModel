@@ -1184,7 +1184,7 @@ applied to the two: "(1+(x1-x2))/2 for one channel, (1+(x2-x1))/2 for the
 other would give us a less expressive logic that refuses to see things in
 different ways." Applied, each channel is the other's complement and the
 ball must be one colour or an even doubt; unapplied, it is both. The mind
-with Not() is [Basic] and the mind without it is Erasmus
+with Not() is [Basis] and the mind without it is Erasmus
 ([Personalities](Personalities.md)). This is to be settled and built in item
 1.35; the model as built holds one signed value for a concept.
 
@@ -3376,7 +3376,7 @@ chose, but based on the needs/offers that rule some possibilities out
 explicitly, only some can be chosen." A round of the loop is one operation
 taken from that menu:
 
-- `look()` can be taken by Animus or by Basic. Conceptual activation
+- `look()` can be taken by Animus or by Basis. Conceptual activation
   directs it, and what it lands on is what is seen. A word is what a look
   finds where the attended place holds text; nothing arrives except by a
   look.
@@ -3389,9 +3389,9 @@ taken from that menu:
 So there is no reading without attention spent, and no second way for a
 thing to enter the mind.
 
-### Where the line between Animus and Basic falls
+### Where the line between Animus and Basis falls
 
-The operators that reduce the tree are Basic's and not Animus's. Alec:
+The operators that reduce the tree are Basis's and not Animus's. Alec:
 "Lets make that the case. The real line is symbols, not recursion, and
 those are necessary for language." Animus has order zero and no symbols
 (order one is symbols), and the reducing operators are the ones that need

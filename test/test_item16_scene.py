@@ -27,8 +27,8 @@ _SOURCE = "BasicModel.xml"
 # The configurations added after item 1.6 besides the scene's: the education
 # curriculum's and the personality models, the early lesson's and the two
 # development sizes.
-_PERSONALITIES = ("Animus.xml", "Basho.xml", "Basic.xml", "Cloud.xml", "Erasmus.xml",
-                  "Heraclitus.xml", "Paradox.xml", "Shankar.xml")
+_PERSONALITIES = ("Animus.xml", "Basho.xml", "Basis.xml", "Cloud.xml", "Erasmus.xml",
+                  "Heraclitus.xml", "Paradox.xml", "Plato.xml", "Shankar.xml")
 _ADDED = ("BasicModel_dev4096.xml", "BasicModel_dev8192.xml", "MM_early.xml", "MM_education.xml",
           *_PERSONALITIES)
 # The configurations that declare the box an image is laid in: the scene's,

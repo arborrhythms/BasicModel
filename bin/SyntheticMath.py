@@ -467,7 +467,7 @@ def run_demo(model=None, *, through='addition', facts_per_round=2, rounds=2, see
 
     owns_model = model is None
     if owns_model:
-        config = Path(__file__).resolve().parents[1] / 'data/Basic.xml'
+        config = Path(__file__).resolve().parents[1] / 'data/Basis.xml'
         model, _ = BaseModel.from_config(str(config), data=Data())
     try:
         course = teach_course(
@@ -494,7 +494,7 @@ def main(argv=None):
     from Teacher import Teacher
 
     parser = argparse.ArgumentParser(description='Train on generated word, feeling and collection lessons.')
-    parser.add_argument('--model', type=Path, default=Path(__file__).resolve().parents[1]/'data/Basic.xml')
+    parser.add_argument('--model', type=Path, default=Path(__file__).resolve().parents[1]/'data/Basis.xml')
     parser.add_argument('--seed', type=int, help='Optional corpus draw for replay')
     parser.add_argument('--facts', type=int, default=4)
     parser.add_argument('--rounds', type=int, default=8)

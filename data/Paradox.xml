@@ -1,7 +1,7 @@
 <?xml version="1.0" ?>
 <model xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
        xsi:noNamespaceSchemaLocation="model.xsd">
-  <!-- Paradox uses Basic's settings with typed recurrence across ticks. -->
+  <!-- Paradox uses Basis's settings with typed recurrence across ticks. -->
   <architecture>
     <ramsifiedOrders>false</ramsifiedOrders>
     <collapseEveryOrder>yes</collapseEveryOrder>

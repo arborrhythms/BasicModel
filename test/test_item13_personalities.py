@@ -4,7 +4,7 @@ import torch
 from test_item17_places import model_for
 
 
-@pytest.mark.parametrize('name', ['Basic', 'Erasmus', 'Animus', 'Basho'])
+@pytest.mark.parametrize('name', ['Basis', 'Erasmus', 'Animus', 'Basho'])
 def test_personality_configures_the_constructed_model(name, tmp_path, monkeypatch):
     from pathlib import Path
     from util import XMLConfig
@@ -22,7 +22,7 @@ def test_personality_configures_the_constructed_model(name, tmp_path, monkeypatc
         assert (positions[:, 2] > 0).all()
         assert positions[1, 2] - positions[0, 2] == owner.nVectors - 1
         owner.install_order_zero()
-        assert owner.order_zero.negation.scale == int(name in ('Basic', 'Basho'))
+        assert owner.order_zero.negation.scale == int(name in ('Basis', 'Basho'))
         assert (len(owner._order_caps()) == 1) == (name == 'Animus')
     finally:
         model.End()
@@ -127,6 +127,38 @@ def test_named_education_models_differ_only_in_the_declared_constraints():
         config = XMLConfig(directory / f'{name}.xml', directory / 'model.xml').data
         for key in ('collapseEveryOrder', 'conceptLayers', 'eventLevelSpeech'):
             config['architecture'].pop(key)
+        # Erasmus's grammar is the complete grammar without ``not``.
+        grammar = config['SymbolSpace']['language'].pop('grammar')
+        assert grammar == ('erasmus.grammar' if name == 'Erasmus' else 'complete.grammar')
         return config
-    for name in ('Basic', 'Erasmus', 'Animus', 'Basho'):
+    for name in ('Basis', 'Erasmus', 'Animus', 'Basho'):
         assert common(name) == common('MM_education')
+
+
+def test_erasmus_grammar_is_the_complete_grammar_without_not(tmp_path, monkeypatch):
+    import xml.etree.ElementTree as ET
+    from pathlib import Path
+    from util import XMLConfig
+    data = Path(__file__).resolve().parents[1] / 'data'
+
+    def rules(name):
+        return [(rule.attrib.get('orders'), rule.text) for rule in ET.parse(data / name).iter('rule')]
+
+    complete, erasmus = rules('complete.grammar'), rules('erasmus.grammar')
+    assert erasmus == [rule for rule in complete if 'not(' not in rule[1]]
+    assert len(complete) - len(erasmus) == 3
+    assert any('non(' in text for _, text in erasmus)
+    profile = XMLConfig(path=data / 'Erasmus.xml')
+    assert profile.data['SymbolSpace']['language']['grammar'] == 'erasmus.grammar'
+    model = model_for(tmp_path, monkeypatch, grammar='erasmus.grammar',
+                      architecture_overrides={'collapseEveryOrder': 'no'})
+    try:
+        language = model.attention.control
+        assert 'non' in language.rule_names and 'not' not in language.rule_names
+    finally:
+        model.End()
+    model = model_for(tmp_path, monkeypatch, grammar='complete.grammar')
+    try:
+        assert 'not' in model.attention.control.rule_names
+    finally:
+        model.End()

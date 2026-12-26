@@ -60,7 +60,7 @@ def eager_reading(monkeypatch):
 @pytest.fixture
 def reduced_evidence(monkeypatch):
     """Each order reduces its for and against sums to one signed value
-    (``collapseEveryOrder`` ``yes``, as Basic.xml sets it). The default
+    (``collapseEveryOrder`` ``yes``, as Basis.xml sets it). The default
     carries both piles, so a case about the signed chart or a Sigma's value
     parameter names the policy it checks."""
     from util import TheXMLConfig

@@ -1,4 +1,4 @@
-"""Paradox differs from Basic only in its order policy."""
+"""Paradox differs from Basis only in its order policy."""
 from pathlib import Path
 
 import pytest
@@ -10,14 +10,14 @@ DATA = Path(__file__).resolve().parents[1] / 'data'
 def test_paradox_changes_only_ramification():
     from util import XMLConfig
     basic, paradox = (XMLConfig(path=DATA / name, defaults_path=DATA / 'model.xml')
-                      for name in ('Basic.xml', 'Paradox.xml'))
+                      for name in ('Basis.xml', 'Paradox.xml'))
     assert basic.get('architecture.ramsifiedOrders') is True
     assert paradox.get('architecture.ramsifiedOrders') is False
     paradox.set('architecture.ramsifiedOrders', True)
     assert basic.data == paradox.data
 
 
-@pytest.mark.parametrize('profile', ['Paradox', 'Basic'])
+@pytest.mark.parametrize('profile', ['Paradox', 'Basis'])
 def test_personality_controls_previous_tick_self_reference(profile):
     from data import Data
     from Models import BaseModel
@@ -26,7 +26,7 @@ def test_personality_controls_previous_tick_self_reference(profile):
         owner = model._concept_owner()
         store = owner._concept_allocator.layer(0)
         row = owner._csw_concept_row(1, owner.new_concept(order=1))
-        if profile == 'Basic':
+        if profile == 'Basis':
             with pytest.raises(ValueError, match='self-edge'):
                 owner.add_concept_edge(row, row)
         else:

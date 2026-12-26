@@ -122,7 +122,7 @@ and [Language](doc/Language.md#one-operation-per-round).
 
 The architecture can be varied structurally, and each variation is a persona: a mind that differs from the others in one faculty, so that their behavior can be compared. The following personas are currently planned (see [Personalities](doc/Personalities.md)):
 
-- **Basic** — The ordinary mind: multiple epistemic levels, with negation (Not) that
+- **Basis** — The ordinary mind: multiple epistemic levels, with negation (Not) that
   collapses evidence for and against into one value.
 - **Animus** — Animal-like cognition: recursion is impossible, so there is no symbolic structure or
   negation of ideas. Cognition is bound to the present and non-deceptive.
