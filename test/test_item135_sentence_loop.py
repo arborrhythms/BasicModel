@@ -53,6 +53,17 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
         session = model.getOptimizer(lr=.003)
         credit, credited = session.cost_credit, []
 
+        from ViterbiCredit import OnlineCredit
+        bootstrap = OnlineCredit.bootstrap
+        successors = []
+        def capture_successor(self, session, network, turn, episode, active, q, legal, **kwargs):
+            prior = self.pending.rows(self.address(episode))
+            linked = (prior.episode == episode) & (prior.turn + 1 == turn)
+            best = q.detach().masked_fill(~legal, torch.inf).amin(1)
+            successors.append(torch.where(linked, best, 0.))
+            return bootstrap(self, session, network, turn, episode, active, q, legal, **kwargs)
+        monkeypatch.setattr(OnlineCredit, 'bootstrap', capture_successor)
+
         def recorded(network, tape, targets, **kwargs):
             credited.append((network, tape, targets.clone()))
             return credit(network, tape, targets, **kwargs)
@@ -70,8 +81,11 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
         tape, targets = settled[1]
         assert int(tape.action[0]) >= 0
         assert 0 < float(targets[0]) < float('inf')
-        # More than its own round's charge: what the later rounds will cost.
-        assert float(targets[0]) > float(tape.cost[0])
+        # TD(0) adds the actual legal successor, including an unpriced
+        # action at zero. Check every active bootstrap before terminal credit.
+        assert len(successors) == len(credited) - 1
+        for (_, step, price), successor in zip(credited[:-1], successors, strict=True):
+            assert torch.equal(price[step.active], (step.cost + successor)[step.active])
         # The last decision is charged the close as well.
         tape, targets = settled[-1]
         assert float(targets[0]) > float(settled[1][1][0])
