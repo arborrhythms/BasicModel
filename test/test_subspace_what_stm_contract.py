@@ -298,8 +298,11 @@ def test_execute_arity1_dispatches_to_layer_forward():
         # A grammar slot holds an opaque concept code.
         x = torch.tensor([[[0.7, 0.2, 0.0, 0.0]]])  # [B=1, V=1, D=4]
         y = layer.execute(rule_id=0, left=x)
-        assert y.shape == x.shape
-        assert torch.allclose(y, 1 - x)  # bounded intension complement
+        from Intensions import Intension
+        assert isinstance(y, Intension)
+        assert y.pos.shape == y.neg.shape == x.shape
+        assert torch.equal(y.pos, torch.zeros_like(x))
+        assert torch.equal(y.neg, x)
     finally:
         TheGrammar.rules = saved_rules
         TheGrammar._configured = saved_configured

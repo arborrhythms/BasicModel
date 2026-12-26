@@ -300,6 +300,22 @@ def test_v5_xor_from_input_to_output():
     assert basic.full and not basic.conjunctions and len(basic.place_rows) == 2
 
 
+def test_linear_numeric_readout_keeps_small_residual_between_large_poles():
+    from numeric_xor import linear_readout
+    from recon_bench import _build_model
+    model, *_ = _build_model(str(linear_readout('data/MM_xor.xml')))
+    try:
+        head = model.outputSpace.field_readout
+        with torch.no_grad():
+            head.weight.zero_()
+            head.weight[0, :6:2] = head.weight.new_tensor([2**24, 1., -(2**24)])
+            evidence = torch.zeros(1, head.capacity, 2)
+            evidence[0, :3, 0] = 1.
+            assert head(evidence).item() == 1.
+    finally:
+        model.End()
+
+
 def test_v6_one_not():
     """A pass of reading sends its rows through order_zero_field once, and
     it sends the value and both places."""

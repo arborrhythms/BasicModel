@@ -181,7 +181,9 @@ def test_state_quadrature_encoding_roundtrips_half_circle_and_stm_field():
     assert not torch.allclose(encoded[0], encoded[-1], atol=0.5)
 
     state = STMChunks.empty(2, 4, 8, percepts=2)
-    assert len(state) == len(STMChunks.FIELDS) == 28  # independent evidence and syntax orientation
+    assert len(state) == len(STMChunks.FIELDS) == 29  # evidence, syntax orientation and independent intension rails
+    assert STMChunks.INTENSION == 28
+    assert state[STMChunks.INTENSION].shape == (2, 8, 8, 2)
     assert STMChunks.PHASE == 21
     assert STMChunks.STATE == 26
     assert STMChunks.RECENCY == 22

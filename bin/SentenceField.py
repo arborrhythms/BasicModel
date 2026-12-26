@@ -831,6 +831,7 @@ def text_costs(model, construction, values, painted, prepared_forms, byte_ids, n
     """Draw unpainted noise in the original row order before packing pages."""
     amounts = construction.byte_amounts
     groups = {}
+    costs = [None] * len(values)
     for i, value in enumerate(values):
         if value is None:
             continue
@@ -839,12 +840,17 @@ def text_costs(model, construction, values, painted, prepared_forms, byte_ids, n
             raw = torch.rand((1, max(1, length), 256), device=amounts.device,
                              dtype=torch.get_default_dtype())
             page = raw / raw.sum(-1, keepdim=True).clamp_min(1e-6) * noise_mass
+            # A noise page has its own width. Padding it to another row's
+            # width changes CPU reduction order, even for a silent target.
+            if amounts.device.type == 'cpu':
+                costs[i] = answer_charge(model, page, value, place=getattr(value, 'place', 0),
+                                         prepared_forms=prepared_forms).squeeze(0)
+                continue
         else:
             page = amounts[i:i+1]
         width = max(page.size(1), getattr(value, 'place', 0) + length, 1)
         groups.setdefault(page.dtype, []).append((width, i, value, page))
     missing = (byte_ids < 0).nonzero().flatten().to(amounts.device, non_blocking=True)
-    costs = [None] * len(values)
     for entries in groups.values():
         entries.sort()
         width = entries[-1][0]

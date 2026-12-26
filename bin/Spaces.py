@@ -22803,6 +22803,11 @@ class OutputSpace(Space):
                 self.field_readout = FieldReadout(capacity, math.prod(self.outputShape),
                     int(TheXMLConfig.get('architecture.candidateNodes', default=8)),
                     linear=str(TheXMLConfig.space(section, 'readout', default='lanes')).strip() == 'linear')
+                # A small signed answer can be the difference of large
+                # pole sums. Preserve sub-ULP local updates to the linear
+                # coefficients as well as the sums through cancellation.
+                if self.field_readout.linear and torch.device(TheDevice.get()).type == 'cpu':
+                    self.field_readout.double()
                 nn.init.zeros_(self.field_readout.weight)
                 nn.init.zeros_(self.field_readout.bias)
             self._regression_head = False
@@ -23012,7 +23017,16 @@ class OutputSpace(Space):
                 x = self.forwardBegin(vspace, returnVectors=True)
         else:
             x = self.forwardBegin(vspace, returnVectors=True)
-        output = self.forwardLinear(x)
+        if (type(self.layers[0]) is LinearLayer and x.device.type == 'cpu'
+                and torch.is_autocast_enabled('cpu')):
+            # The local delta is applied to float weights. Keep its witness
+            # in the same precision so a small improvement is measurable
+            # against the original prediction, including under CPU AMP.
+            with torch.autocast('cpu', enabled=False):
+                x = x.to(self.layers[0].W)
+                output = self.forwardLinear(x)
+        else:
+            output = self.forwardLinear(x)
         if type(self.layers[0]) is LinearLayer:
             from LocalLearning import local
             learner = local(self)
@@ -23062,7 +23076,7 @@ class OutputSpace(Space):
             if extra is None:
                 return evidence.new_zeros(evidence.shape[1], *self.outputShape)
             inputs = F.pad(extra.flatten(1), (self.field_readout.in_features, 0))
-            return self.field_readout(inputs.to(self.field_readout.weight)).reshape(
+            return self.field_readout(inputs).reshape(
                 evidence.shape[1], *self.outputShape)
         if ids.ndim == 1:
             ids = ids[:,None].expand(-1, evidence.shape[1])
@@ -23080,7 +23094,7 @@ class OutputSpace(Space):
                                      evidence.permute(1,0,2)*valid[...,None], reduce='amax', include_self=True)
         if extra is not None:
             dense = torch.cat((dense, extra.to(dense)), dim=1)
-        return self.field_readout(dense.flatten(1).to(self.field_readout.weight.dtype)).reshape(evidence.shape[1], *self.outputShape)
+        return self.field_readout(dense.flatten(1)).reshape(evidence.shape[1], *self.outputShape)
 
     @torch.no_grad()
     def retire_field_row(self, row):

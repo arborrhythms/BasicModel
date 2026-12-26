@@ -32,7 +32,8 @@ def test_bilattice_rule_survives_operator_rename():
         op.rule_name = 'opaque'
         torch.testing.assert_close(op.compose(a, b), expected)
     op = NotLayer(); op.meaning_layout = (2, 6); op.rule_name = 'opaque'
-    torch.testing.assert_close(op(op(a)), a)
+    from Intensions import positive
+    torch.testing.assert_close(op(op(a)), positive(a))
 
 
 def test_meaning_width_zero_disables_bootstrap_without_changing_form(monkeypatch, eager_reading):

@@ -423,6 +423,12 @@ class MotorNetwork(nn.Module):
                 lexical = strength.gt(0).any(-1, keepdim=True)
                 ids = torch.where(lexical, spoken, ids)
                 power = torch.where(lexical, strength, power)
+                # A single sensory cue has no advancing word cursor. Repeated
+                # pressure belongs to its existing stroke, as for a delayed
+                # temporal source. New text occurrences retain their positions.
+                from Proprioception import last_stroke
+                same = articulation.sensory.any(-1) & (canvas[3] > 0)
+                cursor = torch.where(same[:, None], last_stroke(canvas), cursor)
                 where = torch.where(lexical, cursor, where)
         result = MotorJunctions(ids, power, where, pressure)
         return (result, code, query, displacement) if witness else result

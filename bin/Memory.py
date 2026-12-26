@@ -846,7 +846,15 @@ class STMChunks:
             state, node = STMChunks.allocate_chunk(state, take)
             result = list(state)
             result[STMChunks.ROOTS] = STMChunks.write(STMChunks.vine(state), depth, node, take)
-            result = STMChunks.put(result, node, {STMChunks.BUFFER: value.to(state[STMChunks.BUFFER])}, take)
+            from Intensions import Intension, collapse_edge
+            if isinstance(value, Intension):
+                # Binary inverses return graph coordinates, which may be signed.
+                point = torch.where(binary[:, None], value.pos, collapse_edge(value))
+                members = {STMChunks.BUFFER: point.to(state[STMChunks.BUFFER]),
+                           STMChunks.INTENSION: value.packed().to(state[STMChunks.INTENSION])}
+            else:
+                members = {STMChunks.BUFFER: value.to(state[STMChunks.BUFFER])}
+            result = STMChunks.put(result, node, members, take)
             if split_state is not None and len(result) > STMChunks.PHASE:
                 result[STMChunks.PHASE] = STMChunks.write(result[STMChunks.PHASE], node, split_state, take)
             result[STMChunks.DEPTH] = depth + take.long()

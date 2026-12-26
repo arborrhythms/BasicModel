@@ -25,7 +25,9 @@ def test_assessed_operators_open_at_their_earned_age(tmp_path, monkeypatch):
         assert len(names) == len(set(names))
         held = {name for name in language.rule_names
                 if not name.endswith('Fragment')}
-        assert held - set(names) == {'look', 'done', 'project'}
+        # Explicit graph readouts, like project, have no assessment age.
+        readouts = {'is', 'is_not', 'measure_rel', 'measure_lp', 'collapse'}
+        assert held - set(names) == {'look', 'done', 'project'} | readouts
         assert set(names) <= held
         opened = dict((name, age) for age, name in order)
         assert opened['not'] > opened['bind']

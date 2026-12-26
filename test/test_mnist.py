@@ -59,6 +59,7 @@ def test_real_mnist_subset_trains_one_short_batch(tmp_path, monkeypatch, ergodic
         assert result is not None and torch.isfinite(result.lossOut)
         assert len(answered)==1
         change,read,said=answered[0]
+        assert read.dtype == said.dtype == head.dtype
         assert change is not None and bool(change.any())
         after=dict(model.named_parameters())
         named=next(n for n,p in after.items() if p is head)

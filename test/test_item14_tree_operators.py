@@ -389,7 +389,10 @@ def test_visualize_is_the_way_back_from_the_root_to_the_percepts_it_holds(tmp_pa
 def test_dequeue_advances_which_entry_is_visualized(tmp_path, monkeypatch):
     # Both entries belong to one sentence. An untrained model chooses its own
     # reading order, so another model's first entry may be this one's second.
-    trees = read(tmp_path, monkeypatch, ['visualize', 'dequeue', 'visualize'])
+    # Dequeue changes the root, not its inverse weights. Supply the
+    # percept-to-concept links as in the adjacent visualization test so
+    # the two roots are observable even with a dark initial inverse.
+    trees = read(tmp_path, monkeypatch, ['visualize', 'dequeue', 'visualize'], own_rows=True)
     # ``trees[i]`` and ``buffers[i]`` are what round i's choice read; the
     # last four rounds chose visualize, dequeue, visualize and done.
     before, held, advanced, after = trees[-4:]

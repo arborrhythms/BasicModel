@@ -325,8 +325,12 @@ def test_a_unary_reverse_rule_splits_into_one_part(tmp_path, monkeypatch):
             assert int(split[C.DEPTH][0]) == 2, name
             values = entries(split)
             assert torch.equal(values[1], later)
+            from Intensions import Intension, collapse_edge
             expected = reversed_by(op, state[C.BUFFER][:, C.root(state)[0]])
-            assert torch.allclose(values[0], expected[0]), name
+            assert torch.allclose(values[0], collapse_edge(expected)[0]), name
+            if isinstance(expected, Intension):
+                actual = C.parse_read(split[C.INTENSION], C.root(split))
+                assert torch.equal(actual, expected.packed()), name
     finally:
         model.End()
 

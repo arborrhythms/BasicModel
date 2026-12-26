@@ -2425,6 +2425,7 @@ class NotLayer(UnaryOperation):
         if representation not in ('code', 'poles'):
             raise ValueError('not requires code or poles representation')
         self.representation = representation
+        self.intension_negation = representation == 'code'
 
     def forward(self, x):
         """Negate a two-rail intension; a single code enters as POS only."""
@@ -14141,26 +14142,41 @@ class OperatorControl(nn.Module):
     def generate_unary_step(self, x, op_local, valid, *, return_status=False, whole_bank=None,
                             ops=None):
         """Decode a unary through its declared generate face, never its journal."""
-        result = x.clone()
+        from Intensions import Intension, collapse_edge
+        paired = isinstance(x, Intension)
+        result = x if paired else x.clone()
         available = torch.zeros_like(valid, dtype=torch.bool)
         for index, wrapped in enumerate(self._generate_unary_ops if ops is None else ops):
-            selected = valid.bool() & (op_local == index)
             op = getattr(wrapped, 'gl', wrapped)
-            content = op.content_operand(x) if hasattr(op, 'content_operand') else x
             if not getattr(op, 'reverse_dispatchable', True):
                 continue
-            source = content
-            if (whole_bank is not None and getattr(op, 'meaning_layout', None) is not None
-                    and not getattr(op, 'preserves_form', False)):
-                from FormCentroids import unary
-                source = unary(content, whole_bank)
-            if getattr(op, 'meaning_layout', None) is not None and x.shape[-1] == op.meaning_layout[1] and getattr(op, 'meaning_kernel', None) is not None:
-                width = op.meaning_layout[0]
-                value = torch.cat((source[..., :width], op.meaning_kernel(source[..., width:],
-                    inverse=not getattr(op, 'meaning_inverse', False))), -1)
+            selected = valid.bool() & (op_local == index)
+
+            def generate(source):
+                if hasattr(op, 'content_operand'):
+                    source = op.content_operand(source)
+                layout = getattr(op, 'meaning_layout', None)
+                if whole_bank is not None and layout is not None and not getattr(op, 'preserves_form', False):
+                    from FormCentroids import unary
+                    source = unary(source, whole_bank)
+                if layout is not None and source.shape[-1] == layout[1] and getattr(op, 'meaning_kernel', None) is not None:
+                    width = layout[0]
+                    return torch.cat((source[..., :width], op.meaning_kernel(source[..., width:],
+                        inverse=not getattr(op, 'meaning_inverse', False))), -1)
+                return op.generate(source)
+
+            if paired:
+                # Negation permutes rails once. All other unary kernels see
+                # their own rail, including the form and meaning transforms.
+                if getattr(op, 'intension_negation', False):
+                    content = Intension(*(op.content_operand(v) for v in x)) if hasattr(op, 'content_operand') else x
+                    value = op.generate(content)
+                else:
+                    value = Intension(generate(x.pos), generate(x.neg))
+                result = Intension(torch.where(selected[:, None], value.pos, result.pos),
+                                   torch.where(selected[:, None], value.neg, result.neg))
             else:
-                value = op.generate(source)
-            result = torch.where(selected[:, None], value, result)
+                result = torch.where(selected[:, None], collapse_edge(generate(x)), result)
             available = available | selected
         return (result, valid.bool() & ~available) if return_status else result
 
@@ -14171,29 +14187,22 @@ class OperatorControl(nn.Module):
         preserves the value, but is unavailable when ``return_status`` is true.
         """
         from Intensions import Intension
-        if isinstance(x, Intension):
-            if ops is None:
-                unary = self._tree_layer(1)
-                ops = list(unary.unary_ops) if unary is not None else ()
-            result = x
-            available = torch.zeros_like(valid, dtype=torch.bool)
-            for index, adapter in enumerate(ops):
-                op = getattr(adapter, 'gl', adapter)
-                selected = valid.bool() & (op_local == index)
-                if getattr(op, 'intension_negation', False):
-                    result = Intension(torch.where(selected[..., None], x.neg, result.pos),
-                                       torch.where(selected[..., None], x.pos, result.neg))
-                    available |= selected
-                elif getattr(op, 'inverse_kind', None) in ('identity', 'unary'):
-                    a, missing_a = self.reverse_unary_step(x.pos, op_local, selected, ops, True)
-                    b, missing_b = self.reverse_unary_step(x.neg, op_local, selected, ops, True)
-                    result = Intension(torch.where(selected[..., None], a, result.pos),
-                                       torch.where(selected[..., None], b, result.neg))
-                    available |= selected & ~missing_a & ~missing_b
-            return (result, valid.bool() & ~available) if return_status else result
         if ops is None:
             unary = self._tree_layer(1)
             ops = list(unary.unary_ops) if unary is not None else ()
+        if isinstance(x, Intension):
+            # Evaluate ordinary inverses once per rail, then handle the
+            # one inverse that cannot be recovered from a projected point.
+            pos, missing = self.reverse_unary_step(x.pos, op_local, valid, ops, True)
+            neg, _ = self.reverse_unary_step(x.neg, op_local, valid, ops, True)
+            for index, adapter in enumerate(ops):
+                if getattr(getattr(adapter, 'gl', adapter), 'intension_negation', False):
+                    selected = valid.bool() & (op_local == index)
+                    pos = torch.where(selected[:, None], x.neg, pos)
+                    neg = torch.where(selected[:, None], x.pos, neg)
+                    missing = missing & ~selected
+            result = Intension(pos, neg)
+            return (result, missing) if return_status else result
         if not ops:
             return (x, valid.bool()) if return_status else x
         if torch.compiler.is_compiling():

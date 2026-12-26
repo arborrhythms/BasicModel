@@ -215,7 +215,8 @@ def native_recompose(op, parent, left, right=None, *, form_width=None,
         return op.compose_blocks(op.compose,left,right,counts=(ratio,1-ratio),whole=whole,
                                  action_context=action_context)
     if right is None:
-        return op.compose(left)
+        from Intensions import collapse_edge
+        return collapse_edge(op.compose(left))
     folded=left if getattr(op,'reconstructs_left',False) else op.compose(left,right)
     if getattr(op,'same_reference_idempotent',False):
         from MeaningCodes import repeated_symbol

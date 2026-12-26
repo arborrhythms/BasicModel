@@ -4165,6 +4165,9 @@ def split_entry(language, stm, gate, choice):
     root = STMChunks.root(stm)
     live = gate.reshape(-1).bool() & (root >= 0) & (choice >= 0) & (choice < len(ops))
     parent = STMChunks.parse_read(stm[STMChunks.BUFFER], root)
+    from Intensions import Intension
+    idea = Intension.from_packed(STMChunks.parse_read(stm[STMChunks.INTENSION], root))
+    neg = torch.zeros_like(parent)
     left, right, split = parent, parent, torch.zeros_like(live)
     indices = range(len(ops))
     for index in indices:
@@ -4174,14 +4177,31 @@ def split_entry(language, stm, gate, choice):
         if index == getattr(language, 'name_action', None):
             rows = STMChunks.parse_read(stm[STMChunks.ROWS], root)
             options['reference_rows'] = torch.where(selected, rows, -1)
-        parts = reversed_parts(getattr(ops[index], 'gl', ops[index]),
-                               torch.where(selected[:, None], parent, .5), **options)
+        op = getattr(ops[index], 'gl', ops[index])
+        if index >= binary:
+            if getattr(op, 'intension_negation', False):
+                content = Intension(*(op.content_operand(v) for v in idea)) if hasattr(op, "content_operand") else idea
+                pair = op.reverse(content)
+                parts, opposite = (pair.pos,), (pair.neg,)
+            else:
+                parts = reversed_parts(op, torch.where(selected[:, None], idea.pos, .5), **options)
+                if parts is None or len(parts) != 1:
+                    continue
+                # A graph reference names the projected point. Applying
+                # that same lookup on NEG would invent opposing evidence
+                # and cancel the recovered word on a POS-only leaf.
+                if 'reference_rows' in options:
+                    options['reference_rows'] = torch.full_like(rows, -1)
+                opposite = reversed_parts(op, torch.where(selected[:, None], idea.neg, .5), **options)
+            neg = torch.where(selected[:, None], opposite[0].to(parent), neg)
+        else:
+            parts = reversed_parts(op, torch.where(selected[:, None], parent, .5), **options)
         if parts is None or len(parts) != (2 if index < binary else 1):
             continue
         left = torch.where(selected[:, None], parts[0].to(parent), left)
         right = torch.where(selected[:, None], parts[-1].to(parent), right)
         split = split | selected
-    return STMChunks.split(stm, split, left, right, choice < binary)
+    return STMChunks.split(stm, split, Intension(left, neg), right, choice < binary)
 
 
 def reversed_parts(module, value, **options):
