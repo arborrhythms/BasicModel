@@ -1598,10 +1598,11 @@ class Attends:
             opening = GraphPump.opening(self.model, s, inputs, init_cur_live)
         import WffExecution
         joint_rules = WffExecution.prepare(self.model.attention.control)
-        opening = opening._replace(wff=WffExecution.start(grammar[2][0]))
-        from WffCompiler import projection_basis
-        joint_basis = projection_basis(self.model, inputs.current, s.codebook_w,
-                                       grammar[2][0][STMChunks.BUFFER].size(-1))
+        from CodeProjection import blocks as structural_blocks
+        joint_edges = structural_blocks(s.owner._concept_allocator.layer(0),
+                                        range(inputs.current.size(1)), inputs.current.device)
+        opening = opening._replace(wff=WffExecution.start(grammar[2][0], inputs.current))
+        inventory = Inventory.open(s.owner, inputs.current, s.codebook_w, grammar[2][0][STMChunks.BLOCK_ENDS])
         located = GraphPump.locate(self)
         if parallel or projecting:
             segments = stream_plan.max_packed if stream_plan is not None else 1
@@ -1609,7 +1610,6 @@ class Attends:
                                             pool_carry if bind_scorer is not None else None,
                                             pin_tree=getattr(self.model, '_assess_wff_tree', None) is not None)
             if projecting:
-                inventory = Inventory.open(s.owner, inputs.current, s.codebook_w, grammar[2][0][STMChunks.BLOCK_ENDS])
                 compilation = compilation._replace(query=Query.empty(inputs.current),
                     examination=Examination.open(inputs.current, opening.expected) if 'imagine' in enabled_tree else None)
             opening = opening._replace(compilation=compilation)
@@ -2157,12 +2157,11 @@ class Attends:
                                                         receipt=scheduled[11][5], options=options)
             slots = (word_at, closed + closing.long(), failed_ops)
             # One semantic transaction before the shared descent, in every mode.
-            composer = getattr(getattr(self.model, 'shared_encoding', None), 'wff_composer', None)
             evaluated, joint = WffExecution.advance(previous_stm, grammar[2][0], carry.wff,
                 joint_rules, s.codebook_w, active,
-                weight=None if composer is None else composer.weight, refresh=self.model.training)
+                graph=(s.owner, inventory), edges=joint_edges, refresh=self.model.training)
             grammar = (*grammar[:2], (evaluated, *grammar[2][1:]), *grammar[3:])
-            joint_intension, joint_extension, joint_live = WffExecution.root(joint, evaluated)
+            joint_intension, joint_extension, joint_live = WffExecution.root(joint, evaluated, inventory)
             command = GraphPump.Descent(self, inputs, committed_inputs, previous_stm, buffer,
                                         issuing, tree, enabled_tree, ascent[5], held=ascent[8] if len(ascent) > 8 else (),
                                         sensed=carry.sensed, located=first)
@@ -2223,9 +2222,7 @@ class Attends:
                 command = command._replace(query=query, active=command.active | query.second)
             # The direct extensional face drives this descent. Explicit projection
             # requests can still select their own source in GraphPump.intent.
-            joint_field = WffExecution.realize(s.owner, inputs.current, joint_basis,
-                                               joint_extension, joint_live & issuing)
-            source = joint_field.transpose(0, 1).unsqueeze(2)
+            source = joint_extension.transpose(0, 1).unsqueeze(2)
             if command.highlighted is not None:
                 prior_source, prior_changed = command.highlighted
             else:

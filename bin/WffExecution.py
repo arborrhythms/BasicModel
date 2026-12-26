@@ -5,6 +5,7 @@ They have separate storage and never substitute for one another.
 """
 from typing import NamedTuple
 import torch
+import WffGraph
 from Memory import STMChunks as C
 from Intensions import Intension, collapse_edge
 
@@ -25,9 +26,10 @@ class State(NamedTuple):
                      self.ready & ~lanes[:, None])
 
 
-def start(tree):
+def start(tree, current=None):
     return State(torch.zeros_like(tree[C.INTENSION]),
-                 torch.zeros_like(tree[C.INTENSION]),
+                 (torch.zeros_like(tree[C.INTENSION]) if current is None else
+                  torch.zeros_like(current[:, None])),
                  torch.zeros_like(tree[C.ROWS], dtype=torch.bool))
 
 
@@ -68,11 +70,17 @@ def extension_face(name, operator, left, right, source_state, code, binary, weig
     return compose(left, right, code, binary, torch.zeros_like(binary), weight)
 
 
-def advance(before, tree, state, table, codes, active, *, weight=None, refresh=False):
+def advance(before, tree, state, table, codes, active, *, weight=None, refresh=False, graph=None, edges=None):
     """Compute both faces before descent. No host predicate or identity write."""
     from WffFrontier import take
     from TemporaryPools import BindSymbolLinks
     from HostReads import free
+    page = None
+    if not torch.compiler.is_compiling():
+        from torch.utils._python_dispatch import _get_current_dispatch_mode
+        mode = _get_current_dispatch_mode()
+        if getattr(mode, "records_page", False):
+            page = mode
     held = C.held(tree)
     links, rules = tree[C.CHILDREN], tree[C.RULE]
     n, width = links.size(1), tree[C.BUFFER].size(-1)
@@ -83,18 +91,40 @@ def advance(before, tree, state, table, codes, active, *, weight=None, refresh=F
     reach = BindSymbolLinks.closure(links).bool()
     leaf = held & (links[..., 0] < 0)
     rows = tree[C.ROWS]
-    d = min(width, codes.size(-1))
-    grounded = torch.nn.functional.pad(codes[rows.clamp(0, len(codes)-1), :d], (0, width-d))
-    grounded = grounded * ((rows >= 0) & (rows < len(codes)))[..., None]
-    leaves = grounded[..., None] * tree[C.TRUTH][..., None, :]
-    changed |= leaf & (state.extension != leaves).any((-1, -2))
+    owner = inventory = grounded = None
+    if graph is None:
+        d = min(width, codes.size(-1))
+        grounded = torch.nn.functional.pad(codes[rows.clamp(0, len(codes)-1), :d], (0, width-d))
+        grounded = grounded * ((rows >= 0) & (rows < len(codes)))[..., None]
+        leaves = grounded[..., None] * tree[C.TRUTH][..., None, :]
+        changed |= leaf & (state.extension != leaves).any((-1, -2))
+    else:
+        owner, inventory = graph
+        if edges is None:
+            from CodeProjection import blocks
+            edges = blocks(owner._concept_allocator.layer(0), range(state.extension.size(2)), rows.device)
+        changed |= (tree[C.TRUTH] != before[C.TRUTH]).any(-1)
+        # Intermediate graph fields live only during this traversal. A
+        # broadcast zero opening avoids allocating a graph per unused slot.
+        extension = torch.zeros_like(state.extension).expand(-1, n, -1, -1)
     # Local learning can change an operator between descents. A training
     # caller conservatively renews applications without reading weight versions.
-    if refresh:
+    # A new scan starts with an empty cache. Inside one recorded scan
+    # only syntax, state and grounding edits can invalidate a subtree.
+    if refresh and not getattr(page, 'fixed_operators', False):
         changed |= held & ~leaf
     dirty = (reach & changed[:, None]).any(-1)
     keep = state.ready & held & ~dirty
-    extension = torch.where(keep[..., None, None], state.extension, leaves)
+    if graph is None:
+        extension = torch.where(keep[..., None, None], state.extension, leaves)
+    else:
+        # A changed operand requires its siblings' fields again. Rebuild
+        # those paired applications together. Reuse a settled root only
+        # while its address and every constituent remain unchanged.
+        target = C.at(tree)
+        reuse = (target >= 0) & (target == C.at(before)) & take(keep, target.clamp_min(0))
+        reuse = reuse & ~(held & ~keep & ~leaf).any(1)
+        keep = keep & reuse[:, None]
     intension = torch.where(keep[..., None, None], state.intension, tree[C.INTENSION])
     ready = keep | leaf
     known_rule = torch.zeros_like(held)
@@ -107,8 +137,9 @@ def advance(before, tree, state, table, codes, active, *, weight=None, refresh=F
     def pending(ready):
         return valid & ~ready & (links[..., 0] >= 0) & ready.gather(1, left) & (~pair | ready.gather(1, right))
 
-    def step(count, ready, intension, extension):
-        frontier = pending(ready)
+    def step(count, ready, intension, extension, wave):
+        # Freeze each dependency level until all its siblings have run.
+        frontier = torch.where(wave.any(1, keepdim=True), wave, pending(ready))
         slot = frontier.long().argmax(1)
         live = frontier.any(1)
         a, b = take(left, slot), take(right, slot)
@@ -116,6 +147,12 @@ def advance(before, tree, state, table, codes, active, *, weight=None, refresh=F
         ep, eq = take(extension, a), take(extension, b)
         result_i, result_e = take(intension, slot), take(extension, slot)
         rule = take(rules, slot)
+        if graph is not None:
+            ep = graph_operand(tree, inventory, a, ep)
+            eq = graph_operand(tree, inventory, b, eq)
+            field = WffGraph.apply(owner, inventory, table, torch.where(live, rule, -1),
+                                   ep, eq, take(tree[C.STATE], a), edges)
+            result_e = torch.where(live[:, None, None], field.to(result_e), result_e)
         for identity, arity, name, operator in table:
             selected = live & (rule == identity)
             if free(selected) and not selected.any():
@@ -127,35 +164,42 @@ def advance(before, tree, state, table, codes, active, *, weight=None, refresh=F
                 made_i = Intension.from_packed(take(tree[C.INTENSION], slot))
             else:
                 made_i = operator.compose_intension(*operands)
-            made_e = extension_face(name, operator, ep, eq, take(tree[C.STATE], a),
-                                    take(grounded, slot), take(pair, slot), weight)
             result_i = torch.where(selected[:, None, None], made_i.packed().to(result_i), result_i)
-            result_e = torch.where(selected[:, None, None], made_e.to(result_e), result_e)
+            if graph is None:
+                made_e = extension_face(name, operator, ep, eq, take(tree[C.STATE], a),
+                                        take(grounded, slot), take(pair, slot), weight)
+                result_e = torch.where(selected[:, None, None], made_e.to(result_e), result_e)
         index = slot[:, None, None, None].expand(-1, 1, width, 2)
         intension = intension.scatter(1, index, result_i[:, None])
-        extension = extension.scatter(1, index, result_e[:, None])
+        batch = torch.arange(len(slot), device=slot.device)
+        extension = extension.index_put((batch, slot), result_e)
+        wave = frontier.scatter(1, slot[:, None], torch.zeros_like(slot[:, None], dtype=torch.bool))
         ready = ready.scatter(1, slot[:, None], (take(ready, slot) | live)[:, None])
-        return count + 1, ready, intension, extension
+        return count + 1, ready, intension, extension, wave
 
-    def condition(count, ready, intension, extension):
+    def condition(count, ready, intension, extension, wave):
         return (count < n) & pending(ready).any()
 
+    wave = torch.zeros_like(ready)
     count = rules.new_zeros(())
-    page = None
-    if not torch.compiler.is_compiling():
-        from torch.utils._python_dispatch import _get_current_dispatch_mode
-        mode = _get_current_dispatch_mode()
-        if getattr(mode, "records_page", False):
-            page = mode
     if page is not None:
-        count, ready, intension, extension = page.bounded(
-            lambda state: step(*state), (count, ready, intension, extension), n)
+        # Each productive lane consumes exactly one application per step.
+        # A stalled lane cannot restart: dependencies are lane-local. The
+        # maximum unfinished count therefore bounds even an unbalanced tree.
+        limit = (valid & ~ready & (links[..., 0] >= 0)).long().sum(1).amax()
+        _, ready, intension, extension, wave = page.bounded(
+            lambda state: (state[0], *step(*state)[1:]), (limit, ready, intension, extension, wave), n,
+            runtime_limit=True)
     elif free(ready):
-        while condition(count, ready, intension, extension):
-            count, ready, intension, extension = step(count, ready, intension, extension)
+        while condition(count, ready, intension, extension, wave):
+            count, ready, intension, extension, wave = step(count, ready, intension, extension, wave)
     else:
-        count, ready, intension, extension = torch.while_loop(condition, step,
-            (count, ready.contiguous(), intension.contiguous(), extension.contiguous()))
+        count, ready, intension, extension, wave = torch.while_loop(condition, step,
+            (count, ready.contiguous(), intension.contiguous(), extension.contiguous(), wave))
+    if graph is not None:
+        slot = target.clamp_min(0)
+        field = graph_operand(tree, inventory, slot, take(extension, slot))
+        extension = torch.where(reuse[:, None, None, None], state.extension, field[:, None])
     publish = ready & held & active[:, None]
     result = list(tree)
     result[C.INTENSION] = torch.where(publish[..., None, None], intension, tree[C.INTENSION])
@@ -166,13 +210,22 @@ def advance(before, tree, state, table, codes, active, *, weight=None, refresh=F
         torch.where(active[:, None], ready, state.ready))
 
 
-def root(state, tree):
+def graph_operand(tree, inventory, slot, cached):
+    from WffFrontier import take
+    from WffGraph import seed
+    leaf = take(tree[C.CHILDREN], slot)[:, 0] < 0
+    field = seed(take(tree[C.ROWS], slot), take(tree[C.TRUTH], slot).to(cached), inventory.occupied)
+    return torch.where(leaf[:, None, None], field, cached)
+
+
+def root(state, tree, inventory=None):
     """Both faces share this address and validity gate."""
     from WffFrontier import take
     slot = C.at(tree)
     live = (slot >= 0) & take(state.ready, slot.clamp_min(0))
+    field = state.extension[:, 0] if inventory is not None else take(state.extension, slot.clamp_min(0))
     return (take(state.intension, slot.clamp_min(0)) * live[:, None, None],
-            take(state.extension, slot.clamp_min(0)) * live[:, None, None], live)
+            field * live[:, None, None], live)
 
 
 def realize(owner, current, basis, extension, live):

@@ -116,7 +116,7 @@ def _products(table, block, field, weights):
     return torch.where(present[..., None, None], members, 1.).prod(1) * block.valid[:, None, None]
 
 
-def upper(owner, rows, evidence, percepts=None, *, geometric=False, present_only=False):
+def upper(owner, rows, evidence, percepts=None, *, geometric=False, present_only=False, codes=None):
     """Evaluate graded upper profiles using the live Sigma and Pi parameters."""
     from Layers import NotLayer, counted_lanes, lane_coefficients, signed_lanes
     store = owner._concept_allocator.layer(0)
@@ -142,7 +142,8 @@ def upper(owner, rows, evidence, percepts=None, *, geometric=False, present_only
             read = store.negation.chart(total) if reduced else store.negation.from_sums(total)
             field = torch.maximum(field, read)
 
-    codes = blocks(store, rows, field.device)
+    if codes is None:
+        codes = blocks(store, rows, field.device)
     if not codes:
         return field.reshape_as(evidence)
     values, shifts = store.values, store.contrary_adjustments

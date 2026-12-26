@@ -261,3 +261,77 @@ not one aggregate suite. Logs and profiles are locally retained under
 `output/benchmarks/item08-dual-rails/ordered/native-host-profile/`.
 Publishing this non-main checkpoint records unfinished work; it does not
 waive the full-suite, graph-parity, or speed requirements for integration.
+
+### Full graph execution as the word-tree unrolls
+
+The stored word-tree is the AST. Its rule addresses and ordered child links
+supply the instructions for both faces of each application. At descent, a
+grounded leaf activates its physical graph seat with its observed evidence.
+All other seats start at zero. Every extensional operand and result spans
+the full physical inventory, including dark locations. The execution path
+must avoid extracting named subsets, joining their coordinate lists, or
+calling `compose_extend` per application. Keep the named-set interpreter as
+an independent reference for tests.
+
+There are two distinct orders. The AST schedules applications by dependency
+level. Leaves are ready first. Freeze the current set of ready applications
+until each has published both faces, then admit the next level. Independent
+branches may share a batch. Retain left and right operand positions even
+when storage addresses or batch order differ. A unary chain can have several
+applications at a single conceptual order. The reference retains inorder
+visits and the native schedule can reorder independent, pure applications.
+
+Within a graph instruction, a structural ascent reads lower orders first
+and a descent reads higher orders first. Apply the live Sigma and Pi edge
+weights at each order to the corresponding activations on the full field.
+Keep the two operand readings independent throughout this pump. Each
+instruction combines its witnesses with the declared field operation.
+A graph read must leave learning accumulators and identity allocation to
+the enclosing sentence pump. A sign or truth readout uses its operand's
+evidence and attention. Guard LP measurement and biased collapse with the
+operand's applicability before alignment, so zero padding cannot light
+unrelated seats. Retired and unoccupied seats remain dark.
+
+At the root, the full field can drive this very descent directly. The
+independent projection comparison remains a diagnostic. A test should
+change a membership edge while keeping the leaf intensions fixed, observe
+a change at the root of a nested expression, and verify every other seat.
+The runtime may bound its loop by the maximum number of unfinished
+applications in any stream. Each productive step consumes one per live
+stream, and a stalled stream cannot acquire operands from another stream.
+The current MLX implementation reads this one scalar during execution.
+Recording a page must remain free of host reads. The speed threshold and
+zero warm rebuild requirement still apply.
+
+#### Full-field implementation and acceptance result
+
+The sentence path uses the structural upper and lower kernels in
+`CodeProjection` with a complete inventory and precomputed edge addresses.
+Both operands share one traversal as independent readings. The level barrier
+admits one ready instruction per stream per step. Independent streams run in
+parallel, while siblings within a stream currently run serially. Intermediate
+fields live inside a traversal. Only the completed root field crosses the
+descent boundary. An earlier attempt to carry all intermediate fields across
+descents exhausted the MPS memory limit. A changed tree can require replaying
+unchanged siblings to reconstruct their fields.
+
+The CPU selection passed 296/296, including real training replay, graph edge
+sensitivity, zero fill, and dependency order. The test receipt is
+`output/tests/20261225-182508-02da91/result.json`. The unmodified Metal gate
+completed all ten prewarm and ten replay bricks with zero replay rebuilds.
+The gate rejected 86.56 words/s against the 290.98 minimum. The integration
+target for this experiment is above 300 words/s. Keep this implementation
+experimental. Timings use total words divided by total seconds in each window.
+
+| Replay bricks (one-based) | Words | Seconds | Words/s |
+| --- | ---: | ---: | ---: |
+| 2–10 (official) | 8,859 | 102.343 | 86.56 |
+| 4–10 | 6,893 | 79.608 | 86.59 |
+| 5–10 | 5,896 | 68.011 | 86.69 |
+
+Local receipts are in `output/benchmarks/item08-dual-rails/full-graph/`.
+The earlier runtime-bound code-coordinate experiment reached 106.53 words/s
+on the same gate. A competing workload was reported during benchmarking.
+These runs cannot isolate the cost of full-field execution or establish
+which face dominates. The separate timing probe was stopped before scoring.
+No integration into main is proposed on the strength of these measurements.
