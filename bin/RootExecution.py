@@ -38,6 +38,23 @@ class RootRun(NamedTuple):
         return self.field.stored().with_tree(self.tree, identities)
 
 
+def _apply_intension(kernel, *operands):
+    from Intensions import Intension
+    width = operands[0].size(-1) // 2
+    layer = getattr(kernel, 'gl', kernel)
+    if getattr(layer, 'intension_negation', False):
+        return operands[0].reshape(*operands[0].shape[:-1], width, 2).flip(-1).flatten(-2)
+    pairs = tuple(Intension.from_packed(v.reshape(*v.shape[:-1], width, 2)) for v in operands)
+    batched = kernel(*(torch.cat((p.pos, p.neg), 0) for p in pairs))
+    made = Intension(*batched.chunk(2, 0))
+    return made.packed().flatten(-2)
+
+
+def _edge(values):
+    from Intensions import Intension, collapse_edge
+    return collapse_edge(Intension.from_packed(values.reshape(*values.shape[:-1], values.size(-1)//2, 2)))
+
+
 def _serial(table, masks, values, left, right):
     """Reference order: stream, physical node. No tick sees its own writes."""
     first, second = C.gather(values, left), C.gather(values, right)
@@ -55,9 +72,9 @@ def _serial(table, masks, values, left, right):
                 a = torch.where(run, first[b, n], .5)[None, None]
                 if arity == 2:
                     other = torch.where(run, second[b, n], .5)[None, None]
-                    made = kernel(a, other)
+                    made = _apply_intension(kernel, a, other)
                 else:
-                    made = kernel(a)
+                    made = _apply_intension(kernel, a)
                 point = torch.where(run, made[0, 0].to(point), point)
             row.append(point)
         results.append(torch.stack(row))
@@ -79,9 +96,9 @@ def _batched(table, masks, values, left, right, ordered):
             first = torch.where(mask[..., None], first_bank, .5)
             if arity == 2:
                 second = torch.where(mask[..., None], second_bank, .5)
-                made = kernel(first, second)
+                made = _apply_intension(kernel, first, second)
             else:
-                made = kernel(first)
+                made = _apply_intension(kernel, first)
             result = torch.where(mask[..., None], made.to(result), result)
         else:
             b, n = mask.nonzero(as_tuple=True)
@@ -92,9 +109,9 @@ def _batched(table, masks, values, left, right, ordered):
             if index in ordered:
                 # nonzero enumerates stream then physical node, just like
                 # the reference. Keep parameter reductions in that order.
-                made = torch.cat([kernel(*point) for point in zip(*(x.split(1) for x in args))])
+                made = torch.cat([_apply_intension(kernel, *point) for point in zip(*(x.split(1) for x in args))])
             else:
-                made = kernel(*args)
+                made = _apply_intension(kernel, *args)
             result = result.index_put((b, n), made[:, 0].to(result))
     return result
 
@@ -175,7 +192,7 @@ class RootExecutor:
             selected = roots >= 0
         if selected.shape != roots.shape or selected.dtype != torch.bool:
             raise ValueError("select root positions with a boolean mask")
-        values, rows = tree[C.BUFFER], tree[C.ROWS]
+        values, rows = tree[C.INTENSION].flatten(-2), tree[C.ROWS]
         operators, rules = tree[C.OPERATOR], tree[C.RULE]
         n = rows.shape[1]
         left, right = tree[C.CHILDREN].unbind(-1)
@@ -260,7 +277,10 @@ class RootExecutor:
             matched_nodes = torch.stack(matched).any(0) if matched else torch.zeros_like(under)
             eligible = ~multi | (under & ready_nodes & matched_nodes)
             result = list(tree)
-            result[C.BUFFER], _ = evaluate(language, tree, eligible=eligible)
+            from Intensions import collapse_edge
+            pair, computed = evaluate(language, tree, eligible=eligible, intensions=True)
+            result[C.INTENSION] = torch.where(computed[..., None, None], pair.packed(), tree[C.INTENSION])
+            result[C.BUFFER] = torch.where(computed[..., None], collapse_edge(pair), tree[C.BUFFER])
             evidence = C.gather(tree[C.TRUTH], index)
             positive = tree[C.ACTIVATIONS].gather(1, index)
             fallback = torch.stack((positive, torch.zeros_like(positive)), -1)
@@ -305,10 +325,12 @@ class RootExecutor:
             ready = complete
             history.append(RootTick(advance, torch.where(advance, operators, -1),
                                     torch.where(write, seat, -1), complete,
-                                    torch.where(complete[..., None], C.gather(values, index), 0.),
+                                    torch.where(complete[..., None], _edge(C.gather(values, index)), 0.),
                                     cost, field.symbols))
             if settle and not torch.compiler.is_compiling() and not bool((live & ~ready).any()):
                 break
         result = list(tree)
-        result[C.BUFFER] = values
+        applied = known & (torch.stack(matched).any(0) if matched else torch.zeros_like(known))
+        result[C.INTENSION] = torch.where(applied[..., None, None], values.reshape_as(tree[C.INTENSION]), tree[C.INTENSION])
+        result[C.BUFFER] = torch.where(applied[..., None], _edge(values), tree[C.BUFFER])
         return RootRun(field, tuple(result), ready, failed, costs, tuple(history))

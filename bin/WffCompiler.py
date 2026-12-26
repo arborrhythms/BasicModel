@@ -152,7 +152,7 @@ def evaluate(request: Request, state: State, codes, capacity, pool=None, scorer=
                             orders, scorer, private, reachable, superposition)
     # A bind without an identity writer passes through both operand lanes.
     project = tree[C.RULE] == rule_id('project')
-    f = Formula(links, op, tree[C.RULE] == rule_id('not'), valid, values, generation,
+    f = Formula(links, op, ((tree[C.RULE] == rule_id('not')) | (tree[C.RULE] == rule_id('is_not'))), valid, values, generation,
                 None if composer is None else composer.weight, (binding | project) if temporal is None else project)
     address = Address(target, generation)
     if (temporal is None and composer is not None and not torch.compiler.is_compiling()
@@ -235,7 +235,7 @@ def serial(before, tree, state, node, codes, composer=None):
     held = C.held(tree)
     changed = (links != before[C.CHILDREN]).any(-1) | (tree[C.RULE] != before[C.RULE])
     changed |= (tree[C.ROWS] != before[C.ROWS]) | (tree[C.TIMELINE] != before[C.TIMELINE])
-    changed |= (tree[C.BUFFER] != before[C.BUFFER]).any(-1) | (tree[C.TRUTH] != before[C.TRUTH]).any(-1)
+    changed |= (tree[C.INTENSION] != before[C.INTENSION]).any((-1, -2)) | (tree[C.TRUTH] != before[C.TRUTH]).any(-1)
     dirty = (BindSymbolLinks.closure(links).bool() & changed[:, None]).any(-1)
     leaf = held & (links[..., 0] < 0)
     values = tree[C.BUFFER].clamp(0, 1)[..., None] * tree[C.TRUTH][:, :, None, :]
@@ -246,7 +246,7 @@ def serial(before, tree, state, node, codes, composer=None):
     op = torch.nn.functional.pad(basis[tree[C.ROWS].clamp(0, len(basis)-1)], (0, width-basis.size(1)))
     rule = tree[C.RULE]
     passthrough = (rule == rule_id('bind')) | (rule == rule_id('project'))
-    formula = Formula(links, op, rule == rule_id('not'), held, values, cache.generation,
+    formula = Formula(links, op, ((rule == rule_id('not')) | (rule == rule_id('is_not'))), held, values, cache.generation,
                       None if composer is None else composer.weight, passthrough)
     ready, values, _ = incremental(formula, node.clamp_min(0), node >= 0, ready, values)
     return state._replace(cache=Cache(values, ready, cache.generation))

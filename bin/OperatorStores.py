@@ -70,8 +70,9 @@ class OperatorStores:
     def _value(self, back):
         tree = self._held()
         node = STMChunks.at(tree, back)
-        value = STMChunks.gather(tree[STMChunks.BUFFER], node.clamp_min(0)[:, None])[:, 0]
-        return torch.where((node >= 0)[:, None], value, 0.), node >= 0
+        from Intensions import Intension
+        value = STMChunks.gather(tree[STMChunks.INTENSION], node.clamp_min(0)[:, None])[:, 0]
+        return Intension.from_packed(torch.where((node >= 0)[:, None, None], value, 0.)), node >= 0
 
     def end(self):
         """``[B, D]``: the value at the end of the vine (zeros where the vine
@@ -95,12 +96,15 @@ class OperatorStores:
         place of the two entries it read, a unary rule rewrites the entry it
         read, swap exchanges the sides of the binary node its value matches
         (:meth:`STMChunks.apply_choice`)."""
+        from Intensions import positive, collapse_edge
+        pair = positive(value)
+        value = collapse_edge(pair)
         tree = self._held()
         rows = self.rows & present
         like = tree[STMChunks.DEPTH]
         choice = SimpleNamespace(
             applied=rows, kind=torch.full_like(like, int(kind)), position=torch.zeros_like(like),
-            candidate=value, order=None,
+            candidate=value, candidate_intension=pair.packed(), order=None,
             head_role=None if head_role is None else torch.full_like(like, int(head_role)),
             stack_arity=torch.full_like(like, int(arity)), identity=None, chunk=None, operator=operator)
         if truth_action is not None:

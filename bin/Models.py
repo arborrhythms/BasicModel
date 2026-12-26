@@ -10160,7 +10160,44 @@ class BasicModel(BaseModel):
             # Dense event synthesis has no native identity carrier. Its
             # signed event coordinates retain their linear conditioning law.
             conditioned = answer + shift
-        return torch.where(role[..., None].bool(), conditioned, answer)
+        result = torch.where(role[..., None].bool(), conditioned, answer)
+        if not torch.compiler.is_compiling():
+            gather_idx = root[:, None, None].expand(-1, 1, answer.shape[-1])
+            self._last_conditioner_read = (
+                module,
+                context.detach(),
+                answer.detach().gather(1, gather_idx).squeeze(1),
+                delta.detach(),
+                identity,
+            )
+        return result
+
+    @torch.no_grad()
+    def _teach_conditioner(self, optimizer, construction, costs, mask):
+        """Local chart-space residual write for ``_question_conditioner`` from supervised answer error."""
+        saved = getattr(self, '_last_conditioner_read', None)
+        self._last_conditioner_read = None
+        if saved is None or construction is None or not getattr(optimizer, 'active', False):
+            return
+        module, context, before_root, delta, _identity = saved
+        if module is None or context is None or not torch.is_tensor(costs):
+            return
+        live = mask.to(device=context.device, dtype=torch.bool)
+        if live.shape[0] != context.shape[0] or not live.any():
+            return
+        scale = costs.detach().reshape(-1).to(delta).clamp(0., 1.)
+        if scale.shape[0] != context.shape[0]:
+            return
+        # SignedSigmaMap emits an unbounded chart-space shift. Compute the
+        # residual directly in chart space so boundary squashing at 0 or 1
+        # cannot starve the update, and handle zero-initialized weights cleanly.
+        has_delta = delta.abs().sum(-1, keepdim=True) > 0
+        err = torch.where(has_delta, -scale[:, None] * delta, scale[:, None] * (1. - 2. * before_root.to(delta)))
+        err = err * live[:, None].to(err)
+        ctx = context.detach().to(err)
+        denom = ctx.square().sum(-1, keepdim=True).clamp_min(1.)
+        step = (err / denom).T @ ctx
+        optimizer.answer(module.weight, step.to(module.weight))
 
     def _check_recall_batch(self, batch=None):
         """Recall scratch cannot silently change which batch rows it represents."""
@@ -16019,6 +16056,8 @@ class BasicModel(BaseModel):
                         from Output import teach_intensity
                         teach_intensity(self, optimizer, self._last_answer_construction,
                                         self._answer_target_texts, _answer_mask)
+                        self._teach_conditioner(optimizer, self._last_answer_construction,
+                                                costs, _answer_mask)
                     output_errors.error('answer.pyramid', costs, 1., mask=_answer_mask,
                         category='prediction', objective='output')
                     output_weight = 1.0

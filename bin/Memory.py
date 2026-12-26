@@ -83,6 +83,7 @@ class STMFlatView(NamedTuple):
     region: torch.Tensor = None
     phase: torch.Tensor = None
     negated: torch.Tensor = None
+    rails: torch.Tensor = None
 
     @property
     def logic(self):
@@ -99,8 +100,8 @@ class STMChunks:
     """Functional operations over each row's STM tree.
 
     Each stream holds a bounded ordered array of temporary symbol indices.
-    ROOTS indexes MTM's functional tree bank. BUFFER is the bank's only
-    differentiable node value table. Positions are derived on demand from
+    ROOTS indexes MTM's functional tree bank. INTENSION keeps POS/NEG;
+    BUFFER is its collapsed single-vector graph view. Positions are derived on demand from
     the root array. CHILDREN holds ordered links in that
     bank, even when several applications refer to the same operand.
     The head is used by dequeue and remember. Grammar reductions work
@@ -143,7 +144,8 @@ class STMChunks:
     STATE = 26  # OA (t,f), FA (t,f); independent of wordline PHASE.
     NEGATED = 27  # Cached syntax orientation for Boolean tie bias.
     # Optional read-only columns in a WFF round. Not checkpoint fields.
-    TYPES, REACH, IDEA, READY = 28, 29, 30, 31
+    INTENSION = 28  # [B, nodes, D, 2], POS/NEG independent of TRUTH.
+    TYPES, REACH, IDEA, READY = 29, 30, 31, 32
     OCCURRENCE, SYMBOL, RELATION = OCCURRENCE, SYMBOL, RELATION
     IDENTITY_REF, ACTION = 4, 5
     FIELDS =('buffer', 'depth', 'rule', 'block_ends', 'concept_rows',
@@ -151,14 +153,14 @@ class STMChunks:
               'reserved', 'chunk_read', 'chunk_where', 'chunk_when', 'chunk_truth',
               'chunk_heads', 'chunk_percepts', 'chunk_percept_activity',
               'chunk_children', 'chunk_named', 'chunk_vine',
-              'chunk_operator', 'chunk_phase', 'chunk_recency', 'chunk_remembered', 'chunk_region', 'chunk_scope', 'chunk_state', 'chunk_negated')
+              'chunk_operator', 'chunk_phase', 'chunk_recency', 'chunk_remembered', 'chunk_region', 'chunk_scope', 'chunk_state', 'chunk_negated', 'chunk_intension')
     # Partition of batched STM fields into Idea (content/metadata) and
     # Relation (tree topology, vine stack, and relational structure) tensors.
     IDEA_FIELDS = ('buffer', 'rule', 'block_ends', 'concept_rows',
                    'concept_activations', 'chunk_identity', 'chunk_timeline',
                    'chunk_where', 'chunk_when', 'chunk_truth', 'chunk_percepts',
                    'chunk_percept_activity', 'chunk_named', 'chunk_operator',
-                   'chunk_phase', 'chunk_recency', 'chunk_remembered', 'chunk_region', 'chunk_scope', 'chunk_state', 'chunk_negated')
+                   'chunk_phase', 'chunk_recency', 'chunk_remembered', 'chunk_region', 'chunk_scope', 'chunk_state', 'chunk_negated', 'chunk_intension')
     RELATION_FIELDS = ('chunk_refs', 'chunk_heads', 'chunk_children', 'reserved',
                        'chunk_read', 'chunk_vine', 'depth')
     M0_FIELDS = IDEA_FIELDS
@@ -201,7 +203,7 @@ class STMChunks:
                 longs(fill=-1),
                 floats((PHASE_WIRES,)),
                 floats(),
-                longs(), longs((2,)), torch.cat((longs((1,)), longs((1,), -1), longs((12,))), -1), floats((4,)), longs())
+                longs(), longs((2,)), torch.cat((longs((1,)), longs((1,), -1), longs((12,))), -1), floats((4,)), longs(), floats((int(width), 2)))
 
     @staticmethod
     def upgrade(state):
@@ -211,7 +213,10 @@ class STMChunks:
             perception = state[STMChunks.TRUTH]
             held = STMChunks.held(state)
             evidence = node_state(perception) * held[..., None]
-            return (*state, evidence, torch.zeros_like(state[STMChunks.ROWS]))
+            state = (*state, evidence, torch.zeros_like(state[STMChunks.ROWS]))
+        if len(state) == 28:
+            from Intensions import positive
+            state = (*state, positive(state[STMChunks.BUFFER]).packed())
         return state
 
     @staticmethod
@@ -624,9 +629,9 @@ class STMChunks:
         if rule >= 0:
             rule_val = torch.full_like(conj, int(rule))
             result[STMChunks.RULE] = STMChunks.write(state[STMChunks.RULE], conj, rule_val, live)
-        l_buf = STMChunks.gather(state[STMChunks.BUFFER], left.clamp_min(0)[:, None])[:, 0]
-        r_buf = STMChunks.gather(state[STMChunks.BUFFER], right.clamp_min(0)[:, None])[:, 0]
-        result[STMChunks.BUFFER] = STMChunks.write(state[STMChunks.BUFFER], conj, 0.5 * (l_buf + r_buf), live)
+        l_buf = STMChunks.gather(state[STMChunks.INTENSION], left.clamp_min(0)[:, None])[:, 0]
+        r_buf = STMChunks.gather(state[STMChunks.INTENSION], right.clamp_min(0)[:, None])[:, 0]
+        result = STMChunks.put(result, conj, {STMChunks.INTENSION: 0.5 * (l_buf + r_buf)}, live)
         l_truth = STMChunks.gather(state[STMChunks.TRUTH], left.clamp_min(0)[:, None])[:, 0]
         r_truth = STMChunks.gather(state[STMChunks.TRUTH], right.clamp_min(0)[:, None])[:, 0]
         c_truth = torch.stack((torch.minimum(l_truth[:, 0], r_truth[:, 0]),
@@ -841,8 +846,7 @@ class STMChunks:
             state, node = STMChunks.allocate_chunk(state, take)
             result = list(state)
             result[STMChunks.ROOTS] = STMChunks.write(STMChunks.vine(state), depth, node, take)
-            result[STMChunks.BUFFER] = STMChunks.write(state[STMChunks.BUFFER], node,
-                                                       value.to(state[STMChunks.BUFFER]), take)
+            result = STMChunks.put(result, node, {STMChunks.BUFFER: value.to(state[STMChunks.BUFFER])}, take)
             if split_state is not None and len(result) > STMChunks.PHASE:
                 result[STMChunks.PHASE] = STMChunks.write(result[STMChunks.PHASE], node, split_state, take)
             result[STMChunks.DEPTH] = depth + take.long()
@@ -1121,7 +1125,19 @@ class STMChunks:
     @staticmethod
     def put(state, indices, members, gate):
         """Write each field's member at one node, ``members`` by field."""
+        from Intensions import Intension, positive, collapse_edge
         state = list(state)
+        members = dict(members)
+        if STMChunks.INTENSION in members:
+            if STMChunks.BUFFER not in members:
+                members[STMChunks.BUFFER] = collapse_edge(Intension.from_packed(members[STMChunks.INTENSION]))
+        elif STMChunks.BUFFER in members:
+            buf = members[STMChunks.BUFFER]
+            if isinstance(buf, Intension):
+                members[STMChunks.INTENSION] = buf.packed()
+                members[STMChunks.BUFFER] = collapse_edge(buf)
+            else:
+                members[STMChunks.INTENSION] = torch.stack((buf, torch.zeros_like(buf)), -1)
         if members:
             mask = STMChunks.seat(state[STMChunks.ROWS].shape[1], indices, gate)
             for field, member in members.items():
@@ -1212,6 +1228,12 @@ class STMChunks:
                 chunk_phase=None, node_state=None, replace_lowest_recency=False,
                 region=None, percepts=None, percept_activity=None):
         """Push one arrival at the end of the vine; optionally replace lowest-recency root when full."""
+        from Intensions import Intension, collapse_edge
+        if isinstance(value, Intension):
+            pair_packed = value.packed()
+            value = collapse_edge(value)
+        else:
+            pair_packed = torch.stack((value, torch.zeros_like(value)), -1)
         gate_b = gate.reshape(-1).bool()
         if replace_lowest_recency and len(state) > STMChunks.RECENCY:
             need_evict = gate_b & ~STMChunks.room(state) & (state[STMChunks.DEPTH] > 0)
@@ -1227,7 +1249,7 @@ class STMChunks:
                                              gate_b & (depth < STMChunks.entries(state)))
         active = index >= 0
         b = value.shape[0]
-        defaults = {STMChunks.BUFFER:value, STMChunks.ROWS:row,
+        defaults = {STMChunks.BUFFER:value, STMChunks.INTENSION:pair_packed, STMChunks.ROWS:row,
                     STMChunks.ACTIVATIONS:activation, STMChunks.REFS:refs, STMChunks.IDENTITY:identity,
                     STMChunks.TIMELINE:timeline, STMChunks.WHERE:where, STMChunks.WHEN:when, STMChunks.TRUTH:truth,
                     STMChunks.PHASE:chunk_phase, STMChunks.STATE:node_state, STMChunks.REGION:region,
@@ -1337,8 +1359,8 @@ class STMChunks:
         index = STMChunks.at(state)
         gate = gate.reshape(-1).bool() & (index >= 0) & (row.reshape(-1) >= 0)
         result = list(state)
-        for field, member in ((STMChunks.BUFFER,value), (STMChunks.ROWS,row), (STMChunks.RULE,torch.full_like(row, -1)), (STMChunks.ACTIVATIONS,activation)):
-            result[field] = STMChunks.write(state[field], index, member.reshape(value.shape[0], *state[field].shape[2:]), gate)
+        result = STMChunks.put(result, index, {STMChunks.BUFFER: value, STMChunks.ROWS: row,
+            STMChunks.RULE: torch.full_like(row, -1), STMChunks.ACTIVATIONS: activation}, gate)
         return tuple(result)
 
 
@@ -1365,9 +1387,8 @@ class STMChunks:
         cut[STMChunks.CHILDREN] = STMChunks.write(
             state[STMChunks.CHILDREN], top, top.new_full((len(top), 2), -1), active)
         result = list(STMChunks.clear(tuple(cut), active[:, None] & STMChunks.held(state) & (positions != top[:, None])))
-        for field, member in ((STMChunks.REFS,refs), (STMChunks.BUFFER,value), (STMChunks.WHEN,when)):
-            if member is not None:
-                result[field] = STMChunks.write(result[field], top, member, active)
+        result = STMChunks.put(result, top, {field: member for field, member in
+            ((STMChunks.REFS,refs), (STMChunks.BUFFER,value), (STMChunks.WHEN,when)) if member is not None}, active)
         return STMChunks.read(tuple(result), top, active)
 
 
@@ -1512,7 +1533,7 @@ class STMChunks:
                      torch.stack((valid, valid), -1))
         result = list(state)
         # What this application states itself is written below, once.
-        stated = (STMChunks.CHILDREN, STMChunks.BUFFER, STMChunks.OPERATOR, STMChunks.ROWS,
+        stated = (STMChunks.CHILDREN, STMChunks.BUFFER, STMChunks.INTENSION, STMChunks.OPERATOR, STMChunks.ROWS,
                   STMChunks.ACTIVATIONS, STMChunks.RULE, STMChunks.REMEMBERED)
         origin = source.clamp_min(0)[:, None]
         result = STMChunks.put(state, node, {
@@ -1564,7 +1585,16 @@ class STMChunks:
         if seat is None:
             seat = torch.full_like(newest, -1)
         none = torch.full_like(node, -1)
+        from Intensions import positive
+        candidate_intension = getattr(choice, 'candidate_intension', None)
+        if candidate_intension is None:
+            candidate_intension = positive(choice.candidate).packed()
+            if truth_action is not None:
+                source_pair = STMChunks.gather(state[STMChunks.INTENSION], source.clamp_min(0))
+                candidate_intension = torch.where((unary & negating)[:, None, None],
+                                                  source_pair.flip(-1), candidate_intension)
         result = STMChunks.put(result, target, {
+            STMChunks.INTENSION: candidate_intension,
             STMChunks.CHILDREN: children, STMChunks.REMEMBERED: torch.zeros_like(node),
             STMChunks.BUFFER: choice.candidate, STMChunks.OPERATOR: none if operator is None else operator,
             STMChunks.RULE: none if contract is None else contract, STMChunks.ROWS: seat,
@@ -1600,7 +1630,7 @@ class STMChunks:
         result[STMChunks.CHILDREN] = STMChunks.write(result[STMChunks.CHILDREN], swapped, sides.flip(-1), transpose)
         swapped_value = getattr(choice, 'swapped_value', None)
         if swapped_value is not None:
-            result[STMChunks.BUFFER] = STMChunks.write(result[STMChunks.BUFFER], swapped, swapped_value, transpose)
+            result = STMChunks.put(result, swapped, {STMChunks.BUFFER: swapped_value}, transpose)
         return tuple(result)
 
 
@@ -2343,6 +2373,8 @@ class Memory(MemoryStore, nn.Module):
             return torch.arange(len(self),device=self.slots.device)
 
         def _fit(self, value):
+            from Intensions import collapse_edge
+            value = collapse_edge(value)
             if value is None:
                 return self.slots.new_zeros(self.nDim)
             value=value.reshape(-1).to(self.slots)
@@ -4336,6 +4368,8 @@ class ShortTermMemory(Memory, Layer):
             raise ValueError('STM buffer cannot resize after construction')
         full = value if self._active_batch == self._init_batch else torch.cat((value, self._live_buffer[self._active_batch:].to(value)), 0)
         self._assign_live(self, '_live_buffer', full)
+        from Intensions import positive
+        self._assign_live(self, '_live_chunk_intension', positive(full).packed())
 
     @property
     def _depth(self):
@@ -4350,6 +4384,8 @@ class ShortTermMemory(Memory, Layer):
         slots = torch.arange(self.capacity, device=depth.device)
         roots = (depth[:, None] - 1 - slots).clamp_min(-1)
         self._set_member('chunk_vine', roots)
+        from Intensions import positive
+        self._set_member('chunk_intension', positive(self._buffer).packed())
         self._depth = depth
 
     def configure_inventory(self, caps):

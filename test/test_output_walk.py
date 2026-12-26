@@ -527,7 +527,6 @@ def test_question_conditioner_joins_the_local_session_at_both_widths(eager_readi
         m.symbolSpace.soft_reset()
 
 
-@pytest.mark.xfail(reason='goal: local learning has no writer for the question conditioner (todo.md, raised to Gemini 2026-12-23)')
 def test_question_conditioner_is_taught_by_supervised_answers(eager_reading):
     """The width the answer path uses learns from supervised answers. It is
     the consumer of the question (``_question_conditioner``): a conditioner

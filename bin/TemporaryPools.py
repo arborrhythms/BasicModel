@@ -76,7 +76,7 @@ class TreeSymbols(NamedTuple):
             concept=g[C.ROWS], identity=g[C.IDENTITY], activity=g[C.ACTIVATIONS],
             where=g[C.WHERE], when=g[C.WHEN], valid=self.held,
             children=self.children, refs=g[C.REFS], op=g[C.OPERATOR], vine=self.roots,
-            depth=g[C.DEPTH], state=g[C.STATE], phase=g[C.PHASE], negated=g[C.NEGATED], recency=g[C.RECENCY],
+            depth=g[C.DEPTH], state=g[C.STATE], phase=g[C.PHASE], negated=g[C.NEGATED], rails=g[C.INTENSION], recency=g[C.RECENCY],
             remembered=g[C.REMEMBERED], region=g[C.REGION])
 
     def detached(self):

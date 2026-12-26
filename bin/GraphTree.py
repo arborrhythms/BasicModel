@@ -22,6 +22,7 @@ class Attachment(NamedTuple):
     identity: torch.Tensor | None = None
     chunk: None = None
     truth_action: torch.Tensor | None = None
+    candidate_intension: torch.Tensor = None
 
 
 def highlight(owner, current, tree, node):
@@ -193,22 +194,32 @@ def _attach_tree(model, chooser, rule, column, before, lang, contracts):
     # Carry the grammatical head until the next ascent reads this node.
     source = torch.where(binary & ~bind & (head != 2), C.at(before, 1), top)
     value = C.gather(before[C.BUFFER], source.clamp_min(0))
+    rails = C.gather(before[C.INTENSION], source.clamp_min(0))
     # A modifier conditions the head. Its occurrence can be a noun or
     # an event phase. No extra case table or grammar network is needed.
     from Language import ModifierLayer
     modifier = binary & lookup(journal.binary[:, 8]).bool()
+    from Intensions import Intension, collapse_edge
     restricted = value
     if not getattr(model, 'parallel_wff', False):
-        test = C.gather(before[C.BUFFER], top.clamp_min(0))
-        restricted = ModifierLayer.restrict(value, test)
-        value = torch.where(modifier[:, None], restricted, value)
+        test_rails = C.gather(before[C.INTENSION], top.clamp_min(0))
+        restricted_rails = ModifierLayer.restrict(
+            rails.transpose(-1, -2), test_rails.transpose(-1, -2)
+        ).transpose(-1, -2)
+        restricted = collapse_edge(Intension.from_packed(restricted_rails))
+        rails = torch.where(modifier[:, None, None], restricted_rails, rails)
+    from FieldLogic import TRUTH_ACTION
+    truth_action = torch.where(binary, 0, lookup(journal.unary[:, 10]))
+    negate = (truth_action == TRUTH_ACTION['not']) | (truth_action == TRUTH_ACTION['is_not'])
+    rails = torch.where(negate[:, None, None], rails.flip(-1), rails)
+    value = collapse_edge(Intension.from_packed(rails))
     contract = None
     if getattr(language, '_typed_orders', False):
         contract = torch.where(binary, lookup(language._binary_contracts), lookup(language._unary_contracts))
     action = torch.where(binary, local, (before[C.BUFFER].size(1)-1) * chooser.r_reduce + local)
     choice = Attachment(kind, local, torch.zeros_like(rule), arity, attempted, ready,
                         action, op, row, target, head, value, contract,
-                        truth_action=torch.where(binary, 0, lookup(journal.unary[:, 10])))
+                        truth_action=truth_action, candidate_intension=rails)
     # A bind keeps the identity chosen at intake, independently of the
     # semantic row that the next ascent will write into its new node.
     if not getattr(model, 'parallel_wff', False):
@@ -278,7 +289,12 @@ def finish(model, grammar, node, place, ascent, seed):
     truth = torch.where(readout[:, None], old_truth, peak.evidence)
     evidence_state = torch.cat((torch.where(readout[:, None], old_state[..., :2], peak.evidence),
                                 old_state[..., 2:]), -1)
-    tree = C.put(tree, node, {C.ROWS: peak.row, C.BUFFER: value, C.TRUTH: truth,
+    old_rails = C.gather(tree[C.INTENSION], node.clamp_min(0))
+    old_buf = C.gather(tree[C.BUFFER], node.clamp_min(0))
+    composed = C.gather(tree[C.CHILDREN], node.clamp_min(0))[..., 0] >= 0
+    rails = torch.where(composed[:, None, None], old_rails, torch.stack((value, torch.zeros_like(value)), -1))
+    buf = torch.where(composed[:, None], old_buf, value)
+    tree = C.put(tree, node, {C.ROWS: peak.row, C.BUFFER: buf, C.INTENSION: rails, C.TRUTH: truth,
                               C.STATE: evidence_state,
                               C.ACTIVATIONS: peak.evidence.sum(-1)}, (node >= 0) & (peak.row >= 0))
     return (*grammar[:2], (tuple(tree), lang, feedback), *grammar[3:])

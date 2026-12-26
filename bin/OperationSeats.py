@@ -24,7 +24,7 @@ WFF_OPERATORS = frozenset((
     'overlap', 'underlap', 'complement', 'connected',
     'part', 'whole',
     'internalIdentity', 'externalIdentity', 'referentialIdentity',
-    'implies', 'modifier', 'surface', 'project',
+    'implies', 'modifier', 'surface', 'marker', 'project',
     'equal', 'generic', 'assertPart', 'boundary',
     'is-a', 'has-a', 'define',
     'nothing', 'everything',
@@ -40,7 +40,7 @@ THINKING_OPERATORS = frozenset((
     'measure', 'infer', 'inferBackward', 'intuit',
     'noun', 'verb',
     'look', 'enqueue', 'dequeue', 'apply', 'swap',
-    'pending', 'marker',
+    'pending',
     'remember', 'recall', 'bind',
     'act', 'done',
 ))
