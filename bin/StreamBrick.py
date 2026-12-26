@@ -73,6 +73,7 @@ class LaneStreamPlan(NamedTuple):
     document_end: torch.Tensor | None = None
     latest_start: torch.Tensor | None = None
     rounds_per_unit: int = 4
+    wave_rounds: tuple[int, ...] = ()
 
     def to(self, device) -> LaneStreamPlan:
         """Move tensor fields to ``device`` if needed."""
@@ -86,7 +87,7 @@ class LaneStreamPlan(NamedTuple):
             self.target,
             self.max_packed, self.max_words, self.max_occurrences, self.round_bound, self.refill_until,
             None if self.document_end is None else self.document_end.to(device),
-            None if self.latest_start is None else self.latest_start.to(device), self.rounds_per_unit,
+            None if self.latest_start is None else self.latest_start.to(device), self.rounds_per_unit, self.wave_rounds,
         )
 
 
@@ -138,7 +139,7 @@ def packed_horizon(widths, caps, ceiling, cutoff=0):
 
 
 def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attention_budget=None,
-                           ring=False, pack_drain=False, rounds_per_unit=4) -> LaneStreamPlan:
+                           ring=False, pack_drain=False, rounds_per_unit=4, waves=False) -> LaneStreamPlan:
     """Compute word-index ``[starts, ends)`` spans aligned to the live unit tiler."""
     import Meronomy
 
@@ -249,8 +250,20 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attent
         # Tighten execution only. Do not move the admission cut, which
         # would change the consumed prefix or the weight version.
         bound = last_possible_finish(caps, bound, refill_until if brick.rounds_per_commit else 0)
+    wave_rounds = ()
+    if waves and attention_budget:
+        if not ring:
+            caps = [[min(attention_budget, rounds_per_unit * n + 8) for n in row] for row in widths]
+            documents = torch.tensor([row + [False]*(S-len(row)) for row in brick.lane_hard_eos],
+                                     dtype=torch.bool)
+        if brick.rounds_per_commit and latest_start is None:
+            latest_start = torch.full_like(starts, refill_until - 1)
+        # A barrier costs the longest sentence in each column, which can
+        # belong to a different lane in every wave.
+        wave_rounds = tuple(max(row[k] for row in caps if k < len(row)) for k in range(S))
+        bound = sum(wave_rounds)
     return LaneStreamPlan(
-        starts=starts,
+        wave_rounds=wave_rounds, starts=starts,
         ends=ends,
         count=counts,
         stops_brick=stops_brick,

@@ -117,6 +117,17 @@ class SentenceProducer:
         brick = self.cursor.sentence_stream_brick(self.depth, **self.bounds)
         if brick is None:
             return
+        # Keep the source cursor and total byte/word capacity of each lane.
+        # Only independent sentences may move between length buckets.
+        count = self.bounds.get("word_counter")
+        if count is not None and getattr(self.cursor, "document_ids", None) is None:
+            for i, row in enumerate(brick.lane_texts):
+                if len(row) > 1 and all(brick.lane_hard_eos[i]):
+                    order = sorted(range(len(row)), key=lambda j: count(row[j]))
+                    brick.lane_texts[i] = [row[j] for j in order]
+                    brick.lane_sources[i] = [brick.lane_sources[i][j] for j in order]
+                    if brick.joined_texts:
+                        brick.joined_texts[i] = brick.separator.join(brick.lane_texts[i])
         texts = [text for lane in brick.lane_texts for text in lane + ['']*(self.depth-len(lane))]
         delivery = self.workers.submit(texts) if self.workers else texts
         self.pending = brick, delivery, self.cursor.cursor_state()

@@ -435,7 +435,8 @@ def test_stream_brick_transition_and_segment_remaining_aot_fullgraph():
     assert ref[8].tolist() == [[3, 2, 1, 2, 1, 0], [3, 2, 1, 0, 0, 0]]
 
 
-def test_stream_brick_per_sentence_budget_forces_rollover(monkeypatch, tmp_path):
+@pytest.mark.parametrize("handoff", [False, True])
+def test_stream_brick_per_sentence_budget_forces_rollover(monkeypatch, tmp_path, handoff):
     """Lanes that exhaust per-sentence round budget still close and roll over."""
     from pathlib import Path
     from Assessment import begin_echo_lesson
@@ -468,7 +469,35 @@ def test_stream_brick_per_sentence_budget_forces_rollover(monkeypatch, tmp_path)
         _install_space_cut(monkeypatch, model)
         model._stm_reducer().chooser.temperature = 0.0
         model.inputSpace.data.train_input = list(texts)
-        ds = SentenceStreamDataset(texts, 2)
+        ds = SentenceStreamDataset(texts, 2, document_ids=[0, 0, 1, 2] if handoff else None)
+        import WffExecution
+        from SentenceAttends import Attends
+        from Memory import STMChunks as C
+        from WffFrontier import take
+        calls, arrivals = [], []
+        execute, read = WffExecution.advance, Attends._pump_up
+
+        def observe(*args, **kwargs):
+            calls.append(args[5].clone())
+            return execute(*args, **kwargs)
+
+        def marked_root(state, tree, inventory):
+            # A distinctive completed meaning, independent of the sampled syntax.
+            pair = torch.full_like(state.intension[:, 0], .25)
+            pair[..., 1] = .75
+            return pair, torch.full_like(state.extension[:, 0], .625), torch.ones_like(calls[-1])
+
+        def inspect(self, state, rounds, inputs, carry, tree, live, sent_idx, active, *args, **kwargs):
+            if len(calls) == 1 and not arrivals:
+                top = C.at(tree)
+                arrivals.append((top.clone(), take(tree[C.INTENSION], top.clamp_min(0)).clone(),
+                                 inputs.current.clone(), sent_idx.clone()))
+            return read(self, state, rounds, inputs, carry, tree, live, sent_idx, active, *args, **kwargs)
+
+        monkeypatch.setattr(WffExecution, 'advance', observe)
+        if handoff:
+            monkeypatch.setattr(WffExecution, 'root', marked_root)
+            monkeypatch.setattr(Attends, '_pump_up', inspect)
         # A brick admits a sentence only if it can end by 5/8 of the brick's
         # horizon and an eighth of a budget (``refill_deadline``, 0c936c264f).
         # Two sentences of 12 rounds need 24; a brick two deep allows 20, a
@@ -519,6 +548,13 @@ def test_stream_brick_per_sentence_budget_forces_rollover(monkeypatch, tmp_path)
 
         monkeypatch.setattr(InputWorkers.SentenceProducer, 'publish', spy_publish)
         model.runEpoch(optimizer=opt, batchSize=2, split='train', max_batches=1)
+        assert [active.tolist() for active in calls] == [[True, True], [True, True]]
+        if handoff:
+            (top, pair, graph, index), = arrivals
+            assert index.tolist() == [1, 1]
+            assert top[0] >= 0 and top[1] == -1
+            assert (pair[0, :, 0] == .25).all() and (pair[0, :, 1] == .75).all()
+            assert (graph[0] == .625).all() and (graph[1] == 0).all()
         assert seen_completed == [[2, 2]]
         assert ds._stream_steps == [2, 2]
     finally:
@@ -579,3 +615,23 @@ def test_stream_brick_rollover_emits_zero_sentence_attends_host_reads(monkeypatc
         assert sum(model._last_stream_completed or ()) >= 2
     finally:
         model.End()
+
+
+def test_wave_packing_preserves_lane_sources_and_counts_padding():
+    from InputWorkers import SentenceProducer
+    from StreamBrick import build_lane_stream_plan
+    texts = ['aaa', 'a', 'bb', 'cccc']
+    for documents, sources, durations in (
+            (None, [[1, 0], [2, 3]], (16, 24)),
+            ([1, 1, 2, 2], [[0, 1], [2, 3]], (20, 24))):
+        dataset = SentenceStreamDataset(texts, 2, document_ids=documents)
+        producer = SentenceProducer(dataset, 2, None, None, word_counter=len, attention_budget=64)
+        producer.fill()
+        brick, rows, _ = producer.pending
+        assert brick.lane_sources == sources
+        assert rows == [texts[i] for lane in sources for i in lane]
+        plan = build_lane_stream_plan(brick, ring=True, waves=True, attention_budget=64,
+                                      unit_span_fn=lambda raw: [(i, i+1) for i in range(len(raw))])
+        assert plan.wave_rounds == durations
+        assert plan.round_bound == sum(durations)
+        assert plan.count.tolist() == [2, 2]

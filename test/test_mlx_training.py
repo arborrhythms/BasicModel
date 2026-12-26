@@ -452,7 +452,9 @@ def _training_probe(directory, budget):
         model._mlx_runtime = execute
         with accelerator_rules():
             model.runEpoch(optimizer=model._optimizer, batchSize=1, split='train', max_batches=2)
-        assert len(calls) == (2 if backend == 'mlx' else 0)
+        # Each brick admits two waves. A one-tick opener runs eagerly.
+        scans = 2 if budget == 1 else 4
+        assert len(calls) == (scans if backend == 'mlx' else 0)
         if mode == 'mlx':
             engine.save(catalog)
         if mode == 'indexed':

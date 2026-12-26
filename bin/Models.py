@@ -17438,7 +17438,7 @@ class BasicModel(BaseModel):
                         rows = workers.submit(brick.joined_texts) if workers else brick.joined_texts
                         admit_stage(self, ds, brick.all_sources)
                     plan = build_lane_stream_plan(brick, unit_span_fn=self.inputSpace._unit_span_fn,
-                                                  attention_budget=self.attention_budget, ring=ring_training,
+                                                  attention_budget=self.attention_budget, ring=ring_training, waves=True,
                                                   rounds_per_unit=self.rounds_per_unit,
                                                   pack_drain=getattr(self, 'pack_drain', False))
                     if replay is not None:

@@ -695,7 +695,7 @@ class Attention(nn.Module):
             eligible = eligible & (s.word_slots == walk._supplied(state)[:, None])
         peak = s.owner.select_concept(field, ascent[6], ascent[5], eligible,
                                       located=s.bank.native_width is not None)
-        cache = carry.wff if carry.wff is not None else (carry.compilation.cache if carry.compilation is not None else None)
+        cache = carry.compilation.cache if carry.compilation is not None else None
         snapshot_tree = WffCompiler.view(grammar[2][0], cache) if cache is not None else grammar[2][0]
         step = incoming.turn.expand_as(active) if stream_carry is None else stream_carry[-1]
         leaf = GraphPump.propose(walk, ascent, peak, snapshot_tree, arrive[0],

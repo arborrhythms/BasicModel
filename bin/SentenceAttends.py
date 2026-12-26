@@ -1601,7 +1601,7 @@ class Attends:
         from CodeProjection import blocks as structural_blocks
         joint_edges = structural_blocks(s.owner._concept_allocator.layer(0),
                                         range(inputs.current.size(1)), inputs.current.device)
-        opening = opening._replace(wff=WffExecution.start(grammar[2][0], inputs.current))
+        waves = stream_plan.wave_rounds if stream_plan is not None else ()
         inventory = Inventory.open(s.owner, inputs.current, s.codebook_w, grammar[2][0][STMChunks.BLOCK_ENDS])
         located = GraphPump.locate(self)
         if parallel or projecting:
@@ -1740,49 +1740,16 @@ class Attends:
                 return column.index_copy_(0, turn, value[None])
             return column.index_copy(0, turn, value[None])
 
-        def rollover(rounds, inputs, grammar, slots, buffer, stream_carry):
-            next_cur_live = None
-            if stream_carry is not None:
-                sent_idx, completed, lane_stopped, brick_stopping, lane_active_hist, lane_seg_hist, sent_rounds = stream_carry
-                active_lane = self.present & ~lane_stopped & ~rounds.closed
-                next_sent_rounds = sent_rounds + active_lane.long()
-                sent_limit = limits[lanes, sent_idx]
-                if stream_plan.refill_until:
-                    brick_stopping = brick_stopping | (rounds.turn >= stream_plan.refill_until)
-                (sent_idx, completed, lane_stopped, brick_stopping, can_advance, next_closed) = step_stream_state(
-                    self.present, rounds.closed, stream_plan, sent_idx, completed, lane_stopped, brick_stopping,
-                    sent_rounds=next_sent_rounds, sent_limit=sent_limit, turn=rounds.turn)
-                next_sent_rounds = torch.where(can_advance, next_sent_rounds.new_zeros(()), next_sent_rounds)
-                rounds = rounds._replace(closed=next_closed)
-                next_cur_live = current_live(sent_idx)
-                if fixed_schedule or bool(can_advance.any()):
-                    next_cur_own = (torch.where(window.occupied[lanes, sent_idx], s.base_own, 0.)
-                                    if window is not None and window.occupied is not None else
-                                    stream_active_own(s.base_own, s.occ_word_scope, next_cur_live))
-                    grammar = self._reset_lane_grammar(grammar, can_advance)
-                    slots = (
-                        torch.where(can_advance, -1, slots[0]),
-                        torch.where(can_advance, 0, slots[1]),
-                        slots[2],
-                    )
-                    buffer = self._reset_lane_buffer(buffer, can_advance)
-                    hard = None
-                    if stream_plan.document_end is not None:
-                        hard = document_reset(stream_plan.document_end, sent_idx, can_advance)
-                    inputs = self._reset_lane_inputs(inputs, can_advance, next_cur_own, hard)
-                    rounds = rounds._replace(seats=torch.where(can_advance[:, None], 0., rounds.seats))
-                next_turn = rounds.turn.reshape(1).clamp(0, budget)
-                next_active_row = (self.present & ~lane_stopped)[None]
-                next_seg_row = sent_idx[None]
-                if not fixed_schedule:
-                    lane_active_hist = lane_active_hist.index_copy_(0, next_turn, next_active_row)
-                    lane_seg_hist = lane_seg_hist.index_copy_(0, next_turn, next_seg_row)
-                else:
-                    lane_active_hist = lane_active_hist.index_copy(0, next_turn, next_active_row)
-                    lane_seg_hist = lane_seg_hist.index_copy(0, next_turn, next_seg_row)
-                stream_carry = (sent_idx, completed, lane_stopped, brick_stopping,
-                                lane_active_hist, lane_seg_hist, next_sent_rounds)
-            return rounds, inputs, grammar, slots, buffer, stream_carry, next_cur_live
+        def park_finished(rounds, streams):
+            """Hold each completed lane until the other lanes reach the barrier."""
+            index, completed, stopped, stopping, living, segments, elapsed = streams
+            elapsed = elapsed + (self.present & ~stopped & ~rounds.closed).long()
+            closed = rounds.closed | (elapsed >= limits[lanes, index])
+            turn = rounds.turn.reshape(1).clamp(0, budget)
+            living = living.index_copy(0, turn, (self.present & ~stopped & ~closed)[None])
+            segments = segments.index_copy(0, turn, index[None])
+            return rounds._replace(closed=closed), (index, completed, stopped, stopping,
+                                                   living, segments, elapsed)
 
         cortex = getattr(s.attention_network, 'cortex', None)
         routes = cortex.prepare_routes() if cortex is not None and cortex.incremental else None
@@ -2156,12 +2123,6 @@ class Attends:
                                                         active & legal.any(1), scheduled[11][4],
                                                         receipt=scheduled[11][5], options=options)
             slots = (word_at, closed + closing.long(), failed_ops)
-            # One semantic transaction before the shared descent, in every mode.
-            evaluated, joint = WffExecution.advance(previous_stm, grammar[2][0], carry.wff,
-                joint_rules, s.codebook_w, active,
-                graph=(s.owner, inventory), edges=joint_edges, refresh=self.model.training)
-            grammar = (*grammar[:2], (evaluated, *grammar[2][1:]), *grammar[3:])
-            joint_intension, joint_extension, joint_live = WffExecution.root(joint, evaluated, inventory)
             command = GraphPump.Descent(self, inputs, committed_inputs, previous_stm, buffer,
                                         issuing, tree, enabled_tree, ascent[5], held=ascent[8] if len(ascent) > 8 else (),
                                         sensed=carry.sensed, located=first)
@@ -2203,7 +2164,7 @@ class Attends:
                     composer = getattr(getattr(self.model, 'shared_encoding', None), 'wff_composer', None)
                     compiled = WffCompiler.serial(previous_stm, edited, carry.compilation,
                                                   node, s.codebook_w, composer)
-                view = WffCompiler.view(edited, joint)
+                view = WffCompiler.view(edited, compiled.cache)
                 addressed = torch.where(effects.publish, STMChunks.at(view), edits.understand) if parallel else node
                 query = IntensionProjection.request(inventory, view, addressed, carry.compilation.query,
                     tree == names.index('extend'), tree == names.index('imagine'))
@@ -2220,18 +2181,6 @@ class Attends:
                     query = IntensionProjection.field_request(query, lhs, rhs,
                         tree == names.index('intersection'), tree == names.index('union'))
                 command = command._replace(query=query, active=command.active | query.second)
-            # The direct extensional face drives this descent. Explicit projection
-            # requests can still select their own source in GraphPump.intent.
-            source = joint_extension.transpose(0, 1).unsqueeze(2)
-            if command.highlighted is not None:
-                prior_source, prior_changed = command.highlighted
-            else:
-                prior_source = inputs.current.transpose(0, 1).unsqueeze(2)
-                prior_changed = torch.zeros_like(joint_live)
-            use_joint = joint_live & issuing
-            command = command._replace(highlighted=(
-                torch.where(use_joint[None, :, None, None], source, prior_source),
-                prior_changed | use_joint))
             inputs, buffer, expected, focus, latch = self.model.reverse(command, field=None)
             if projecting:
                 following, result = IntensionProjection.answer(
@@ -2265,8 +2214,8 @@ class Attends:
                 intent = (tree == names.index('visualize')) | (tree == names.index('imagine'))
                 span = STMChunks.gather(previous_stm[STMChunks.REGION], root.clamp_min(0))
                 region = torch.where((intent & (root >= 0))[:, None], span, region)
-            outgoing = GraphPump.Pump(expected, focus, motor_feedback, node=node, seed=seed.detach(), region=region,
-                                     compilation=compiled, wff=joint,
+            outgoing = GraphPump.Pump(expected, focus, motor_feedback, completed=carry.completed, node=node, seed=seed.detach(), region=region,
+                                     compilation=compiled,
                                      sensed=torch.where(active[None, :, None],
                                                         ascent[5].values.detach().amax(2).to(carry.sensed),
                                                         carry.sensed))
@@ -2297,19 +2246,8 @@ class Attends:
                     cursor, episode, active, rounds.closed, committed_inputs.current, grammar[2][0],
                     torch.where(inverse_flags[0, rule].bool(), node, -1), inverse_flags[1, rule])
                 viterbi_carry = viterbi_carry._replace(chain=chain)
-            canvas = buffer.painted
-            rounds, inputs, grammar, slots, buffer, stream_carry, next_live = rollover(
-                rounds, inputs, grammar, slots, buffer, stream_carry)
             if stream_carry is not None:
-                reset = stream_carry[0] != loop_state[-1][0]
-                if stream_plan.document_end is not None and pool_carry is not None:
-                    hard = document_reset(stream_plan.document_end, stream_carry[0], reset)
-                    pool_carry = reset_document_links(pool_carry, hard)
-                if carry.completed is not None:
-                    finished = stream_carry[1] > loop_state[-1][1]
-                    completed = GraphPump.seal(carry.completed, canvas, loop_state[-1][0], finished)
-                    outgoing = outgoing._replace(completed=completed)
-                outgoing = outgoing.reset(reset, None if programs else GraphPump.opening(self.model, s, inputs, next_live))
+                rounds, stream_carry = park_finished(rounds, stream_carry)
             pending = errors = None
             if getattr(s.attention_network, 'cortex', None) is not None:
                 # Graph intake has no buffered word. Report the unclaimed
@@ -2321,68 +2259,141 @@ class Attends:
                     GraphPump.discrepancies(obs, carry.expected, self.model.expectation_beta, live_err),
                     GraphPump.truth_discrepancies(obs, carry.expected, live_err),
                 ), -1)
-                if stream_carry is not None:
-                    pending = pending & ~reset
             rounds = GraphPump.register(self, rounds, state, inputs, buffer, outgoing, active,
-                              cur_live if next_live is None else next_live,
+                              cur_live,
                               None if stream_carry is None else stream_carry[-1],
                               idea=command.idea, latch=latch, pending=pending, errors=errors)
             scheduled = (rounds, outgoing)
             return (scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts,
                     prediction, slots, buffer, pool_carry, rem_carry, viterbi_carry, stream_carry)
 
-        if fixed_schedule:
-            result = _carries_with_grad(pack(initial)) if capturing else pack(initial)
-            page = getattr(self.model.environment.packet, 'mlx_scan', None) if not capturing else None
-            # The ring owns turnover and drain. Only one engine repeats the tick.
-            def advance(carry, first=None):
-                active = condition(*carry)
-                return choose_each(active, body(*carry, pending=active, first=first), carry)
+        def finish_wave(state, last):
+            """Execute the completed trees before admitting any successor."""
+            from WffFrontier import take
+            (schedule, inputs, reading, grammar, receipts, prediction, positions, buffer,
+             pool, memories, decisions, streams) = state
+            rounds, outgoing = schedule
+            tree = grammar[2][0]
+            active = self.present
+            if waves:
+                index, completed, stopped, stopping, living, segments, elapsed = streams
+                active = active & ~stopped & rounds.closed
+            evaluated, paired = WffExecution.advance(
+                tree, tree, WffExecution.start(tree, inputs.current), joint_rules,
+                s.codebook_w, active, graph=(s.owner, inventory), edges=joint_edges,
+                # Serial syntax adds at most one application per word tick.
+                # Parallel unary wrapping can fill the entire STM pool.
+                application_slots=max(waves) if waves and not parallel else tree[STMChunks.ROWS].size(1))
+            idea, field, live = WffExecution.root(paired, evaluated, inventory)
+            publish = live & active
+            grammar = (*grammar[:2], (evaluated, *grammar[2][1:]), *grammar[3:])
+            if waves:
+                if outgoing.completed is not None:
+                    outgoing = outgoing._replace(completed=GraphPump.seal(
+                        outgoing.completed, buffer.painted, index, active))
+                index, completed, stopped, stopping, reset, closed = step_stream_state(
+                    self.present, rounds.closed, stream_plan, index, completed, stopped, stopping,
+                    # A timed FIFO charges actual lane ticks, never another lane's padding.
+                    turn=living.sum(0) if stream_plan.latest_start is not None else None)
+                rounds = rounds._replace(closed=closed)
+                turn = rounds.turn.reshape(1).clamp(0, budget)
+                living = living.index_copy(0, turn, (self.present & ~stopped)[None])
+                segments = segments.index_copy(0, turn, index[None])
+                streams = (index, completed, stopped, stopping, living, segments, elapsed * 0)
+                if not last:
+                    hard = document_reset(stream_plan.document_end, index, reset)
+                    publish = publish & ~hard
+                    visible = current_live(index)
+                    own = (torch.where(window.occupied[lanes, index], s.base_own, 0.)
+                           if window is not None and window.occupied is not None else
+                           stream_active_own(s.base_own, s.occ_word_scope, visible))
+                    inputs = self._reset_lane_inputs(inputs, reset, own, hard)
+                    grammar = self._reset_lane_grammar(grammar, reset)
+                    from Intensions import Intension
+                    slot = STMChunks.at(evaluated).clamp_min(0)
+                    stm, _ = STMChunks.deposit(grammar[2][0], Intension.from_packed(idea), reset & publish,
+                        row=take(evaluated[STMChunks.ROWS], slot), truth=take(evaluated[STMChunks.TRUTH], slot),
+                        node_state=take(evaluated[STMChunks.STATE], slot))
+                    grammar = (*grammar[:2], (stm, *grammar[2][1:]), *grammar[3:])
+                    positions = (torch.where(reset, -1, positions[0]), torch.where(reset, 0, positions[1]), positions[2])
+                    buffer = self._reset_lane_buffer(buffer, reset)
+                    rounds = rounds._replace(seats=torch.where(reset[:, None], 0., rounds.seats))
+                    if pool is not None:
+                        pool = reset_document_links(pool, hard)
+            current = torch.where(publish[:, None, None], torch.maximum(
+                inputs.current, field.to(inputs.current)), inputs.current)
+            inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(current))
+            if waves and not last:
+                outgoing = outgoing.reset(reset, None if programs else GraphPump.opening(self.model, s, inputs, visible))
+            return ((rounds, outgoing), inputs, reading, grammar, receipts, prediction, positions,
+                    buffer, pool, memories, decisions, streams)
 
-            if programs and page is None:
-                import ContinuousBrick
-                result = ContinuousBrick.run(advance, advance(result, located), budget - 1)
-            elif page is not None and budget > 1:
-                # First contact reserves local destinations and lazy table reads.
-                from SigmaPiOperator import counted_scan
-                result = counted_scan(page, sample_ops, advance, advance(result, located),
-                                      budget - 1, self.model._inverse_session, shared_tick=True,
-                                      standalone=page is not getattr(
-                                          self.model.environment.packet, "mlx_page", None))
-            elif capturing and getattr(self, '_hop_safe', True):
-                result = torch.while_loop(condition, body, result)
+        loop_out = initial
+        page = getattr(self.model.environment.packet, 'mlx_scan', None) if fixed_schedule and not capturing else None
+        native_waves = waves and getattr(getattr(page, 'execute', None), 'backend', None) == 'mlx-native' and budget > 1
+        for wave, duration in enumerate((budget,) if native_waves else waves or (budget,)):
+            first_contact = located if wave == 0 else None
+            if fixed_schedule:
+                result = _carries_with_grad(pack(loop_out)) if capturing else pack(loop_out)
+                # The ring owns turnover and drain. Only one engine repeats the tick.
+                def advance(carry, first=None):
+                    active = condition(*carry)
+                    return choose_each(active, body(*carry, pending=active, first=first), carry)
+
+                if programs and page is None:
+                    import ContinuousBrick
+                    result = ContinuousBrick.run(advance, advance(result, first_contact), duration - 1)
+                elif page is not None and (duration > 1 or wave):
+                    # First contact reserves local destinations and lazy table reads.
+                    from SigmaPiOperator import counted_scan
+                    initial_tick = advance(result, first_contact) if duration > 1 else result
+                    if native_waves:
+                        # The first tick has already reserved the learning destinations.
+                        # Extra scan ports (sample clocks, journal, RNG) pass through EOS.
+                        page.wave_plan = ((waves[0] - 1, *waves[1:]), len(initial_tick),
+                                          lambda ports: pack(finish_wave(unpack(ports), False)))
+                    elif wave and page is not getattr(self.model.environment.packet, "mlx_page", None):
+                        from MLXTraining import Page
+                        page = Page(page.execute)
+                    result = counted_scan(page, sample_ops, advance, initial_tick,
+                                          max(1, duration - 1), self.model._inverse_session, shared_tick=True,
+                                          standalone=page is not getattr(
+                                              self.model.environment.packet, "mlx_page", None))
+                elif capturing and getattr(self, '_hop_safe', True):
+                    result = torch.while_loop(condition, body, result)
+                else:
+                    # The static fallback also serves eager accelerators. Hold
+                    # all carries still after the last row finishes.
+                    # A non-blocking Metal event lets the GPU start on earlier
+                    # rounds while the host encodes the remaining commands.
+                    # Never query or wait on it, or emit it into exported graphs.
+                    interval = 0
+                    if (not capturing and self.present.device.type == 'mps'
+                            and self.model.no_backprop):
+                        interval = int(os.getenv('BASICMODEL_MPS_SUBMIT_EVERY', '0'))
+                    for tick in range(duration):
+                        if interval > 0 and (tick + 1) % interval == 0:
+                            torch.mps.event.Event().record()
+                        active = condition(*result)
+                        private = parallel and not capturing and page is None and self.model.no_backprop
+                        stepped = body(*result, write_if=active if private else None, pending=active,
+                                       first=first_contact if tick == 0 else None)
+                        result = choose_each(active, stepped, result)
+                        del stepped
+                for op in sample_ops:
+                    op.sample_live = None
+                loop_out = unpack(result)
             else:
-                # The static fallback also serves eager accelerators. Hold
-                # all carries still after the last row finishes.
-                # A non-blocking Metal event lets the GPU start on earlier
-                # rounds while the host encodes the remaining commands.
-                # Never query or wait on it, or emit it into exported graphs.
-                interval = 0
-                if (not capturing and self.present.device.type == 'mps'
-                        and self.model.no_backprop):
-                    interval = int(os.getenv('BASICMODEL_MPS_SUBMIT_EVERY', '0'))
-                for tick in range(budget):
-                    if interval > 0 and (tick + 1) % interval == 0:
-                        torch.mps.event.Event().record()
-                    active = condition(*result)
-                    private = parallel and not capturing and page is None and self.model.no_backprop
-                    stepped = body(*result, write_if=active if private else None, pending=active,
-                                   first=located if tick == 0 else None)
-                    result = choose_each(active, stepped, result)
-                    del stepped
-            for op in sample_ops:
-                op.sample_live = None
-            loop_out = unpack(result)
-        else:
-            loop_out = initial
-            # CPU eager has Python operators with different domains and
-            # side effects. Schedule only nonempty CPU work queues. Do
-            # not compact device tensors or specialize captured graphs.
-            for tick in range(budget):
-                scheduled, _, reading, *_ = loop_out
-                if not (self.present & ~scheduled[0].closed).any():
-                    break
-                loop_out = _body_step(loop_out, has_stroke=s.has_act, first=located if tick == 0 else None)
+                # CPU eager has Python operators with different domains and
+                # side effects. Schedule only nonempty CPU work queues. Do
+                # not compact device tensors or specialize captured graphs.
+                for tick in range(duration):
+                    scheduled, _, reading, *_ = loop_out
+                    if not (self.present & ~scheduled[0].closed).any():
+                        break
+                    loop_out = _body_step(loop_out, has_stroke=s.has_act, first=first_contact if tick == 0 else None)
+            if not native_waves:
+                loop_out = finish_wave(loop_out, wave + 1 == len(waves))
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_viterbi_carry, final_stream_carry = loop_out
         # Each pump took one tick of the clock.
         self.model.set_present(self.model.when_time + scheduled[0].turn.to(self.model.when_time), host=False)

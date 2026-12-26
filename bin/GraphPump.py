@@ -18,7 +18,6 @@ class Pump(NamedTuple):
     # What the last pump found of each physical row, both lanes.
     sensed: torch.Tensor | None = None
     request: torch.Tensor | None = None
-    wff: object = None  # synchronized intension/extension readiness
 
     def mental_error(self, experience, live):
         """Experience already includes the returned gate. Zero requests owe nothing."""
@@ -35,8 +34,7 @@ class Pump(NamedTuple):
                     None if self.region is None else torch.where(mask[:, None], 0, self.region),
                     None if self.compilation is None else self.compilation.reset(mask),
                     None if self.sensed is None else torch.where(mask[None, :, None], 0., self.sensed),
-                    None if self.request is None else torch.where(mask[:, None, None], 0., self.request),
-                    None if self.wff is None else self.wff.reset(mask))
+                    None if self.request is None else torch.where(mask[:, None, None], 0., self.request))
 
 
 def opening_signals(model, walk, inputs, live):
