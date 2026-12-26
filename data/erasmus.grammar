@@ -1,0 +1,135 @@
+<?xml version="1.0"?>
+<grammar name="complete">
+  <PartSpace>
+    <start name="everything">U</start>
+    <Synthesize>
+      <rule>U = boundary(U, U)</rule>
+      <rule>U = synthesize(U, U)</rule>
+    </Synthesize>
+    <Analyze>
+      <rule>U, U = boundary(U)</rule>
+      <rule>U, U = synthesize(U)</rule>
+    </Analyze>
+  </PartSpace>
+  <Symbolic>
+    <!-- S accepts either IDEA (event) or REL (judgment) at any conceptual order.
+         sentence="inputs:result" uses I1 or I2 to inherit an input category.
+         A leaf starts as IDEA. Swap permutes existing nodes. Generate reverses
+         the declared subset. Thought declares operand contracts within the loop. -->
+    <start name="absolute_truth">IDEA</start>
+    <start name="relative_truth">REL</start>
+    <compose>
+      <!-- orders="inputs:result". Variables bind within a single application.
+           Distinct names permit mixed orders. Reverse uses the inverse of
+           that same table. Swap permutes existing operands without a result. -->
+      <!-- Graph controls. Enqueue reads a symbol, dequeue activates cognition.
+           Parts and wholes traverse the graph. Intersection and union combine fields.
+           memoriesPerSentence defaults to one. Repeated roots and excess writes fail. -->
+      <operator>look</operator>
+      <operator>enqueue</operator>
+      <operator>dequeue</operator>
+      <operator>apply</operator>
+      <operator>conceptualize</operator>
+      <operator>visualize</operator>
+      <operator>parts</operator>
+      <operator>wholes</operator>
+      <operator>cognize</operator>
+      <operator>extend</operator>
+      <operator>intend</operator>
+      <operator>intersection</operator>
+      <operator>union</operator>
+      <operator>nothing</operator>
+      <operator>everything</operator>
+      <operator>remember</operator>
+      <operator>imagine</operator>
+      <operator>noun</operator>
+      <operator>verb</operator>
+      <operator>act</operator>
+      <operator>done</operator>
+      <!-- Retired names keep their chooser rows and saved flag places. -->
+      <retired>Delimiter1 Delimiter2 Delimiter3 Delimiter4 Delimiter5 Delimiter6 Delimiter7 Delimiter8 Delimiter9 Delimiter10 Delimiter11 Delimiter12 Delimiter13 Delimiter14 Delimiter15 Delimiter16</retired>
+      <!-- Structural rules. Part covers material inclusion and membership.
+           Lift the type only when needed. Implies records temporal following.
+           Isomorphism is the conjunction of internal and external identity. -->
+      <rule orders="k:k" head="I1" sentence="S:I1">O1 = symbolize(I1)</rule>
+      <rule orders="k:k" sentence="S:I1">O1 = interpret(I1)</rule>
+      <rule orders="k:0" sentence="S:I1">O1 = sign(I1)</rule>
+      <rule orders="i j:j" sentence="S S:REL">O1 = part(I1, I2)</rule>
+      <rule orders="i j:i" family="part" permutation="I2,I1" sentence="S S:REL">O1 = whole(I1, I2)</rule>
+      <rule orders="i j:max(i,j)" clause="implies" sentence="S S:REL">O1 = implies(I1, I2)</rule>
+      <rule orders="i j:max(i,j)" predicate="operation:define" sentence="S S:REL">O1 = define(I1, I2)</rule>
+      <rule orders="k:k" sentence="S:I1">O1 = non(I1)</rule>
+      <rule orders="i j:max(i,j)" sentence="REL REL:REL">O1 = conjunction(I1, I2)</rule>
+      <rule orders="i j:max(i,j)" sentence="REL REL:REL">O1 = disjunction(I1, I2)</rule>
+      <rule orders="k:k" openRoles="1" head="I1" sentence="IDEA:IDEA">O1 = pending(I1)</rule>
+      <rule orders="k:k+1" sentence="S:I1">O1 = lift(I1)</rule>
+      <rule orders="k k:k" sentence="IDEA IDEA:IDEA">O1 = add(I1, I2)</rule>
+      <rule orders="k k:k" sentence="IDEA IDEA:IDEA">O1 = subtract(I1, I2)</rule>
+      <rule orders="k k:k" sentence="IDEA IDEA:IDEA">O1 = multiply(I1, I2)</rule>
+      <rule orders="k k:k" sentence="IDEA IDEA:IDEA">O1 = divide(I1, I2)</rule>
+      <rule orders="i j:i" head="I1" sentence="S S:I1">O1 = modifier(I1, I2)</rule>
+      <rule orders="i j:j" head="I2" sentence="S S:I2">O1 = surface(I1, I2)</rule>
+      <rule>O1, O2 = swap(I1, I2)</rule>
+      <rule orders="k:k-1" implementation="lower_unary" sentence="S:I1">O1 = lower(I1)</rule>
+      <rule orders="k:k" sentence="S:I1">O1 = marker(I1)</rule>
+      <rule orders="i j:j" head="I1" sentence="S S:I1">O1 = bind(I1, I2)</rule>
+      <rule orders="k:k" sentence="S:I1">O1 = measure(I1)</rule>
+      <rule orders="i j:max(i,j)" stm="field" sentence="S S:REL">O1 = overlap(I1, I2)</rule>
+      <rule orders="i j:max(i,j)" stm="field" sentence="S S:REL">O1 = underlap(I1, I2)</rule>
+      <rule orders="i j:max(i,j)" stm="field" sentence="S S:REL">O1 = complement(I1, I2)</rule>
+      <rule orders="i j:max(i,j)" stm="field" sentence="S S:REL">O1 = connected(I1, I2)</rule>
+      <rule orders="i j:max(i,j)" stm="field" sentence="S S:REL">O1 = internalIdentity(I1, I2)</rule>
+      <rule orders="i j:max(i,j)" stm="field" sentence="S S:REL">O1 = externalIdentity(I1, I2)</rule>
+      <rule orders="i j:max(i,j)" stm="field" sentence="S S:REL">O1 = referentialIdentity(I1, I2)</rule>
+      <rule orders="k:k" head="I1" sentence="S:I1">O1 = project(I1)</rule>
+    </compose>
+    <thought>
+      <rule>O1 = recall(I1)</rule>
+      <rule>O1 = part(I1, I2)</rule>
+      <rule family="part" permutation="I2,I1">O1 = whole(I1, I2)</rule>
+      <rule>O1 = non(I1)</rule>
+      <rule>O1 = bind(I1)</rule>
+      <!-- <rule>O1 = exist(I1)</rule> -->
+      <!-- conclude records a stop, like done. Only act and attend
+           produce output. There is no separate conclude rule. -->
+      <rule predicate="operation:is-a">O1 = is-a(I1, I2)</rule>
+      <rule predicate="operation:has-a">O1 = has-a(I1, I2)</rule>
+      <rule predicate="operation:define">O1 = define(I1, I2)</rule>
+      <rule>O1 = infer(I1, I2)</rule>
+      <rule family="infer" permutation="I2,I1">O1 = inferBackward(I1, I2)</rule>
+      <rule>O1 = intuit(I1)</rule>
+      <rule>O1 = implies(I1, I2)</rule>
+      <rule>O1 = act(I1)</rule>
+      <rule>O1 = measure(I1)</rule>
+      <rule>O1 = boundary(I1, I2)</rule>
+      <rule>O1 = internalIdentity(I1, I2)</rule>
+      <rule>O1 = externalIdentity(I1, I2)</rule>
+      <rule>O1 = referentialIdentity(I1, I2)</rule>
+    </thought>
+    <generate>
+      <operator>act</operator>
+      <rule>I1 = interpret(O1)</rule>
+      <rule>I1 = symbolize(O1)</rule>
+      <rule>I1, I2 = part(O1)</rule>
+      <rule family="part" permutation="I2,I1">I1, I2 = whole(O1)</rule>
+      <rule>I1, I2 = implies(O1)</rule>
+      <rule>I1 = non(O1)</rule>
+      <rule>I1, I2 = conjunction(O1)</rule>
+      <rule>I1, I2 = disjunction(O1)</rule>
+      <rule>I1 = lift(O1)</rule>
+      <rule>I1, I2 = add(O1)</rule>
+      <rule>I1, I2 = subtract(O1)</rule>
+      <rule>I1, I2 = multiply(O1)</rule>
+      <rule>I1, I2 = divide(O1)</rule>
+      <rule>I1 = marker(O1)</rule>
+      <rule>I1, I2 = modifier(O1)</rule>
+      <rule>I1, I2 = surface(O1)</rule>
+      <rule>I1, I2 = swap(O1, O2)</rule>
+      <rule implementation="lower_unary">I1 = lower(O1)</rule>
+    </generate>
+  </Symbolic>
+  <Anchors>
+    <part>partOf, partof, part-of</part>
+    <whole>wholeOf, wholeof, whole-of</whole>
+  </Anchors>
+</grammar>

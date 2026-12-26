@@ -49,6 +49,6 @@
     <nOutput>1</nOutput><nOutputDim>1</nOutputDim>
   </OutputSpace>
   <SymbolSpace><ltmCapacity>16384</ltmCapacity>
-    <language><grammar>complete.grammar</grammar></language>
+    <language><grammar>erasmus.grammar</grammar></language>
   </SymbolSpace>
 </model>

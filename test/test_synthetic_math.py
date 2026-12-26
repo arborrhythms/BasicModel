@@ -45,7 +45,7 @@ def test_generated_word_pairs_teach_a_fresh_basic_reader_held_out_boundaries():
     from Models import BaseModel
     from data import Data
     from SyntheticMath import prepare_word_boundaries
-    config = Path(__file__).resolve().parents[1] / 'data/Basic.xml'
+    config = Path(__file__).resolve().parents[1] / 'data/Basis.xml'
     model, _ = BaseModel.from_config(str(config), data=Data())
     try:
         score = prepare_word_boundaries(model, seed=0, rounds=2)

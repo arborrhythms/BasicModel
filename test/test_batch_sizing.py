@@ -50,7 +50,7 @@ def test_footprint_scales_with_xml_model_parameters(monkeypatch):
     monkeypatch.delenv("MODEL_AMP", raising=False)
     monkeypatch.setattr(util, "MODEL_AMP", "off")
 
-    small_cfg = BaseModel.load_config(str(ROOT / "data" / "Basic.xml"))
+    small_cfg = BaseModel.load_config(str(ROOT / "data" / "Basis.xml"))
     large_cfg = BaseModel.load_config(str(ROOT / "data" / "BasicModel.xml"))
 
     small_fixed, small_row = estimate_footprint_bytes(small_cfg, amp_mode="off")

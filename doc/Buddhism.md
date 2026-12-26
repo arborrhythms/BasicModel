@@ -130,7 +130,7 @@ one faculty each ([Personalities](Personalities.md)).
 
 | Persona | What is changed | What it does with the sentence |
 | --- | --- | --- |
-| Basic | Nothing: symbols and negation | Understands it and can also say what did not happen |
+| Basis | Nothing: symbols and negation | Understands it and can also say what did not happen |
 | Animus | No symbols, no negation of ideas | Registers the scene; has no idea to deny |
 | Erasmus | Symbols kept, the Not set aside | Holds two contrary readings without reducing them to one |
 | Basho | Speech restricted to the present scene | Says only the concrete scene, as a haiku does |
@@ -138,7 +138,7 @@ one faculty each ([Personalities](Personalities.md)).
 | Shankar | Subject and object exchanged | Considers the same act from Bea's position |
 
 The rows for Basho, Cloud and Shankar restate the specification. The rows
-for Basic, Animus and Erasmus are a reading of their definitions
+for Basis, Animus and Erasmus are a reading of their definitions
 applied to the sentence, and need the author's check. None is a measured
 result.
 
