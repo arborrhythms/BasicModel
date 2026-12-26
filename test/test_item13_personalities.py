@@ -146,7 +146,7 @@ def test_erasmus_grammar_is_the_complete_grammar_without_not(tmp_path, monkeypat
 
     complete, erasmus = rules('complete.grammar'), rules('erasmus.grammar')
     assert erasmus == [rule for rule in complete if 'not(' not in rule[1]]
-    assert len(complete) - len(erasmus) == 3
+    assert len(complete) - len(erasmus) == 4
     assert any('non(' in text for _, text in erasmus)
     profile = XMLConfig(path=data / 'Erasmus.xml')
     assert profile.data['SymbolSpace']['language']['grammar'] == 'erasmus.grammar'
