@@ -29,7 +29,8 @@ def world(weight):
 
 
 @torch.no_grad()
-def test_graph_edge_reaches_root_without_code_projection(monkeypatch):
+@pytest.mark.parametrize("scratch", [None, 4])
+def test_graph_edge_reaches_root_without_code_projection(monkeypatch, scratch):
     from Layers import GrammarLayer
     def forbidden(*args, **kwargs):
         raise AssertionError('named subset path used')
@@ -44,7 +45,7 @@ def test_graph_edge_reaches_root_without_code_projection(monkeypatch):
         tree = C.with_roots(tuple(tree), torch.tensor([[5,-1,-1,-1]]))
         field = torch.zeros(1, owner.nVectors, 2)
         updated, state = advance(tree, tree, start(tree, field), table, inventory.codes,
-                                 torch.tensor([True]), graph=(owner, inventory))
+                                 torch.tensor([True]), graph=(owner, inventory), application_slots=scratch)
         idea, result, live = root(state, updated, inventory)
         assert live.all() and result.shape == field.shape
         expected = torch.zeros_like(result)
