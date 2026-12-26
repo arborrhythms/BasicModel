@@ -8263,7 +8263,13 @@ class OperationSelectionLayer(nn.Module):
                     grouped['_left_activation'] = activations[:, :-1, None].expand(B,P,count).reshape(B,P*count)
                     grouped['_right_activation'] = activations[:, 1:, None].expand(B,P,count).reshape(B,P*count)
                 values = self._stacked_reduced(x, grammar_context, grouped, activations)
-                result = result.index_copy(2, columns, values.reshape(B,P,count,D))
+                values = values.reshape(B,P,count,D)
+                if count == R:
+                    # One rule fills every column: its values are the result.
+                    # CPU Inductor drops a buffer that an index_copy
+                    # overwrites whole while the candidates still read it.
+                    return values
+                result = result.index_copy(2, columns, values)
             return result
         result = []
         for i, local in enumerate(operations):
@@ -8368,7 +8374,10 @@ class OperationSelectionLayer(nn.Module):
                 implementation = getattr(self.unary_ops[local], 'gl', self.unary_ops[local])
                 values = operands.index_select(2,columns).reshape(B,N*len(columns),D)
                 values = self._apply_op(self.unary_ops[local],values,grammar_context=grammar_context)
-                result = result.index_copy(2,columns,values.reshape(B,N,len(columns),D))
+                values = values.reshape(B,N,len(columns),D)
+                if len(columns) == R:
+                    return values  # one rule fills every column (see _stacked_reduced)
+                result = result.index_copy(2,columns,values)
             return result
         per_op = [
             self._apply_op(self.unary_ops[local], x if reference_data is None else reference_data['unary'][:, :, i],

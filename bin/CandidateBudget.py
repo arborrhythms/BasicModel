@@ -31,6 +31,12 @@ def l1_ball(weights, radius=1.0, *, nonneg=False):
     return torch.where(mass > r, projected, weights)
 
 
+def _untouched(updated, *parameters):
+    """Whether a step that changed the parameters ``updated`` (their ids;
+    None, every parameter) changed none of these."""
+    return updated is not None and not any(id(p) in updated for p in parameters if p is not None)
+
+
 def _restore_frozen(block, result, row_offset, count, frozen):
     if frozen:
         held = [i for i in range(count) if row_offset + i in frozen]
@@ -39,10 +45,10 @@ def _restore_frozen(block, result, row_offset, count, frozen):
     block.copy_(result)
 
 
-def _project_sigma_full(sigma, frozen, *, updated_only=False):
+def _project_sigma_full(sigma, frozen, *, updated=None):
     w = sigma.candidate_weight
     neg = getattr(sigma, 'candidate_against', None)
-    if updated_only and w.grad is None and (neg is None or neg.grad is None):
+    if _untouched(updated, w, neg):
         return
     # Other current orders are inaccessible. Do not charge for their
     # reserved storage. Both the bias and delayed inputs are legal.
@@ -65,7 +71,7 @@ def _project_sigma_full(sigma, frozen, *, updated_only=False):
         _restore_frozen(block, res, sigma.candidate_start, sigma.n_candidates, frozen)
 
 
-def _project_sigma_indexed(sigma, row_offset, frozen, *, updated_only=False):
+def _project_sigma_indexed(sigma, row_offset, frozen, *, updated=None):
     if not hasattr(sigma, 'table') or not getattr(sigma, 'nOutput', 0):
         return
     n_out, K = sigma.table.shape
@@ -74,7 +80,7 @@ def _project_sigma_indexed(sigma, row_offset, frozen, *, updated_only=False):
         return
     if getattr(sigma, 'four_routes', None) is not None:
         param = sigma.four_routes
-        if updated_only and param.grad is None:
+        if _untouched(updated, param):
             return
         flat = param.view(n_out, K, 4)
         masked = torch.where(active[..., None], flat.clamp_min(0.), 0.).reshape(n_out, K * 4)
@@ -83,7 +89,7 @@ def _project_sigma_indexed(sigma, row_offset, frozen, *, updated_only=False):
         _restore_frozen(flat, result, row_offset, n_out, frozen)
         return
     param = getattr(sigma, 'value', None)
-    if param is None or (updated_only and param.grad is None):
+    if param is None or _untouched(updated, param):
         return
     # Preserve fixed LDU diagonal pivots while bounding free sparse weights.
     kind = sigma.place_kind.view(n_out, K)
@@ -97,11 +103,11 @@ def _project_sigma_indexed(sigma, row_offset, frozen, *, updated_only=False):
     _restore_frozen(flat, result, row_offset, n_out, frozen)
 
 
-def _project_pi_indexed(pi, row_offset, frozen, *, updated_only=False):
+def _project_pi_indexed(pi, row_offset, frozen, *, updated=None):
     if not hasattr(pi, 'exponents') or not hasattr(pi, 'coordinates'):
         return
     param = pi.exponents
-    if updated_only and param.grad is None:
+    if _untouched(updated, param):
         return
     active = pi.coordinates >= 0
     if not active.numel():
@@ -112,13 +118,13 @@ def _project_pi_indexed(pi, row_offset, frozen, *, updated_only=False):
     _restore_frozen(param, result, row_offset, len(param), frozen)
 
 
-def _project_symbol_pi(store, frozen, *, updated_only=False):
+def _project_symbol_pi(store, frozen, *, updated=None):
     table = getattr(store, 'symbol_table', None)
     pi = getattr(table, 'pi', None)
     if pi is None or not getattr(pi, 'nnz', 0):
         return
     param = pi.value
-    if updated_only and param.grad is None:
+    if _untouched(updated, param):
         return
     n = int(pi.nnz)
     rows = pi.entry_row[:n]
@@ -137,9 +143,10 @@ def _project_symbol_pi(store, frozen, *, updated_only=False):
 
 
 @torch.no_grad()
-def project(owner, *, updated_only=False):
+def project(owner, *, updated=None):
     """Apply the same Euclidean L1-ball budget (<= 1) to full candidates and
-    ordinary indexed Sigma and Pi rows, preserving frozen rows and optimizer state."""
+    ordinary indexed Sigma and Pi rows, preserving frozen rows and optimizer state.
+    ``updated``: the ids of the parameters a step changed; only theirs are read."""
     first = getattr(owner, 'order_zero', None)
     if first is None:
         return
@@ -148,22 +155,22 @@ def project(owner, *, updated_only=False):
     starts = getattr(store, '_starts', None)
 
     if hasattr(first, 'full_start'):
-        _project_sigma_full(first, frozen, updated_only=updated_only)
-    _project_sigma_indexed(first, 0, frozen, updated_only=updated_only)
+        _project_sigma_full(first, frozen, updated=updated)
+    _project_sigma_indexed(first, 0, frozen, updated=updated)
 
     for idx, sigma in enumerate(getattr(store, 'orders', ())):
         if hasattr(sigma, 'full_start'):
-            _project_sigma_full(sigma, frozen, updated_only=updated_only)
+            _project_sigma_full(sigma, frozen, updated=updated)
         row_offset = int(starts[idx]) if starts is not None and idx < len(starts) else 0
-        _project_sigma_indexed(sigma, row_offset, frozen, updated_only=updated_only)
+        _project_sigma_indexed(sigma, row_offset, frozen, updated=updated)
 
     order_offset = 0
     for pi in getattr(store, 'field_pi', ()):
         if hasattr(pi, 'full_start'):
             w = pi.candidate_weight
-            if not (updated_only and w.grad is None):
+            if not _untouched(updated, w):
                 _restore_frozen(w, l1_ball(w, nonneg=True), pi.candidate_start, pi.n_candidates, frozen)
-        _project_pi_indexed(pi, order_offset, frozen, updated_only=updated_only)
+        _project_pi_indexed(pi, order_offset, frozen, updated=updated)
         order_offset += int(getattr(pi, 'nOutput', 0))
 
-    _project_symbol_pi(store, frozen, updated_only=updated_only)
+    _project_symbol_pi(store, frozen, updated=updated)

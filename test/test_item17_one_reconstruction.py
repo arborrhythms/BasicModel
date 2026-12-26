@@ -40,6 +40,11 @@ def _grammar_free_text_model(tmp_path, monkeypatch, *, episodic_concepts=None, a
     grammar = tmp_path / 'none.grammar'
     grammar.write_text('<?xml version="1.0"?>\n<grammar name="none">\n  <Symbolic>\n    <compose>\n    </compose>\n  </Symbolic>\n</grammar>\n')
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
+    # A corpus of its own: the numbers another test loaded into the shared one
+    # would be asked of this text model as the answer to its past.
+    import Models
+    from data import Data
+    monkeypatch.setattr(Models, 'TheData', Data())
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32, concept_rows=64,
                                   training_overrides={'reconstructionPlacement': 'eager'}, grammar=grammar,
                                   episodic_concepts=episodic_concepts,

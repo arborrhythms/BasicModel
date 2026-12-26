@@ -921,6 +921,8 @@
     <!-- Linear (no tanh) output; OutputSpace rescales via Data.denormalize. -->
     <nonlinear>false</nonlinear>
     <lrScale>1.0</lrScale>
+    <!-- lanes: a weight for each lane of a concept. linear: one weight on its value. -->
+    <readout>lanes</readout>
   </OutputSpace>
 
 </model>

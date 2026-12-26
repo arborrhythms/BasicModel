@@ -205,15 +205,27 @@ def test_native_packed_unary_preference_still_records_every_sentence(tmp_path, m
         return stop, unary + 1e6
     monkeypatch.setattr(chooser, 'score_unary', prefer_unary)
     # Since e346a40367 a round's operator is chosen from one menu scored by
-    # Attention (``AttentionNetwork.scores``), not by ``score_unary``: the same
-    # preference is given to the menu's unary rules.
-    layer = model._stm_reducer()
-    menu = model.attention.network.scores
+    # Attention, not by ``score_unary``, and the menu's scores are the cost
+    # critic's (``AttentionNetwork.decide``): the same preference is given to
+    # the unary rules of the round it returns. The pump closes only a whole
+    # tree, so the preference lasts until the sentence has taken one: held at
+    # every round it spends the budget on unaries and closes nothing.
+    layer, network = model._stm_reducer(), model.attention.network
+    decide, taken = network.decide, [False]
     unary_columns = layer._rule_menu_columns[layer.r_reduce:]
-    def prefer_unary_menu(h, stm=None):
-        scores = menu(h, stm)
-        return scores.index_add(-1, unary_columns, torch.full_like(scores[..., unary_columns], 1e6))
-    monkeypatch.setattr(model.attention.network, 'scores', prefer_unary_menu)
+    def prefer_unary_menu(*args, **kwargs):
+        out = decide(*args, **kwargs)
+        if taken[0]:
+            return out
+        return out._replace(scores=out.scores.index_add(
+            -1, unary_columns, torch.full_like(out.scores[..., unary_columns], 1e6)))
+    monkeypatch.setattr(network, 'decide', prefer_unary_menu)
+    choose = layer.choose_look
+    def observe_unary(*args, **kwargs):
+        choice = choose(*args, **kwargs)
+        taken[0] = taken[0] or bool((choice['rule'] >= layer.r_reduce).any())
+        return choice
+    monkeypatch.setattr(layer, 'choose_look', observe_unary)
     # The replaced scores are a supplied preference, so the fixture supplies
     # the reading too (as bdbb1d3453 does): the looks in source order, the
     # enqueue after each look, and the legal menu (with learned legality,
@@ -239,6 +251,7 @@ def test_native_packed_unary_preference_still_records_every_sentence(tmp_path, m
         from reading_fixtures import capture_operation_traces
         with capture_operation_traces(model) as traces:
             for idx, sent in enumerate(('1 plus 2', '3 plus 4')):
+                taken[0] = False
                 inputs = model.inputSpace.prepInput([sent])
                 model.runBatch(train=False, batchSize=1, split='runtime',
                                batch_override=(inputs, torch.zeros(1, 1, 0)))

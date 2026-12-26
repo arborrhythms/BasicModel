@@ -24811,7 +24811,12 @@ class BasicModel(BaseModel):
                 # The loop bank owns intermediate endings; complete it with
                 # each row's final closing before capturing answer programs.
                 # Ragged rows can finish in different sentence slots.
-                end_slots, end_depth = self._final_end_state(S, post_depth)
+                if getattr(self, '_sentence_prediction_drained', False):
+                    # The sentence close published its end state. The STM
+                    # slots read here are no longer that sentence's vine.
+                    end_slots, end_depth = self._tensor_final_end_slots, self._tensor_final_end_depth
+                else:
+                    end_slots, end_depth = self._final_end_state(S, post_depth)
                 live_roots, live_depth = tensor_chunk_state[4:6]
                 live_candidate = self._tensor_write_word_column(
                     live_roots, final_slot, end_slots.flatten(1))

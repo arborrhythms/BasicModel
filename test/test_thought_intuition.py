@@ -183,30 +183,42 @@ def test_pervasion_minimum_and_close_agreement_disagreement():
 
 
 def test_firing_metadata_reaches_chooser_and_choice_loss_reaches_its_parameters():
+    from LocalLearning import LocalLearningSession, choice_target
     from ThoughtReferences import with_slots
     model, registry, store, refs = setup()
     root = idea(registry, refs[0])
     low = with_slots(search(model, registry, root), (), pair=(.1, .2))
     high = with_slots(low, (), pair=(.9, .2))
-    chooser = model.shared_grammar
-    # Supply an active candidate-content path; this is a wiring probe,
-    # independent of a random hidden layer's saturation.
-    with torch.no_grad():
-        if chooser.chooser.use_sigma_pi:
-            # The trunk starts live; the head's last stage starts at zero.
-            chooser.chooser.sp_head.stages[-1].sigma.weight.fill_(1.)
-        else:
-            first, last = chooser.chooser.mlp[0], chooser.chooser.mlp[-1]
-            first.weight.zero_(); first.bias.fill_(1.)
-            first.weight[:, chooser.d_model:2*chooser.d_model].copy_(
-                torch.eye(first.out_features, chooser.d_model))
-            last.weight.fill_(1./last.in_features); last.bias.zero_()
-    logits = chooser.thought_logits(root, (low, high))
+    layer = model.shared_grammar
+    chooser = layer.chooser
+    # The trunk and the head both start live; a head whose two poles read
+    # the same products would answer zero to every candidate.
+    assert chooser.use_sigma_pi
+    logits = layer.thought_logits(root, (low, high))
     assert not torch.equal(logits[:, 0], logits[:, 1])
-    loss = -logits.log_softmax(-1)[0, 1]
-    loss.backward()
-    assert any(parameter.grad is not None and bool(parameter.grad.abs().sum() > 0)
-               for parameter in chooser.parameters())
+    # The choice's cost reaches the chooser as local proposals: each
+    # candidate's own content, taught toward the choice of the second.
+    session = LocalLearningSession(chooser, .01)
+    session.clear()
+    _, candidates, rows, _, _ = layer.thought_inputs(root, (low, high))
+    residual = torch.tensor([0., 1.]) - logits[0].detach().softmax(-1)
+    # The two candidates share their roles and differ in the two rows of
+    # their firing pair, so that is what a choice between them can read.
+    assert torch.equal(candidates[0, :3, 0], candidates[0, :3, 1])
+    content = candidates[0, 3:5].transpose(0, 1)
+    choice_target(chooser, content.flatten(0, 1), rows.repeat_interleave(2),
+                  residual.repeat_interleave(2), session.q)
+    names = {id(p): name for name, p in chooser.named_parameters()}
+    reached = {names[id(p)] for p, group in session.changes.items()
+               if any(bool(change.any()) for change in group.values())}
+    # The head, the trunk below it and the row of the operator scored.
+    for part in ('sp_head.', 'sp_trunk.', 'tool_embedding'):
+        assert any(name.startswith(part) for name in reached), part
+    assert all(set(group) == {'Q'} for group in session.changes.values())
+    held = {name: p.detach().clone() for name, p in chooser.named_parameters()}
+    session.commit()
+    moved = {name for name, p in chooser.named_parameters() if not torch.equal(held[name], p)}
+    assert moved and moved <= reached
 
 
 def test_prepended_candidate_enters_by_working_value():

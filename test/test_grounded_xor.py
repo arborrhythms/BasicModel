@@ -81,3 +81,32 @@ def test_native_unseeded_xor(tmp_path, pool, trial):
     path = tmp_path/'numeric.xml'
     tree.write(path)
     certificate(path)
+
+
+def test_linear_readout_only_adds_concept_values():
+    """``readout=linear`` gives each concept one weight on its value, for
+    less against: no setting of its weights answers XOR from two concepts
+    that each follow one input, which the two lanes of each could."""
+    import torch
+    from Spaces import FieldReadout
+    values = torch.tensor([[0., 0.], [0., 1.], [1., 0.], [1., 1.]]) - .5
+    field = torch.stack((values.relu(), (-values).relu()), -1)
+    linear = FieldReadout(2, 1, 0, linear=True)
+    lanes = FieldReadout(2, 1, 0)
+    with torch.no_grad():
+        linear.weight.normal_()
+        linear.bias.normal_()
+        # |a - b| - |a + b| + 1 on centred inputs is XOR: the lanes can hold
+        # the first of them only on a concept a - b, but a magnitude of each
+        # input alone is already no sum of the inputs' values.
+        lanes.weight.copy_(torch.tensor([[1., 1., 1., 1.]]))
+    y = linear(field).reshape(4)
+    assert linear.weights(False).shape == (1, 2)
+    assert torch.allclose(y, values @ linear.weight[0, 0::2] + linear.bias, atol=1e-6)
+    assert torch.allclose(y[0] - y[1] - y[2] + y[3], torch.zeros(()), atol=1e-6)
+    # The odd columns of a linear readout are never read.
+    with torch.no_grad():
+        linear.weight[:, 1::2].normal_()
+    assert torch.equal(linear(field).reshape(4), y)
+    magnitude = lanes(field).reshape(4)
+    assert torch.allclose(magnitude, values.abs().sum(1))

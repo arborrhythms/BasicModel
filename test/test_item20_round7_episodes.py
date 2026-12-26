@@ -185,6 +185,11 @@ def test_content_query_retains_entries_in_requesting_stm_and_preserves_perceptio
         from dataclasses import replace
         put(owner.stm, replace(store.meaning_of(row), extension=(Node(entry_set(store, row)),)), row=0)
         query = ThoughtLTMCapability(store=weakref.ref(store), equal=lambda *args: 0., tau_id=.9, row=0)
+        # The addresses in use as the recall files its ideas.
+        from Memory import STMChunks as chunks
+        state = owner.stm.state
+        taken = {tuple(stamp) for live, stamp in zip((state[chunks.READ][0] > 0).tolist(),
+                                                     state[chunks.WHEN][0].tolist()) if live}
         found = query.recall(model._last_sentence_understanding.understanding_field,
             max_records=store.capacity, work=QueryWorkBudget(2048))
         assert found['frames'] and found['value'] is None
@@ -194,7 +199,15 @@ def test_content_query_retains_entries_in_requesting_stm_and_preserves_perceptio
         views = {bindings(value).get('_rule_row'): (when, value) for when, value in held(owner.stm, 0)}
         for frame in found['frames']:
             when, value = views[frame['occurrence']]
-            assert when == tuple(frame['time'].tolist())
+            # A recalled idea keeps its source's time on its wires. That time
+            # is its STM address too, unless another idea is held there: both
+            # streams' sentences were written at one instant.
+            time = tuple(frame['time'].tolist())
+            assert when not in taken and (when == time or time in taken)
+            state = owner.stm.state
+            address = int(chunks.locate(state, when, band=chunks.WHEN)[0])
+            wires = state[chunks.BUFFER][0, address, store.when_start:store.when_start + 4]
+            torch.testing.assert_close(wires, frame['time'].to(wires), rtol=0, atol=0)
             original = entry_set(store, frame['index'])
             torch.testing.assert_close(value.extension[0].field.ids, original.ids, rtol=0, atol=0)
             torch.testing.assert_close(value.extension[0].field.values, original.values, rtol=0, atol=0)

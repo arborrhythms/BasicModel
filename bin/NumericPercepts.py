@@ -86,11 +86,35 @@ class NumericPercepts:
             presence_lanes = torch.stack((lanes[..., 0], torch.zeros_like(lanes[..., 0])), -1)
             sums = sigma.sums(presence_lanes, inputs, rows, piles=True)
         evidence = close(owner, rows, evidence, (presence, sensory), present_only=True)
+        if getattr(self.model.outputSpace.field_readout, 'linear', False):
+            # A linear readout has no product of its own: the orders above
+            # zero read the numeric field too. The lanes readout keeps the
+            # field it was certified on.
+            evidence = self._ascend(owner, rows, evidence)
         if owner.percept_delay:
             owner.keep_concept_activations(evidence, torch.as_tensor(rows, dtype=torch.long, device=evidence.device))
         ids = torch.tensor([owner.concept_id_at_row(row) for row in rows], dtype=torch.long, device=values.device)
         read = torch.tensor(self._rows_read(basic), dtype=torch.long, device=values.device)
         return ConceptualField(ids, evidence, bank.where, bank.when, percepts, sums=sums, sensory=read)
+
+    @staticmethod
+    def _ascend(owner, rows, evidence):
+        """Read the orders above zero at their seats, as a sentence's opening
+        does. Closure alone follows stated definitions, so without this a
+        numeric model's higher receptive fields would never see a reading."""
+        if not len(owner._concept_allocator.layer(0).orders):
+            return evidence
+        ends = [owner.order_slice(k)[1] for k in range(len(owner._order_caps()))]
+        starts = [0, *(sum(row < end for row in rows) for end in ends)]
+        caps = tuple(hi - lo for lo, hi in zip(starts, starts[1:]))
+        seats = torch.as_tensor(rows, dtype=torch.long, device=evidence.device)
+        owner.__dict__['_numeric_columns'] = columns = []
+        try:
+            above, _, _ = owner._compose_at_rows(evidence[:caps[0]], caps, seats, packed=True)
+        finally:
+            del owner.__dict__['_numeric_columns']
+        owner.__dict__['_numeric_reads'] = columns
+        return torch.cat((evidence[:caps[0]], torch.maximum(evidence, above.to(evidence))[caps[0]:]))
 
     @staticmethod
     def _rows_read(basic):

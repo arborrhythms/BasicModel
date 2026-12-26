@@ -248,7 +248,7 @@ def test_remember_legality_needs_a_root_not_remembered_as_it_stands(tmp_path, mo
 def test_attention_network_reads_reserved_tail_uniformly_and_owns_params_cleanly(tmp_path, monkeypatch, sigma_pi):
     """Attention's first layer reads the reserved bind tail
     (``encoded.tail``) and its weights have one writer, the model's local
-    session. The model's attention network is the Sigma/Pi cost critic
+    session, which moves them by the chooser's proposals alone. The model's attention network is the Sigma/Pi cost critic
     whatever ``architecture.sigmaPiPredictors`` says (d557574741), so the
     tail is one slice of the live Sigma/Pi downward input; the linear
     ``tail_proj`` reader is no longer built for a model."""
@@ -263,9 +263,10 @@ def test_attention_network_reads_reserved_tail_uniformly_and_owns_params_cleanly
         att_net = model.attention.network
         assert att_net.use_sigma_pi and att_net.sigma_pi_critic
         assert not hasattr(att_net, "tail_proj")
-        # One writer: the local session (4011121613) holds each encoder
-        # stage as the predictor of that stage's own weights, no optimizer
-        # group holds them, and they are out of autograd.
+        # One writer: the local session (4011121613). No optimizer group and
+        # no factor frame of the session's holds the reader's weights, and
+        # they are out of autograd; the critic's correction to the control
+        # field is taught through ``Downward.teach``, as Q proposals.
         session = model.getOptimizer()
         assert isinstance(session, LocalLearningSession)
         groups = {name: {id(p) for p in group}
@@ -274,11 +275,27 @@ def test_attention_network_reads_reserved_tail_uniformly_and_owns_params_cleanly
         reader = att_net.downward
         reader_ids = {id(p) for p in reader.parameters()}
         assert reader_ids
-        for stage in reader.stages:
-            assert session.predictors[stage.sigma.weight] is stage.sigma
-            assert session.predictors[stage.pi.raw] is stage.pi
         assert not any(p.requires_grad for p in reader.parameters())
         assert not reader_ids & set().union(*groups.values())
+        assert not reader_ids & {id(p) for p in session.predictors}
+        source = torch.rand(2, reader.stages[0].pi.inputs) * 2 - 1
+        width = reader.stages[0].sigma.rf_indices.shape[0]
+        lift = reader.prepare(torch.eye(width))
+        wanted = torch.full((2, width), .5)
+        session.clear()
+        held = {name: p.detach().clone() for name, p in model.named_parameters()}
+        from SigmaPi4 import smooth_lanes
+        response = reader(smooth_lanes(source))
+        reader.teach(source, wanted, wanted @ lift.T, session.q)
+        taught = {id(p): set(changes) for p, changes in session.changes.items()}
+        assert taught and set(taught) <= reader_ids
+        assert all(writers == {'Q'} for writers in taught.values())
+        # Nothing moves until the session publishes, and then the reader alone.
+        assert all(torch.equal(p, held[name]) for name, p in model.named_parameters())
+        session.commit()
+        moved = {id(p) for name, p in model.named_parameters() if not torch.equal(p, held[name])}
+        assert moved and moved <= reader_ids
+        assert float(((reader(smooth_lanes(source)) - response) * wanted).sum()) > 0
 
         V = int(model._concept_owner().nVectors)
         D = int(model.conceptualSpace.concept_dim)
@@ -288,9 +305,13 @@ def test_attention_network_reads_reserved_tail_uniformly_and_owns_params_cleanly
         cog_b = cog_a.write_bind_seats(torch.tensor([[[1.0, 0.0], [0.0, 1.0], [0.0, 0.0], [0.0, 0.0]]]))
         stm = STMChunks.empty(1, model.conceptualSpace.stm.capacity, D, percepts=2)
 
-        h_base = att_net.units(att_net.encoding(cog_base, stm))
-        h_a = att_net.units(att_net.encoding(cog_a, stm))
-        h_b = att_net.units(att_net.encoding(cog_b, stm))
+
+        def read(cognitive):
+            # The Summit's input: the committed field, then the encoding's tail.
+            return att_net.cortex(*cognitive.conceptual_fields(), att_net.encoding(cognitive, stm))
+        h_base = read(cog_base)
+        h_a = read(cog_a)
+        h_b = read(cog_b)
         assert not torch.allclose(h_a, h_base)
         assert not torch.allclose(h_a, h_b)
     finally:

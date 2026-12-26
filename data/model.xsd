@@ -1519,6 +1519,15 @@
            features faster so it converges to a crisp solution within the
            epoch budget. -->
       <xs:element name="lrScale" type="xs:decimal" minOccurs="0"/>
+      <!-- readout: how the field readout weighs a concept. lanes (default):
+           one weight for each of its two lanes. linear: one weight on its
+           value (for less against), so the output adds concepts and nothing
+           more; what is not a sum of concepts has to be learned as one. -->
+      <xs:element name="readout" minOccurs="0">
+        <xs:simpleType><xs:restriction base="xs:string">
+          <xs:enumeration value="lanes"/><xs:enumeration value="linear"/>
+        </xs:restriction></xs:simpleType>
+      </xs:element>
     </xs:all>
   </xs:complexType>
 

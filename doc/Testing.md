@@ -21554,3 +21554,124 @@ operator keeps its positional address. They declare no operation signature.
 On a quiet ArborStudio after the final source: `make -o .venv/.installed-bin speed_gate` **PASS**, steady
 **311.80 w/s** over 9 bricks (8,859 words in 28.41 s; 299.55 w/s over all ten), zero graphs, program and MLX
 rebuilds, `mlx_peak_mib` 3,930.8, against the 290.98 floor. Before any edit it measured 296.95 w/s.
+
+## Item 0.9 remaining issues on `a18adb87ba`: linear readout for XOR, explicit remember, local-learning restatements, resident recording (Claude, 2026-12-25)
+
+All work is uncommitted on `main` at `a18adb87ba` (the merge of `799d56009c` and Codex's local answer credit and
+aging repairs). CPU checks used
+`BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test`.
+No seed was fixed to pass a test, no test was skipped or marked `xfail`, and `test/failures_ok.txt` was not touched.
+
+### `make test`
+
+| Source | Run | Cases | Passed | Failed | Skipped | xfailed | xpassed | Seconds |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `634ccf7cc8` plus repairs (previous receipt) | `20261225-044416-cede97` | 9718 | 9329 | 53 | 327 | 6 | 3 | 2181.6 |
+| this work, before the last two fixes | `20261225-121728-31b254` | 9738 | 9387 | 15 | 327 | 6 | 3 | 2278.6 |
+| final source | `20261225-130027-a4843b` | 9738 | 9381 | 21 | 327 | 6 | 3 | 2318.6 |
+
+**Not green.** The two runs differ by which intermittent cases fell. The 21 of the final run:
+
+| Group | Cases | State |
+| --- | ---: | --- |
+| XOR certificate under the linear readout | 9 | Intermittent, about one run in eight of each case: `test_grounded_xor[0-4]`, `test_item14_full_matrices::test_3`, `test_item16_values::test_v5`, `test_word_admission::test_33` `[4-2]` `[8-1]`, `test_concept_output` native CLI curriculum ×3, `test_no_backprop_everywhere::test_numeric_xor_learns_and_reconstructs`. See below. |
+| Learning below its bar | 10 | **Undiagnosed, not worked on.** `test_item13_opening_transitions` ×2, `test_item17_code::test_48`, `test_item17_echo` two words, `test_item17_word_from_concept`, `test_item17_word_said_back`, `test_item18_expect::test_81`, `test_learned_legality`, `test_forgetting`, `test_reading_curriculum`. |
+| `test_mnist::test_real_mnist_subset_trains_one_short_batch[False]` | 1 | Fails in both full runs, passes 4 of 4 alone. Order dependence, undiagnosed. |
+| `test_item14_parthood_imagine::test_imagine_lights_each_entry_at_its_own_words` | 1 | Intermittent on unmodified `a18adb87ba` too (1 of 8 there, 1 of 8 here). |
+
+Also still intermittent and not in this run's 21: `test_item16_scene_field::test_c4_put_back` (about 1 draw in 100:
+a lone sentence comes back as one letter) and `test_item17_echo::test_echo_a_word_and_its_mark…`.
+
+### Rulings (Alec, 2026-12-25)
+
+**XOR.** "Using the output network to satisfy XOR does not test cognition itself, so let's create an output option
+that is simply linear (which will force xor to be learned in the right place)". Thirty fresh draws under the old
+readout had shown why the certificate failed: the answers were exact, every concept was a sum of the inputs, and the
+readout's separate weights on each concept's for and against lanes made the XOR.
+
+- `OutputSpace/readout` = `lanes` (default, unchanged) or `linear` (`FieldReadout(linear=True)`): one weight for
+  each concept on its value, for less against.
+- Under `linear` the numeric field also reaches the orders above zero (`NumericPercepts._ascend`), and the answer's
+  residual teaches their seated candidates from the columns they read (`LocalLearningSession.numeric_orders`).
+  Under `lanes` nothing changes: an unconditional ascent moved `XOR_exact`'s CLI reconstruction to 2.3e-5.
+- `numeric_xor.fit` builds its configuration with the linear readout and two concept layers
+  (`numeric_xor.linear_readout`). The certificate now asserts where XOR is held: of f(0,0) − f(0,1) − f(1,0) +
+  f(1,1) = −2, the concepts of order zero carry 0 and those above carry −2, each within 1e-3
+  (`numeric_xor.carried`). The shipped `MM_xor.xml` and `MM_xor_fixture.xml` are unchanged.
+- **Result, not tuned.** In every draw examined the split is 0.0000 and −2.0000. The 1e-6 bar on the four answers
+  is missed in about one fit in eight, by 1.3e-6 to 1.5e-5. Cause: the readout's presentation balances each
+  column by its amplitude, so concepts whose values are near 1e-5 receive weights near 1e6 (ten weights above 1e3
+  of 113), and the float32 sum cancels to about that error. Two attempts were measured and withdrawn: summing in
+  float64 (10 and 15 failures of 22) and an unbalanced presentation (slower, one divergence in eight).
+
+**`24b7ef65c8`: explicit remember.** Training writes nothing to the store by itself; choosing `remember` stores the
+clause at its certainty. `test_item18_trust::test_51` restated (48 of 48). `test_math_chain_section14` now states
+that the store gains only thought conclusions; `remember` is **not exercised there**, since it refuses those composites.
+
+**Seven autograd contracts: restated for local learning.** `test_item14_not_trying`, `test_mtm_remember_and_states`,
+`test_objective_ownership`, `test_mind_generativity`, `test_thought_intuition`, `test_mnist`, `test_joint_objectives`.
+Weak effects, recorded as found: the not-trying cost effect is tiny; mind generativity's cost falls only
+2.944439 → 2.944413; `test_thought_intuition` shows proposals reaching the chooser and claims no better choice
+(no product path teaches thought choices).
+
+### Repairs
+
+| Change | Effect |
+| --- | --- |
+| `OperationSelectionLayer` (`bin/Language.py`): one rule filling every column returns its values directly | CPU Inductor compose-chooser replay 20 of 20. The only change inside the compiled round. |
+| `ThoughtChunks`: unnamed ideas match by content; an `infer` that fired no rule writes nothing | `test_sentence_end_state` 44 of 44 |
+| `CandidateBudget.project(owner, updated=ids)`, called at publication when `normalize_candidates` | `test_candidate_budget` 20 of 20 |
+| `OutputSpace.forward` records a plain linear head for the local session (`_linear_target`) | `test_mnist` ×2 alone |
+| `Models.py`: drained sentence prediction uses the final end slots | `test_joint_objectives` |
+| `ImagePercepts`: lanes read `present_only` | `test_c4_put_back` wrong images 4 of 100 → 0 of 100 |
+| `ReferenceClose.py:747`: containment `>= 1 - eps`, was `== 1` | `test_reference_description` ×2. **A product tolerance**; the exact test remains at `ReferenceClose.py:623` and `MemoryLink.py:164,281`. |
+| `test_pretrain_to_age`: the model double gains `sleep` | `f8201c1e41` sleeps on a group's contexts; the double had none |
+
+Summit restatements: `test_attention_look_act::test_6`, `test_output_percept_pyramid`, `test_reduction_pressure`,
+`test_sentence_path`, `test_item20_round7_episodes`. **Three fixture preconditions changed, for review:**
+`test_item135_sentence_loop` sets `omission.target = 1`; `test_operators_round1` keeps one hidden unit alive for
+`sigma_pi`; `test_item17_one_reconstruction` gives the text model its own `Data` (XOR data leaked through `TheData`).
+`test_item14_full_matrices::test_5` also silences the seated candidates of the orders above zero.
+
+### Resident recording and commit (`mlx-brick`, ArborStudio M4 Max, MPS)
+
+Per-brick wall timers at speed-gate settings (B=48, S=4, four cortices), warm, zero rebuilds:
+
+| Part of a steady brick | Before | After |
+| --- | ---: | ---: |
+| whole brick | 5.84–6.26 s | 4.43–4.74 s |
+| recording outside publication | 2.2–2.5 s | 1.5–1.6 s |
+| collection at the publication boundary | 0.62–0.65 s | 0.04–0.05 s |
+| one round's recording (`Page.repeat`) | 0.93–0.98 s | 0.28–0.29 s |
+| open / scan / commit, as timed | 0.01 / 2.0–2.1 / 0.56–0.63 s | unchanged |
+
+**What was cut.** A brick's recording makes some hundred thousand short-lived Python objects beside the model's
+millions; the collection at the boundary and one automatic full collection inside every brick each walked them
+all. `MLXTraining.recording_only` sets aside what lived before the page and holds automatic collection until it
+closes (`test_recording_collects_only_what_it_made`). The published outputs are unchanged in number and kind
+(1,369 on the brick compared).
+
+**Throughput.** Ten bricks, nine steady: **202.79 w/s** (8,859 words in 43.69 s), zero rebuilds, against 161.64
+before and 311.33 native.
+
+**Not built: replaying a recorded plan.** The recording is the model's own Python run with deferred tensors, and
+that run also does the host's bookkeeping for the brick, so a stored plan cannot stand in for it as the code is
+organised. The remaining 1.5 s is that Python and its ATen dispatch (50,000–58,000 recorded instructions a brick).
+
+**Commit.** Run alone on evaluated inputs the commit region takes 0.31 s; the 0.56–0.63 s timed as commit includes
+the unevaluated tail of the scan. No change was made to it. The same collection change on the native engine gave
+307.72 against 307.29 w/s and was not kept.
+
+**Parity** (`check_ring_parity.py --engine mlx-brick --native-reference --rounds 8 --unexplained-mass --bricks 2`):
+exits 1 as before, with reconstruction and parameters differing on both bricks at rounding level. Largest
+difference 3.1e-6 with the change, 4.0e-6 without it, 5.0e-6 on unmodified `a18adb87ba`; six, six and seven
+tensors without the same support. **Brick 0 reconstruction is no longer exact as it was on `634ccf7cc8`**; that
+came with the merge, not with this work. `test_resident_mlx`, `test_mlx_training`, `test_metal_gates`,
+`test_item09_metal`: 135 passed.
+
+### Gates
+
+Quiet ArborStudio, final source: `make -o .venv/.installed-bin speed_gate` **PASS**, steady **311.33 w/s** over 9
+bricks (8,859 words in 28.46 s), zero graphs, program and MLX rebuilds, `mlx_peak_mib` 3,930.7, floor 290.98.
+`test/test_indexical_prerequisites.py`, `test_push_gate`, `test_doc_links`, `test_document_covers`,
+`test_item135_symbol_access`, `test_operation_signatures`: pass.
