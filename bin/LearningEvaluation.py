@@ -58,6 +58,15 @@ def validated_progress(value):
     return copy.deepcopy(value)
 
 
+def training_addresses(source_rows, addresses):
+    """Host-only eligibility. Successful closes are counted only after commit."""
+    return tuple(tuple(isinstance(i, Integral) and not isinstance(i, bool)
+                       and 0 <= i < len(addresses)
+                       and addresses[i].get('split', 'train') == 'train'
+                       for i in (row if isinstance(row, (tuple, list)) else (row,)))
+                 for row in source_rows)
+
+
 def record_fineweb_training(model, *, split, source_rows):
     """Called once after the main optimizer step, excluding exploration.
 
@@ -86,20 +95,14 @@ def record_fineweb_training(model, *, split, source_rows):
         for slot, closed in completed.items():
             if all(program is None for program in programs.get(slot, ())):
                 programs[slot] = tuple(True if done else None for done in closed.tolist())
-    count = 0
-    for slot, rows in programs.items():
-        for row, program in enumerate(rows):
-            if program is None or row >= len(source_rows):
-                continue
-            source = source_rows[row]
-            if isinstance(source, (tuple, list)):
-                source = source[slot] if 0 <= slot < len(source) else None
-            elif slot != 0:
-                continue
-            if (isinstance(source, Integral) and not isinstance(source, bool)
-                    and 0 <= source < len(addresses)
-                    and addresses[source].get('split', 'train') == 'train'):
-                count += 1
+    prepared = getattr(model, '_training_addresses', None)
+    if prepared is not None and prepared[0] is source_rows and prepared[1] is addresses:
+        eligible = prepared[2].result()
+    else:
+        eligible = training_addresses(source_rows, addresses)
+    count = sum(1 for slot, rows in programs.items() for row, program in enumerate(rows)
+                if program is not None and row < len(eligible) and 0 <= slot < len(eligible[row])
+                and eligible[row][slot])
     if not count:
         return
     progress = model.environment.fineweb_training_progress

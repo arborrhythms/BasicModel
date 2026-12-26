@@ -8894,10 +8894,15 @@ class BasicModel(BaseModel):
         delivery = self.inputSpace._staged_delivery
         seat = getattr(getattr(self, 'perceptualSpace', None), 'seat_bytes', None)
         if delivery is not None and seat is not None:
+            opening = getattr(self, '_host_opening', None)
+            if opening is not None and (opening.surfaces != delivery[1]
+                                        or self.inputSpace._sentence_slots is None):
+                opening = None
             byte_rows = seat(delivery[1])
             if getattr(self, 'no_backprop', False):
                 from BasicPercepts import delivery_capacity
-                capacity = delivery_capacity(delivery[1], byte_rows)
+                capacity = delivery_capacity(delivery[1], byte_rows,
+                                             counts=opening.prefixes if opening is not None else None)
                 slots = getattr(self.inputSpace, '_sentence_slots', None)
                 if slots is not None and capacity is not None:
                     from BasicPercepts import SlotCounts
@@ -8920,7 +8925,12 @@ class BasicModel(BaseModel):
                 cuts = None
                 if (not getattr(ws, '_online_learning_frozen', False)
                         and float(getattr(ws, 'boundary_learning_rate', 0.) or 0.) > 0.):
-                    cuts = ws.boundary_observation(surface)
+                    if (opening is not None and opening.longest <= surface.shape[-1]
+                            and opening.presentations == len(surface)
+                            and opening.masks == tuple(tuple(m.tolist()) for m in ws._predicate_masks())):
+                        cuts = opening
+                    else:
+                        cuts = ws.boundary_observation(surface)
                 self._delivery_cuts = delivery[0], cuts
             # Size the input with the same membership as the analysis cut.
             self._delivery_longest = self._longest_unit(delivery[1])
@@ -10900,6 +10910,13 @@ class BasicModel(BaseModel):
                         else:
                             flags = ma_any.tolist()
                         painted_rows = flags + [False] * (len(values) - n_rows)
+            if (getattr(construction, 'byte_amounts', None) is not None
+                    and not torch.is_grad_enabled() and len(values) > 1
+                    and all(v is None or isinstance(v, str) for v in values)):
+                from SentenceField import text_costs
+                mass = float(TheXMLConfig.training("unpaintedCharge")) if painted_rows is not None else 0.
+                return text_costs(self, construction, values, painted_rows, answer_kw['prepared_forms'],
+                                  br_cpu, mass)
         costs=[]
         for row,value in enumerate(values):
             actual=construction.actual[row:row+1]
@@ -11019,7 +11036,10 @@ class BasicModel(BaseModel):
                               getattr(self, "wholeSpace", None)):
                     if space is not None:
                         object.__setattr__(space, "_online_learning_frozen", True)
-                prepared = self.inputSpace.prepInput(list(texts))
+                opening = getattr(self, '_host_opening', None)
+                rows = (opening.answers(texts, self.inputSpace.data, TheDevice.get())
+                        if opening is not None else list(texts))
+                prepared = self.inputSpace.prepInput(rows)
                 in_sub = self._lex_embed_stem(prepared, target_only=True)
                 native = self.perceptualSpace._forward_input
                 ids, spans = native['native_indices'], native['native_part_spans']
@@ -17383,8 +17403,15 @@ class BasicModel(BaseModel):
                 self.environment.train_batches_seen = 0
         from contextlib import ExitStack
         with ExitStack() as lifetime, ctx:
+            opening_pool = pending_opening = None
             if workers is not None:
                 lifetime.callback(workers.close)
+                if (ring_training and producer_type is SentenceProducer and self.propertySpace is None
+                        and os.getenv('MODEL_COMPILE') == 'mlx-native'
+                        and getattr(workers.encode, '__func__', None) is Data.stringTensor
+                        and getattr(self.wholeSpace, 'boundary_learning_rate', 0.) > 0):
+                    from concurrent.futures import ThreadPoolExecutor
+                    opening_pool = lifetime.enter_context(ThreadPoolExecutor(1, thread_name_prefix='Opening'))
             if prefetcher is not None:
                 lifetime.callback(prefetcher.close)
             step = int(self.environment.epoch_batches_seen) * B_eff if resuming_corpus else 0
@@ -17511,6 +17538,35 @@ class BasicModel(BaseModel):
                     self._active_stream_budget = plan.round_bound
                     self._last_stream_completed = None
                     self._packed_replay = replay
+                    batch_sources = brick.all_sources
+                    packet = self.environment.packet
+                    if opening_pool is not None:
+                        if pending_opening is not None:
+                            expected, future = pending_opening
+                            pending_opening = None
+                            if expected is brick:
+                                self._host_opening = future.result()
+                        if (producer.pending is not None
+                                and (max_batches is None or batches_run + 1 < max_batches)
+                                and (global_max is None or self.environment.train_batches_seen + 1 < global_max)):
+                            def prepare_next(trace):
+                                nonlocal pending_opening
+                                from InputWorkers import StructuralOpening
+                                from LearningEvaluation import training_addresses, FINEWEB_CORPUS
+                                data = self.inputSpace.data
+                                manifest = getattr(data, 'source_manifest', None)
+                                if isinstance(manifest, dict) and manifest.get('corpus') == FINEWEB_CORPUS:
+                                    addresses = getattr(data, "source_addresses", {}).get(split, ())
+                                    sources = batch_sources
+                                    self._training_addresses = (sources, addresses, opening_pool.submit(
+                                        training_addresses, sources, addresses))
+                                following = producer.pending[0]
+                                masks = tuple(tuple(x.tolist()) for x in self.wholeSpace._predicate_masks_host_cached())
+                                lanes = tuple(tuple(row) for row in following.lane_texts)
+                                width = int(self.inputSpace.data.inputLength)
+                                pending_opening = following, opening_pool.submit(
+                                    StructuralOpening, lanes, producer.depth, width, masks, trace)
+                            packet.prepare_next = prepare_next
                     try:
                         result, _ = self.runBatch(
                             train=training, batchNum=step,
@@ -17520,7 +17576,7 @@ class BasicModel(BaseModel):
                             progress=progress_frac,
                             questions=_cur_questions,
                             trial_mode=_trial_mode,
-                            source_rows=brick.all_sources,
+                            source_rows=batch_sources,
                         )
                         if replay is not None and replay.pending is not None:
                             raise RuntimeError("missing stream completion receipt")
@@ -17534,6 +17590,9 @@ class BasicModel(BaseModel):
                                 producer.publish(next_cursor, brick, accepted)
                         raise
                     finally:
+                        if opening_pool is not None:
+                            packet.prepare_next = None
+                            self._host_opening = self._training_addresses = None
                         self._packed_replay = None
                         self._curriculum_generated_questions = False
                         self._active_stream_plan = None
