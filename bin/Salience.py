@@ -609,7 +609,7 @@ def reverse_lanes(owner, concepts, rows, *, charted=False, previous=None, presen
 
 
 def reverse(owner, concepts, rows, *, charted=False, previous=None, present_only=False,
-            return_delayed=False, checkpointed=False, learning=None):
+            return_delayed=False, checkpointed=False, learning=None, proprio=None):
     """The model's way back from the concepts to the basic percepts, the one
     that attention's request and the reconstruction both take: the concepts
     of every order ``concepts`` ``[V, B, readings, 2]`` taken down the
@@ -628,6 +628,13 @@ def reverse(owner, concepts, rows, *, charted=False, previous=None, present_only
         concepts, = imagine(owner, (concepts,), charted=charted, previous=(previous,),
                              learning=learning)
     known = past(owner, concepts[..., 0], present_only=present_only) if charted else None
+    if proprio is not None:
+        # Proprioceptive inputs share candidate rows with the sensory
+        # bank. Remove their observed contribution just like the delay.
+        ids = owner.proprioceptive_input(0) + torch.arange(proprio.size(1), device=concepts.device)
+        own = proprio.to(concepts).T[:, :, None].expand(-1, -1, concepts.size(2))
+        known = ((own, ids) if known is None else
+                 (torch.cat((known[0], own)), torch.cat((known[1], ids))))
     percepts = rows_asked(owner.order_zero, rows, concepts, charted=charted, known=known,
                           checkpointed=checkpointed)
     if learning is not None:

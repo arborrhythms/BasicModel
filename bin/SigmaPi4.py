@@ -1537,7 +1537,18 @@ class SparseSigma4(SelectedSigma):
                 limit = limit / weight.clamp_min(1.e-30).reshape(-1, *([1] * (limit.ndim - 1)))
                 delta = torch.where(delta < 0., 0., torch.where(delta > 1., 1., delta))
                 delta = torch.where(delta <= limit, delta, limit)
-            return base + delta.to(base)
+            recovered = base + delta.to(base)
+            if support is not None and support.ndim > 1 and nonneg_both_lanes:
+                # The bounded numeric sensor includes exact off/on states.
+                # Certify a discrete solution against BOTH observed piles
+                # before replacing any roundoff from the restricted solve.
+                nearest = recovered.round()
+                endpoint = torch.where((recovered - nearest).abs() <= torch.finfo(recovered.dtype).eps,
+                                       nearest, recovered)
+                check = F.linear(endpoint.float().movedim(0, -1), w).movedim(-1, 0)
+                exact = (check == target).all(0, keepdim=True)
+                recovered = torch.where(exact, endpoint, recovered)
+            return recovered
 
         with torch.autocast(a.device.type, enabled=False):
             if getattr(self, 'rf_capacity', 0):
