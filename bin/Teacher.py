@@ -204,6 +204,90 @@ class ReconstructionLesson:
 class Teacher:
     """Own data access, reconstruction loss, and the batch error registry."""
 
+    PERSONALITIES = {
+        'animus': 'Animus.xml',
+        'basho': 'Basho.xml',
+        'basis': 'Basis.xml',
+        'cloud': 'Cloud.xml',
+        'erasmus': 'Erasmus.xml',
+        'heraclitus': 'Heraclitus.xml',
+        'paradox': 'Paradox.xml',
+        'plato': 'Plato.xml',
+        'shankar': 'Shankar.xml',
+        'early': 'MM_early.xml',
+        'default': 'MM_early.xml',
+    }
+
+    @classmethod
+    def personality_config(cls, personality=None) -> Path:
+        """Resolve a personality name to its XML config path."""
+        key = 'default' if personality is None else str(personality).strip().lower()
+        if key not in cls.PERSONALITIES:
+            valid = ', '.join(sorted(cls.PERSONALITIES))
+            raise ValueError(f'unknown personality {personality!r}; expected one of: {valid}')
+        return ROOT / 'data' / cls.PERSONALITIES[key]
+
+    @classmethod
+    def student(
+        cls,
+        *,
+        personality=None,
+        age=None,
+        checkpoint=None,
+        output=None,
+        epochs: int = 2,
+        batch_size: int = 1,
+        open_operators: bool = False,
+    ):
+        """Return a student model matching the requested personality and age.
+
+        - If ``checkpoint`` is supplied, loads that checkpoint on the
+          personality config and verifies ``model.age >= age`` when ``age`` is set.
+        - Else if ``age > 0``, educates a fresh student of that personality via
+          :meth:`educate_to_age` to ``target=age`` and loads the certified checkpoint.
+        - Otherwise builds a fresh unaged student from the personality config.
+        - When ``open_operators`` is True and ``age`` is set, opens all operators
+          at or below ``age`` via ``Assessment.open_assessed_operators``.
+        """
+        from Models import BaseModel
+        from data import Data
+
+        config = cls.personality_config(personality)
+        if checkpoint is not None:
+            with patch.dict(os.environ, BASIC_AUTOLOAD='0'):
+                model, _ = BaseModel.from_config(str(config), data=Data())
+            if not model.load_weights(str(checkpoint), require_match=True):
+                model.End()
+                raise ValueError(f'unable to load checkpoint {checkpoint!r} for {config.name}')
+            if age is not None and float(model.age.item()) < float(age):
+                found = float(model.age.item())
+                model.End()
+                raise ValueError(f'checkpoint age {found:.2f} is below requested age {float(age):.2f}')
+        elif age is not None and float(age) > 0:
+            target_age = float(age)
+            out_dir = Path(output) if output is not None else Path(tempfile.mkdtemp(prefix='teacher-student-')) / 'run'
+            report = cls.educate_to_age(config, out_dir, target_age, epochs, batch_size=batch_size)
+            if report['status'] != 'passed' or not report.get('checkpoints'):
+                raise ValueError(f'student {config.name} did not reach age {target_age:.2f}: {report["status"]}')
+            student_xml = out_dir / 'student.xml'
+            load_cfg = student_xml if student_xml.is_file() else config
+            ckpt = out_dir / report['checkpoints'][-1]
+            with patch.dict(os.environ, BASIC_AUTOLOAD='0'):
+                model, _ = BaseModel.from_config(str(load_cfg), data=Data())
+            if not model.load_weights(str(ckpt), require_match=True):
+                model.End()
+                raise ValueError(f'unable to load certified checkpoint {ckpt!r}')
+        else:
+            with patch.dict(os.environ, BASIC_AUTOLOAD='0'):
+                model, _ = BaseModel.from_config(str(config), data=Data())
+
+        if open_operators and age is not None:
+            language = getattr(getattr(model, 'attention', None), 'control', None)
+            if language is not None:
+                from Assessment import open_assessed_operators
+                open_assessed_operators(language, float(age))
+        return model
+
     def __init__(
         self,
         data,
@@ -2143,6 +2227,8 @@ class Teacher:
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Teach the developmental course, an age target, or reading.')
     parser.add_argument('--model', '--config', type=Path)
+    parser.add_argument('--personality', type=str, default=None,
+                        help='Select a student personality XML (e.g. Animus, Basis, Plato)')
     parser.add_argument('--output',type=Path)
     parser.add_argument('--local-root', type=Path, help='Include the frozen speech and counting reinforcement course')
     parser.add_argument('--attention-downward', action='store_true')
@@ -2186,6 +2272,8 @@ def main(argv=None):
     if age_run and (args.resume_course or args.reading or args.cut_only or args.smoke or args.teach_stages or
                     (args.gate and args.resume_early)):
         parser.error('incompatible course or resume options for age training')
+    if args.model is None and args.personality is not None:
+        args.model = Teacher.personality_config(args.personality)
     if args.model is None:
         args.model = ROOT/'data'/('XOR_grammar.xml' if args.reading else
                                   'MM_early.xml' if (age_run or args.teach_stages) else 'MM_education.xml')

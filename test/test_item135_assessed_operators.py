@@ -1,5 +1,5 @@
 """Passing a stage raises only operators declared in that model's grammar."""
-from Assessment import open_assessed_operators, operator_order
+from Assessment import ANIMAL_COGNITION_AGE, open_assessed_operators, operator_order
 from test_item14_single_output import running
 
 
@@ -8,28 +8,46 @@ def test_assessed_operators_open_at_their_earned_age(tmp_path, monkeypatch):
     try:
         language = model.attention.control
         assert 'act' in language.rule_names
-        assert open_assessed_operators(language, .75) == ()
-        expected = tuple(name for name in ('enqueue', 'act', 'surface') if name in language.rule_names)
-        assert open_assessed_operators(language, 1.) == expected
-        assert open_assessed_operators(language, 1.) == ()
-        assert not language.runs('interpret')
-        assert open_assessed_operators(language, 1.5) == ('symbolize', 'interpret')
-        # The order in which the operators are learned is the chart's: every
-        # operator of the grammar is opened once, but for look (which runs
-        # from the start), done (the echo lesson raises it), project (which has
-        # no chart age and runs only where it is named, 59a7b778b5) and the
-        # fragments; negation comes after the first sentences are read.
+        assert open_assessed_operators(language, .49) == ()
+        animal_opened = open_assessed_operators(language, 1.49)
+        assert animal_opened
+        assert open_assessed_operators(language, 1.49) == ()
+        for name in ('enqueue', 'recall', 'cognize', 'imagine', 'sign', 'implies', 'act', 'noun', 'not'):
+            if name in language.rule_names:
+                assert language.runs(name), f'{name} should be open in animal cognition (< 1.50)'
+        for name in ('interpret', 'symbolize', 'verb', 'surface'):
+            if name in language.rule_names:
+                assert not language.runs(name), f'{name} should stay closed before human cognition (>= 1.50)'
+
+        # One distinct floating-point age per operator, strictly ascending.
         order = operator_order()
+        ages = [age for age, _ in order]
         names = [name for _, name in order]
-        assert [age for age, _ in order] == sorted(age for age, _ in order)
+        assert len(order) == 55
+        assert ages == sorted(ages)
+        assert len(ages) == len(set(ages))
         assert len(names) == len(set(names))
+
         held = {name for name in language.rule_names
                 if not name.endswith('Fragment')}
         # Explicit graph readouts, like project, have no assessment age.
         readouts = {'is', 'is_not', 'measure_rel', 'measure_lp', 'collapse'}
         assert held - set(names) == {'look', 'done', 'project'} | readouts
         assert set(names) <= held
-        opened = dict((name, age) for age, name in order)
-        assert opened['not'] > opened['bind']
+
+        by_name = {name: age for age, name in order}
+        for name in ('enqueue', 'dequeue', 'remember', 'recall', 'conceptualize', 'cognize',
+                     'visualize', 'imagine', 'sign', 'implies', 'act', 'noun', 'not'):
+            assert by_name[name] < ANIMAL_COGNITION_AGE
+        for name in ('interpret', 'symbolize', 'define', 'verb', 'bind', 'pending',
+                     'modifier', 'surface', 'swap', 'part', 'whole', 'lift', 'lower_unary', 'infer'):
+            assert by_name[name] >= ANIMAL_COGNITION_AGE
+        assert by_name['verb'] < by_name['surface']
+
+        assert open_assessed_operators(language, 1.80)
+        assert language.runs('verb')
+        assert not language.runs('surface')
+        assert open_assessed_operators(language, 2.05)
+        assert language.runs('surface')
     finally:
         model.End()

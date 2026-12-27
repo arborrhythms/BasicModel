@@ -183,24 +183,75 @@ If the age of a prerequisite is unknown, flag it for review.
 
 ### Current introduction schedule
 
-These are the 55 names in the [chart](../data/lessons/age-chart.json)
-`opens` lists, grouped by [execution tier](../bin/OperationSeats.py).
-The numbers are curriculum settings, not child-development estimates.
-[Assessment](../bin/Assessment.py) reports the names associated with a
-passed age. The chooser can use operations earlier. A row's opening list
-does not tell us which operations the row tests.
+These are the 55 names in [operator-ages.json](../data/lessons/operator-ages.json),
+grouped by [execution tier](../bin/OperationSeats.py). Each operator has a
+distinct floating-point age so operators can be introduced and tested one at
+a time instead of in coarse batches.
+
+The primary division separates **Animal Cognition (`< 1.50`)** — non-recursive,
+flat-field, single-time, Peircean signs (`implies`) and general Mind passes
+(`conceptualize`, `cognize`, `visualize`, `imagine`) — from **Human Cognition
+(`>= 1.50`)** — symbols, multi-time verbs (`verb` before irregular `surface`),
+order-hierarchy traversal, and recursion. Planned grammar replacements:
+`is-a` → `equals()`, `has-a` → `comprises()`, `infer` → `implies()`.
 
 | Chart age | WFF operations | Thinking and control operations |
 | ---: | --- | --- |
-| 1.00 | `surface` | `enqueue`, `act` |
-| 1.50 | — | `symbolize`, `interpret` |
-| 1.75 | `modifier` | `bind`, `pending`, `swap`, `noun`, `verb` |
-| 2.00 | `not` | `recall`, `imagine` |
-| 2.50 | `part`, `whole` | — |
-| 2.75 | `add`, `conjunction`, `disjunction`, `intersection`, `union`, `nothing`, `everything` | `extend`, `intend`, `dequeue`, `remember`, `apply`, `cognize`, `conceptualize`, `visualize`, `parts`, `wholes` |
-| 3.00 | `subtract`, `complement`, `overlap`, `underlap`, `connected`, `boundary`, `internalIdentity`, `externalIdentity`, `referentialIdentity` | `measure` |
-| 3.75 | `non`, `define`, `is-a`, `has-a` | `lift`, `lower_unary`, `sign` |
-| 4.50 | `implies`, `multiply`, `divide` | `infer`, `intuit` |
+| 0.50 | — | `enqueue` |
+| 0.54 | — | `dequeue` |
+| 0.58 | — | `remember` |
+| 0.62 | — | `recall` |
+| 0.66 | — | `conceptualize` |
+| 0.70 | — | `cognize` |
+| 0.74 | — | `visualize` |
+| 0.78 | — | `imagine` |
+| 0.82 | — | `sign` |
+| 0.86 | `implies` | — |
+| 0.90 | — | `act` |
+| 0.94 | — | `noun` |
+| 0.98 | `nothing` | — |
+| 1.02 | `everything` | — |
+| 1.06 | `not` | — |
+| 1.10 | — | `measure` |
+| 1.14 | `intersection` | — |
+| 1.18 | `union` | — |
+| 1.22 | `complement` | — |
+| 1.26 | `overlap` | — |
+| 1.30 | `underlap` | — |
+| 1.34 | `connected` | — |
+| 1.38 | `boundary` | — |
+| 1.42 | `conjunction` | — |
+| 1.46 | `disjunction` | — |
+| 1.50 | — | `interpret` |
+| 1.55 | — | `symbolize` |
+| 1.65 | `define` | — |
+| 1.80 | — | `verb` |
+| 1.85 | — | `bind` |
+| 1.90 | — | `pending` |
+| 1.95 | `modifier` | — |
+| 2.05 | `surface` | — |
+| 2.15 | — | `swap` |
+| 2.50 | `part` | — |
+| 2.55 | `whole` | — |
+| 2.60 | — | `parts` |
+| 2.65 | — | `wholes` |
+| 2.70 | — | `extend` |
+| 2.75 | — | `intend` |
+| 2.80 | — | `apply` |
+| 2.85 | `is-a` | — |
+| 2.90 | `has-a` | — |
+| 2.95 | — | `lift` |
+| 3.00 | — | `lower_unary` |
+| 3.05 | `non` | — |
+| 3.20 | `internalIdentity` | — |
+| 3.30 | `externalIdentity` | — |
+| 3.40 | `referentialIdentity` | — |
+| 3.60 | `add` | — |
+| 3.70 | `subtract` | — |
+| 3.85 | `multiply` | — |
+| 4.00 | `divide` | — |
+| 4.25 | — | `intuit` |
+| 4.50 | — | `infer` |
 
 The initial echo lesson supplies `look`, `enqueue`, `done` and `act`.
 The grammar calls the `lower_unary` implementation `lower`. The registry

@@ -78,27 +78,33 @@ def test_mm_early_32x32x1_two_actor_scene_runs_two_ticks():
         model.End()
 
 
-def test_open_assessed_operators_unlocks_age_175_and_200_on_mm_early():
+def test_open_assessed_operators_unlocks_animal_then_human_on_mm_early():
     from Assessment import open_assessed_operators
 
     model = _load_early()
     try:
         language = model.attention.control
-        open_assessed_operators(language, 1.75)
-        for name in ("symbolize", "interpret", "bind", "noun", "verb"):
-            assert bool(language.runs(name)), f"{name} should be open at 1.75"
-        assert not bool(language.runs("recall"))
+        open_assessed_operators(language, 1.49)
+        for name in ("implies", "cognize", "imagine", "not", "recall"):
+            assert bool(language.runs(name)), f"{name} should be open in animal band (1.49)"
+        for name in ("interpret", "verb", "surface"):
+            assert not bool(language.runs(name)), f"{name} should stay closed at 1.49"
 
-        open_assessed_operators(language, 2.0)
-        for name in ("not", "recall", "imagine"):
-            assert bool(language.runs(name)), f"{name} should be open at 2.0"
+        open_assessed_operators(language, 1.80)
+        for name in ("interpret", "symbolize", "verb"):
+            assert bool(language.runs(name)), f"{name} should be open at 1.80"
+        assert not bool(language.runs("surface"))
+
+        open_assessed_operators(language, 2.05)
+        assert bool(language.runs("surface"))
 
         snapshot = {k: v.detach().clone() for k, v in model.state_dict().items()}
         reloaded = _load_early()
         try:
             reloaded.load_state_dict(snapshot, strict=True)
             reloaded_lang = reloaded.attention.control
-            for name in ("symbolize", "interpret", "bind", "noun", "verb", "not", "recall", "imagine"):
+            for name in ("implies", "cognize", "imagine", "not", "recall",
+                         "interpret", "symbolize", "verb", "surface"):
                 assert bool(reloaded_lang.runs(name)), f"{name} should stay open after reload"
         finally:
             reloaded.End()

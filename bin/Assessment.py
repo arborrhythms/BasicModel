@@ -890,37 +890,44 @@ def begin_echo_lesson(model, *, include_act=True):
     return raised
 
 
+#: Boundary separating non-recursive animal cognition (< 1.50) from symbolic,
+#: multi-time, and cross-order human cognition (>= 1.50).
+ANIMAL_COGNITION_AGE = 1.50
+
+
+def operator_ages():
+    """Load the per-operator floating-point introduction schedule."""
+    import json
+    from AgeChart import DATA
+    return tuple(json.loads((DATA / 'lessons/operator-ages.json').read_text()))
+
+
 def operator_order():
-    """The order in which the operators are learned, ``(age, name)`` in the
-    chart's order (``data/lessons/age-chart.json``, each row's ``opens``):
-    passing the row of that age opens the operator for the lessons after
-    it. The grammar is introduced by this order and not all at once: a
-    chooser offered every operator before it reads takes them over and
-    over (Alec, 2026-12-05: "Babies babble. Repeated unaries are part of
-    the learning process."; negation and ``ask`` wait for a basic
-    understanding). ``look`` runs from the start and
-    :func:`begin_echo_lesson` raises ``enqueue``, ``done`` and ``act``; the fragments and the
-    delimiters are not in the order. A test of named operators as a unit
-    need not follow it: it names what runs (``rulesAvailable``)."""
-    from AgeChart import measured_rows
-    return tuple((row['age'], name) for row in measured_rows() for name in row.get('opens', ()))
+    """The fine-grained order in which operators are introduced, ``(age, name)``.
+
+    Defined in ``data/lessons/operator-ages.json`` with one distinct
+    floating-point age per operator, split into non-recursive animal
+    cognition (``< 1.50``) and symbolic / multi-time / recursive human
+    cognition (``>= 1.50``). ``look`` runs from the start and
+    :func:`begin_echo_lesson` raises ``enqueue``, ``done`` and ``act``;
+    ``project``, explicit graph readouts, and fragments have no chart age.
+    """
+    return tuple((float(row['age']), row['operator']) for row in operator_ages())
 
 
 def open_assessed_operators(language, earned):
-    """Open declared operators for the next lesson after its prerequisite age."""
-    from AgeChart import measured_rows
+    """Open every declared operator whose introduction age is at or below ``earned``."""
     raised = []
-    for row in measured_rows():
-        if row['age'] <= earned:
-            for name in row.get('opens', ()):
-                if name not in language.rule_names:
-                    continue
-                closed = not bool(language.runs(name)) or (
-                    name in language.TREE_OPERATORS
-                    and not bool(language.tree_runs()[language.TREE_OPERATORS.index(name)]))
-                if closed:
-                    language.make_available(name)
-                    raised.append(name)
+    for age, name in operator_order():
+        if age <= earned:
+            if name not in language.rule_names:
+                continue
+            closed = not bool(language.runs(name)) or (
+                name in language.TREE_OPERATORS
+                and not bool(language.tree_runs()[language.TREE_OPERATORS.index(name)]))
+            if closed:
+                language.make_available(name)
+                raised.append(name)
     return tuple(raised)
 
 
