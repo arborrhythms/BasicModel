@@ -129,7 +129,7 @@ def test_reciprocal_transitions_preserve_direction_and_competition_without_publi
     pixels = {cid: basic.perceive_intensity(value) for cid, value in ((obj, .25), (foil, .75))}
     for cid, atom in pixels.items():
         owner._concept_allocator.brought[atom] = owner._concept_row_of(cid)
-    data = SimpleNamespace(scene_shape=(1, 1), _scalar_values=None)
+    data = SimpleNamespace(scene_shape=(1, 1))
     model = SimpleNamespace(inputSpace=data, _concept_owner=lambda: owner, idea_transitions=False,
         symbolSpace=SimpleNamespace(ltm_store=store),
         where_registry=SimpleNamespace(band=lambda _: torch.zeros(WHERE_WIRES)))
@@ -138,6 +138,8 @@ def test_reciprocal_transitions_preserve_direction_and_competition_without_publi
         named = cid == word
         data._scenes = [None if named else [[0, 0, 0, 1]]]
         data._scene_value_reading = None if named else (torch.tensor([[pixels[cid]]]), torch.tensor([[0]]))
+        # The one object of the row's image, as the opening keeps it.
+        model._intensity_present = {} if named else {0: (dict(percept=pixels[cid], address=0),)}
         model._attention_forms = (None, None, None, torch.tensor([[named]]))
         model._attention_word_concepts = torch.tensor([[word if named else -1]])
         keep(model, training=True)

@@ -345,24 +345,28 @@ def install_where_registry(model):
         shape, origin = line_on_z(n, z)
         own.append((name, shape, origin))
         z += max(0, n)
-    felt, y = [], 1
-    for name, extent in (('numeric', numeric_extent), ('scalar', 1)):
-        shape = tuple(extent) if isinstance(extent, (tuple, list)) else (int(extent),)
-        felt.append((name, shape, (1, y, 1)))
-        y += shape[1] if len(shape) > 1 else (1 if shape[0] else 0)
-    ranges = [('text', input_extent, TEXT_ORIGIN), felt[0], felt[1], *own]
-    # A scene's box, where the model declares one, comes after every other
-    # range, so its addresses follow theirs; it lies with the other
-    # intensities, beyond them on y.
+    # One intensity modality (Alec, 2026-12-27): a scalar is a scene of one
+    # pixel. A model that declares no box has a scene of one place, where
+    # the value beside the words was felt. A declared box comes after every
+    # other range; the one place before it is then left unassigned, so each
+    # range keeps the addresses and the box it had.
+    declared = tuple(model.inputSpace.scene_shape)
+    numeric = tuple(numeric_extent) if isinstance(numeric_extent, (tuple, list)) else (int(numeric_extent),)
+    y = 1 + (numeric[1] if len(numeric) > 1 else (1 if numeric[0] else 0))
+    from math import prod
+    ranges = [('text', input_extent, TEXT_ORIGIN), ('numeric', numeric, (1, 1, 1))]
+    after = input_extent + prod(numeric) + 1
+    if not declared:
+        ranges.append(('scene', (1,), (1, y, 1)))
+    y += 1
+    ranges.extend((name, shape, origin, at) for (name, shape, origin), at in
+                  zip(own, (after, after + prod(own[0][1]))))
     # Leave the former STM-slot and concept-row intervals unassigned. Old
     # scene occurrences and subjective symbol codes retain their coordinates.
-    from math import prod
-    first = sum(prod(extent if isinstance(extent, tuple) else (extent,))
-                for _, extent, _ in ranges) + conceptual
-    if model.inputSpace.scene_shape:
-        shape = tuple(model.inputSpace.scene_shape)
-        ranges.append(('scene', shape, (1, y, 1), first))
-        first += prod(shape)
+    first = after + sum(prod(shape) for _, shape, _ in own) + conceptual
+    if declared:
+        ranges.append(('scene', declared, (1, y, 1), first))
+        first += prod(declared)
     count = model._concept_owner().nVectors
     shape, origin = line_on_z(count, z + conceptual + count)
     ranges.append(('symbols', shape, origin, first + count))

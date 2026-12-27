@@ -29,7 +29,7 @@ def recognize(model, value, question):
     owner = model._concept_owner()
     with torch.no_grad():
         understood = model.understand(model.inputSpace.prepInput([dict(text=question, scalar=value)]))
-        present = model._scalar_present[0]
+        present = model._intensity_present[0][0]
         answer = model.resolveAnswer(understood, What.inference(0, prompt=question))
         assert answer.answer_meanings[0], understood.sentence_states[0].meaning
         concluded = answer.answer_meanings[0][0]
@@ -59,7 +59,7 @@ def test_90_present_percept_is_said_by_its_class_without_naming_an_object(named_
 @pytest.mark.xfail(strict=False, reason='baseline, item 1.8 §43', raises=AssertionError)
 def test_90_named_percept_does_not_mix_native_spellings(tmp_path, monkeypatch, eager_reading):
     from test_compiled_word_chunk import _tiny_canonical_model
-    from ScalarPercepts import code, observe
+    from ImagePercepts import code, observe
     from test_output_walk import _stop
     lesson = json.loads(Path('data/scalar_lessons.json').read_text())
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1)

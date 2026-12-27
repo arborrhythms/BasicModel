@@ -89,11 +89,11 @@ def observe_field(model, sid, a0):
     field = ConceptualField(owner._cs_field_concept_ids,
         F.pad(a0, (0, 0, 0, 0, 0, 0, 0, sum(owner._field_caps()) - len(a0))),
         owner._cs_field_where, owner._cs_field_when, None)
-    perception = getattr(owner, '_percept_field', None)
-    from ScalarPercepts import join
-    if getattr(model.inputSpace, '_scalar_values', None) is not None and perception is not None:
-        field = field.with_changes(what=perception.active_what(), wires=getattr(owner, '_cs_field_wires', None))
-    field = join(model, sid, field)
+    if model.inputSpace._imaged:
+        # The image's readings are in the field already, read with the
+        # sentence's. Keep its objects for the words said with them.
+        from ImagePercepts import present
+        present(model, sid)
     from IntuitionField import open_field as intuit
     return intuit(model, field)
 
@@ -106,7 +106,7 @@ def open_field(model, sid, a0, prepared_prime=None, observation=None):
     field = primed(owner, field, prepared_prime=prepared_prime)
     wires = getattr(owner, '_cs_field_wires', None)
     if wires is not None:
-        # A reading the bank has no occurrence for (a joined scalar) has none.
+        # A reading the bank has no occurrence for has none.
         field = field.with_changes(wires=F.pad(wires, (0, 0, 0, field.where.shape[1] - wires.shape[1])))
     model._sentence_open_fields[int(sid)] = field
     publish(model, field)

@@ -19,7 +19,7 @@ def kept_close(method):
             from ConceptTrust import defer_word_views
             with defer_word_views(owner):
                 result = method(model, state, sid, active, *args, **kwargs)
-                from ScalarPercepts import commit
+                from ImagePercepts import commit
                 commit(model, sid, active)
                 return result
         finally:
@@ -515,6 +515,10 @@ def open_sentence(model, sid, present, *, device_rows=False, return_evidence=Fal
     # The sentence's one lookup, held in the perceptual space for its looks.
     ps.set_sentence_bank(bank, sid=sid)
     field = owner.cs_read_bank(bank)
+    if isp._imaged:
+        # A named collection of intensities reads each pixel by its bounds.
+        from ImagePercepts import read_collections
+        field = read_collections(model, sid, bank, field)
     from SentenceField import open_field
     owner._cs_last_a0 = field.detach()
     # The sentence's opening, look zero of its looks: with the unit delay

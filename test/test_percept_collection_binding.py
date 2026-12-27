@@ -12,9 +12,10 @@ def collection_model(tmp_path, monkeypatch, eager_reading):
         rules='look enqueue symbolize interpret act')
 
 
-@pytest.mark.parametrize('value, belongs', [(1., True), (2., True), (3., True), (4., False)])
+# Intensities from 0 to 1, read as they are (one intensity modality, 2026-12-27).
+@pytest.mark.parametrize('value, belongs', [(1., True), (.8, True), (.6, True), (.3, False)])
 def test_bind_percept_collection_reads_membership_not_coordinate_overlap(collection_model, value, belongs):
-    from ScalarPercepts import code,observe
+    from ImagePercepts import code,observe
     from Meaning import ConceptualMeaning
     from ThoughtReferences import with_slots,bindings
     model,_=collection_model
@@ -23,10 +24,10 @@ def test_bind_percept_collection_reads_membership_not_coordinate_overlap(collect
         model.wholeSpace.property_rows_for_bytes('collection'),key='collection')
     # The membership probe assumes a declared collection. Repetition
     # alone no longer assigns a permanent concept to either witness.
-    from ScalarPercepts import perceive
+    from ImagePercepts import perceive_level as perceive
     from sensory_fixtures import declare_collection
     declared = declare_collection(owner, word, perceive(owner, 1.))
-    for witness in (1.,3.)*3:
+    for witness in (1.,.6)*3:
         row=store.append_idea(code(owner,witness),trust=1.)
         collection=observe(owner,word,witness,store.occurrence_of(row),stream=0)
     assert collection == declared
@@ -43,7 +44,7 @@ def test_bind_percept_collection_reads_membership_not_coordinate_overlap(collect
     say_nothing(model)
     with torch.no_grad():
         understood=model.understand(model.inputSpace.prepInput([dict(text='collection',scalar=value)]))
-        present=model._scalar_present[0]
+        present=model._intensity_present[0][0]
         description=owner.similarity_codebook.lookup_rows(owner._concept_row_of(collection))
         request=with_slots(ConceptualMeaning.from_description(description),(('referent',0),))
         request=replace(request,bindings=dict(bindings(request),_forward_references=((0,word),),

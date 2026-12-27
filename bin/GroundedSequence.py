@@ -31,15 +31,19 @@ def attend(model):
     can refer to held handles without rebinding them. A repeated handle
     with a distinct object raises through MTM's ordinary chain rule.
     """
-    present = getattr(model, '_scalar_present', None)
+    present = getattr(model, '_intensity_present', None)
     if not present:
         return
+    from ImagePercepts import alone
     from PerceptCollections import recognized
     owner = model._concept_owner()
     links = owner.bind_links
-    for stream, reading in present.items():
+    for stream in present:
+        # One object is what the handle is said with. Several are none of
+        # them by the saying alone.
+        reading = alone(model, stream)
         forms = units(model, stream)
-        if not forms or stream >= links.batch_size:
+        if reading is None or not forms or stream >= links.batch_size:
             continue
         atom = reading['percept']
         obj = recognized(owner, atom)
@@ -52,14 +56,14 @@ def attend(model):
                 obj in owner.definitions.objects(word) for unit in forms[1:]
                 if (word := owner.interpret.word_for_form(unit)) is not None):
             continue
-        row = owner._concept_row_of(obj)
+        row = owner.symbol_seat(obj)
         links.bind_perception(stream, ('bp', atom), _handle(forms[0]),
                               features=reading['point'], concept_row=row, tick=int(model.present()))
 
 
 def binding(model, stream):
     """Resolve a handle to the symbol bound to the current perception."""
-    from ScalarPercepts import observed_atom
+    from ImagePercepts import observed_atom
     atom = observed_atom(model, stream)
     if atom is None:
         return None, None
@@ -76,8 +80,50 @@ def binding(model, stream):
     return None, None
 
 
+def recognized_object(owner, atom):
+    """The object an intensity's native row is recognized as, or ``None``:
+    its witnessed symbol, an established reader of it, or the concept it
+    was brought to."""
+    if atom is None or atom < 0:
+        return None
+    from PerceptCollections import recognized, responsive_symbols, testimony
+    # Its own concept, the one it was brought to, before any other reader.
+    if atom in owner._concept_allocator.brought:
+        return owner.concept_id_at_row(owner._concept_allocator.brought[atom])
+    entry = getattr(owner.mtm, 'entries', {}).get(('bp', atom))
+    if (entry is not None and entry.symbol is not None and testimony(owner, atom).get('presentations')
+            and owner.symbol_seat(entry.symbol) is not None):
+        return entry.symbol
+    # An established reader that holds this intensity among its own
+    # percepts. A lesser intensity is a part of a greater (rule 55), so a
+    # greater one's reader answers to it too and is not its object.
+    for symbol in responsive_symbols(owner, [atom], established_only=True):
+        seat = owner.symbol_seat(symbol)
+        if seat is not None and atom in owner.concept_percepts(seat):
+            return symbol
+    # A reader still among the candidates stands only for what was witnessed.
+    return recognized(owner, atom)
+
+
+def observed_objects(model):
+    """Each row's recognized objects, every one of its image's: a tuple of
+    ``(object, where, when)`` for each row, the object's concept (``None``
+    where its intensity is not yet recognized), the address of its place
+    and the moment of the opening. A scene of several actors gives them all."""
+    scenes = getattr(getattr(model, 'inputSpace', None), '_scenes', None)
+    if scenes is None:
+        return ()
+    from ImagePercepts import objects
+    owner = model._concept_owner()
+    when = int(model.present())
+    return tuple(tuple((recognized_object(owner, reading['percept']), reading['address'], when)
+                       for reading in objects(model, stream)) for stream in range(len(scenes)))
+
+
 def observed(model):
-    """Recognize a single admitted word, scalar or pixel in each isolated opening."""
+    """Recognize a single admitted word or object in each isolated opening.
+    A row whose image has several objects has no one cue here: they are
+    all given by :func:`observed_objects`."""
     if not getattr(getattr(model, 'inputSpace', None), 'scene_shape', None):
         return ()
     owner = model._concept_owner()
@@ -87,31 +133,21 @@ def observed(model):
         return ()
     active = staged[3]
     scenes = model.inputSpace._scenes
-    pixels = getattr(model.inputSpace, '_scene_value_reading', None)
+    from ImagePercepts import observed_atom
     result = []
-    scalars = model.inputSpace._scalar_values
     for stream, (seats, mask) in enumerate(zip(concepts.tolist(), active.tolist(), strict=True)):
         words = [cid for cid, live in zip(seats, mask, strict=True) if live]
         scene = None if scenes is None else scenes[stream]
         cue = None
-        if scalars is not None and scalars[stream] is not None:
-            from ScalarPercepts import observed_atom
-            atom = observed_atom(model, stream)
-            from PerceptCollections import recognized
-            result.append(recognized(owner, atom))
-            continue
-        if len(words) == 1 and words[0] >= 0 and not scene:
+        if scene is not None and observed_atom(model, stream) is not None:
+            # The one object of the image, wherever in the box it lies.
+            cue = recognized_object(owner, observed_atom(model, stream))
+        elif len(words) == 1 and words[0] >= 0 and not scene:
             cue = words[0]
         elif len(words) == 1 and not scene and owner.definitions.word_ids:
             forms = units(model, stream)
             if len(forms) == 1:
                 cue = owner.interpret.word_for_form(forms[0])
-        elif not words and scene and pixels is not None:
-            from PerceptCollections import responsive_symbols
-            atoms = [a for a in pixels[0][stream].tolist() if a >= 0]
-            symbols = responsive_symbols(owner, atoms, established_only=True)
-            if len(symbols) == 1:
-                cue = symbols[0]
         result.append(cue)
     return tuple(result)
 
@@ -119,13 +155,18 @@ def observed(model):
 @torch.no_grad()
 def keep(model, *, training):
     """Keep successive observations without turning transitions into definitions."""
-    if training and getattr(model, '_scalar_present', None):
+    # What is recognized is recognized by what was witnessed before this
+    # opening: its own presentation is kept after its cue is read.
+    cues = observed(model)
+    if training and getattr(model, '_intensity_present', None):
+        from ImagePercepts import alone
         from PerceptCollections import witness
         owner = model._concept_owner()
         if not getattr(owner, '_online_learning_frozen', False):
-            for stream, item in model._scalar_present.items():
-                witness(owner, item['percept'], units(model, stream))
-    cues = observed(model)
+            for stream in model._intensity_present:
+                item = alone(model, stream)
+                if item is not None and ('bp', item['percept']) in owner.mtm.entries:
+                    witness(owner, item['percept'], units(model, stream))
     if not cues:
         return
     owner, store = model._concept_owner(), model.symbolSpace.ltm_store
@@ -251,10 +292,8 @@ def consolidate_naming(model, *, cues=None):
     if not words:
         return
     alloc = owner._concept_allocator
-    from ScalarPercepts import place_row
-    place = place_row(owner)
     objects = {owner.concept_id_at_row(row) for atom, row in alloc.brought.items()
-              if owner.basic_percepts.is_value(atom) or atom == place}
+              if owner.basic_percepts.is_value(atom)}
     from PerceptCollections import recognized
     for entry in getattr(getattr(owner, 'mtm', None), 'entries', {}).values():
         atom = entry.refinement.get('promoted_percept')

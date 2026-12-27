@@ -52,7 +52,6 @@ HELD = {
     'Priming.py': 3,
     'ReadingMemory.py': 1,
     'ReferenceClose.py': 4,
-    'ScalarPercepts.py': 4,
     'StructureRead.py': 2,
     'SymbolCone.py': 2,
 }

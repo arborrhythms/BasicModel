@@ -76,7 +76,7 @@ def test_v1_one_table():
     # pair of the grid.
     table = BasicPercepts(None, 64, 64, 64)
     table.bind(None)
-    grid = [table.perceive_value(torch.tensor(v)) for v in _GRID]
+    grid = [table.perceive_intensity(torch.tensor(v)) for v in _GRID]
     codes = table.lookup_rows(grid)[:, :table.identity_width]
     bins = table.value_bin(torch.tensor(_GRID), 64)
     agree = 0
@@ -87,7 +87,7 @@ def test_v1_one_table():
     print(dict(pairs=agree, values=len(grid), bins=sorted(set(bins.tolist()))))
     # Nothing draws a value's coordinates by its place, and no key holds one.
     assert not hasattr(BasicPercepts, 'value_coordinates') and not hasattr(basic, 'places')
-    for name in ('value_code', 'perceive_value', 'reserve', 'bin_of', '_boundary_codes'):
+    for name in ('value_code', 'perceive_intensity', 'reserve', 'bin_of', '_boundary_codes'):
         assert 'place' not in inspect.signature(getattr(BasicPercepts, name)).parameters, name
     keys = {key for key in basic.index if key[0] not in ('place', 'conjunction')}
     assert keys and all(len(key) == 2 for key in keys), keys
@@ -148,7 +148,7 @@ def test_v2_input_in_0_to_1():
     named = {(file, f): 'feeling' in _names_in(_source(file), f)
              for file, f in (('NumericPercepts.py', 'read'), ('NumericPercepts.py', 'reverse'),
                              ('BasicPercepts.py', 'read_values'), ('BasicPercepts.py', 'value_bank'),
-                             ('BasicPercepts.py', 'perceive_value'))}
+                             ('BasicPercepts.py', 'perceive_intensity'))}
     print(dict(chart_named=named))
     assert not any(named.values())
 

@@ -1007,7 +1007,7 @@ class BasicPercepts(nn.Module):
         self.selectors = {}
         # The table of values: the value of each level of the alphabet met
         # (:meth:`level_seat`) and of each value beside the words
-        # (:meth:`perceive_value`). A seat's code is its place among the
+        # (:meth:`perceive_intensity`). A seat's code is its place among the
         # bins of the felt value (rule 55), the coarser image of its value.
         # Negative references below the fixed-axis namespace address it.
         self.register_buffer('value_codes', torch.zeros(self.capacity))
@@ -1435,16 +1435,6 @@ class BasicPercepts(nn.Module):
         if not int(self.level_seats[level]):
             self.level_seats[level] = self._new_seat(self.levels[level])
         return int(self.level_seats[level])
-
-    @torch.no_grad()
-    def perceive_value(self, value):
-        """The value beside the words: a row whose part and whole are both
-        the seat of the value itself, so its region holds that value alone
-        and its centroid is the value. It keeps the scalar's own reading
-        (:mod:`ScalarPercepts`). The row is reserved, not promoted: its
-        reader promotes it."""
-        reference = self._seat(self._felt_presence(value))
-        return self.reserve((reference,), (reference,))
 
     @torch.no_grad()
     def perceive_intensity(self, value, count=1):
@@ -3256,8 +3246,8 @@ class BasicPercepts(nn.Module):
                 time=bank.time[:, O_text:],
                 table=bank.table[:, O_text:],
                 activity=(bank.activity if activity is None else activity)[:, O_text:],
-                where=bank.where[:, K_text:],
-                when=bank.when[:, K_text:],
+                where=bank.where[:, K_text:-1],
+                when=bank.when[:, K_text:-1],
                 when_band=None,
                 things=img_things,
                 values=None if bank.values is None else bank.values[:, O_text:],
@@ -3273,17 +3263,25 @@ class BasicPercepts(nn.Module):
             position = torch.tensor(
                 [pos_map[row] for row in img_rows], device=lanes_img.device, dtype=torch.long)
             pad = lambda x, n: F.pad(x, (0, 0, 0, 0, 0, 0, 0, n))
-            values = torch.cat((
-                pad(sentence.values * kept[:, None, None, None].to(sentence.values), N - len(sentence.keys)),
-                lanes_img.new_zeros(N, B, K_img, 2).index_copy(0, position, lanes_img.to(sentence.values)),
-            ), 2)
+            said = pad(sentence.values * kept[:, None, None, None].to(sentence.values), N - len(sentence.keys))
+            shown = lanes_img.new_zeros(N, B, K_img, 2).index_copy(0, position, lanes_img.to(sentence.values))
+            # The joint reading, last: a row's words and its scene together
+            # at their one opening, each percept as present as its own
+            # readings have it (``ImagePercepts``: the bank gives it the
+            # bracket from the words to the scene, and no moment where a row
+            # has not both).
+            both = (bank.when[:, -1, 1] > bank.when[:, -1, 0]).to(said)[None, :, None, None]
+            most = lambda lanes: (lanes.amax(2, keepdim=True) if lanes.shape[2]
+                                  else lanes.new_zeros(N, B, 1, 2))
+            joint = (most(said) + most(shown)) * both
+            values = torch.cat((said, shown, joint), 2)
             events = torch.cat((
                 pad(sentence.events * kept[:, None, None, None].to(sentence.events), N - len(sentence.keys)),
                 events_img.new_zeros(N, B, O_img, 2).index_copy(0, position, events_img.to(sentence.events)),
             ), 2)
             boundaries = None if sentence.boundaries is None else F.pad(
                 sentence.boundaries * kept[None, :, None, None, None].to(sentence.boundaries),
-                (0, 0, 0, K_img, 0, 0, 0, N - len(sentence.keys)))
+                (0, 0, 0, K_img + 1, 0, 0, 0, N - len(sentence.keys)))
             occurrence = torch.arange(O_img, device=bank.token.device)[None] + O_text
             real_img = img_token >= 0
             reading = torch.cat((sentence.reading, torch.where(real_img, bank.token[:, O_text:], -1)), 1)

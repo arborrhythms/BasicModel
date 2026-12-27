@@ -35,7 +35,7 @@ def test_numeric_rows_reach_candidates_without_creating_any_concepts():
 
 def test_scalar_views_stay_in_mtm_without_publishing_a_definition(tmp_path, monkeypatch):
     from test_compiled_word_chunk import _tiny_canonical_model
-    from ScalarPercepts import observe, perceive
+    from ImagePercepts import observe, perceive_level as perceive
     from WordTies import ties
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1)
     try:

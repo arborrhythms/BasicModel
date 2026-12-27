@@ -116,7 +116,7 @@ def observe(owner, word, percept, occurrence, *, stream):
             members=tuple(dict.fromkeys((*members, (occurrence, ('bp', percept)))))))
         return None
     cid, = existing
-    row = owner._concept_row_of(cid)
+    row = owner.symbol_seat(cid)
     point = owner.similarity_codebook.W.new_zeros(owner.similarity_codebook.W.shape[-1])
     point[:basic.width] = basic.code(percept)
     agreement = float(read(owner, point[None, None])[row][0, 0, 0] >= 1.)

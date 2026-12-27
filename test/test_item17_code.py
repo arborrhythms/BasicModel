@@ -388,7 +388,7 @@ def test_49_collections_of_values_are_told_apart():
     basic = BasicPercepts(None, 64, 64, 32)
     basic.bind(None)
     felt = lambda v: feeling(torch.tensor(float(v))).to(basic.value_codes)
-    percept = {v: basic.perceive_value(felt(v)) for v in (1., 2., 4., 1.5)}
+    percept = {v: basic.perceive_intensity(felt(v)) for v in (1., 2., 4., 1.5)}
     collections = dict(alpha=[percept[1.]], beta=[percept[1.]], gamma=[percept[2.]],
                        between=[percept[1.], percept[2.]])
     def point(v):
@@ -413,9 +413,10 @@ def test_49_collections_of_values_are_told_apart():
         torch.testing.assert_close(code[64:], basic.value_whole(felt(v)))
         assert int(code[64:].sum()) == 1
     assert bool((codes[1.][:64] <= codes[1.5][:64]).all() and (codes[1.5][:64] <= codes[2.][:64]).all())
-    # The way back: the table of values holds each exactly.
+    # The way back: the table gives each back as the level it fell to, the
+    # nearest of the alphabet's (one intensity modality, 2026-12-27).
     for v, r in percept.items():
-        assert float(number(basic.felt([r])[0])) == pytest.approx(v, rel=1e-5)
+        assert abs(float(basic.felt([r])[0]) - float(felt(v))) <= .5 / (len(basic.levels) - 1)
     # What a concept reads of the values on rows (rule 62): each collection
     # has an entry on each member's row, and a value is read by its own row
     # alone, so a collection reads its members and nothing else; alpha's

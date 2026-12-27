@@ -145,7 +145,7 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
     extension_field, field = extend(owner, emitted_points, order=orders, with_wholes=True)
     scalar = torch.zeros_like(active)
     if hasattr(owner, 'basic_percepts'):
-        from ScalarPercepts import bare
+        from ImagePercepts import bare
         scalar = bare(owner, words)
     # Only full percept membership names a bare reading. Partial support
     # outside every collection supplies no word; ties keep inventory order.

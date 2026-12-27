@@ -27,7 +27,7 @@ def test_perceived_class_keeps_its_own_content_beside_the_reading():
     occurrence = ('ltm', 'test', 17)
     model = SimpleNamespace(_sentence_open_fields={0: ConceptualField(
         torch.tensor([1]), torch.ones(1, 1, 1, 2), None, None, None)},
-        _scalar_present={0: dict(point=reading, occurrence=occurrence, candidate=('candidate', 3))})
+        _intensity_present={0: (dict(point=reading, occurrence=occurrence, candidate=('candidate', 3)),)})
     owner = SimpleNamespace(_model=model,
         _concept_allocator=SimpleNamespace(individuals={1}, retired=set()),
         similarity_codebook=SimpleNamespace(W=concept[None]), _concept_row_of=lambda cid: 0,

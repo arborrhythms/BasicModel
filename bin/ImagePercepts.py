@@ -50,6 +50,10 @@ def perceive(model, bank, values):
     meet(owner, bank)
     bank, things = basic.with_things(bank, percepts)
     register_percepts(basic, things)
+    # Each row's pixels that are parts of a thing of several places.
+    model.inputSpace._scene_thing_members = tuple(
+        frozenset(member for _, parts in stream for _, member in parts)
+        for stream in (bank.things or ((),) * len(percepts)))
     return bank
 
 
@@ -127,8 +131,27 @@ def attach(model, sid, bank):
     all_rows = tuple(bank.rows) + tuple(r for r in img_rows if r not in bank.rows)
     codes = basic.bank_codes(all_rows).to(bank.table.device)
     img_token = torch.where(image.token >= 0, image.token + K_text, -1).to(bank.token)
+    # The joint reading (Alec, 2026-12-27): a row that is said words and
+    # shown a scene at one opening has, after its words' readings and its
+    # image's, one reading of both together, over the bracket from its
+    # words to its scene at that same moment. A row with only one of the
+    # two has none there: an empty interval at no moment.
+    said = bank.where[:, :K_text]
+    spoken = said[..., 1] > said[..., 0]
+    shown = (ends > addresses).any(1).to(spoken.device)
+    both = spoken.any(1) & shown
+    # The words' first address; a row or a bank with no words has none, and
+    # its joint reading is empty at zero.
+    first = (torch.where(spoken, said[..., 0], said[..., 0].amax()).amin(1) if K_text
+             else said.new_zeros(said.shape[0]))
+    first = torch.where(spoken.any(1), first, torch.zeros_like(first))
+    joint_where = torch.stack((first, torch.where(both, torch.as_tensor(hi, device=first.device), first)), -1)
+    joint_when = (torch.where(both[:, None], bank.when[:, 0], -1) if K_text
+                  else bank.when.new_full((said.shape[0], 2), -1))
     when_band = (None if bank.when_band is None else
-                 torch.cat((bank.when_band, image.when_band.to(bank.when_band)), 1))
+                 torch.cat((bank.when_band, image.when_band.to(bank.when_band),
+                            (bank.when_band[:, :1] if K_text else image.when_band[:, :1].to(bank.when_band))
+                            * both[:, None, None].to(bank.when_band)), 1))
     values_all = torch.cat((image.values.new_zeros(bank.token.shape[0], O_text), image.values), 1)
     things_all = (
         None if image.things is None else tuple(
@@ -146,8 +169,8 @@ def attach(model, sid, bank):
         time=torch.cat((bank.time, image.time.to(bank.time)), 1),
         table=torch.cat((bank.table, image.table.to(bank.table)), 1),
         activity=torch.cat((bank.activity, image.activity.to(bank.activity)), 1),
-        where=torch.cat((bank.where, image.where.to(bank.where)), 1),
-        when=torch.cat((bank.when, image.when.to(bank.when)), 1),
+        where=torch.cat((bank.where, image.where.to(bank.where), joint_where[:, None].to(bank.where)), 1),
+        when=torch.cat((bank.when, image.when.to(bank.when), joint_when[:, None].to(bank.when)), 1),
         when_band=when_band,
         things=things_all,
         values=values_all,
@@ -443,3 +466,282 @@ def scene_idea(model, tree, field):
         at = C.at(tree)
     value = C.gather(tree[C.BUFFER], at.clamp_min(0))
     return torch.where((at >= 0)[:, None], value, 0.)
+# -- The objects of an image, and their names -----------------------------------
+#
+# One intensity modality (Alec, 2026-12-27): a value beside the words is a
+# scene of one pixel (``InputSpace.scalar_pixel``), read as every pixel is.
+# An image's objects are its pixels that touch no other (a thing of one
+# place); a thing of several places is the mereological whole of its pixels
+# (``BasicPercepts.with_things``). What a word names by being said with an
+# object is kept here for any image; nothing of it is a second reader.
+
+def level(value):
+    """A value as the intensity it is read at: itself from 0 to 1, and a
+    number above 1 charted onto 0..1 (``NumericPercepts.feeling``), as
+    ``InputSpace.scalar_pixel`` charts it."""
+    value = float(value)
+    if value > 1:
+        from NumericPercepts import feeling
+        value = float(feeling(torch.tensor(value, dtype=torch.float64, device='cpu')))
+    return value
+
+
+def code(owner, value):
+    """A value's code (rule 55): in the parts half the bins at or below the
+    level it falls to, in the wholes half its level's group."""
+    basic = owner.basic_percepts
+    point = owner.similarity_codebook.W.new_zeros(owner.similarity_codebook.W.shape[-1])
+    felt = basic.levels[basic.fall(torch.tensor(level(value)))]
+    point[:basic.identity_width] = basic.value_code(felt, basic.identity_width)
+    point[basic.identity_width:basic.width] = basic.value_whole(felt)
+    return point
+
+
+def bare(owner, points):
+    """Points that are a value's code and nothing else."""
+    basic = owner.basic_percepts
+    return (basic.bin_of(points[..., :basic.width]) >= 0) & ~points[..., basic.width:].ne(0).any(-1)
+
+
+def perceive_level(owner, value):
+    """The basic percept of intensity ``value`` falls to, exposed as a
+    native sensory row without declaring a concept."""
+    basic = owner.basic_percepts
+    felt = torch.tensor(level(value), device=basic.levels.device, dtype=basic.levels.dtype)
+    return basic.observe(basic.perceive_intensity(felt))
+
+
+def concepts(owner):
+    from PerceptCollections import definitions
+    return {row: edges for row, edges in definitions(owner).items()
+            if all(owner.basic_percepts.is_value(percept) for percept, _ in edges)}
+
+
+def observe(owner, word, value, occurrence, *, stream):
+    from PerceptCollections import observe as collect
+    return collect(owner, int(word), perceive_level(owner, value), occurrence, stream=stream)
+
+
+def objects(model, stream):
+    """The objects of ``stream``'s image at this opening, each a reading
+    ``dict(percept, occurrence, candidate, point, address)``: none where the
+    row has no image."""
+    return getattr(model, '_intensity_present', {}).get(stream, ())
+
+
+def alone(model, stream):
+    """The one object of ``stream``'s image, or ``None`` where it has none
+    or several: a word said with one object names it; said with several it
+    names none of them by itself."""
+    found = objects(model, stream)
+    return found[0] if len(found) == 1 else None
+
+
+def observed_atom(model, stream):
+    """The native row of the one object observed, or ``None``."""
+    reading = alone(model, stream)
+    return None if reading is None else reading['percept']
+
+
+def present(model, sid):
+    """Keep this opening's objects: each pixel that touches no other, with
+    its native row, its place and its occurrence in the pool of the moment.
+    A scene of one dark pixel has that pixel for its object; elsewhere the
+    dark is background and no thing."""
+    model.__dict__.pop('_intensity_present', None)
+    if not imaged(model, sid):
+        return
+    seen = getattr(model.inputSpace, '_scene_value_reading', None)
+    if seen is None:
+        return
+    percepts, addresses = seen
+    scenes = model.inputSpace._scenes
+    owner = model._concept_owner()
+    basic, pool = owner.basic_percepts, owner.mtm
+    from dataclasses import replace as changed
+    from Occurrence import sentence_tick
+    tick = sentence_tick(model, sid)
+    members = getattr(model.inputSpace, '_scene_thing_members', ()) or ()
+    width = owner.similarity_codebook.W.shape[-1]
+    found = {}
+    for stream, scene in enumerate(scenes):
+        if not scene:
+            continue
+        rows = percepts[stream].tolist()
+        places = addresses[stream].tolist()
+        held = members[stream] if stream < len(members) else ()
+        values = basic.felt([row for row in rows if row >= 0])
+        dark = dict(zip([row for row in rows if row >= 0], (values <= 0).tolist()))
+        readings = []
+        for column, row in enumerate(rows):
+            if row < 0 or column in held or (dark[row] and len(scene) > 1):
+                continue
+            reference = ('bp', row)
+            point = owner.similarity_codebook.W.new_zeros(width)
+            point[:basic.width] = basic.code(row).to(point)
+            key = pool.open(reference, kind=None, when=tick, value=point, pending=False)
+            entry = pool.entries[key]
+            pool._release_id(entry)
+            pool.entries[key] = changed(entry, transient=None, refinement=dict(entry.refinement,
+                members=((reference, reference),), promoted_percept=row))
+            pool.record_link(key, reference, stream, kind='percept', order=-1)
+            readings.append(dict(candidate=key, occurrence=reference, percept=row, point=point,
+                                 address=places[column]))
+        if readings:
+            found[stream] = tuple(readings)
+    if found:
+        model._intensity_present = found
+
+
+def commit(model, sid, active):
+    """The kept close supplies paired word/percept observations to one
+    writer: each word said with the one object of its row's image."""
+    present = getattr(model, '_intensity_present', {})
+    if not present or sid != 0 or not model.training:
+        return
+    from PerceptCollections import observe as collect
+    owner = model._concept_owner()
+    for batch in present:
+        reading = alone(model, batch)
+        if reading is None or not bool(active[batch]):
+            continue
+        from GroundedSequence import units
+        for form in dict.fromkeys(units(model, batch)):
+            word = owner.interpret.word_for_form(form)
+            if word is not None and form:
+                args = (word, reading['percept'], reading['occurrence'])
+                if getattr(getattr(owner, 'order_zero', None), 'reading', False):
+                    # Updating an existing collection must wait for backward.
+                    owner.__dict__.setdefault('_pending_intensity_views', []).append((*args, batch))
+                else:
+                    collect(owner, *args, stream=batch)
+
+
+def read_collections(model, sid, bank, a0):
+    """The order-zero read with each named collection of intensities read at
+    each pixel by its boundaries (rule 55; ``PerceptCollections.read``): a
+    collection holds the levels from its least member to its greatest, and
+    holds them at every place of the box alike, so an object named at one
+    place is the same object at another and beside others. ``a0`` is the
+    read of ``bank`` ``[S, B, readings, 2]`` before it is composed; a row
+    with no image, and a model with no such collection, has it unchanged."""
+    offset = getattr(bank, 'image_offset', None)
+    seen = getattr(model.inputSpace, '_scene_value_reading', None)
+    if offset is None or seen is None or not imaged(model, sid):
+        return a0
+    from PerceptCollections import read
+    owner = model._concept_owner()
+    basic = owner.basic_percepts
+    named = concepts(owner)
+    if not named:
+        return a0
+    percepts = seen[0]
+    B, A = percepts.shape
+    O_text, K_text, _ = offset
+    live = (percepts >= 0).to(a0.device)
+    points = a0.new_zeros(B, A, owner.similarity_codebook.W.shape[-1])
+    what = basic.intensity_what(bank.values[:, O_text:O_text + A]) * live[..., None].to(bank.values.device)
+    points[..., :basic.width] = what.to(points)
+    inventory = owner._field_inventory_rows(a0.device)[:len(a0)]
+    if inventory.ndim == 1:
+        inventory = inventory[:, None].expand(-1, B)
+    window = a0[:, :, K_text:K_text + A]
+    for row, lanes in read(owner, points).items():
+        if row in named:
+            at = (inventory == row)[:, :, None] & live[None]
+            window = torch.where(at[..., None], lanes[None].to(window), window)
+    return torch.cat((a0[:, :, :K_text], window, a0[:, :, K_text + A:]), 2)
+
+
+def perceived(model, field, row):
+    """What ``row`` perceives of its image, as one set: each concept of the
+    opening's field with its greatest reading in the scene's box. A row
+    whose words close no tree understands its image by it."""
+    from Extension import ConceptSet
+    lo, hi = model.where_registry.slices['scene']
+    where = field.where[row]
+    inside = (where[..., 0] >= lo) & (where[..., 1] <= hi) & (where[..., 1] > where[..., 0])
+    ids = field.concept_ids if field.concept_ids.ndim == 1 else field.concept_ids[:, row]
+    lanes = field.evidence[:, row]
+    values = torch.where(inside[None, :, None].to(lanes.device), lanes, 0.).amax(1)
+    kept = (ids >= 0) & values.ne(0).any(-1)
+    return ConceptSet(ids[kept], values[kept])
+
+
+def reading(owner, points):
+    """One reading at the scene's first place: each percept collection read
+    at the points by its boundaries, the reader that
+    ``FieldProjection.wholes`` uses (``PerceptCollections.read``)."""
+    from PerceptCollections import read
+    from Understanding import ConceptualField
+    B, E = points.shape[:2]
+    collections = read(owner, points)
+    rows = sorted(collections)
+    ids = torch.tensor([owner.concept_id_at_row(row) for row in rows], device=points.device, dtype=torch.long)
+    evidence = (torch.stack([collections[row] for row in rows]) if rows
+                else points.new_zeros(0, B, E, 2))
+    where = owner.where_registry.intervals('scene', torch.zeros(B, E, device=points.device, dtype=torch.long))
+    return ConceptualField(ids, evidence, where, torch.zeros_like(where), None)
+
+
+def holds(evidence):
+    """A collection holds a value where it reads it for more than against:
+    the boundary is 0 or 1 (rule 55), so no threshold is needed."""
+    return evidence[..., 0] > evidence[..., 1]
+
+
+def reconstruct(owner, *, word=None, value=None):
+    """The way back between a word and an intensity: a word's, the least of
+    its collection's members' levels; an intensity's, the forms of the words
+    that name a collection holding it."""
+    from PerceptCollections import objects as named, definitions
+    if value is None:
+        collections = concepts(owner)
+        known = tuple(cid for cid in named(owner, word) if owner.symbol_seat(cid) in collections)
+        if len(known) != 1:
+            return None
+        members = [percept for percept, _ in definitions(owner)[owner.symbol_seat(known[0])]]
+        return float(owner.basic_percepts.felt(members).amin())
+    field = reading(owner, code(owner, value)[None, None])
+    collections = concepts(owner)
+    return tuple(form for cid, evidence in zip(field.concept_ids.tolist(), field.evidence[:, 0, 0])
+                 if owner.symbol_seat(cid) in collections and bool(holds(evidence.detach()))
+                 for form in named_forms(owner, cid))
+
+
+def named_forms(owner, cid):
+    """The forms of the words that name a collection: those tied to it at
+    the definition threshold or above (:func:`PerceptCollections.words`)."""
+    from PerceptCollections import words
+    return tuple(form for word in words(owner, cid)
+                 if (form := owner.interpret.lexical_form(word)) is not None)
+
+
+def decode(owner, field, percepts=()):
+    """Each row's intensity and the words that name it, from the readings
+    of ``field`` in the scene's box."""
+    collections = concepts(owner)
+    lo, hi = owner.where_registry.slices['scene']
+    result = []
+    for batch in range(field.evidence.shape[1]):
+        ids = field.concept_ids if field.concept_ids.ndim == 1 else field.concept_ids[:, batch]
+        lanes = field.evidence[:, batch].detach()
+        where = field.where[batch]
+        inside = ((where[..., 0] >= lo) & (where[..., 1] <= hi) & (where[..., 1] > where[..., 0])).to(lanes.device)
+        held = (holds(lanes) & inside).any(-1)
+        # A concept read on more than one row of the field is found once.
+        found = list(dict.fromkeys(cid for cid, value in zip(ids.tolist(), held)
+                                   if owner.symbol_seat(cid) in collections and bool(value)))
+        words = tuple(form for cid in found for form in named_forms(owner, cid))
+        percept = percepts[batch] if batch < len(percepts) else None
+        if percept is not None:
+            value = float(owner.basic_percepts.felt([percept])[0])
+        else:
+            named = [owner.interpret.reverse(cid) for cid in found]
+            if not named:
+                named = [cid for cid, value in zip(ids.tolist(), lanes[..., 0].amax(-1)) if float(value) > 0
+                         and cid in owner.definitions.word_ids]
+            candidates = [value for word in named if (value := reconstruct(owner, word=word)) is not None]
+            value = candidates[0] if len(set(candidates)) == 1 else None
+        result.append(dict(number=value, words=words))
+    return tuple(result)

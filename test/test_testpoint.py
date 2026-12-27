@@ -598,7 +598,7 @@ class TestCrossModalTie:
         import ConceptSpread
         from test_compiled_word_chunk import _tiny_canonical_model
         from nomination_fixtures import recurrent_interpretation
-        from ScalarPercepts import code, observe
+        from ImagePercepts import code, observe
         from PerceptCollections import objects, definitions
         from WordTies import ties
         model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1)
@@ -617,7 +617,7 @@ class TestCrossModalTie:
                 value, _ = ConceptSpread.spread(owner, observed)
                 return value[:V, 0, 0]
             from sensory_fixtures import declare_collection
-            from ScalarPercepts import perceive
+            from ImagePercepts import perceive_level as perceive
             stages = {}
             water = word('water')
             collections_before = len(definitions(owner))

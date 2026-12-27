@@ -31,6 +31,7 @@ def _present_frame(model, frame):
     with torch.no_grad():
         model.understand(model.inputSpace.prepInput([frame]))
         cue = GroundedSequence.observed(model)
+        objects = GroundedSequence.observed_objects(model)
         owner = model._concept_owner()
         carrier = model.conceptualSpace.subspace
         acts = getattr(carrier, "_concept_activations", None)
@@ -51,7 +52,7 @@ def _present_frame(model, frame):
         model.flush_word_buffers()
         model.dispatch_soft_reset()
         model.post_tick_compact()
-    return cue, acts_snap, ids_snap, delay_snap
+    return cue, objects, acts_snap, ids_snap, delay_snap
 
 
 def _active_concept_ids(ids_snap, acts_snap, target_ids):
@@ -109,26 +110,51 @@ def test_grounded_noun_recognized_alone_and_with_distractors_on_32x32x1():
         t1 = dict(text="", scene=[[11, 10, 0, 64], [24, 20, 0, 192]])
 
         model.dispatch_per_row_reset([True])
-        cue_scalar, acts_scalar, ids_scalar, _ = _present_frame(model, scalar_alone)
+        cue_scalar, objs_scalar, acts_scalar, ids_scalar, _ = _present_frame(model, scalar_alone)
         active_scalar = _active_concept_ids(ids_scalar, acts_scalar, targets)
 
         model.dispatch_per_row_reset([True])
-        cue_alone, acts_alone, ids_alone, _ = _present_frame(model, alone)
+        cue_alone, objs_alone, acts_alone, ids_alone, _ = _present_frame(model, alone)
         active_alone = _active_concept_ids(ids_alone, acts_alone, targets)
 
         model.dispatch_per_row_reset([True])
-        cue_t0, acts_t0, ids_t0, _ = _present_frame(model, t0)
+        cue_t0, objs_t0, acts_t0, ids_t0, _ = _present_frame(model, t0)
         active_t0 = _active_concept_ids(ids_t0, acts_t0, targets)
-        cue_t1, acts_t1, ids_t1, _ = _present_frame(model, t1)
+        cue_t1, objs_t1, acts_t1, ids_t1, _ = _present_frame(model, t1)
         active_t1 = _active_concept_ids(ids_t1, acts_t1, targets)
 
         print(
             f"\n[noun-tracking probe] Felix_objs={felix_objs} Ciao_objs={ciao_objs}"
-            f"\n  scalar Felix alone: observed={cue_scalar} active={active_scalar}"
-            f"\n  1-pixel Felix alone: observed={cue_alone} active={active_alone}"
-            f"\n  2-pixel t0 (Felix+Ciao): observed={cue_t0} active={active_t0}"
-            f"\n  2-pixel t1 (Felix moved+Ciao stayed): observed={cue_t1} active={active_t1}"
+            f"\n  scalar Felix alone: observed={cue_scalar} objects={objs_scalar} active={active_scalar}"
+            f"\n  1-pixel Felix alone: observed={cue_alone} objects={objs_alone} active={active_alone}"
+            f"\n  2-pixel t0 (Felix+Ciao): observed={cue_t0} objects={objs_t0} active={active_t0}"
+            f"\n  2-pixel t1 (Felix moved+Ciao stayed): observed={cue_t1} objects={objs_t1} active={active_t1}"
         )
+        felix, ciao = felix_objs[0], ciao_objs[0]
+        # One intensity modality: Felix named beside the words (a scene of
+        # one pixel at the box's first place) is Felix at another place.
+        assert cue_scalar == (felix,) and cue_alone == (felix,)
+        assert [obj for obj, _, _ in objs_scalar[0]] == [felix]
+        assert [obj for obj, _, _ in objs_alone[0]] == [felix]
+        assert objs_scalar[0][0][1] != objs_alone[0][0][1], "the same object at two places"
+        # With a distractor both objects are given, each at its own place;
+        # no one cue stands for a row of two.
+        for cue, objs in ((cue_t0, objs_t0), (cue_t1, objs_t1)):
+            assert cue == (None,)
+            assert sorted(obj for obj, _, _ in objs[0]) == sorted((felix, ciao))
+            assert len({where for _, where, _ in objs[0]}) == 2
+        where = lambda objs, wanted: next(at for obj, at, _ in objs[0] if obj == wanted)
+        assert where(objs_t0, ciao) == where(objs_t1, ciao), "Ciao stayed"
+        assert where(objs_t0, felix) != where(objs_t1, felix), "Felix moved"
+        assert where(objs_t0, felix) == where(objs_alone, felix)
+        assert objs_t1[0][0][2] > objs_t0[0][0][2], "the second frame is a later moment"
+        # The perceived concepts are published with no words to close a tree:
+        # the field is no longer empty, and holds both objects.
+        for label, active in (("scalar", active_scalar), ("alone", active_alone)):
+            assert active["_field"][0] > 0 and active["Felix"] > 0, (label, active)
+        for label, active in (("t0", active_t0), ("t1", active_t1)):
+            assert active["_field"][0] > 0, (label, active)
+            assert active["Felix"] > 0 and active["Ciao"] > 0, (label, active)
     finally:
         model.End()
 
@@ -144,7 +170,7 @@ def test_two_tick_percept_delay_separates_moving_vs_staying_pixel_places():
 
         model.dispatch_per_row_reset([True])
         _present_frame(model, t0)
-        _, _, _, delay = _present_frame(model, t1)
+        _, _, _, _, delay = _present_frame(model, t1)
         assert delay is not None, "Expected percept delay buffer after two ticks"
         current, previous = delay
         assert current is not None and previous is not None

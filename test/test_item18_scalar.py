@@ -5,12 +5,12 @@ import torch
 import pytest
 from nomination_fixtures import recurrent_interpretation
 from sensory_fixtures import declare_collection
-from ScalarPercepts import perceive
+from ImagePercepts import perceive_level as perceive
 
 
 def test_scalar_boxes_separate_observations_from_native_definitions(tmp_path,monkeypatch):
     from test_compiled_word_chunk import _tiny_canonical_model
-    from ScalarPercepts import code,observe,reconstruct
+    from ImagePercepts import code,level,observe,reconstruct
     model = _tiny_canonical_model(tmp_path,monkeypatch,batch_size=1)
     owner,store = model._concept_owner(),model.symbolSpace.ltm_store
     lesson = json.loads(Path('data/scalar_lessons.json').read_text())
@@ -48,7 +48,9 @@ def test_scalar_boxes_separate_observations_from_native_definitions(tmp_path,mon
         assert ties(owner).get(words[item['text']], identity).views == 6
         objects.append(identity)
         assert owner._concept_allocator.order_of(identity) == 0
-        assert reconstruct(owner,word=words[item['text']]) == pytest.approx(item['scalar'])
+        # One intensity modality (2026-12-27): a word's intensity is the
+        # level its value fell to, itself from 0 to 1 and charted above 1.
+        assert reconstruct(owner,word=words[item['text']]) == pytest.approx(level(item['scalar']), abs=.5/255)
         assert reconstruct(owner,value=item['scalar'])==(item['text'],)
         assert identity in owner.definitions.objects(words[item['text']])
     assert len(set(objects))==3
@@ -67,14 +69,20 @@ def test_scalar_joins_the_actual_glance_in_its_modality_range(tmp_path,monkeypat
     try:
         model.forward(source)
         field = model._sentence_open_fields[0]
-        assert tuple(field.where[0,-1].tolist()) == model.where_registry.slices['scalar']
+        # The value is a scene of one pixel, read at the scene's one place;
+        # the last reading is the words and the scene together.
+        scene = model.where_registry.slices['scene']
+        assert scene in [tuple(span) for span in field.where[0].tolist()]
+        assert tuple(field.where[0,-1].tolist()) == (0, scene[1])
         owner = model._concept_owner()
-        percept = model._scalar_present[0]['percept']
+        percept = model._intensity_present[0][0]['percept']
         assert owner.basic_percepts.occurrences[percept][1]
         current, _ = owner._delay_state('percept')
-        assert current[percept, 0].tolist() == [1., 0.]
-        assert model._scalar_present[0]['occurrence'] == ('bp', percept)
-        assert model._scalar_present[0]['candidate'] in model._concept_owner().mtm.entries
+        # Present, to the share of the opening's readings that hold it (the
+        # pixel's own and the joint one), and nothing against.
+        assert float(current[percept, 0, 0]) > 0 and float(current[percept, 0, 1]) == 0
+        assert model._intensity_present[0][0]['occurrence'] == ('bp', percept)
+        assert model._intensity_present[0][0]['candidate'] in model._concept_owner().mtm.entries
         tick = int(field.when[0, 0, 0])
         assert tick >= 37
         assert field.when[0, -1].tolist() == [tick, tick + 1]
@@ -85,7 +93,7 @@ def test_scalar_joins_the_actual_glance_in_its_modality_range(tmp_path,monkeypat
 
 def test_scalar_perception_keeps_percept_and_concept_references(tmp_path,monkeypatch,eager_reading):
     from test_compiled_word_chunk import _tiny_canonical_model
-    from ScalarPercepts import code,observe,decode
+    from ImagePercepts import code,observe,decode
     model=_tiny_canonical_model(tmp_path,monkeypatch,batch_size=1)
     model._tensor_peer_while_eager=True
     owner,store=model._concept_owner(),model.symbolSpace.ltm_store
@@ -107,7 +115,7 @@ def test_scalar_perception_keeps_percept_and_concept_references(tmp_path,monkeyp
             assert decode(owner,field)[0]['words']==(item['text'],)
             # Native question recognition is deferred to compose_extend (§3.17).
             # Retain the membership and distinct-reference contract here.
-            reference = model._scalar_present[0]['occurrence']
+            reference = model._intensity_present[0][0]['occurrence']
             assert reference[0] == 'bp'
             from PerceptCollections import objects as known
             word = owner.interpret.word_for_form(item['text'])
@@ -120,7 +128,7 @@ def test_scalar_perception_keeps_percept_and_concept_references(tmp_path,monkeyp
 
 def test_scalar_only_presentation_closes_and_reconstructs_its_modalities(tmp_path, monkeypatch, eager_reading):
     from test_compiled_word_chunk import _tiny_canonical_model
-    from ScalarPercepts import code, observe
+    from ImagePercepts import code, observe
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1)
     model._tensor_peer_while_eager = True
     owner, store = model._concept_owner(), model.symbolSpace.ltm_store
@@ -137,7 +145,10 @@ def test_scalar_only_presentation_closes_and_reconstructs_its_modalities(tmp_pat
         assert result['scalar'][0]['number'] == pytest.approx(1.)
         assert result['scalar'][0]['words'] == ('one',)
         scalar_field = understanding.reconstruction_carriers['scalar_field']
-        assert tuple(scalar_field.where[0, -1].tolist()) == model.where_registry.slices['scalar']
+        # No words were said: the pixel is read at the scene's one place,
+        # and there is no joint reading.
+        spans = [tuple(span) for span in scalar_field.where[0].tolist()]
+        assert model.where_registry.slices['scene'] in spans and spans[-1][0] == spans[-1][1]
     finally:
         model.End()
         model.symbolSpace.soft_reset()

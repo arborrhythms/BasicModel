@@ -27,8 +27,7 @@ def open_field(model, field, *, bracket=None):
     source = getattr(model, "inputSpace", None)
     if (getattr(model, '_sentence_training', False) and torch.is_grad_enabled()
             and not getattr(owner, '_online_learning_frozen', False)
-            and (getattr(source, '_scenes', None) is not None
-                 or getattr(source, '_scalar_values', None) is not None)):
+            and getattr(source, '_scenes', None) is not None):
         associate_opening(model, field)
     model._intuition_bracket = bracket
     with torch.no_grad():
@@ -161,17 +160,10 @@ def associate_opening(model, field):
     device = field.evidence.device
     content = torch.tensor([r not in basic.place_rows and r not in basic.where_seats
                             for r in columns], device=device)
-    # The scalar join can append an extent outside the original bank.
     values = perception.values[..., 0].detach().float()
-    scalar = getattr(model, '_scalar_present', None)
-    if scalar and field.where.shape[1] == values.shape[2] + 1:
-        extra = values.new_zeros(len(scalar), values.shape[1], 1)
-        for index, (stream, reading) in enumerate(scalar.items()):
-            columns.append(reading['percept'])
-            extra[index, stream, 0] = 1.
-        values = torch.cat((torch.nn.functional.pad(values, (0, 1)),
-                            torch.nn.functional.pad(extra, (values.shape[2], 0))))
-        content = torch.nn.functional.pad(content, (0, len(scalar)), value=True)
+    from ImagePercepts import alone
+    scalar = {stream: reading for stream in getattr(model, '_intensity_present', {})
+              if (reading := alone(model, stream)) is not None}
     count = values.shape[2]
     if not count:
         return
@@ -185,10 +177,10 @@ def associate_opening(model, field):
         support = times & mask[:, None]
         return simultaneous(values[..., None], support)[..., 0].permute(1, 2, 0) * content
 
-    words, pixels = response(inside('text')), response(inside('scene') | inside('scalar'))
+    words, pixels = response(inside('text')), response(inside('scene'))
     ids = torch.tensor(columns, device=device)
     if scalar:
-        # A scalar and a whole spelling have individual native addresses.
+        # One object and a whole spelling have individual native addresses.
         # Avoid rewriting shared letter inputs during a new association.
         atoms = ids.new_tensor([reading['percept'] for reading in scalar.values()])
         forms = ids.new_tensor([r for group in basic.form_rows.values() for r in group])

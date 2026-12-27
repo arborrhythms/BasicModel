@@ -4,13 +4,17 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from ScalarPercepts import observed_atom
+from ImagePercepts import observed_atom
 from verify_number_naming import clean_controls
 
 
-def test_observed_zero_has_a_place_and_an_absent_input_has_none():
-    model = SimpleNamespace(_scalar_empty={0: 2}, _scalar_present={1: {'percept': 4}})
-    assert [observed_atom(model, i) for i in range(3)] == [2, 4, None]
+def test_one_object_has_its_native_row_and_several_or_none_have_no_one():
+    # One intensity modality: an observed zero is a pixel seen dark, with a
+    # native row like any other; an absent input, or several objects, give
+    # no one row.
+    model = SimpleNamespace(_intensity_present={0: ({'percept': 2},), 1: ({'percept': 4},),
+                                                2: ({'percept': 1}, {'percept': 3})})
+    assert [observed_atom(model, i) for i in range(4)] == [2, 4, None, None]
 
 
 def test_novel_admission_during_assessment_fails_the_control():
@@ -25,7 +29,6 @@ def test_explicit_grounding_survives_sleep_and_reload(tmp_path):
     from probe_concept_movement import student
     from SyntheticMath import Example
     from pretrain_to_age import teach, save_checkpoint
-    from ScalarPercepts import motor_levels, place_row
     cases = [Example('paired word and feeling', dict(text=name, scalar=value), None)
              for name, value in [('oak', 0.), ('elm', .5)]]
     config = 'data/MM_early.xml'
@@ -41,9 +44,12 @@ def test_explicit_grounding_survives_sleep_and_reload(tmp_path):
             assert owner.definitions.words(obj) == (word,)
             row, = owner.concept_percepts(owner.symbol_seat(obj))
             rows.append(row)
-        assert rows[0] == place_row(owner)
-        torch.testing.assert_close(motor_levels(owner, rows[::-1]).float(), torch.tensor([.5, 0.]))
-        torch.testing.assert_close(motor_levels(owner, rows).float(), torch.tensor([0., .5]))
+        # Zero is the first level of the alphabet, a value's row like the
+        # other; each is given back as the level it fell to.
+        basic = owner.basic_percepts
+        assert all(basic.is_value(row) for row in rows)
+        torch.testing.assert_close(basic.felt(rows[::-1]).float().cpu(), torch.tensor([.5, 0.]), atol=.5 / 255, rtol=0)
+        torch.testing.assert_close(basic.felt(rows).float().cpu(), torch.tensor([0., .5]), atol=.5 / 255, rtol=0)
         assert owner.interpret.word_for_form('ash') is None
         return rows
 

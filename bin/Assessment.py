@@ -1304,7 +1304,16 @@ def assess_math_examples(model, cases):
                     if isinstance(case.answer, float):
                         field = intensity(model, answer)
                         value = float(field.item()) if field is not None and field.numel() == 1 else None
-                        record.update(returned=value, correct=value is not None and abs(value-case.answer) <= .5/255.)
+                        # The readout is an intensity. A number above 1 is felt
+                        # through its chart onto 0..1 (ImagePercepts.level), so it
+                        # is graded there, to half a level; the number is asked
+                        # back for the record alone.
+                        from ImagePercepts import level
+                        correct = value is not None and abs(value - level(case.answer)) <= .5/255.
+                        if value is not None and case.answer > 1:
+                            from NumericPercepts import number
+                            value = float(number(torch.tensor(value, device='cpu')))
+                        record.update(returned=value, correct=correct)
                     else:
                         value = answer.texts[0] if answer.texts else None
                         record.update(returned=value, correct=value == case.answer)

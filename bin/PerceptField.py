@@ -67,8 +67,7 @@ class PerceptField:
     def restore_presence(self, signed):
         if self.gain is None:
             return signed
-        # ScalarPercepts.join may append a native scalar after the text
-        # partition. It did not compete with those readings.
+        # A reading appended after the partition did not compete with it.
         from SigmaPiOperator import DivisiveState, divider
         scale = self.gain[..., 0]
         if signed.size(2) > scale.size(2):

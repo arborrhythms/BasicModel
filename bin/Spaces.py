@@ -9361,6 +9361,7 @@ class InputSpace(Space):
         # for a row with no image, otherwise its pixels ``(x, y, z, value)``
         # with the value its steps over 255 (an empty image is empty).
         self._scenes = None
+        self._imaged = False
         self._scene_value_reading = None
         # Per-sentence layout masks installed by ``_finalize_sentence_word_layout``
         # (one complete sentence per batch row).
@@ -9448,20 +9449,26 @@ class InputSpace(Space):
         See class docstring for the operation contract.
         """
         self._sentence_slots = None
-        self._scalar_values = None
         self._scenes = None
+        # Whether any row of the batch carries an image: words alone take
+        # none of the image's paths.
+        self._imaged = False
         self._scene_value_reading = None
+        self._scene_thing_members = None
         if isinstance(inputBatch,list) and inputBatch and isinstance(inputBatch[0],dict):
             unknown = sorted({key for item in inputBatch for key in item} - {'text', 'scalar', 'scene'})
             if unknown:
                 raise ValueError(f'a row accepts text, scalar and scene only, not {unknown}')
             # The intensities beside the words, where the model reads them.
-            values = [item.get('scalar') if self.reads_intensity else None for item in inputBatch]
-            scenes = [self.scene_pixels(item.get('scene')) if self.reads_intensity else None
+            # A value beside the words is a scene of one pixel (:meth:`scalar_pixel`):
+            # a row's own scene, where it gives one, is its image.
+            scenes = [None if not self.reads_intensity
+                      else self.scene_pixels(item['scene']) if item.get('scene') is not None
+                      else self.scalar_pixel(item.get('scalar'))
                       for item in inputBatch]
             result = self.prepInput([item['text'] for item in inputBatch])
-            self._scalar_values = values
             self._scenes = scenes
+            self._imaged = any(scene is not None for scene in scenes)
             return result
         from Occurrence import prepared_input
         self._clear_sentence_layout()
@@ -9523,6 +9530,32 @@ class InputSpace(Space):
             return prepared_input(self, inputBatch, inputBatch.reshape(inputBatch.shape[0], *self.inputShape))
         return prepared_input(self, inputBatch, inputBatch)
 
+    @property
+    def scene_box(self):
+        """The box an image is laid in: the declared one
+        (``architecture.sceneShape``), or the one place a value beside the
+        words is felt at."""
+        from architecture import WHERE_AXES
+        return tuple(self.scene_shape) or (1,) * WHERE_AXES
+
+    def scalar_pixel(self, value):
+        """A value beside the words as its scene, one pixel at the box's
+        first place: ``None`` for no value. A value from 0 to 1 is its own
+        intensity, zero included (a pixel seen dark). A number above 1 is no
+        intensity: it is charted onto 0..1 first (``NumericPercepts.feeling``),
+        and a reader that wants the number back asks for it by that chart's
+        inverse (``NumericPercepts.number``)."""
+        if value is None:
+            return None
+        from architecture import WHERE_AXES
+        value = float(value)
+        if not value >= 0:
+            raise ValueError(f'a value beside the words is zero or more, not {value!r}')
+        if value > 1:
+            from NumericPercepts import feeling
+            value = float(feeling(torch.tensor(value, dtype=torch.float64, device='cpu')))
+        return ((*(0,) * WHERE_AXES, value),)
+
     def scene_pixels(self, scene):
         """A row's scene as its pixels: ``None`` for no image, otherwise a
         tuple of ``(x, y, z, value)``, the value a pixel's steps over 255.
@@ -9531,14 +9564,13 @@ class InputSpace(Space):
         tensor supplies normalized intensities at z = 0, including black."""
         if scene is None:
             return None
-        if not self.scene_shape:
-            raise ValueError('a scene was given to a model with no box for one (architecture.sceneShape)')
+        box = self.scene_box
         if torch.is_tensor(scene):
             # A dense raster observes every pixel, including black. Sparse
             # coordinate records below describe foreground pixels alone.
             if scene.ndim != 2 or any(n < 1 or n > side for n, side in
-                                      zip(reversed(scene.shape), self.scene_shape)):
-                raise ValueError(f'a scene raster must have height and width inside {self.scene_shape}')
+                                      zip(reversed(scene.shape), box)):
+                raise ValueError(f'a scene raster must have height and width inside {box}')
             if scene.is_complex() or not bool(((scene >= 0) & (scene <= 1)).all()):
                 raise ValueError('scene raster intensities must lie between 0 and 1')
             return tuple((x, y, 0, value) for y, row in enumerate(scene.tolist())
@@ -9548,8 +9580,8 @@ class InputSpace(Space):
             if len(pixel) != 4 or not all(isinstance(n, int) and not isinstance(n, bool) for n in pixel):
                 raise ValueError(f'a pixel is four whole numbers [x, y, z, steps], not {pixel!r}')
             *place, steps = pixel
-            if not all(0 <= n < side for n, side in zip(place, self.scene_shape)):
-                raise ValueError(f'pixel {list(pixel)} lies outside the scene\'s box {self.scene_shape}')
+            if not all(0 <= n < side for n, side in zip(place, box)):
+                raise ValueError(f'pixel {list(pixel)} lies outside the scene\'s box {box}')
             if not 1 <= steps <= 255:
                 raise ValueError(f'pixel {list(pixel)} has steps outside 1 to 255')
             if tuple(place) in seen:
@@ -10136,13 +10168,9 @@ class InputSpace(Space):
             torch.flip(active.long(), dims=[1]).cumsum(dim=1), dims=[1])
         end = active & suffix.eq(1)
         any_active = active.any(dim=1)
-        scalar = getattr(self, '_scalar_values', None)
-        if scalar is not None:
-            # A presented scalar is a real moment even when no word is present.
-            any_active = any_active | torch.tensor([value is not None for value in scalar],
-                device=dev, dtype=torch.bool)
         if self._scenes is not None:
-            # So is a presented image, empty or not.
+            # A presented image, empty or not, is a real moment even when
+            # no word is present.
             any_active = any_active | torch.tensor([scene is not None for scene in self._scenes],
                 device=dev, dtype=torch.bool)
         self._sentence_end_mask = end
@@ -10323,7 +10351,6 @@ class InputSpace(Space):
         max_occurrences = 0
         interval_count = 0
         longest_unit = 0
-        scalars = getattr(self, "_scalar_values", None)
         # This is input structure, available from the delivered byte rows
         # before embedding. Use it for sizing the serial reading allowance.
         present = []
@@ -10360,8 +10387,7 @@ class InputSpace(Space):
                 max_words = max(max_words, words_b)
                 max_occurrences = max(max_occurrences, words_b + pixels_b)
                 present.append(words_b > 0 or
-                    (scenes is not None and b < len(scenes) and scenes[b] is not None) or
-                    (scalars is not None and b < len(scalars) and scalars[b] is not None))
+                    (scenes is not None and b < len(scenes) and scenes[b] is not None))
         self._delivered_presence = tuple(present) if host_tokens is not None else None
         self._interval_capacity = interval_count if host_tokens is not None else None
         # A unit's bytes are staged in a window of ``wordSurfaceCapacity``. Before
@@ -16443,10 +16469,7 @@ class ConceptualSpace(Space):
         basic = self.basic_percepts
         basic._refresh_pi()
         # Sensory rows participate before any named concept exists.
-        # A scalar extent is appended independently by ScalarPercepts.join.
-        # Its empty what would otherwise match every text occurrence.
-        from ScalarPercepts import place_row
-        rows = sorted(basic.promoted_rows.difference((place_row(self),)).union(
+        rows = sorted(basic.promoted_rows.union(
             i for i in range(len(basic.index))
             if i not in basic.place_rows and i not in basic.conjunctions and not basic.is_value(i)))
         model = self._model
@@ -16707,7 +16730,7 @@ class ConceptualSpace(Space):
         if (self.__dict__.get('_pending_relations')
                 and getattr(getattr(self, '_model', None), '_open_sentence_slot', None) is None):
             self.consolidate_pending(optimizer)
-        pending = self.__dict__.pop('_pending_scalar_views', ())
+        pending = self.__dict__.pop('_pending_intensity_views', ())
         if pending:
             from PerceptCollections import observe
             for word, percept, occurrence, stream in pending:

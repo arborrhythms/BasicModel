@@ -184,14 +184,16 @@ def test_s1_the_configurations_are_those_of_before():
 
 @pytest.mark.parametrize("name", _BUILT)
 def test_s1_every_range_is_where_it_was(name):
-    """A configuration that does not declare the box has no range ``scene``,
-    and each of its ranges has the addresses it had, the capacity and the
-    period; its boxes are those of the body at the origin (Alec,
-    2026-12-03): text on the positive x axis, the model's own on the
+    """A configuration that does not declare the box has a scene of one
+    place, where the value beside the words was felt (one intensity
+    modality, Alec, 2026-12-27: the range ``scalar`` of before is that
+    ``scene``), and each of its ranges has the addresses it had, the
+    capacity and the period; its boxes are those of the body at the origin
+    (Alec, 2026-12-03): text on the positive x axis, the model's own on the
     positive z axis, intensities off both."""
     then, now = _before()[name], _ranges(name)
     assert "error" not in now, (name, now)
-    assert "scene" not in now["ranges"]
+    assert "scalar" not in now["ranges"] and now["ranges"]["scene"]["shape"] == [1, 1, 1]
     # The conceptual range has an address for each place of a row's tree
     # (item 1.4: the pool, stmNodes of data/model.xml). It is the last
     # range, so it and the capacity grow by the places added and every
@@ -199,6 +201,7 @@ def test_s1_every_range_is_where_it_was(name):
     import xml.etree.ElementTree as ET
     pool = int(ET.parse(os.path.join(_DATA, "model.xml")).getroot().find("ConceptualSpace/stmNodes").text)
     addresses = {k: list(v["addresses"]) for k, v in then["ranges"].items()}
+    addresses["scene"] = addresses.pop("scalar")
     grown = pool - (addresses["conceptual"][1] - addresses["conceptual"][0])
     assert addresses["conceptual"][1] == max(hi for _, hi in addresses.values())
     addresses["conceptual"][1] += grown
@@ -236,7 +239,7 @@ def test_s1_every_range_is_where_it_was(name):
     assert boxes["text"]["origin"] == [1, 0, 0]
     for own in ("parts", "wholes", "symbols", "proprioception"):
         assert boxes[own]["origin"][:2] == [0, 0] and boxes[own]["origin"][2] >= 1, own
-    for felt in ("numeric", "scalar"):
+    for felt in ("numeric", "scene"):
         assert min(boxes[felt]["origin"]) >= 1, felt
     print(f"S1 {name}: {len(now['ranges'])} ranges, capacity {now['capacity']}, "
           f"period {now['period']}: addresses as before; boxes about the body")
@@ -246,11 +249,15 @@ def test_s1_the_scene_has_its_box(models):
     """With the shape declared the model has a range ``scene`` of 512
     places, 8 by 8 by 8, after every other range and sharing no place with
     one; every other range has the addresses, the box and the wires it has
-    without it."""
+    without it. Without it the scene is the one place a value beside the
+    words is felt at, which the declared box leaves unassigned."""
     from WhereRegistry import WhereRegistry
     scene, plain = models["scene"].where_registry, models["plain"].where_registry
     assert models["scene"].inputSpace.scene_shape == (8, 8, 8)
-    assert models["plain"].inputSpace.scene_shape == () and "scene" not in plain.slices
+    assert models["plain"].inputSpace.scene_shape == ()
+    assert models["plain"].inputSpace.scene_box == (1, 1, 1)
+    one = plain.slices["scene"]
+    assert one[1] - one[0] == 1 and plain.boxes["scene"][1] == (1, 1, 1)
     lo, hi = scene.slices["scene"]
     origin, shape = scene.boxes["scene"]
     assert hi - lo == 512 and shape == (8, 8, 8)
@@ -259,15 +266,17 @@ def test_s1_the_scene_has_its_box(models):
     # interval c7eea0514e leaves unassigned; the symbols and proprioception
     # keep their boxes and sizes, and their addresses move on by 512.
     stores = ("symbols", "proprioception")
-    body = [name for name in plain.slices if name not in stores]
-    assert list(plain.slices) == [*body, *stores]
+    body = [name for name in plain.slices if name not in (*stores, "scene")]
+    assert [name for name in plain.slices if name != "scene"] == [*body, *stores]
     nodes = max(int(space.stm.nodes) for space in models["plain"].conceptualSpaces)
     assert lo == max(plain.slices[name][1] for name in body) + nodes
     assert scene.capacity == plain.capacity + 512
+    # The one place of the undeclared scene is no address of the declared one.
+    assert not any(a <= one[0] < b for a, b in scene.slices.values())
     assert scene.encoding.maxVal == plain.encoding.maxVal
     assert list(scene.slices) == [*body, "scene", *stores]
     grid, before = scene.grid.detach().cpu(), plain.grid.detach().cpu()
-    for name in plain.slices:
+    for name in (*body, *stores):
         shift = 512 if name in stores else 0
         a, b = plain.slices[name]
         assert scene.slices[name] == (a + shift, b + shift) and scene.boxes[name] == plain.boxes[name], name
@@ -301,8 +310,15 @@ def test_s2_the_row(scene_model):
     # A row of text alone leaves no scenes kept.
     space.prepInput(["nine."])
     assert space._scenes is None
-    space.prepInput([dict(text="nine.", scalar=0.5)])
-    assert space._scenes == [None] and space._scalar_values == [0.5]
+    # A value beside the words is a scene of one pixel at the box's first
+    # place: itself from 0 to 1 (zero a pixel seen dark), and a number
+    # above 1 charted onto 0..1.
+    space.prepInput([dict(text="nine.", scalar=0.5), dict(text="", scalar=0.0), dict(text="", scalar=2.0),
+                     dict(text="", scalar=0.5, scene=[[3, 4, 0, 51]])])
+    from NumericPercepts import feeling
+    charted = float(feeling(torch.tensor(2.0, dtype=torch.float64, device="cpu")))
+    assert space._scenes == [((0, 0, 0, 0.5),), ((0, 0, 0, 0.0),), ((0, 0, 0, charted),), ((3, 4, 0, 51 / 255),)]
+    assert not hasattr(space, "_scalar_values")
     print(f"S2 kept: {kept}")
 
 
@@ -321,9 +337,15 @@ def test_s2_what_is_refused(scene_model, rows, message):
 
 
 def test_s2_a_scene_on_a_model_with_no_box(models):
+    """A model that declares no box has the one place a value beside the
+    words is felt at: a scene of one pixel there is read, and a pixel
+    anywhere else is refused."""
     space = models["plain"].inputSpace
-    with pytest.raises(ValueError, match=r"no box for one") as caught:
-        space.prepInput([dict(text="nine.", scene=[])])
+    space.prepInput([dict(text="nine.", scene=[]), dict(text="", scene=[[0, 0, 0, 128]]),
+                     dict(text="", scalar=128 / 255)])
+    assert space._scenes == [(), ((0, 0, 0, 128 / 255),), ((0, 0, 0, 128 / 255),)]
+    with pytest.raises(ValueError, match=r"outside the scene's box") as caught:
+        space.prepInput([dict(text="nine.", scene=[[1, 0, 0, 10]])])
     # No image is no scene, on any model.
     space.prepInput([dict(text="nine.", scene=None)])
     assert space._scenes == [None]

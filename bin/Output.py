@@ -224,10 +224,6 @@ def intensity(model, construction):
         if (getattr(model, 'answers_intensity', False) and len(grounded) == len(values) and any(grounded)
                 and values[0].numel() == 1 and len(activity)):
             atoms = [r for r in basic.promoted_rows if r < len(activity) and basic.is_value(r)]
-            from ScalarPercepts import motor_levels, place_row
-            place = place_row(owner)
-            if place is not None and place < len(activity) and owner.concept_of_basic_percept(place) is not None:
-                atoms.append(place)
             if atoms and activity.shape[2]:
                 strength = activity[atoms].amax(2).to(torch.float32)
                 peak = strength.amax(0)
@@ -236,10 +232,9 @@ def intensity(model, construction):
                 # Decode competing native values with the spelling decoder's
                 # graded selectivity, so numeric error reaches the stroke.
                 weights = (strength / peak.clamp_min(torch.finfo(strength.dtype).tiny)).pow(sharpness)
-                felt = (weights * motor_levels(owner, atoms).to(weights)[:, None]).sum(0) / weights.sum(0).clamp_min(1.)
+                felt = (weights * basic.felt(atoms).to(weights)[:, None]).sum(0) / weights.sum(0).clamp_min(1.)
                 live = values.new_tensor(grounded, dtype=torch.bool) & (peak > 0)
                 values = torch.where(live.reshape_as(values), felt.to(values).reshape_as(values), values)
-        from ScalarPercepts import motor_levels
         spoken_list = spoken.tolist()
         for row, is_grounded in enumerate(grounded):
             if not is_grounded or (row < len(spoken_list) and spoken_list[row]):
@@ -251,7 +246,7 @@ def intensity(model, construction):
             from PerceptCollections import members
             percepts = members(owner, concept) or owner.percepts_of_concept(concept)
             if len(percepts) == 1 and basic.is_value(percepts[0]):
-                val = motor_levels(owner, percepts).to(values)
+                val = basic.felt(percepts).to(values)
                 values = values.index_copy(0, torch.tensor([row], device=values.device), val.reshape_as(values[row:row+1]))
                 spoken = spoken | (torch.arange(len(spoken), device=spoken.device) == row)
         return torch.where(spoken.reshape(-1, *([1] * (values.ndim - 1))), values, 0.)

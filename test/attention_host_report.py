@@ -17,7 +17,7 @@ PROTECTED = set('ActionLearning BasicPercepts ChunkJournal ClauseJournal ClauseR
     'GrammarPhases IdentityRows IndependentComponents Interpret Language Layers MeaningCodes MeaningKernels '
     'Memory MemoryConsolidation MereologicalCodes Mereology Models NumericPercepts Optimizer PartClosing '
     'PartsOfSpeech PerceptCollections PrependedSymbols Queries ReferenceClose ReferenceContext '
-    'ReferenceParticipants ScalarPercepts Spaces Taxonomy ThoughtFaces ThoughtStream TimelineRead '
+    'ReferenceParticipants Spaces Taxonomy ThoughtFaces ThoughtStream TimelineRead '
     'WhereRegistry SentencePath data ConceptSpread Expectation Intuition'.split())
 
 

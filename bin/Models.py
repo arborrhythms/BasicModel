@@ -8852,7 +8852,8 @@ class BasicModel(BaseModel):
             from dataclasses import replace
             field = scalar_fields[max(scalar_fields)]
             carriers['scalar_field'] = replace(field,evidence=field.evidence.clone())
-            carriers['scalar_percepts'] = tuple(getattr(self, '_scalar_present', {}).get(batch, {}).get('percept')
+            from ImagePercepts import observed_atom
+            carriers['scalar_percepts'] = tuple(observed_atom(self, batch)
                 for batch in range(field.evidence.shape[1]))
         from ImagePercepts import imaged
         if 0 in scalar_fields and imaged(self, 0):
@@ -9019,8 +9020,6 @@ class BasicModel(BaseModel):
             owner.basic_percepts._refresh_pi()
             from FieldReverse import prepare_spellings
             prepare_spellings(owner.basic_percepts)
-            from ScalarPercepts import place_row
-            place_row(owner)
         _ltm_store = getattr(self.symbolSpace, 'ltm_store', None)
         if _ltm_store is not None and hasattr(_ltm_store, '_occupied_names'):
             _ltm_store._occupied_names()
@@ -9502,8 +9501,7 @@ class BasicModel(BaseModel):
         """Return the common input inverse, its optional scalar modality, and
         the image read from the field the image was read into
         (:func:`ImagePercepts.given`)."""
-        from ScalarPercepts import decode
-        from ImagePercepts import given
+        from ImagePercepts import decode, given
         field = understanding.reconstruction_carriers.get('scalar_field')
         image = understanding.reconstruction_carriers.get('image_field')
         return dict(input=self.reverseReconstruct(understanding)[0],
@@ -16764,7 +16762,7 @@ class BasicModel(BaseModel):
                 "_last_answer_target",
                 "_what_pending", "_what_policy_records",
                 "_what_referents", "_what_recall_sentence_history",
-                "_scalar_present", "_realized_steps_epoch",
+                "_intensity_present", "_realized_steps_epoch",
             ):
                 self.__dict__.pop(_scratch_key, None)
             for _tensor_key in (
@@ -21576,9 +21574,17 @@ class BasicModel(BaseModel):
                     understanding_field = record.open_field
                 if understanding_field is None and record.open_field is not None:
                     from Understanding import ConceptualField
-                    understanding_field = ConceptualField(
-                        record.open_field.concept_ids.new_empty(0), record.open_field.evidence[:0],
-                        record.open_field.where, record.open_field.when, None)
+                    if self.inputSpace._imaged:
+                        # What was perceived of an image is understood as it
+                        # was read, whether or not words closed a parse over
+                        # it: its concepts are the opening's, at their places.
+                        understanding_field = ConceptualField(
+                            record.open_field.concept_ids, record.open_field.evidence,
+                            record.open_field.where, record.open_field.when, None)
+                    else:
+                        understanding_field = ConceptualField(
+                            record.open_field.concept_ids.new_empty(0), record.open_field.evidence[:0],
+                            record.open_field.where, record.open_field.when, None)
                 result['record'] = replace(record, extension=None,
                     understanding_field=understanding_field,
                     meaning_root=semantic_root, meaning_slots=semantic_slots,

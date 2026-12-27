@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-27  
 **Milestone:** Item 0.5 (prerequisite for distracted noun tracking and regular `verb` at `1.80`)  
-**Status:** Planned — ready for Claude or Codex implementation on a branch off `origin/main`
+**Status:** Phases 1 and 3 built, Phase 2 built in part, on branch `claude/unify-scalar-scene-stm-percepts` (2026-12-27). See "Implementation record" at the end for what is and is not built.
 
 ---
 
@@ -21,7 +21,7 @@
 ## 2. Current Redundancy & Bugs to Remove
 
 1. **Scale mismatch (#2):**
-   - [`ScalarPercepts._felt()`](../../bin/ScalarPercepts.py#L8-L11) warps `64/255.0` (`0.25098`) through [`NumericPercepts.feeling()`](../../bin/NumericPercepts.py#L18-L27) → `0.18298` (percept row **`5`**).
+   - `ScalarPercepts._felt()` warps `64/255.0` (`0.25098`) through [`NumericPercepts.feeling()`](../../bin/NumericPercepts.py#L18-L27) → `0.18298` (percept row **`5`**).
    - [`ImagePercepts.perceive()`](../../bin/ImagePercepts.py#L38-L55) feeds `64/255.0` linearly to `BasicPercepts.perceive_intensities` (percept row **`10`**).
    - Consequently, teaching `Felix` on `scalar=64/255.0` fails to match even a 1-pixel `scene=[[8, 10, 0, 64]]`.
    - Baseline probe ([`test_noun_tracking_and_verb_probe.py`](../../test/test_noun_tracking_and_verb_probe.py)):
@@ -33,7 +33,7 @@
        2-pixel t1 (Felix moved+Ciao stayed): observed=(None,) active={'Felix': 0.0, 'Ciao': 0.0, '_field': (0, 0)}
      ```
 2. **Parallel `ScalarPercepts` fork:**
-   - `InputSpace._scalar_values`, [`bin/ScalarPercepts.py`](../../bin/ScalarPercepts.py), `BasicPercepts.perceive_value`, `WhereRegistry` `'scalar'` slice, and special-case hooks across 14 files:
+   - `InputSpace._scalar_values`, `bin/ScalarPercepts.py`, `BasicPercepts.perceive_value`, `WhereRegistry` `'scalar'` slice, and special-case hooks across 14 files:
      - [`bin/FamiliarTier.py`](../../bin/FamiliarTier.py)
      - [`bin/GroundedSequence.py`](../../bin/GroundedSequence.py)
      - [`bin/SentenceField.py`](../../bin/SentenceField.py)
@@ -73,7 +73,7 @@
    - Remove `ScalarPercepts.join`, `ScalarPercepts.commit`, `ScalarPercepts.place_row`, `ScalarPercepts.observed_atom`, `BasicPercepts.perceive_value`, and the `'scalar'` slice in [`bin/WhereRegistry.py`](../../bin/WhereRegistry.py#L349) once all callers flow through `ImagePercepts`:
      - `FamiliarTier.py`, `SentenceField.py`, `PerceptField.py`, `IntuitionField.py`, `Output.py`, `Articulation.py`, `OutputOccurrences.py`, `WhereRegistry.py`, `AssessmentMath.py`.
    - Simplify [`bin/Output.py`](../../bin/Output.py#L215-L260) motor decoding to read `basic.felt(atoms)` directly (applying inverse `NumericPercepts.number()` only when a caller explicitly requests unbounded numeric readout).
-4. **Retire [`bin/ScalarPercepts.py`](../../bin/ScalarPercepts.py):**
+4. **Retire `bin/ScalarPercepts.py`:**
    - Delete `bin/ScalarPercepts.py` (or leave a minimal migration shim only if existing checkpoint loading requires it; verify reload parity).
 
 ---
@@ -136,3 +136,25 @@ Today, [`BasicPercepts.read_bank()`](../../bin/BasicPercepts.py#L3209-L3295) con
 - **`this=1.0, that=2.0` bidirectional test (`test_indexical_prerequisites.py`):** Uses scalar values `0.0`, `1.0`, and `2.0`. Ensure values `> 1.0` are either charted via `feeling()` consistently on both input and numeric readout, or cleanly specified so `test_this_and_that_bidirectional_symbol_grounding` stays green.
 - **Percept delay (`perceptDelay=true`):** Do not drop the `delayed_percepts(..., present_only=False)` and `keep_concept_activations` behavior currently invoked inside `ScalarPercepts.join`. Move/preserve them on the unified `ImagePercepts` / `cs_read_bank` / `open_field` path so `test_temporal_delay_foundation.py` and `test_two_tick_percept_delay_separates_moving_vs_staying_pixel_places` stay green.
 - **Checkpoints & `WhereRegistry`:** Removing the `'scalar'` slice from `WhereRegistry` changes coordinate offsets; verify checkpoint save/reload parity across `test_indexical_prerequisites.py`, `test_teacher_gate.py`, and `make age_gate`.
+
+---
+
+## Implementation record (Claude, 2026-12-27)
+
+**Built.**
+
+- **Phase 1.** `dict(text=..., scalar=v)` is a scene of one pixel at the box's first place (`InputSpace.scalar_pixel`): linear for `0 <= v <= 1`, `feeling(v)` for `v > 1`. A model with no declared `sceneShape` has a `scene` range of one place at the address the `scalar` range had, so every other range keeps its addresses. `bin/ScalarPercepts.py`, `InputSpace._scalar_values`, `BasicPercepts.perceive_value` and the `'scalar'` slice are gone; what named an intensity's object lives in [ImagePercepts.py](../../bin/ImagePercepts.py) for any image.
+- **Phase 2 (field and objects).** A row with a scene and no parse publishes what its opening read (`Extension.understand`, `Models.py`), so `conceptualSpace.subspace` is no longer a 0-row field. `GroundedSequence.observed_objects` gives every recognized object of a row with its `(where, when)`; `observed` gives the one cue only where the image has one object.
+- **Phase 3.** A row with words and a scene has one more reading, last, holding both modalities' percepts at the opening's `when`, over the bracket from the words to the scene ([BasicPercepts.py](../../bin/BasicPercepts.py) `read_bank`, [ImagePercepts.py](../../bin/ImagePercepts.py)). Order zero reads it as any reading. `put_back` / `charge` take single places inside the scene's box only, so it gives nothing back there ([test_cross_modal_reading.py](../../test/test_cross_modal_reading.py)).
+
+**Not built.**
+
+- **Phase 2, attention.** `ModelAttention` still returns at `W == 0`, and pixel/thing chunks are not staged into the attentional unit buffer beside word forms. Scene percepts reach the field, the percept delay and MTM, not the attention buffer.
+
+**Poor or limited results, recorded as they are.**
+
+- Felix and Ciao read non-zero in `_concept_activations` on every probe frame, but softly (about 0.03 of a normalized field of 192 concepts) and not selectively by place: those objects are concepts of type `object`, not percept collections, so their crisp recognition comes from MTM (`observed_objects`), not from the Sigma reading.
+- The joint reading gives order zero co-activation; nothing yet learns a word-object Pi conjunction from it, and naming still goes through `owner.definitions` / `PerceptCollections`.
+- The linear-below-1, charted-above-1 contract is not monotonic across 1: `1.0` is the top level and `2.0` charts to about `0.52`. Tests that used `1, 2, 3, 4` as one number line were restated with intensities inside `[0, 1]`. A number above 1 is kept to the nearest of 256 levels in chart space.
+- `alone()` (one object of an image) remains where a word said with an image names its object; with several objects the saying names none. This is the remaining single-object case.
+- Two tests fail on `origin/main` and still fail: `test_grounded_number_lesson.py::test_explicit_grounding_survives_sleep_and_reload` and `test_item18_perceptual_scalar.py::test_repeated_scalar_observations_keep_evidence_without_admission_after_open_read`.

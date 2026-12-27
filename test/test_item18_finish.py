@@ -13,7 +13,7 @@ def named_scalar_model(tmp_path, monkeypatch, eager_reading):
 
 def make_named_scalar_model(tmp_path, monkeypatch, *, rules=None):
     from test_compiled_word_chunk import _tiny_canonical_model
-    from ScalarPercepts import code, observe
+    from ImagePercepts import code, observe
     from test_output_walk import _stop
     from taught_cut import present
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1,
@@ -22,7 +22,7 @@ def make_named_scalar_model(tmp_path, monkeypatch, *, rules=None):
     model._tensor_peer_while_eager = True
     owner, store = model._concept_owner(), model.symbolSpace.ltm_store
     from sensory_fixtures import declare_collection
-    from ScalarPercepts import perceive
+    from ImagePercepts import perceive_level as perceive
     objects = {}
     for form, number in (('alpha', 1.), ('beta', 1.), ('gamma', 2.)):
         word, *_ = recurrent_interpretation(owner, model.perceptualSpace.percept_store.spell_out(form.encode()),
@@ -151,7 +151,7 @@ def test_reference_names_the_terminal_even_without_semantic_support(named_scalar
 
 @pytest.mark.parametrize('value,expected', [(2., 'gamma'), (9., '')])
 def test_bare_scalar_terminal_uses_its_box_or_is_silent(named_scalar_model, value, expected):
-    from ScalarPercepts import code
+    from ImagePercepts import code
     model, _objects = named_scalar_model
     answer = scalar_answer(model, code(model._concept_owner(), value), None)
     assert answer.texts == (expected,)
@@ -494,7 +494,7 @@ def test_prepared_reference_keeps_its_order_when_thought_reads_perception(monkey
 
 def test_scalar_views_do_not_rewrite_a_words_existing_member_collection(tmp_path, monkeypatch):
     from test_compiled_word_chunk import _tiny_canonical_model
-    from ScalarPercepts import observe, code
+    from ImagePercepts import observe, code
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1)
     owner, store = model._concept_owner(), model.symbolSpace.ltm_store
     word, *_ = recurrent_interpretation(owner, model.perceptualSpace.percept_store.spell_out(b'alpha'),
@@ -506,7 +506,7 @@ def test_scalar_views_do_not_rewrite_a_words_existing_member_collection(tmp_path
     before = owner.mtm.entries[token]
     # An observation updates a definition and creates none (b6ee83f84e).
     from sensory_fixtures import declare_collection
-    from ScalarPercepts import perceive
+    from ImagePercepts import perceive_level as perceive
     declared = declare_collection(owner, word, perceive(owner, 2.))
     try:
         for i in range(6):

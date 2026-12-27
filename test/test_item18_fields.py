@@ -49,7 +49,7 @@ def test_numeric_scale_order_and_level_code():
     torch.testing.assert_close(number(felt[:-1]).float(),values[:-1],atol=1e-5,rtol=1e-5)
     basic = BasicPercepts(None,4,4,8)
     basic.bind(None)
-    rows = [basic.perceive_value(value) for value in felt[1:]]
+    rows = [basic.perceive_intensity(value) for value in felt[1:]]
     codes = basic.lookup_rows(rows)
     assert len(basic.index) == len(rows)
     # Rule 55: the parts half holds the bins at or below the value, in
