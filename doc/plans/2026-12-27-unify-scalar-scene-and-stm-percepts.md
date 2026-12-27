@@ -1,0 +1,126 @@
+# Unify `scalar` into 1-Pixel `scene` & Route Intensity/Scene Percepts Through STM
+
+**Date:** 2026-12-27  
+**Milestone:** Item 0.5 (prerequisite for distracted noun tracking and regular `verb` at `1.80`)  
+**Status:** Planned — ready for Claude or Codex implementation on a branch off `origin/main`
+
+---
+
+## 1. Design Principle (Alec, 2026-12-27)
+
+- A **scalar** is just a single pixel; a **scene** is a collection of pixels — the 3D extension of a letter to a sentence.
+- There is **one** intensity modality (`scene`), using linear `[0, 1]` intensities with:
+  - a **`0` anchor** (empty/nothing),
+  - a **`1` anchor** (full intensity),
+  - **adaptive divisions** learned from encountered intensities (`BasicPercepts.perceive_intensities` / `fall` / `learn`), and
+  - **mereological part/whole chunks** of adjacent pixels (`BasicPercepts.perceive_thing` / `with_things`), producing the same mereological part/whole tree as text in the spatial-intensity modality.
+- `NumericPercepts.feeling()` (the `0..∞ → 0..1` log chart) is **only** for charting unbounded numbers (`> 1`, e.g., arithmetic magnitudes) onto `[0, 1]` before perception — never a second parallel sensory pathway for `[0, 1]` intensities.
+
+---
+
+## 2. Current Redundancy & Bugs to Remove
+
+1. **Scale mismatch (#2):**
+   - [`ScalarPercepts._felt()`](../../bin/ScalarPercepts.py#L8-L11) warps `64/255.0` (`0.25098`) through [`NumericPercepts.feeling()`](../../bin/NumericPercepts.py#L18-L27) → `0.18298` (percept row **`5`**).
+   - [`ImagePercepts.perceive()`](../../bin/ImagePercepts.py#L38-L55) feeds `64/255.0` linearly to `BasicPercepts.perceive_intensities` (percept row **`10`**).
+   - Consequently, teaching `Felix` on `scalar=64/255.0` fails to match even a 1-pixel `scene=[[8, 10, 0, 64]]`.
+   - Baseline probe ([`test_noun_tracking_and_verb_probe.py`](../../test/test_noun_tracking_and_verb_probe.py)):
+     ```
+     Felix_objs=(165,) Ciao_objs=(171,)
+       scalar Felix alone: observed=(165,) active={'Felix': 0.0, 'Ciao': 0.0, '_field': (0, 0)}
+       1-pixel Felix alone: observed=(None,) active={'Felix': 0.0, 'Ciao': 0.0, '_field': (0, 0)}
+       2-pixel t0 (Felix+Ciao): observed=(None,) active={'Felix': 0.0, 'Ciao': 0.0, '_field': (0, 0)}
+       2-pixel t1 (Felix moved+Ciao stayed): observed=(None,) active={'Felix': 0.0, 'Ciao': 0.0, '_field': (0, 0)}
+     ```
+2. **Parallel `ScalarPercepts` fork:**
+   - `InputSpace._scalar_values`, [`bin/ScalarPercepts.py`](../../bin/ScalarPercepts.py), `BasicPercepts.perceive_value`, `WhereRegistry` `'scalar'` slice, and special-case hooks across 14 files:
+     - [`bin/FamiliarTier.py`](../../bin/FamiliarTier.py)
+     - [`bin/GroundedSequence.py`](../../bin/GroundedSequence.py)
+     - [`bin/SentenceField.py`](../../bin/SentenceField.py)
+     - [`bin/Models.py`](../../bin/Models.py)
+     - [`bin/Spaces.py`](../../bin/Spaces.py)
+     - [`bin/ModelAttention.py`](../../bin/ModelAttention.py)
+     - [`bin/PerceptField.py`](../../bin/PerceptField.py)
+     - [`bin/IntuitionField.py`](../../bin/IntuitionField.py)
+     - [`bin/OutputOccurrences.py`](../../bin/OutputOccurrences.py)
+     - [`bin/Output.py`](../../bin/Output.py)
+     - [`bin/Articulation.py`](../../bin/Articulation.py)
+     - [`bin/BasicPercepts.py`](../../bin/BasicPercepts.py)
+     - [`bin/WhereRegistry.py`](../../bin/WhereRegistry.py)
+     - [`bin/AssessmentMath.py`](../../bin/AssessmentMath.py)
+3. **Single-pixel side door (#3):**
+   - [`GroundedSequence.observed()`](../../bin/GroundedSequence.py#L79-L119) checks `len(scene) == 1`, returning `(None,)` for any multi-actor scene with distractors.
+   - [`Articulation.py`](../../bin/Articulation.py#L175) assumes `scene[0].shape == (len(ids), 1)`.
+4. **Dropped conceptual field on text-empty frames (#4):**
+   - [`ImagePercepts.attach()`](../../bin/ImagePercepts.py#L78-L130) reads pixels and things through the shared `PerceptBank` and order-zero `Sigma` into `record.open_field`.
+   - However, [`ModelAttention.py`](../../bin/ModelAttention.py#L290-L296) and `SentenceAttends` only stage word units (`_attention_forms`, returning early when `W == 0`).
+   - With `text=""`, no STM parse closes, so `record.understanding_field` stays `None`.
+   - [`Models.py`](../../bin/Models.py#L21567-L21576) replaces `understanding_field=None` with an empty 0-row `ConceptualField`, and [`SentenceField.publish()`](../../bin/SentenceField.py#L14-L22) overwrites `conceptualSpace.subspace` with that 0-row tensor (`torch.Size([0])`, `(0, 1, 1, 2)`).
+
+---
+
+## 3. Phase 1 — Collapse `scalar` into 1-Pixel `scene`
+
+1. **[`bin/Spaces.py`](../../bin/Spaces.py) (`InputSpace.prepInput` & `scene_pixels`):**
+   - Treat `dict(text=..., scalar=v)` as thin input sugar that normalizes `scalar=v` into a 1-pixel `scene=[[0, 0, 0, level]]` (when `scene` is not already supplied).
+   - Values in `0 <= v <= 1` stay linear `v`. Unbounded values `v > 1` are charted via `NumericPercepts.feeling(v)` before perception (keep decoding contract explicit — see Pitfalls).
+   - Eliminate separate `self._scalar_values` runtime branching downstream.
+2. **[`bin/ImagePercepts.py`](../../bin/ImagePercepts.py) & [`bin/BasicPercepts.py`](../../bin/BasicPercepts.py):**
+   - Keep `perceive_intensities` + `with_things` as the single sensory intensity + mereological chunking path.
+   - Ensure the `0` anchor (empty/background), `1` anchor, and adaptive learned divisions handle both 1-pixel and multi-pixel scenes identically.
+   - Ensure `ImagePercepts.attach()` handles `scalar=0.0` (empty scene / zero anchor) cleanly.
+3. **Remove parallel `ScalarPercepts` hooks across callers:**
+   - Remove `ScalarPercepts.join`, `ScalarPercepts.commit`, `ScalarPercepts.place_row`, `ScalarPercepts.observed_atom`, `BasicPercepts.perceive_value`, and the `'scalar'` slice in [`bin/WhereRegistry.py`](../../bin/WhereRegistry.py#L349) once all callers flow through `ImagePercepts`:
+     - `FamiliarTier.py`, `SentenceField.py`, `PerceptField.py`, `IntuitionField.py`, `Output.py`, `Articulation.py`, `OutputOccurrences.py`, `WhereRegistry.py`, `AssessmentMath.py`.
+   - Simplify [`bin/Output.py`](../../bin/Output.py#L215-L260) motor decoding to read `basic.felt(atoms)` directly (applying inverse `NumericPercepts.number()` only when a caller explicitly requests unbounded numeric readout).
+4. **Retire [`bin/ScalarPercepts.py`](../../bin/ScalarPercepts.py):**
+   - Delete `bin/ScalarPercepts.py` (or leave a minimal migration shim only if existing checkpoint loading requires it; verify reload parity).
+
+---
+
+## 4. Phase 2 — Process Intensity/Scene Percepts & Things Through `ConceptualField` + STM Like Words
+
+1. **[`bin/Models.py`](../../bin/Models.py#L21567-L21576) & [`bin/SentenceField.py`](../../bin/SentenceField.py):**
+   - Stop replacing `understanding_field=None` with an empty 0-row `ConceptualField` when `record.open_field` carries active sensory/scene concepts.
+   - Preserve and publish the perceived conceptual field on `conceptualSpace.subspace` even when `text=""`.
+2. **[`bin/ModelAttention.py`](../../bin/ModelAttention.py#L290-L296) & `SentenceAttends`:**
+   - Do not return early at `W == 0` when a stream carries a `scene`.
+   - Stage perceived pixel/thing chunks from the unified `PerceptBank` (each pixel or mereological `thing` at its `(where, when)` span) into the same attentional unit buffer as word forms so `look` / `enqueue` / chunking / binding in STM operate over visual objects identically to words.
+3. **[`bin/GroundedSequence.py`](../../bin/GroundedSequence.py#L79-L119) & [`bin/Articulation.py`](../../bin/Articulation.py#L175):**
+   - Remove the `len(scene) == 1` restriction in `GroundedSequence.observed()` and the `(len(ids), 1)` single-pixel assumption in `Articulation.py`.
+   - Multi-actor scenes (`2+` pixels/things) must surface every recognized object concept (and its `(where, when)`), enabling distracted noun tracking and 2-tick `perceptDelay` verb grounding (`"Felix moved, Ciao stayed"`).
+4. **Architectural invariants:**
+   - Pure local learning (`noBackprop=true`, `sigmaPiCostCritic=true`), no explicit tree manipulation.
+   - Zero new `_concept_row_of(` calls outside `CONCEPTUAL` ([`test_item135_symbol_access.py`](../../test/test_item135_symbol_access.py)).
+   - Zero host syncs on the compiled fast path.
+
+---
+
+## 5. Verification Contract
+
+### Unit tests
+- [`test/test_noun_tracking_and_verb_probe.py`](../../test/test_noun_tracking_and_verb_probe.py):
+  - `Felix` grounded on 1-pixel `[[0, 0, 0, 64]]` (or `scalar=64/255.0`) **is** recognized on 1-pixel `[[8, 10, 0, 64]]` **and** on 2-pixel distracted frames `t0`/`t1` alongside `Ciao`.
+  - `conceptualSpace.subspace._concept_activations` carries non-zero activations for `Felix` and `Ciao` (no longer `(0, 1, 1, 2)`).
+  - `test_two_tick_percept_delay_separates_moving_vs_staying_pixel_places` continues to separate shared (staying) vs. changed (moving) rows.
+- Existing suites (all must pass with no `xfail` / `skip` / fixed seeds):
+  - `test/test_indexical_prerequisites.py`
+  - `test/test_temporal_delay_foundation.py`
+  - `test/test_item16_scene.py`
+  - `test/test_knowing_compaction.py`
+  - `test/test_teacher_gate.py`
+  - `test/test_item135_symbol_access.py`
+  - `test/test_doc_links.py`
+
+### Gates
+- `make age_gate` — must certify age **`>= 1.75`** (keep `Makefile` free of hardcoded `--min-age`).
+- `make speed_gate` — must pass **`>= 290.98 w/s`** steady, `0` warm rebuilds; report the 4-line warm steady-brick breakdown.
+
+---
+
+## 6. Pitfalls & Guardrails
+
+- **Compiled text-only fast path:** `make speed_gate` runs text-only batches (`scenes=None`). Scene staging in `ModelAttention`, `SentenceAttends`, and `Models` must short-circuit cleanly with zero extra tensor ops or graph breaks when `scenes` is `None`.
+- **`this=1.0, that=2.0` bidirectional test (`test_indexical_prerequisites.py`):** Uses scalar values `0.0`, `1.0`, and `2.0`. Ensure values `> 1.0` are either charted via `feeling()` consistently on both input and numeric readout, or cleanly specified so `test_this_and_that_bidirectional_symbol_grounding` stays green.
+- **Percept delay (`perceptDelay=true`):** Do not drop the `delayed_percepts(..., present_only=False)` and `keep_concept_activations` behavior currently invoked inside `ScalarPercepts.join`. Move/preserve them on the unified `ImagePercepts` / `cs_read_bank` / `open_field` path so `test_temporal_delay_foundation.py` and `test_two_tick_percept_delay_separates_moving_vs_staying_pixel_places` stay green.
+- **Checkpoints & `WhereRegistry`:** Removing the `'scalar'` slice from `WhereRegistry` changes coordinate offsets; verify checkpoint save/reload parity across `test_indexical_prerequisites.py`, `test_teacher_gate.py`, and `make age_gate`.
