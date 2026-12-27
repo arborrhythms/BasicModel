@@ -96,9 +96,21 @@
 
 ---
 
+## 4.5 Phase 3 — Cross-Modal Simultaneous Reading Column
+
+Today, [`BasicPercepts.read_bank()`](../../bin/BasicPercepts.py#L3209-L3295) constructs `PerceptField.values` as a strict block-diagonal concatenation of `sentence.values` (columns `0..K_text-1`, image rows zero) and `lanes_img` (columns `K_text..K_text+K_img-1`, text rows zero). As a result, **no reading column ever has a text percept and an intensity/thing percept co-active together**.
+
+- Whenever a stream carries both text and a scene at the same opening timestamp (`when`), include a **joint cross-modal bracket reading column** combining the sentence-level text percepts and the scene-level intensity/thing percepts at their shared opening `when`.
+- Keep the individual per-word (`0..K_text-1`) and per-pixel/thing (`K_text..K_text+K_img-1`) columns intact for localization and [`ImagePercepts.put_back()`](../../bin/ImagePercepts.py) / `charge`.
+- Verify `ImagePercepts.put_back()` / `charge` ignores non-pixel bracket columns (confirm no regression on single-pixel place filtering) and that text-only batches (`scenes=None`) short-circuit cleanly with zero overhead.
+- Ensure order-0 Σ/Π basic concepts (`owner.order_zero` and `OrderFieldPi` / `simultaneous`) read this joint column so basic concepts genuinely integrate text and intensity percepts by co-activation rather than relying solely on `owner.definitions` / `PerceptCollections`.
+
+---
+
 ## 5. Verification Contract
 
 ### Unit tests
+- **Cross-modal co-activation:** On a multimodal frame (e.g., `dict(text="Felix", scene=[[8, 10, 0, 64]])`), assert `PerceptField.values` has at least one reading column with **both** text percept rows and intensity/thing percept rows simultaneously non-zero, and that a basic concept receives joint evidence from both modalities in that same reading.
 - [`test/test_noun_tracking_and_verb_probe.py`](../../test/test_noun_tracking_and_verb_probe.py):
   - `Felix` grounded on 1-pixel `[[0, 0, 0, 64]]` (or `scalar=64/255.0`) **is** recognized on 1-pixel `[[8, 10, 0, 64]]` **and** on 2-pixel distracted frames `t0`/`t1` alongside `Ciao`.
   - `conceptualSpace.subspace._concept_activations` carries non-zero activations for `Felix` and `Ciao` (no longer `(0, 1, 1, 2)`).
