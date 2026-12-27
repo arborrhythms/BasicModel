@@ -22104,3 +22104,52 @@ The only failing selector was
 The teacher exhausted two Felix practice rounds at 10/11 and could only
 certify 1.00. Alec can decide whether this student prerequisite belongs
 in the Item 0.5 assessment. The bounded suite still includes it.
+
+## Balanced placement and implicit grounding (2026-12-26)
+
+Based on `origin/main` at `5f996fc990`. Placement commit `703ce7ed24` and
+grounding commit `449bc241eb` were tested on `codex/balanced-placement-implicit-grounding`.
+
+The placement checks compare both cosines under exchange, check neutrality
+at a sum of one, and bound the unclipped step as the inventory grows.
+Positive parent profiles share one column norm across sparse and dense
+coordinates. Both force terms use the same mean over symbols.
+
+Paired lessons enter through InputSpace and ordinary training. Sleep uses
+repeated, mutually unique observations and the retained WordIdentity form
+to link responsive order-zero symbols. No singleton promoter was added.
+The discourse tests use the shared learned word cut for segmentation.
+They present two named objects under “this”, verify order-one type raising,
+resolve each temporary binding separately and check hard reset. An
+alternatives question alone cannot create its own binding. This is a test
+of pointing after name learning. The full Felix assessment remains open.
+
+### CPU verification
+
+The CPU selection used `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off
+BASIC_AUTOLOAD=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test`
+with `.venv/bin/python -m pytest -q --tb=short`.
+
+| Selection | Result |
+| --- | --- |
+| `test_balanced_placement.py`, `test_activation_placement.py`, `test_item18_placement.py`, `test_placement_surface.py` | 35 passed in 14.37 s |
+| `test_indexical_prerequisites.py`, `test_learning_closeout.py`, `test_item11_opening_credit.py`, `test_doc_links.py` | 194 passed in 126.66 s |
+| Final combined selection of those eight files | 229 passed in 156.13 s, zero failures, errors, skips or expected failures |
+| Additional compatibility check of `test_item16_naming.py`, `test_mtm_superposition_and_triangulation.py`, `test_percept_collection_binding.py` | 14 passed and 4 existing expected failures in 217.50 s |
+
+### Metal and age verification
+
+Both Make targets used `-o .venv/.installed-bin` to reuse the installed
+environment. The speed gate used the four cortices, B=48, S=4, ten
+measured bricks and the unchanged 290.98 words/s minimum. The nine
+steady bricks processed 8,859 words in 28.077930166007718 s. Durations
+below are arithmetic means per steady brick. Memory is the maximum.
+
+| execute_s | outside_execute_s − prepare_s | prepare_s | Total (s) | mlx_peak_mib | STEADY words/s | program_rebuilds | mlx_rebuilds |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2.112501657 | 0.822912620 | 0.184355741 | 3.119770018 | 4058.798878 | 315.514710223372 | 0 | 0 |
+
+`make speed_gate` passed with zero new graphs. `make age_gate` passed
+at 1.00 against a minimum of 1.00 in 544.3587456249807 s. One word
+scored 8/8, recognise a form 8/8 and echo a word with its own look
+19/19. At 1.50, Felix scored 10/11 after two training passes.

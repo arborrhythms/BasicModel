@@ -128,11 +128,11 @@ weighted projection remains in use until those semantics can be preserved.
 
 ## Balanced $O(1/n)$ Mereological Placement Force ($\Sigma$ Pull vs. $\Pi$ Push)
 
-### Current force law (`bin/ConceptPlacement.py::_motion`)
+### Previous force law (`bin/ConceptPlacement.py::_motion`)
 
 For any pair of symbols $(i, j)$ at the same order with unit directions
 $\mathbf{d}_i, \mathbf{d}_j \in [0, 1]^d$, co-activation
-$C_{ij} = (\mathbf{W}^\top \mathbf{W})_{ij} \ge 0$, and $n$ active seats at
+$C_{ij} = (\mathbf{W}^\top \mathbf{W})_{ij} \ge 0$, and $n$ active symbols at
 that order:
 
 $$\mathbf{F}_{ij} = C_{ij} \left(\underbrace{S_{ij}}_{\Sigma\text{ pull } \ge 0} - \underbrace{\frac{1 - P_{ij}}{n}}_{\Pi\text{ push } \ge 0}\right) (\mathbf{d}_j - \mathbf{d}_i)$$
@@ -141,7 +141,7 @@ where $S_{ij} = (\text{parents}^\top \text{parents})_{ij}$ is positive parent
 $\Sigma$ co-membership and $P_{ij} = (\text{products}\,\text{products}^\top)_{ij}$
 is the cosine similarity of their $\Pi$ receptive fields.
 
-The current implementation has two structural asymmetries:
+The previous implementation had two structural asymmetries:
 1. **Scale mismatch ($O(1)$ vs. $O(1/n)$):** $S_{ij}$ is independent of
    inventory size $n$, while $\Pi$ repulsion $(1 - P_{ij})/n$ shrinks as
    $1/n$ (at $n = 64$, max repulsion is $0.0156$; at $n = 512$, $0.002$). As
@@ -151,9 +151,9 @@ The current implementation has two structural asymmetries:
    ($\Sigma$) is row-L1 normalized ($S_{ij} = 1/k^2$ for $k$ equal siblings —
    at most $0.25$ for $k = 2$, $0.0625$ for $k = 4$).
 
-### Proposed balanced $O(1/n)$ potential on $S^{d-1}_+$
+### Implemented balanced $O(1/n)$ potential on $S^{d-1}_+$
 
-Put both $\Sigma$ pull and $\Pi$ push on the same $1/n$ mean-field scale and
+The implementation puts both $\Sigma$ pull and $\Pi$ push on the same $1/n$ mean-field scale and
 the same $[0, 1]$ cosine normalization — $S_{ij} = \cos(\text{wholes}_i,
 \text{wholes}_j) \in [0, 1]$ via column-L2 on `parents`, matching
 $P_{ij} = \cos(\text{parts}_i, \text{parts}_j) \in [0, 1]$ via row-L2 on
@@ -166,7 +166,7 @@ $$\mathbf{F}_{ij} = \frac{C_{ij}}{n}\,(S_{ij} + P_{ij} - 1)\,(\mathbf{d}_j - \ma
 - **Identical equilibrium geometry:** The phase boundary $S_{ij} + P_{ij} = 1$
   is independent of $n$ in both scalings, so the distribution of concepts over
   $S^{d-1}_+$ is governed purely by the graph's $\Sigma$ and $\Pi$ overlaps.
-- **Scale-invariant step size:** Each concept sums forces over all $n$ seats
+- **Scale-invariant step size:** Each concept sums forces over all $n$ symbols
   ($\Delta \mathbf{d}_i = \sum_{j=1}^n \mathbf{F}_{ij}$). Under $O(1/n)$,
   $\frac{1}{n}\sum_j \cdots$ stays $O(1)$ from an infant model ($n = 16$) to
   FineWeb ($n = 8{,}162$) with a single fixed `placementRate`. Under $O(1)$,
@@ -179,5 +179,5 @@ $$\mathbf{F}_{ij} = \frac{C_{ij}}{n}\,(S_{ij} + P_{ij} - 1)\,(\mathbf{d}_j - \ma
 | :--- | :---: | :---: | :---: | :--- |
 | Zero overlap (unrelated) | $0$ | $0$ | $-1$ | Full repulsion → even global spread (well-distributed) |
 | Single-axis overlap | $1$ (or $0$) | $0$ (or $1$) | $0$ | Neutral → stays distinct without collapsing or flying apart |
-| Dual overlap (parts & wholes) | $> 0$ | $> 0$ | $S_{ij} + P_{ij} - 1 > 0$ | Attraction proportional to total mereological overlap (well-ordered) |
+| Dual overlap above the balance boundary | $> 0$ | $> 0$ | $S_{ij} + P_{ij} - 1 > 0$ | Attraction proportional to total mereological overlap (well-ordered) |
 | Clone symbols | $\ge 0$ | $1$ | $\ge 0$ | Zero $\Pi$ repulsion ($1 - P_{ij} = 0$); clone separation in weight space belongs to $\Sigma$ column symmetry breaking, not position-space $\Pi$ push |
