@@ -7602,6 +7602,16 @@ class OperationSelectionLayer(nn.Module):
             idle, act, *register = pipeline
             opened = torch.ones_like(can_look) if open_rows is None else open_rows.to(legal.device)
             legal = torch.where(opened[:, None] & legal.any(-1, keepdim=True), legal, done_only)
+            if getattr(owner, 'intake_first', False) and trees > pushes and push_open is not None:
+                # During acquisition, defer manipulation until the waiting
+                # percept enters STM. Keep done, motor drive and the learned
+                # enqueue decision. Never force an action or override replay.
+                columns = self._cached_arange(legal.size(1), legal.device)
+                taking = can_look & push_open & legal[:, pushes]
+                permitted = (columns == pushes) | (columns == 1)
+                if act >= 0 and trees + act < reverses:
+                    permitted = permitted | (columns == trees + act)
+                legal = legal & (~taking[:, None] | permitted)
             return stage_choices(scores, legal, idle, can_look, opened, push_open,
                                  looks, pushes, trees, reverses,
                                  trees + act if (act >= 0 and trees + act < reverses) else scores.shape[-1] + 1,
@@ -11821,6 +11831,7 @@ class OperatorControl(nn.Module):
         if self.sensory_field_enabled:
             self.FIELD_OPERATORS = (*self.FIELD_OPERATORS, 'blink')
             self.TREE_OPERATORS = (*self.TREE_OPERATORS, 'blink')
+        self.intake_first = bool(TheXMLConfig.get('architecture.intakeFirst', default=False))
         self.learned_legality = bool(TheXMLConfig.get('architecture.learnedLegality', default=True))
         self.illegal_operator_cost = illegal_operator_cost()
         self.not_trying_cost = configured_not_trying_cost()
