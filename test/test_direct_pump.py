@@ -70,8 +70,8 @@ def test_cached_cortex_matches_fresh_read_under_stamp_and_coverage(monkeypatch):
         torch.zeros(1, 4), torch.rand(1, 4, 4+2*(WHERE_WIRES+WHEN_WIRES)), torch.ones(1, 4),
         spans[:, 2:3], torch.zeros(1, 1, 2), width=4)
     object.__setattr__(bank, 'read_basis', tuple(torch.rand(2, 1, 4) for _ in range(4)))
-    basic = NS(full=False, conjunctions={}, state_entries=torch.ones(2, 4),
-               _state_entries=lambda rows, table: table.new_ones(2, 2, 2)*.5,
+    basic = NS(full=False, conjunctions={}, state_entries=torch.ones(2, 8),
+               _state_entries=lambda rows, table: table.new_ones(2, 4, 2)*.5,
                _content_codes=lambda bank: bank.codes)
     cached = bp.BasicPercepts.sensory_cache(basic, bank)
     assert cached.cortex is not None and bank.cortex is None

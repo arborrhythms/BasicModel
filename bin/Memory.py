@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 from RoundTensors import index_range
 import torch
-from architecture import PHASE_WIRES, WHERE_WIRES
+from architecture import STATE_WIRES, WHERE_WIRES
 from torch import nn
 
 OCCURRENCE, SYMBOL, RELATION, IDENTITY = 1, 2, 3, 4
@@ -81,7 +81,6 @@ class STMFlatView(NamedTuple):
     recency: torch.Tensor = None
     remembered: torch.Tensor = None
     region: torch.Tensor = None
-    phase: torch.Tensor = None
     negated: torch.Tensor = None
     rails: torch.Tensor = None
 
@@ -129,23 +128,21 @@ class STMChunks:
     # The operator that made a rule's node: its concept (``-1`` for a leaf).
     # The operator is a node of the tree; no trace beside the tree names it.
     OPERATOR = 20
-    # Wordline phase quadrature coordinate (``[B, C, 2]``).
-    PHASE = 21
     # Linear recency activation in [0, 1], decaying by 1/8 per look/cognize tick.
-    RECENCY = 22
+    RECENCY = 21
     # Whether ``remember`` has recorded the node as a clause (``[B, C]``, 0 or
     # 1). Set on the root alone; a node a rule or an arrival makes is cleared
     # when it is allocated, so a root rebuilt from the same parts is new.
-    REMEMBERED = 23
+    REMEMBERED = 22
     SCOPE_WIDTH = 14
-    SCOPE = 25  # flags, reference, and twelve head/provenance coordinates
-    REGION = 24  # half-open native interval, empty [0, 0)
+    SCOPE = 24  # flags, reference, and twelve head/provenance coordinates
+    REGION = 23  # half-open native interval, empty [0, 0)
     # Four-place evidence provenance and syntax orientation.
-    STATE = 26  # OA (t,f), FA (t,f); independent of wordline PHASE.
-    NEGATED = 27  # Cached syntax orientation for Boolean tie bias.
+    STATE = 25  # OA (t,f), FA (t,f)
+    NEGATED = 26  # Cached syntax orientation for Boolean tie bias.
     # Optional read-only columns in a WFF round. Not checkpoint fields.
-    INTENSION = 28  # [B, nodes, D, 2], POS/NEG independent of TRUTH.
-    TYPES, REACH, IDEA, READY = 29, 30, 31, 32
+    INTENSION = 27  # [B, nodes, D, 2], POS/NEG independent of TRUTH.
+    TYPES, REACH, IDEA, READY = 28, 29, 30, 31
     OCCURRENCE, SYMBOL, RELATION = OCCURRENCE, SYMBOL, RELATION
     IDENTITY_REF, ACTION = 4, 5
     FIELDS =('buffer', 'depth', 'rule', 'block_ends', 'concept_rows',
@@ -153,14 +150,14 @@ class STMChunks:
               'reserved', 'chunk_read', 'chunk_where', 'chunk_when', 'chunk_truth',
               'chunk_heads', 'chunk_percepts', 'chunk_percept_activity',
               'chunk_children', 'chunk_named', 'chunk_vine',
-              'chunk_operator', 'chunk_phase', 'chunk_recency', 'chunk_remembered', 'chunk_region', 'chunk_scope', 'chunk_state', 'chunk_negated', 'chunk_intension')
+              'chunk_operator', 'chunk_recency', 'chunk_remembered', 'chunk_region', 'chunk_scope', 'chunk_state', 'chunk_negated', 'chunk_intension')
     # Partition of batched STM fields into Idea (content/metadata) and
     # Relation (tree topology, vine stack, and relational structure) tensors.
     IDEA_FIELDS = ('buffer', 'rule', 'block_ends', 'concept_rows',
                    'concept_activations', 'chunk_identity', 'chunk_timeline',
                    'chunk_where', 'chunk_when', 'chunk_truth', 'chunk_percepts',
                    'chunk_percept_activity', 'chunk_named', 'chunk_operator',
-                   'chunk_phase', 'chunk_recency', 'chunk_remembered', 'chunk_region', 'chunk_scope', 'chunk_state', 'chunk_negated', 'chunk_intension')
+                   'chunk_recency', 'chunk_remembered', 'chunk_region', 'chunk_scope', 'chunk_state', 'chunk_negated', 'chunk_intension')
     RELATION_FIELDS = ('chunk_refs', 'chunk_heads', 'chunk_children', 'reserved',
                        'chunk_read', 'chunk_vine', 'depth')
     M0_FIELDS = IDEA_FIELDS
@@ -201,20 +198,22 @@ class STMChunks:
                 longs((2,), fill=-1), longs(),
                 torch.full((shape[0], int(capacity)), -1, dtype=torch.long, device=device),
                 longs(fill=-1),
-                floats((PHASE_WIRES,)),
                 floats(),
-                longs(), longs((2,)), torch.cat((longs((1,)), longs((1,), -1), longs((12,))), -1), floats((4,)), longs(), floats((int(width), 2)))
+                longs(), longs((2,)), torch.cat((longs((1,)), longs((1,), -1), longs((12,))), -1), floats((STATE_WIRES,)), longs(), floats((int(width), 2)))
 
     @staticmethod
     def upgrade(state):
-        """Cold migration: retain old wordline phase; derive OA from its truth."""
-        if len(state) == 26:
+        """Migrate old snapshots once. Phase was never perception or attention."""
+        if len(state) == len(STMChunks.FIELDS) and state[STMChunks.INTENSION].ndim == 4:
+            return state
+        if len(state) not in (26, 28, 29) or state[21].shape != state[STMChunks.TRUTH].shape:
+            raise ValueError("invalid STM snapshot layout")
+        state = (*state[:21], *state[22:])
+        if len(state) == STMChunks.STATE:
             from FieldLogic import node_state
-            perception = state[STMChunks.TRUTH]
-            held = STMChunks.held(state)
-            evidence = node_state(perception) * held[..., None]
+            evidence = node_state(state[STMChunks.TRUTH]) * STMChunks.held(state)[..., None]
             state = (*state, evidence, torch.zeros_like(state[STMChunks.ROWS]))
-        if len(state) == 28:
+        if len(state) == STMChunks.INTENSION:
             from Intensions import positive
             state = (*state, positive(state[STMChunks.BUFFER]).packed())
         return state
@@ -359,7 +358,6 @@ class STMChunks:
         )
         refs = torch.where(valid[..., None, None], gather(state[STMChunks.REFS], safe), 0)
         op = torch.where(valid, gather(state[STMChunks.OPERATOR], safe), -1)
-        chunk_state = gather(state[STMChunks.PHASE], safe) * valid[..., None]
         recency = gather(state[STMChunks.RECENCY], safe) * valid if len(state) > STMChunks.RECENCY else None
         remembered = (gather(state[STMChunks.REMEMBERED], safe) * valid
                       if len(state) > STMChunks.REMEMBERED else None)
@@ -381,51 +379,11 @@ class STMChunks:
             vine=vine,
             depth=state[STMChunks.DEPTH],
             state=gather(state[STMChunks.STATE], safe) * valid[..., None],
-            phase=chunk_state,
             negated=gather(state[STMChunks.NEGATED], safe) * valid,
             recency=recency,
             remembered=remembered,
             region=gather(state[STMChunks.REGION], safe) * valid[..., None],
         )
-
-    @staticmethod
-    def set_phase(state, code):
-        """Stamp ``.state`` quadrature coordinates ``[B, 2]`` or ``[2]`` onto held nodes."""
-        if len(state) <= STMChunks.PHASE:
-            return state
-        cur = state[STMChunks.PHASE]
-        if not torch.is_tensor(code):
-            code = torch.as_tensor(code, device=cur.device, dtype=cur.dtype)
-        else:
-            code = code.to(device=cur.device, dtype=cur.dtype)
-        if code.ndim == 1:
-            code = code[None, :].expand(cur.shape[0], -1)
-        held = STMChunks.held(state)[..., None]
-        updated = torch.where(held, code[:, None, :].expand_as(cur), cur)
-        result = list(state)
-        result[STMChunks.PHASE] = updated
-        return tuple(result)
-
-    @staticmethod
-    def set_slot_phase(state, slot, code, gate):
-        """Stamp ``.state`` coordinates ``[B, 2]`` onto ``slot`` ``[B]`` for gated rows."""
-        if len(state) <= STMChunks.PHASE or code is None:
-            return state
-        cur = state[STMChunks.PHASE]
-        if not torch.is_tensor(code):
-            code = torch.as_tensor(code, device=cur.device, dtype=cur.dtype)
-        else:
-            code = code.to(device=cur.device, dtype=cur.dtype)
-        if code.ndim == 1:
-            code = code[None, :].expand(cur.shape[0], -1)
-        slots = torch.arange(cur.shape[1], device=cur.device)[None]
-        s_idx = slot.reshape(-1).to(slots.device)
-        g = gate.reshape(-1).bool().to(slots.device) & (s_idx >= 0)
-        mask = (g[:, None] & (slots == s_idx[:, None])).unsqueeze(-1)
-        updated = torch.where(mask, code[:, None, :].expand_as(cur), cur)
-        result = list(state)
-        result[STMChunks.PHASE] = updated
-        return tuple(result)
 
     @staticmethod
     def set_attention(state, slot, attention, gate):
@@ -637,8 +595,12 @@ class STMChunks:
         c_truth = torch.stack((torch.minimum(l_truth[:, 0], r_truth[:, 0]),
                                torch.maximum(l_truth[:, 1], r_truth[:, 1])), -1)
         result[STMChunks.TRUTH] = STMChunks.write(state[STMChunks.TRUTH], conj, c_truth, live)
-        from FieldLogic import node_state
-        result[STMChunks.STATE] = STMChunks.write(state[STMChunks.STATE], conj, node_state(c_truth), live)
+        # Conjoin OA and FA separately. Relational truth may have been measured.
+        lhs = STMChunks.gather(state[STMChunks.STATE], left.clamp_min(0))
+        rhs = STMChunks.gather(state[STMChunks.STATE], right.clamp_min(0))
+        paired = torch.stack((torch.minimum(lhs[:, ::2], rhs[:, ::2]),
+                              torch.maximum(lhs[:, 1::2], rhs[:, 1::2])), -1)
+        result[STMChunks.STATE] = STMChunks.write(state[STMChunks.STATE], conj, paired.flatten(1), live)
         result[STMChunks.REMEMBERED] = STMChunks.write(state[STMChunks.REMEMBERED], conj, torch.ones_like(conj), live)
         roots = STMChunks.vine(tuple(result))
         depth = result[STMChunks.DEPTH]
@@ -834,13 +796,12 @@ class STMChunks:
         free = (~STMChunks.held(state) | STMChunks.released(state, at)).sum(-1)
         live = (gate.reshape(-1).bool() & (root >= 0) & (free >= parts)
                 & (~binary | (state[STMChunks.DEPTH] < STMChunks.entries(state))))
+        split_state = STMChunks.gather(state[STMChunks.STATE], root.clamp_min(0))
         state = STMChunks.clear(state, at & live[:, None])
         made = []
         # Each part is allocated at the end of the vine, so that the second
         # allocation cannot take the first's place; then the parts move to
         # the head, preserving the split root's ``.state``.
-        split_state = (STMChunks.gather(state[STMChunks.PHASE], root.clamp_min(0)[:, None])[:, 0]
-                       if len(state) > STMChunks.PHASE else None)
         for take, value in ((live, left), (live & binary, right)):
             depth = state[STMChunks.DEPTH]
             state, node = STMChunks.allocate_chunk(state, take)
@@ -855,8 +816,7 @@ class STMChunks:
             else:
                 members = {STMChunks.BUFFER: value.to(state[STMChunks.BUFFER])}
             result = STMChunks.put(result, node, members, take)
-            if split_state is not None and len(result) > STMChunks.PHASE:
-                result[STMChunks.PHASE] = STMChunks.write(result[STMChunks.PHASE], node, split_state, take)
+            result[STMChunks.STATE] = STMChunks.write(result[STMChunks.STATE], node, split_state, take)
             result[STMChunks.DEPTH] = depth + take.long()
             state = tuple(result)
             made.append(node)
@@ -1233,7 +1193,7 @@ class STMChunks:
     def deposit(state, value, gate, *, order=None, grammar_order=None, row=None,
                 activation=None, refs=None, identity=None, timeline=None,
                 where=None, when=None, truth=None, count=None, named=False,
-                chunk_phase=None, node_state=None, replace_lowest_recency=False,
+                perception=None, attention=None, node_state=None, replace_lowest_recency=False,
                 region=None, percepts=None, percept_activity=None):
         """Push one arrival at the end of the vine; optionally replace lowest-recency root when full."""
         from Intensions import Intension, collapse_edge
@@ -1259,8 +1219,8 @@ class STMChunks:
         b = value.shape[0]
         defaults = {STMChunks.BUFFER:value, STMChunks.INTENSION:pair_packed, STMChunks.ROWS:row,
                     STMChunks.ACTIVATIONS:activation, STMChunks.REFS:refs, STMChunks.IDENTITY:identity,
-                    STMChunks.TIMELINE:timeline, STMChunks.WHERE:where, STMChunks.WHEN:when, STMChunks.TRUTH:truth,
-                    STMChunks.PHASE:chunk_phase, STMChunks.STATE:node_state, STMChunks.REGION:region,
+                    STMChunks.TIMELINE:timeline, STMChunks.WHERE:where, STMChunks.WHEN:when, STMChunks.TRUTH:perception if truth is None else truth,
+                    STMChunks.STATE:node_state, STMChunks.REGION:region,
                     STMChunks.PERCEPTS:percepts, STMChunks.PERCEPT_ACTIVITY:percept_activity}
         members = {field: (member.to(state[field]) if torch.is_tensor(member) else
                            torch.as_tensor(member, device=state[field].device, dtype=state[field].dtype)
@@ -1268,8 +1228,9 @@ class STMChunks:
                    for field, member in defaults.items() if member is not None}
         if node_state is None:
             from FieldLogic import node_state as evidence_state
-            perceived = members.get(STMChunks.TRUTH, value.new_zeros(b, 2))
-            members[STMChunks.STATE] = evidence_state(perceived)
+            perceived = (value.new_zeros(b, 2) if perception is None else
+                         torch.as_tensor(perception, device=value.device, dtype=value.dtype).expand(b, 2))
+            members[STMChunks.STATE] = evidence_state(perceived, attention)
         members[STMChunks.NAMED] = torch.full_like(index, int(named))
         if len(state) > STMChunks.RECENCY:
             members[STMChunks.RECENCY] = torch.ones_like(index, dtype=state[STMChunks.RECENCY].dtype)
@@ -1548,11 +1509,6 @@ class STMChunks:
             field: STMChunks.gather(value, origin)[:, 0] for field, value in enumerate(state)
             if field not in STMChunks._ROW_FIELDS and field not in stated
             and field not in (STMChunks.READ, STMChunks.PERCEPTS, STMChunks.PERCEPT_ACTIVITY)}, valid)
-        if len(state) > STMChunks.PHASE:
-            st_new = STMChunks.gather(state[STMChunks.PHASE], newest.clamp_min(0)[:, None])[:, 0]
-            st_old = STMChunks.gather(state[STMChunks.PHASE], older.clamp_min(0)[:, None])[:, 0]
-            joined_state = torch.maximum(st_new, st_old)
-            result[STMChunks.PHASE] = STMChunks.write(result[STMChunks.PHASE], node, joined_state, binary & valid)
         if len(state) > STMChunks.REGION:
             regions = state[STMChunks.REGION]
             a = STMChunks.gather(regions, older.clamp_min(0))

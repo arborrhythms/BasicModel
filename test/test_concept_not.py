@@ -18,7 +18,7 @@ def test_not_swaps_a_full_concept_intension():
 
 def test_not_keeps_the_explicit_pole_exchange():
     from Language import NotLayer
-    layer = NotLayer(representation='poles')
+    layer = NotLayer(representation='field')
     poles = torch.tensor([[.8, .3], [.6, .6], [0., 0.]])
     torch.testing.assert_close(layer(poles), poles.flip(-1), rtol=0, atol=0)
     torch.testing.assert_close(layer.reverse(layer(poles)), poles, rtol=0, atol=0)

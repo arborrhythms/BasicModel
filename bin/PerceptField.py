@@ -41,6 +41,21 @@ class PerceptField:
     # spread. Only the opening that owns the normalization can undo it.
     order_zero_read: tuple | None = None
 
+    attention: torch.Tensor | None = None
+    # Keep the unfiltered source when a gated field replaces values.
+    perception: torch.Tensor | None = None
+
+    @property
+    def state(self):
+        from FieldLogic import node_state
+        focus = None if self.attention is None else self.attention.expand_as(self.values)
+        return node_state(self.values if self.perception is None else self.perception, focus)
+
+    def focused(self, values, attention):
+        from dataclasses import replace
+        source = self.values if self.perception is None else self.perception
+        return replace(self, values=values, perception=source, attention=attention)
+
     def normalized(self, *, enabled=True, bias=False):
         if self.gain is not None:
             return self
@@ -92,7 +107,9 @@ class PerceptField:
             self.shared_instant, None if self.selected_table is None else self.selected_table.clone(),
             None if self.gain is None else self.gain.clone(),
             tuple(offset.clone() for offset in self.concept_gains),
-            None if self.order_zero_read is None else tuple(x.clone() for x in self.order_zero_read))
+            None if self.order_zero_read is None else tuple(x.clone() for x in self.order_zero_read),
+            None if self.attention is None else self.attention.clone(),
+            None if self.perception is None else self.perception.clone())
 
     def select(self, batch, reading):
         """One stream's one reading: its attended percepts are those the
@@ -111,7 +128,9 @@ class PerceptField:
                           tuple(offset[:, b, e] for offset in self.concept_gains),
                           None if self.order_zero_read is None else (
                               self.order_zero_read[0][:, b, e],
-                              self.order_zero_read[1] if self.order_zero_read[1].ndim == 1 else self.order_zero_read[1][:, b]))
+                              self.order_zero_read[1] if self.order_zero_read[1].ndim == 1 else self.order_zero_read[1][:, b]),
+                          None if self.attention is None else self.attention.expand_as(self.values)[:, b, e],
+                          None if self.perception is None else self.perception[:, b, e])
 
     def selected(self, keys):
         lookup = {key: i for i, key in enumerate(self.keys)}

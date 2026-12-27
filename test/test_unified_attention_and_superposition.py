@@ -20,7 +20,7 @@ if str(_BIN) not in sys.path:
 import BasicPercepts  # noqa: E402
 from Memory import STMChunks  # noqa: E402
 from Spaces import StateEncoding  # noqa: E402
-from architecture import PHASE_WIRES, WHEN_WIRES, WHERE_WIRES  # noqa: E402
+from architecture import STATE_WIRES, WHEN_WIRES, WHERE_WIRES  # noqa: E402
 from test_compiled_word_chunk import _tiny_canonical_model  # noqa: E402
 from reading_fixtures import use_eager_reading  # noqa: E402
 
@@ -99,9 +99,11 @@ def test_parallel_state_superposition_preserves_colocated_readings_and_ltm(tmp_p
         # Cup (margin 0.85) > drink_coffee (0.70) > table (0.50)
         assert sup.probabilities[1] > sup.probabilities[2] > sup.probabilities[0]
 
-        stm_states = res["stm_state"][STMChunks.PHASE]
+        stm_states = res["stm_state"][STMChunks.STATE]
+        expected = stm_states.new_tensor([(r.support_true, r.support_false) for r in sup.readings])
+        torch.testing.assert_close(stm_states[:, 0, :2], expected)
         enc = StateEncoding()
-        decoded = enc.decode(stm_states[:, 0, :])
+        decoded = enc.decode(sup.state_codes)
         torch.testing.assert_close(decoded, sup.ordinates, atol=1e-4, rtol=1e-4)
 
         w_cup = sup.slice_at(sup.readings[1].state, sharpness=4.0)
@@ -130,10 +132,10 @@ def test_parallel_state_superposition_preserves_colocated_readings_and_ltm(tmp_p
 def test_basic_percepts_muxed_with_state_roundtrip():
     what = torch.randn(2, 4, 16)
     wires = torch.rand(2, 4, WHERE_WIRES + WHEN_WIRES, 2)
-    state_wires = torch.rand(2, 4, PHASE_WIRES, 2)
+    state_wires = torch.rand(2, 4, STATE_WIRES, 2)
 
     plain = BasicPercepts.muxed(what, wires)
-    with pytest.raises(ValueError, match=".phase"):
+    with pytest.raises(ValueError, match=".state"):
         BasicPercepts.state_of(plain, 16)
 
     full = BasicPercepts.muxed_with_state(what, wires, state_wires)
@@ -191,7 +193,7 @@ def test_parallel_state_default_off_and_enabled_modal_disambiguation(tmp_path, m
         # Open attention also reads state. Its seats exist in the default
         # model even though ordinary lookup has one bank entry per percept.
         assert basic.open_state_attention
-        assert basic.state_entries.shape == (basic.capacity, 2 * PHASE_WIRES)
+        assert basic.state_entries.shape == (basic.capacity, 2 * STATE_WIRES)
 
         captured_off = []
         orig_lookup_off = owner.cs_lookup
@@ -238,7 +240,7 @@ def test_parallel_state_default_off_and_enabled_modal_disambiguation(tmp_path, m
         state_wires = BasicPercepts.state_of(bank.table, bank.width)
         assert state_wires.shape[0] == 2
         assert state_wires.shape[1] % 3 == 0
-        assert state_wires.shape[-2:] == (PHASE_WIRES, 2)
+        assert state_wires.shape[-2:] == (STATE_WIRES, 2)
 
         # Subset via attended/table_of keeps .state wires intact.
         att = BasicPercepts.attended(bank)

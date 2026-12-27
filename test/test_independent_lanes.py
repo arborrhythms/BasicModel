@@ -9,7 +9,7 @@ from InverseLearning import InverseSigmaPiConfig, InverseSigmaPiStackTrainer
 def test_not_and_both():
     from Language import NotLayer
     x = torch.tensor([[0., 0.], [1., 0.], [0., 1.], [1., 1.]])
-    negate = NotLayer(representation='poles')
+    negate = NotLayer(representation='field')
     assert torch.equal(negate(x), x[[0, 2, 1, 3]])
     assert torch.equal(negate(negate(x)), x)
     sigma = Sigma4(1, 1)

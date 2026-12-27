@@ -53,8 +53,7 @@ def test_explicit_state_readouts_and_oriented_ties():
 def sample():
     state = C.empty(1, 4, 6, order_caps=(16, 16))
     return C.deposit(state, torch.full((1, 6), .3), torch.tensor([True]),
-                     row=torch.tensor([0]), truth=torch.tensor([[.8,.5]]),
-                     chunk_phase=torch.tensor([[.2,.9]]))[0]
+                     row=torch.tensor([0]), perception=torch.tensor([[.8,.5]]))[0]
 
 
 def chosen(name):
@@ -78,7 +77,7 @@ def test_state_relations_keep_syntax_and_source_oa(name, expected):
     assert after[C.CHILDREN][0,root].tolist() == [0,-1]
     torch.testing.assert_close(after[C.TRUTH][0,root], torch.tensor(expected))
     torch.testing.assert_close(after[C.STATE][0,0], torch.tensor([.8,.5,.25,.75]))
-    torch.testing.assert_close(after[C.PHASE][0,0], torch.tensor([.2,.9]))
+    torch.testing.assert_close(after[C.STATE][0,root,:2], before[C.STATE][0,0,:2])
     torch.testing.assert_close(before, frozen, rtol=0, atol=0)
 
 
@@ -136,8 +135,10 @@ def test_nested_phrase_negation_preserves_all_lanes_and_tie_orientation():
 
 def test_state_views_share_lane_readouts_and_legacy_phase_is_not_evidence():
     original = sample()
-    upgraded = C.upgrade(original[:26])
-    torch.testing.assert_close(upgraded[C.PHASE], original[C.PHASE], rtol=0, atol=0)
+    legacy = (*original[:21], torch.full_like(original[C.TRUTH], .3), *original[21:])
+    upgraded = C.upgrade(legacy[:26])
+    for snapshot in (legacy[:28], legacy, original):
+        torch.testing.assert_close(C.upgrade(snapshot), original, rtol=0, atol=0)
     torch.testing.assert_close(upgraded[C.STATE], original[C.STATE], rtol=0, atol=0)
     view = C.flat_view(upgraded)
     torch.testing.assert_close(view.logic[0,0], C.logic_lanes(upgraded)[0,0])

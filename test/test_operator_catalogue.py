@@ -25,7 +25,7 @@ def test_intersection_is_idempotent_symmetric_and_silence_preserving():
 def test_non_excludes_without_affirming_or_claiming_an_inverse():
     from Language import NonLayer
     poles = torch.tensor([[.7, .2, 19.], [0., .8, 3.]])
-    op = NonLayer(representation='poles')
+    op = NonLayer(representation='field')
     torch.testing.assert_close(op(poles), torch.tensor([[0., 0., 19.], [0., 0., 3.]]))
     assert not op.invertible
     with pytest.raises((RuntimeError, NotImplementedError)):
@@ -377,7 +377,7 @@ def test_sign_keeps_the_lexical_carrier():
 def test_measure_cancels_shared_evidence_in_scope():
     from Language import MeasureLayer
     pairs = torch.tensor([[.8, .5], [.5, .8], [1., 1.]])
-    torch.testing.assert_close(MeasureLayer(representation='poles')(pairs),
+    torch.testing.assert_close(MeasureLayer(representation='field')(pairs),
                                torch.tensor([[.3, 0.], [0., .3], [0., 0.]]))
 
 

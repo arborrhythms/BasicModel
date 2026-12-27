@@ -65,11 +65,11 @@ def test_only_selected_extents_materialize_and_stamp_the_present_attention():
     assert torch.equal(cortex.table, raw.table[:, [0, 3]])
     assert torch.equal(own, torch.ones(1, 2))
     assert not torch.equal(*where_of(cortex.table, 2)[0].unbind())
-    basic = SimpleNamespace(_state_entries=lambda rows, table: table.new_ones(len(rows), 2, 2))
+    basic = SimpleNamespace(_state_entries=lambda rows, table: table.new_ones(len(rows), 4, 2))
     for stamp in (torch.tensor([[.7, .4]]), torch.tensor([[.2, .8]])):
         view = stamp_bank_state(cortex, stamp, basic=basic, for_read=True)
         assert torch.equal(when_of(view.table, 2)[..., 0], raw.when_band)
-        assert torch.equal(state_of(view.table, 2)[..., 0], stamp[:, None].expand(-1, 2, -1))
+        assert torch.equal(state_of(view.table, 2)[..., 2:, 0], stamp[:, None].expand(-1, 2, -1))
     assert torch.equal(inspection(bank).table, raw.table)
 
 

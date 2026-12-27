@@ -45,6 +45,8 @@ def _apply_intension(kernel, *operands):
     if getattr(layer, 'intension_negation', False):
         return operands[0].reshape(*operands[0].shape[:-1], width, 2).flip(-1).flatten(-2)
     pairs = tuple(Intension.from_packed(v.reshape(*v.shape[:-1], width, 2)) for v in operands)
+    if getattr(layer, 'paired_readout', False):
+        return layer.compose_intension(*pairs).packed().flatten(-2)
     batched = kernel(*(torch.cat((p.pos, p.neg), 0) for p in pairs))
     made = Intension(*batched.chunk(2, 0))
     return made.packed().flatten(-2)

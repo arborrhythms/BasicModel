@@ -172,7 +172,7 @@ def put(stm, meaning, when=None, row=0, *, existing=False, point=False):
         require_sentence_tensor(chunks.locate(state, when, band=chunks.WHEN)[row] < 0,
                                 'thought .when address is already occupied; use existing=True to update')
         state, _ = chunks.deposit(state, value.expand(state[0].shape[0], -1), gate,
-            where=(-1.,) * WHERE_WIRES, when=when, truth=truth_val)
+            where=(-1.,) * WHERE_WIRES, when=when, perception=truth_val)
         slot_idx = int(avail_i)
         # The composition preceding this allocation may have replaced or
         # evicted an earlier semantic tree. Retire its view at publication,

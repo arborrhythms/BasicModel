@@ -7075,9 +7075,9 @@ class BasicModel(BaseModel):
             gate_t,
             row=rows_t,
             activation=acts_t,
+            perception=whats.new_tensor([(r.support_true, r.support_false) for r in sup.readings]),
             named=True,
         )
-        stm_state = STMChunks.set_phase(stm_state, sup.state_codes.to(device=dev, dtype=dtype))
 
         wordlines = [
             dict(
@@ -23225,11 +23225,7 @@ class BasicModel(BaseModel):
                         count=None if sources is None else sum(sources))
                     self._sentence_reader_updates += int(path.construction is not None or
                         path.registry.total(objective='output') is not None)
-                # The one path's STM carries the one state there is.
-                from Spaces import StateEncoding, state_ordinates
-                _ordinate = state_ordinates(1, device=words.device, dtype=words.dtype)[0]
-                chosen = (STMChunks.set_phase(path.state[0], StateEncoding().encode(_ordinate)),
-                          path.state[1], path.state[2])
+                chosen = path.state
                 reconstruction = path.reconstruction
             finally:
                 self._attention_meters = sentence_meters

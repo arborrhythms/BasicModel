@@ -80,6 +80,8 @@ def gate(percepts, expected, beta, *, two_way=False):
     request = expected[:, :, None].to(percepts.values)
     values = (conjunction(percepts.values, request, beta) if two_way else
               encounter(percepts.values, request, beta).experience)
+    if hasattr(percepts, 'focused'):
+        return percepts.focused(values, request)
     return replace(percepts, values=values)
 
 
@@ -787,8 +789,8 @@ def deposit(tree, peak, rows, codes, where, when, when_start, percepts, activity
     value = located_value(codes, where, when, when_start, tree[STMChunks.BUFFER].size(-1))
     return STMChunks.deposit(
         tree, value, rows & (peak.row >= 0), row=peak.row,
-        activation=peak.evidence.sum(-1), truth=peak.evidence,
-        where=where, when=when, chunk_phase=stamp, region=peak.span,
+        activation=peak.evidence.sum(-1), perception=peak.evidence,
+        where=where, when=when, attention=stamp, region=peak.span,
         percepts=percepts, percept_activity=activity,
         replace_lowest_recency=len(tree) <= STMChunks.TYPES)
 

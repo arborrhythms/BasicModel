@@ -22153,3 +22153,79 @@ below are arithmetic means per steady brick. Memory is the maximum.
 at 1.00 against a minimum of 1.00 in 544.3587456249807 s. One word
 scored 8/8, recognise a form 8/8 and echo a word with its own look
 19/19. At 1.50, Felix scored 10/11 after two training passes.
+
+## Four-place state and idea / field naming (2026-12-26)
+
+Branch `codex/four-place-state-idea-field` starts at `d25230e2d4`.
+The grammar changes are `4f2603256a` and `8eeeda60ca`. The state and
+migration changes are `fc12a39a03`.
+
+An idea retains POS and NEG through K3, LP and oriented Boolean operations.
+A field carries evidence pairs and `truth` accepts a single pair. Archived
+operator bodies in the historical comparison fixture retain their original
+calling convention. Current operators reject the retired names.
+
+The four state coordinates are observed support, observed opposition,
+focused support and focused opposition. Each sensory wire still has its
+own value and complement in the mux. The migration moves both learned
+salience lanes and their initial values to the attention coordinates and
+leaves the new observation weights unbound. STM snapshots with 26, 28
+or 29 old tensors discard the wordline phase. An old snapshot without
+independent provenance recovers perception from its only evidence pair.
+New deposits keep evaluated truth independent of perception.
+
+### CPU checks
+
+The final selection passed **377 tests in 257.67 s**, with zero failures,
+errors, skips, expected failures or unexpected passes. It includes all
+requested files and additional pump, operator and tree checks. The
+value-only pump fixture exposed an assumption that every input stored
+attention. The corrected pump keeps that interface and lets a percept
+field retain its original observation across successive requests.
+
+```sh
+BASICMODEL_DEVICE=cpu MODEL_COMPILE=none MODEL_AMP=off BASIC_AUTOLOAD=0 \
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONPATH=bin:test \
+.venv/bin/python -m pytest -q --tb=short \
+  test/test_item08_state.py \
+  test/test_indexical_prerequisites.py \
+  test/test_balanced_placement.py \
+  test/test_learning_closeout.py \
+  test/test_doc_links.py \
+  test/test_idea_field.py \
+  test/test_four_place_state.py \
+  test/test_located_ascent.py \
+  test/test_two_way_pump.py \
+  test/test_truth_lane_errors.py \
+  test/test_four_cortices.py \
+  test/test_sentence_pipeline.py \
+  test/test_operator_catalogue.py \
+  test/test_item14_operator_writes.py \
+  test/test_item14_tree_evaluation.py \
+  test/test_unified_attention_and_superposition.py \
+  test/test_sensory_cortex.py \
+  test/test_direct_pump.py
+```
+
+Separate development runs passed 131 grammar checks in 13.79 s and 172
+state, attention, WFF, projection and root execution checks in 327.56 s.
+The selections overlap.
+
+### Metal speed gate
+
+`make -o .venv/.installed-bin speed_gate` passed with four cortices, B=48,
+S=4, ten measured bricks, no new graphs and the unchanged 290.98 words/s
+floor. The nine steady bricks processed 8,859 words in 27.682426958024735 s.
+Times are arithmetic means per steady brick. Memory is the maximum.
+
+| execute_s | outside_execute_s − prepare_s | prepare_s | Total (s) | mlx_peak_mib | STEADY words/s | program_rebuilds | mlx_rebuilds |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2.129192500 | 0.880538949 | 0.066093769 | 3.075825218 | 4067.478856 | 320.0225187420536 | 0 | 0 |
+
+### Age gate
+
+`make -o .venv/.installed-bin age_gate` passed at **1.00** against the
+1.00 minimum in 554.7947589580144 s. After reload, one word scored
+8/8, recognise a form 8/8 and echo a word with its own look 19/19.
+Felix remained at 10/11 after two passes at age 1.50. Both Make commands
+reused the existing environment without rebuilding dependencies.

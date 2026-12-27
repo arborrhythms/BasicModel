@@ -51,7 +51,7 @@ def test_direct_seats_paired_forward_and_inverse():
     # Signed singleton edges route both poles, including a zero on one side.
     x = torch.cat((torch.eye(2), torch.rand(31, 2)))
     y = torch.rand_like(x)
-    for weight, layer in ((-1., NotLayer(representation='poles')), (1., NullLayer())):
+    for weight, layer in ((-1., NotLayer(representation='field')), (1., NullLayer())):
         route = Operator(x.new_tensor([[weight]]), lazy=True)
         result = route.forward(x[None])[0]
         assert torch.equal(result, layer(x))
