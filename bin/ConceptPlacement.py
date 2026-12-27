@@ -46,13 +46,7 @@ def _profiles(store, order, at, start, width, table, *, symbols_only=False):
     products = table.new_empty((len(at), 0))
     projections = []
     if hasattr(parent, 'full_start'):
-        current = parent.candidate_weight.index_select(1, at).to(table).clamp_min(0.)
-        neg = getattr(parent, 'candidate_against', None)
-        if neg is not None:
-            mass = current.sum(1, keepdim=True) + neg.index_select(1, at).to(table).clamp_min(0.).sum(1, keepdim=True)
-            parents = current / mass.clamp_min(1e-12)
-        else:
-            parents = normalize(current, p=1, dim=1).relu()
+        parents = parent.candidate_weight.index_select(1, at).to(table).relu()
 
     symbols = getattr(store, 'symbol_table', None)
     covered = symbols is not None and symbols.covered
@@ -61,7 +55,7 @@ def _profiles(store, order, at, start, width, table, *, symbols_only=False):
         lookup[at - start] = torch.arange(len(at), device=at.device)
     if getattr(parent, 'nnz', 0):
         # Exclude the bias and delayed columns. Combine repeated places
-        # before calculating each parent's share of positive evidence.
+        # before normalizing a member across its positive parents.
         pairs = parent.entry_addresses().to(at)
         targets, cols = pairs.T
         valid = (cols >= start) & (cols < start + width)
@@ -70,9 +64,15 @@ def _profiles(store, order, at, start, width, table, *, symbols_only=False):
         edges, reverse = torch.unique(targets[valid] * len(at) + heads[valid], return_inverse=True)
         w = table.new_zeros(len(edges)).index_add_(0, reverse, parent.w(occupied_only=True)[valid].to(table))
         ids = edges // len(at)
-        mass = table.new_zeros(parent.nOutput).index_add_(0, ids, w.abs())
-        grade = w.relu() / mass[ids].clamp_min(1e-12)
-        projections.append(_sparse_projection(edges % len(at), ids, grade, parent.nOutput))
+        # Candidate and occupied parents are disjoint coordinates of
+        # one profile. A separate norm for each could double the cosine.
+        heads = edges % len(at)
+        positive = w.relu()
+        norm = parents.square().sum(0).index_add_(0, heads, positive.square()).sqrt().clamp_min(1e-12)
+        parents = parents / norm
+        projections.append(_sparse_projection(heads, ids, positive / norm[heads], parent.nOutput))
+    else:
+        parents = normalize(parents, dim=0)
 
     # A field product supersedes the stated symbol in exactly the same
     # seats as OrderFieldPi.forward. A plain principal has its own input.
@@ -127,7 +127,7 @@ def _profiles(store, order, at, start, width, table, *, symbols_only=False):
 
 
 def _motion(direction, weights, parents, products, projections=(), overlap=None, *, parent_activity=None):
-    """Apply shared membership minus mean symbolic contrast in factored form."""
+    """Apply the mean signed affinity (Sigma cosine + Pi cosine - 1)."""
     n = len(direction)
     # Append mass so each pair contributes a difference of directions.
     # The diagonal cancels. A weak response keeps its absolute strength.
@@ -146,7 +146,7 @@ def _motion(direction, weights, parents, products, projections=(), overlap=None,
         similar = products @ (products.T @ x)
         if overlap is not None:
             similar += overlap(x)
-        force = shared - (x.sum(0) - similar) / n
+        force = (shared + similar - x.sum(0)) / n
         force = (strip.T[:, :, None] * force.view(n, len(strip), -1)).sum(1)
         return delta + (force[:, :-1] - force[:, -1:] * direction)
 
@@ -156,13 +156,14 @@ def _motion(direction, weights, parents, products, projections=(), overlap=None,
         # independently of the number of lanes and pumps in this commit.
         with torch.autocast(direction.device.type, enabled=False):
             if n <= 512 and not projections and overlap is None:
-                contrast = (products @ products.T - 1.) / n
+                contrast = products @ products.T - 1.
                 force = (weights.T @ weights) * contrast
                 if len(parents):
-                    tile = max(1, (1 << 22) // parents.numel())
+                    tile = max(1, min((1 << 22) // parents.numel(), 8192 // len(parents)))
                     for a, live in zip(weights.split(tile), parent_activity.split(tile), strict=True):
                         x = a[:, None] * parents[None]
                         force.addmm_(x.flatten(0, 1).T, (x * live[..., None]).flatten(0, 1))
+                force.div_(n)
                 delta = force @ direction - force.sum(1, keepdim=True) * direction
             else:
                 tile = max(1, (1 << 22) // (max(n, len(parents), products.size(1)) * basis.size(1)))
@@ -181,7 +182,7 @@ def _motion(direction, weights, parents, products, projections=(), overlap=None,
                     shared = shared + project(eye)
                 if overlap is not None:
                     similar = similar + overlap(eye)
-            force = (weights.T @ weights) * (shared + (similar - 1.) / n)
+            force = (weights.T @ weights) * (shared + similar - 1.) / n
             delta = force @ direction - force.sum(1, keepdim=True) * direction
     elif torch.compiler.is_compiling():
         # split() specializes the graph on ceil(batch * extents / 8).
@@ -564,10 +565,10 @@ class PumpPlacement:
                     parents = q.new_empty(0, len(at))
                     live = weights[:, :0]
                 else:
-                    # Direction is a parent's relative positive support across
-                    # its members. Neither delay nor bias counts as a member.
+                    # Normalize each member across its positive parents.
+                    # Neither delay nor bias counts as a member.
                     routes = parent.op.weight.index_select(1, at).float()
-                    parents = routes.relu() / routes.abs().sum(1, keepdim=True).clamp_min(1.e-12)
+                    parents = normalize(routes.relu(), dim=0)
                     lookup = self.at.new_full((owner.nVectors,), len(self.at))
                     lookup[self.at] = torch.arange(len(self.at), device=table.device)
                     live = torch.nn.functional.pad(seen, (0, 1)).index_select(1, lookup[parent.op.rows + end])

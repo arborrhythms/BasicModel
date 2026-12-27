@@ -19,7 +19,7 @@ def test_shared_membership_requires_an_active_parent_and_concurrent_children():
         return _motion(q, a, membership, pi, parent_activity=live)
 
     full = move(both, torch.ones(1, 1))
-    torch.testing.assert_close(full, torch.tensor([[-.25, .25], [.25, -.25]]))
+    torch.testing.assert_close(full, torch.tensor([[-.125, .125], [.125, -.125]]))
     torch.testing.assert_close(move(both * .5, torch.full((1, 1), .5)), full / 8)
     assert not move(torch.eye(2), torch.ones(2, 1)).any()
     assert not move(both, torch.zeros(1, 1)).any()
@@ -73,7 +73,9 @@ def test_pump_stages_only_observed_movable_heads():
     placement = PumpPlacement(owner, 2, 2)
     proposals = {}
     with accelerator_rules(), HostReads() as census:
-        placement.observe(torch.ones(2, 3, 2), torch.tensor([True, False]))
+        activity = torch.ones(2, 3, 2)
+        activity[:, 2] = .5  # Full parent activity exactly balances disjoint parts.
+        placement.observe(activity, torch.tensor([True, False]))
         placement.stage(proposals)
     census.assert_boundary()
     assert torch.equal(table, old)
@@ -160,7 +162,7 @@ def test_full_brick_motion_agrees_with_factored_reference():
     q = torch.rand(24, 16)
     a = torch.rand(48 * 160, 24)
     s = torch.nn.functional.normalize(torch.rand(24, 32), dim=1)
-    p = torch.nn.functional.normalize(torch.rand(25, 24), p=1, dim=1)
+    p = torch.nn.functional.normalize(torch.rand(25, 24), dim=0)
     live = torch.rand(len(a), len(p))
     # A zero overlap forces the general factored implementation.
     expected = _motion(q, a, p, s, overlap=lambda x: torch.zeros_like(x), parent_activity=live)
