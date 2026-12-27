@@ -4217,7 +4217,7 @@ class _SearchedBinaryLayer(BinaryOperation):
     def compose(self, left, right, **activation):
         if self.butterfly:
             return self._butterfly_forward(torch.cat((left, right), -2))
-        if (self.meaning_rule is not None or self.meaning_layout is not None) and getattr(self, 'representation', 'code') == 'code':
+        if (self.meaning_rule is not None or self.meaning_layout is not None) and getattr(self, 'representation', 'idea') == 'idea':
             return self.compose_blocks(self.kernel, left, right, **activation)
         return self.kernel(left, right, **activation)
 
