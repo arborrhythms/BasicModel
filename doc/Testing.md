@@ -22153,3 +22153,93 @@ below are arithmetic means per steady brick. Memory is the maximum.
 at 1.00 against a minimum of 1.00 in 544.3587456249807 s. One word
 scored 8/8, recognise a form 8/8 and echo a word with its own look
 19/19. At 1.50, Felix scored 10/11 after two training passes.
+
+## Dynamic STEM curriculum on 8d197f4d88
+
+Run from the BasicModel root with the local MNIST IDX files under
+`data/MNIST/raw` for band 4. Use the batch width from the certificate when
+continuing a student because the delay tensors preserve that dimension.
+
+```sh
+PYTHONPATH=bin .venv/bin/python3 bin/Teacher.py --stem-train \
+  --resume-early output/age-stem/age-1.75.ckpt --batch-size 16 \
+  --bands 1 2 3 4 5 --examples 2000 --output output/stem
+```
+
+Each epoch divides the total among the requested bands, interleaving
+batches without rewinding any stream. For unequal budgets replace
+`--examples 2000` with e.g. `--band-examples 200 400 600 400 400`.
+The draw seed, split, band and index address each episode independently.
+Changing the seed does not change the partition of identities, intensity
+pairs, focal actor pairs, motion combinations, MNIST samples or geometric
+scales. A new CLI invocation starts new streams at index zero. Change
+`--seed` for fresh draws when continuing from another training run.
+
+The generated student XML requests local learning and the Sigma/Pi cost
+critic. Continuing a student enables `intakeFirst` unless explicitly
+configured. Opening surface alone had displaced enqueue with repeated
+refusals on an empty tree, leaving zero motor activity even before learning.
+The chooser now defers manipulation while a word awaits acquisition and
+enqueue is available. Done and motor output remain available. The trainer
+rehearses early skills on entry and at each checkpoint after opening,
+then measures retention independently after reload.
+
+### Dynamic STEM checks
+
+CPU with one OMP and MKL thread, compilation and AMP off, autoload disabled.
+The seven requested files including `test/test_stem_curriculum.py` passed
+223/223 in 167.91 s. The memory cache suite passed 13/13 in 3.84 s.
+An earlier long run stopped after 880 examples when cache selection tried
+to order an unset percept reference alongside durable symbol identifiers.
+The regression covers both kinds of reference under capacity pressure.
+
+The five-band continuation used `--examples 10 --eval-examples 1` with
+the 1.75 certificate, batch 16 and two rehearsal rounds. It took
+155.23373520898167 s. All nine earned operators opened. Fresh-load
+predictions matched and retention was 1.75 with 8/8 one word, 8/8 form
+recognition, 19/19 echo, 10/10 Felix, 20/20 twenty words and 6/6 two-word
+echo. Held-out exact matches were 0/1 on each split for each band.
+This smoke run checks delivery and retention only.
+
+| Band | Trained | Validation chance | Test chance | Training words/s | Training seconds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Identity | 2 | 1/2 | 1/9 | 13.322479 | 0.450367 |
+| Delay | 2 | 1/2 | 1/2 | 2.913646 | 2.745701 |
+| Motion | 2 | 1/4 | 1/4 | 2.867231 | 3.138917 |
+| MNIST | 2 | 1/10 | 1/2 | 0.793354 | 5.041887 |
+| Geometry | 2 | 1/2 | 1/2 | 3.599071 | 8.613335 |
+
+### Sustained dynamic training
+
+The independent scale run used a fresh student and
+`--bands 2 --examples 2000 --batch-size 32 --eval-examples 16 --checkpoint-every 500`
+with seed 0. The CPU trainer delivered 2,000 scalar-delay episodes
+(8,000 input words), consolidated and saved at 512, 1,024, 1,504 and 2,000,
+and verified held-out predictions on reload. Training took
+675.5257772540208 s at 11.842627282884168 words/s. Total wall time was
+783.2072619589744 s. Validation was 0/16 in 25.26957833301276 s and test
+was 0/16 in 25.183362875017338 s, both below the 0.5 chance baseline.
+This student entered at age zero, so the run did not exercise post-echo
+rehearsal. The two runs establish execution and reload integrity. Neither
+establishes learned STEM generalization.
+
+### Developmental gate
+
+`make -o .venv/.installed-bin age_gate AGE_GATE_ARGS='--output output/age-final'`
+exited 0 in 292.89290808400256 s with the raised minimum of 1.75 and
+printed `Age gate: model age is 1.75 years`. Scores through 1.75 matched
+the six retention scores above. Felix ran was next at 0/2.
+
+### Metal speed gate
+
+`make -o .venv/.installed-bin speed_gate` exited 0. The nine warm bricks
+processed 8,859 words in 28.179361209098715 s at 314.3790213789358 words/s
+with zero new graphs, zero program rebuilds and zero MLX rebuilds.
+Peak MLX allocation was 4058.6928882598877 MiB.
+
+| Warm brick component | Mean seconds |
+| --- | ---: |
+| execute_s | 2.119912024 |
+| outside_execute_s minus prepare_s | 0.825739500 |
+| prepare_s | 0.185388611 |
+| Total | 3.131040134 |
