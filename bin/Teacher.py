@@ -377,7 +377,7 @@ class Teacher:
 
     @staticmethod
     @torch.no_grad()
-    def teach_stage(model, cases, optimizer, *, previous_input: bool = False):
+    def teach_stage(model, cases, optimizer, *, previous_input: bool = False, batch_size=None):
         """Train one lesson stage while cleanly scoping Data inputs/targets and contexts."""
         from What import What
 
@@ -402,7 +402,8 @@ class Teacher:
                                                     for i in range(len(cases))]}
             data.text_answers = None if previous_input else {'train': [case.answer for case in cases]}
             from AgeChart import lesson_groups
-            for index, group in lesson_groups(cases, getattr(model, '_lesson_batch_size', 1)):
+            width = batch_size if batch_size is not None else getattr(model, '_lesson_batch_size', 1)
+            for index, group in lesson_groups(cases, width, multimodal=batch_size is not None):
                 size = len(group)
                 try:
                     model.begin_presentation()
@@ -2262,10 +2263,29 @@ def main(argv=None):
     mode.add_argument('--cut-only', action='store_true', help='teach and assess the five native cut phases')
     mode.add_argument('--smoke',action='store_true',help='exercise one multimodal training step and one held-out read')
     mode.add_argument('--reading', action='store_true')
+    mode.add_argument('--stem-train', action='store_true', help='stream synthetic STEM lessons')
+    budget = parser.add_mutually_exclusive_group()
+    budget.add_argument('--examples', type=int, default=2000, help='total STEM episodes per epoch')
+    budget.add_argument('--band-examples', type=int, nargs='+',
+                        help='episodes per epoch for each band in --bands order')
+    parser.add_argument('--bands', type=int, nargs='+', choices=range(1, 6), default=list(range(1, 6)))
+    parser.add_argument('--eval-examples', type=int, default=16, help='held-out cases per band and split')
+    parser.add_argument('--checkpoint-every', type=int, default=500, help='STEM episodes per consolidation')
     mode.add_argument('--gate', action='store_true')
     mode.add_argument('--teach-stages', action='store_true',
                       help='teach and assess developmental/visual/exam stages with strict mastery gating')
     args = parser.parse_args(argv)
+    if args.stem_train:
+        if args.target is not None or args.min_age is not None or args.resume_course:
+            parser.error('STEM training accepts --resume-early, not age or course options')
+        from DynamicSTEMTrainer import train
+        report = train(args.model or ROOT/'data/MM_early.xml', args.output or ROOT/'output/stem',
+                       bands=args.bands, examples=args.examples, band_examples=args.band_examples,
+                       batch_size=args.batch_size, seed=args.seed,
+                       epochs=1 if args.epochs is None else args.epochs, resume=args.resume_early,
+                       evaluate=args.eval_examples, checkpoint_every=args.checkpoint_every)
+        print(json.dumps(report))
+        return 0
     age_run = args.gate or args.target is not None
     if args.min_age is not None and not args.gate:
         parser.error('--min-age requires --gate')

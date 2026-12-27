@@ -118,14 +118,14 @@ compare : $(VENV_STAMP)
 test : $(VENV_STAMP)
 	BASICMODEL_DEVICE=cpu PYTHONPATH=bin $(VENV_PYTHON) test/test_report.py $(TEST_ARGS)
 
-# Teach until progress stalls. Age 1.00 is the reload floor, not a ceiling.
+# Teach until progress stalls. Age 1.75 is the reload floor, not a ceiling.
 # Pin the recipe independently of MODEL and TRAIN_ARGS used by other targets.
 .PHONY: age_gate
 age_gate : $(VENV_STAMP)
 	PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 \
 		PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
 		BASIC_AUTOLOAD=0 MODEL_COMPILE=none $(PYTHON) bin/Teacher.py --gate \
-		--model data/MM_early.xml --epochs 2 --min-age 1.00 $(AGE_GATE_ARGS)
+		--model data/MM_early.xml --epochs 2 --min-age 1.75 $(AGE_GATE_ARGS)
 
 # Steady throughput gate on MPS/MLX (required before submitting to main).
 # Runs the 10-brick mlx-native benchmark (B=48 S=4, FUSE=8, SUPERSTEP=4)

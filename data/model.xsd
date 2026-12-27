@@ -62,6 +62,7 @@
       <xs:element name="operatorCost" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="chooserEntropyWeight" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="minimalWFF" type="nonNegativeFloat" minOccurs="0"/>
+      <xs:element name="intakeFirst" type="xs:boolean" minOccurs="0"/>
       <xs:element name="learnedLegality" type="xs:boolean" minOccurs="0"/>
       <xs:element name="reductionCost" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="wordTieCapacity" type="xs:positiveInteger" minOccurs="0"/>

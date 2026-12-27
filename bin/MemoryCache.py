@@ -254,6 +254,9 @@ class IdeaCache:
         for name in ('_transitions_last', '_percept_openings'):
             for held in (durable.__dict__.get(name) or {}).values():
                 referred.add(held[-1] if isinstance(held, tuple) else held)
+        # A percept opening may have no durable symbol yet. It cannot
+        # participate in address ordering or reserve cache capacity.
+        referred.discard(None)
         heads = [-head - 2 for head in model.stm.proprioception._heads[
             :model.stm.proprioception._used_ticks, 1:].reshape(-1).tolist() if head < -1]
         first = [durable.index_of_row(name) for name in (*sorted(referred), *heads[-limit // 4:])]

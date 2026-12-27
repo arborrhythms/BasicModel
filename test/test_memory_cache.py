@@ -266,3 +266,14 @@ def test_commit_maps_new_source_events_but_rejection_cannot_replace_them(model):
             raise ValueError('reject')
     assert durable._source_event_of_row[at] == 'committed'
     assert 'refused' not in durable._source_event_map
+
+
+def test_pending_percept_without_durable_symbol_does_not_displace_a_reference(model, monkeypatch):
+    durable, mtm = model.ltm, resident(model, 16)
+    points, names = ideas(durable, 64)
+    monkeypatch.setitem(durable.__dict__, '_percept_openings',
+                        {0: (1, points[0], names[0]), 1: (2, points[1], None)})
+    with mtm.resident_ideas(model):
+        store = model.symbolSpace.ltm_store
+        assert len(store) == 8
+        assert store.index_of_row(names[0]) is not None

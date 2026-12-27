@@ -163,7 +163,7 @@ def synthetic_chart(seed):
         yield age, measure, tuple(generated)
 
 
-def lesson_groups(cases, width):
+def lesson_groups(cases, width, *, multimodal=False):
     """Contiguous lanes with matching context depth and presentation mode.
 
     Keep different input modalities in separate groups and present non-text
@@ -172,11 +172,13 @@ def lesson_groups(cases, width):
     if width < 1:
         raise ValueError("lesson batch size must be positive")
     def key(case):
-        if (not isinstance(case.text, str) or not all(isinstance(t, (str, dict)) for t in case.context)
+        if (not isinstance(case.text, (str, dict) if multimodal else str)
+                or not all(isinstance(t, (str, dict)) for t in case.context)
                 or not (case.answer is None or isinstance(case.answer, str))):
             return None
         modalities = tuple(tuple(sorted(t)) if isinstance(t, dict) else None for t in case.context)
-        return modalities, case.answer is None, case.prompt
+        query = tuple(sorted(case.text)) if isinstance(case.text, dict) else None
+        return modalities, query, case.answer is None, case.prompt
     start = 0
     while start < len(cases):
         kind = key(cases[start])
