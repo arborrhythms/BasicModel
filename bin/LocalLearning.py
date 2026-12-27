@@ -881,6 +881,34 @@ def sigma_updates(inputs, valid, error, live, seat, count, paired):
     return tuple(changes)
 
 
+class ConditioningTrace:
+    """Local eligibility at actual Summit drive synapses and motor selection.
+
+    Each tick accumulates normalized pre-synaptic activity gated by an
+    addressable STM operand. A silent drive can therefore learn from a US.
+    No percept, state replay or unrolled tape is retained.
+    """
+
+    def __init__(self, weight, batch, gamma):
+        if not .5 <= gamma <= .85:
+            raise ValueError('conditioning discount must be in [0.5, 0.85]')
+        self.gamma = gamma
+        self.z = weight.new_zeros(batch, weight.size(1))
+        self.selection = weight.new_zeros(batch)
+
+    @torch.no_grad()
+    def reset(self, ended):
+        mask = torch.as_tensor(ended, device=self.z.device, dtype=torch.bool)
+        self.z.masked_fill_(mask[:, None], 0.)
+        self.selection.masked_fill_(mask, 0.)
+
+    @torch.no_grad()
+    def advance(self, source, available, pressure, alignment):
+        local = source / source.square().sum(1, keepdim=True).clamp_min(1.e-6)
+        self.z.mul_(self.gamma).add_(local * available[:, None])
+        self.selection.mul_(self.gamma).add_(pressure * (1-alignment) * available)
+
+
 class LocalLearningSession(LocalTrainingStep):
     """Optimizer-free owner of the proposals for a training brick."""
     cut_upstream = True
@@ -897,6 +925,29 @@ class LocalLearningSession(LocalTrainingStep):
         self.predictors, self.pools = {}, {}
         self._o0_active_cols = None
         self.bind(model)
+
+    def begin_conditioning(self, gamma, batch=1):
+        network = self.model.attention.network
+        if not self.model.no_backprop or not network.sigma_pi_critic:
+            raise ValueError('conditioning requires local learning and the Sigma/Pi cost critic')
+        self.conditioning = ConditioningTrace(network.motor.drive.candidate_weight, batch, gamma)
+
+    @torch.no_grad()
+    def reinforce(self, error):
+        """Modulate the same motor connections that issued the action.
+
+        The single Summit drive has one wide candidate covering its
+        entire input. Ports.adopt publishes changes to its sparse layout.
+        Sensory, critic and graph proposals run in the ordinary batch commit.
+        """
+        drive = self.model.attention.network.motor.drive
+        motor = self.model.outputSpace.motor_network
+        trace = self.conditioning
+        error = torch.as_tensor(error, device=trace.z.device, dtype=trace.z.dtype).expand(len(trace.z))
+        self.clear()
+        self.q(drive.candidate_weight, (trace.z * error[:, None]).mean(0, keepdim=True))
+        self.q(motor.select_bias, (trace.selection * error).mean().reshape_as(motor.select_bias))
+        self.commit()
 
     def bind(self, model):
         """Include late-built readers when the batch's answer heads are materialized."""

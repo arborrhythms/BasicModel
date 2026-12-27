@@ -238,9 +238,12 @@ class Teacher:
         epochs: int = 2,
         batch_size: int = 1,
         open_operators: bool = False,
+        conditioning: bool = False,
     ):
         """Return a student model matching the requested personality and age.
 
+        - ``conditioning=True`` writes a private single-order Animus recipe in
+          ``output`` for both initial creation and checkpoint restoration.
         - If ``checkpoint`` is supplied, loads that checkpoint on the
           personality config and verifies ``model.age >= age`` when ``age`` is set.
         - Else if ``age > 0``, educates a fresh student of that personality via
@@ -253,6 +256,11 @@ class Teacher:
         from data import Data
 
         config = cls.personality_config(personality)
+        if conditioning:
+            if config.name != 'Animus.xml' or age is not None or open_operators or output is None:
+                raise ValueError('conditioning requires an unaged Animus and a recipe directory')
+            from AnimusConditioning import recipe
+            config = recipe(config, Path(output))
         if checkpoint is not None:
             with patch.dict(os.environ, BASIC_AUTOLOAD='0'):
                 model, _ = BaseModel.from_config(str(config), data=Data())

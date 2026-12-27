@@ -442,6 +442,11 @@ class MotorNetwork(nn.Module):
                 same = articulation.sensory.any(-1) & (canvas[3] > 0)
                 cursor = torch.where(same[:, None], last_stroke(canvas), cursor)
                 where = torch.where(lexical, cursor, where)
+        if witness and summit is not None and not torch.compiler.is_compiling():
+            trace = getattr(getattr(self, '_local_session', None), 'conditioning', None)
+            if trace is not None:
+                available = (slot >= 0) & ((ids >= 0) & (power > 0)).any(1)
+                trace.advance(encoded, available, pressure, torch.sigmoid(self.select_bias + alignment))
         result = MotorJunctions(ids, power, where, pressure)
         return (result, code, query, displacement) if witness else result
 

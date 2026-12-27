@@ -413,3 +413,33 @@ def charge(model, errors, sid, field, active):
         errors.squared('reconstruction_order_zero.things', thing * both, pixels * both, mask=mask,
                        weight=model.loss.reconstruction_scale, category='reconstruction')
     return back
+
+
+def scene_idea(model, tree, field):
+    """The STM witness for episodic memory, after the motor has finished.
+
+    Passive observations can end without an enqueue. In that case encode
+    the open field's peak through the same STM deposit as an attended leaf.
+    This close cannot generate an action or make another lexical arrival.
+    """
+    from GraphPump import deposit
+    from Memory import STMChunks as C
+    from SentenceField import inventory
+    at = C.at(tree)
+    if field.where.size(1):
+        owner = model._concept_owner()
+        lo, hi = model.where_registry.slices['scene']
+        start, stop = field.where.unbind(-1)
+        valid = (start >= lo) & (start < hi) & (stop > start)
+        peak = owner.strongest_concept(field.evidence, inventory(owner, field),
+                                       field.concept_ids, valid, owner.nVectors)
+        stream = torch.arange(len(at), device=at.device)
+        position = peak.place.clamp_min(0)
+        point = owner.similarity_codebook.lookup_rows(peak.row.clamp_min(0), streams=True)
+        where = field.wires[stream, position]
+        tree, _ = deposit(tree, peak, at < 0, point, where,
+                          torch.zeros_like(tree[C.WHEN][:, 0]), model.symbolSpace.ltm_store.when_start,
+                          None, None, None)
+        at = C.at(tree)
+    value = C.gather(tree[C.BUFFER], at.clamp_min(0))
+    return torch.where((at >= 0)[:, None], value, 0.)

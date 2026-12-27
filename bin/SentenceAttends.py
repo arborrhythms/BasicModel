@@ -2857,6 +2857,22 @@ class Attends:
         opened = model._sentence_open_fields[self.sid]
         bank = model.perceptualSpace.set_sentence_bank(model.perceptualSpace.sentence_bank(self.sid))
         concepts = model._attention_word_concepts[:, :state.known.shape[1]]
+        if bank is not None and bank.image_offset is not None:
+            # The same reading index names a pixel, thing or word. Do not
+            # offer the image-wide bracket as another observed object.
+            start = bank.image_offset[1]
+            extra = bank.where.size(1) - state.known.size(1)
+            counts = torch.zeros_like(bank.where[..., 0], dtype=torch.int32)
+            counts.scatter_add_(1, bank.token.clamp_min(0), (bank.token >= 0).int())
+            valid = counts > 0
+            valid[:, :start] = False
+            state.spans = torch.where(valid[..., None], bank.where, F.pad(state.spans, (0, 0, 0, extra)))
+            state.keys = F.pad(state.keys, (0, 0, 0, extra))
+            state.values = F.pad(state.values, (0, 0, 0, extra))
+            state.native_poles = F.pad(state.native_poles, (0, 0, 0, extra))
+            for name in ('known', 'delimiters', 'accepted', 'descended'):
+                setattr(state, name, F.pad(getattr(state, name), (0, extra)))
+            concepts = F.pad(concepts, (0, bank.where.size(1)-concepts.size(1)), value=-1)
         B, W = state.known.shape
         live = (state.spans[..., 1] > state.spans[..., 0]) & self.present[:, None]
         from LookForecast import LookForecast
@@ -4002,8 +4018,7 @@ class Attends:
         """The readings of every slot STM holds (:meth:`Memory.STMChunks.held_percepts`,
         as the looks ended), side by side, each slot one reading
         (:func:`slot_readings`): what was seen as an overview and in detail,
-        nothing merged. An image's readings, which no look reads, stand after
-        them as the opening read them."""
+        nothing merged. Any readings beyond the bank retain their opening values."""
         opened = self._opening['field']
         s = self._walk_state
         if self.model.attention.control.motor_output_enabled():
