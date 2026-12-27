@@ -25,7 +25,7 @@ def open_field(model, field, *, bracket=None):
     owner = model._concept_owner()
     knowing, rows = observed(owner, field)
     source = getattr(model, "inputSpace", None)
-    if (getattr(model, '_sentence_training', False) and torch.is_grad_enabled()
+    if (getattr(model, '_sentence_training', False)
             and not getattr(owner, '_online_learning_frozen', False)
             and getattr(source, '_scenes', None) is not None):
         associate_opening(model, field)
@@ -143,46 +143,43 @@ def complete(model, present, registry):
 
 @torch.no_grad()
 def associate_opening(model, field):
-    """Collect coincident sensory content before focused attention changes it.
+    """Collect what one reading holds of words and of a scene together.
 
-    Location is common to many objects. Keep it as a witness, outside the
-    content competing for one Order-0 receptive field.
+    A row said words and shown a scene has one reading of both at the
+    opening's moment (the joint reading, ``ImagePercepts.attach``), and no
+    other reading holds percepts of both. So the pairs are read from the
+    readings themselves, with no range of ``.where`` consulted: in a
+    reading, the percepts the image perceived and the others that are
+    present with them. Location is common to many objects. Keep it as a
+    witness, outside the content competing for one Order-0 receptive field.
     """
-    from ConceptEvidence import coincidence, simultaneous
     owner = model._concept_owner()
     sigma = getattr(owner, 'order_zero', None)
     perception = getattr(owner, '_percept_field', None)
+    bank = model.perceptualSpace.sentence_bank()
+    shown = getattr(bank, 'image_rows', None)
     if (not getattr(sigma, 'n_candidates', 0) or perception is None
-            or field.when is None or not perception.keys):
+            or not perception.keys or not shown):
         return
     basic = owner.basic_percepts
     columns = [key[1] for key in perception.keys]
     device = field.evidence.device
     content = torch.tensor([r not in basic.place_rows and r not in basic.where_seats
                             for r in columns], device=device)
-    values = perception.values[..., 0].detach().float()
-    # Every thing of the opening, at whatever place.
-    scalar = [thing for found in getattr(model, '_opening_things', {}).values() for thing in found]
-    count = values.shape[2]
-    if not count:
-        return
-    start, end = field.where[:, :count].unbind(-1)
-    def inside(name):
-        lo, hi = model.where_registry.slices.get(name, (0, 0))
-        return (start >= lo) & (end <= hi) & (end > start)
-
-    times = coincidence(field.when[:, :count])
-    def response(mask):
-        support = times & mask[:, None]
-        return simultaneous(values[..., None], support)[..., 0].permute(1, 2, 0) * content
-
-    words, pixels = response(inside('text')), response(inside('scene'))
     ids = torch.tensor(columns, device=device)
-    if scalar:
+    # Each reading's content ``[B, readings, rows]``.
+    values = perception.values[..., 0].detach().float().permute(1, 2, 0) * content
+    if not values.shape[1]:
+        return
+    image = torch.isin(ids, ids.new_tensor(sorted(shown)))
+    words, pixels = values * ~image, values * image
+    # Every thing of the opening, at whatever place.
+    things = [thing for found in getattr(model, '_opening_things', {}).values() for thing in found]
+    if things:
         # A thing and a whole spelling have individual native addresses.
         # Avoid rewriting shared letter inputs during a new association: a
-        # row is one pair where it reads one thing with one spelling.
-        atoms = ids.new_tensor([reading['percept'] for reading in scalar])
+        # reading is one pair where it holds one thing with one spelling.
+        atoms = ids.new_tensor([reading['percept'] for reading in things])
         forms = ids.new_tensor([r for group in basic.form_rows.values() for r in group])
         paired = pixels * torch.isin(ids, atoms)
         whole = words * torch.isin(ids, forms)
@@ -198,18 +195,35 @@ def associate_opening(model, field):
 
 
 @torch.no_grad()
-def learn_pairs(owner, openings):
-    """Competitive Hebbian update of shared Sigma rows after a successful step.
+def learn_pairs(owner, openings, updates):
+    """Competitive Hebbian update of shared Sigma rows, in the local step.
 
-    Distributed patterns share a unit budget. Two atomic readings only
-    change their own columns. Rank by the weaker cosine so shared
-    letters cannot win without object evidence.
-    Update between pairs, including within a single batched opening.
+    ``updates`` is the step's proposal, each parameter's next value
+    (``LocalLearning.commit``): the rows are changed there, as every local
+    rule's are, and published with it once. A write to the weights
+    themselves would be lost to that publication.
+
+    Distributed patterns share a unit budget: rank by the weaker cosine so
+    shared letters cannot win without object evidence. Two atomic readings
+    (one thing, one whole spelling) only change their own columns: of the
+    free rows, the one that reads each of the two most learns the other,
+    half of the way to the strength of the row that reads that other most.
+    So the thing's concept comes to read the word said with it and the
+    word's the thing, each as its own reader does, with no strength given
+    from outside the weights; a row's inputs stay within one unit. Update
+    between pairs, including within a single batched opening.
     """
     import torch.nn.functional as F
     sigma = owner.order_zero
-    weights = sigma.candidate_weight
+
+    def staged(parameter):
+        if parameter not in updates:
+            updates[parameter] = parameter.detach().clone()
+        return updates[parameter]
+
+    weights = staged(sigma.candidate_weight)
     against = getattr(sigma, 'candidate_against', None)
+    against = None if against is None else staged(against)
     frozen = owner._frozen_rows()
     free = torch.tensor([sigma.candidate_start + i not in frozen
                          for i in range(len(weights))], device=weights.device)
@@ -220,39 +234,41 @@ def learn_pairs(owner, openings):
         patterns = weights.new_zeros(len(inputs), 2, weights.shape[1])
         patterns.scatter_add_(2, columns.expand_as(inputs), inputs)
         for pattern in patterns:
+            if atomic:
+                if not bool(free.any()):
+                    continue
+                at = pattern.argmax(1)                                    # the two inputs
+                held = weights.index_select(1, at).masked_fill(~free[:, None], -torch.inf)
+                most, readers = held.max(0)                               # each input's strongest free reader
+                for own, other in ((0, 1), (1, 0)):
+                    reader = readers[own].reshape(1)
+                    row = weights.index_select(0, reader)
+                    learned = row[0, at[other]].lerp(most[other], .5)
+                    if not bool(learned > row[0, at[other]]):
+                        continue
+                    row[0, at[other]] = learned
+                    weights.index_copy_(0, reader, row / row.sum().clamp_min(1.))
+                    if hasattr(owner, '_concept_allocator'):
+                        _lift_pair(owner, sigma.candidate_start + reader, frozen, row.new_full((1, 1), .5), staged)
+                continue
             support = F.normalize(weights, dim=1) @ F.normalize(pattern, dim=1).T
             score = support.amin(1).masked_fill(~free, -torch.inf)
-            if atomic:
-                # Reserve only two links of a diffuse row. Reuse the seat
-                # when both links already agree, otherwise leave previously
-                # specialized rows alone.
-                scale = 1. / weights.shape[1]
-                linked = weights @ pattern.T
-                available = (weights.amax(1) < 4 * scale) | (linked.amin(1) >= 4 * scale)
-                score = score.masked_fill(~available, -torch.inf)
             winner = score.argmax().reshape(1)
             rate = free.index_select(0, winner)[:, None].to(weights) * .5
             row = weights.index_select(0, winner)
-            if atomic:
-                rate = rate * available.index_select(0, winner)[:, None]
-                # Keep both weights above the diffuse background while
-                # preserving the gain of the inverse for unrelated stimuli.
-                linked = pattern.sum(0, keepdim=True) > 0
-                update = row.lerp(torch.full_like(row, min(.25, 16 * scale)), rate)
-                weights.index_copy_(0, winner, torch.where(linked, update, row))
-            else:
-                weights.index_copy_(0, winner, row.lerp(pattern.mean(0, keepdim=True), rate))
-            if not atomic and against is not None:
+            weights.index_copy_(0, winner, row.lerp(pattern.mean(0, keepdim=True), rate))
+            if against is not None:
                 against.index_copy_(0, winner, against.index_select(0, winner) * (1 - rate))
             if hasattr(owner, '_concept_allocator'):
-                _lift_pair(owner, sigma.candidate_start + winner, frozen, rate)
+                _lift_pair(owner, sigma.candidate_start + winner, frozen, rate, staged)
 
 
-def _lift_pair(owner, source, frozen, rate):
+def _lift_pair(owner, source, frozen, rate, staged):
     """Follow one shared sensory winner up the current-order symbol columns.
 
     Only the preceding order participates. Each competition reuses an
-    established input or specializes a diffuse row. Neither pole changes sign.
+    established input or specializes a diffuse row. Neither pole changes
+    sign. Each bank is changed in the step's proposal (``staged``).
     """
     store = owner._concept_allocator.layer(0)
     for pi, sigma in zip(getattr(store, 'field_pi', ()), getattr(store, 'orders', ())):
@@ -260,8 +276,8 @@ def _lift_pair(owner, source, frozen, rate):
                 or getattr(sigma, 'candidate_against', None) is None or not len(sigma.candidate_weight)):
             break
         index = source - pi.candidate_start
-        weights = sigma.candidate_weight
-        against = sigma.candidate_against
+        weights = staged(sigma.candidate_weight)
+        against = staged(sigma.candidate_against)
         lo, hi = sigma.source_range
         mass = weights[:, lo:hi].square().sum(1) + against[:, lo:hi].square().sum(1)
         score = weights.index_select(1, source)[:, 0] / mass.sqrt().clamp_min(torch.finfo(weights.dtype).eps)
@@ -269,7 +285,7 @@ def _lift_pair(owner, source, frozen, rate):
                              for i in range(len(weights))], device=weights.device)
         winner = score.masked_fill(~free, -torch.inf).argmax().reshape(1)
         rate = rate * free.index_select(0, winner)[:, None]
-        gain = pi.candidate_gain
+        gain = staged(pi.candidate_gain)
         old = gain.index_select(0, index)
         gain.index_copy_(0, index, torch.lerp(old, torch.ones_like(old), rate.flatten()))
         for bank in (weights, against):

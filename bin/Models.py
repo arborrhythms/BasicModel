@@ -2805,10 +2805,8 @@ class BaseModel(Mereology, nn.Module):
         """Apply one shared placement step after the successful training step."""
         from ConceptPlacement import apply_moves
         owner = self._concept_owner()
-        pairs = getattr(self, '_paired_openings', ())
-        if pairs and not getattr(owner, '_online_learning_frozen', False):
-            from IntuitionField import learn_pairs
-            learn_pairs(owner, pairs)
+        # The opening's pairs were learned in the step itself
+        # (``LocalLearning._pair_order_zero_candidates``).
         moves = getattr(self, '_placement_openings', ())
         if not (getattr(self, '_brick_grad_accum', False) and not getattr(self, '_brick_grad_first', True)):
             self._placement_openings = self._paired_openings = ()
@@ -13932,7 +13930,7 @@ class BasicModel(BaseModel):
                 (kind == 1) & rewrites[local.clamp(0, len(rewrites) - 1)])
             kind = torch.where((order >= 0) & unpaired & swaps, 3, kind)
             order = torch.where(unpaired & ~swaps, -1, order)
-        owners, word_owners, last = self._compose_round_owners(rule_ids)
+        owners, word_owners, last = self._compose_round_owners(rule_ids, trace._parse_word_events.size(1))
         from STMParse import program
         n_binary = language._cs_binary_rule_ids.numel()
         return program(trace._parse_word_events, order, kind, local,
@@ -14040,6 +14038,20 @@ class BasicModel(BaseModel):
                 raise ValueError(f'word reference {name} must align with the current word slab')
         positions, actions, targets, columns = program
         structural_columns = columns
+        # A leaf's address is its reading. Where a scene's places follow the
+        # words, the tables of the words hold nothing at them: no word, and
+        # what was perceived there (``ImagePercepts.leaves``).
+        reach = positions.size(1)
+        def wide(table, fill=-1):
+            if not torch.is_tensor(table) or table.dim() < 2 or table.size(1) >= reach:
+                return table
+            return torch.cat((table, table.new_full(
+                (table.size(0), reach - table.size(1), *table.shape[2:]), fill)), 1)
+        if reach > rows.size(1):
+            from ImagePercepts import leaves as scene_leaves
+            word_rows, concept_ids, leaf_slab, activations = scene_leaves(
+                self, wide(word_rows), wide(concept_ids), wide(leaf_slab, 0), wide(activations, 0), rows.size(1))
+            lexical_forms = None if lexical_forms is None else tuple(lexical_forms)
         from ChunkJournal import action_rows
         from Meaning import require_sentence_tensor
         log_probabilities = getattr(self._reconstruction_stack(), '_choice_log_probabilities', None)
@@ -14110,7 +14122,7 @@ class BasicModel(BaseModel):
         host_parse_lists = tuple(part.tolist() for part in host_parse)
         if closing_depths is not None:
             depths = [row.pop() for row in metadata]
-        lexical_ids = word_view(getattr(self, 'inputSpace', None), 'concept_ids')
+        lexical_ids = wide(word_view(getattr(self, 'inputSpace', None), 'concept_ids'))
         concept_owner = self._concept_owner() if torch.is_tensor(concept_ids) else None
         pool = None if concept_owner is None else concept_owner.mtm
         transient_replacements = None
@@ -14160,7 +14172,7 @@ class BasicModel(BaseModel):
                     lexical = (torch.full_like(selected_ids, -1) if selected_lexical_ids is None else
                                selected_lexical_ids.to(selected_ids))
                     selected_ids = torch.where(transient, lexical, selected_ids)
-            source_orders = reference_columns[0][1]
+            source_orders = wide(reference_columns[0][1])
             selected_leaf_orders = (None if source_orders is None else
                                    source_orders[b].index_select(0, pos.to(source_orders.device)))
             if chunk_scope is not None and transactions is not None:
@@ -14199,7 +14211,7 @@ class BasicModel(BaseModel):
             entry = Reading(
                 held_initial=(None if getattr(self, '_sentence_initial_concepts', None) is None else
                               self._sentence_initial_concepts.for_stream(b)),
-                rows=rows[b].index_select(0, pos.to(rows.device)),
+                rows=wide(rows)[b].index_select(0, pos.to(rows.device)),
                 word_rows=selected_words,
                 activations=activations[b].index_select(0, pos.to(activations.device)),
                 leaves=leaf_slab[b].index_select(0, pos.to(leaf_slab.device)),
@@ -14214,8 +14226,8 @@ class BasicModel(BaseModel):
                 reference_orders=reference_orders, lexical_forms=selected_forms,
                 leaf_orders=selected_leaf_orders,
                 word_extents=(None if getattr(self, '_attention_spans', None) is None else
-                              self._attention_spans[b].index_select(0, pos.to(self._attention_spans.device))),
-                **{name: value[b].index_select(0, pos.to(value.device))
+                              wide(self._attention_spans, 0)[b].index_select(0, pos.to(self._attention_spans.device))),
+                **{name: wide(value, 0)[b].index_select(0, pos.to(value.device))
                    for name, value, _ in reference_columns
                    if name != 'leaf_orders' and torch.is_tensor(value)},
                 operation_values=(None if journal is None else
@@ -14230,12 +14242,12 @@ class BasicModel(BaseModel):
                 interpret_forced=interpret_forced,
                 operation_probabilities=None if probabilities is None else probabilities[b, :L],
                 **forms, **identity_record,
-                **{name: value[b].index_select(0, pos.to(value.device))
-                   for name, value in (
-                       ('staged_object_ids', word_view(getattr(self, 'inputSpace', None), 'object_ids')),
-                       ('staged_object_rows', word_view(getattr(self, 'inputSpace', None), 'object_rows')),
-                       ('symbol_where', word_view(getattr(self, 'inputSpace', None), 'symbol_where')),
-                       ('symbol_when', word_view(getattr(self, 'inputSpace', None), 'symbol_when')))
+                **{name: wide(value, fill)[b].index_select(0, pos.to(value.device))
+                   for name, value, fill in (
+                       ('staged_object_ids', word_view(getattr(self, 'inputSpace', None), 'object_ids'), -1),
+                       ('staged_object_rows', word_view(getattr(self, 'inputSpace', None), 'object_rows'), -1),
+                       ('symbol_where', word_view(getattr(self, 'inputSpace', None), 'symbol_where'), 0),
+                       ('symbol_when', word_view(getattr(self, 'inputSpace', None), 'symbol_when'), 0))
                    if torch.is_tensor(value)})
             # An admission callback can write LTM while resolving a page's
             # references. Respect a changed name floor before reserving STM.
@@ -15414,13 +15426,17 @@ class BasicModel(BaseModel):
                 return max(base, int(stream_budget))
         return base
 
-    def _compose_round_owners(self, actions):
+    def _compose_round_owners(self, actions, readings=None):
         """Sentence identity for every round's column and every word. A
-        row's trace holds one sentence at a time, so each is sentence 0."""
+        row's trace holds one sentence at a time, so each is sentence 0.
+        ``readings``: the count of leaf addresses, where a scene's places
+        follow the words; those belong to the sentence too."""
         B, T = actions.shape
         active = self.inputSpace._word_active_mask
         ids = torch.where(active, torch.zeros_like(active, dtype=torch.long),
                           torch.full_like(active, -1, dtype=torch.long))
+        if readings is not None and readings > ids.size(1):
+            ids = torch.nn.functional.pad(ids, (0, readings - ids.size(1)))
         owners = torch.zeros_like(actions)
         last_id = torch.zeros((B, 1), dtype=torch.long, device=active.device)
         return owners, ids, last_id
@@ -21543,7 +21559,7 @@ class BasicModel(BaseModel):
             depths = lang[11][:, sid]
             unjoined = depths > 1
             mask = active & (depths == 1)
-            owners, word_owners, _ = self._compose_round_owners(lang[15])
+            owners, word_owners, _ = self._compose_round_owners(lang[15], lang[28].size(1))
             applied = (lang[27] >= 0) & (owners == sid)
             arrived = (lang[28][..., 0] >= 0) & (word_owners == sid)
             parse_costs = dict(application_count=applied.sum(-1) * mask,
@@ -21633,7 +21649,7 @@ class BasicModel(BaseModel):
                         row_depths[b] = 0
         depths = lang_depths[:, sid]
         mask = active & (depths > 0)
-        owners, word_owners, _ = self._compose_round_owners(lang[15])
+        owners, word_owners, _ = self._compose_round_owners(lang[15], lang[28].size(1))
         applied = (lang[27] >= 0) & (owners == sid)
         arrived = (lang[28][..., 0] >= 0) & (word_owners == sid)
         # The words that arrived count as reading operators where no look
@@ -23513,6 +23529,12 @@ class BasicModel(BaseModel):
         ws = self.propertySpace
         cs = self.conceptualSpace
         ss = self.symbolSpace
+        # A leaf is addressed by its reading: a word's, or beyond the words
+        # a place of the scene. Only an imaged batch has such readings.
+        readings = width
+        if getattr(isp, '_imaged', False):
+            from ImagePercepts import readings as scene_readings
+            readings = scene_readings(self, width)
         stm = cs.CSLang
         words = isp._ar_embedded_N
         occupations = getattr(self, '_occupation_word_table', None)
@@ -23756,7 +23778,7 @@ class BasicModel(BaseModel):
             choices[0].new_empty(B, 0, 2, 2),
             choices[0].new_empty(B, 0, capacity, 2),
             torch.full_like(choices[0], -1),  # choice order; fixation can visit columns out of order
-            torch.full((B, width, 3), -1, dtype=torch.long, device=words.device),
+            torch.full((B, readings, 3), -1, dtype=torch.long, device=words.device),
             torch.zeros_like(choices[0]),  # STM depth after each applied choice
             torch.zeros(B, dtype=torch.long, device=words.device),  # per-stream MTM transient id cursor
         )
@@ -23960,8 +23982,11 @@ class BasicModel(BaseModel):
 
         graph_mentions = bool(TheXMLConfig.get('architecture.bindTargetCritic', default=False))
 
-        def register_leaf(resolved, current_cs_lang, index, commit, word_ids, object_gate, lexical_word, *, direct=False):
-            """Stamp the new occurrence without shifting any existing node."""
+        def register_leaf(resolved, current_cs_lang, index, commit, word_ids, object_gate, lexical_word, *,
+                          direct=False, reading=None):
+            """Stamp the new occurrence without shifting any existing node.
+            ``reading`` is the leaf's address where it is not a word's."""
+            reading = index.clamp(0, width - 1) if reading is None else reading
             from Memory import STMChunks
             # Deposit has already advanced the vine. Initialize just its new end.
             clause_state = scope.push(resolved[STMChunks.SCOPE][:, :1], commit.reshape(B), word_ids)
@@ -23975,9 +24000,9 @@ class BasicModel(BaseModel):
                 lexical_word=lexical_word,
                 id_cursor=id_cursor, free_count=getattr(language, '_free_transient_count', None),
                 graph_mention=graph_mentions and direct, _regions=_compiled_regions)
-            final_stm = STMChunks.push_head(resolved, index.clamp(0, width - 1), commit.reshape(B))
+            final_stm = STMChunks.push_head(resolved, reading, commit.reshape(B))
             word_events = STMChunks.record_arrival(
-                current_cs_lang[28], index.reshape(-1).expand(B).clamp(0, width - 1),
+                current_cs_lang[28], reading.reshape(-1).expand(B),
                 current_cs_lang[27], final_stm[STMChunks.DEPTH], commit.reshape(B))
             current_cs_lang = (*current_cs_lang[:28], word_events, current_cs_lang[29], id_cursor, *current_cs_lang[31:])
             final_stm = STMChunks.set_head_scope(final_stm, clause_state[:, 0], commit.reshape(B))
@@ -24016,26 +24041,20 @@ class BasicModel(BaseModel):
                 for t in (current_stm[STMChunks.PERCEPTS], current_stm[STMChunks.PERCEPT_ACTIVITY],
                           percepts, activity):
                     torch._dynamo.maybe_mark_dynamic(t, t.ndim - 1)
-            if getattr(isp, '_imaged', False):
-                # A spatial deposit has no lexical address, and the parse's
-                # journal of operands is addressed by word. Beside words an
-                # operator would take it as an operand the journal cannot
-                # name (``ParseForest``), so a row with words keeps its
-                # scene's objects in the field, the percept delay and MTM,
-                # and deposits them only where it has no word.
-                forms = getattr(self, '_attention_forms', None)
-                said = (forms[3].to(rows.device).any(1) if forms is not None and torch.is_tensor(forms[3])
-                        else torch.zeros_like(rows))
-                rows = rows & ((index < width) | ~said)
             tree, slot = deposit(current_stm, peak, rows, codes, where, when,
                                  None, percepts, activity, stamp)
             committed = slot >= 0
-            if getattr(isp, '_imaged', False):
-                # A spatial deposit has no lexical address or word label.
-                committed = committed & (index < width)
-                index = index.clamp_max(width-1)
+            reading = None
+            if readings > width:
+                # A place of the scene is a leaf of the parse by its own
+                # reading; the tables of words below hold nothing of it.
+                reading = index.reshape(-1).expand(B).clamp_max(readings - 1)
             tree, lang, _ = register_leaf(
-                tree, lang, index, committed, peak.identity, committed & (peak.identity >= 0), None, direct=True)
+                tree, lang, index, committed, peak.identity, committed & (peak.identity >= 0), None,
+                direct=True, reading=reading)
+            if reading is not None:
+                committed = committed & (index < width)
+                index = index.clamp_max(width - 1)
             columns = list(lang)
             columns[0] = STMChunks.write(lang[0], index, peak.evidence.to(lang[0]), committed)
             columns[7] = ShortTermMemory.functional_wholes_push(

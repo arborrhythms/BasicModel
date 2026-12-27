@@ -1284,7 +1284,10 @@ class LocalLearningSession(LocalTrainingStep):
         field = getattr(owner, '_percept_field', None)
         sigma = getattr(owner, 'order_zero', None)
         if field is not None and hasattr(sigma, 'full_start'):
+            # A field read with an image names its rows by its keys alone.
             ids = field.row_tensor
+            if ids is None:
+                ids = torch.tensor([key[1] for key in field.keys], dtype=torch.long, device=field.values.device)
             source = field.values[..., 0].amax(2).T.float()
             a = sigma.full_start
             n = sigma.n_candidates
@@ -1411,6 +1414,20 @@ class LocalLearningSession(LocalTrainingStep):
         updates[param] = updated.to(param.dtype)
 
     @torch.no_grad()
+    def _pair_order_zero_candidates(self, owner, updates):
+        """What one reading held of a word and of a thing together
+        (``IntuitionField.associate_opening``, the joint reading) teaches
+        the order-zero candidates in this step's proposal, after the
+        columns' own competition. A batch with no such reading (any batch
+        of text alone) holds no pair and does nothing here."""
+        pairs = getattr(self.model, '_paired_openings', None)
+        if not pairs or getattr(owner, '_online_learning_frozen', False):
+            return
+        from IntuitionField import learn_pairs
+        learn_pairs(owner, pairs, updates)
+        self.model._paired_openings = []
+
+    @torch.no_grad()
     def commit(self, packet=None, loss=None):
         self.flush_strokes()
         self.strokes = None
@@ -1428,6 +1445,7 @@ class LocalLearningSession(LocalTrainingStep):
         elif graph:
             self._separate_lexical_reads(owner, updates)
             self._skew_order_zero_candidates(owner, updates)
+            self._pair_order_zero_candidates(owner, updates)
             if self.placement is not None:
                 self.placement.stage(updates)
                 self.placement = None

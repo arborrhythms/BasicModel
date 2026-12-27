@@ -130,6 +130,21 @@ def test_grounded_noun_recognized_alone_and_with_distractors_on_32x32x1():
             f"\n  2-pixel t0 (Felix+Ciao): observed={cue_t0} objects={objs_t0} active={active_t0}"
             f"\n  2-pixel t1 (Felix moved+Ciao stayed): observed={cue_t1} objects={objs_t1} active={active_t1}"
         )
+        # Measured, not asserted: what the published field reads of each
+        # object at each thing's own reading (for less against). The
+        # order-zero Sigma tells the two apart by place in most runs and
+        # the published field in about half; see the implementation record
+        # of doc/plans/2026-12-27-unify-scalar-scene-and-stm-percepts.md.
+        def by_place(ids_snap, acts_snap, readings):
+            flat = ids_snap.reshape(-1).tolist()
+            lanes = acts_snap.reshape(len(flat), -1, 2)
+            return {label: [round(float(lanes[flat.index(cids[0]), r, 0] - lanes[flat.index(cids[0]), r, 1]), 5)
+                            for r in readings] for label, cids in targets.items() if cids[0] in flat}
+        print(
+            f"  by place, Felix's pixel alone (reading 1): {by_place(ids_alone, acts_alone, (1,))}"
+            f"\n  by place, t0 (Felix at reading 1, Ciao at 2): {by_place(ids_t0, acts_t0, (1, 2))}"
+            f"\n  by place, t1 (Felix at reading 1, Ciao at 2): {by_place(ids_t1, acts_t1, (1, 2))}"
+        )
         felix, ciao = felix_objs[0], ciao_objs[0]
         # One intensity modality: Felix named beside the words (a scene of
         # one pixel at the box's first place) is Felix at another place.

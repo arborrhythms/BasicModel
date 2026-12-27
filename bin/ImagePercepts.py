@@ -751,3 +751,52 @@ def decode(owner, field, percepts=()):
             value = candidates[0] if len(set(candidates)) == 1 else None
         result.append(dict(number=value, words=words))
     return tuple(result)
+
+
+def readings(model, width):
+    """How many readings the opening's leaves can be addressed by: the
+    words', and after them the scene's, by one index. The image is read
+    when the sentence opens, after its walk is laid out, so this is the
+    most its readings can be: each pixel, each thing (a run of more than
+    one pixel, so no more of them than pixels), the image's bracket and
+    the joint reading."""
+    scenes = getattr(model.inputSpace, '_scenes', None) or ()
+    pixels = max((len(scene) for scene in scenes if scene is not None), default=0)
+    return width + 2 * max(1, pixels) + 2
+
+
+def leaves(model, concept_rows, concept_ids, ideas, presences, width):
+    """What the close holds of the leaves that are a scene's places, in the
+    tables its words' leaves are held in (each ``[B, readings, ...]``, the
+    words' first ``width``): at a thing's reading, the object that already
+    holds its percept (``PerceptCollections.holder``) as its concept, where
+    there is one, the thing's point as its idea, and its presence. Nothing
+    here is a word; a thing no object holds has no concept, as a form no
+    one has named has none."""
+    from PerceptCollections import holder, things
+    owner = model._concept_owner()
+    bank = model.perceptualSpace.sentence_bank(0) or model.perceptualSpace.sentence_bank()
+    if bank is None or bank.image_offset is None:
+        return concept_rows, concept_ids, ideas, presences
+    concept_rows, concept_ids, ideas, presences = (
+        concept_rows.clone(), concept_ids.clone(), ideas.clone(), presences.clone())
+    for stream in range(concept_ids.size(0)):
+        found = {thing['where']: thing for thing in things(model, stream)}
+        if not found:
+            continue
+        starts = bank.where[stream, width:concept_ids.size(1), 0].tolist()
+        ends = bank.where[stream, width:concept_ids.size(1), 1].tolist()
+        for reading, (lo, hi) in enumerate(zip(starts, ends), width):
+            thing = found.get(lo) if hi == lo + 1 else None
+            if thing is None:
+                continue
+            identity = holder(owner, (thing['percept'],))
+            if identity is not None:
+                concept_ids[stream, reading] = identity
+                row = owner._concept_allocator.layer(0).concept_rows(
+                    torch.as_tensor([identity], device=concept_rows.device))
+                concept_rows[stream, reading] = row[0]
+            size = min(ideas.size(-1), thing['point'].numel())
+            ideas[stream, reading, :size] = thing['point'][:size].to(ideas)
+            presences[stream, reading] = 1
+    return concept_rows, concept_ids, ideas, presences

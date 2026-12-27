@@ -31,7 +31,13 @@ class ParseForest:
     node holds the runs between its children (``between``). A delimiter
     read as a leaf contributes its own percept at its traversal position.
     The sentence holds the runs before its first leaf, after its last
-    and between roots."""
+    and between roots.
+
+    A leaf is named by its reading (``words[word]``), whatever was read
+    there: a word, or beyond the words a place of the scene. Only where
+    it lies tells them apart. A place of the scene is an operand like any
+    other; it stands in no run of delimiters, which are read between
+    words, so it has no extent among them."""
     def __init__(self, actions, records, words, pairs, roots, columns, language, runs=None, *, depths=None):
         from PartsOfSpeech import operation_name
         self.actions = actions
@@ -68,14 +74,17 @@ class ParseForest:
         self.units = tuple(words)
         self.runs = None if runs is None else tuple(map(held, runs))
         self.between, self.before, self.after, self.between_roots = {}, (), (), ()
-        if self.runs is not None and self.word_actions:
+        # The runs are held by unit of the text; a reading past them is not one.
+        self.spoken = tuple(words) if self.runs is None else tuple(
+            unit for unit in words if unit + 1 < len(self.runs))
+        if self.runs is not None and self.spoken:
             self._hold_runs(self.runs)
 
     def _hold_runs(self, runs):
         # Slot u holds the run starting at source unit u. A pushed
         # delimiter travels with its leaf, even across a transposition.
         # Runs without pushed leaves retain their original edge placement.
-        units = set(self.units)
+        units = set(self.spoken)
         self._leaf_runs = {}
         edges = []
         for start, run in enumerate(runs):
@@ -92,7 +101,8 @@ class ParseForest:
         for at in self.visits:
             kind, _, word = self.steps[at]
             if kind == 0:
-                extent[at] = (self.units[word],) * 2
+                if self.units[word] in units:
+                    extent[at] = (self.units[word],) * 2
                 continue
             children = [extent[child] for child in self.operands[at] if child in extent]
             if children:
@@ -101,7 +111,7 @@ class ParseForest:
         roots = [extent[root] for root in self.roots if root in extent]
         self.between_roots = self._joined(roots)
         self.before = edges[0] + (self._leaf_runs.get(roots[0][0], ()) if roots else ())
-        self.after = edges[max(self.units) + 1]
+        self.after = edges[max(units) + 1]
 
     def _joined(self, children):
         """Use traversal endpoints, including the right child's leading delimiter."""
@@ -115,11 +125,12 @@ class ParseForest:
         to its unit). Use the same joins as the surface walk. An operator
         symbol contributes no surface run."""
         extent, out = [], []
+        spoken = set(self.spoken)
         def span(ref):
             kind, value = ref
             if kind == RELATION:
                 return extent[value]
-            return (units[value],) * 2 if kind == OCCURRENCE and value in units else None
+            return (units[value],) * 2 if kind == OCCURRENCE and units.get(value) in spoken else None
         for left, right in pairs:
             a, b = span(left), span(right)
             out.append(self._joined((a, b))[0] if a and b else ())

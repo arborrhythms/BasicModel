@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-27  
 **Milestone:** Item 0.5 (prerequisite for distracted noun tracking and regular `verb` at `1.80`)  
-**Status:** Phases 1, 2 and 3 built on branch `claude/unify-scalar-scene-stm-percepts`, rebased on `de0a8a7d02` (2026-12-27). One link is not built: a scene's object as an operand of a parse of words. See "Implementation record" at the end.
+**Status:** Phases 1, 2 and 3 landed (`0d3e3d8939`). Branch `claude/cross-modal-parse-and-conjunction` adds the two links that were open: a scene's place as a leaf and operand of a parse beside words (built), and learning the word-object pair from the joint reading in the local step (wired; the published field does not yet tell Felix from Ciao reliably). See "Implementation record" and "Cross-modal parse and conjunction" at the end.
 
 ---
 
@@ -163,3 +163,43 @@ Rebased on `de0a8a7d02` (the native `Animus` battery) and unified with its scene
 - A number above 1 is kept to the nearest of 256 levels in chart space.
 - The two tests that failed on `origin/main` were stale against `main`, not against this branch: `test_repeated_scalar_observations_...` injected the attended unit in a shape `GroundedSequence.units` no longer reads, and `test_explicit_grounding_...` taught two rounds where the stem admits a form on its third sighting (`chunkPromotionThreshold` is 3 in `data/model.xml`) and read the object's percept from `brought`, where 449bc241eb grounds a name in an existing symbol and its MTM binding (`PerceptCollections.members`). Both now pass.
 - `test_item13_reciprocal_naming.py` fails on `origin/main` (3 tests) and on this branch (2): its intensity lesson reaches `LocalLearning.numeric_target` with no index.
+
+---
+
+## Cross-modal parse and conjunction (Claude, 2026-12-27)
+
+Branch `claude/cross-modal-parse-and-conjunction`, off `634dbafd90`. It closes the first "Not built" entry above and answers the third "Poor or limited" one in part.
+
+**Built: a place of the scene is a leaf of the parse.**
+
+- A leaf is named by its reading. The parse's table of arrivals (`_parse_word_events`) is as wide as the opening's readings where the batch carries an image (`ImagePercepts.readings`: the words, then each pixel, each thing, the image's bracket and the joint reading), and as wide as the words otherwise. `Models.direct_leaf` registers a deposited place by its own reading (`register_leaf(..., reading=)`), so its STM head is an occurrence reference like a word's. The `~said` suppression is gone.
+- [ParseForest.py](../../bin/ParseForest.py) needed no new kind of leaf: a place of the scene is one more read occurrence. It stands in no run of delimiters (`spoken`), so it has no extent among them.
+- The close (`Models._program_entries`) holds, at a place's reading, no word and what was perceived there (`ImagePercepts.leaves`): the object that already holds the thing's percept as its concept, where there is one, and the thing's point as its idea.
+- Text alone is unchanged: the widths are Python integers decided before the walk, and no tensor is made or padded for a batch with no image ([test_cross_modal_parse.py](../../test/test_cross_modal_parse.py)).
+- The case that raised `KeyError: (0, 0)` (a question said with a scene, `test_item18_scalar.py`) now composes the place under a binary operator beside a word.
+
+**Wired: the pair learner, from the joint reading, in the local step.**
+
+- `IntuitionField.associate_opening` was reached only under autograd (`torch.is_grad_enabled()`), so under local learning it never ran. That gate is gone.
+- It no longer splits readings by the `text` and `scene` ranges of `.where`. The joint reading is the one reading that holds percepts of both, so the pairs are read from each reading itself: the percepts the image perceived (`bank.image_rows`) and the others present with them.
+- `learn_pairs` wrote the candidate weights in place after the step, and the step's own publication overwrote it. It is now a rule of the local step (`LocalLearning._pair_order_zero_candidates`, after the columns' competition) and changes the step's proposal, as every other local rule does. A batch of text alone holds no pair and does nothing there.
+- For one thing with one whole spelling, the constant target (`16 / inputs`, below what the columns' competition reaches) is replaced: of the free rows, the one that reads each input most learns the other, half of the way to the strength of that input's own reader. [test_cross_modal_conjunction.py](../../test/test_cross_modal_conjunction.py) asserts this on the proposal and that the Sigma's read of the other input rises once the step is published.
+- `LocalLearning.numeric_target` read `field.row_tensor`, which a field read with an image does not have, and the answer's error to the order-zero candidates was dropped with a warning (`index_add(): argument 'index' must be Tensor, not NoneType`). It now takes the rows from the field's keys.
+
+**Measured, and not good enough to assert.** Felix and Ciao taught for 8 or 16 rounds as a word with a one-pixel scene, then shown alone, together and as words (nine runs, no fixed seed; each object is the word's `owner.definitions` object):
+
+| What is compared | Right way in |
+| --- | --- |
+| Order-zero read, by place (Felix's pixel, Ciao's pixel) | 16 of 18 |
+| Published opening field, by place, for less against | 11 of 18 |
+| Order-zero read of the word alone (Felix said, Ciao said) | 10 of 18 |
+
+- The order-zero Sigma mostly tells the two objects apart by place. The published field does so in about half of the runs: it is the Sigma's read through a softmax with a unit reference and one priming round, and reads of a few hundredths differ there by a few parts in a thousand.
+- Hearing the word does not reliably raise its own object over the other. The rows that read the word and the thing most are not the `definitions` objects in every run: those are chosen once, at the sleep that names them, and the columns' competition moves on.
+- No assertion of selectivity is made. The probe in [test_noun_tracking_and_verb_probe.py](../../test/test_noun_tracking_and_verb_probe.py) prints each object's value at each thing's reading.
+
+**Not done.**
+
+- `test_item13_reciprocal_naming.py::test_two_names_survive_stream_reset_and_replay` still fails (`'' == 'two'`), as on `origin/main`. The `numeric_target` warning it printed is gone; the spoken name on replay is a separate fault, not looked into here.
+- A word said with several things still teaches no pair (a reading is a pair only where it holds one thing with one spelling).
+
