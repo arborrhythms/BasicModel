@@ -1129,20 +1129,15 @@ class Teacher:
 
     @staticmethod
     def teach(model, cases, optimizer, *, previous_input=False):
-        # Explicit definitions have two witnessed premises, not a question
-        # with its answer already in the input. Publish them between sentences.
-        paired = [c for c in cases if getattr(c, 'task', None) == 'paired word and feeling']
-        if paired:
-            from GroundedSequence import teach_definitions
-            teach_definitions(model, [(c.text['text'], c.text['scalar']) for c in paired])
-            cases = [c for c in cases if getattr(c, 'task', None) != 'paired word and feeling']
-            if not cases:
-                return
+        paired = any(getattr(c, 'task', None) == 'paired word and feeling' for c in cases)
+        if paired and optimizer is None:
+            optimizer = model.getOptimizer()
         teacher = model.environment.teacher
-        if teacher is not None and hasattr(teacher, 'teach_stage'):
-            return teacher.teach_stage(model, cases, optimizer, previous_input=previous_input)
-        # Small students without a Teacher use the identical staging contract.
-        return Teacher.teach_stage(model, cases, optimizer, previous_input=previous_input)
+        stage = teacher if teacher is not None and hasattr(teacher, 'teach_stage') else Teacher
+        result = stage.teach_stage(model, cases, optimizer, previous_input=previous_input)
+        if paired:
+            model.sleep()
+        return result
 
     @staticmethod
     @torch.no_grad()

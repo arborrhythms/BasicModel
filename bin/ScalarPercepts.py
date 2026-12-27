@@ -88,20 +88,6 @@ def perceive(owner, value):
     return owner.basic_percepts.observe(owner.basic_percepts.perceive_value(felt.to(owner.basic_percepts.value_codes)))
 
 
-def declare(owner, value):
-    """Seat an explicitly taught scalar once, reusing the native address."""
-    atom = place_row(owner, admit=True) if value == 0 else perceive(owner, value)
-    if atom is None:
-        raise ValueError('unavailable scalar address')
-    row = owner.concept_of_basic_percept(atom)
-    obj = None if row is None else owner.concept_id_at_row(row)
-    if obj is None:
-        obj = owner.new_concept(order=0)
-        owner._concept_allocator.symbol_types.setdefault(obj, set()).add('value' if value else 'place')
-        owner.bring_concept(atom, owner._csw_concept_row(0, obj))
-    return obj
-
-
 def concepts(owner):
     from PerceptCollections import definitions
     return {row: edges for row, edges in definitions(owner).items()
@@ -124,8 +110,8 @@ def commit(model, sid, active):
     for batch, reading in present.items():
         if not bool(active[batch]):
             continue
-        # Record a paired observation once per form.
-        for form in dict.fromkeys(model._attention_forms[0][batch]):
+        from GroundedSequence import units
+        for form in dict.fromkeys(units(model, batch)):
             word = owner.interpret.word_for_form(form)
             if word is not None and form:
                 args = (word, reading['percept'], reading['occurrence'])

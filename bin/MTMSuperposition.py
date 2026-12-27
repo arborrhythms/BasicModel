@@ -545,6 +545,26 @@ class MTMIdentitySuperposition(BindSymbolLinks):
             self._add_participant(s, t_chain, concept_row=handle_concept_row, mass=1.0, tick=tick)
         return self.handle_distribution(s, handle_key, at_tick=tick)
 
+    @torch.no_grad()
+    def bind_perception(self, stream, token, handle, *, features, concept_row, tick):
+        """Bind the perceived symbol for this discourse."""
+        self.bind_handle(stream, token, handle, features=features, tick=tick, concept_row=concept_row)
+        chain = self._token_chain[stream][token]
+        if self.chain_bind_seat[stream, chain] >= 0:
+            return
+        slot = self._reserve_slot(stream)
+        if slot < 0:
+            return
+        self._clear_slot(stream, slot)
+        self.chain_bind_seat[stream, chain] = slot
+        self.sigma_active[stream, slot] = True
+        self.sigma_kind[stream, slot] = self.KIND_BIND
+        self.sigma_order[stream, slot] = 0
+        self.sigma_concept_row[stream, slot, 0] = concept_row
+        self.sigma_intension[stream, slot, 0].copy_(self.chain_features[stream, chain])
+        self.sigma_weight[stream, slot, 0] = 1.
+        self.link_valid[stream, slot, 0] = True
+
     def are_equated(self, stream: int, token_a: Any, token_b: Any) -> bool:
         """Return whether two ``S_0`` tokens share the same underlying identity chain."""
         s = int(stream)

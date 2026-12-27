@@ -123,6 +123,9 @@ def sleep(
         if basis is None:
             basis = getattr(getattr(getattr(model, "wholeSpace", None), "subspace", None), "basis", None)
 
+        if getattr(getattr(cs, 'mtm', None), 'entries', None) and hasattr(cs, 'basic_percepts'):
+            from PerceptCollections import consolidate
+            consolidate(cs)
         if naming_cues:
             from GroundedSequence import consolidate_naming
             consolidate_naming(model, cues=naming_cues)

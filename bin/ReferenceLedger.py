@@ -1267,7 +1267,15 @@ class ReferenceLedger(nn.Module):
         if owner is not None:
             owner._priming_edge_revision = None
             if entry.refinement.get('member_kind') == 'percept':
+                # A native value already entered through the RF or dense
+                # pool. Publishing its reading must not also write a sparse
+                # edge for a symbol owned by that pool.
                 row = owner.symbol_seat(symbol)
+                sigma = getattr(owner, 'order_zero', None)
+                if sigma is not None and (
+                        sigma.full_start <= row < sigma.full_start + sigma.n_candidates
+                        or 0 <= row - getattr(sigma, 'rf_start', 0) < getattr(sigma, 'rf_capacity', 0)):
+                    return
                 for _, reference in entry.refinement['members']:
                     if reference[:1] != ('bp',):
                         raise ValueError('a percept collection requires basic percept references')

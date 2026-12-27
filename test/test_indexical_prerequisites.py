@@ -13,6 +13,13 @@ import torch
 CONFIG = 'data/MM_early.xml'
 
 
+def practice_values(model, *frames):
+    from SyntheticMath import Example
+    from pretrain_to_age import teach
+    cases = [Example('perceive', dict(text='', scalar=frame['scalar']), None) for frame in frames]
+    teach(model, cases, model.getOptimizer())
+
+
 def see(model, frame):
     """Read one input frame alone; return what the opening recognized and
     how many MTM bind links are held while it is open."""
@@ -26,6 +33,7 @@ def see(model, frame):
         model.flush_word_buffers()
         model.dispatch_soft_reset()
         model.post_tick_compact()
+        model.dispatch_per_row_reset([True])
     return cue, links
 
 
@@ -77,13 +85,15 @@ def test_every_indexical_of_the_prerequisites_has_a_perception():
 
 def test_perceive_recognizes_a_known_intensity_object():
     from probe_concept_movement import student
-    from TeachingMaterials import indexical_lessons, show_objects
+    from TeachingMaterials import indexical_lessons
     known, novel = (case.text for case in indexical_lessons()['indexical_perceive'][:2])
     model = student(CONFIG, None)
     try:
         # Nothing is known before the object has been shown.
         assert see(model, known)[0] is None
-        obj, = show_objects(model, [known['scalar']])
+        practice_values(model, known)
+        obj, _ = see(model, known)
+        assert obj is not None
         assert see(model, known)[0] == obj
         # Recognition is of that object: another intensity is still unknown,
         # and seeing it did not make it known.
@@ -95,13 +105,15 @@ def test_perceive_recognizes_a_known_intensity_object():
 
 def test_this_is_bound_to_the_perceived_object_in_mtm():
     from probe_concept_movement import student
-    from TeachingMaterials import indexical_lessons, show_objects
+    from TeachingMaterials import indexical_lessons
     case = indexical_lessons()['indexical_bind'][0]
     this, that = case.context
     assert (this['text'], that['text']) == ('this.', 'that.')
     model = student(CONFIG, None)
     try:
-        show_objects(model, [this['scalar'], that['scalar']])
+        from taught_cut import install, taught_cut
+        install(model, taught_cut())
+        practice_values(model, this, that)
         # The object alone is recognized and binds nothing.
         obj, links = see(model, dict(text='', scalar=this['scalar']))
         assert obj is not None and links == 0
@@ -111,8 +123,13 @@ def test_this_is_bound_to_the_perceived_object_in_mtm():
         assert links == 1
         # The binding is temporary: a closed discourse holds none.
         assert int(model.mtm.bind_links.link_valid.sum()) == 0
-        # And it answers which word points at which object.
-        assert answers(model, [case]) == [case.answer]
+        # Alternatives cannot establish their own answer without context.
+        _, links = see(model, case.text)
+        assert links == 0
+        # Both choices work in both orders of presentation.
+        cases = indexical_lessons()['indexical_bind'][:4]
+        for choice in cases:
+            assert answers(model, [choice]) == [choice.answer]
     finally:
         model.End()
 
@@ -150,8 +167,8 @@ def test_the_object_keeps_its_name_after_sleep_and_reload(tmp_path):
 
     model = student(CONFIG, None)
     try:
-        for _ in range(2):
-            # Each lesson declares its premises and sleeps on them.
+        for _ in range(3):
+            # The stem retains a unit on its third observation.
             teach(model, taught, None)
         expected = check(model)
         save_checkpoint(model, path)
@@ -174,7 +191,6 @@ def test_this_and_that_bidirectional_symbol_grounding(tmp_path):
     from Assessment import assess_math_examples
     from probe_concept_movement import student
     from pretrain_to_age import save_checkpoint, teach
-    from ScalarPercepts import declare
     from SyntheticMath import Example
 
     taught = [
@@ -200,11 +216,8 @@ def test_this_and_that_bidirectional_symbol_grounding(tmp_path):
 
     model = student(CONFIG, None)
     try:
-        owner = model._concept_owner()
-        with torch.no_grad():
-            declare(owner, 0.0)
-            owner.admit_pending()
-        for _ in range(2):
+        practice_values(model, dict(scalar=0.0))
+        for _ in range(3):
             teach(model, taught, None)
         check(model)
         save_checkpoint(model, path)
@@ -238,8 +251,61 @@ def test_define_in_stm_and_varied_is_corpus():
     model = student(CONFIG, None)
     try:
         assert model.attention.network.cortex.mtm_tree is True
-        for _ in range(2):
+        for _ in range(3):
             teach(model, premises, None)
         assert answers(model, varied) == [case.answer for case in varied]
+    finally:
+        model.End()
+
+
+def test_this_raises_over_distinct_named_perceptions():
+    from Assessment import present_context
+    from GroundedSequence import _handle
+    from SyntheticMath import Example
+    from TeachingMaterials import indexical_lessons
+    from pretrain_to_age import teach
+    from probe_concept_movement import student
+    from taught_cut import install, taught_cut
+
+    model = student(CONFIG, None)
+    try:
+        install(model, taught_cut())
+        lessons = indexical_lessons(('Felix', 'Ciao', 'Aster'))['indexical_name']
+        pairs = [case for case in lessons if case.task == 'paired word and feeling'][:2]
+        for _ in range(3):
+            teach(model, pairs, None)
+        frames = [dict(text=f"This is {case.text['text']}.", scalar=case.text['scalar'])
+                  for case in pairs]
+        model.dispatch_per_row_reset([True])
+        links = model.mtm.bind_links
+        key = _handle(b'this')
+        present_context(model, frames[:1])
+        single = links.handle_distribution(0, key)
+        assert single['order'] == 0 and len(single['members']) == 1
+        present_context(model, frames[1:])
+        raised = links.handle_distribution(0, key)
+        assert raised['type_raised'] and raised['order'] == 1
+        a, b = raised['members']
+        assert not links.are_equated(0, a['token'], b['token'])
+        assert a['concept_row'] != b['concept_row']
+        from GroundedSequence import binding
+        for frame, name in zip(frames, ('Felix', 'Ciao'), strict=True):
+            opening = dict(text='What is this?', scalar=frame['scalar'])
+            with torch.no_grad():
+                model.understand(model.inputSpace.prepInput([opening]))
+                unit, obj = binding(model, 0)
+                assert unit.lower() == b'this'
+                owner = model._concept_owner()
+                assert owner.definitions.objects(owner.interpret.word_for_form(name)) == (obj,)
+                model.End()
+                model.flush_word_buffers()
+                model.dispatch_soft_reset()
+                model.post_tick_compact()
+        model.dispatch_per_row_reset([True])
+        assert not links.handle_distribution(0, key)['members']
+        for frame, name in zip(frames, ('Felix', 'Ciao'), strict=True):
+            question = dict(text='What is this?', scalar=frame['scalar'])
+            case = Example('identify', question, name, context=tuple(frames))
+            assert answers(model, [case]) == [name]
     finally:
         model.End()

@@ -125,3 +125,134 @@ def observe(owner, word, percept, occurrence, *, stream):
         collect(owner, row, (percept,))
     ties.observe(word, cid, agreement)
     return cid
+
+
+@torch.no_grad()
+def responsive_symbols(owner, atoms, *, established_only=False):
+    """Rank symbols by the same signed order-zero field as perception.
+
+    A promoted receptive field competes only while live. Established
+    readers take precedence over the still distributed candidate pool.
+    """
+    sigma = getattr(owner, 'order_zero', None)
+    if not atoms or sigma is None:
+        return ()
+    rows = owner._order_zero_rows()
+    if not rows:
+        return ()
+    lanes = sigma.value.new_zeros(len(atoms), 1, 1, 2)
+    lanes[:, 0, 0, 0] = 1.
+    seats = torch.as_tensor(rows, device=lanes.device)
+    poles = owner.order_zero_field(lanes, atoms, seats)[:, 0, 0]
+    strength = poles[:, 0] - poles[:, 1]
+    live = getattr(sigma, 'rf_live', ())
+    if len(live):
+        offset = seats - sigma.rf_start
+        rf = (offset >= 0) & (offset < len(live))
+        strength.masked_fill_(rf & ~live[offset.clamp(0, len(live) - 1)], 0.)
+    ranked = strength.argsort(descending=True, stable=True)
+    accepted = seats[ranked[strength[ranked] > 0]].tolist()
+    start = sigma.full_start
+    fixed, candidates = [], []
+    for row in accepted:
+        symbol = owner.concept_id_at_row(row)
+        if symbol is not None:
+            pool = start <= row < start + sigma.n_candidates
+            (candidates if pool else fixed).append(symbol)
+    return tuple(fixed if established_only else fixed + candidates)
+
+
+def testimony(owner, atom):
+    entry = owner.mtm.entries.get(('bp', atom))
+    return {} if entry is None else entry.refinement
+
+
+def witness(owner, atom, forms):
+    """Record a kept sensory presentation on its existing MTM occurrence."""
+    key = ('bp', atom)
+    entry = owner.mtm.entries.get(key)
+    if entry is None:
+        return
+    data = dict(entry.refinement)
+    data['presentations'] = data.get('presentations', 0) + 1
+    if len(forms) == 1:
+        # One isolated form and one sensory extent, witnessed together.
+        # Count native bytes while the stem is still learning the unit.
+        counts = dict(data.get('joint_units', ()))
+        unit = tuple(forms[0])
+        counts[unit] = counts.get(unit, 0) + 1
+        data['joint_units'] = tuple(counts.items())
+    owner.mtm.entries[key] = replace(entry, refinement=data)
+
+
+def recognized(owner, atom):
+    if atom is None:
+        return None
+    data = testimony(owner, atom)
+    # An inference opening alone is no testimony.
+    if not data.get('presentations'):
+        return None
+    entry = owner.mtm.entries[('bp', atom)]
+    if entry.symbol is not None and owner._concept_row_of(entry.symbol) is not None:
+        return entry.symbol
+    symbols = responsive_symbols(owner, [atom])
+    return symbols[0] if symbols else None
+
+
+def members(owner, concept):
+    """Read the native witnesses of a retained sensory interpretation."""
+    return [entry.refinement['promoted_percept'] for entry in owner.mtm.entries.values()
+            if entry.symbol == concept and 'promoted_percept' in entry.refinement]
+
+
+@torch.no_grad()
+def consolidate(owner):
+    """Sleep identifies mutually unique repeated sensory co-occurrences.
+
+    Select existing responsive directions for the two fields. Only their
+    reciprocal graph edges and the lexical description are published.
+    """
+    from collections import defaultdict
+    from WordIdentity import text_of
+    if getattr(owner, '_online_learning_frozen', False):
+        return
+    by_form = defaultdict(set)
+    by_atom = {}
+    for entry in owner.mtm.entries.values():
+        pairs = entry.refinement.get('joint_units')
+        if not pairs:
+            continue
+        atom = entry.refinement['promoted_percept']
+        by_atom[atom] = dict(pairs)
+        for unit, _ in pairs:
+            by_form[unit].add(atom)
+    if not by_atom:
+        return
+    basic = owner.basic_percepts
+    identity = basic._identity()
+    used = set(owner._word_definition_ids()) | set(owner.definitions.object_ids)
+    def reader(atoms, exclude):
+        return next((symbol for symbol in responsive_symbols(owner, atoms) if symbol not in exclude), None)
+    for atom, pairs in by_atom.items():
+        if len(pairs) != 1:
+            continue
+        unit, count = next(iter(pairs.items()))
+        raw = bytes(unit)
+        if count < 2 or len(by_form[unit]) != 1 or raw not in identity.word_rows:
+            continue
+        if owner.interpret.word_for_form(raw) is not None:
+            continue
+        parts = identity.parts(raw)
+        part_rows = set(parts)
+        inputs = [row for row in range(len(basic.index))
+                  if row not in basic.place_rows and basic.occurrences[row][0]
+                  and part_rows.issuperset(basic.occurrences[row][0])]
+        obj = reader([atom], used)
+        word = reader(inputs, used | {obj})
+        if obj is None or word is None:
+            continue
+        description = dict(forms=(text_of(raw),), parts=(parts,), wholes=(),
+                           identity_key=identity.definition_key(raw))
+        if owner.interpret.define(word, obj, description=description):
+            used.update((word, obj))
+            owner.mtm.promote(('bp', atom), obj)

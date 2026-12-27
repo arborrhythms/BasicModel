@@ -130,7 +130,8 @@ def single_output(model, derivation, field):
         spoken = field.motor_activity.any(dim=(0, 2)).tolist()
         sources = getattr(derivation, 'row_sources', ())
         meanings = getattr(derivation, 'answer_meanings', ())
-        from GroundedSequence import indexical_form
+        from GroundedSequence import binding
+        from Definitions import form_key
         updated = list(texts)
         for row, text in enumerate(updated):
             if text or row >= len(spoken) or spoken[row]:
@@ -142,7 +143,7 @@ def single_output(model, derivation, field):
                 continue
             obj = refs[0][1]
             word_cid = owner.word_concept_of_object(obj)
-            form = (None if word_cid is None else owner.interpret.lexical_form(word_cid)) or indexical_form(model, obj, row)
+            form = (None if word_cid is None else owner.interpret.lexical_form(word_cid)) or form_key(binding(model, row)[0])
             if form:
                 updated[row] = form
         texts = tuple(updated)
@@ -247,7 +248,8 @@ def intensity(model, construction):
             if row >= len(meanings) or not meanings[row]:
                 continue
             concept = meanings[row][0].role_refs[0][1]
-            percepts = owner.percepts_of_concept(concept)
+            from PerceptCollections import members
+            percepts = members(owner, concept) or owner.percepts_of_concept(concept)
             if len(percepts) == 1 and basic.is_value(percepts[0]):
                 val = motor_levels(owner, percepts).to(values)
                 values = values.index_copy(0, torch.tensor([row], device=values.device), val.reshape_as(values[row:row+1]))
@@ -262,7 +264,8 @@ def intensity(model, construction):
             continue
         meaning, = construction.derivation.answer_meanings[row]
         concept = meaning.role_refs[0][1]
-        percepts = owner.percepts_of_concept(concept)
+        from PerceptCollections import members
+        percepts = members(owner, concept) or owner.percepts_of_concept(concept)
         if len(percepts) == 1 and owner.basic_percepts.is_value(percepts[0]):
             values = values.index_copy(0, torch.tensor([row], device=values.device),
                 owner.basic_percepts.felt(percepts).to(values).reshape_as(values[row:row+1]))

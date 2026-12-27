@@ -305,18 +305,6 @@ def object_levels(names):
     return {name: round((10 + step * index) / 255.0, 6) for index, name in enumerate(names)}
 
 
-def show_objects(model, levels):
-    """Make each intensity object known to ``model``: seat it once as a
-    concept of its own, as an explicit lesson does for a taught scalar.
-    Returns the objects' concepts in the order given."""
-    from ScalarPercepts import declare
-    owner = model._concept_owner()
-    with torch.no_grad():
-        objects = [declare(owner, level) for level in levels]
-        owner.admit_pending()
-    return objects
-
-
 def indexical_lessons(names=None):
     """The three lessons taught before ``This is Felix.`` / ``What is this?``.
 
