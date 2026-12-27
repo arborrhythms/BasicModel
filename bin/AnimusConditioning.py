@@ -48,7 +48,7 @@ class Stroke(NamedTuple):
 class Animal:
     """Teacher owns creation and restoration. No task labels enter the reader."""
 
-    def __init__(self, directory, gamma, checkpoint=None):
+    def __init__(self, directory, gamma, checkpoint=None, *, explore=True):
         self.model = Teacher.student(personality='Animus', output=directory,
                                      conditioning=True, checkpoint=checkpoint)
         control = self.model.attention.control
@@ -57,9 +57,9 @@ class Animal:
         if active - {'look', 'enqueue', 'act', 'done'} or 'act' not in active:
             raise ValueError(f'unexpected conditioning operators {active}')
         self.session = self.model.getOptimizer()
-        self.session.begin_conditioning(gamma)
+        self.session.begin_conditioning(gamma, explore=explore)
         self.steps = 0
-        self.training_steps = self.emitted = 0
+        self.training_steps = self.emitted = self.training_emitted = 0
 
     def reset(self):
         self.model.dispatch_per_row_reset([True])
@@ -86,6 +86,7 @@ class Animal:
         if not power.numel() or not power.any():
             return Stroke(4, 0., -1)
         self.emitted += 1
+        self.training_emitted += int(learn)
         strength, slot = power[:, 0].amax(0).max(0)
         registry = model.where_registry
         address = int(registry.decode(motor.wires[0, slot]))
@@ -254,10 +255,11 @@ def navigate(animal, task, rounds, horizon, seed):
             unlocks += arena.unlocked and task == 'switch'
         return wins/rounds, harms/rounds, unlocks/rounds, chance/rounds
     before = trial(False, False)
-    trial(True, False)
+    training = trial(True, False)
     post = trial(False, False)
     test = trial(False, True)
     return dict(baseline_accuracy=before[0], post_train_accuracy=post[0], heldout_accuracy=test[0],
+                training_success_rate=training[0], training_negative_rate=training[1],
                 chance_baseline=test[3], heldout_negative_rate=test[1], heldout_unlock_rate=test[2]
                 if task == 'switch' else None, horizon=horizon)
 
@@ -407,15 +409,16 @@ def probes(task):
 def run_task(directory, task, rounds, horizon, k, seed, gamma):
     import gc
     start = perf_counter()
-    animal = Animal(directory, gamma)
     suite = next(i for i, names in enumerate(SUITES, 1) if task in names)
+    animal = Animal(directory, gamma, explore=suite >= 3)
     result = dict(suite=suite, task=task, rounds=rounds, baseline_accuracy=None,
                   post_train_accuracy=None, heldout_accuracy=None, chance_baseline=None,
                   extinction_drop=None, spontaneous_recovery=None)
     model = animal.model
     tracked = dict(order_zero=model._concept_owner().order_zero.candidate_weight,
                    drive=model.attention.network.motor.drive.candidate_weight,
-                   selection=model.outputSpace.motor_network.select_bias)
+                   selection=model.outputSpace.motor_network.select_bias,
+                   query=model.attention.network.motor.query.candidate_weight)
     before = {name: p.clone() for name, p in tracked.items()}
     path = directory/'student.ckpt'
     try:
@@ -428,6 +431,7 @@ def run_task(directory, task, rounds, horizon, k, seed, gamma):
         else:
             metrics = navigate(animal, task, rounds, horizon, seed)
         result.update(metrics, training_steps=animal.training_steps, emitted_steps=animal.emitted,
+                      training_emitted=animal.training_emitted,
                       parameter_l1_change={name: float((p-before[name]).abs().sum())
                                            for name, p in tracked.items()})
         steps = animal.steps
@@ -439,7 +443,7 @@ def run_task(directory, task, rounds, horizon, k, seed, gamma):
         animal.model.End()
     del animal, model, tracked, before
     gc.collect()
-    restored = Animal(directory, gamma, path)
+    restored = Animal(directory, gamma, path, explore=suite >= 3)
     try:
         actual = restored.replay(probes(task))
     finally:

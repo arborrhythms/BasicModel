@@ -367,6 +367,31 @@ class MotorNetwork(nn.Module):
         stroke_where = grid_fallback + offset
         return stroke_where
 
+    @staticmethod
+    def spatial_stroke(registry, where, displacement, explore):
+        """Translate the operand inside its box, using both corner bands.
+
+        Pool the ladder wires for each axis. A Gaussian perturbation of the
+        pooled command yields a local score for its contributing synapses.
+        Zero displacement preserves the point. Singleton axes cannot move.
+        """
+        from architecture import AXIS_WIRES, WHERE_AXES
+        address = registry.decode(where)
+        boxes = registry._box_table(address.device)
+        index = (address[:, None] >= boxes[:, 0]).sum(1).sub(1).clamp_min(0)
+        origin, shape = boxes[index, 1:].chunk(2, -1)
+        extent = shape - 1
+        signal = displacement.reshape(-1, 2, WHERE_AXES, AXIS_WIRES)
+        command = signal.mean((1, 3))
+        noise = torch.randn_like(command) if explore else torch.zeros_like(command)
+        delta = ((command + noise).tanh() * extent).round().long()
+        target = (registry.place(address) + delta).maximum(origin).minimum(origin + extent)
+        valid = (address >= 0) & where.ne(0).any(-1)
+        moved = registry.band(registry.address(target)).to(where)
+        score = noise * (extent > 0) * valid[:, None] / (2 * AXIS_WIRES)
+        score = score[:, None, :, None].expand_as(signal).reshape_as(displacement)
+        return torch.where(valid[:, None], moved, where), score
+
     def junctions(self, encoded, tree, canvas, acting, articulation, grid, capacity, *, witness=False, summit=None, acquired=None):
         """Read the graph's native addresses at issue time, before imagination."""
         from Articulation import Temporal
@@ -375,6 +400,7 @@ class MotorNetwork(nn.Module):
         from Proprioception import MotorJunctions
         from SentenceAttends import strongest
 
+        direction = None
         query, displacement = self._query(encoded) if summit is None else summit.stroke(encoded)
         responses = canvas[0].size(-1)
         temporal = isinstance(articulation, Temporal)
@@ -424,6 +450,10 @@ class MotorNetwork(nn.Module):
             power = torch.where((slot >= 0)[:, None] & (ids >= 0), power, 0.)
             ids = ids.masked_fill(power <= 0, -1)
             where = C.gather(tree[C.WHERE], at)
+            if summit is not None and summit.exploring:
+                registry = self._local_session.model.where_registry
+                where, direction = self.spatial_stroke(registry, where, displacement,
+                                                       self.training and witness)
             if articulation is not None:
                 rows, _, local = bottom_rows(slot[:0], articulation, capacity)
                 activity = local.activity(power.new_zeros(len(rows), len(slot)))
@@ -442,11 +472,14 @@ class MotorNetwork(nn.Module):
                 same = articulation.sensory.any(-1) & (canvas[3] > 0)
                 cursor = torch.where(same[:, None], last_stroke(canvas), cursor)
                 where = torch.where(lexical, cursor, where)
+                if direction is not None:
+                    direction = direction.masked_fill(lexical, 0.)
         if witness and summit is not None and not torch.compiler.is_compiling():
             trace = getattr(getattr(self, '_local_session', None), 'conditioning', None)
             if trace is not None:
                 available = (slot >= 0) & ((ids >= 0) & (power > 0)).any(1)
-                trace.advance(encoded, available, pressure, torch.sigmoid(self.select_bias + alignment))
+                trace.advance(encoded, available, pressure, torch.sigmoid(self.select_bias + alignment),
+                              direction, displacement)
         result = MotorJunctions(ids, power, where, pressure)
         return (result, code, query, displacement) if witness else result
 

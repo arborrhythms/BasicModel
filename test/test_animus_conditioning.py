@@ -94,12 +94,15 @@ def test_discount_is_lane_local_static_and_tape_free(gamma):
     trace.advance(inputs, available, pressure, pressure/2)
     assert not trace.z.requires_grad and not hasattr(trace, 'previous')
     assert torch.equal(trace.z, inputs.detach()/4)
+    trace.direction.fill_(1.)
     trace.reset([True, False])
+    assert not trace.direction[0].any() and trace.direction[1].eq(1).all()
     assert not trace.selection[0] and trace.selection[1] == .5
     for i in range(1, 9):
         trace.advance(inputs, ~available, pressure, pressure/2)
         assert not trace.z[0].any() and trace.z[1, 0].item() == pytest.approx(gamma**i/4)
         assert trace.selection[1].item() == pytest.approx(gamma**i/2)
+        assert trace.direction[1, 0, 0].item() == pytest.approx(gamma**i)
         assert trace.z.data_ptr() == pointer
     with pytest.raises(ValueError):
         ConditioningTrace(torch.zeros(2, 4), 2, .86)
@@ -127,7 +130,24 @@ def test_animal_band_and_reward_reach_delayed_motor_weights(tmp_path):
         sigma = owner.order_zero.candidate_weight
         drive = m.attention.network.motor.drive.candidate_weight
         bias = m.outputSpace.motor_network.select_bias
-        start = [p.clone() for p in (sigma, drive, bias)]
+        from architecture import WHERE_WIRES
+        query = m.attention.network.motor.query
+        first = len(query.rf_indices) - WHERE_WIRES
+        assert query.seats[-1] >= first
+        assert not query.candidate_weight[-1].any()
+        params = (sigma, drive, bias, query.candidate_weight, query.rf_weights)
+        start = [p.clone() for p in params]
+        # No reward or answer target has ever been supplied.
+        assert not drive.any()
+        emitted = []
+        for _ in range(24):
+            a.reset()
+            step = a.see(ac.cue(96), learn=True)
+            if step.strength > 0:
+                emitted.append(step.address)
+        assert len(set(emitted)) > 1
+        assert all(m.where_registry.slices['scene'][0] <= x < m.where_registry.slices['scene'][1]
+                   for x in emitted)
         a.reset()
         scene = ac.frame({(3, 3): 96, (4, 3): 180, (7, 6): 250})
         a.see(scene)
@@ -145,14 +165,16 @@ def test_animal_band_and_reward_reach_delayed_motor_weights(tmp_path):
             stroke = a.see(ac.cue(96), learn=True)
             assert m.training and a.session.only is None
             a.reward(stroke, 1.)
-        for p, prior in zip((sigma, drive, bias), start):
+        assert not torch.equal(query.candidate_weight[-1], start[3][-1])
+        assert not torch.equal(query.rf_weights[first:], start[4][first:])
+        for p, prior in zip(params, start):
             assert not torch.equal(p, prior)
             assert not p.requires_grad and p.grad is None
         trace = a.session.conditioning
         trace.z.fill_(1)
         trace.selection.fill_(1)
         m.dispatch_per_row_reset([True])
-        assert not trace.z.any() and not trace.selection.any()
+        assert not trace.z.any() and not trace.selection.any() and not trace.direction.any()
     finally:
         a.model.End()
 
@@ -168,3 +190,41 @@ def test_multiround_real_student_and_reload(tmp_path):
         assert r['training_steps'] >= 3 and r['steps_per_second'] > 0
     assert tasks['acquisition']['spontaneous_recovery'] is not None
     assert tasks['switch']['chance_baseline'] == pytest.approx(1/25)
+
+
+@torch.no_grad()
+def test_spatial_stroke_steers_from_same_operand_and_stays_in_box():
+    from MotorCortex import MotorNetwork
+    from WhereRegistry import WhereRegistry
+    from architecture import WHERE_AXES, AXIS_WIRES
+
+    registry = WhereRegistry([('text', 12), ('scene', (32, 32, 1), (2, 3, 1))])
+    lo, hi = registry.slices['scene']
+    operand = registry.band(torch.tensor([lo + 16*32 + 16]*3))
+    command = torch.zeros(3, 2, WHERE_AXES, AXIS_WIRES)
+    command[0, :, 0] = -1
+    command[1, :, 0] = 1
+    command[:, :, 2] = 1  # depth one, no movement possible
+    moved, score = MotorNetwork.spatial_stroke(registry, operand, command.flatten(1), False)
+    assert not score.any()
+    assert registry.decode(moved).tolist() == [lo + 16*32, lo + 16*32 + 31, lo + 16*32 + 16]
+    assert torch.equal(operand[0], operand[1])
+
+
+def test_opposite_innovations_reverse_displacement_credit_only():
+    from AttentionRF import ports
+    from architecture import WHERE_WIRES
+    query = ports(16, 2*WHERE_WIRES)
+    trace = ConditioningTrace(query.candidate_weight, 2, .7)
+    inputs = torch.ones(2, 16, requires_grad=True)
+    trace.advance(inputs, torch.tensor([True, False]), torch.ones(2), torch.ones(2),
+                  torch.ones(2, WHERE_WIRES), torch.zeros(2, WHERE_WIRES))
+    assert not trace.direction.requires_grad and not trace.direction[1].any()
+    positive, negative = {}, {}
+    trace.steer(query, torch.tensor([1., 0.]), positive.__setitem__)
+    trace.steer(query, torch.tensor([-1., 0.]), negative.__setitem__)
+    for parameter in (query.candidate_weight, query.rf_weights):
+        assert positive[parameter].any()
+        assert torch.equal(positive[parameter], -negative[parameter])
+    assert not positive[query.candidate_weight][query.seats < WHERE_WIRES].any()
+    assert not positive[query.rf_weights][:-WHERE_WIRES].any()

@@ -309,6 +309,7 @@ class SummitMotor(nn.Module):
         super().__init__()
         from architecture import WHERE_WIRES
         self.query = ports(width, concept_dim + WHERE_WIRES)
+        self.exploring = False
         self.drive = ports(width, 1)
         self.drive.rf_weights.zero_()
         self.drive.candidate_weight.zero_()
@@ -317,8 +318,35 @@ class SummitMotor(nn.Module):
         state.pop(prefix + 'content', None)  # retired Summit-only port
         super()._load_from_state_dict(state, prefix, *args)
 
+    @torch.no_grad()
+    def enable_exploration(self):
+        """Give the displacement band its own existing candidate ring.
+
+        The ordinary equal-width rings may leave all wide candidates on
+        content outputs. Keep a restored displacement candidate intact.
+        """
+        from architecture import WHERE_WIRES
+        q = self.query
+        start = len(q.rf_indices) - WHERE_WIRES
+        if q.start[-1] < start:
+            q.stop[-2] = q.start[-1] = start
+            if q.seats[-1] < start:
+                q.seats[-1] = start
+                # A new motor candidate starts neutral, like the drive.
+                # Otherwise the random content scale sets a shrink floor
+                # above the first reward correlations on unconnected inputs.
+                q.candidate_weight[-1].zero_()
+                q.rf_previous[-1].fill_(-1)
+                q.rf_stability[-1].zero_()
+        self.exploring = True
+
     def forward(self, hidden):
-        return self.drive.project(hidden).squeeze(-1).clamp(0., 1.)
+        drive = self.drive.project(hidden).squeeze(-1)
+        if self.training and self.exploring:
+            # Rectification gives a silent motor a chance to issue a stroke.
+            # The ordinary room, activity and STM gates still apply.
+            drive = drive + .25 * torch.randn_like(drive)
+        return drive.clamp(0., 1.)
 
     def stroke(self, hidden):
         from architecture import WHERE_WIRES
