@@ -12,7 +12,7 @@ from architecture import WHERE_WIRES, WHEN_WIRES
 def test_measuring_scoped_poles_matches_meaning_and_thought():
     from ThoughtFaces import measure
     from FieldLogic import reduce
-    layer = GRAMMAR_LAYER_CLASSES['measure'](representation='poles')
+    layer = GRAMMAR_LAYER_CLASSES['measure'](representation='field')
     pairs = torch.tensor([[.8, .5], [.5, .8], [1., 1.], [0., 0.], [0., 1.]],
                          requires_grad=True)
     target = torch.tensor([[.8-.5, 0.], [0., .8-.5], [0., 0.], [0., 0.], [0., 1.]])

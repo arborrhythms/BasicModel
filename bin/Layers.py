@@ -3124,7 +3124,7 @@ class GrammarLayer(Layer):
         if any(isinstance(value, Intension) for value in operands):
             return self.compose_intension(*operands, kernel=kernel, counts=counts,
                                           action_context=action_context, whole=whole, **kwargs)
-        if getattr(self, 'intension_negation', False):
+        if getattr(self, 'intension_negation', False) or getattr(self, 'paired_readout', False):
             from Intensions import collapse_edge
             return collapse_edge(self.compose_intension(*operands))
         layout = self.meaning_layout

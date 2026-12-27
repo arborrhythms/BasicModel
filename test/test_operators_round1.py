@@ -99,8 +99,8 @@ def test_pole_operators_preserve_identity_and_keep_both_and_neither():
     from Language import NotLayer, NonLayer, ConjunctionLayer
     p = torch.tensor([[1., 0.], [0., 1.], [1., 1.], [0., 0.], [.7, .2]])
     q = p.roll(1, 0)
-    negate, withdraw = NotLayer(representation='poles'), NonLayer(representation='poles')
-    conjunction = ConjunctionLayer(representation='poles')
+    negate, withdraw = NotLayer(representation='field'), NonLayer(representation='field')
+    conjunction = ConjunctionLayer(representation='field')
     torch.testing.assert_close(negate(p), p.flip(-1))
     torch.testing.assert_close(withdraw(p), torch.zeros_like(p))
     torch.testing.assert_close(conjunction(p, q), torch.stack((torch.minimum(p[:, 0], q[:, 0]),

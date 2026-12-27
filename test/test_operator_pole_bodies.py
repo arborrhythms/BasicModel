@@ -32,12 +32,12 @@ def test_saved_pole_bodies_and_current_decided_semantics():
         torch.testing.assert_close(implementation['NotLayer'](representation='poles')(poles), poles.flip(-1))
     assert torch.equal(old['NotLayer']()(poles), -poles)
     assert torch.equal(new['NotLayer']()(poles), poles)
-    torch.testing.assert_close(Language.NotLayer(representation='poles')(poles), poles.flip(-1))
+    torch.testing.assert_close(Language.NotLayer(representation='field')(poles), poles.flip(-1))
     # Item 4 supersedes the archived one-pole exclusion with withholding.
-    torch.testing.assert_close(Language.NonLayer(representation='poles')(poles), torch.zeros_like(poles))
+    torch.testing.assert_close(Language.NonLayer(representation='field')(poles), torch.zeros_like(poles))
     expected = torch.stack((torch.minimum(poles[:, 0], other[:, 0]),
                             torch.maximum(poles[:, 1], other[:, 1])), -1)
     assert not torch.allclose(old['ConjunctionLayer']()(poles, other), expected)
     torch.testing.assert_close(new['ConjunctionLayer'](representation='poles')(poles, other), expected)
 
-    torch.testing.assert_close(Language.ConjunctionLayer(representation='poles')(poles, other), expected)
+    torch.testing.assert_close(Language.ConjunctionLayer(representation='field')(poles, other), expected)

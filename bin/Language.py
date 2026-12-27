@@ -2402,6 +2402,36 @@ TheGrammar = Grammar()
 # grammar layers).
 # =====================================================================
 
+def _representation(name):
+    if name not in ('idea', 'field', 'truth'):
+        raise ValueError(f"expected idea, field or truth representation, got {name!r}")
+    return name
+
+
+class _PairedReadout(UnaryOperation):
+    """A measurement compares both rails of each coordinate together."""
+    def __init__(self, *, representation='idea'):
+        super().__init__(0, 0)
+        self.representation = _representation(representation)
+        self.paired_readout = representation == 'idea'
+
+    def _read(self, pair):
+        from FieldLogic import reduce
+        return reduce(pair, operation=self.rule_name)
+
+    def compose_intension(self, value, **options):
+        from Intensions import Intension, positive
+        return Intension.from_packed(self._read(positive(value).packed()))
+
+    def forward(self, value):
+        if self.paired_readout:
+            return self.compose_intension(value)
+        if self.representation == 'truth' and value.shape[-1] != 2:
+            raise ValueError('truth requires exactly one evidence pair')
+        self._check_bivector_shape(value)
+        return torch.cat((self._read(value[..., :2]), value[..., 2:]), -1)
+
+
 class NotLayer(UnaryOperation):
     footprint_reads = footprint_writes = ('meaning', 'poles', 'form')
     field_only = True
@@ -2419,19 +2449,19 @@ class NotLayer(UnaryOperation):
     invertible = True
     space_role       = 'CS'
 
-    def __init__(self, *, representation='code'):
+    def __init__(self, *, representation='idea'):
         """Concept slots carry full codes; evidence poles are explicit."""
         super().__init__(0, 0)
-        if representation not in ('code', 'poles'):
-            raise ValueError('not requires code or poles representation')
-        self.representation = representation
-        self.intension_negation = representation == 'code'
+        self.representation = _representation(representation)
+        self.intension_negation = representation == 'idea'
 
     def forward(self, x):
         """Negate a two-rail intension; a single code enters as POS only."""
-        if self.representation == 'code':
+        if self.representation == 'idea':
             from Intensions import positive
             return positive(x).swapped()
+        if self.representation == 'truth' and x.shape[-1] != 2:
+            raise ValueError('truth requires exactly one evidence pair')
         self._check_bivector_shape(x)
         bivector = x[..., :2].flip(dims=(-1,))
         rest     = x[..., 2:]
@@ -2443,7 +2473,7 @@ class NotLayer(UnaryOperation):
         """Both representations are their own inverse."""
         return self.forward(y)
 
-class MeasureLayer(UnaryOperation):
+class MeasureLayer(_PairedReadout):
     """Remove shared conflict mass from each scoped evidence pair (K3)."""
     footprint_reads = footprint_writes = ('meaning', 'poles')
     scope_transparent = True
@@ -2454,26 +2484,13 @@ class MeasureLayer(UnaryOperation):
     reverse_dispatchable = False
     space_role = 'CS'
 
-    def __init__(self, *, representation='code'):
-        super().__init__(0, 0)
-        if representation not in ('code', 'poles'):
-            raise ValueError('measure requires code or poles representation')
-        self.representation = representation
-
-    def forward(self, value):
-        if self.representation == 'code':
-            return self.compose_blocks(lambda form: form, value)
-        from FieldLogic import reduce
-        self._check_bivector_shape(value)
-        return torch.cat((reduce(value[..., :2], operation='measure'), value[..., 2:]), -1)
-
     def reverse(self, value):
         self.raise_no_inverse('measure discards common evidence')
 
     generate = reverse
 
 
-class IsLayer(UnaryOperation):
+class IsLayer(_PairedReadout):
     """Explicit parallel OA/FA relation; the graph retains its operand."""
     rule_name = meaning_rule = predicate_identity = 'is'
     field_only = True
@@ -2483,18 +2500,6 @@ class IsLayer(UnaryOperation):
     invertible = False
     lossy = True
     reverse_dispatchable = False
-
-    def __init__(self, *, representation='code'):
-        super().__init__(0, 0)
-        if representation not in ('code', 'poles'):
-            raise ValueError('state readout requires code or poles representation')
-        self.representation = representation
-
-    def forward(self, value):
-        if self.representation == 'code':
-            return self.compose_blocks(lambda form: form, value)
-        from FieldLogic import reduce
-        return torch.cat((reduce(value[..., :2], operation=self.rule_name), value[..., 2:]), -1)
 
     def reverse(self, value):
         self.raise_no_inverse('a state readout requires its retained OA/FA operand')
@@ -2517,6 +2522,14 @@ class MeasureLPLayer(IsLayer):
 class CollapseLayer(IsLayer):
     rule_name = meaning_rule = predicate_identity = 'collapse'
 
+    def __init__(self, *, representation='idea', beta=1.):
+        super().__init__(representation=representation)
+        self.beta = beta
+
+    def _read(self, pair):
+        from FieldLogic import collapse
+        return collapse(pair, beta=self.beta)
+
 
 class NonLayer(UnaryOperation):
     """Withhold both evidence poles, retaining the operand as a marked witness."""
@@ -2533,19 +2546,19 @@ class NonLayer(UnaryOperation):
     reverse_dispatchable = False
     space_role       = 'CS'
 
-    def __init__(self, *, representation='code'):
+    def __init__(self, *, representation='idea'):
         """Initialize the parameter-free operator."""
         super().__init__(0, 0)
-        if representation not in ('code', 'poles'):
-            raise ValueError('non requires code or poles representation')
-        self.representation = representation
+        self.representation = _representation(representation)
 
     def forward(self, x):
         """Remove the expressed concept without asserting its opposite."""
-        if self.representation == 'code':
+        if self.representation == 'idea':
             # The excluded dimension remains in the journal's explicit
             # operand witness, even though it is absent from asserted content.
             return self.compose_blocks(lambda form: form, x)
+        if self.representation == 'truth' and x.shape[-1] != 2:
+            raise ValueError('truth requires exactly one evidence pair')
         self._check_bivector_shape(x)
         return torch.cat((torch.zeros_like(x[..., :2]), x[..., 2:]), -1)
 
@@ -4281,12 +4294,10 @@ class ConjunctionLayer(_SearchedBinaryLayer):
     kernel = staticmethod(Ops._conjunction_kernel)
     same_reference_idempotent = True
 
-    def __init__(self, *args, representation='code', **kwargs):
+    def __init__(self, *args, representation='idea', **kwargs):
         super().__init__(*args, **kwargs)
-        if representation not in ('code', 'poles'):
-            raise ValueError('conjunction requires code or poles representation')
-        self.representation = representation
-        if representation == 'poles':
+        self.representation = _representation(representation)
+        if representation != 'idea':
             self.kernel = self.poles
 
     @staticmethod
@@ -5485,7 +5496,7 @@ class _UnaryGrammarOpAdapter(nn.Module):
 
     def forward(self, value):
         from Intensions import collapse_edge
-        if getattr(self.gl, 'intension_negation', False):
+        if getattr(self.gl, 'intension_negation', False) or getattr(self.gl, 'paired_readout', False):
             return collapse_edge(self.gl.compose_intension(value))
         return self.gl.compose_blocks(self.gl.compose, value)
 
@@ -8446,7 +8457,7 @@ class OperationSelectionLayer(nn.Module):
         passthrough π contract (Spaces._pi_for_pass dispatch), so the stack
         stays width D without resizing the layer."""
         implementation = getattr(op,'gl',op)
-        if getattr(implementation, 'intension_negation', False):
+        if getattr(implementation, 'intension_negation', False) or getattr(implementation, 'paired_readout', False):
             from Intensions import collapse_edge
             return collapse_edge(implementation.compose_intension(x))
         if getattr(implementation, 'rule_name', None) == 'interpret' and not torch.compiler.is_compiling():

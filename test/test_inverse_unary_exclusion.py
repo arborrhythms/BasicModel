@@ -7,7 +7,7 @@ import pytest
 def _prefer_unary(monkeypatch, both=False):
     from Language import OperationSelectionLayer, NotLayer, NonLayer, SumLayer
     layer = OperationSelectionLayer(d_model=2, ops=[SumLayer()],
-        unary_ops=[NotLayer(representation='poles'), NonLayer(representation='poles')] if both else [NotLayer(representation='poles')])
+        unary_ops=[NotLayer(representation='field'), NonLayer(representation='field')] if both else [NotLayer(representation='field')])
     def binary(content, candidates, *args, **kwargs):
         B, N, _ = content.shape
         return content.new_zeros(B, N, 1), content.new_zeros(B, N-1, 1)

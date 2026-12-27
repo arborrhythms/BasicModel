@@ -37,7 +37,7 @@ class TestUnaryGrammarLayers(unittest.TestCase):
     """arity-1 grammar layers route compose -> forward, decompose -> reverse."""
 
     def test_not_compose_decompose_roundtrip(self):
-        layer = NotLayer(representation='poles')
+        layer = NotLayer(representation='field')
         # Explicit evidence has a leading [pos, neg] pair followed by
         # occurrence channels. Its pole exchange preserves those channels.
         x = torch.randn(4, 3, 6)
@@ -51,7 +51,7 @@ class TestUnaryGrammarLayers(unittest.TestCase):
 
     def test_non_withholds_both_poles_without_an_inverse(self):
         """Withholding clears both evidence lanes and preserves metadata."""
-        layer = NonLayer(representation='poles')
+        layer = NonLayer(representation='field')
         x = torch.rand(4, 3, 6)
         y = layer.compose(x)
         self.assertEqual(y.shape, x.shape)
@@ -249,7 +249,7 @@ class TestArityContract(unittest.TestCase):
     """Default GrammarLayer.compose enforces the arity contract."""
 
     def test_unary_accepts_one_operand(self):
-        layer = NotLayer(representation='poles')
+        layer = NotLayer(representation='field')
         value = torch.tensor([[[.25, .75]]])
         torch.testing.assert_close(layer.compose(value), value.flip(-1))
         with self.assertRaises(TypeError):
