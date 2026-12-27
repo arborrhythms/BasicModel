@@ -397,6 +397,13 @@ class ConceptualField:
     # (NumericPercepts.reverse).
     sensory: Any = None
     what: Any = field(default=None, kw_only=True)
+    attention: Any = field(default=None, kw_only=True)
+    perception: Any = field(default=None, kw_only=True)
+
+    @property
+    def state(self):
+        from FieldLogic import node_state
+        return node_state(self.evidence if self.perception is None else self.perception, self.attention)
 
     def __post_init__(self) -> None:
         for name in self.__dataclass_fields__:
@@ -424,20 +431,17 @@ class ConceptualField:
         object.__setattr__(value, 'evidence', evidence)
         return value
 
+    def focused(self, evidence, *, primed=None):
+        """Keep the original observation through successive attention updates."""
+        value = self.with_changes(evidence=evidence, primed=primed, sums=None if primed is None else self.sums)
+        # Share immutable snapshots rather than cloning two additional fields.
+        object.__setattr__(value, 'perception', self.evidence if self.perception is None else self.perception)
+        object.__setattr__(value, 'attention', value.evidence)
+        return value
+
     def scaled_at_locations(self, weights):
         """A fresh evidence product over this snapshot's unchanged attribution."""
-        value = object.__new__(type(self))
-        object.__setattr__(value, 'concept_ids', self.concept_ids)
-        object.__setattr__(value, 'evidence', self.evidence * weights.to(self.evidence)[None, :, :, None])
-        object.__setattr__(value, 'where', self.where)
-        object.__setattr__(value, 'when', self.when)
-        object.__setattr__(value, 'percepts', self.percepts)
-        object.__setattr__(value, 'wires', self.wires)
-        object.__setattr__(value, 'what', self.what)
-        object.__setattr__(value, 'said', self.said)
-        object.__setattr__(value, 'primed', None)
-        object.__setattr__(value, 'sums', None)
-        return value
+        return self.focused(self.evidence * weights.to(self.evidence)[None, :, :, None])
 
     def detached(self):
         """Detach tensor fields without cloning large primed/evidence slabs."""

@@ -7,7 +7,7 @@ from torch.nn import functional as F
 
 
 #: The where wires, when wires, and state wires of an attended percept.
-from architecture import POINT_WIRES, PHASE_WIRES, WHERE_WIRES, WHEN_WIRES
+from architecture import POINT_WIRES, STATE_WIRES, WHERE_WIRES, WHEN_WIRES
 
 
 def attended_capacity():
@@ -61,7 +61,7 @@ def form_geometry(basic, row, *, width_only=False):
     return 0 if run is None else len(run), run, None
 
 
-def occurrence_gate(events, expected, location, beta, *, two_way=False):
+def occurrence_gate(events, expected, location, beta, *, two_way=False, return_focus=False):
     """Combine .what and .where at the same occurrence before any reduction."""
     from SensoryField import encounter
     prediction = expected[:, :, None].to(events)
@@ -69,8 +69,10 @@ def occurrence_gate(events, expected, location, beta, *, two_way=False):
         prediction = prediction * location[None].to(events)
     if two_way:
         from SensoryCortex import conjunction
-        return conjunction(events, prediction, beta)
-    return encounter(events, prediction, beta).experience
+        values = conjunction(events, prediction, beta)
+    else:
+        values = encounter(events, prediction, beta).experience
+    return (values, prediction) if return_focus else values
 
 
 def consume(bank, own, index, pushed):
@@ -242,6 +244,14 @@ class PerceptBank:
         require_sentence_tensor((~valid | (names[at] == rows)).all(), 'missing basic percept in sentence bank')
         return torch.where(valid[..., None], codes_table[at], 0.)
 
+    @property
+    def state(self):
+        """The first lane of each muxed wire holds its evidence value."""
+        if self.table is not None and self.table.ndim == 3 and has_state(self.table, self.width):
+            return state_of(self.table, self.width)[..., 0]
+        from FieldLogic import node_state
+        return node_state(_observed(self.activity)) * (self.span[..., 1:] > self.span[..., :1])
+
     def _with_table(self, table, read_basis=None, *, tensor_rows=False):
         """Shallow copy updating ``table`` and ``read_basis`` without re-running
         ``__post_init__`` (avoiding ``len(self.rows)`` Dynamo guards)."""
@@ -316,26 +326,42 @@ def when_of(table, width):
     return wires_of(table, width)[..., start:start + WHEN_WIRES, :]
 
 
+def _observed(activity):
+    # A silent occurrence supplies no evidence against itself.
+    return torch.stack((activity, torch.zeros_like(activity)), -1)
+
+
+def _sensory_wires(activity, attention, real):
+    """Keep the OA pair separate from the two offered attention wires."""
+    mask = real[..., None, None]
+    if attention.shape[-2] == STATE_WIRES:
+        return attention * mask
+    if attention.shape[-2] != 2:
+        raise ValueError('expected an attention pair or a four-place state')
+    observed = _observed(activity.to(attention))
+    return torch.cat((torch.stack((observed, 1 - observed), -1), attention), -2) * mask
+
+
 def muxed_with_state(what, wires, state_wires):
-    """Append the 2-wire ``.phase`` channel on its two lanes after ``where`` and ``when``."""
+    """Append the four-place ``.state`` channel on its two lanes after ``where`` and ``when``."""
     return torch.cat((muxed(what, wires), state_wires.flatten(-2)), -1)
 
 
 def state_of(table, width):
-    """Extract the ``.phase`` 2-wire quadrature channel ``[..., PHASE_WIRES, 2]``."""
+    """Extract the four muxed evidence wires ``[..., STATE_WIRES, 2]``."""
     wires = wires_of(table, width)
     start = location_width(table, width) + WHEN_WIRES
-    if wires.shape[-2] < start + PHASE_WIRES:
+    if wires.shape[-2] < start + STATE_WIRES:
         raise ValueError(
             f"table carries {wires.shape[-2]} wire pairs after width {width}; "
-            f"expected at least {start + PHASE_WIRES} for .phase"
+            f"expected at least {start + STATE_WIRES} for .state"
         )
-    return wires[..., start:start + PHASE_WIRES, :]
+    return wires[..., start:start + STATE_WIRES, :]
 
 
 def has_state(table, width):
-    """Whether ``table`` carries the trailing ``.phase`` wire pair modality."""
-    return wires_of(table, width).shape[-2] >= location_width(table, width) + WHEN_WIRES + PHASE_WIRES
+    """Whether ``table`` carries the four trailing ``.state`` wires."""
+    return table.ndim >= 2 and table.size(-1) >= width + 2 * (location_width(table, width) + WHEN_WIRES + STATE_WIRES)
 
 
 def stamp_bank_state(bank, state_pair, *, basic=None, for_read=False):
@@ -347,21 +373,19 @@ def stamp_bank_state(bank, state_pair, *, basic=None, for_read=False):
     s = state_pair.to(table).clamp(0.0, 1.0)
     if s.ndim == 2:
         s = s[:, None, :].expand(-1, table.shape[1], -1)
-    if s.shape[-1] != PHASE_WIRES:
-        if s.shape[-1] < PHASE_WIRES:
-            s = F.pad(s, (0, PHASE_WIRES - s.shape[-1]))
-        else:
-            s = s[..., :PHASE_WIRES]
-    s_lanes = torch.stack((s, 1.0 - s), dim=-1) * real[..., None, None]
-    tail = s_lanes.flatten(-2)
+    if s.shape[-1] != 2:
+        raise ValueError('focused attention requires two evidence values')
+    offered = torch.stack((s, 1. - s), -1) * real[..., None, None]
     had_state = has_state(table, bank.width)
     if had_state:
-        prefix_cols = bank.width + 2 * (location_width(table, bank.width) + WHEN_WIRES)
-        new_table = torch.cat((table[..., :prefix_cols], tail), dim=-1)
+        observed = state_of(table, bank.width)[..., :2, :]
+        s_lanes = torch.cat((observed, offered), -2)
     else:
-        new_table = torch.cat((table, tail), dim=-1)
+        s_lanes = _sensory_wires(bank.activity, offered, real)
+    prefix_cols = bank.width + 2 * (location_width(table, bank.width) + WHEN_WIRES)
+    new_table = torch.cat((table[..., :prefix_cols], s_lanes.flatten(-2)), -1)
     if for_read and bank.cortex is not None:
-        # A pump's .phase changes on every descent. Only re-evaluate that factor.
+        # A pump's .state changes on every descent. Only re-evaluate that factor.
         content, live, read = bank.cortex
         sf = field_factor(s_lanes, basic._state_entries(bank.row_ids, table))
         out = bank._with_table(new_table, tensor_rows=torch.compiler.is_compiling())
@@ -881,6 +905,13 @@ class PlaceEntries(nn.Module):
                    for name in names if getattr(self, name) is not None)
 
     def _load_from_state_dict(self, state, prefix, *args, **kwargs):
+        # Stored parameters group positive wires first, then complements.
+        # Old salience entries belong to FA. Leave OA unconstrained.
+        for name in ('state_entries', 'state_begun'):
+            old = state.get(prefix + name)
+            if (self.state_entries is not None and self.state_entries.shape[1] == 2 * STATE_WIRES
+                    and old is not None and old.ndim == 2 and old.shape[1] == 4):
+                state[prefix + name] = F.pad(old.unflatten(1, (2, 2)), (2, 0)).flatten(1)
         for name in self.NAMES:
             if getattr(self, name) is not None:
                 state.setdefault(prefix + name, getattr(self, name).detach().clone())
@@ -1084,7 +1115,7 @@ class BasicPercepts(nn.Module):
                              persistent=False)
         object.__setattr__(self, 'entries', PlaceEntries(
             self.capacity, self.width if self.full else 0, place_cap if self.full else 0,
-            state_wires=PHASE_WIRES if (self.parallel_state or self.open_state_attention) else 0))
+            state_wires=STATE_WIRES if (self.parallel_state or self.open_state_attention) else 0))
 
     @property
     def where_entries(self):
@@ -1696,11 +1727,11 @@ class BasicPercepts(nn.Module):
         return lanes(self.where_entries, WHERE_WIRES), lanes(self.when_entries, WHEN_WIRES)
 
     def _state_entries(self, rows, like):
-        """Each row's ``.phase`` entries ``[R, PHASE_WIRES, 2]``, read at zero or above."""
+        """Each row's ``.state`` entries ``[R, STATE_WIRES, 2]``, read at zero or above."""
         index = (rows.to(device=self.state_entries.device, dtype=torch.long) if torch.is_tensor(rows)
                  else torch.as_tensor(list(rows), dtype=torch.long, device=self.state_entries.device))
         return held_entries(self.state_entries.index_select(0, index)).to(like).reshape(
-            -1, 2, PHASE_WIRES).transpose(1, 2)
+            -1, 2, STATE_WIRES).transpose(1, 2)
 
     def set_state_entry(self, row, state_value, state_encoding=None):
         """Bind basic percept ``row`` to modal ``state_value`` in ``[0, 1]`` on the first Pi."""
@@ -1711,7 +1742,7 @@ class BasicPercepts(nn.Module):
             state_encoding = StateEncoding()
         value = torch.as_tensor(state_value, device=self.state_entries.device, dtype=self.state_entries.dtype)
         code = state_encoding.encode(value).to(device=self.state_entries.device, dtype=self.state_entries.dtype)
-        self.entries.begin('state_entries', int(row), torch.cat((code, 1. - code), -1))
+        self.entries.begin('state_entries', int(row), F.pad(torch.stack((code, 1. - code)), (2, 0)).flatten())
         self.revision += 1
 
     def set_state_use_entry(self, row, sought, avoided):
@@ -1723,17 +1754,13 @@ class BasicPercepts(nn.Module):
             device=self.state_entries.device,
             dtype=self.state_entries.dtype,
         ).clamp(0.0, 1.0)
-        if code.numel() < PHASE_WIRES:
-            code = F.pad(code, (0, PHASE_WIRES - code.numel()))
-        else:
-            code = code[:PHASE_WIRES]
-        self.entries.begin('state_entries', int(row), torch.cat((code, 1. - code), -1))
+        self.entries.begin('state_entries', int(row), F.pad(torch.stack((code, 1. - code)), (2, 0)).flatten())
         self.revision += 1
 
     def place_factor(self, table, rows):
         """Each row's learned entries read at each attended percept of
         ``table`` ``[B, A, columns]`` (:func:`muxed`), ``[rows, B, A]``: the product of
-        :func:`field_factor` on the where, on the when, and (when enabled) on the ``.phase``.
+        :func:`field_factor` on the where, on the when, and (when enabled) on the ``.state``.
         One at the place whose wires are the row's entries, falling as they differ, and one
         everywhere on a field whose entries are at nothing. The what is
         read by :func:`held_at`."""
@@ -1745,7 +1772,7 @@ class BasicPercepts(nn.Module):
         return factor
 
     def state_share(self, table, rows):
-        """Each row's share on the ``.phase`` wires of each attended percept."""
+        """Each row's share on the ``.state`` wires of each attended percept."""
         if self.state_entries is None or not has_state(table, self.width):
             return table.new_zeros(len(rows), *table.shape[:2])
         return field_share(state_of(table, self.width), self._state_entries(rows, table))
@@ -1757,7 +1784,7 @@ class BasicPercepts(nn.Module):
         their two lanes, on every wire (a row with no entries there, a
         value's, at every place; a place's row whose cone is one place, at
         that place alone), and nothing elsewhere; times its entries on the
-        ``.when`` and (when enabled) ``.phase``, read as :meth:`place_factor` reads them."""
+        ``.when`` and (when enabled) ``.state``, read as :meth:`place_factor` reads them."""
         rows, table = list(bank.rows), bank.table
         where, when = self._entries(rows, table)
         w, t = where_of(table, self.width), when_of(table, self.width)
@@ -2972,7 +2999,7 @@ class BasicPercepts(nn.Module):
             from Spaces import StateEncoding, state_ordinates
             enc = StateEncoding() if state_encoding is None else state_encoding
             state_tensor = None if state_opt is None else torch.as_tensor(state_opt, device=what.device)
-            if state_tensor is not None and state_tensor.ndim == 4 and state_tensor.shape[-2:] == (PHASE_WIRES, 2):
+            if state_tensor is not None and state_tensor.ndim == 4 and state_tensor.shape[-2:] == (STATE_WIRES, 2):
                 s_lanes = state_tensor.to(what) * real[..., None, None]
             elif state_tensor is not None and state_tensor.ndim == 2:
                 s_wires = enc.encode(state_tensor.to(what)).to(what)
@@ -3005,8 +3032,9 @@ class BasicPercepts(nn.Module):
                     s_wires = enc.encode(ords).to(what).repeat(real.shape[1] // W_s, 1)[None].expand(
                         spans.shape[0], -1, -1)
                 else:
-                    s_wires = what.new_empty(spans.shape[0], 0, PHASE_WIRES)
+                    s_wires = what.new_empty(spans.shape[0], 0, 2)
                 s_lanes = torch.stack((s_wires, 1 - s_wires), -1) * real[..., None, None]
+            s_lanes = _sensory_wires(real & observed, s_lanes, real)
             table = muxed_with_state(what * real[..., None], torch.cat((lanes(wires), lanes(ticks)), -2), s_lanes)
         activity = (real & observed).to(dtype)
         when_band = None if when_encoding is None else when_encoding.encode(when[..., 0])
@@ -3087,7 +3115,7 @@ class BasicPercepts(nn.Module):
     def sensory_cache(self, bank):
         """A walk-local view of fixed sensory drives, before attention and coverage.
 
-        Preserve the separate live location factor so stamping .phase leaves
+        Preserve the separate live location factor so stamping .state leaves
         multiplication order and the registry gradient intact. Explicit state
         tables require a fresh read when their stamped state is replaced.
         """
@@ -3124,14 +3152,16 @@ class BasicPercepts(nn.Module):
             inside = (start >= lo[:, None]) & (end <= hi[:, None]) & (end > start)
             aperture = torch.where((hi > lo)[:, None], inside, True)[..., None]
             location = aperture if location is None else location * aperture
-        events = occurrence_gate(field.events, tick.expectation, location, tick.beta, two_way=tick.prediction is not None)
+        events, focus = occurrence_gate(field.events, tick.expectation, location, tick.beta,
+                                        two_way=tick.prediction is not None, return_focus=True)
         # Containment alone must not turn a union of parts into a new identity.
         # Only a witnessed row of this extent can be a native motor address.
         extent = bank.span[..., 1] - bank.span[..., 0]
         native = (bank.native_width[:, None, None] == extent[None]) & (extent > 0)[None]
         support = events * native[..., None]
         wires = region_of(bank.table, bank.width)[..., 0]
-        field = replace(field, values=events, events=support, shared_instant=bank.shared_instant)
+        field = replace(field, values=events, events=support, perception=field.values,
+                        attention=focus, shared_instant=bank.shared_instant)
         return tick._replace(percepts=field, wires=wires)
 
     def read_bank(self, bank, activity=None, look=None, *, fixation=None, located=False):
@@ -3303,6 +3333,10 @@ class BasicPercepts(nn.Module):
             slot = torch.where(token >= 0, token, K)
             out = x.new_zeros(x.shape[0], x.shape[1], K + 1, 2)
             return out.scatter_reduce(2, slot[None, ..., None].expand_as(x), x, 'amax')[:, :, :K]
+        attention = None
+        if has_state(look.table, bank.width):
+            focus = state_of(look.table, bank.width)[None, ..., 2:, 0]
+            attention = focus if located else by_reading(focus)
         B, A = presence.shape
         if cortex is not None or basis is not None or rows:
             if cortex is not None:
@@ -3345,7 +3379,7 @@ class BasicPercepts(nn.Module):
                     events = torch.stack(lanes)
             if located:
                 return PerceptField(bank.row_keys, events, events, look.span, where, when,
-                                    when_band=band, reading=token, index=look.index,
+                                    when_band=band, reading=token, index=look.index, attention=attention,
                                     row_tensor=bank.row_ids, codes=self._content_codes(bank))
             if self.full:
                 values = self.read_where(by_reading(events), rows, where_meta=where_meta)
@@ -3371,7 +3405,7 @@ class BasicPercepts(nn.Module):
             row_keys = bank.row_keys if getattr(bank, 'row_keys', None) is not None else tuple(('bp', row) for row in rows)
         return PerceptField(row_keys, values, events, look.span,
             where, when, None, band, boundaries, None, token, look.index, scope is not None,
-            row_tensor=getattr(bank, 'row_ids', None), codes=self._content_codes(bank))
+            row_tensor=getattr(bank, 'row_ids', None), codes=self._content_codes(bank), attention=attention)
 
     def intensity_what(self, values):
         """Look up intensity codes without admitting a new level.
@@ -3417,11 +3451,12 @@ class BasicPercepts(nn.Module):
             from Spaces import StateEncoding
             enc = StateEncoding() if state_encoding is None else state_encoding
             state_val = what.new_zeros(B, A) if state is None else torch.as_tensor(state, device=what.device, dtype=what.dtype)
-            if state_val.ndim == 4 and state_val.shape[-2:] == (PHASE_WIRES, 2):
+            if state_val.ndim == 4 and state_val.shape[-2:] == (STATE_WIRES, 2):
                 s_lanes = state_val * real[..., None, None]
             else:
                 s_wires = enc.encode(state_val).to(what)
                 s_lanes = lanes(s_wires)
+            s_lanes = _sensory_wires(real, s_lanes, real)
             table = muxed_with_state(what, wire_lanes, s_lanes)
         bracket = torch.stack((places[:, 0, 0], places[:, -1, 1]), -1)
         where = torch.cat((places, bracket[:, None]), 1)

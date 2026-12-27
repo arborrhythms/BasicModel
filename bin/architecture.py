@@ -43,8 +43,6 @@ POINT_WIRES = AXIS_WIRES * WHERE_AXES
 WHERE_WIRES = 2 * POINT_WIRES
 #: The width of the `.when` band.
 WHEN_WIRES = 4
-#: Wordline phase remains a two-coordinate quadrature.
-PHASE_WIRES = 2
 #: Node `.state`: perception (t,f), attention (t,f).
 STATE_WIRES = NODE_STATE_WIRES = 4
 

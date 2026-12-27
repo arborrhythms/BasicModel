@@ -198,7 +198,7 @@ class EntryRead:
         where = point.new_zeros(WHERE_WIRES) if self.when_start is None or self.when_start < WHERE_WIRES else point[self.when_start-WHERE_WIRES:self.when_start]
         state,index = chunks.deposit(state,point.expand(state[0].shape[0],-1),gate,
             refs=refs,order=frame['order'],identity=identity,where=where,when=when,
-            truth=frame['evidence'])
+            perception=frame['evidence'])
         if int(index[stream]) < 0:
             missing.append('stm_tree_full')
             return tuple(dict.fromkeys(missing))

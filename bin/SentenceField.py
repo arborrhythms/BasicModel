@@ -81,7 +81,7 @@ def primed(owner, field, *, prepared_prime=None):
     streams = torch.arange(rows_at.shape[1], device=rows_at.device)[None]
     at = after[rows_at.clamp(0, V - 1), streams]                              # [S, B, readings, 2]
     evidence = torch.where(seated[..., None, None], at, field.evidence * occupied)
-    return field.with_changes(evidence=evidence, primed=after)
+    return field.focused(evidence, primed=after)
 
 
 def observe_field(model, sid, a0):
