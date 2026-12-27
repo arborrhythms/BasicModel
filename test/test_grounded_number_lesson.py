@@ -4,17 +4,24 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from ImagePercepts import observed_atom
 from verify_number_naming import clean_controls
 
 
-def test_one_object_has_its_native_row_and_several_or_none_have_no_one():
-    # One intensity modality: an observed zero is a pixel seen dark, with a
-    # native row like any other; an absent input, or several objects, give
-    # no one row.
-    model = SimpleNamespace(_intensity_present={0: ({'percept': 2},), 1: ({'percept': 4},),
-                                                2: ({'percept': 1}, {'percept': 3})})
-    assert [observed_atom(model, i) for i in range(4)] == [2, 4, None, None]
+def test_the_attended_thing_is_the_one_at_the_place_attention_took():
+    # The things of an opening differ in where they are. An observed zero is
+    # a pixel seen dark, with a native row like any other. Among several the
+    # one attended is the one at the place attention took; with no place
+    # taken, or no thing, there is none.
+    from PerceptCollections import attended, hold, things
+    model = SimpleNamespace()
+    hold(model, {0: ({'percept': 2, 'where': 5},), 1: ({'percept': 4, 'where': 5},),
+                 2: ({'percept': 1, 'where': 5}, {'percept': 3, 'where': 9})},
+         attended={0: 5, 2: 9})
+    assert [len(things(model, i)) for i in range(4)] == [1, 1, 2, 0]
+    assert [None if (thing := attended(model, i)) is None else thing['percept']
+            for i in range(4)] == [2, None, 3, None]
+    hold(model)
+    assert things(model, 0) == () and attended(model, 0) is None
 
 
 def test_novel_admission_during_assessment_fails_the_control():
@@ -29,6 +36,7 @@ def test_explicit_grounding_survives_sleep_and_reload(tmp_path):
     from probe_concept_movement import student
     from SyntheticMath import Example
     from pretrain_to_age import teach, save_checkpoint
+    from PerceptCollections import members
     cases = [Example('paired word and feeling', dict(text=name, scalar=value), None)
              for name, value in [('oak', 0.), ('elm', .5)]]
     config = 'data/MM_early.xml'
@@ -42,7 +50,10 @@ def test_explicit_grounding_survives_sleep_and_reload(tmp_path):
             word = owner.interpret.word_for_form(case.text['text'])
             obj, = owner.definitions.objects(word)
             assert owner.definitions.words(obj) == (word,)
-            row, = owner.concept_percepts(owner.symbol_seat(obj))
+            # The feeling the object was witnessed as: sleep grounds a name
+            # in an existing symbol and its MTM binding (449bc241eb), and
+            # brings no new concept for it.
+            row, = members(owner, obj)
             rows.append(row)
         # Zero is the first level of the alphabet, a value's row like the
         # other; each is given back as the level it fell to.
@@ -54,7 +65,10 @@ def test_explicit_grounding_survives_sleep_and_reload(tmp_path):
         return rows
 
     try:
-        for _ in range(2):
+        # A word is a unit of the stem once its form has recurred as often
+        # as the stem asks of any form (``chunkPromotionThreshold``); sleep
+        # names the feeling it was witnessed with only then.
+        for _ in range(model.perceptualSpace.chunk_promotion_threshold):
             teach(model, cases, None)
         expected = check()
         save_checkpoint(model, path)

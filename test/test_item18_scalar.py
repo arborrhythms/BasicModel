@@ -1,4 +1,5 @@
 """Scalar observations, explicitly declared collections and native references."""
+from sensory_fixtures import chart, charted_lessons
 import json
 from pathlib import Path
 import torch
@@ -13,7 +14,7 @@ def test_scalar_boxes_separate_observations_from_native_definitions(tmp_path,mon
     from ImagePercepts import code,level,observe,reconstruct
     model = _tiny_canonical_model(tmp_path,monkeypatch,batch_size=1)
     owner,store = model._concept_owner(),model.symbolSpace.ltm_store
-    lesson = json.loads(Path('data/scalar_lessons.json').read_text())
+    lesson = charted_lessons()
     words={}
     for item in lesson['lessons']:
         text = item['text']
@@ -56,7 +57,7 @@ def test_scalar_boxes_separate_observations_from_native_definitions(tmp_path,mon
     assert len(set(objects))==3
     assert not known(owner, words['unfelt'])
     assert reconstruct(owner,value=0.)==()
-    assert reconstruct(owner,value=1.5)==()
+    assert reconstruct(owner,value=chart(1.5))==()
 
 
 def test_scalar_joins_the_actual_glance_in_its_modality_range(tmp_path,monkeypatch,eager_reading):
@@ -75,14 +76,14 @@ def test_scalar_joins_the_actual_glance_in_its_modality_range(tmp_path,monkeypat
         assert scene in [tuple(span) for span in field.where[0].tolist()]
         assert tuple(field.where[0,-1].tolist()) == (0, scene[1])
         owner = model._concept_owner()
-        percept = model._intensity_present[0][0]['percept']
+        percept = model._opening_things[0][0]['percept']
         assert owner.basic_percepts.occurrences[percept][1]
         current, _ = owner._delay_state('percept')
         # Present, to the share of the opening's readings that hold it (the
         # pixel's own and the joint one), and nothing against.
         assert float(current[percept, 0, 0]) > 0 and float(current[percept, 0, 1]) == 0
-        assert model._intensity_present[0][0]['occurrence'] == ('bp', percept)
-        assert model._intensity_present[0][0]['candidate'] in model._concept_owner().mtm.entries
+        assert model._opening_things[0][0]['occurrence'] == ('bp', percept)
+        assert model._opening_things[0][0]['candidate'] in model._concept_owner().mtm.entries
         tick = int(field.when[0, 0, 0])
         assert tick >= 37
         assert field.when[0, -1].tolist() == [tick, tick + 1]
@@ -97,7 +98,7 @@ def test_scalar_perception_keeps_percept_and_concept_references(tmp_path,monkeyp
     model=_tiny_canonical_model(tmp_path,monkeypatch,batch_size=1)
     model._tensor_peer_while_eager=True
     owner,store=model._concept_owner(),model.symbolSpace.ltm_store
-    lesson=json.loads(Path('data/scalar_lessons.json').read_text())
+    lesson=charted_lessons()
     for item in lesson['lessons']:
         raw=item['text'].encode()
         word,*_=recurrent_interpretation(owner, model.perceptualSpace.percept_store.spell_out(raw),
@@ -115,7 +116,7 @@ def test_scalar_perception_keeps_percept_and_concept_references(tmp_path,monkeyp
             assert decode(owner,field)[0]['words']==(item['text'],)
             # Native question recognition is deferred to compose_extend (§3.17).
             # Retain the membership and distinct-reference contract here.
-            reference = model._intensity_present[0][0]['occurrence']
+            reference = model._opening_things[0][0]['occurrence']
             assert reference[0] == 'bp'
             from PerceptCollections import objects as known
             word = owner.interpret.word_for_form(item['text'])

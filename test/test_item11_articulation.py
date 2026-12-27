@@ -45,7 +45,9 @@ def test_unread_word_has_no_motor_shortcut_and_only_its_own_stroke_spends_it():
     with torch.no_grad():
         model.outputSpace.motor_network.selection[0, 0] = .002
     cues = torch.tensor([[10], [-1]])
-    model.inputSpace._scene_value_reading = torch.tensor([[-1], [3]]), None
+    # The second row's opening holds one thing, at its place.
+    from PerceptCollections import hold
+    hold(model, {1: (dict(percept=3, where=0),)})
     path = opening(model, cues, cues >= 0)
     assert path.sensory.tolist() == [[False], [True]]
     activity = path.with_reading(torch.zeros_like(path.live)).activity(torch.zeros(4, 2))

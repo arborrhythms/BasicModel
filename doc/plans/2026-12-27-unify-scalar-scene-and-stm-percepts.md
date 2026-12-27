@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-27  
 **Milestone:** Item 0.5 (prerequisite for distracted noun tracking and regular `verb` at `1.80`)  
-**Status:** Phases 1 and 3 built, Phase 2 built in part, on branch `claude/unify-scalar-scene-stm-percepts` (2026-12-27). See "Implementation record" at the end for what is and is not built.
+**Status:** Phases 1, 2 and 3 built on branch `claude/unify-scalar-scene-stm-percepts`, rebased on `de0a8a7d02` (2026-12-27). One link is not built: a scene's object as an operand of a parse of words. See "Implementation record" at the end.
 
 ---
 
@@ -141,20 +141,25 @@ Today, [`BasicPercepts.read_bank()`](../../bin/BasicPercepts.py#L3209-L3295) con
 
 ## Implementation record (Claude, 2026-12-27)
 
+Rebased on `de0a8a7d02` (the native `Animus` battery) and unified with its scene path: the open field is what a row with a scene understands (`Models.py`, `understanding_field = record.open_field`), its scene units are staged beside word forms by [SentenceAttends.py](../../bin/SentenceAttends.py), and the looked-at one is deposited in STM with its `where` ([Attention.py](../../bin/Attention.py)). The branch's own second publication of the field was removed.
+
 **Built.**
 
-- **Phase 1.** `dict(text=..., scalar=v)` is a scene of one pixel at the box's first place (`InputSpace.scalar_pixel`): linear for `0 <= v <= 1`, `feeling(v)` for `v > 1`. A model with no declared `sceneShape` has a `scene` range of one place at the address the `scalar` range had, so every other range keeps its addresses. `bin/ScalarPercepts.py`, `InputSpace._scalar_values`, `BasicPercepts.perceive_value` and the `'scalar'` slice are gone; what named an intensity's object lives in [ImagePercepts.py](../../bin/ImagePercepts.py) for any image.
-- **Phase 2 (field and objects).** A row with a scene and no parse publishes what its opening read (`Extension.understand`, `Models.py`), so `conceptualSpace.subspace` is no longer a 0-row field. `GroundedSequence.observed_objects` gives every recognized object of a row with its `(where, when)`; `observed` gives the one cue only where the image has one object.
-- **Phase 3.** A row with words and a scene has one more reading, last, holding both modalities' percepts at the opening's `when`, over the bracket from the words to the scene ([BasicPercepts.py](../../bin/BasicPercepts.py) `read_bank`, [ImagePercepts.py](../../bin/ImagePercepts.py)). Order zero reads it as any reading. `put_back` / `charge` take single places inside the scene's box only, so it gives nothing back there ([test_cross_modal_reading.py](../../test/test_cross_modal_reading.py)).
+- **Phase 1.** `dict(text=..., scalar=v)` is a scene of one pixel at the box's first place (`InputSpace.scalar_pixel`), linear on `[0, 1]`. A value outside `[0, 1]` is refused there and in `ImagePercepts.level`; a caller with a number above 1 charts it with `NumericPercepts.feeling()` first (tests: `sensory_fixtures.chart`). A model with no declared `sceneShape` has a `scene` range of one place at the address the `scalar` range had. `bin/ScalarPercepts.py`, `InputSpace._scalar_values`, `BasicPercepts.perceive_value` and the `'scalar'` slice are gone.
+- **Intensity mereology.** `BasicPercepts.part(lesser, greater)`: an intensity is the segment from the anchor 0 to itself, so `.3` is a part of `.6` and not the reverse ([test_intensity_mereology.py](../../test/test_intensity_mereology.py)). It reads the rows' own codes: the parts half (`value_code`, the bins at or below the level) and the segment each holds (`segment_whole`).
+- **Phase 2.** A batch that carries an image opens its walk with no word (`ModelAttention.stage_input` no longer returns at `W == 0`), so a scene alone is attended and reaches STM. The things of an opening are kept once, for any modality, with their places (`PerceptCollections.hold` / `things`), and the one attention took is marked after the walk (`ImagePercepts.look`, `PerceptCollections.attended`): the thing whose place the newest STM chunk holds, else the one the open field reads strictly most strongly. `alone()`, `observed_atom()` and `_intensity_present` are gone. A word is said with the attended thing (`ImagePercepts.commit`, `GroundedSequence.attend` / `keep` / `observed`); every thing answers its handle, is offered as a referent and is named in the order of its place (`GroundedSequence.binding`, `ReferenceClose`, `Articulation`).
+- **Phase 3.** A row with words and a scene has one more reading, last, holding both modalities' percepts at the opening's `when`, over the bracket from the words to the scene. Order zero reads it as any reading; `put_back` / `charge` take single places inside the scene's box only ([test_cross_modal_reading.py](../../test/test_cross_modal_reading.py)).
 
-**Not built.**
+**Not built, and why.**
 
-- **Phase 2, attention.** `ModelAttention` still returns at `W == 0`, and pixel/thing chunks are not staged into the attentional unit buffer beside word forms. Scene percepts reach the field, the percept delay and MTM, not the attention buffer.
+- **A scene's object as an operand of a parse of words.** In a row that has words, the attended scene object is not deposited in STM (`Models.direct_leaf`): the parse's journal names operands by word occurrence (`ParseForest`), a spatial leaf has no such reference, and an operator that took one raised `KeyError: (0, 0)`. Such a row keeps its scene in the field, the percept delay and MTM. The missing link is a journal reference for a spatial leaf.
+- **Stored wholes of an intensity are not cumulative.** `value_whole` stays one bit at the level's group (rule 55 reads a collection's range from its members' groups; `bare` and `bin_of` read that one bit). Inclusion is carried by the parts half and by `segment_whole`, which `part` reads.
 
 **Poor or limited results, recorded as they are.**
 
-- Felix and Ciao read non-zero in `_concept_activations` on every probe frame, but softly (about 0.03 of a normalized field of 192 concepts) and not selectively by place: those objects are concepts of type `object`, not percept collections, so their crisp recognition comes from MTM (`observed_objects`), not from the Sigma reading.
+- With several equal, unnamed things and a word, attention takes none of them and the word is kept with none (no cross-situational learner decides between them). The noun-tracking probe's two-object frames do get a cue: the more active of the two (Ciao), not both.
+- Felix and Ciao read non-zero in `_concept_activations` on every probe frame, but softly (about 0.03 of a normalized field of 192 concepts) and not selectively by place.
 - The joint reading gives order zero co-activation; nothing yet learns a word-object Pi conjunction from it, and naming still goes through `owner.definitions` / `PerceptCollections`.
-- The linear-below-1, charted-above-1 contract is not monotonic across 1: `1.0` is the top level and `2.0` charts to about `0.52`. Tests that used `1, 2, 3, 4` as one number line were restated with intensities inside `[0, 1]`. A number above 1 is kept to the nearest of 256 levels in chart space.
-- `alone()` (one object of an image) remains where a word said with an image names its object; with several objects the saying names none. This is the remaining single-object case.
-- Two tests fail on `origin/main` and still fail: `test_grounded_number_lesson.py::test_explicit_grounding_survives_sleep_and_reload` and `test_item18_perceptual_scalar.py::test_repeated_scalar_observations_keep_evidence_without_admission_after_open_read`.
+- A number above 1 is kept to the nearest of 256 levels in chart space.
+- The two tests that failed on `origin/main` were stale against `main`, not against this branch: `test_repeated_scalar_observations_...` injected the attended unit in a shape `GroundedSequence.units` no longer reads, and `test_explicit_grounding_...` taught two rounds where the stem admits a form on its third sighting (`chunkPromotionThreshold` is 3 in `data/model.xml`) and read the object's percept from `brought`, where 449bc241eb grounds a name in an existing symbol and its MTM binding (`PerceptCollections.members`). Both now pass.
+- `test_item13_reciprocal_naming.py` fails on `origin/main` (3 tests) and on this branch (2): its intensity lesson reaches `LocalLearning.numeric_target` with no index.

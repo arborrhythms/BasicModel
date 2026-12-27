@@ -142,7 +142,7 @@ def opening(model, concepts, live):
     origins = {}
     for atom, seat in owner._concept_allocator.brought.items():
         origins[seat] = atom if seat not in origins else None
-    from ImagePercepts import observed_atom
+    from PerceptCollections import things
     table = []
     for word in sorted(owner._word_definition_ids()):
         seat = owner.symbol_seat(word)
@@ -164,17 +164,19 @@ def opening(model, concepts, live):
     where = torch.searchsorted(labels, ids.contiguous()).clamp_max(len(table) - 1)
     valid = labels[where] == ids
     sensory = torch.zeros_like(valid)
-    if getattr(model, '_intensity_present', None):
-        # Read the admitted intensity percept of the row's one object,
-        # wherever in the box it lies and whatever else the box holds no
-        # object of. No grader or raw pixel value is available to the motor
-        # network.
-        atoms = [observed_atom(model, b) for b in range(len(ids))]
-        seen = ids.new_tensor([a if a is not None else -1 for a in atoms])[:, None]
-        match = (seen == catalog[:, 3]) & (seen >= 0)
-        sensory = match.any(-1, keepdim=True) & ~live.any(-1, keepdim=True)
-        sensory = sensory & (torch.arange(ids.shape[1], device=ids.device) == 0)
-        where = torch.where(sensory, match.long().argmax(-1, keepdim=True), where)
+    if getattr(model, '_opening_things', None):
+        # Read the admitted percept of each of the row's things, in the
+        # order of their places: the row's answer names them one after
+        # another, however many there are. No grader or raw pixel value is
+        # available to the motor network.
+        seen = torch.full_like(ids, -1)
+        for b in range(len(ids)):
+            found = sorted(things(model, b), key=lambda thing: thing['where'])[:ids.shape[1]]
+            if found:
+                seen[b, :len(found)] = ids.new_tensor([thing['percept'] for thing in found])
+        match = (seen[..., None] == catalog[:, 3]) & (seen[..., None] >= 0)
+        sensory = match.any(-1) & ~live.any(-1, keepdim=True)
+        where = torch.where(sensory, match.long().argmax(-1), where)
         valid = valid | sensory
     selected = catalog[where]
     direct, context = motor.selection[selected[..., 1]].unbind(-1)

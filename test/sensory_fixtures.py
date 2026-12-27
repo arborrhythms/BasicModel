@@ -40,3 +40,23 @@ def declare_collection(owner, word, percept, *, obj=None):
         ties(owner).origin[obj] = word
     assert owner.interpret.define(word, obj)
     return obj
+
+
+def chart(number):
+    """A number charted onto 0..1 before it is perceived
+    (``NumericPercepts.feeling``): the scene takes intensities only."""
+    import torch
+    from NumericPercepts import feeling
+    return float(feeling(torch.tensor(float(number), dtype=torch.float64, device='cpu')))
+
+
+def charted_lessons(path='data/scalar_lessons.json'):
+    """The scalar lessons with each number charted onto 0..1."""
+    import json
+    from pathlib import Path
+    lesson = json.loads(Path(path).read_text())
+    for item in lesson['lessons']:
+        if item['scalar'] is not None:
+            item['scalar'] = chart(item['scalar'])
+    lesson['untrained_values'] = [chart(value) for value in lesson['untrained_values']]
+    return lesson

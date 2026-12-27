@@ -1,4 +1,5 @@
 """Perceptual bounds and the common order-zero collection reader (§13.1)."""
+from sensory_fixtures import chart, charted_lessons
 import inspect
 from pathlib import Path
 import pytest
@@ -19,10 +20,10 @@ def test_shared_value_does_not_mix_two_words_definition_views(named_scalar_model
     words = [recurrent_interpretation(owner, native.spell_out(form.encode()),
         model.wholeSpace.property_rows_for_bytes(form), key=form)[0]
         for form in ('epsilon', 'zeta')]
-    reference = ('bp', perceive(owner, 4.))
+    reference = ('bp', perceive(owner, chart(4.)))
     for _ in range(6):
         for word in words:
-            assert observe(owner, word, 4., reference, stream=0) is None
+            assert observe(owner, word, chart(4.), reference, stream=0) is None
         assert all(not objects(owner, word) for word in words)
     # An explicitly supplied shared object still has independent testimony.
     from sensory_fixtures import declare_collection
@@ -30,7 +31,7 @@ def test_shared_value_does_not_mix_two_words_definition_views(named_scalar_model
     declare_collection(owner, words[1], reference[1], obj=obj)
     for _ in range(6):
         for word in words:
-            assert observe(owner, word, 4., reference, stream=0) == obj
+            assert observe(owner, word, chart(4.), reference, stream=0) == obj
     identities = [objects(owner, word)[0] for word in words]
     assert len(set(identities)) == 1
     from WordTies import ties
@@ -43,8 +44,8 @@ def test_basic_percept_reference_reads_without_a_concept_annotation(named_scalar
     from MemberRead import read
     model, _ = named_scalar_model
     owner = model._concept_owner()
-    reference = ('bp', perceive(owner, 4.))
-    torch.testing.assert_close(read(owner, reference), code(owner, 4.))
+    reference = ('bp', perceive(owner, chart(4.)))
+    torch.testing.assert_close(read(owner, reference), code(owner, chart(4.)))
 
 
 def test_scalar_object_collects_value_bounded_basic_percepts(named_scalar_model):
@@ -151,17 +152,17 @@ def test_value_percepts_use_the_basic_checkpoint_and_shared_retirement(named_sca
     model, objects = named_scalar_model
     owner = model._concept_owner()
     basic = owner.basic_percepts
-    before = tuple(reconstruct(owner, value=value) for value in (1., 2., 4.))
+    before = tuple(reconstruct(owner, value=value) for value in (1., chart(2.), chart(4.)))
     saved = copy.deepcopy(basic.state_dict())
     basic.value_codes.zero_()
     basic.value_count.zero_()
     basic.index.clear()
     basic.load_state_dict(saved)
-    assert tuple(reconstruct(owner, value=value) for value in (1., 2., 4.)) == before
+    assert tuple(reconstruct(owner, value=value) for value in (1., chart(2.), chart(4.))) == before
     owner._concept_allocator.retired.add(objects['alpha'])
     # Both words are tied to the one object: retired, it names neither.
     assert reconstruct(owner, value=1.) == ()
-    assert reconstruct(owner, value=2.) == ('gamma',)
+    assert reconstruct(owner, value=chart(2.)) == ('gamma',)
 
 
 def test_text_uses_the_same_percept_collection_reader(named_scalar_model, monkeypatch):
@@ -203,12 +204,12 @@ def test_known_percept_reference_without_an_event_row(named_scalar_model):
     native = model.perceptualSpace.percept_store
     word, *_ = recurrent_interpretation(owner, native.spell_out(b'delta'),
         model.wholeSpace.property_rows_for_bytes('delta'), key='delta')
-    percept = perceive(owner, 2.)
+    percept = perceive(owner, chart(2.))
     reference = ('bp', percept)
     from sensory_fixtures import declare_collection
     declared = declare_collection(owner, word, percept)
     for _ in range(6):
-        identity = observe(owner, word, 2., reference, stream=0)
+        identity = observe(owner, word, chart(2.), reference, stream=0)
         assert identity == declared
     assert identity is not None
     assert owner._concept_allocator.order_of(identity) == 0
@@ -236,8 +237,8 @@ def test_value_collection_restores_through_the_integrated_checkpoint(
         assert _load_weights(restored, path)
         owner = restored._concept_owner()
         assert reconstruct(owner, value=1.) == ('alpha', 'beta')
-        assert reconstruct(owner, value=2.) == ('gamma',)
-        assert reconstruct(owner, value=4.) == ()
+        assert reconstruct(owner, value=chart(2.)) == ('gamma',)
+        assert reconstruct(owner, value=chart(4.)) == ()
         from ImagePercepts import named_forms
         from WordTies import ties
         for form, cid in objects.items():
@@ -258,10 +259,20 @@ def test_repeated_scalar_observations_keep_evidence_without_admission_after_open
     native = model.perceptualSpace.percept_store
     word, *_ = recurrent_interpretation(owner, native.spell_out(form.encode()),
         model.wholeSpace.property_rows_for_bytes(form), key=form)
-    percept = perceive(owner, 7.)
+    percept = perceive(owner, chart(7.))
     model.train()
-    monkeypatch.setattr(model, '_attention_forms', ([[form]],), raising=False)
-    monkeypatch.setattr(model, '_intensity_present', {0: (dict(percept=percept, occurrence=('bp', percept)),)}, raising=False)
+    # The opening's one attended lexical unit, as the stem stages it: the
+    # sentence's bytes, the unit's span and its place in the attended mask
+    # (``GroundedSequence.units``).
+    surface = torch.tensor([list(form.encode())])
+    monkeypatch.setattr(model.perceptualSpace, '_forward_input', dict(sentence_bytes=surface), raising=False)
+    monkeypatch.setattr(model, '_attention_spans', torch.tensor([[[0, len(form)]]]), raising=False)
+    monkeypatch.setattr(model, '_attention_forms', (None, None, None, torch.tensor([[True]])), raising=False)
+    from GroundedSequence import units
+    assert units(model, 0) == (form.encode(),)
+    # The opening's one thing, at its place, and attention on it.
+    from PerceptCollections import hold
+    hold(model, {0: (dict(percept=percept, occurrence=('bp', percept), where=0),)}, attended={0: 0})
     owner._open_read()
     assert owner.order_zero.reading
     before = definitions(owner)

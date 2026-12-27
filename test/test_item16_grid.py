@@ -164,6 +164,9 @@ def test_g1_built_widths_are_as_before(name):
     expected = {k: list(v) for k, v in built["ranges"].items()}
     conceptual = expected.pop("conceptual")
     conceptual[1] += stm.nodes - stm.capacity
+    # One intensity modality: the scalar's one place is the scene's, at the
+    # address it had, in a model that declares no box for a scene.
+    expected["scene"] = expected.pop("scalar")
     # c7eea0514e leaves the former conceptual interval and the concept rows
     # unassigned (their addresses have no place) and keeps the symbols where
     # cb2fbcbf52 put them, after the concept rows; MTM and LTM hold no
@@ -311,7 +314,7 @@ def test_g6_the_body_text_subjectivity_and_intensities(xor_model):
         a, b = registry.slices[name]
         own = registry.place(torch.arange(a, b))
         assert (own[:, :2] == 0).all() and bool((own[:, 2] >= 1).all()), name
-    for name in ("numeric", "scalar"):
+    for name in ("numeric", "scene"):
         a, b = registry.slices[name]
         felt = registry.place(torch.arange(a, b))
         assert bool((felt >= 1).all()), name

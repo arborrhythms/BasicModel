@@ -7,6 +7,7 @@ Embedding probes run unconditionally (only need sentence.pt).
 Server queries start serve.py automatically if not already running.
 """
 
+from sensory_fixtures import chart, charted_lessons
 import json
 import os
 import signal
@@ -608,6 +609,7 @@ class TestCrossModalTie:
                 return recurrent_interpretation(owner, model.perceptualSpace.percept_store.spell_out(form.encode()),
                     model.wholeSpace.property_rows_for_bytes(form), key=form)[0]
             def show(value, form=None):
+                value = chart(value)
                 row = store.append_idea(code(owner, value), trust=1.)
                 return observe(owner, word(form), value, store.occurrence_of(row), stream=0)
             def expected_from(cid):
@@ -626,7 +628,7 @@ class TestCrossModalTie:
             for _ in range(6):
                 assert show(5., 'water') is None
             assert not objects(owner, water) and len(definitions(owner)) == collections_before
-            obj = declare_collection(owner, water, perceive(owner, 5.))
+            obj = declare_collection(owner, water, perceive(owner, chart(5.)))
             for _ in range(6):
                 assert show(5., 'water') == obj
             stages['together'] = dict(objects=objects(owner, water), tie=vars(ties(owner).get(water, obj)))
@@ -646,7 +648,7 @@ class TestCrossModalTie:
             for _ in range(6):
                 assert show(5., 'aqua') is None
             assert not objects(owner, aqua)
-            declare_collection(owner, aqua, perceive(owner, 5.), obj=obj)
+            declare_collection(owner, aqua, perceive(owner, chart(5.)), obj=obj)
             for _ in range(6):
                 second = show(5., 'aqua')
             stages['two_words_one_object'] = dict(objects=objects(owner, aqua), same=second == obj,

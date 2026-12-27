@@ -51,8 +51,8 @@ def test_65_67_image_uses_the_same_reader_and_recovers_every_pixel(monkeypatch):
     assert local[:, 1].tolist() == [row for row in range(28) for _ in range(28)]
     assert local[:, 0].tolist() == list(range(28)) * 28
     assert (local[:, 2] == 0).all()
-    text, scalar = (model.where_registry.slices[key] for key in ('text', 'scalar'))
-    assert text[1] <= base < end <= scalar[0] < scalar[1]
+    text, scene = (model.where_registry.slices[key] for key in ('text', 'scene'))
+    assert text[1] <= base < end <= scene[0] < scene[1]
     print(dict(forward_seconds=forward_seconds, reverse_seconds=reverse_seconds,
                forward_peak_bytes=forward_peak_bytes, reverse_peak_bytes=reverse_peak_bytes,
                places=784, percept_width=model._concept_owner().basic_percepts.width))

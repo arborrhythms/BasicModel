@@ -1,4 +1,5 @@
 """Certificates for the final item 1.8 decisions, with no chosen seed."""
+from sensory_fixtures import chart, charted_lessons
 from dataclasses import replace
 import pytest
 import torch
@@ -24,7 +25,7 @@ def make_named_scalar_model(tmp_path, monkeypatch, *, rules=None):
     from sensory_fixtures import declare_collection
     from ImagePercepts import perceive_level as perceive
     objects = {}
-    for form, number in (('alpha', 1.), ('beta', 1.), ('gamma', 2.)):
+    for form, number in (('alpha', 1.), ('beta', 1.), ('gamma', chart(2.))):
         word, *_ = recurrent_interpretation(owner, model.perceptualSpace.percept_store.spell_out(form.encode()),
             model.wholeSpace.property_rows_for_bytes(form), key=form)
         # These reference tests start with two names of one supplied object.
@@ -153,7 +154,7 @@ def test_reference_names_the_terminal_even_without_semantic_support(named_scalar
 def test_bare_scalar_terminal_uses_its_box_or_is_silent(named_scalar_model, value, expected):
     from ImagePercepts import code
     model, _objects = named_scalar_model
-    answer = scalar_answer(model, code(model._concept_owner(), value), None)
+    answer = scalar_answer(model, code(model._concept_owner(), chart(value)), None)
     assert answer.texts == (expected,)
 
 
@@ -507,16 +508,16 @@ def test_scalar_views_do_not_rewrite_a_words_existing_member_collection(tmp_path
     # An observation updates a definition and creates none (b6ee83f84e).
     from sensory_fixtures import declare_collection
     from ImagePercepts import perceive_level as perceive
-    declared = declare_collection(owner, word, perceive(owner, 2.))
+    declared = declare_collection(owner, word, perceive(owner, chart(2.)))
     try:
         for i in range(6):
-            row = store.append_idea(code(owner, 2.), trust=1.)
-            identity = observe(owner, word, 2., store.occurrence_of(row), stream=0)
+            row = store.append_idea(code(owner, chart(2.)), trust=1.)
+            identity = observe(owner, word, chart(2.), store.occurrence_of(row), stream=0)
         assert identity == declared
         assert owner.mtm.entries[token].refinement['member_order'] == 1
         assert owner.mtm.entries[token].occurrences == before.occurrences
         torch.testing.assert_close(owner.similarity_codebook.W[owner._concept_row_of(identity)],
-                                   code(owner, 2.), rtol=0, atol=0)
+                                   code(owner, chart(2.)), rtol=0, atol=0)
         assert owner.interpret.lexical_form(identity) == 'alpha'
     finally:
         model.End()

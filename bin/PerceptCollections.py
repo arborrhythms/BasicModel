@@ -96,6 +96,34 @@ def holder(owner, percepts):
 
 
 @torch.no_grad()
+def hold(model, found=None, attended=None):
+    """Keep the things of this opening, of whatever modality: for each row a
+    tuple of ``dict(percept, occurrence, candidate, point, where)``, a thing
+    at its place. ``attended`` gives the place attention took in each row
+    (:func:`attended`). With nothing given the opening holds no thing."""
+    model.__dict__.pop('_opening_things', None)
+    model.__dict__.pop('_opening_attended', None)
+    if found:
+        model._opening_things = dict(found)
+    if attended:
+        model._opening_attended = dict(attended)
+
+
+def things(model, stream):
+    """The things of ``stream``'s opening, each at its place ``where``: none
+    where the row perceives no thing. Nothing above the percepts tells them
+    apart by modality; they differ in where they are."""
+    return getattr(model, '_opening_things', {}).get(stream, ())
+
+
+def attended(model, stream):
+    """The thing of ``stream``'s opening that attention took, or ``None``
+    where it took none of them: a word said with several things is said
+    with the one looked at, wherever it lies and whatever else is there."""
+    place = getattr(model, '_opening_attended', {}).get(stream)
+    return next((thing for thing in things(model, stream) if thing['where'] == place), None)
+
+
 def observe(owner, word, percept, occurrence, *, stream):
     """Retain sensory testimony. Only an existing definition can be updated."""
     from WordTies import ties as word_ties

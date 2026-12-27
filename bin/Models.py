@@ -8852,8 +8852,8 @@ class BasicModel(BaseModel):
             from dataclasses import replace
             field = scalar_fields[max(scalar_fields)]
             carriers['scalar_field'] = replace(field,evidence=field.evidence.clone())
-            from ImagePercepts import observed_atom
-            carriers['scalar_percepts'] = tuple(observed_atom(self, batch)
+            from PerceptCollections import things
+            carriers['scalar_percepts'] = tuple(tuple(thing['percept'] for thing in things(self, batch))
                 for batch in range(field.evidence.shape[1]))
         from ImagePercepts import imaged
         if 0 in scalar_fields and imaged(self, 0):
@@ -16762,7 +16762,7 @@ class BasicModel(BaseModel):
                 "_last_answer_target",
                 "_what_pending", "_what_policy_records",
                 "_what_referents", "_what_recall_sentence_history",
-                "_intensity_present", "_realized_steps_epoch",
+                "_opening_things", "_opening_attended", "_realized_steps_epoch",
             ):
                 self.__dict__.pop(_scratch_key, None)
             for _tensor_key in (
@@ -21503,9 +21503,10 @@ class BasicModel(BaseModel):
         current_stm, lang, _feedback = state
         B, _K, D = current_stm[0].shape
         if (record is not None and record.open_field is not None and sid == 0
-                and getattr(self.inputSpace, '_scenes', None) is not None):
-            from ImagePercepts import scene_idea
+                and getattr(self.inputSpace, '_imaged', False)):
+            from ImagePercepts import look, scene_idea
             record = replace(record, scene_idea=scene_idea(self, current_stm, record.open_field))
+            look(self, current_stm, record.open_field)
         packet = None if torch.compiler.is_compiling() else self.environment.open_packet()
         # Evaluation shares the outer transaction, but its callers inspect
         # the typed tree and its operand references after the read.
@@ -21570,21 +21571,13 @@ class BasicModel(BaseModel):
                         record = replace(record, packed_parse=PackedParse(
                             *program, lang[26][:, sid].clone(), lang[25].clone(), active.clone()))
                 understanding_field = record.understanding_field
-                if understanding_field is None and getattr(self.inputSpace, '_scenes', None) is not None:
+                if understanding_field is None and getattr(self.inputSpace, '_imaged', False):
                     understanding_field = record.open_field
                 if understanding_field is None and record.open_field is not None:
                     from Understanding import ConceptualField
-                    if self.inputSpace._imaged:
-                        # What was perceived of an image is understood as it
-                        # was read, whether or not words closed a parse over
-                        # it: its concepts are the opening's, at their places.
-                        understanding_field = ConceptualField(
-                            record.open_field.concept_ids, record.open_field.evidence,
-                            record.open_field.where, record.open_field.when, None)
-                    else:
-                        understanding_field = ConceptualField(
-                            record.open_field.concept_ids.new_empty(0), record.open_field.evidence[:0],
-                            record.open_field.where, record.open_field.when, None)
+                    understanding_field = ConceptualField(
+                        record.open_field.concept_ids.new_empty(0), record.open_field.evidence[:0],
+                        record.open_field.where, record.open_field.when, None)
                 result['record'] = replace(record, extension=None,
                     understanding_field=understanding_field,
                     meaning_root=semantic_root, meaning_slots=semantic_slots,
@@ -21626,7 +21619,7 @@ class BasicModel(BaseModel):
                 live = tuple(entry if row_depths[b] > 0 else None for b, entry in enumerate(sid_programs))
                 extension, understanding_field, comprehensions = understand(self, record, live, trust=incoming_trust)
                 if (not understanding_field.concept_ids.numel() and record.open_field is not None
-                        and getattr(self.inputSpace, '_scenes', None) is not None):
+                        and getattr(self.inputSpace, '_imaged', False)):
                     understanding_field = record.open_field
                 # A pump may stop with three unconnected roots. Give that lane
                 # the same partial-reading credit and admission verdict as an
@@ -24023,10 +24016,21 @@ class BasicModel(BaseModel):
                 for t in (current_stm[STMChunks.PERCEPTS], current_stm[STMChunks.PERCEPT_ACTIVITY],
                           percepts, activity):
                     torch._dynamo.maybe_mark_dynamic(t, t.ndim - 1)
+            if getattr(isp, '_imaged', False):
+                # A spatial deposit has no lexical address, and the parse's
+                # journal of operands is addressed by word. Beside words an
+                # operator would take it as an operand the journal cannot
+                # name (``ParseForest``), so a row with words keeps its
+                # scene's objects in the field, the percept delay and MTM,
+                # and deposits them only where it has no word.
+                forms = getattr(self, '_attention_forms', None)
+                said = (forms[3].to(rows.device).any(1) if forms is not None and torch.is_tensor(forms[3])
+                        else torch.zeros_like(rows))
+                rows = rows & ((index < width) | ~said)
             tree, slot = deposit(current_stm, peak, rows, codes, where, when,
                                  None, percepts, activity, stamp)
             committed = slot >= 0
-            if getattr(isp, '_scenes', None) is not None:
+            if getattr(isp, '_imaged', False):
                 # A spatial deposit has no lexical address or word label.
                 committed = committed & (index < width)
                 index = index.clamp_max(width-1)

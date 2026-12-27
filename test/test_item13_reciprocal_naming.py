@@ -138,8 +138,9 @@ def test_reciprocal_transitions_preserve_direction_and_competition_without_publi
         named = cid == word
         data._scenes = [None if named else [[0, 0, 0, 1]]]
         data._scene_value_reading = None if named else (torch.tensor([[pixels[cid]]]), torch.tensor([[0]]))
-        # The one object of the row's image, as the opening keeps it.
-        model._intensity_present = {} if named else {0: (dict(percept=pixels[cid], address=0),)}
+        # The object of the row's image and attention on it, as the opening keeps them.
+        from PerceptCollections import hold
+        hold(model, None if named else {0: (dict(percept=pixels[cid], where=0),)}, attended=None if named else {0: 0})
         model._attention_forms = (None, None, None, torch.tensor([[named]]))
         model._attention_word_concepts = torch.tensor([[word if named else -1]])
         keep(model, training=True)

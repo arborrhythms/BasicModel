@@ -1,4 +1,5 @@
 """A declared collection binds its perceived member by membership."""
+from sensory_fixtures import chart, charted_lessons
 from dataclasses import replace
 import torch
 import pytest
@@ -44,7 +45,7 @@ def test_bind_percept_collection_reads_membership_not_coordinate_overlap(collect
     say_nothing(model)
     with torch.no_grad():
         understood=model.understand(model.inputSpace.prepInput([dict(text='collection',scalar=value)]))
-        present=model._intensity_present[0][0]
+        present=model._opening_things[0][0]
         description=owner.similarity_codebook.lookup_rows(owner._concept_row_of(collection))
         request=with_slots(ConceptualMeaning.from_description(description),(('referent',0),))
         request=replace(request,bindings=dict(bindings(request),_forward_references=((0,word),),
@@ -104,7 +105,7 @@ def test_binding_a_lowered_collection_keeps_its_order_when_the_word_also_names_a
     owner.interpret.define(word, kind)
     assert owner.interpret.preferred(word, batch=None) == (kind,)
     with torch.no_grad():
-        model.understand(model.inputSpace.prepInput([dict(text='gamma', scalar=2.)]))
+        model.understand(model.inputSpace.prepInput([dict(text='gamma', scalar=chart(2.))]))
         point = owner.similarity_codebook.lookup_rows(owner._concept_row_of(collection))
         request = with_slots(ConceptualMeaning.from_description(point), (('referent', 0),))
         request = replace(request, bindings=dict(bindings(request),

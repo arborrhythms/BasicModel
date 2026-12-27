@@ -69,9 +69,17 @@ def test_paired_lesson_updates_shared_placement_and_survives_reload(tmp_path, mo
 
         def inspect(*args, **kwargs):
             reading = kwargs.get('reading')
-            if getattr(reading, 'what', None) is not None:
-                assert reading.what[:, :-1].any()
-                muxed.append(model.present())
+            where = getattr(reading, 'where', None)
+            if where is not None and where.shape[1] > 1:
+                # One reading of the opening holds the word and its feeling:
+                # places of the text and a place of the scene (one intensity
+                # modality; no second field is joined to the words').
+                start, stop = where[0].unbind(-1)
+                def inside(name):
+                    lo, hi = model.where_registry.slices[name]
+                    return bool(((start >= lo) & (stop <= hi) & (stop > start)).any())
+                if inside('text') and inside('scene'):
+                    muxed.append(model.present())
             return compose(*args, **kwargs)
 
         monkeypatch.setattr(owner, '_compose_at_rows', inspect)

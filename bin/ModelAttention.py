@@ -286,7 +286,10 @@ def stage_input(model):
             meter.size_for_presentation(model.attention_budget, count)
     # Zero is no chosen operation: no walk is opened, so no word is looked
     # at, none arrives and none is composed (Models._run_sentence_word_bricks).
-    if W == 0:return
+    # A row's scene is looked at with no word: its pixels and things are
+    # staged into the same buffer of units as word forms
+    # (``SentenceAttends``), so a batch that carries an image opens its walk.
+    if W == 0 and not getattr(isp, '_imaged', False):return
     fi=getattr(model.perceptualSpace,'_forward_input',None) or {}
     texts=fi.get('pool_word_texts', fi.get('word_texts')) or ()
     pool_words = fi.get('pool_word_ids')

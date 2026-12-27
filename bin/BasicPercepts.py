@@ -1454,9 +1454,28 @@ class BasicPercepts(nn.Module):
 
     def atom(self, level):
         """The row of ``level``: its seat as its part and, where there is a
-        property half, as its whole."""
+        property half, as its whole. The seat is the level's place on the
+        line from 0 to 1, not an isolated letter: its part's code is the
+        bins at or below it, so the row holds every lesser intensity as a
+        part (:meth:`part`), and its whole is its level's group, which a
+        collection joins into the segment between its members."""
         reference = self.level_seat(level)
         return self.reserve((reference,), (reference,) if self.property_width else ())
+
+    def part(self, lesser, greater):
+        """Whether the intensity of row ``lesser`` is a part of that of row
+        ``greater`` (rule 55; Alec, 2026-12-27: ".3 is a part of .6"). An
+        intensity is the segment from the anchor 0 to itself, so a lesser one
+        is a part of a greater: its parts, the bins of the alphabet at or
+        below its level (:meth:`value_code`), are among the greater's, and
+        the segment it holds as a whole (:meth:`segment_whole`) lies inside
+        the greater's. Zero is a part of every intensity and every intensity
+        a part of 1. Two intensities of one bin are each a part of the other."""
+        rows = [int(lesser), int(greater)]
+        if not all(self.is_value(row) for row in rows):
+            raise ValueError('part is read between two intensities')
+        (a, b), (low, high) = (self.code(row)[:self.identity_width] for row in rows), self.felt(rows)
+        return bool((a <= b).all()) and bool((self.segment_whole(low) <= self.segment_whole(high)).all())
 
     def perceive_intensities(self, values, observed=None):
         """Each observed intensity (by default each value above zero) perceived

@@ -1,4 +1,5 @@
 """The fixed, teacher-only acquisition stage of item 1.8 §38.3."""
+from sensory_fixtures import chart, charted_lessons
 import json
 from contextlib import contextmanager
 from pathlib import Path
@@ -18,7 +19,7 @@ def configure(model, examples, question):
     data = model.inputSpace.data
     data.has_supervised_outputs = True
     data.text_answers = {'train': [item['text'] for item in examples]}
-    annotation = json.loads(Path('data/scalar_lessons.json').read_text())['recognition_grammar']
+    annotation = charted_lessons()['recognition_grammar']
     data.grammar_lessons = {'train': [dict(annotation, generation=dict(
         annotation['generation'], text=item['text'])) for item in examples]}
     data.train_input = [question] * len(examples)

@@ -31,17 +31,16 @@ def attend(model):
     can refer to held handles without rebinding them. A repeated handle
     with a distinct object raises through MTM's ordinary chain rule.
     """
-    present = getattr(model, '_intensity_present', None)
+    present = getattr(model, '_opening_things', None)
     if not present:
         return
-    from ImagePercepts import alone
-    from PerceptCollections import recognized
+    from PerceptCollections import attended, recognized
     owner = model._concept_owner()
     links = owner.bind_links
     for stream in present:
-        # One object is what the handle is said with. Several are none of
-        # them by the saying alone.
-        reading = alone(model, stream)
+        # The handle is said with the thing attention took, among however
+        # many: several equal things are none of them by the saying alone.
+        reading = attended(model, stream)
         forms = units(model, stream)
         if reading is None or not forms or stream >= links.batch_size:
             continue
@@ -63,15 +62,16 @@ def attend(model):
 
 def binding(model, stream):
     """Resolve a handle to the symbol bound to the current perception."""
-    from ImagePercepts import observed_atom
-    atom = observed_atom(model, stream)
-    if atom is None:
+    from PerceptCollections import things
+    tokens = {('bp', thing['percept']) for thing in things(model, stream)}
+    if not tokens:
         return None, None
     owner = model._concept_owner()
     links = owner.bind_links
     for unit in units(model, stream):
         for member in links.handle_distribution(stream, _handle(unit))['members']:
-            if member['token'] != ('bp', atom):
+            # Any thing of the opening, wherever it is, answers its handle.
+            if member['token'] not in tokens:
                 continue
             seat = int(links.chain_bind_seat[stream, member['chain']])
             if seat >= 0 and links.sigma_active[stream, seat] and links.link_valid[stream, seat, 0]:
@@ -113,17 +113,18 @@ def observed_objects(model):
     scenes = getattr(getattr(model, 'inputSpace', None), '_scenes', None)
     if scenes is None:
         return ()
-    from ImagePercepts import objects
+    from PerceptCollections import things
     owner = model._concept_owner()
     when = int(model.present())
-    return tuple(tuple((recognized_object(owner, reading['percept']), reading['address'], when)
-                       for reading in objects(model, stream)) for stream in range(len(scenes)))
+    return tuple(tuple((recognized_object(owner, reading['percept']), reading['where'], when)
+                       for reading in things(model, stream)) for stream in range(len(scenes)))
 
 
 def observed(model):
-    """Recognize a single admitted word or object in each isolated opening.
-    A row whose image has several objects has no one cue here: they are
-    all given by :func:`observed_objects`."""
+    """Recognize the admitted word or the attended object of each isolated
+    opening. A row's cue is the thing attention took among its image's
+    (``PerceptCollections.attended``); they are all given by
+    :func:`observed_objects`."""
     if not getattr(getattr(model, 'inputSpace', None), 'scene_shape', None):
         return ()
     owner = model._concept_owner()
@@ -133,15 +134,16 @@ def observed(model):
         return ()
     active = staged[3]
     scenes = model.inputSpace._scenes
-    from ImagePercepts import observed_atom
+    from PerceptCollections import attended
     result = []
     for stream, (seats, mask) in enumerate(zip(concepts.tolist(), active.tolist(), strict=True)):
         words = [cid for cid, live in zip(seats, mask, strict=True) if live]
         scene = None if scenes is None else scenes[stream]
         cue = None
-        if scene is not None and observed_atom(model, stream) is not None:
-            # The one object of the image, wherever in the box it lies.
-            cue = recognized_object(owner, observed_atom(model, stream))
+        thing = attended(model, stream)
+        if scene is not None and thing is not None:
+            # The object looked at, wherever in the box it lies.
+            cue = recognized_object(owner, thing['percept'])
         elif len(words) == 1 and words[0] >= 0 and not scene:
             cue = words[0]
         elif len(words) == 1 and not scene and owner.definitions.word_ids:
@@ -158,13 +160,12 @@ def keep(model, *, training):
     # What is recognized is recognized by what was witnessed before this
     # opening: its own presentation is kept after its cue is read.
     cues = observed(model)
-    if training and getattr(model, '_intensity_present', None):
-        from ImagePercepts import alone
-        from PerceptCollections import witness
+    if training and getattr(model, '_opening_things', None):
+        from PerceptCollections import attended, witness
         owner = model._concept_owner()
         if not getattr(owner, '_online_learning_frozen', False):
-            for stream in model._intensity_present:
-                item = alone(model, stream)
+            for stream in model._opening_things:
+                item = attended(model, stream)
                 if item is not None and ('bp', item['percept']) in owner.mtm.entries:
                     witness(owner, item['percept'], units(model, stream))
     if not cues:

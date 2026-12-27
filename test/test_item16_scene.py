@@ -7,6 +7,7 @@ measured. A model whose configuration declares the shape of a scene's box
 stretch of the first axis of its own; a row may carry a ``scene`` beside its
 ``text``; a frozen felt document becomes such rows. Nothing reads the scene.
 """
+from sensory_fixtures import chart, charted_lessons
 import glob
 import json
 import os
@@ -313,7 +314,7 @@ def test_s2_the_row(scene_model):
     # A value beside the words is a scene of one pixel at the box's first
     # place: itself from 0 to 1 (zero a pixel seen dark), and a number
     # above 1 charted onto 0..1.
-    space.prepInput([dict(text="nine.", scalar=0.5), dict(text="", scalar=0.0), dict(text="", scalar=2.0),
+    space.prepInput([dict(text="nine.", scalar=0.5), dict(text="", scalar=0.0), dict(text="", scalar=chart(2.0)),
                      dict(text="", scalar=0.5, scene=[[3, 4, 0, 51]])])
     from NumericPercepts import feeling
     charted = float(feeling(torch.tensor(2.0, dtype=torch.float64, device="cpu")))

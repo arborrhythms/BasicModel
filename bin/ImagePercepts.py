@@ -476,13 +476,13 @@ def scene_idea(model, tree, field):
 # object is kept here for any image; nothing of it is a second reader.
 
 def level(value):
-    """A value as the intensity it is read at: itself from 0 to 1, and a
-    number above 1 charted onto 0..1 (``NumericPercepts.feeling``), as
-    ``InputSpace.scalar_pixel`` charts it."""
+    """A value as the intensity it is read at: itself, from 0 to 1. A number
+    above 1 is no intensity (``InputSpace.scalar_pixel``): its caller charts
+    it first (``NumericPercepts.feeling``)."""
     value = float(value)
-    if value > 1:
-        from NumericPercepts import feeling
-        value = float(feeling(torch.tensor(value, dtype=torch.float64, device='cpu')))
+    if not 0 <= value <= 1:
+        raise ValueError(f'an intensity is from 0 to 1, not {value!r}: '
+                         'chart a number with NumericPercepts.feeling before it is perceived')
     return value
 
 
@@ -522,25 +522,43 @@ def observe(owner, word, value, occurrence, *, stream):
     return collect(owner, int(word), perceive_level(owner, value), occurrence, stream=stream)
 
 
-def objects(model, stream):
-    """The objects of ``stream``'s image at this opening, each a reading
-    ``dict(percept, occurrence, candidate, point, address)``: none where the
-    row has no image."""
-    return getattr(model, '_intensity_present', {}).get(stream, ())
-
-
-def alone(model, stream):
-    """The one object of ``stream``'s image, or ``None`` where it has none
-    or several: a word said with one object names it; said with several it
-    names none of them by itself."""
-    found = objects(model, stream)
-    return found[0] if len(found) == 1 else None
-
-
-def observed_atom(model, stream):
-    """The native row of the one object observed, or ``None``."""
-    reading = alone(model, stream)
-    return None if reading is None else reading['percept']
+def look(model, tree, field):
+    """Mark the thing attention took in each row of this opening
+    (``PerceptCollections.attended``). It is the thing whose place the newest
+    chunk of STM holds, the leaf the walk deposited; where STM holds none of
+    them (a row of words keeps its scene in the field), it is the thing the
+    open field reads most strongly, if one is: equal things are none of them
+    by the saying alone."""
+    found = getattr(model, '_opening_things', None)
+    if not found or not field.where.size(1):
+        return
+    from architecture import WHERE_WIRES
+    from Memory import STMChunks as C
+    at = C.at(tree)
+    held = C.gather(tree[C.WHERE], at.clamp_min(0))[..., :WHERE_WIRES]
+    wires = None if field.wires is None else field.wires[..., :WHERE_WIRES]
+    start, stop = field.where.unbind(-1)
+    score = field.evidence.detach().clamp_min(0).sum(-1).amax(0)
+    taken = {}
+    for stream, group in found.items():
+        columns = {}
+        for column in ((stop[stream] - start[stream]) == 1).nonzero().flatten().tolist():
+            columns.setdefault(int(start[stream, column]), column)
+        places = [thing['where'] for thing in group if thing['where'] in columns]
+        if not places:
+            continue
+        if wires is not None and int(at[stream]) >= 0:
+            kept = [place for place in places
+                    if bool((wires[stream, columns[place]] == held[stream].to(wires)).all())]
+            if len(kept) == 1:
+                taken[stream] = kept[0]
+                continue
+        strength = [float(score[stream, columns[place]]) for place in places]
+        best = max(strength)
+        if strength.count(best) == 1:
+            taken[stream] = places[strength.index(best)]
+    if taken:
+        model._opening_attended = taken
 
 
 def present(model, sid):
@@ -548,7 +566,8 @@ def present(model, sid):
     its native row, its place and its occurrence in the pool of the moment.
     A scene of one dark pixel has that pixel for its object; elsewhere the
     dark is background and no thing."""
-    model.__dict__.pop('_intensity_present', None)
+    from PerceptCollections import hold
+    hold(model)
     if not imaged(model, sid):
         return
     seen = getattr(model.inputSpace, '_scene_value_reading', None)
@@ -586,23 +605,23 @@ def present(model, sid):
                 members=((reference, reference),), promoted_percept=row))
             pool.record_link(key, reference, stream, kind='percept', order=-1)
             readings.append(dict(candidate=key, occurrence=reference, percept=row, point=point,
-                                 address=places[column]))
+                                 where=places[column]))
         if readings:
             found[stream] = tuple(readings)
-    if found:
-        model._intensity_present = found
+    hold(model, found)
 
 
 def commit(model, sid, active):
     """The kept close supplies paired word/percept observations to one
-    writer: each word said with the one object of its row's image."""
-    present = getattr(model, '_intensity_present', {})
+    writer: each word said with the thing attention took in its row
+    (``PerceptCollections.attended``), among however many."""
+    present = getattr(model, '_opening_things', {})
     if not present or sid != 0 or not model.training:
         return
-    from PerceptCollections import observe as collect
+    from PerceptCollections import attended, observe as collect
     owner = model._concept_owner()
     for batch in present:
-        reading = alone(model, batch)
+        reading = attended(model, batch)
         if reading is None or not bool(active[batch]):
             continue
         from GroundedSequence import units
@@ -651,21 +670,6 @@ def read_collections(model, sid, bank, a0):
             at = (inventory == row)[:, :, None] & live[None]
             window = torch.where(at[..., None], lanes[None].to(window), window)
     return torch.cat((a0[:, :, :K_text], window, a0[:, :, K_text + A:]), 2)
-
-
-def perceived(model, field, row):
-    """What ``row`` perceives of its image, as one set: each concept of the
-    opening's field with its greatest reading in the scene's box. A row
-    whose words close no tree understands its image by it."""
-    from Extension import ConceptSet
-    lo, hi = model.where_registry.slices['scene']
-    where = field.where[row]
-    inside = (where[..., 0] >= lo) & (where[..., 1] <= hi) & (where[..., 1] > where[..., 0])
-    ids = field.concept_ids if field.concept_ids.ndim == 1 else field.concept_ids[:, row]
-    lanes = field.evidence[:, row]
-    values = torch.where(inside[None, :, None].to(lanes.device), lanes, 0.).amax(1)
-    kept = (ids >= 0) & values.ne(0).any(-1)
-    return ConceptSet(ids[kept], values[kept])
 
 
 def reading(owner, points):
@@ -733,9 +737,11 @@ def decode(owner, field, percepts=()):
         found = list(dict.fromkeys(cid for cid, value in zip(ids.tolist(), held)
                                    if owner.symbol_seat(cid) in collections and bool(value)))
         words = tuple(form for cid in found for form in named_forms(owner, cid))
-        percept = percepts[batch] if batch < len(percepts) else None
-        if percept is not None:
-            value = float(owner.basic_percepts.felt([percept])[0])
+        # The row's things, at whatever places: their one level, if one.
+        levels = set(owner.basic_percepts.felt(list(percepts[batch])).tolist()) if (
+            batch < len(percepts) and percepts[batch]) else ()
+        if len(levels) == 1:
+            value = float(next(iter(levels)))
         else:
             named = [owner.interpret.reverse(cid) for cid in found]
             if not named:

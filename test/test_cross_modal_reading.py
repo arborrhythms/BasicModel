@@ -122,3 +122,34 @@ def test_a_row_with_only_words_or_only_a_scene_has_no_joint_reading(model):
         owner, field = _open(model, [frame])
         t0, t1 = owner.where_registry.slices["text"]
         assert bool((field.where[..., 1] <= t1).all()), frame
+
+
+@pytest.mark.parametrize("frame, objects", [
+    (dict(text="", scalar=.25), 1),
+    (dict(text="", scene=[[8, 10, 0, 64]]), 1),
+    (dict(text="", scene=[[8, 10, 0, 64], [2, 3, 0, 200]]), 2),
+])
+def test_a_scene_with_no_word_is_attended_and_reaches_stm(model, frame, objects):
+    """A row with a scene and no word opens its walk: its pixels are units
+    of the attention buffer beside word forms (``SentenceAttends``), one is
+    looked at and deposited in STM, and the opening is understood as read."""
+    with torch.no_grad():
+        understanding = model.understand(model.inputSpace.prepInput([frame]))
+    try:
+        assert model._attention_forms is not None
+        record = understanding.sentence_records[0]
+        owner = model._concept_owner()
+        lo, hi = owner.where_registry.slices["scene"]
+        where = record.open_field.where[0]
+        places = (where[:, 0] >= lo) & (where[:, 1] <= hi) & (where[:, 1] - where[:, 0] == 1)
+        assert int(places.sum()) == objects
+        # The idea STM holds of the scene, after the walk.
+        assert record.scene_idea is not None and bool(record.scene_idea[0].any())
+        # What is understood is the opening's readings at their places.
+        field = record.understanding_field
+        assert field.where.shape[1] >= objects and bool(field.evidence.ne(0).any())
+    finally:
+        model.End()
+        model.flush_word_buffers()
+        model.dispatch_soft_reset()
+        model.post_tick_compact()

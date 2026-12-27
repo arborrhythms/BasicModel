@@ -161,9 +161,8 @@ def associate_opening(model, field):
     content = torch.tensor([r not in basic.place_rows and r not in basic.where_seats
                             for r in columns], device=device)
     values = perception.values[..., 0].detach().float()
-    from ImagePercepts import alone
-    scalar = {stream: reading for stream in getattr(model, '_intensity_present', {})
-              if (reading := alone(model, stream)) is not None}
+    # Every thing of the opening, at whatever place.
+    scalar = [thing for found in getattr(model, '_opening_things', {}).values() for thing in found]
     count = values.shape[2]
     if not count:
         return
@@ -180,9 +179,10 @@ def associate_opening(model, field):
     words, pixels = response(inside('text')), response(inside('scene'))
     ids = torch.tensor(columns, device=device)
     if scalar:
-        # One object and a whole spelling have individual native addresses.
-        # Avoid rewriting shared letter inputs during a new association.
-        atoms = ids.new_tensor([reading['percept'] for reading in scalar.values()])
+        # A thing and a whole spelling have individual native addresses.
+        # Avoid rewriting shared letter inputs during a new association: a
+        # row is one pair where it reads one thing with one spelling.
+        atoms = ids.new_tensor([reading['percept'] for reading in scalar])
         forms = ids.new_tensor([r for group in basic.form_rows.values() for r in group])
         paired = pixels * torch.isin(ids, atoms)
         whole = words * torch.isin(ids, forms)

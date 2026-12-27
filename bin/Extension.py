@@ -714,17 +714,7 @@ def understand(model, record, programs, *, trust=1.):
         meanings.append(evaluation.result)
     forest = tuple(forest)
     empty = ConceptSet(record.open_field.concept_ids.new_empty(0), record.open_field.evidence.new_empty(0,2))
-    sets = [joined(roots,empty) for roots in forest]
-    space = getattr(model, 'inputSpace', None)
-    scenes = space._scenes if getattr(space, '_imaged', False) else None
-    if scenes is not None:
-        # What a row perceives of its image is understood as it was read
-        # where no words closed a tree over it (Alec, 2026-12-27).
-        from ImagePercepts import perceived
-        sets = [perceived(model, record.open_field, row)
-                if not forest[row] and row < len(scenes) and scenes[row] is not None else value
-                for row, value in enumerate(sets)]
-    field = as_field(tuple(sets),
+    field = as_field(tuple(joined(roots,empty) for roots in forest),
                      where=record.open_field.where,when=record.open_field.when)
     return forest,field,tuple(meanings)
 

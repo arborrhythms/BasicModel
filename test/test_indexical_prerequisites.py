@@ -8,6 +8,7 @@ bound to that object for the discourse, in MTM; (3) that object bound to
 sleep and a reload. Each is a stage of ``AssessmentStages`` and a lesson of
 ``TeachingMaterials``; each test below runs a fresh ``MM_early`` student.
 """
+from sensory_fixtures import chart, charted_lessons
 import torch
 
 CONFIG = 'data/MM_early.xml'
@@ -195,16 +196,16 @@ def test_this_and_that_bidirectional_symbol_grounding(tmp_path):
 
     taught = [
         Example('paired word and feeling', dict(text='this', scalar=1.0), None),
-        Example('paired word and feeling', dict(text='that', scalar=2.0), None),
+        Example('paired word and feeling', dict(text='that', scalar=chart(2.0)), None),
     ]
     object_to_name = [
         Example('object to name', dict(text='', scalar=1.0), 'this'),
-        Example('object to name', dict(text='', scalar=2.0), 'that'),
+        Example('object to name', dict(text='', scalar=chart(2.0)), 'that'),
         Example('object to name', dict(text='', scalar=0.0), ''),
     ]
     name_to_object = [
         Example('name to object', 'this', 1.0),
-        Example('name to object', 'that', 2.0),
+        Example('name to object', 'that', chart(2.0)),  # the number's chart: the answer is an intensity
     ]
     path = tmp_path / 'this_that.ckpt'
 

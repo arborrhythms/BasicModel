@@ -9540,20 +9540,18 @@ class InputSpace(Space):
 
     def scalar_pixel(self, value):
         """A value beside the words as its scene, one pixel at the box's
-        first place: ``None`` for no value. A value from 0 to 1 is its own
-        intensity, zero included (a pixel seen dark). A number above 1 is no
-        intensity: it is charted onto 0..1 first (``NumericPercepts.feeling``),
-        and a reader that wants the number back asks for it by that chart's
-        inverse (``NumericPercepts.number``)."""
+        first place: ``None`` for no value. An intensity is from 0 to 1 and
+        is read as it is, zero included (a pixel seen dark). A number above
+        1 is no intensity and is refused: its caller charts it onto 0..1
+        first (``NumericPercepts.feeling``), and asks the number back by
+        that chart's inverse (``NumericPercepts.number``)."""
         if value is None:
             return None
         from architecture import WHERE_AXES
         value = float(value)
-        if not value >= 0:
-            raise ValueError(f'a value beside the words is zero or more, not {value!r}')
-        if value > 1:
-            from NumericPercepts import feeling
-            value = float(feeling(torch.tensor(value, dtype=torch.float64, device='cpu')))
+        if not 0 <= value <= 1:
+            raise ValueError(f'a value beside the words is an intensity from 0 to 1, not {value!r}: '
+                             'chart a number with NumericPercepts.feeling before it is perceived')
         return ((*(0,) * WHERE_AXES, value),)
 
     def scene_pixels(self, scene):

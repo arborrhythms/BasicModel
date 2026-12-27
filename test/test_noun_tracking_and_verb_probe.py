@@ -137,10 +137,11 @@ def test_grounded_noun_recognized_alone_and_with_distractors_on_32x32x1():
         assert [obj for obj, _, _ in objs_scalar[0]] == [felix]
         assert [obj for obj, _, _ in objs_alone[0]] == [felix]
         assert objs_scalar[0][0][1] != objs_alone[0][0][1], "the same object at two places"
-        # With a distractor both objects are given, each at its own place;
-        # no one cue stands for a row of two.
+        # With a distractor both objects are given, each at its own place.
+        # The row's cue is the one attention took, never a third thing: a
+        # scene of two is not refused a cue for being two.
         for cue, objs in ((cue_t0, objs_t0), (cue_t1, objs_t1)):
-            assert cue == (None,)
+            assert cue[0] in (felix, ciao)
             assert sorted(obj for obj, _, _ in objs[0]) == sorted((felix, ciao))
             assert len({where for _, where, _ in objs[0]}) == 2
         where = lambda objs, wanted: next(at for obj, at, _ in objs[0] if obj == wanted)

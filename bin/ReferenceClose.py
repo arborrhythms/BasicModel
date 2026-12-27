@@ -914,8 +914,8 @@ class ReferenceClose(nn.Module):
         ids = field.concept_ids if field.concept_ids.ndim==1 else field.concept_ids[:,stream]
         values = field.evidence[:,stream,:,0].detach().amax(-1)
         alloc = owner._concept_allocator
-        from ImagePercepts import alone
-        scalar = None if model is None else alone(model, stream)
+        from PerceptCollections import things
+        present = () if model is None else things(model, stream)
         result = {}
         for cid,strength in zip(ids.tolist(),values):
             if cid not in alloc.individuals or cid in alloc.retired or float(strength)<1.:
@@ -925,7 +925,8 @@ class ReferenceClose(nn.Module):
             point = owner.similarity_codebook.W[owner._concept_row_of(cid)].detach()
             result[cid] = ('sym',cid),dict(identity=cid,role=0,position=(len(fields),len(result)),
                 mention_value=point,perception=True)
-        if scalar is not None:
+        # Each thing of the opening is offered, at whatever place it lies.
+        for scalar in present:
             occurrence = scalar['occurrence']
             result[occurrence] = occurrence,dict(identity=occurrence,role=0,
                 position=(len(fields),len(result)),mention_value=scalar['point'],
