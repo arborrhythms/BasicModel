@@ -158,7 +158,9 @@ def test_s1_the_key():
     declaring = [n for n in _configurations()
                  if "/architecture/sceneShape" in _flat(os.path.join(_DATA, n))]
     assert sorted(declaring) == sorted(_DECLARING)
-    assert {_flat(os.path.join(_DATA, n))["/architecture/sceneShape"] for n in declaring} == {"8 8 8"}
+    shapes = {n: _flat(os.path.join(_DATA, n))["/architecture/sceneShape"] for n in declaring}
+    assert shapes.pop("MM_early.xml") == "32 32 1"
+    assert set(shapes.values()) == {"8 8 8"}
     scene, source = _flat(os.path.join(_DATA, _SCENE)), _flat(os.path.join(_DATA, _SOURCE))
     differ = sorted(k for k in set(scene) | set(source) if scene.get(k) != source.get(k))
     assert differ == ["/SymbolSpace/episodicConcepts", "/architecture/attentionPromotion",

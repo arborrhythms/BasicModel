@@ -331,3 +331,25 @@ def test_sensory_question_retains_the_presented_object():
     assert asked.context == (original.text,)
     assert asked.answer == original.answer and asked.prompt is None
     assert sensory_question(asked) is asked
+
+
+def test_gate_stdout_reports_current_age_not_next_step(tmp_path, monkeypatch, capsys):
+    def educate(config, output, target, epochs, **kwargs):
+        output.mkdir()
+        return dict(
+            status='exhausted',
+            speed=dict(sentences_per_second=1.5),
+            reload=dict(age=1.75, rows=[dict(measure='Felix ran', status='failed',
+                                             passed=0, total=2)]),
+        )
+    monkeypatch.setattr(Teacher, 'educate_to_age', staticmethod(educate))
+    out = tmp_path / 'run'
+    assert main(['--gate', '--min-age', '1.00', '--output', str(out)]) == 0
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.strip()]
+    assert 'Age gate: model age is 1.75 years' in lines
+    summary = json.loads(lines[-1])
+    assert summary['achieved_age'] == 1.75
+    assert 'next_barrier' not in summary
+    receipt = json.loads((out / 'gate.json').read_text())
+    assert receipt['achieved_age'] == 1.75
+    assert receipt['next_barrier'] == dict(age=2.0, measures=['Felix ran'], status='failed')

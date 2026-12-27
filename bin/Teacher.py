@@ -1457,7 +1457,8 @@ class Teacher:
         def record(status):
             report['status'] = status
             if gate:
-                print('Age gate', status, report.get('first_unmet', ''), attempts if history else {}, flush=True)
+                current_age = history[-1]['age'] if history else 0.0
+                print(f'Age gate {status}: model age {current_age:.2f} years', attempts if history else {}, flush=True)
             pending = output / 'report.tmp'
             pending.write_text(json.dumps(report, indent=2) + '\n')
             pending.replace(output / 'report.json')
@@ -2305,7 +2306,10 @@ def main(argv=None):
                        scores={r['measure']: [r.get('passed'), r.get('total')]
                                for r in certified.get('rows', ())})
         (output/'gate.json').write_text(json.dumps(receipt, indent=2) + '\n')
-        print(json.dumps(receipt), flush=True)
+        age_text = 'none' if age is None else f'{age:.2f}'
+        print(f'Age gate: model age is {age_text} years', flush=True)
+        summary = {k: v for k, v in receipt.items() if k != 'next_barrier'}
+        print(json.dumps(summary), flush=True)
         return int(not passed)
     if args.output is None:
         directory=ROOT/'output/education'

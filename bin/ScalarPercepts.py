@@ -250,8 +250,9 @@ def join(model, sid, field):
         lanes[index[item['percept']], batch, 0, 0] = 1.
     if place is not None:
         lanes[-1, :, 0, 0] = lanes.new_tensor([value is not None for value in values])
+    read_lanes, read_rows = lanes, rows
     if rows and owner.percept_delay:
-        owner.delayed_percepts(lanes, rows, present_only=True)
+        read_lanes, read_rows = owner.delayed_percepts(lanes, rows, present_only=False)
     # Read the scalar with the same Sigma and the same inventory as text.
     from SentenceField import inventory
     scalar = reading(owner, points)
@@ -272,7 +273,7 @@ def join(model, sid, field):
     addresses = inventory(owner, replace(field, concept_ids=ids))
     if addresses.ndim == 1:
         addresses = addresses[:, None].expand(-1, B)
-    native = owner.order_zero_field(lanes, rows, addresses)
+    native = owner.order_zero_field(read_lanes, read_rows, addresses)
     for i, cid in enumerate(scalar.concept_ids):
         native = torch.where((ids.reshape(len(ids), -1) == cid)[..., None, None],
                              scalar.evidence[i:i+1], native)
@@ -298,9 +299,16 @@ def join(model, sid, field):
     joined = ConceptualField(ids, evidence,
         torch.cat((field.where, scalar.where), 1),
         torch.cat((field.when, scalar_when), 1), None, wires=wires, what=what)
+    prev_concepts = evidence.new_zeros(owner.nVectors, B, 2)
+    if owner.percept_delay:
+        delay_state = owner._delay_state('concept')
+        if delay_state is not None and delay_state[1].shape[:2] == (owner.nVectors, B):
+            prev_concepts = delay_state[1].to(evidence)
     updated, _, _ = owner._compose_at_rows(evidence[:caps[0]], caps, addresses, packed=True,
-                                          reading=joined, previous=evidence.new_zeros(owner.nVectors, B, 2),
+                                          reading=joined, previous=prev_concepts,
                                           scales=scales)
+    if owner.percept_delay:
+        owner.keep_concept_activations(updated, addresses)
     if reading_page is not None:
         updates = {}
         if rows and reading_page.values.shape[2] == E:

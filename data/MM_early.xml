@@ -10,7 +10,8 @@
     <candidateNodes>64</candidateNodes>
     <collapseEveryOrder>no</collapseEveryOrder>
     <reconstructionWhatSharpness>4</reconstructionWhatSharpness>
-    <inputIntensity>1</inputIntensity><sceneShape>8 8 8</sceneShape>
+    <inputIntensity>1</inputIntensity><sceneShape>32 32 1</sceneShape>
+    <perceptDelay>true</perceptDelay>
     <bindingDepth>3</bindingDepth><conceptLayers>3</conceptLayers>
     <conceptBinding>aligned</conceptBinding><syntacticOrder>0</syntacticOrder>
     <mereologyRaise>true</mereologyRaise><serialObjectMeta>true</serialObjectMeta>
