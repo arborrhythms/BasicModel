@@ -22489,3 +22489,113 @@ archive run above passed. Five-second process samples still showed other
 benchmark jobs during that run. The reason for the earlier misses is
 unresolved. A pass under these conditions does not establish a stable
 performance difference from main.
+
+## Training-only Animus motor exploration and directional credit
+
+The [earlier experiment](receipts/animus-conditioning-12.json) had no strokes
+on any operant or arena trial. On base `634dbafd90`, the operant and arena
+students now explore through SummitMotor. The other two suites keep their
+original protocol. No action or target coordinate enters the model from
+the harness. The existing room, payload and activity gates still apply.
+
+The drive adds a zero-mean Gaussian perturbation (standard deviation 0.25)
+before rectification. The spatial motor pools the two corner bands per axis,
+adds unit Gaussian noise during training, bounds the displacement with tanh
+and translates the operand within its registry box. Each axis scales by
+its own extent. A depth of one leaves z unchanged. Evaluation uses the
+learned displacement without either perturbation.
+
+The last of the four query candidates originally started at output 159,
+outside the 24 displacement wires starting at 188. In exploration mode
+it now covers the displacement band. A preliminary run seeded it with
+random sparse weights. Its measured L1 change was the same 0.00375 in
+every operant task because shrink removed the small initial connections
+and subsequent reward correlations. The new displacement candidate starts
+neutral. Restoring a candidate already in the band preserves its weights.
+The discounted trace stores normalized input times the perturbation score
+and local tanh slope for the physical displacement synapses, masked to
+issued strokes. Reward innovation is applied to wide and sparse connections
+according to the current query connectivity. The eligibility clears per
+lane on hard EOS. No autograd tape or extra sensory history is involved.
+
+### Twelve-round measurement
+
+The [full report](receipts/animus-motor-direction-12.json) comes from
+`PYTHONPATH=bin:test .venv/bin/python3 bin/AnimusConditioning.py --train --eval --rounds 12 --horizon 5 --output output/neutral-direction`
+on CPU with AMP and compilation off, autoload disabled, one OMP and MKL
+thread, gamma 0.7 and k = 3. The environment seed controls map layout
+and schedules. Each task constructs a fresh student. The run took
+208.8437461249996 s for 1,129 protocol steps. All 20 held-out replays
+matched in address, action and exact strength, including 12 with
+nonzero strokes.
+
+Before, after and held out are response strengths for the first eight
+tasks, single probe scores for operant tasks (two probes for control),
+and fractions of 12 successful episodes for navigation. Emissions count
+training presentations with at least one stroke. Chance uses uniform
+actions, with exact finite-horizon dynamics in the arena. A dash means
+the measure does not apply.
+
+| Task | Before | After | Held out | Chance | Training emissions / steps | Query candidate L1 change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| habituation | 0.000000 | 0.000000 | 0.000000 | — | 0/12 | 0.000000000 |
+| sensitization | 0.000000 | 0.001488 | 0.003315 | — | 9/25 | 0.000000000 |
+| acquisition | 0.000000 | 0.034828 | 0.024218 | — | 15/36 | 0.000000000 |
+| generalization | 0.000000 | 0.040720 | 0.027708 | — | 12/24 | 0.000000000 |
+| discrimination | 0.000000 | 0.027000 | 0.020432 | — | 15/36 | 0.000000000 |
+| second-order | 0.000000 | 0.035033 | 0.026492 | — | 21/48 | 0.000000000 |
+| blocking | 0.000000 | 0.047637 | 0.036050 | — | 25/48 | 0.000000000 |
+| overshadowing | 0.000000 | 0.024928 | 0.018867 | — | 10/24 | 0.000000000 |
+| positive | 0.000000 | 1.000000 | 0.000000 | 0.200000 | 2/12 | 0.000033138 |
+| omission | 0.000000 | 1.000000 | 1.000000 | 0.200000 | 10/24 | 0.000057998 |
+| shaping | 0.000000 | 1.000000 | 1.000000 | 0.200000 | 5/12 | 0.000170557 |
+| control | 0.500000 | 0.500000 | 0.500000 | 0.500000 | 6/12 | 0.000012155 |
+| chain | 0.000000 | 0.000000 | 0.000000 | 0.040000 | 5/14 | 0.000025700 |
+| FR-1 | 0.000000 | 1.000000 | 1.000000 | 0.200000 | 6/12 | 0.000161095 |
+| FR-k | 0.000000 | 1.000000 | 1.000000 | 0.200000 | 4/12 | 0.000079274 |
+| FI-k | 0.000000 | 1.000000 | 1.000000 | 0.200000 | 6/12 | 0.000190630 |
+| VR | 0.000000 | 0.000000 | 0.000000 | 0.200000 | 2/12 | 0.000053848 |
+| approach | 0.000000 | 0.000000 | 0.000000 | 0.326400 | 15/45 | 0.000198282 |
+| beacon | 0.000000 | 0.000000 | 0.000000 | 0.280320 | 12/42 | 0.000675574 |
+| switch | 0.000000 | 0.000000 | 0.000000 | 0.085760 | 14/49 | 0.000384910 |
+
+**What changed.** Operant training produced 46 emissions in 122 steps
+and 14 reinforcers. Chain, control and VR earned none. Positive reinforcement
+passed the training probe but failed the held-out probe. One successful
+probe cannot establish reliable schedule learning. The fixed cue is above
+and to the left of the lever origin, so pressure alone can yield an upward
+press. Consequently these scores do not establish learned steering.
+
+Arena training produced 41 emissions in 136 steps. Approach reached food
+2/12 times with 3 negative outcomes, beacon 3/12 with 5 negative outcomes,
+and switch 0/12 with 4 negative outcomes. All evaluation steps were silent.
+The displacement candidates moved on every operant and arena task, but
+the deterministic drive did not sustain an arena response. Its rectified
+output can remain at zero when negative or omitted reward offsets the few
+positive episodes. Without pressure, a learned displacement cannot write
+to the canvas. No navigation or switch-chain mastery is demonstrated.
+
+### Regression checks
+
+The seven requested pytest files passed on CPU, 220 passed in 158.32 s,
+including the supervised silence cases, lane-local eligibility, opposing
+reward innovations, in-box steering and 20-task replay.
+
+`make -o .venv/.installed-bin age_gate AGE_GATE_ARGS='--output output/age-direction'`
+exited 0 with no minimum override and printed
+`Age gate: model age is 1.75 years`. Gate time was 254.58455641701585 s.
+One word 8/8, recognise a form 8/8, one-word echo 19/19, Felix 10/10,
+twenty words 20/20, two-word echo 6/6, Felix ran 0/2.
+
+`make -o .venv/.installed-bin speed_gate` exited 0 on Metal/MLX with
+four cortices, B=48 and S=4. The nine warm bricks processed 8,859 words
+in 28.39798624982359 s at **311.958739681939 w/s** (threshold 290.98),
+0 program rebuilds, 0 MLX rebuilds and 4067.8422231674194 MiB peak MLX
+memory. Mean seconds per warm brick follow.
+
+```text
+execute_s                       2.137597
+outside_execute_s - prepare_s   0.832006
+prepare_s                       0.185728
+Total                           3.155332
+```
