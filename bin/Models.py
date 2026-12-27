@@ -3939,12 +3939,25 @@ class BaseModel(Mereology, nn.Module):
             if torch.is_tensor(evidence):
                 if evidence.ndim != 4 or evidence.shape[-1] != 2:
                     raise ValueError('checkpoint knowing requires paired evidence')
+                ids = getattr(carrier, '_concept_ids', None)
+                inventory_rows = getattr(carrier, '_concept_inventory_rows', None)
+                if torch.is_tensor(ids) and ids.ndim == 1 and len(ids) == len(evidence) and bool((ids < 0).any()):
+                    keep = ids >= 0
+                    evidence = evidence[keep]
+                    ids = ids[keep]
+                    if (torch.is_tensor(inventory_rows) and inventory_rows.ndim == 1
+                            and len(inventory_rows) == len(keep)):
+                        inventory_rows = inventory_rows[keep]
                 entry['knowing'] = {
                     'evidence': _checkpoint_host_copy(evidence),
                     'code_owner': int(getattr(carrier, '_concept_code_owner', i)),
                 }
-                for name in ('where', 'when', 'ids', 'inventory_rows'):
-                    value = getattr(carrier, '_concept_' + name, None)
+                for name, value in (
+                    ('where', getattr(carrier, '_concept_where', None)),
+                    ('when', getattr(carrier, '_concept_when', None)),
+                    ('ids', ids),
+                    ('inventory_rows', inventory_rows),
+                ):
                     if torch.is_tensor(value):
                         entry['knowing'][name] = _checkpoint_host_copy(value)
             # Perception belongs to the native reader, which can differ from

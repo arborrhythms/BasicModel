@@ -577,14 +577,25 @@ class PartsOfSpeech(nn.Module):
         from Extension import _coordinates, _resident
         source = field.concept_ids
         classes = source.new_tensor(tuple(self.concepts.values()))
-        ids, inverse = _coordinates(torch.cat((source, classes)))
-        # A negative id is a vacant seat. Repeated vacancies never compete
-        # with evidence at an occupied concept.
-        rows = inverse[:len(source)]
-        index = rows[:, None, None, None].expand_as(field.evidence)
-        evidence = field.evidence.new_zeros(len(ids), *field.evidence.shape[1:]).scatter_reduce(
-            0, index, field.evidence, 'amax', include_self=False)
-        lookup = dict(zip(self.concepts, inverse[len(source):].split(1)))
+        if not torch.compiler.is_compiling():
+            live = source >= 0
+            live_source = source[live]
+            live_evidence = field.evidence[live]
+            ids, inverse = torch.cat((live_source, classes)).unique(sorted=True, return_inverse=True)
+            rows = inverse[:len(live_source)]
+            index = rows[:, None, None, None].expand_as(live_evidence)
+            evidence = live_evidence.new_zeros(len(ids), *live_evidence.shape[1:]).scatter_reduce(
+                0, index, live_evidence, 'amax', include_self=False)
+            lookup = dict(zip(self.concepts, inverse[len(live_source):].split(1)))
+        else:
+            ids, inverse = _coordinates(torch.cat((source, classes)))
+            # A negative id is a vacant seat. Repeated vacancies never compete
+            # with evidence at an occupied concept.
+            rows = inverse[:len(source)]
+            index = rows[:, None, None, None].expand_as(field.evidence)
+            evidence = field.evidence.new_zeros(len(ids), *field.evidence.shape[1:]).scatter_reduce(
+                0, index, field.evidence, 'amax', include_self=False)
+            lookup = dict(zip(self.concepts, inverse[len(source):].split(1)))
         places, times = field.where.clone(), field.when.clone()
         resident = _resident()
         for position, arguments in occupied.items():
