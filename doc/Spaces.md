@@ -1552,7 +1552,10 @@ carries no perceptual form; a reader that needs one takes the form of the
 concept's word, through the tie of the word and the concept.
 Every coordinate lies in $[0, 1]$, and no sign is stored. A concept's
 activation is one signed number whose size is its certainty, stored as two
-unsigned lanes.
+unsigned lanes. For the unified 4-place `.state = (t_perc, f_perc, t_attn, f_attn)`
+ownership across sensory cortex (percepts) and attention cortex (concepts) and the
+`idea`/`field` (`truth`) operator representation naming, see
+[Four-Place `.state` Ownership & `idea` / `field` Naming Cleanup](plans/2026-12-26-four-place-state-and-idea-field-naming.md).
 
 ![A concept: sigma over pi, one signed code, two evidence lanes](diagrams/concept_geometry.svg)
 
