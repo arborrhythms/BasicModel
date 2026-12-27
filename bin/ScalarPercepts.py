@@ -292,9 +292,9 @@ def join(model, sid, field):
                              scalar.evidence[i:i+1], native)
     E = field.evidence.shape[2]
     scales = None
+    reading_page = getattr(owner, '_percept_field', None)
     if getattr(owner, 'normalize_concepts', False):
         from SigmaPiOperator import restore_concepts
-        reading_page = getattr(owner, '_percept_field', None)
         if getattr(reading_page, 'concept_gains', ()):
             # Recompose from unnormalized text rather than taking a second
             # softmax of the previously normalized order-zero readings.
@@ -315,8 +315,47 @@ def join(model, sid, field):
     updated, _, _ = owner._compose_at_rows(evidence[:caps[0]], caps, addresses, packed=True,
                                           reading=joined, previous=evidence.new_zeros(owner.nVectors, B, 2),
                                           scales=scales)
-    if scales:
-        object.__setattr__(owner, '_percept_field', replace(
-            reading_page, concept_gains=tuple(scales),
-            order_zero_read=(evidence[:caps[0]], addresses[:caps[0]])))
+    if reading_page is not None:
+        updates = {}
+        if rows and reading_page.values.shape[2] == E:
+            old_keys = reading_page.keys
+            old_vals = reading_page.values
+            key_pos = {key: i for i, key in enumerate(old_keys)}
+            padded_vals = torch.nn.functional.pad(old_vals, (0, 0, 0, 1))
+            new_rows = []
+            for r in rows:
+                pos = key_pos.get(('bp', int(r)))
+                if pos is not None:
+                    padded_vals[pos, :, -1] = lanes[index[r], :, 0].to(padded_vals)
+                else:
+                    new_rows.append(int(r))
+            if new_rows:
+                extra_vals = padded_vals.new_zeros(len(new_rows), B, E + 1, 2)
+                for i, r in enumerate(new_rows):
+                    extra_vals[i, :, -1] = lanes[index[r], :, 0].to(extra_vals)
+                updates['values'] = torch.cat((padded_vals, extra_vals), dim=0)
+                updates['keys'] = old_keys + tuple(('bp', r) for r in new_rows)
+                if reading_page.row_tensor is not None:
+                    extra_ids = torch.tensor(new_rows, device=reading_page.row_tensor.device,
+                                             dtype=reading_page.row_tensor.dtype)
+                    updates['row_tensor'] = torch.cat((reading_page.row_tensor, extra_ids), dim=0)
+                if reading_page.events is not None:
+                    extra_events = reading_page.events.new_zeros(
+                        len(new_rows), *reading_page.events.shape[1:])
+                    updates['events'] = torch.cat((reading_page.events, extra_events), dim=0)
+                if reading_page.codes is not None:
+                    extra_codes = reading_page.codes.new_zeros(
+                        len(new_rows), *reading_page.codes.shape[1:])
+                    updates['codes'] = torch.cat((reading_page.codes, extra_codes), dim=0)
+            else:
+                updates['values'] = padded_vals
+            if reading_page.where is not None:
+                updates['where'] = torch.cat((reading_page.where, scalar.where.to(reading_page.where)), dim=1)
+            if reading_page.when is not None:
+                updates['when'] = torch.cat((reading_page.when, scalar_when.to(reading_page.when)), dim=1)
+        if scales:
+            updates['concept_gains'] = tuple(scales)
+            updates['order_zero_read'] = (evidence[:caps[0]], addresses[:caps[0]])
+        if updates:
+            object.__setattr__(owner, '_percept_field', replace(reading_page, **updates))
     return replace(joined, evidence=updated, what=None)

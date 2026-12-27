@@ -895,6 +895,7 @@ class LocalLearningSession(LocalTrainingStep):
         self.active = False
         model.requires_grad_(False)
         self.predictors, self.pools = {}, {}
+        self._o0_active_cols = None
         self.bind(model)
 
     def bind(self, model):
@@ -969,6 +970,7 @@ class LocalLearningSession(LocalTrainingStep):
         self.strokes = None
         self.stroke_count = 0
         self.placement = None
+        self._o0_active_cols = None
 
     def add_param_group(self, group):
         self.bind(self.model)
@@ -1040,6 +1042,17 @@ class LocalLearningSession(LocalTrainingStep):
             rows = sigma.candidate_indices() + sigma.full_start
             error = down.index_select(0, rows)
             seen = obs[..., 0]
+            param = getattr(sigma, 'candidate_weight', None)
+            if param is not None and param.numel():
+                n_cols = param.shape[1]
+                mask = self._o0_active_cols
+                if mask is None or mask.shape[0] != n_cols or mask.device != param.device:
+                    mask = torch.zeros(n_cols, dtype=torch.float32, device=param.device)
+                    self._o0_active_cols = mask
+                seen_any = (seen > 0).flatten(1).any(1).to(mask.device)
+                in_bounds = ((ids >= 0) & (ids < n_cols)).to(mask.device)
+                active_ids = ids.clamp(0, n_cols - 1).to(mask.device)
+                mask.index_put_((active_ids,), (seen_any & in_bounds).to(mask.dtype), accumulate=True)
             corr = (membership_log(seen) * inputs[..., 0] * (seen > 0)).flatten(1).mean(1)
             for name in ('pi', 'value_pi'):
                 bank = getattr(owner.basic_percepts, name, None)
@@ -1320,6 +1333,33 @@ class LocalLearningSession(LocalTrainingStep):
             updates[routes] = matched
 
     @torch.no_grad()
+    def _skew_order_zero_candidates(self, owner, updates, eps: float = 1.0):
+        """Column-only power-skew + linear unity row cap on observed order-0 Sigma columns.
+
+        Symmetry breaking applies to Sigma (equivalence classes, columns only)
+        and never to Pi (conjunctions / many-to-many part-whole). Lifts active
+        column mass toward 1.0 while amplifying the leading row on each column
+        without forcing Sigma rows to collapse to 1-hot or introducing host
+        synchronization.
+        """
+        mask = self._o0_active_cols
+        self._o0_active_cols = None
+        sigma = getattr(owner, 'order_zero', None)
+        param = None if sigma is None else getattr(sigma, 'candidate_weight', None)
+        if mask is None or param is None or not param.numel():
+            return
+        w = updates.get(param, param).detach().float().clamp_min(0.)
+        active = mask[:w.shape[1]] > 0
+        col_sum = w.sum(dim=0, keepdim=True)
+        share = w / col_sum.clamp_min(1e-12)
+        skewed = share.pow(1.0 + eps)
+        skewed = skewed / skewed.sum(dim=0, keepdim=True).clamp_min(1e-12)
+        target_mass = col_sum + eps * (1.0 - col_sum).clamp_min(0.)
+        updated = torch.where(active[None, :], skewed * target_mass, w)
+        updated = updated / updated.sum(dim=1, keepdim=True).clamp_min(1.0)
+        updates[param] = updated.to(param.dtype)
+
+    @torch.no_grad()
     def commit(self, packet=None, loss=None):
         self.flush_strokes()
         self.strokes = None
@@ -1336,6 +1376,7 @@ class LocalLearningSession(LocalTrainingStep):
             updates = {p: v for p, v in updates.items() if p is self.only}
         elif graph:
             self._separate_lexical_reads(owner, updates)
+            self._skew_order_zero_candidates(owner, updates)
             if self.placement is not None:
                 self.placement.stage(updates)
                 self.placement = None
