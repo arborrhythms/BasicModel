@@ -106,14 +106,12 @@ def observed(model):
             forms = units(model, stream)
             if len(forms) == 1:
                 cue = owner.interpret.word_for_form(forms[0])
-        elif not words and scene and len(scene) == 1:
-            atom = int(pixels[0][stream, 0]) if pixels is not None else -1
+        elif not words and scene and pixels is not None:
             from PerceptCollections import responsive_symbols
-            symbols = responsive_symbols(owner, [atom], established_only=True) if atom >= 0 else ()
-            if symbols:
+            atoms = [a for a in pixels[0][stream].tolist() if a >= 0]
+            symbols = responsive_symbols(owner, atoms, established_only=True)
+            if len(symbols) == 1:
                 cue = symbols[0]
-            elif atom in owner._concept_allocator.brought:
-                cue = owner.concept_id_at_row(owner._concept_allocator.brought[atom])
         result.append(cue)
     return tuple(result)
 
@@ -145,8 +143,8 @@ def keep(model, *, training):
     for stream, cue in enumerate(cues):
         name = None
         scene = None if scenes is None else scenes[stream]
-        if scene and len(scene) == 1 and not active[stream]:
-            name = keep_pixel(model, store, stream, cue)
+        if scene and not active[stream]:
+            name = keep_scene(model, store, stream, cue)
         if not training:
             continue
         previous = last.pop(stream, None)
@@ -160,7 +158,7 @@ def keep(model, *, training):
         if previous is None or (cue in words) == (previous[0] in words):
             continue
         prior, prior_point, prior_name = previous
-        if owner._concept_row_of(prior) is None:
+        if owner.symbol_seat(prior) is None:
             continue
         if prior_name is not None and store.index_of_row(prior_name) is None:
             continue
@@ -174,22 +172,18 @@ def keep(model, *, training):
         last[stream] = (cue, point, current)
 
 
-def keep_pixel(model, store, stream, cue):
-    """Keep a located pixel as an idea, including before it has a concept."""
-    reading = getattr(model.inputSpace, '_scene_value_reading', None)
-    if reading is None or len(store) == store.capacity:
+def keep_scene(model, store, stream, cue):
+    """Remember the selected STM idea, irrespective of the number of pixels."""
+    reading = getattr(model, '_last_understanding', None)
+    if reading is None or not reading.sentence_records or len(store) == store.capacity:
         return None
-    percepts, addresses = reading
-    atom = int(percepts[stream, 0])
-    if atom < 0 or (model.idea_transitions and len(store.parts) >= store.parts.capacity):
+    scene = reading.sentence_records[0].scene_idea
+    if scene is None or not scene[stream].any():
+        return None
+    if model.idea_transitions and len(store.parts) >= store.parts.capacity:
         return None
     before = store.row_names[:len(store)].clone() if model.idea_transitions else None
-    basic = model._concept_owner().basic_percepts
-    point = store._fit(basic.code(atom)).clone()
-    if store.when_start is not None:
-        from architecture import WHERE_WIRES
-        where = model.where_registry.band(addresses[stream, 0])
-        point[store.when_start - WHERE_WIRES:store.when_start] = where.to(point)
+    point = store._fit(scene[stream])
     name = record(store, point, cue)
     if before is not None:
         store.keep_transitions(stream, before)

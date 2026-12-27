@@ -695,6 +695,9 @@ class Attention(nn.Module):
             eligible = eligible & (s.word_slots == walk._supplied(state)[:, None])
         peak = s.owner.select_concept(field, ascent[6], ascent[5], eligible,
                                       located=s.bank.native_width is not None)
+        if s.bank.image_offset is not None and peak.where is None:
+            position = peak.place.clamp_min(0)
+            peak = peak._replace(where=field.wires[s.stream, position])
         snapshot_tree = WffCompiler.view(grammar[2][0], carry.compilation.cache) if carry.compilation is not None else grammar[2][0]
         step = incoming.turn.expand_as(active) if stream_carry is None else stream_carry[-1]
         leaf = GraphPump.propose(walk, ascent, peak, snapshot_tree, arrive[0],

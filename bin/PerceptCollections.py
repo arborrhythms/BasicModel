@@ -193,7 +193,7 @@ def recognized(owner, atom):
     if not data.get('presentations'):
         return None
     entry = owner.mtm.entries[('bp', atom)]
-    if entry.symbol is not None and owner._concept_row_of(entry.symbol) is not None:
+    if entry.symbol is not None and owner.symbol_seat(entry.symbol) is not None:
         return entry.symbol
     symbols = responsive_symbols(owner, [atom])
     return symbols[0] if symbols else None

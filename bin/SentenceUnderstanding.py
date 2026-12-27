@@ -199,6 +199,7 @@ class SentenceUnderstanding:
     meaning_slots: torch.Tensor | None = None
     meaning_depth: torch.Tensor | None = None
     packed_parse: tuple | None = None
+    scene_idea: torch.Tensor | None = None
 
     @property
     def idea_root(self):
@@ -215,7 +216,7 @@ class SentenceUnderstanding:
     _FIELD_NAMES = ('root', 'end_slots', 'end_depth', 'roots', 'depths', 'word_values', 'word_rows',
                     'word_valid', 'primed', 'sentence', 'constituents', 'constituent_valid',
                     'constituent_families', 'percept_expected', 'open_field', 'extension',
-                    'understanding_field', 'meaning_root', 'meaning_slots', 'meaning_depth', 'packed_parse')
+                    'understanding_field', 'meaning_root', 'meaning_slots', 'meaning_depth', 'packed_parse', 'scene_idea')
 
     def reader_features(self, *, attention=None, live=False):
         """Fixed linear summaries with the selected training boundary.

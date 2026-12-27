@@ -16719,6 +16719,9 @@ class BasicModel(BaseModel):
             self._clear_recall_history()
         if not hard_eos:
             return
+        trace = getattr(getattr(self, '_inverse_session', None), 'conditioning', None)
+        if trace is not None:
+            trace.reset(hard_eos)
         if any(hard_eos) and getattr(self, '_structural_wholes', None) is not None:
             self._structural_wholes.Reset()
         links = getattr(getattr(self, 'mtm', None), 'bind_links', None)
@@ -21501,6 +21504,10 @@ class BasicModel(BaseModel):
                               kept=None):
         current_stm, lang, _feedback = state
         B, _K, D = current_stm[0].shape
+        if (record is not None and record.open_field is not None and sid == 0
+                and getattr(self.inputSpace, '_scenes', None) is not None):
+            from ImagePercepts import scene_idea
+            record = replace(record, scene_idea=scene_idea(self, current_stm, record.open_field))
         packet = None if torch.compiler.is_compiling() else self.environment.open_packet()
         # Evaluation shares the outer transaction, but its callers inspect
         # the typed tree and its operand references after the read.
@@ -21565,6 +21572,8 @@ class BasicModel(BaseModel):
                         record = replace(record, packed_parse=PackedParse(
                             *program, lang[26][:, sid].clone(), lang[25].clone(), active.clone()))
                 understanding_field = record.understanding_field
+                if understanding_field is None and getattr(self.inputSpace, '_scenes', None) is not None:
+                    understanding_field = record.open_field
                 if understanding_field is None and record.open_field is not None:
                     from Understanding import ConceptualField
                     understanding_field = ConceptualField(
@@ -21610,6 +21619,9 @@ class BasicModel(BaseModel):
                 from Extension import understand, with_extensions
                 live = tuple(entry if row_depths[b] > 0 else None for b, entry in enumerate(sid_programs))
                 extension, understanding_field, comprehensions = understand(self, record, live, trust=incoming_trust)
+                if (not understanding_field.concept_ids.numel() and record.open_field is not None
+                        and getattr(self.inputSpace, '_scenes', None) is not None):
+                    understanding_field = record.open_field
                 # A pump may stop with three unconnected roots. Give that lane
                 # the same partial-reading credit and admission verdict as an
                 # unclaimed literal. Preserve all adjacent completed lanes.
@@ -24008,6 +24020,10 @@ class BasicModel(BaseModel):
             tree, slot = deposit(current_stm, peak, rows, codes, where, when,
                                  None, percepts, activity, stamp)
             committed = slot >= 0
+            if getattr(isp, '_scenes', None) is not None:
+                # A spatial deposit has no lexical address or word label.
+                committed = committed & (index < width)
+                index = index.clamp_max(width-1)
             tree, lang, _ = register_leaf(
                 tree, lang, index, committed, peak.identity, committed & (peak.identity >= 0), None, direct=True)
             columns = list(lang)
