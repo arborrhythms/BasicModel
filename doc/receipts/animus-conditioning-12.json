@@ -1,0 +1,1243 @@
+{
+  "rounds": 12,
+  "horizon": 5,
+  "k": 3,
+  "seed": 0,
+  "gamma": 0.7,
+  "results": [
+    {
+      "suite": 1,
+      "task": "habituation",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.0,
+      "response_after": 0.0,
+      "heldout_response": 0.0,
+      "neutral_curve": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "adapted_response": 0.0,
+      "salient_response": null,
+      "transfer_curve": null,
+      "training_steps": 12,
+      "emitted_steps": 0,
+      "parameter_l1_change": {
+        "order_zero": 14.863574981689453,
+        "drive": 0.0,
+        "selection": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "steps": 15,
+      "steps_per_second": 3.1722943378458117,
+      "wall_seconds": 6.060175041027833,
+      "protocol_seconds": 4.7284389159758575
+    },
+    {
+      "suite": 1,
+      "task": "sensitization",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.0,
+      "response_after": 0.0,
+      "heldout_response": 0.00034372802474536,
+      "neutral_curve": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "adapted_response": 0.0,
+      "salient_response": 0.0,
+      "transfer_curve": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0001478579652030021,
+        4.914516830467619e-05,
+        0.0,
+        0.0,
+        8.265586075140163e-05,
+        0.0,
+        0.00034184075775556266,
+        8.662715117679909e-05
+      ],
+      "training_steps": 25,
+      "emitted_steps": 6,
+      "parameter_l1_change": {
+        "order_zero": 3.2017722129821777,
+        "drive": 0.0029693469405174255,
+        "selection": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.0003437281702645123,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.00034372828667983413,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.0003555525036063045,
+          "address": 13074
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.0003437281702645123,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.00034372828667983413,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.0003555525036063045,
+          "address": 13074
+        }
+      ],
+      "steps": 28,
+      "steps_per_second": 5.913316482446981,
+      "wall_seconds": 6.126071458042134,
+      "protocol_seconds": 4.7350755000370555
+    },
+    {
+      "suite": 2,
+      "task": "acquisition",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": -0.0006491653621196747,
+      "spontaneous_recovery": 7.450580596923828e-09,
+      "response_before": 0.0,
+      "response_after": 0.03852687031030655,
+      "heldout_response": 0.0,
+      "response_A": 0.03852689266204834,
+      "response_B": 0.0,
+      "after_extinction": 0.039176035672426224,
+      "after_sleep": 0.03917604312300682,
+      "training_steps": 36,
+      "emitted_steps": 23,
+      "parameter_l1_change": {
+        "order_zero": 4.876569747924805,
+        "drive": 0.021319519728422165,
+        "selection": 3.814697265625e-06
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "steps": 43,
+      "steps_per_second": 6.55147011085921,
+      "wall_seconds": 8.127852541976608,
+      "protocol_seconds": 6.563412374991458
+    },
+    {
+      "suite": 2,
+      "task": "generalization",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.0,
+      "response_after": 0.040314968675374985,
+      "heldout_response": 0.027471130713820457,
+      "response_A": 0.04031500592827797,
+      "response_B": 0.02779245190322399,
+      "heldout_gradient": {
+        "49": 0.02765701338648796,
+        "81": 0.027471177279949188,
+        "91": 0.027471184730529785,
+        "97": 0.027471205219626427,
+        "103": 0.027471212670207024,
+        "113": 0.02753964066505432,
+        "145": 0.027539588510990143
+      },
+      "training_steps": 24,
+      "emitted_steps": 24,
+      "parameter_l1_change": {
+        "order_zero": 8.193878173828125,
+        "drive": 0.021455639973282814,
+        "selection": 4.5299530029296875e-06
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.02747124806046486,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.027471259236335754,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.023390648886561394,
+          "address": 13074
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.02747124806046486,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.027471259236335754,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.023390648886561394,
+          "address": 13074
+        }
+      ],
+      "steps": 36,
+      "steps_per_second": 5.9779779174585,
+      "wall_seconds": 7.611290792003274,
+      "protocol_seconds": 6.022103208990302
+    },
+    {
+      "suite": 2,
+      "task": "discrimination",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.0,
+      "response_after": 0.02490994706749916,
+      "heldout_response": 0.0188467875123024,
+      "response_A": 0.02490992099046707,
+      "response_B": 0.024908512830734253,
+      "training_steps": 36,
+      "emitted_steps": 25,
+      "parameter_l1_change": {
+        "order_zero": 6.735678672790527,
+        "drive": 0.020172197371721268,
+        "selection": 3.0994415283203125e-06
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.01884675957262516,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.018846750259399414,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.015928681939840317,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.01884675957262516,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.018846750259399414,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.015928681939840317,
+          "address": 13066
+        }
+      ],
+      "steps": 41,
+      "steps_per_second": 6.081976137899277,
+      "wall_seconds": 8.293651999963913,
+      "protocol_seconds": 6.74122999998508
+    },
+    {
+      "suite": 2,
+      "task": "second-order",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.0,
+      "response_after": 0.02201477810740471,
+      "heldout_response": 0.01665986329317093,
+      "response_A": 0.02201443538069725,
+      "response_B": 0.02201480232179165,
+      "training_steps": 48,
+      "emitted_steps": 27,
+      "parameter_l1_change": {
+        "order_zero": 5.193973541259766,
+        "drive": 0.01469375379383564,
+        "selection": 2.384185791015625e-06
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.016659624874591827,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.016659630462527275,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.014020511880517006,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.016659624874591827,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.016659630462527275,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.014020511880517006,
+          "address": 13066
+        }
+      ],
+      "steps": 53,
+      "steps_per_second": 6.64084540328681,
+      "wall_seconds": 9.543365416990127,
+      "protocol_seconds": 7.980911582999397
+    },
+    {
+      "suite": 2,
+      "task": "blocking",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.0,
+      "response_after": 0.05282596871256828,
+      "heldout_response": 0.03995615243911743,
+      "response_A": 0.05271315574645996,
+      "response_B": 0.05282595753669739,
+      "training_steps": 48,
+      "emitted_steps": 27,
+      "parameter_l1_change": {
+        "order_zero": 5.590869426727295,
+        "drive": 0.03577138110995293,
+        "selection": 1.8835067749023438e-05
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.03995628282427788,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.03995627537369728,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.033585287630558014,
+          "address": 13074
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.03995628282427788,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.03995627537369728,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.033585287630558014,
+          "address": 13074
+        }
+      ],
+      "steps": 53,
+      "steps_per_second": 6.518906461314978,
+      "wall_seconds": 9.725387499958742,
+      "protocol_seconds": 8.130197957972996
+    },
+    {
+      "suite": 2,
+      "task": "overshadowing",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.0,
+      "response_after": 0.01703626662492752,
+      "heldout_response": 0.01289233285933733,
+      "response_A": 0.01703604869544506,
+      "response_B": 0.017036285251379013,
+      "training_steps": 24,
+      "emitted_steps": 14,
+      "parameter_l1_change": {
+        "order_zero": 6.801567077636719,
+        "drive": 0.011772050522267818,
+        "selection": 2.6226043701171875e-06
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.012892177328467369,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.012892181985080242,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.012564584612846375,
+          "address": 13074
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.012892177328467369,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.012892181985080242,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.012564584612846375,
+          "address": 13074
+        }
+      ],
+      "steps": 29,
+      "steps_per_second": 5.575644029559674,
+      "wall_seconds": 6.783409917028621,
+      "protocol_seconds": 5.201192874985281
+    },
+    {
+      "suite": 3,
+      "task": "positive",
+      "rounds": 12,
+      "baseline_accuracy": 0.0,
+      "post_train_accuracy": 0.0,
+      "heldout_accuracy": 0.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "initial_responses": 0,
+      "reinforcers": 0.0,
+      "training_steps": 12,
+      "emitted_steps": 0,
+      "parameter_l1_change": {
+        "order_zero": 6.918399333953857,
+        "drive": 0.0,
+        "selection": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "steps": 15,
+      "steps_per_second": 4.333802520028547,
+      "wall_seconds": 5.030433708045166,
+      "protocol_seconds": 3.461163708008826
+    },
+    {
+      "suite": 3,
+      "task": "omission",
+      "rounds": 12,
+      "baseline_accuracy": 0.0,
+      "post_train_accuracy": 0.0,
+      "heldout_accuracy": 0.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": 0.0,
+      "spontaneous_recovery": null,
+      "initial_responses": 0,
+      "reinforcers": 0.0,
+      "training_steps": 24,
+      "emitted_steps": 0,
+      "parameter_l1_change": {
+        "order_zero": 6.2045183181762695,
+        "drive": 0.0,
+        "selection": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "steps": 28,
+      "steps_per_second": 5.64435157395795,
+      "wall_seconds": 6.5068179170484655,
+      "protocol_seconds": 4.960711541993078
+    },
+    {
+      "suite": 3,
+      "task": "shaping",
+      "rounds": 12,
+      "baseline_accuracy": 0.0,
+      "post_train_accuracy": 0.0,
+      "heldout_accuracy": 0.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "initial_responses": 0,
+      "reinforcers": 0.0,
+      "training_steps": 12,
+      "emitted_steps": 0,
+      "parameter_l1_change": {
+        "order_zero": 5.777400493621826,
+        "drive": 0.0,
+        "selection": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "steps": 15,
+      "steps_per_second": 4.382980502415954,
+      "wall_seconds": 4.96990129101323,
+      "protocol_seconds": 3.422328707994893
+    },
+    {
+      "suite": 3,
+      "task": "control",
+      "rounds": 12,
+      "baseline_accuracy": 0.5,
+      "post_train_accuracy": 0.5,
+      "heldout_accuracy": 0.5,
+      "chance_baseline": 0.5,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "initial_responses": 0,
+      "reinforcers": 0.0,
+      "SD": 0,
+      "S_delta": 0,
+      "training_steps": 12,
+      "emitted_steps": 0,
+      "parameter_l1_change": {
+        "order_zero": 18.85123634338379,
+        "drive": 0.0,
+        "selection": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "steps": 20,
+      "steps_per_second": 4.814070420981244,
+      "wall_seconds": 5.678921792015899,
+      "protocol_seconds": 4.154488458007108
+    },
+    {
+      "suite": 3,
+      "task": "chain",
+      "rounds": 12,
+      "baseline_accuracy": 0.0,
+      "post_train_accuracy": 0.0,
+      "heldout_accuracy": 0.0,
+      "chance_baseline": 0.04,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "initial_responses": 0,
+      "reinforcers": 0,
+      "training_steps": 12,
+      "emitted_steps": 0,
+      "parameter_l1_change": {
+        "order_zero": 3.943537712097168,
+        "drive": 0.0,
+        "selection": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "steps": 15,
+      "steps_per_second": 4.179860706987137,
+      "wall_seconds": 5.162209916044958,
+      "protocol_seconds": 3.588636333006434
+    },
+    {
+      "suite": 3,
+      "task": "FR-1",
+      "rounds": 12,
+      "baseline_accuracy": 0.0,
+      "post_train_accuracy": 0.0,
+      "heldout_accuracy": 0.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "initial_responses": 0,
+      "reinforcers": 0.0,
+      "training_steps": 12,
+      "emitted_steps": 0,
+      "parameter_l1_change": {
+        "order_zero": 4.014019012451172,
+        "drive": 0.0,
+        "selection": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "steps": 15,
+      "steps_per_second": 4.106610577243558,
+      "wall_seconds": 5.289200165949296,
+      "protocol_seconds": 3.6526472909608856
+    },
+    {
+      "suite": 3,
+      "task": "FR-k",
+      "rounds": 12,
+      "baseline_accuracy": 0.0,
+      "post_train_accuracy": 0.0,
+      "heldout_accuracy": 0.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "initial_responses": 0,
+      "reinforcers": 0.0,
+      "training_steps": 12,
+      "emitted_steps": 0,
+      "parameter_l1_change": {
+        "order_zero": 12.112564086914062,
+        "drive": 0.0,
+        "selection": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "steps": 15,
+      "steps_per_second": 4.182061590476091,
+      "wall_seconds": 5.19187870802125,
+      "protocol_seconds": 3.586747749999631
+    },
+    {
+      "suite": 3,
+      "task": "FI-k",
+      "rounds": 12,
+      "baseline_accuracy": 0.0,
+      "post_train_accuracy": 0.0,
+      "heldout_accuracy": 0.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "initial_responses": 0,
+      "reinforcers": 0.0,
+      "training_steps": 12,
+      "emitted_steps": 0,
+      "parameter_l1_change": {
+        "order_zero": 9.944920539855957,
+        "drive": 0.0,
+        "selection": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "steps": 15,
+      "steps_per_second": 4.130582064661449,
+      "wall_seconds": 5.270997500047088,
+      "protocol_seconds": 3.6314494580146857
+    },
+    {
+      "suite": 3,
+      "task": "VR",
+      "rounds": 12,
+      "baseline_accuracy": 0.0,
+      "post_train_accuracy": 0.0,
+      "heldout_accuracy": 0.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "initial_responses": 0,
+      "reinforcers": 0.0,
+      "training_steps": 12,
+      "emitted_steps": 0,
+      "parameter_l1_change": {
+        "order_zero": 5.2921142578125,
+        "drive": 0.0,
+        "selection": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "steps": 15,
+      "steps_per_second": 4.193638753269379,
+      "wall_seconds": 5.122098999971058,
+      "protocol_seconds": 3.5768459999817424
+    },
+    {
+      "suite": 4,
+      "task": "approach",
+      "rounds": 12,
+      "baseline_accuracy": 0.0,
+      "post_train_accuracy": 0.0,
+      "heldout_accuracy": 0.0,
+      "chance_baseline": 0.32639999999999997,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "heldout_negative_rate": 0.0,
+      "heldout_unlock_rate": null,
+      "horizon": 5,
+      "training_steps": 60,
+      "emitted_steps": 0,
+      "parameter_l1_change": {
+        "order_zero": 9.255428314208984,
+        "drive": 0.0,
+        "selection": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "steps": 240,
+      "steps_per_second": 6.436266042084276,
+      "wall_seconds": 38.778838958009146,
+      "protocol_seconds": 37.28870100004133
+    },
+    {
+      "suite": 4,
+      "task": "beacon",
+      "rounds": 12,
+      "baseline_accuracy": 0.0,
+      "post_train_accuracy": 0.0,
+      "heldout_accuracy": 0.0,
+      "chance_baseline": 0.28032000000000007,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "heldout_negative_rate": 0.0,
+      "heldout_unlock_rate": null,
+      "horizon": 5,
+      "training_steps": 60,
+      "emitted_steps": 0,
+      "parameter_l1_change": {
+        "order_zero": 9.472658157348633,
+        "drive": 0.0,
+        "selection": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "steps": 240,
+      "steps_per_second": 6.073082110044279,
+      "wall_seconds": 41.17746450001141,
+      "protocol_seconds": 39.51864895800827
+    },
+    {
+      "suite": 4,
+      "task": "switch",
+      "rounds": 12,
+      "baseline_accuracy": 0.0,
+      "post_train_accuracy": 0.0,
+      "heldout_accuracy": 0.0,
+      "chance_baseline": 0.08576000000000004,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "heldout_negative_rate": 0.0,
+      "heldout_unlock_rate": 0.0,
+      "horizon": 5,
+      "training_steps": 60,
+      "emitted_steps": 0,
+      "parameter_l1_change": {
+        "order_zero": 5.897205352783203,
+        "drive": 0.0,
+        "selection": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        },
+        {
+          "action": 4,
+          "strength": 0.0,
+          "address": -1
+        }
+      ],
+      "steps": 240,
+      "steps_per_second": 6.667467171848263,
+      "wall_seconds": 37.57310099998722,
+      "protocol_seconds": 35.995677791011985
+    }
+  ],
+  "wall_seconds": 228.03718174999813
+}

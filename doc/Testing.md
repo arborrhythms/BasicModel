@@ -22319,3 +22319,173 @@ Peak MLX allocation was 4058.6928882598877 MiB.
 | outside_execute_s minus prepare_s | 0.825739500 |
 | prepare_s | 0.185388611 |
 | Total | 3.131040134 |
+
+## Animus conditioning through the native motor path (2026-12-27)
+
+Base `b05dbc0d53`. The rejected `5abe7aea6c` experiment measured a separate
+predictor. Its numbers cannot establish what Animus learned. The
+[conditioning battery](../bin/AnimusConditioning.py) now creates a separate
+one-order student per task through `Teacher.student`. Only look, enqueue,
+act and done are offered. The private recipe enables percept delay,
+noBackprop and the Sigma/Pi cost critic. The environment seed controls
+layouts and schedules. It does not set the model initialization.
+
+A cue is a scene, even for a single point. The existing linear intensity
+percepts and adjacent things enter the same attention and STM deposits as
+other observations. Spatial addresses survive the deposit without acquiring
+word labels. The [scene unification plan](plans/2026-12-27-unify-scalar-scene-and-stm-percepts.md)
+also covers scalar callers elsewhere in the model. This battery never uses
+that separate scalar interface. Episodic memory takes a located STM idea.
+If a passive reading ends with an empty stack, the open conceptual field's
+peak goes through the same STM deposit for memory at close. This happens
+after action selection.
+
+Training runs ordinary input-only batches. Order-zero credit comes from
+ordinary local learning. On each learning motor tick the discounted trace
+accumulates normalized Summit input at available STM operands and the
+local pressure sensitivity to MotorNetwork selection bias. Reinforcement
+minus emitted strength modulates these two proposals. Both go through
+the model's existing local commit. The trace retains no sensory samples.
+Hard episode ends clear the corresponding lanes. Evaluation and checkpoint
+replays receive no reward updates.
+
+### Protocol and scoring
+
+* Following [Groves and Thompson](https://pubmed.ncbi.nlm.nih.gov/4319167/),
+  compare repeated neutral presentations with transfer after a salient
+  event. The reported measure is strongest emitted MotorCortex activity.
+* [Pavlovian pairings](https://psychclassics.yorku.ca/Pavlov/lecture3.htm)
+  use a subsequent bright stimulus and unit reinforcement. Second-order
+  reinforcement uses the actual response to the earlier conditioned cue.
+  For [cue competition](https://pmc.ncbi.nlm.nih.gov/articles/PMC2215314/),
+  compare the added cue after compound training with and without prior
+  training of the first cue. Extinction uses omission. Recovery measures
+  the change from extinction following one Sleep.
+* [Operant schedules](https://www.bfskinner.org/product/schedules-of-reinforcement/)
+  count presses for fixed and variable ratios and elapsed ticks for the
+  fixed interval. A press is an upward stroke relative to the center.
+  Chaining additionally requires a rightward stroke on the second cue.
+  Scores are single probe outcomes, with control averaging press and
+  withholding accuracy. The comparison policy chooses uniformly among
+  five actions. Training and held-out cues differ in position and intensity.
+* The arena decodes the strongest emitted scene address relative to the
+  animal. The larger displacement sets direction, with vertical priority
+  on ties. Silence, a centered stroke or a non-scene address means stay.
+  Starts and wall columns have disjoint parity across splits. The chance
+  calculation propagates uniform action probabilities through the exact
+  map dynamics, including collisions, terminal hazards and switch state.
+  Checkpoint parity compares the action, address and exact strength on a
+  held-out sequence from an episode boundary. It does not measure success.
+
+
+### Canonical battery receipt
+
+On CPU with one OMP and MKL thread, AMP and compilation off and autoload
+disabled, run from the repository root with the project environment.
+
+```sh
+PYTHONPATH=bin:test .venv/bin/python3 bin/AnimusConditioning.py --train --eval --rounds 12 --horizon 5 --output output/finalbattery
+```
+
+The [full JSON report](receipts/animus-conditioning-12.json) records
+1,171 protocol steps in 228.03718174999813 seconds overall, gamma 0.7,
+k = 3. All 20 checkpoint comparisons matched, including six tasks with
+nonzero replay strokes. Rates use protocol time including initialization.
+Task wall time includes checkpoint verification. The table rounds to six
+decimals. A dash means that a metric does not apply.
+
+| Suite | Tasks | Steps | Steps/s | Wall s | Exact replay |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Nonassociative | 2 | 43 | 4.543767 | 12.186246 | 2/2 |
+| Pavlovian | 6 | 255 | 6.274753 | 50.084958 | 6/6 |
+| Operant | 9 | 153 | 4.495370 | 48.222460 | 9/9 |
+| Arena | 3 | 720 | 6.382807 | 117.529404 | 3/3 |
+
+| Task | Before | After | Held out | Chance | Extinction drop | Recovery | Steps/s | Wall s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| habituation | 0.000000 | 0.000000 | 0.000000 | — | — | — | 3.172294 | 6.060175 |
+| sensitization | 0.000000 | 0.000000 | 0.000344 | — | — | — | 5.913316 | 6.126071 |
+| acquisition | 0.000000 | 0.038527 | 0.000000 | — | -0.000649 | 0.000000 | 6.551470 | 8.127853 |
+| generalization | 0.000000 | 0.040315 | 0.027471 | — | — | — | 5.977978 | 7.611291 |
+| discrimination | 0.000000 | 0.024910 | 0.018847 | — | — | — | 6.081976 | 8.293652 |
+| second-order | 0.000000 | 0.022015 | 0.016660 | — | — | — | 6.640845 | 9.543365 |
+| blocking | 0.000000 | 0.052826 | 0.039956 | — | — | — | 6.518906 | 9.725387 |
+| overshadowing | 0.000000 | 0.017036 | 0.012892 | — | — | — | 5.575644 | 6.783410 |
+| positive | 0.000000 | 0.000000 | 0.000000 | 0.200000 | — | — | 4.333803 | 5.030434 |
+| omission | 0.000000 | 0.000000 | 0.000000 | 0.200000 | 0.000000 | — | 5.644352 | 6.506818 |
+| shaping | 0.000000 | 0.000000 | 0.000000 | 0.200000 | — | — | 4.382981 | 4.969901 |
+| control | 0.500000 | 0.500000 | 0.500000 | 0.500000 | — | — | 4.814070 | 5.678922 |
+| chain | 0.000000 | 0.000000 | 0.000000 | 0.040000 | — | — | 4.179861 | 5.162210 |
+| FR-1 | 0.000000 | 0.000000 | 0.000000 | 0.200000 | — | — | 4.106611 | 5.289200 |
+| FR-k | 0.000000 | 0.000000 | 0.000000 | 0.200000 | — | — | 4.182062 | 5.191879 |
+| FI-k | 0.000000 | 0.000000 | 0.000000 | 0.200000 | — | — | 4.130582 | 5.270998 |
+| VR | 0.000000 | 0.000000 | 0.000000 | 0.200000 | — | — | 4.193639 | 5.122099 |
+| approach | 0.000000 | 0.000000 | 0.000000 | 0.326400 | — | — | 6.436266 | 38.778839 |
+| beacon | 0.000000 | 0.000000 | 0.000000 | 0.280320 | — | — | 6.073082 | 41.177465 |
+| switch | 0.000000 | 0.000000 | 0.000000 | 0.085760 | — | — | 6.667467 | 37.573101 |
+
+### What the scores establish
+
+Order-zero weights changed in 20 tasks, the Summit drive in seven and
+selection bias in six. In acquisition the respective L1 changes were
+4.876569747924805, 0.021319519728422165 and 0.000003814697265625.
+The circuit can increase pressure following a paired stimulus. The
+acquisition probe failed to transfer, omission slightly increased the
+response and Sleep yielded no recovery. A silent baseline prevents a
+habituation claim. The immediate sensitization probe was also silent.
+
+The generalization probes were almost flat from intensity 49 to 145.
+Discrimination gave A 0.024910 and B 0.024909. The second-order cue
+responded about as strongly as the first. The added cue responded more
+after pretraining than in the compound-only control. These independent
+students provide no convincing evidence for discrimination, second-order
+specificity, blocking or overshadowing.
+
+All nine operant protocols and all 720 arena steps were silent. Control
+scored 0.5 by withholding throughout. No schedule earned a reinforcer,
+no switch unlocked and no animal reached food. The [Summit drive](../bin/AttentionRF.py)
+starts at exactly zero. Its local eligibility can accumulate, but the
+first contingent reward requires an emitted stroke. Silence earns zero,
+so the error is zero and there is no spontaneous exploration to break
+the cycle. A second limitation is directional control. The
+[nonlexical motor junction](../bin/MotorCortex.py) takes its destination
+from the STM operand's location. Pressure credit alone cannot teach a
+choice of displacement independent of that location. Neither random
+movements nor correct directions are supplied by the harness.
+
+### Verification on c6a544e14f
+
+* The six requested files passed on CPU, 205 passed in 127.95 s. They
+  cover Animus conditioning and student construction, assessed operators,
+  the teacher gate, noun tracking and verb probes, and documentation links.
+* The additional idea transition, temporal delay, indexical prerequisite,
+  scene and symbol access files passed, 35 passed in 171.39 s.
+* `make -o .venv/.installed-bin age_gate AGE_GATE_ARGS='--output output/age-final'`
+  exited 0 in 330.11505966604454 s of gate time with no minimum override.
+  It printed `Age gate: model age is 1.75 years`. One word 8/8, recognise
+  a form 8/8, one-word echo 19/19, Felix 10/10, twenty words 20/20,
+  two-word echo 6/6, Felix ran 0/2.
+* `make -o .venv/.installed-bin speed_gate` used the default B=48, S=4,
+  four cortices, 10 bricks, MLX on Metal. A clean git archive of the
+  branch using the same virtual environment and input shard exited 0.
+  Steady throughput was 295.2250702434934 w/s over 8,859 words in
+  30.00761416601017 s with 0 program rebuilds, 0 MLX rebuilds and
+  4067.5719299316406 MiB peak MLX memory.
+
+Mean seconds per scored brick for that pass, excluding the first brick.
+
+```text
+execute_s                        2.285272
+outside_execute_s - prepare_s    0.853653
+prepare_s                        0.195255
+Total                            3.334179
+```
+
+Timing varied. The first branch measurement failed at 228.50686606240254
+w/s, an archived b05dbc0d53 control passed at 314.74232824205365 w/s,
+and a second branch measurement failed at 235.4926822652155 w/s. All
+had zero warm rebuilds. After waiting for another benchmark to end, the
+archive run above passed. Five-second process samples still showed other
+benchmark jobs during that run. The reason for the earlier misses is
+unresolved. A pass under these conditions does not establish a stable
+performance difference from main.
