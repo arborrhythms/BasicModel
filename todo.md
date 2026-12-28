@@ -120,3 +120,4 @@ Standing rules:
 - Items 1.6 and above are done and integrated (Alec, 2026-11-26). Their entries, and the full text of what this file held before it was trimmed, are in [DevelopmentHistory](doc/DevelopmentHistory.md#work-recorded-in-todomd-until-2026-11-26).
 
 - [Decoupled school: Teacher / Assessment, XML naps and native ring](doc/plans/2026-12-28-decoupled-school-teacher-assessment.md).
+- [Fine-grained System 1 age chart: one operator per step](doc/plans/2026-12-28-fine-grained-system1-age-chart.md).

@@ -1519,7 +1519,10 @@ def emit_stage_xml(stage, out_dir, *, seed=None, count=16):
     directory = Path(out_dir)
     directory.mkdir(parents=True, exist_ok=True)
     early = early_lessons('train')
-    if stage == 'not':
+    if stage.startswith('s1_') or stage == 'and and or':
+        from SyntheticMath import system1_examples
+        splits = {split: system1_examples(stage, split, seed, count) for split in ('train', 'test')}
+    elif stage == 'not':
         from SyntheticMath import grounded_not_examples
         splits = {split: grounded_not_examples(split, seed, count) for split in ('train', 'test')}
     elif stage == 'test_echo_a_word_with_its_own_look':
@@ -1665,6 +1668,13 @@ def qualify_checkpoint(config_xml, checkpoint, test_xml):
     stage = ET.parse(test_xml).getroot().get('stage')
     required = set(stage_operators(stage))
     configured = set(recipe.findtext('SymbolSpace/language/rulesAvailable', '').split())
+    # Retention evaluates earlier test sets with the current stage's menu.
+    # Read that stage from the public training XML, never from model state.
+    configured_stage = stage
+    training_path = recipe.findtext('architecture/data/path')
+    if training_path and Path(training_path).is_file():
+        configured_stage = ET.parse(training_path).getroot().get('stage') or stage
+    expected_menu = set(stage_operators(configured_stage))
     rows = DebugTrace.read_round_csv(log)
     exercised = set(counts) - {'idle'}
     if any(int(row['push']) for row in rows):
@@ -1677,10 +1687,15 @@ def qualify_checkpoint(config_xml, checkpoint, test_xml):
     needed = {'look'} if required else set()
     if stage == 'not':
         needed.add('not')
-    operator_check = dict(configured=sorted(configured), exercised=sorted(exercised),
-        missing_configured=sorted(required - configured), missing_exercised=sorted(needed - exercised),
-        unexercised_configured=sorted(required - exercised))
-    operator_ok = not operator_check['missing_configured'] and not operator_check['missing_exercised']
+    elif stage and stage.startswith('s1_') and stage != 's1_act':
+        needed.add(stage.removeprefix('s1_'))
+    operator_check = dict(configured_stage=configured_stage, configured=sorted(configured), exercised=sorted(exercised),
+        missing_configured=sorted((required | expected_menu) - configured),
+        unexpected_configured=sorted(configured - expected_menu) if expected_menu else [],
+        missing_exercised=sorted(needed - exercised),
+        unexercised_configured=sorted(configured - exercised))
+    operator_ok = not any(operator_check[key] for key in
+                          ('missing_configured', 'unexpected_configured', 'missing_exercised'))
     passed = sum(row['correct'] for row in records)
     return dict(passed=passed, total=len(records),
                 score=passed / len(records) if records else 0.,

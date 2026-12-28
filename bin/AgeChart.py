@@ -104,6 +104,11 @@ def chart():
     early = early_lessons('heldout')
     rows = []
     for row in measured_rows():
+        if 'system1_operator' in row:
+            from SyntheticMath import system1_case
+            cases = tuple(system1_case(row['measure'], 16 + v, 8 + v, v, ('Aster', 'Beryl')) for v in range(4))
+            rows.append((row['age'], row['measure'], cases))
+            continue
         if 'early_lesson' in row:
             rows.append((row['age'], row['measure'], early[row['early_lesson']]))
             continue
@@ -143,6 +148,10 @@ def synthetic_chart(seed):
         return re.sub(r'\b\w+\b', lambda match: cast.get(match[0], match[0]), text)
 
     for age, measure, cases in chart():
+        if measure.startswith('s1_'):
+            from SyntheticMath import system1_examples
+            yield age, measure, tuple(system1_examples(measure, 'train', seed, 16))
+            continue
         if measure == 'exclusive or':
             pairs = [(a, b) for a in (0, 1) for b in (0, 1)]
             rng.shuffle(pairs)

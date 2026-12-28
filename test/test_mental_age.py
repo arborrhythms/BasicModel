@@ -23,9 +23,9 @@ def test_a_higher_pass_cannot_bridge_one_missing_measure_at_the_same_age():
 
 def test_chart_uses_the_committed_echo_and_all_measured_rows():
     rows = chart()
-    assert len(rows) == 44
+    assert len(rows) == 65
     assert [row[0] for row in rows] == sorted(row[0] for row in rows)
-    assert rows[0][0] == 0.7 and rows[-1][0] == 22.0
+    assert rows[0][0] == 0.54 and rows[-1][0] == 22.0
     for age, name, cases in rows:
         if age >= 6.5:
             assert cases, f'row {name!r} missing cases'
@@ -44,7 +44,8 @@ def test_chart_uses_the_committed_echo_and_all_measured_rows():
 
 
 def test_assessment_uses_the_returned_answer_and_preserves_the_model(tmp_path, monkeypatch, eager_reading):
-    m = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1)
+    m = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1,
+        architecture_overrides={'sceneShape': '32 32 1', 'inputIntensity': 1})
     m._tensor_peer_while_eager = True
     try:
         assert float(m.age) == 0 and not dict(m.named_parameters())['age'].requires_grad
@@ -135,7 +136,8 @@ def test_xor_assessment_uses_the_same_models_four_returned_answers():
 
 
 def test_identity_at_a_requested_age(tmp_path, monkeypatch, at_mental_age):
-    model = _tiny_canonical_model(tmp_path, monkeypatch)
+    model = _tiny_canonical_model(tmp_path, monkeypatch,
+        architecture_overrides={'sceneShape': '32 32 1', 'inputIntensity': 1})
     try:
         def measure():
             raise AssertionError('an unqualified model entered the identity measurement')
@@ -162,13 +164,14 @@ def test_counting_above_the_input_bound_reports_the_unavailable_presentation(tmp
 
 
 def test_assess_age_rejects_rows_with_closed_required_operators(tmp_path, monkeypatch, eager_reading):
-    m = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1)
+    m = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1,
+        architecture_overrides={'sceneShape': '32 32 1', 'inputIntensity': 1})
     m._tensor_peer_while_eager = True
     try:
         report = assess_age(m, all_rows=False, through_age=0.70)
         row = report['rows'][0]
-        assert row['age'] == 0.70
-        assert row['missing_operators'], 'expected closed <= 0.70 operators on fresh tiny model'
+        assert row['age'] == 0.54
+        assert row['missing_operators'], 'expected closed <= 0.54 operators on fresh tiny model'
         assert row['status'] == 'failed'
         assert report['age'] == 0.0
     finally:

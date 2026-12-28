@@ -9,6 +9,7 @@ import torch
 
 import Assessment
 import DebugTrace
+from SyntheticMath import SYSTEM1_STAGES
 from data import Data, read_conversations
 
 
@@ -414,13 +415,14 @@ def test_school_stage_menus_and_spiral_rehearsal(tmp_path, monkeypatch):
     def qualify(config, checkpoint, test):
         return dict(qualified=True, checkpoint=str(checkpoint), score=1., operators={'look': 1})
     monkeypatch.setattr(Assessment, 'qualify_checkpoint', qualify)
-    stages = ['one word', 'recognise a form', 'test_echo_a_word_with_its_own_look']
+    from AgeChart import chart
+    stages = [name for age, name, _ in chart() if age <= 1.]
     report = Teacher.school(config, tmp_path/'school', stages=stages, epochs=1, count=8)
     assert all(menu == set(Assessment.stage_operators(stage)) for menu, stage in zip(menus, stages))
-    assert volumes[0] < volumes[1] < volumes[2]
-    assert loads == [dict(require_match=True, resume_training=False)] * 2
+    assert all(a < b for a, b in zip(volumes, volumes[1:]))
+    assert loads == [dict(require_match=True, resume_training=False)] * (len(stages) - 1)
     assert report['achieved_age'] == 1.
-    assert len(report['stages'][-1]['retention']) == 2
+    assert len(report['stages'][-1]['retention']) == len(stages) - 1
 
 
 def test_school_recall_learns_and_qualifies_on_cpu(tmp_path, monkeypatch):
@@ -431,7 +433,8 @@ def test_school_recall_learns_and_qualifies_on_cpu(tmp_path, monkeypatch):
     stage, = report['stages']
     assert stage['qualified'], stage
     assert stage['passed'] == stage['total'] == 2
-    assert report['achieved_age'] >= .7
+    # An isolated milestone cannot certify omitted prerequisite stages.
+    assert report['achieved_age'] == 0.
 
 
 def test_temporal_context_separates_recall_from_a_changed_containing_form():
@@ -465,12 +468,12 @@ def test_school_failed_extension_keeps_certified_student(tmp_path, monkeypatch):
                     checkpoint=str(checkpoint), score=1., operators={'look': 1})
     monkeypatch.setattr(Assessment, 'qualify_checkpoint', qualify)
     report = Teacher.school(config, tmp_path/'school',
-        stages=['one word', 'recognise a form'], epochs=1, count=8)
-    assert report['achieved_age'] == .7
+        stages=['s1_dequeue', 's1_remember'], epochs=1, count=8)
+    assert report['achieved_age'] == .54
     assert report['certified_checkpoint'] == report['stages'][0]['checkpoint']
     assert not report['stages'][1]['retention'][0]['qualified']
     menu = ET.parse(report['config']).findtext('SymbolSpace/language/rulesAvailable')
-    assert set(menu.split()) == set(Assessment.stage_operators('one word'))
+    assert set(menu.split()) == set(Assessment.stage_operators('s1_dequeue'))
 
 
 def test_packed_delay_publishes_consumed_frames_and_respects_episode_boundary():
@@ -488,3 +491,146 @@ def test_packed_delay_publishes_consumed_frames_and_respects_episode_boundary():
     before = owner._percept_delay_current.clone()
     packed.keep(owner, torch.tensor([0, 1]))
     torch.testing.assert_close(owner._percept_delay_current[:, 0], before[:, 0])
+
+
+def test_system1_age_chart_opens_at_most_one_operator_per_step():
+    from AgeChart import measured_rows, DATA
+    from SyntheticMath import SYSTEM1_STAGES
+    rows = [row for row in measured_rows() if row['age'] < 1.5]
+    operators = json.loads((DATA/'lessons/operator-ages.json').read_text())
+    expected = {row['age']: row['operator'] for row in operators if .54 <= row['age'] <= 1.46}
+    assert len(expected) == 24
+    assert len(SYSTEM1_STAGES) == 21
+    assert {r['measure'] for r in rows if r['measure'].startswith('s1_')} == set(SYSTEM1_STAGES)
+    assert len(rows) == 26  # 24 operator ages plus the .75 and 1.00 milestones
+    previous, last_age = {'look', 'done', 'act'}, 0.
+    milestones = {.70: 'one word', .75: 'recognise a form',
+                  1.: 'test_echo_a_word_with_its_own_look', 1.06: 'not', 1.46: 'and and or'}
+    for row in rows:
+        assert row['age'] > last_age
+        current = set(Assessment.stage_operators(row['measure']))
+        added = current - previous
+        assert previous <= current and len(added) <= 1
+        operator = expected.get(row['age'])
+        assert added == ({operator} if operator and operator != 'act' else set())
+        if row['age'] in milestones:
+            assert row['measure'] == milestones[row['age']]
+        else:
+            assert row['measure'] == 's1_' + operator
+        previous, last_age = current, row['age']
+    assert set(expected) <= {row['age'] for row in rows}
+
+
+@pytest.mark.parametrize('stage', [
+    *SYSTEM1_STAGES, 'not', 'and and or'])
+def test_system1_stages_emit_disjoint_multimodal_xml(tmp_path, stage):
+    paths = Assessment.emit_stage_xml(stage, tmp_path, count=32)
+    stimuli = {}
+    for split, path in paths.items():
+        root = ET.parse(path).getroot()
+        assert root.tag == 'WikiOracle' and root.get('split') == split
+        assert root.findall('conversation')
+        episodes = read_conversations(path)
+        assert episodes and all('target' in episode[-1] for episode in episodes)
+        for episode in episodes:
+            assert len(episode) >= 2
+            assert all(turn['trust'] == 1. for turn in episode)
+            assert any('scene' in turn for turn in episode)
+        for scene in root.findall('.//scene'):
+            assert scene.get('shape') == '32 32 1'
+            for x, y, z, intensity in json.loads(scene.text):
+                assert 0 <= x < 32 and 0 <= y < 32 and z == 0 and 0 <= intensity <= 255
+        stimuli[split] = {json.dumps([{k: v for k, v in turn.items() if k != 'target'}
+                                     for turn in episode], sort_keys=True) for episode in episodes}
+        if stage in ('s1_everything', 'not'):
+            assert any(len(turn.get('scene', [])) == 1024 for episode in episodes for turn in episode)
+        if stage == 'and and or':
+            assert {episode[-1]['text'] for episode in episodes} == {
+                f'{a} {op} {b}' for a in ('true', 'false') for b in ('true', 'false') for op in ('and', 'or')}
+    assert stimuli['train'].isdisjoint(stimuli['test'])
+
+
+@pytest.mark.parametrize('menu_stage,extra,operation,qualified', [
+    ('s1_visualize', '', 'visualize', True),
+    ('s1_visualize', '', 'idle', False),
+    ('s1_visualize', ' nothing', 'visualize', False),
+    ('s1_recall', '', 'visualize', False),
+    ('s1_imagine', '', 'visualize', True),  # earlier-stage retention
+])
+def test_system1_qualification_checks_declarative_menu_and_csv(
+        tmp_path, monkeypatch, menu_stage, extra, operation, qualified):
+    from Models import BaseModel
+    datasets = Assessment.emit_stage_xml('s1_visualize', tmp_path/'exam', count=2)
+    training = Assessment.emit_stage_xml(menu_stage, tmp_path/'training', count=2)
+    config = tmp_path/'config.xml'
+    menu = ' '.join(Assessment.stage_operators(menu_stage)) + extra
+    config.write_text(f'<model><architecture><data><path>{training["train"]}</path></data></architecture>'
+                      f'<SymbolSpace><language><rulesAvailable>{menu}</rulesAvailable></language></SymbolSpace></model>')
+    class Student:
+        __slots__ = ()
+        def load_weights(self, *args, **kwargs): return True
+        def eval(self): pass
+        def End(self): pass
+        def conversation(self, turns):
+            assert all('target' not in turn for turn in turns)
+            DebugTrace.buffer_round_rows([(0, 0, 0, operation, 1, 0, -1, -1, -1, 0)])
+            return [turn['text'] for turn in turns]
+    def build(path, data):
+        assert not data.has_supervised_outputs
+        DebugTrace.configure_round_csv(ET.parse(path).findtext('architecture/debugRoundCsv'))
+        return Student(), {}
+    monkeypatch.setattr(BaseModel, 'from_config', build)
+    report = Assessment.qualify_checkpoint(config, tmp_path/'opaque.ckpt', datasets['test'])
+    assert report['passed'] == report['total'] == 2
+    assert report['qualified'] is qualified
+    check = report['operator_check']
+    assert check['configured_stage'] == menu_stage
+    assert ('visualize' in check['exercised']) == (operation == 'visualize')
+    assert set(check['unexercised_configured']) == set(check['configured']) - set(check['exercised'])
+
+
+def test_system1_field_targets_follow_observed_geometry(tmp_path):
+    names = ('nothing', 'everything', 'measure', 'intersection', 'union', 'complement',
+             'overlap', 'underlap', 'connected', 'boundary', 'conjunction')
+    def support(turn):
+        return {(x, y) for x, y, z, value in turn.get('scene', []) if value}
+    for name in names:
+        path = Assessment.emit_stage_xml('s1_' + name, tmp_path/name, count=16)['test']
+        episodes = read_conversations(path)
+        assert {episode[-1]['target'] for episode in episodes} == {'true', 'false'}, name
+        for episode in episodes:
+            last = episode[-1]
+            if name in ('nothing', 'measure'):
+                expected = bool(support(last))
+            elif name == 'everything':
+                expected = len(support(last)) == 1024
+            elif name == 'boundary':
+                region, probe = support(episode[-2]), support(last)
+                x, y = next(iter(probe))
+                expected = (x, y) in region and any((x+dx, y+dy) not in region
+                    for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0)))
+            else:
+                left, right = support(episode[-3]), support(episode[-2])
+                if name in ('intersection', 'overlap'):
+                    expected = any(point in right for point in left)
+                elif name == 'union':
+                    expected = bool(left) or bool(right)
+                elif name == 'complement':
+                    expected = any(point not in right for point in left)
+                elif name == 'underlap':
+                    expected = left != right
+                elif name == 'connected':
+                    expected = any(abs(x-u)+abs(y-v) == 1 for x, y in left for u, v in right)
+                else:
+                    expected = bool(left) and bool(right)
+            assert last['target'] == ('true' if expected else 'false'), name
+
+
+def test_system1_sign_keeps_its_mapping_across_spatial_splits(tmp_path):
+    paths = Assessment.emit_stage_xml('s1_sign', tmp_path, count=16)
+    for path in paths.values():
+        episodes = read_conversations(path)
+        assert {(episode[-1]['text'], episode[-1]['target']) for episode in episodes} == {
+            ('flash', 'glow'), ('stripe', 'shade')}
+        for episode in episodes:
+            assert episode[0]['scene'] != episode[-1]['scene']

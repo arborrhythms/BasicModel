@@ -570,3 +570,120 @@ def grounded_not_examples(split, seed, count):
             break
     # One grounding block is the smallest complete curriculum.
     return result[:max(8, count)]
+
+
+SYSTEM1_STAGES = tuple('s1_' + name for name in (
+    'dequeue', 'remember', 'recall', 'conceptualize', 'visualize', 'imagine',
+    'sign', 'implies', 'act', 'noun', 'nothing', 'everything', 'measure',
+    'intersection', 'union', 'complement', 'overlap', 'underlap', 'connected',
+    'boundary', 'conjunction'))
+
+
+def system1_case(stage, x, y, variant, cast):
+    """Render a sensory fact; compute its target from the observed support.
+
+    The anchor identifies an episode even when its task field is empty or
+    pervasive. Neither the anchor nor the cast encodes the answer.
+    """
+    op = stage.removeprefix('s1_')
+    a, b = cast
+    def scene(points):
+        return [[u, v, 0, 255] for u, v in sorted(points)]
+    def turn(text, points):
+        return dict(text=text, scene=scene(points))
+    def truth(value):
+        return 'true' if value else 'false'
+    # Keep all local regions inside their split's half of the field.
+    u = (x // 16) * 16 + x % 13
+    p, q = {(u, y)}, {(u + 1, y)}
+    anchor = turn('Observe this field.', {(x, 4)})
+    if op == 'dequeue':
+        return Example(stage, 'Drop the last item. What was first?', a,
+                       context=(turn(f'{a} then {b}', p | q),))
+    if op == 'remember':
+        return Example(stage, 'What did you retain?', a, context=(turn(a, p),))
+    if op == 'recall':
+        return Example(stage, 'bell', a, context=(turn(f'bell means {a}', p),
+                       turn('Look elsewhere.', q)))
+    if op == 'conceptualize':
+        form = p if variant % 2 == 0 else p | {(u, y + 1)}
+        label = a if variant % 2 == 0 else b
+        shifted = {(px + 1, py + 1) for px, py in form}
+        return Example(stage, turn('Name this form.', shifted), label,
+                       context=(turn(label, form),))
+    if op == 'visualize':
+        return Example(stage, a, a, context=(turn(a, p),))
+    if op == 'imagine':
+        whole = p | q if variant % 2 else p
+        return Example(stage, turn('Does the whole include the other part?', q),
+                       truth(bool(whole & q)), context=(turn('Whole', whole), turn('Part', p)))
+    if op == 'sign':
+        cue, target = ('flash', 'glow') if variant % 2 == 0 else ('stripe', 'shade')
+        form = p if variant % 2 == 0 else p | {(u, y + 1)}
+        shifted = {(px + 1, py + 1) for px, py in form}
+        return Example(stage, turn(cue, shifted), target,
+                       context=(turn(f'{cue} sign {target}', form),))
+    if op == 'implies':
+        return Example(stage, a, b, context=(turn(f'{a} implies {b}', p | q),))
+    if op == 'act':
+        return Example(stage, turn('Say the name.', p), a, context=(turn(a, p),))
+    if op == 'noun':
+        return Example(stage, turn('Which entity is here?', p), a,
+                       context=(turn(a, p), turn(b, q)))
+    if op in ('nothing', 'everything', 'measure'):
+        full = {(i, j) for i in range(32) for j in range(32)}
+        field = (full, set(), p, set())[variant % 4] if op == 'everything' else (p if variant % 2 else set())
+        context = (anchor,)
+        if op == 'measure':
+            # Conflicting earlier observations are superseded by the final
+            # explicitly time-local measurement, not a Boolean convention.
+            context += (turn('Earlier observation.', p if not field else set()),)
+        prompt = 'Is everything present?' if op == 'everything' else 'Is anything present now?'
+        answer = field == full if op == 'everything' else bool(field)
+        return Example(stage, turn(prompt, field), truth(answer), context=context)
+    if op == 'boundary':
+        region = {(u + i, y + j) for i in range(3) for j in range(3)}
+        point = (u, y + 1) if variant % 2 else (u + 1, y + 1)
+        neighbors = {(point[0] + dx, point[1] + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))}
+        answer = point in region and not neighbors <= region
+        return Example(stage, turn('Is this point on the boundary?', {point}), truth(answer),
+                       context=(anchor, turn('Region', region)))
+    if op == 'connected':
+        left, right = p, (q if variant % 2 else {(u + 2, y)})
+        answer = any(abs(i - k) + abs(j - l) == 1 for i, j in left for k, l in right)
+    elif op == 'union':
+        left, right = ((set(), set()), (p, set()), (set(), q), (p, q))[variant % 4]
+        answer = bool(left | right)
+    elif op in ('intersection', 'complement', 'overlap', 'underlap'):
+        left, right = ((p, p), (p, q), (set(), q), (p | q, p))[variant % 4]
+        result = {'intersection': left & right, 'union': left | right,
+                  'complement': left - right, 'overlap': left & right,
+                  'underlap': (left | right) - (left & right)}[op]
+        answer = bool(result)
+    elif op in ('conjunction', 'and and or'):
+        first, second = bool((variant % 4) // 2), bool(variant % 2)
+        left, right = p if first else set(), q if second else set()
+        word = 'or' if op == 'and and or' and variant % 8 >= 4 else 'and'
+        answer = bool(left or right) if word == 'or' else bool(left) and bool(right)
+        # Preserve the authored Boolean pairs alongside their sensory facts.
+        prompt = f'{truth(first)} {word} {truth(second)}'
+        return Example(stage, prompt, truth(answer), context=(anchor,
+                       turn('First presence claim.', left), turn('Second presence claim.', right)))
+    else:
+        raise ValueError(f'unknown System 1 stage {stage!r}')
+    return Example(stage, op, truth(answer), context=(anchor, turn('Region A', left), turn('Region B', right)))
+
+
+def system1_examples(stage, split, seed, count):
+    """Disjoint spatial episodes, varied independently of their truth labels."""
+    if stage not in (*SYSTEM1_STAGES, 'and and or'):
+        raise ValueError(f'unknown System 1 stage {stage!r}')
+    if split not in ('train', 'test') or count < 1:
+        raise ValueError('expected train/test and a positive count')
+    rng = random.Random(f'{seed}/system1/{stage}/{split}')
+    start = 0 if split == 'train' else 16
+    locations = [(x, y) for x in range(start, start + 16) for y in range(6, 28)]
+    rng.shuffle(locations)
+    cast = ('Ash', 'Bay') if split == 'train' else ('Aster', 'Beryl')
+    return [system1_case(stage, x, y, i, cast)
+            for i, (x, y) in enumerate(locations[:count])]
