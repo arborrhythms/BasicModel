@@ -40,7 +40,7 @@ def test_sentence_categories_are_independent_of_order_and_checked_after_selectio
     rules = {r.method_name: r for r in g.rules_upward if r.method_name}
     assert rules['lift'].order_delta == 1 and rules['lower_unary'].order_delta == -1
     assert rules['part'].sentence == ('NODE', 'NODE', 'REL')
-    assert rules['implies'].sentence == ('NODE', 'NODE', 'REL')
+    assert rules['implies'].sentence == ('REL', 'REL', 'REL')
     binary = ['part', 'conjunction', 'add', 'implies']
     unary = ['not', 'non', 'lift', 'lower_unary']
     scope = ClauseScope([rules[n] for n in binary], [rules[n] for n in unary])
@@ -68,6 +68,8 @@ def test_sentence_categories_are_independent_of_order_and_checked_after_selectio
     run(relation, 'lower_unary', False)
     run(run(ideas, 'lift'), 'lower_unary')
     run(relation, 'not')
-    nested = run(relation, 'implies')
+    run(relation, 'implies', False)
+    pair = torch.cat((relation[:, :1], relation[:, :1]), dim=1)
+    nested = run(pair, 'implies')
     both = torch.cat((nested[:, :1], relation[:, :1]), dim=1)
     run(run(both, 'conjunction'), 'not')

@@ -10747,6 +10747,8 @@ class BasicModel(BaseModel):
             if grounded_speech and not explicit_motor:
                 from SentenceField import descended
                 field = descended(self, field)
+            if grounded_speech and field is not None:
+                field = field.event_speech(derivation.sentence_states)
             construction = with_field(self, single_output(self, derivation, field), field)
             self._last_answer_construction = construction
             return construction

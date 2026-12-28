@@ -1584,19 +1584,20 @@ class Grammar:
                 contract = GRAMMAR_LAYER_CLASSES.get(implementation)
                 if 'sentence' in attributes:
                     args, _, result = attributes['sentence'].partition(':')
-                    inputs = tuple(args.split())
+                    inputs = tuple('REL' if x == 'R' else x for x in args.split())
+                    result = 'REL' if result == 'R' else result
                     outputs = ('IDEA', 'REL', 'I1') + (('I2',) if rule.arity == 2 else ())
                     if (target is not self.rules_upward or len(inputs) != rule.arity
                             or any(x not in ('S', 'IDEA', 'REL', 'NODE') for x in inputs)
                             or result not in outputs):
                         raise ValueError(f"invalid sentence signature for {implementation}: {attributes['sentence']}")
                     rule = rule._replace(sentence=(*inputs, result))
-                if 'orders' in attributes or 'openRoles' in attributes:
+                if 'orders' in attributes or 'openRoles' in attributes or 'constraint' in attributes:
                     from OrderContract import Contract, register
                     if not rule.sentence or 'orders' not in attributes:
                         raise ValueError('order declaration requires sentence categories and orders')
                     typed = Contract.parse(rule.method_name, rule.sentence, attributes['orders'],
-                                           attributes.get('openRoles', 0))
+                                           attributes.get('openRoles', 0), attributes.get('constraint'))
                     for spelling in (implementation, rule.method_name):
                         if self.order_contracts.setdefault(spelling, typed) != typed:
                             raise ValueError(f'ambiguous order declarations for {spelling}')
@@ -11845,6 +11846,9 @@ class OperatorControl(nn.Module):
         self.intake_first = bool(TheXMLConfig.get('architecture.intakeFirst', default=False))
         self.learned_legality = bool(TheXMLConfig.get('architecture.learnedLegality', default=True))
         self.illegal_operator_cost = illegal_operator_cost()
+        self.order_pressure = float(TheXMLConfig.training('orderPressure', 0.001))
+        if not 0 <= self.order_pressure < float('inf'):
+            raise ValueError('orderPressure must be finite and nonnegative')
         self.not_trying_cost = configured_not_trying_cost()
         self.reduction_cost = configured_reduction_cost()
         object.__setattr__(self, "_symbol_space", symbol_space)
@@ -12211,6 +12215,8 @@ class OperatorControl(nn.Module):
             # A reference, not a submodule: the buffer stays the language
             # space's alone in the state dict.
             object.__setattr__(operations, '_rule_owner', self)
+        self._ordered_compositions = frozenset(rule.method_name for rules in groups[:2]
+                                               for rule in rules if rule.rule_id >= 0)
         self._configure_menu(names, fragments, operations)
         self.sync_enabled_tree_ops()
 
@@ -12487,6 +12493,8 @@ class OperatorControl(nn.Module):
         self.rule_available[self.rule_names.index(canonical)] = True
         if canonical == 'project':
             self.project_enabled = True
+        if canonical in self._ordered_compositions:
+            self.composition_enabled = True
         if canonical in self.TREE_OPERATORS:
             self.tree_available[self.TREE_OPERATORS.index(canonical)] = True
             self.sync_enabled_tree_ops()
@@ -12496,7 +12504,11 @@ class OperatorControl(nn.Module):
         if torch.compiler.is_compiling():
             return
         ta = self.tree_available
-        self.project_enabled = 'project' in self.rule_names and bool(self.runs('project'))
+        # Specialize local credit at the same curriculum boundary as projection.
+        # No tensor reads or order resolution on a reading-only round schedule.
+        enabled = {name for name, flag in zip(self.rule_names, self.rule_available.tolist()) if flag}
+        self.project_enabled = 'project' in enabled
+        self.composition_enabled = not self._ordered_compositions.isdisjoint(enabled)
         flags = ta.tolist()
         self._enabled_tree_ops = frozenset(
             name for name, flag in zip(self.TREE_OPERATORS, flags) if flag)

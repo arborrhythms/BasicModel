@@ -2149,12 +2149,13 @@ class Memory(MemoryStore, nn.Module):
             refs = state[prefix + 'referent']
             if legacy is not None and (legacy.shape != refs.shape[:1] or legacy.dtype != torch.int8):
                 raise ValueError('invalid legacy idea order column')
-            # A zero tag has no payload. Previous writers put a result order
-            # here, even when there was no referent from which to derive it.
-            if bool(((refs[:, 0] == 0) & (refs[:, 1] != -1)).any()):
-                refs = refs.clone()
-                refs[refs[:, 0] == 0, 1] = -1
-                state[prefix + 'referent'] = refs
+            # The zero tag has no referent. Its payload is the grammatical
+            # order of a free idea, or -1 for a legacy unknown. A real
+            # referent always wins over the obsolete parallel order column.
+            if legacy is not None:
+                unknown = (refs[:, 0] == 0) & (refs[:, 1] == -1) & (legacy >= 0)
+                state[prefix + 'referent'] = torch.stack(
+                    (refs[:, 0], torch.where(unknown, legacy.to(refs), refs[:, 1])), 1)
 
         def _ensure_observations(self):
             if self._observation_revision == self._idea_revision:
@@ -2253,6 +2254,10 @@ class Memory(MemoryStore, nn.Module):
                     return -1
             if reference is Ellipsis:
                 reference = self.referent_of(row)
+            if reference is None:
+                tag, level = self._occupied_referents()[2][int(row)]
+                if tag == 0 and level >= 0:
+                    return level
             owner = self.owner()
             if reference is None and owner is not None:
                 pending = owner.mtm.pending.get(self.occurrence_of(row))
@@ -2301,7 +2306,8 @@ class Memory(MemoryStore, nn.Module):
 
         def _idea_description(self, index, reference):
             return ConceptualMeaning.from_description(self.slots[int(index)].detach(),
-                role_refs=(reference, None, None), sentence_kind='idea')
+                role_refs=(reference, None, None), sentence_kind='idea',
+                order=self.order_of_row(index, reference=reference) if reference is None else None)
 
         def meaning_of(self, index):
             value = self.raw_meaning_of(index)
@@ -2543,6 +2549,8 @@ class Memory(MemoryStore, nn.Module):
                     referent = next((ref for ref in meaning.role_refs if ref is not None), None)
                     referent = referent or dict(meaning.bindings).get('_identity')
                 reference = self._reference_value(referent)
+                if order < 0 and meaning.order is not None:
+                    order = meaning.order
                 if entry is None and isinstance(self, LongTermMemory) and meaning.extension:
                     from EpisodicMemory import for_meaning
                     entry = for_meaning(self, meaning)
@@ -2598,6 +2606,10 @@ class Memory(MemoryStore, nn.Module):
             values=([pair[0]] if pair[0] else [])+([-pair[1]] if pair[1] else []) or [0.]
             if len(self)+len(values)>self.capacity:
                 raise OverflowError('LTM0 construction capacity exhausted; forgetting is required')
+            if reference[0] == 0 and order >= 0:
+                if order > 127:
+                    raise ValueError('idea order exceeds the checkpoint range')
+                reference = (0, int(order))
             first=len(self)
             for value in values:
                 row=len(self)

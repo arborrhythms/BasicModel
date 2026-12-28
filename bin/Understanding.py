@@ -439,6 +439,16 @@ class ConceptualField:
         object.__setattr__(value, 'attention', value.evidence)
         return value
 
+    def event_speech(self, states):
+        """Only individual and event descriptions may reach event-level speech."""
+        permitted = [getattr(state.meaning, 'sentence_kind', None) not in ('relation', 'R')
+                     and 0 <= state.order <= 1 if state is not None else True
+                     for state in states]
+        if all(permitted):
+            return self
+        weights = self.evidence.new_tensor(permitted)[:, None].expand(self.where.shape[:2])
+        return self.scaled_at_locations(weights)
+
     def scaled_at_locations(self, weights):
         """A fresh evidence product over this snapshot's unchanged attribution."""
         return self.focused(self.evidence * weights.to(self.evidence)[None, :, :, None])

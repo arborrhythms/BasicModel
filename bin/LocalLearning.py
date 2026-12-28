@@ -4,6 +4,16 @@ from typing import NamedTuple
 import torch
 
 
+def order_charge(stm, node, pressure):
+    """Price successful Sk compositions. R's table index has no semantic cost."""
+    from Memory import STMChunks as C
+    orders, kinds = C.types(stm)
+    at = node.clamp_min(0)
+    level = C.gather(orders, at)
+    idea = (node >= 0) & (C.gather(kinds, at) == 1)
+    return torch.where(idea, level.clamp_min(0), 0).float() * pressure
+
+
 def enable_local_learning(architecture, *, critic=True):
     """Select local learning in a private training or assessment recipe."""
     from xml.etree import ElementTree as ET

@@ -143,6 +143,10 @@ Head roles: `bind`, `symbolize`, `pending` take `I1`; `surface` takes `I2`; `who
 
 #### Sentence syntax
 
+The start symbol `REL` is the checkpoint spelling of orderless `R`.
+An `IDEA` has type `Sk`. At a single moment `S0` allows `N0` and `E0`.
+The first predicate with temporal extent is `V1`, alongside `N1` and `E1`.
+
 ```text
 S    → IDEA | REL
 IDEA → event | pending(IDEA)
@@ -150,10 +154,10 @@ IDEA → event | pending(IDEA)
      | add(IDEA, IDEA) | subtract(IDEA, IDEA) | multiply(IDEA, IDEA) | divide(IDEA, IDEA)
      | symbolize(IDEA) | interpret(IDEA) | sign(NODE) | project(NODE)
      | surface(IDEA, IDEA) | bind(IDEA, IDEA) | modifier(IDEA, IDEA)
-REL  → part(NODE, NODE) | whole(NODE, NODE) | implies(NODE, NODE) | define(NODE, NODE)
+R    → part(NODE, NODE) | whole(NODE, NODE) | implies(R, R) | define(NODE, NODE)
      | overlap(NODE, NODE) | underlap(NODE, NODE) | complement(NODE, NODE) | connected(NODE, NODE)
      | internalIdentity(NODE, NODE) | externalIdentity(NODE, NODE) | referentialIdentity(NODE, NODE)
-     | conjunction(REL, REL) | disjunction(REL, REL) | not(REL)
+     | conjunction(R, R) | disjunction(R, R) | not(R)
      | is(NODE) | is_not(NODE) | measure_rel(NODE) | measure_lp(NODE) | collapse(NODE)
 ```
 

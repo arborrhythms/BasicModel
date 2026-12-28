@@ -17069,7 +17069,11 @@ class ConceptualSpace(Space):
 
     def is_verb_concept_mask(self):
         """Boolean ``[nVectors]`` mask for allocated two-time (diachronic) verb concepts."""
-        return self.concept_temporal_arity() == 2
+        # Delayed percept edges can support a higher predicate. They do
+        # not turn a momentary S0 observation into a verb.
+        temporal = self.concept_temporal_arity() == 2
+        temporal[:self._order_caps()[0]] = False
+        return temporal
 
     def _sparse_family_nnz(self):
         """Total edge count over the DISTINCT family layers (v3: every order

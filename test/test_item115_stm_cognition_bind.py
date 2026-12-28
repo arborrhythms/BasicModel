@@ -399,7 +399,8 @@ def test_concept_temporal_arity_identifies_one_time_nouns_and_two_time_verbs():
     assert int(arity[higher_noun]) == 1
     assert int(arity[higher_verb]) == 2
     assert bool(cs.is_noun_concept_mask()[noun_row]) and not bool(cs.is_verb_concept_mask()[noun_row])
-    assert bool(cs.is_verb_concept_mask()[verb_row]) and bool(cs.is_verb_concept_mask()[higher_verb])
+    assert not bool(cs.is_verb_concept_mask()[verb_row])
+    assert bool(cs.is_verb_concept_mask()[higher_verb])
 
     # ``noun`` and ``verb`` isolate the one strongest active concept of the kind.
     from types import SimpleNamespace
@@ -411,7 +412,7 @@ def test_concept_temporal_arity_identifies_one_time_nouns_and_two_time_verbs():
         field[:, row, 0] = strength
     field[:, noun_row, 1] = .2
     inputs = LookInputs.of(None, None, None, field, None, None, None, None)
-    for name, kept in (('noun', higher_noun), ('verb', verb_row)):
+    for name, kept in (('noun', higher_noun), ('verb', higher_verb)):
         result, _ = Attends._field_step(looks, name, selected, None, inputs, None)
         lit = result.current[0, :, 0].nonzero().flatten().tolist()
         assert lit == [kept]

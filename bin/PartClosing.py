@@ -257,6 +257,9 @@ class PartClosing:
         if record.get('selected_reference') is not None:
             return record['selected_reference']
         term, children = record['value'], record['children']
+        if term.operation in ('lift', 'lower', 'lower_unary') and term.binding is None:
+            # A change of order denotes a new idea, not its operand.
+            return None
         reference = record['identity']
         if term.binding is not None:
             # A later semantic projection may rewrite _entries as a relation.
@@ -275,6 +278,8 @@ class PartClosing:
         term = record['value']
         marks = {} if metadata is None else dict(metadata.bindings)
         reference = self.occurrence_reference(record)
+        if reference is None and term.operation in ('lift', 'lower', 'lower_unary'):
+            marks.pop('_identity', None)
         if reference is not None and not (reference[0] == SYMBOL and self.owner.interpret.no_object(reference[1])):
             from ChainRead import envelope
             identity = envelope(self.store, reference)
@@ -341,6 +346,8 @@ class PartClosing:
             names = tuple(marks.get('_forward_references', ()))
             if len(names) == 1 and names[0][0] == 0:
                 return self.owner._concept_source_order(names[0][1])
+            if term.operation is not None:
+                return term.order
             # A free expression can carry its own order in working memory.
             # Otherwise the writer retains the operated episodic members.
             if term is self._terms[id(context)]:
@@ -420,6 +427,7 @@ class PartClosing:
                 entry = tree_entry(self.store, extension)
             names = {} if self.working is None else {'name': self.working.name_for(term,
                 sentence=sentence, count=max(1, sum(pole > 0 for pole in pair)))}
+            names['order'] = record.get('order', term.order)
             native_binding = not marks or (marks.keys() == {'_identity'} and marks['_identity'] is not None)
             if self.working is not None and positive and native_binding:
                 row = destination.append_closed_idea(point, identity=marks.get('_identity'),
@@ -432,7 +440,7 @@ class PartClosing:
             if metadata is not None and self.working is None:
                 for index in range(first, len(destination)):
                     self.owner.mtm.hold_pending(self.store.occurrence_of(index),
-                        replace(metadata,bindings=marks))
+                        replace(metadata, bindings=marks, order=record.get('order', term.order)))
         result=OCCURRENCE,destination.row_name(row)
         if self.working is not None:
             self.staged_points[id(term)] = destination.slots[row]

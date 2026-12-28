@@ -1242,8 +1242,8 @@ class Attends:
         elif name in ('noun', 'verb'):
             # Isolate the one strongest active concept of the kind: a noun
             # reads one time, a verb two. Every other seat goes dark.
-            arity = owner.concept_temporal_arity().to(field.device)[:field.shape[0]]
-            kind = (arity == (1 if name == 'noun' else 2))[:, None, None]
+            eligible = owner.is_noun_concept_mask() if name == 'noun' else owner.is_verb_concept_mask()
+            kind = eligible.to(field.device)[:field.shape[0], None, None]
             strength = torch.where(kind, field[..., 0], torch.full_like(field[..., 0], -1.))
             best = strength.argmax(0, keepdim=True)
             keep = kind & (rows[:, None, None] == best) & (field[..., 0] > 0)
@@ -1452,7 +1452,8 @@ class Attends:
         programs = getattr(s, "stream_plan", None) is not None and bool(getattr(self.model, 'rounds_per_commit', 0))
         fixed_schedule = (programs or capturing or not free(self.present)
                           or getattr(self.model, '_fixed_round_schedule', False))
-        enabled_tree = self.model.attention.control.enabled_tree_operators()
+        control = self.model.attention.control
+        enabled_tree = control.enabled_tree_operators()
         # ``syntacticOrder``: the most closing rounds a row takes (0: the
         # budget alone bounds them).
         self._closing_cap = int(closing_cap)
@@ -1950,7 +1951,7 @@ class Attends:
                     return STMChunks.gather(tree_state[index], child)
                 binding = ((node >= 0) & (rule >= 0) & (rule < state.chooser.r_reduce)
                            & state.chooser._bind_rules[rule.clamp(0, state.chooser.r_reduce-1)].bool())
-                order = (operand(STMChunks.ROWS)[:, None] >= tree_state[STMChunks.BLOCK_ENDS]).sum(1)
+                order = STMChunks.gather(STMChunks.orders(tree_state), child)
                 from ChunkJournal import bind_source
                 identity = STMChunks.gather(tree_state[STMChunks.IDENTITY], at)
                 reserved = pool_carry[4]
@@ -1986,6 +1987,13 @@ class Attends:
             word_at = torch.where(pushing, word, word_at)
             names = self.model.attention.control.TREE_OPERATORS
             stm, lang, feedback = grammar[2]
+            order_cost = None
+            if local_costs and not parallel and control.composition_enabled and control.order_pressure:
+                from LocalLearning import order_charge
+                # A permutation moves an existing idea without building one.
+                swaps = state.chooser._menu_swaps
+                priced = node.masked_fill(swaps[rule.clamp_min(0)], -1)
+                order_cost = order_charge(stm, priced, control.order_pressure)
             if stm is not None:
                 rooted = STMChunks.root(stm) >= 0
                 # ``apply`` uses and pops the STM root; ``dequeue`` transfers the head concept back to cognition.
@@ -2135,6 +2143,8 @@ class Attends:
             failed_ops = failed_ops + failures
             if local_costs:
                 cost = immediate + failures.float() * self.model.attention.control.illegal_operator_cost
+                if order_cost is not None:
+                    cost = cost + order_cost
                 if mental is not None:
                     cost = cost + mental
                 options = None

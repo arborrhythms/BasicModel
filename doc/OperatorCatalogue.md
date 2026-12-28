@@ -2,6 +2,19 @@
 
 For implementers. [The Model Loop](ModelLoop.md) says what each operator does; this page lists every dispatch spelling of [complete.grammar](../data/complete.grammar) with the test that checks it, and records where the code and the grammar file disagree. The tables are read by [test_operator_catalogue.py](../test/test_operator_catalogue.py).
 
+## Order domains
+
+`IDEA` carries a grammatical order. `S0` comprises `N0` and `E0` at one
+moment. `S1` comprises `N1`, `V1` and `E1`. At higher orders these are
+`Nk`, `Vk` and `Ek`. The `verb` field selects only multi-moment predicates
+at k ≥ 1. The determiner `lower` maps Sk to S(k−1) for k ≥ 1. Its inverse
+`lift` needs room in the configured order range.
+
+The graph judgments return orderless `R` (compiled tag `REL`). For
+`part(x,y)`, order(x) ≤ order(y). For `whole(x,y)`, order(x) ≥ order(y).
+The [grammar](../data/complete.grammar) declares these constraints for
+the shared attachment and generation tables.
+
 ## Inventory
 
 The dispatch spellings of [complete.grammar](../data/complete.grammar), by the list each is declared in.

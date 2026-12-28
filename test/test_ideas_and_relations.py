@@ -126,19 +126,19 @@ def test_ideas_carries_any_order_through_write_recall_compact_reset_and_checkpoi
     assert int(store.order[list(retained)[0]]) == 2
 
 
-def test_memory_consolidation_discards_unseated_expression_order():
+def test_memory_consolidation_preserves_unseated_expression_order():
     import MemoryConsolidation
     from part_fixtures import native_store
 
     store, _ = native_store(width=4, capacity=16, order_limit=4, episodic_concepts=1)
     idx = store.append_idea(torch.tensor([1., .5, 0., 0.]), trust=1., surprise=.95, order=2)
-    assert store.referent[idx].tolist() == [0, -1]
+    assert store.referent[idx].tolist() == [0, 2]
+    assert store.referent_of(idx) is None
     owner = store._concept_owner()
-    # With no members this is a primitive. No order survives to override it.
-    assert store.order_of_row(idx) == 0
+    assert store.order_of_row(idx) == 2
     promoted = MemoryConsolidation.consolidate(owner, store, rows=[idx], written_now=True)
     assert len(promoted) == 1
-    assert owner._concept_allocator.order_of(store.referent_of(idx)[1]) == 0
+    assert owner._concept_allocator.order_of(store.referent_of(idx)[1]) == 2
 
 
 def test_stm_exports_and_retrieved_cache():

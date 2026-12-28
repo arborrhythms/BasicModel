@@ -12,7 +12,9 @@
     </Analyze>
   </PartSpace>
   <Symbolic>
-    <!-- S accepts either IDEA (event) or REL (judgment) at any conceptual order.
+    <!-- S accepts either an ordered IDEA (Sk) or an orderless judgment R.
+         S0 = N0 | E0. Sk = Nk | Vk | Ek for k >= 1. A verb needs two moments.
+         R uses REL in the compiled ABI. Its orders result is a table index only.
          sentence="inputs:result" uses I1 or I2 to inherit an input category.
          A leaf starts as IDEA. Swap permutes existing nodes. Generate reverses
          the declared subset. Thought declares operand contracts within the loop. -->
@@ -54,14 +56,14 @@
       <rule orders="k:k" head="I1" sentence="IDEA:IDEA">O1 = symbolize(I1)</rule>
       <rule orders="k:k" sentence="IDEA:IDEA">O1 = interpret(I1)</rule>
       <rule orders="k:0" sentence="NODE:IDEA">O1 = sign(I1)</rule>
-      <rule orders="i j:j" sentence="NODE NODE:REL">O1 = part(I1, I2)</rule>
-      <rule orders="i j:i" family="part" permutation="I2,I1" sentence="NODE NODE:REL">O1 = whole(I1, I2)</rule>
-      <rule orders="i j:max(i,j)" clause="implies" sentence="NODE NODE:REL">O1 = implies(I1, I2)</rule>
-      <rule orders="i j:max(i,j)" predicate="operation:define" sentence="NODE NODE:REL">O1 = define(I1, I2)</rule>
-      <rule orders="k:k" stm="field" sentence="REL:REL">O1 = not(I1)</rule>
+      <rule orders="i j:j" constraint="i&lt;=j" sentence="NODE NODE:R">O1 = part(I1, I2)</rule>
+      <rule orders="i j:i" constraint="i&gt;=j" family="part" permutation="I2,I1" sentence="NODE NODE:R">O1 = whole(I1, I2)</rule>
+      <rule orders="i j:max(i,j)" clause="implies" sentence="R R:R">O1 = implies(I1, I2)</rule>
+      <rule orders="i j:max(i,j)" predicate="operation:define" sentence="NODE NODE:R">O1 = define(I1, I2)</rule>
+      <rule orders="k:k" stm="field" sentence="R:R">O1 = not(I1)</rule>
       <rule orders="k:k" sentence="IDEA:IDEA">O1 = non(I1)</rule>
-      <rule orders="i j:max(i,j)" sentence="REL REL:REL">O1 = conjunction(I1, I2)</rule>
-      <rule orders="i j:max(i,j)" sentence="REL REL:REL">O1 = disjunction(I1, I2)</rule>
+      <rule orders="i j:max(i,j)" sentence="R R:R">O1 = conjunction(I1, I2)</rule>
+      <rule orders="i j:max(i,j)" sentence="R R:R">O1 = disjunction(I1, I2)</rule>
       <rule orders="k:k" openRoles="1" head="I1" sentence="IDEA:IDEA">O1 = pending(I1)</rule>
       <rule orders="k:k+1" sentence="IDEA:IDEA">O1 = lift(I1)</rule>
       <rule orders="k k:k" sentence="IDEA IDEA:IDEA">O1 = add(I1, I2)</rule>
@@ -71,24 +73,24 @@
       <rule orders="i j:i" head="I1" sentence="IDEA IDEA:IDEA">O1 = modifier(I1, I2)</rule>
       <rule orders="i j:j" head="I2" sentence="IDEA IDEA:IDEA">O1 = surface(I1, I2)</rule>
       <rule>O1, O2 = swap(I1, I2)</rule>
-      <rule orders="k:k-1" implementation="lower_unary" sentence="IDEA:IDEA">O1 = lower(I1)</rule>
+      <rule orders="k:k-1" constraint="k&gt;=1" implementation="lower_unary" sentence="IDEA:IDEA">O1 = lower(I1)</rule>
       <rule orders="k:k" sentence="IDEA:IDEA">O1 = marker(I1)</rule>
       <rule orders="i j:j" head="I1" sentence="IDEA IDEA:IDEA">O1 = bind(I1, I2)</rule>
       <rule orders="k:k" sentence="IDEA:IDEA">O1 = measure(I1)</rule>
-      <rule orders="i j:max(i,j)" stm="field" sentence="NODE NODE:REL">O1 = overlap(I1, I2)</rule>
-      <rule orders="i j:max(i,j)" stm="field" sentence="NODE NODE:REL">O1 = underlap(I1, I2)</rule>
-      <rule orders="i j:max(i,j)" stm="field" sentence="NODE NODE:REL">O1 = complement(I1, I2)</rule>
-      <rule orders="i j:max(i,j)" stm="field" sentence="NODE NODE:REL">O1 = connected(I1, I2)</rule>
-      <rule orders="i j:max(i,j)" stm="field" sentence="NODE NODE:REL">O1 = internalIdentity(I1, I2)</rule>
-      <rule orders="i j:max(i,j)" stm="field" sentence="NODE NODE:REL">O1 = externalIdentity(I1, I2)</rule>
-      <rule orders="i j:max(i,j)" stm="field" sentence="NODE NODE:REL">O1 = referentialIdentity(I1, I2)</rule>
+      <rule orders="i j:max(i,j)" stm="field" sentence="NODE NODE:R">O1 = overlap(I1, I2)</rule>
+      <rule orders="i j:max(i,j)" stm="field" sentence="NODE NODE:R">O1 = underlap(I1, I2)</rule>
+      <rule orders="i j:max(i,j)" constraint="i&lt;=j" stm="field" sentence="NODE NODE:R">O1 = complement(I1, I2)</rule>
+      <rule orders="i j:max(i,j)" stm="field" sentence="NODE NODE:R">O1 = connected(I1, I2)</rule>
+      <rule orders="i j:max(i,j)" stm="field" sentence="NODE NODE:R">O1 = internalIdentity(I1, I2)</rule>
+      <rule orders="i j:max(i,j)" stm="field" sentence="NODE NODE:R">O1 = externalIdentity(I1, I2)</rule>
+      <rule orders="i j:max(i,j)" stm="field" sentence="NODE NODE:R">O1 = referentialIdentity(I1, I2)</rule>
       <rule orders="k:k" head="I1" sentence="NODE:IDEA">O1 = project(I1)</rule>
       <!-- Explicit state readouts retain their operand and operator nodes. -->
-      <rule orders="k:k" stm="field" sentence="NODE:REL">O1 = is(I1)</rule>
-      <rule orders="k:k" stm="field" sentence="NODE:REL">O1 = is_not(I1)</rule>
-      <rule orders="k:k" stm="field" sentence="NODE:REL">O1 = measure_rel(I1)</rule>
-      <rule orders="k:k" stm="field" sentence="NODE:REL">O1 = measure_lp(I1)</rule>
-      <rule orders="k:k" stm="field" sentence="NODE:REL">O1 = collapse(I1)</rule>
+      <rule orders="k:k" stm="field" sentence="NODE:R">O1 = is(I1)</rule>
+      <rule orders="k:k" stm="field" sentence="NODE:R">O1 = is_not(I1)</rule>
+      <rule orders="k:k" stm="field" sentence="NODE:R">O1 = measure_rel(I1)</rule>
+      <rule orders="k:k" stm="field" sentence="NODE:R">O1 = measure_lp(I1)</rule>
+      <rule orders="k:k" stm="field" sentence="NODE:R">O1 = collapse(I1)</rule>
     </compose>
     <thought>
       <rule>O1 = recall(I1)</rule>

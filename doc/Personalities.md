@@ -23,7 +23,7 @@ how Animus, with no Not, shows the negative patterning animals show
 (`test/test_item135_negative_patterning.py` holds the case).
 
 Three models are to be trained on the same corpus and compared, "[Basis],
-Animus, and Augustine", and a fourth, Basho, differs only in its speech.
+Animus, and Augustine", and a fourth, Basho, limits both order and speech.
 The third is named Erasmus here (Alec, 2026-11-30: "Check out if Augustine
 said/did some bad things, if so make it Erasmus"): Augustine argued for the
 coercion of the Donatists by the state (Letter 93, of 408; *On the Correction
@@ -83,14 +83,12 @@ in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
   that is still permitting higher-order and thus negation, but the grammar
   disallows relative truth." It is the basic model speaking
   [Shamatha Speech](Philosophy.md#shamatha-speech-and-single-pointedness).
-  Its restriction is on what it says, and Animus and Erasmus are
-  restricted in what they think with. "Basho speaks in concrete sentences,
+  Its present grammar caps thought at S1. "Basho speaks in concrete sentences,
   so symbolic but always grounded at order 0 in intension", where Erasmus
   "also speaks in abstract relative truths" (Alec, 2026-11-30;
   [Philosophy](Philosophy.md#why-haiku-is-scene-description-alec-2026-11-30)). **Buson** is the name kept for the
   same model with more than one modality, "if we ever make one".
-  Under item 1.25, Basho calls `lower()` on a generated high-order sentence until it
-  reaches order zero. Its speech describes the present scene in concrete terms. Given
+  Basho grounds speech by descending to order zero. Its speech describes the present scene in concrete terms. Given
   the corresponding percepts, “The tree was green” becomes “The fir tree in the yard is green.”
 - **Heraclitus** retains an intact parse and working STM throughout each sentence. The
   break in STM continuity across sentences leaves Heraclitus without a continuing self.
@@ -219,11 +217,11 @@ they are built.
 | **Basis** | every order, with denial | any sentence | the ordinary speaker: affirms, denies, supposes, argues, and can blame |
 | **Animus** | order zero alone: basic concepts from -1 to 1, below zero only where something present tells against them; no symbol | what is present | bound to the present: approaches and avoids, is held back by a warning sign, says nothing abstract, denies no idea, and cannot deceive |
 | **Erasmus** | every order, with lane exchange on a contrary read and independent sums (`collapseEveryOrder=no`) | scenes and relations, never a denial | affirmative: says what things are and are like; cannot contradict, blame or argue from a contradiction; meets what it cannot hold with neither. Its cost: it cannot say "that is false", so its one defence against a falsehood is to withhold assent |
-| **Basho** | every order, with denial | nouns and verbs that unite in a sentence of order zero, an event at a place and time; no relation over concepts above order zero | observant and sparing: reports what is there, knows more than it says, and leaves the relations to the listener |
+| **Basho** | S0 and S1, with denial | concrete events at a place and time, excluding all judgments R | observant and sparing: reports what is there, knows more than it says, and leaves the relations to the listener |
 
-Basho's difference is in its grammar and nowhere else (Alec, 2026-11-30:
+On 2026-11-30 Alec wrote,
 "If he cannot speak in relations over abstract entities, then the terminals
-of the grammar must be first order, and possibly only events"). It
+of the grammar must be first order, and possibly only events". Basho
 has nouns and verbs, "since they unite for form an order-0 sentence": a
 noun and its verb together are an event at a place and time. What it
 "cannot state [is] relations over abstract (order 0+) entities, since they
@@ -231,7 +229,7 @@ would not be reducible to order 0" (Alec, the same day). So every sentence
 its grammar produces reduces to concepts of order zero, and none names a
 kind, a property as a class, or a relation between two concepts above that
 order.
-Its Sigmas and its memory are those of Basis.
+Basho shares the evidence policy of Basis.
 
 The comparisons in which they are set against one another are below, and
 their ethical reading is in
@@ -244,7 +242,10 @@ The five education models share the same dimensions, data and training settings,
 same grammar except Erasmus, whose grammar has no `not`.
 `Basis.xml` collapses every order. `Erasmus.xml` keeps both lanes. `Animus.xml`
 also keeps both lanes and sets `conceptLayers=1`, leaving only order zero.
-`Basho.xml` uses Basis's evidence policy and sets `eventLevelSpeech=true`.
+`Basho.xml` sets `conceptLayers=2`. Its `S0` contains `N0` and `E0` at
+one moment, and its `S1` contains `N1`, `V1` and `E1`. The order limit
+excludes every Sk with k ≥ 2. With `eventLevelSpeech=true` an orderless
+judgment `R` cannot be spoken, even when its operands are individuals.
 [Paradox](../data/Paradox.xml) inherits Basis’s settings except for
 `architecture.ramsifiedOrders=false`. A positive-order concept can read
 its own activation from the previous tick. This keeps the dependency
@@ -625,7 +626,7 @@ where it differs from the sections above it is the later word.
   otherwise."
 - **Basho.** "Basho should think concretely after learning high-order thought:
   that will be a good test of single-layer hypothesis." Not built: Basho now
-  thinks with every order and lowers only its speech. The test is whether
+  thinks through S1 and grounds speech at S0. The test is whether
   what it learned above order zero survives when thought itself is held at
   order zero.
 - **Animus.** "Animus has no sense of time in that without z delay due

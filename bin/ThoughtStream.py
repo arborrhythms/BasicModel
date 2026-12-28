@@ -25,7 +25,8 @@ def materialize(result):
         if frames:
             meaning = frames[0]['meaning']
         elif torch.is_tensor(evidence.get('value')) and evidence['value'].ndim == 1:
-            meaning = ConceptualMeaning.from_description(evidence['value'], sentence_kind='idea')
+            meaning = ConceptualMeaning.from_description(evidence['value'], sentence_kind='idea',
+                                                        order=evidence.get('order'))
         elif result.semantic_id in ('recall', 'infer', 'intuit'):
             # An empty or cut-off read has no returned content. Its request
             # can name a temporary question occurrence; treating that as an
@@ -476,8 +477,8 @@ def write(model, meaning, *, row, _active=None, _bound=None):
                 point = value.roles[0]
                 minted = bindings(value).get('_producing_operation') == 'mint'
                 result = Clause(value, point=point, children=tuple(children), minted=minted,
-                    order=1 if minted else 0, evidence=evidence_pair(value),
-                    composition=Composition(point, order=1 if minted else 0))
+                    order=value.order if value.order is not None else int(minted), evidence=evidence_pair(value),
+                    composition=Composition(point, order=value.order if value.order is not None else int(minted)))
             active.remove(id(value))
             clauses[id(value)] = result
             return result
@@ -536,7 +537,7 @@ def write(model, meaning, *, row, _active=None, _bound=None):
             data['_identity'] = identity
         from Meaning import ConceptualMeaning
         meaning = replace(ConceptualMeaning.from_description(point), bindings=data,
-            scope=meaning.scope, polarity=meaning.polarity, constituents=meaning.constituents)
+            scope=meaning.scope, polarity=meaning.polarity, constituents=meaning.constituents, order=meaning.order)
     active = set() if _active is None else _active
     bound = {} if _bound is None else _bound
     if id(meaning) in active or len(active) > 64:
@@ -576,15 +577,20 @@ def write(model, meaning, *, row, _active=None, _bound=None):
         active.remove(id(meaning))
     from EpisodicMemory import for_meaning
     alloc = None if owner is None else getattr(owner, '_concept_allocator', None)
-    idea_order = -1
-    if alloc is not None and meaning.role_refs:
-        for role_ref in meaning.role_refs:
-            cid = role_ref[1] if isinstance(role_ref, tuple) and len(role_ref) == 2 and role_ref[0] == 'sym' else role_ref
-            if isinstance(cid, int) and cid > 0:
-                ord_val = alloc.order_of(cid)
-                if ord_val >= 0:
-                    idea_order = ord_val
+    # A free composition has no allocator entry. Its order belongs to the
+    # grammatical result, not to the head word or an episodic member.
+    idea_order = meaning.order
+    if idea_order is None and alloc is not None:
+        for reference in meaning.role_refs:
+            if isinstance(reference, tuple) and reference[:1] == ('sym',):
+                reference = reference[1]
+            if isinstance(reference, int) and reference > 0:
+                level = alloc.order_of(reference)
+                if level >= 0:
+                    idea_order = level
                     break
+    if idea_order is None:
+        idea_order = 0  # an uncomposed, unnamed observation
     # The stored referent is sufficient to join this occurrence on recall.
     return store.append_meaning(meaning, evidence=evidence_pair(meaning),
                                 entry=for_meaning(store, meaning), order=idea_order)

@@ -37,7 +37,7 @@ def test_operator_order_variables_and_reverse():
     part = grammar.order_contracts['part']
     assert part.result((2, 2), 3) == 2
     assert part.result((1, 2), 3) == 2
-    assert part.reverse(1, 3) == ((0, 1), (1, 1), (2, 1))
+    assert part.reverse(1, 3) == ((0, 1), (1, 1))
     assert part.category(('IDEA', 'IDEA')) == 'REL'
     assert grammar.order_contracts['lift'].reverse(0, 3) == ()
     assert grammar.order_contracts['pending'].open_roles == 1

@@ -77,6 +77,8 @@ class IdeaStack(Ideas):
         if metadata is None:
             metadata = dict(role_refs=(reference, None, None), sentence_kind='idea',
                             bindings={'_identity': reference} if bound else ())
+        if reference is None and value >= 0:
+            metadata = dict(metadata, order=value)
         meaning = ConceptualMeaning.from_description(self.slots[index].detach(), **metadata)
         owner = self.owner()
         return meaning if owner is None else owner.mtm.pending_meaning(self.occurrence_of(index), meaning)

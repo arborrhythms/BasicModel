@@ -133,6 +133,9 @@ class Clause:
         if len(self.refs) != 3:
             raise ValueError('a clause has three reference slots')
         if self.relation is None:
+            # Keep the grammatical result when a thought outlives its parse.
+            if self.meaning.order != self.order:
+                object.__setattr__(self, 'meaning', replace(self.meaning, order=self.order))
             if (not torch.is_tensor(self.point) or self.point.ndim != 1
                     or self.point.shape != self.meaning.roles[0].shape):
                 raise ValueError('an absolute clause requires its grammar-fused point')

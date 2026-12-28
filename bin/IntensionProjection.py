@@ -162,6 +162,16 @@ class Inventory(NamedTuple):
             contacts = prepare_contacts(owner, names, n)
         return cls(codes[:n], orders, occupied, objects, contacts)
 
+    def recall(self, store, indices, *, budget=4):
+        """Project recalled LTM ideas at their own orders, including free terms."""
+        indices = tuple(indices)
+        if any(i < 0 or i >= len(store) for i in indices):
+            raise IndexError('recall requires occupied ideas')
+        levels = self.orders.new_tensor([store.order_of_row(i) for i in indices])
+        points = store.slots.index_select(0, store.referent.new_tensor(indices)).to(self.codes)
+        idea = torch.stack((points.clamp_min(0), (-points).clamp_min(0)), -1)
+        return project(idea, self.codes, self.orders, self.occupied, levels, budget=budget)
+
     def boundary(self, left, right):
         if self.contacts is None:
             return None
@@ -189,7 +199,11 @@ class Inventory(NamedTuple):
         translated = torch.where(leaf, mapped, rows)
         obj = list(tree[:C.TYPES])
         obj[C.ROWS] = translated
-        orders, _ = _resolve_tree_types(tuple(obj))
+        free_orders = None
+        if len(tree) > C.TYPES:
+            levels, kinds = C.types(tree)
+            free_orders = torch.where((rows < 0) & (kinds == 1), levels, -1)
+        orders, _ = _resolve_tree_types(tuple(obj), free_orders=free_orders)
         return translated, orders
 
     def describe(self, field):

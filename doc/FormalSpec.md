@@ -1,5 +1,36 @@
 # BasicModel Formal Specification
 
+## Ordered ideas and judgments
+
+The suffix of `Sk` records grammatical order. At one value of `.when`,
+`S0` is either an individual (`N0`) or a momentary event (`E0`). A verb
+requires at least two moments. `S1` admits a count noun or first kind
+(`N1`), a predicate over individuals (`V1`), or a composite or durative
+event (`E1`). For k ≥ 2, the same distinction gives `Nk`, `Vk` and `Ek`.
+A delayed percept can support a predicate at the next order.
+
+A determiner applies `lower` once. Thus “a cat” denotes an `N0` when
+“cat” denotes an `N1`. Applying a second determiner to that individual
+fails. The grammar permits another lowering when the intermediate order
+is still positive. Each composed idea retains its result order through
+STM, discourse binding and LTM. A free idea stores k in the payload of
+the empty referent tag. A named symbol keeps its allocator order. Recall
+restricts projection to the target order before sensory descent.
+
+A judgment `R` has no grammatical order. The compiled type table retains
+the historical `REL` tag and a numeric dispatch index. For arguments of
+orders i and j, `part` requires i ≤ j and `whole` requires i ≥ j. Grammar
+compilation filters invalid pairs in both forward and reverse menus.
+Relative complement requires the same inclusion as part. Overlap,
+underlap and connection use common witnesses without ordering the two
+operands against each other. “Felix is a cat” can relate an individual
+to its kind by inclusion, without a singleton wrapper. Implication,
+conjunction, disjunction and negation operate on judgments.
+The local critic charges `architecture.training.orderPressure × k` for
+a successful idea composition (default 0.001 per level). A zero setting
+disables this preference. Legality and the price of a judgment are independent
+of that setting.
+
 <a id="background"></a>
 
 ## 0. Background

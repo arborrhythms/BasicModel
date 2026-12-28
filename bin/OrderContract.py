@@ -26,10 +26,12 @@ class Contract:
     source: int                  # -1 literal, -2 maximum, otherwise operand index
     delta: int
     open_roles: int = 0
+    constraint: str | None = None
 
     @classmethod
-    def parse(cls, name, sentence, expression, open_roles=0):
-        """For instance S[i] S[j] -> REL[i] is written S S:REL and i j:i."""
+    def parse(cls, name, sentence, expression, open_roles=0, constraint=None):
+        """The numeric output of R is only a compatibility index for the tree."""
+        sentence = tuple('REL' if x == 'R' else x for x in sentence)
         left, colon, right = expression.partition(':')
         inputs = tuple(left.split())
         right = right.strip()
@@ -46,7 +48,12 @@ class Contract:
             if not match or match[1] not in inputs:
                 raise ValueError(f'ambiguous result order for {name}: {expression}')
             source, delta = inputs.index(match[1]), int(match[2] or 0)
-        return cls(name, tuple(sentence), inputs, source, delta, int(open_roles))
+        if constraint is not None:
+            match = re.fullmatch(r'\s*([a-z]\w*)\s*(<=|>=)\s*([a-z]\w*|[0-9]+)\s*', constraint)
+            if not match or match[1] not in inputs or not (match[3].isdecimal() or match[3] in inputs):
+                raise ValueError(f'invalid order constraint for {name}: {constraint}')
+            constraint = ''.join(match.groups())
+        return cls(name, sentence, inputs, source, delta, int(open_roles), constraint)
 
     @property
     def arity(self):
@@ -75,6 +82,13 @@ class Contract:
                 valid = valid & (value == int(key))
             elif self.variables.index(key) != index:
                 valid = valid & (value == operands[self.variables.index(key)])
+        if self.name == 'verb':
+            valid = valid & (operands[0] >= 1)
+        if self.constraint:
+            left, op, right = self.constraint.partition('<=' if '<=' in self.constraint else '>=')
+            a = operands[self.variables.index(left)]
+            b = int(right) if right.isdecimal() else operands[self.variables.index(right)]
+            valid = valid & ((a <= b) if op == '<=' else (a >= b))
         if self.source == -2:
             out = torch.maximum(*operands) if tensor else max(operands)
         elif self.source == -1:
@@ -87,6 +101,14 @@ class Contract:
         if tensor:
             return torch.where(valid, out, -1)
         return out if valid else -1
+
+    def semantic_type(self, operands, categories, limit=None):
+        """Public type of a checked application. R has no grammatical order."""
+        category = self.category(tuple('REL' if c == 'R' else c for c in categories))
+        index = self.result(operands, limit)
+        if index < 0 or category is None:
+            return None
+        return ('R', None) if category == 'REL' else ('S', index)
 
     def combinations(self, limit):
         """Finite forward rows, usable in reverse by selecting the result."""
@@ -102,7 +124,8 @@ def _builtins():
     for rule in root.findall('Symbolic/compose/rule[@orders]'):
         name = rule.text.split('=')[1].split('(')[0].strip()
         args, result = rule.attrib['sentence'].split(':')
-        yield Contract.parse(name, (*args.split(), result), rule.attrib['orders'], rule.get('openRoles', 0))
+        yield Contract.parse(name, (*args.split(), result), rule.attrib['orders'], rule.get('openRoles', 0),
+                             rule.get('constraint'))
 
 
 # Immutable entries. Configuring a second grammar never changes the meaning
@@ -399,7 +422,8 @@ def _by_path(choices, left_at, right_at, width, *, limit, bits, links, rules, co
         return (result, reach > 0) if with_reach else result
 
 
-def _resolve_tree_types(state, *, by_level=False, with_reach=False, forest=None, contracts=None):
+def _resolve_tree_types(state, *, by_level=False, with_reach=False, forest=None, contracts=None,
+                        free_orders=None):
     """Least fixed point of operator signatures over ordered children.
 
     Resolve leaves first. A shared child is evaluated once per level.
@@ -424,6 +448,11 @@ def _resolve_tree_types(state, *, by_level=False, with_reach=False, forest=None,
     seated = torch.where((seats >= 0) & (rank < limit), rank + 1, 0)
     # A seated identity is a stopping point. Applications must still
     # resolve their operands. A malformed or cyclic graph stays unknown.
+    if free_orders is not None:
+        # A recalled free leaf carries a checked grammatical order. Never
+        # reuse a cached parent type over translated or missing operands.
+        free_leaf = (seats < 0) & (free_orders >= 0) & (free_orders < limit)
+        seated = torch.where(free_leaf, free_orders + 1, seated)
     known = torch.where((rules == -1) & (links == -1).all(-1), seated, 0)
     primitive = (rules == -1) & (operators >= 0)
     valid_rule = primitive | ((rules >= 0) & (rules < len(_contracts)))

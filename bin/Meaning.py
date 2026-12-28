@@ -259,7 +259,11 @@ class ConceptualMeaning:
     _evidence_pair_t: Any = field(default=None, repr=False, compare=False)
     _source_evidence_t: Any = field(default=None, repr=False, compare=False)
 
+    order: int | None = None
+
     def __post_init__(self):
+        if self.order is not None and (type(self.order) is not int or self.order < 0):
+            raise ValueError('an idea order must be a nonnegative integer')
         if not torch.is_tensor(self.roles) or self.roles.ndim != 2 or self.roles.shape[0] != 3:
             raise ValueError("canonical meaning roles must have shape [3, concept_dim]")
         roles, mask = _role_layout(self.roles, 3, "infix", self.role_mask)
@@ -358,7 +362,7 @@ class ConceptualMeaning:
         """Tensor-free checkpoint metadata; roles remain in the existing store."""
         return {"polarity": self.polarity,
                 "role_refs": self.role_refs, "bindings": self.bindings, "scope": self.scope,
-                "sentence_kind": self.sentence_kind}
+                "sentence_kind": self.sentence_kind, **({} if self.order is None else {"order": self.order})}
 
     def detached(self):
         from SentenceBoundary import detached

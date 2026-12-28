@@ -119,9 +119,15 @@ def denoted_order(rule, operand_orders, operand_ids, alloc):
 
     def determiner_order(order):
         if torch.is_tensor(order):
-            return torch.where(order >= 2, (order-1).clamp_min(0), order)
-        return max(0, order-1) if order >= 2 else order
+            return torch.where(order >= 1, order - 1, -1)
+        return order - 1 if order >= 1 else -1
 
+    if name == 'verb':
+        # The predicate, rather than its individual argument, spans time.
+        predicate = orders[0]
+        if torch.is_tensor(predicate):
+            return torch.where(predicate >= 1, predicate, -1)
+        return predicate if predicate >= 1 else -1
     if name == 'bind':
         # The off-stack identity is the second operand. The dummy retains
         # the mention's own captured order, with no invented individual.
@@ -165,7 +171,8 @@ def menu_orders(rules, operands, identities=()):
     for rule in rules:
         contract = getattr(rule, 'order_contract', None)
         if type(contract) is Contract and contract.arity == len(operands):
-            key = (contract.variables, contract.source, contract.delta)
+            key = (contract.variables, contract.source, contract.delta,
+                   contract.constraint, contract.name == 'verb')
             if key not in cache:
                 cache[key] = contract.result(operands)
             result.append(cache[key])

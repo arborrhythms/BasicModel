@@ -45,7 +45,7 @@ def test_selected_grammar_context_selects_order(context, order):
     actions = torch.tensor([[0, 0, 0], [0, 0, 1], [1, 0, -1]])
     got, orders = Language.OperatorControl.resolve_lexical_references(
         language, cs, torch.tensor([-1, row]), torch.tensor([-1, ids[0]]), actions,
-        leaf_orders=torch.tensor([0, order+1 if order else 0]))
+        leaf_orders=torch.tensor([0, order + 1]))  # even an event requires lower(S1)
     # The source kind survives the member-order request. Closing chooses
     # the token's identity independently of this derivation carrier.
     assert got.tolist() == [-1, ids[order] if context == 'particular' else ids[0] if order == 1 else ids[order]]

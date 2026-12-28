@@ -7,7 +7,7 @@
     <eventLevelSpeech>true</eventLevelSpeech>
     <collapseEveryOrder>yes</collapseEveryOrder>
     <inputIntensity>1</inputIntensity><sceneShape>8 8 8</sceneShape>
-    <bindingDepth>3</bindingDepth><conceptLayers>3</conceptLayers>
+    <bindingDepth>3</bindingDepth><conceptLayers>2</conceptLayers>
     <conceptBinding>aligned</conceptBinding><syntacticOrder>0</syntacticOrder>
     <mereologyRaise>true</mereologyRaise><serialObjectMeta>true</serialObjectMeta>
     <sentenceProtocol>false</sentenceProtocol>
