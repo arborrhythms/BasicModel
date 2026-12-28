@@ -155,14 +155,14 @@ def test_every_summit_bid_can_receive_terminal_credit_once(tmp_path, monkeypatch
     from ViterbiCredit import OnlineCredit
     from test_item18_expect import lesson
     from util import TheDevice
-    model = lesson(tmp_path, monkeypatch, 'look enqueue act done',
+    model = lesson(tmp_path, monkeypatch, 'look act done',
                    architecture_overrides={'fourCortices': 'true'})
     try:
         critic = model.attention.network.critic
         assert critic.coverage.device.type == torch.device(TheDevice.get()).type
         network = NS(critic=critic, field_width=0, downward=None)
         n = len(critic.names)
-        assert {'bind', 'enqueue', 'idle', 'act'} <= set(critic.names)
+        assert {'bind', 'idle', 'act'} <= set(critic.names)
         before = critic.coverage.clone()
         x = torch.rand(n, critic.inputs, device=before.device)
         actions = torch.arange(n, device=x.device)

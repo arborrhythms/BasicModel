@@ -32,19 +32,19 @@ def test_a_checkpoint_that_names_the_delimiters_loads_by_name_and_moves_no_row(t
         operations = language.language_layer.operation_layer
         places = language._operator_places
         retired = [name for name in places if name not in language.rule_names]
-        assert retired == [f'Delimiter{i}' for i in range(1, 17)]
+        assert retired == ['enqueue'] + [f'Delimiter{i}' for i in range(1, 17)]
         assert tuple(name for name in places if name not in retired) == language.rule_names
-        # An operator placed after the delimiters keeps the row it had beyond them.
+        # An operator placed after the retired block keeps the row it had beyond them.
         rows = dict(zip(language.rule_names, operations._menu_rows.tolist()))
-        enqueue, project = rows['enqueue'], min(rows[name] for name in language.FIELD_OPERATORS)
-        assert project - enqueue >= 17
-        assert len(set(rows.values())) <= len(operations.chooser.table()) - 16
+        act, project = rows['act'], min(rows[name] for name in language.FIELD_OPERATORS)
+        assert project - act >= 17
+        assert len(set(rows.values())) <= len(operations.chooser.table()) - 17
         saved = language.state_dict()
         saved['_extra_state'] = _pack_state(places)
         chosen = {'done', 'Delimiter3', 'enqueue', places[-1]}
         saved['rule_available'] = torch.tensor([name in chosen for name in places])
         language.load_state_dict(saved)
-        assert {name for name in language.rule_names if language.runs(name)} == chosen - {'Delimiter3'}
+        assert {name for name in language.rule_names if language.runs(name)} == chosen - {'Delimiter3', 'enqueue'}
     finally:
         model.End()
 

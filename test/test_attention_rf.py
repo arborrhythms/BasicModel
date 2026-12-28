@@ -69,7 +69,7 @@ def test_disabled_world_inversion_keeps_live_clock(tmp_path, monkeypatch):
     from test_item18_expect import lesson
     from test_item17_places import nominate
     import GraphPump
-    model = lesson(tmp_path, monkeypatch, 'look enqueue act done',
+    model = lesson(tmp_path, monkeypatch, 'look act done',
                    architecture_overrides={'worldModelInversion': 'false', 'twoWayPump': 'true'})
     try:
         assert not model.world_model_inversion

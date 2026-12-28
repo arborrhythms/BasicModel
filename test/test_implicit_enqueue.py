@@ -25,7 +25,7 @@ def test_mm_early_stages_salient_intake_without_enqueue_enabled():
     model = _load_early()
     try:
         language = model.attention.control
-        assert not bool(language.runs("enqueue"))
+        assert "enqueue" not in language.rule_names
         for name in ("look", "act", "done"):
             assert bool(language.runs(name))
 

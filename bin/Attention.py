@@ -296,7 +296,10 @@ class ComposeRounds(NamedTuple):
             ends = ~row_open | choice['action'].eq(1)
             stroke = choice['stroke']
             if tree_open is not None and options['pipeline'][1] >= 0 and not choice.get('continuous_motor', False):
-                stroke = stroke & tree_open[:, options['pipeline'][1]]
+                room = tree_open[:, options['pipeline'][1]]
+                stroke = stroke & room
+                if 'motor_gain' in choice:
+                    choice['motor_gain'] = torch.where(room, choice['motor_gain'], 0.)
             choice['acting'] = choice.get('motor_gain', stroke)
             failed = (rule_failed | (choice['push'] & ~push) | ((choice['tree'] >= 0) & (tree < 0))
                       | ((raw_rev >= 0) & (reverse < 0)))

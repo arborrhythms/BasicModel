@@ -1,5 +1,4 @@
 [
-  {"age": 0.50, "operator": "enqueue", "band": "animal", "tier": "THINKING", "notes": "Sensory intake to STM"},
   {"age": 0.54, "operator": "dequeue", "band": "animal", "tier": "THINKING", "notes": "Drop top of STM"},
   {"age": 0.58, "operator": "remember", "band": "animal", "tier": "THINKING", "notes": "Episodic trace retention"},
   {"age": 0.62, "operator": "recall", "band": "animal", "tier": "THINKING", "notes": "Associative episodic retrieval"},

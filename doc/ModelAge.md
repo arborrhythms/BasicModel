@@ -183,7 +183,7 @@ If the age of a prerequisite is unknown, flag it for review.
 
 ### Current introduction schedule
 
-These are the 55 names in [operator-ages.json](../data/lessons/operator-ages.json),
+These are the 54 names in [operator-ages.json](../data/lessons/operator-ages.json),
 grouped by [execution tier](../bin/OperationSeats.py). Each operator has a
 distinct floating-point age so operators can be introduced and tested one at
 a time instead of in coarse batches.
@@ -197,7 +197,6 @@ order-hierarchy traversal, and recursion. Planned grammar replacements:
 
 | Chart age | WFF operations | Thinking and control operations |
 | ---: | --- | --- |
-| 0.50 | — | `enqueue` |
 | 0.54 | — | `dequeue` |
 | 0.58 | — | `remember` |
 | 0.62 | — | `recall` |
@@ -253,7 +252,7 @@ order-hierarchy traversal, and recursion. Planned grammar replacements:
 | 4.25 | — | `intuit` |
 | 4.50 | — | `infer` |
 
-The initial echo lesson supplies `look`, `enqueue`, `done` and `act`.
+The initial echo lesson supplies `look`, `done` and `act` (`enqueue` is retired into `<retired>` in [complete.grammar](../data/complete.grammar); salient `look` intake stages implicitly into STM).
 The grammar calls the `lower_unary` implementation `lower`. The registry
 also contains `assertPart`, `equal`, `generic`, `project`, `inferBackward`
 and `marker` without a chart age. The [grammar audit](plans/2026-12-23-operator-seat-audit.md)

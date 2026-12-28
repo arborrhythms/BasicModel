@@ -10,7 +10,7 @@ from nomination_fixtures import recurrent_interpretation
 def collection_model(tmp_path, monkeypatch, eager_reading):
     # During the alpha readings the untrained model repeated lift.
     yield from make_named_scalar_model(tmp_path, monkeypatch,
-        rules='look enqueue symbolize interpret act')
+        rules='look symbolize interpret act')
 
 
 # Intensities from 0 to 1, read as they are (one intensity modality, 2026-12-27).

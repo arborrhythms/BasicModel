@@ -35,13 +35,13 @@ def test_f_push_and_a_thought_operator_not_running_are_not_taken(tmp_path, monke
     debug = tmp_path / 'debug.jsonl'
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
         concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
-        language_overrides={'rulesAvailable': '* -done -enqueue -act'},
+        language_overrides={'rulesAvailable': '* -done -act'},
         architecture_overrides={'debugTrace': str(debug)})
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False
     try:
         language = model.attention.control
-        assert not bool(language.runs('enqueue')) and not bool(language.runs('act'))
+        assert 'enqueue' not in language.rule_names and not bool(language.runs('act'))
         # What the rounds did is read from the model's debug file
         # (``architecture.debugTrace``): each round's choice as it was made.
         read(model, 'alpha gamma')

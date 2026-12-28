@@ -158,7 +158,7 @@ def test_teacher_curriculum_opens_motor_and_scores_previous_names(monkeypatch):
 
     def observe(student, cases, optimizer, *, previous_input):
         assert student is model
-        assert enabled == {'look', 'enqueue', 'done', 'act'}
+        assert enabled == {'look', 'done', 'act'}
         staged.append((cases, previous_input))
 
     monkeypatch.setattr(teacher, 'teach_stage', observe)

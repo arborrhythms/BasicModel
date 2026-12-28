@@ -35,7 +35,7 @@ def test_flag_off_matches_implicit_default_exactly(tmp_path, monkeypatch):
 
     def run(options):
         with monkeypatch.context() as patch:
-            model = lesson(tmp_path, patch, 'look enqueue imagine done', options)
+            model = lesson(tmp_path, patch, 'look imagine done', options)
             try:
                 assert not model.sensory_field_enabled
                 assert model.sensory_permeability == .1
@@ -70,12 +70,12 @@ def _menu_rows(network):
 def test_enabling_blink_preserves_checkpoint_menu_and_feedback(tmp_path, monkeypatch, sigma_pi):
     from test_item18_expect import lesson
     mode = {'sigmaPiPredictors': sigma_pi}
-    old = lesson(tmp_path, monkeypatch, 'look enqueue imagine done', mode)
+    old = lesson(tmp_path, monkeypatch, 'look imagine done', mode)
     try:
         with torch.no_grad():
             for _, rows in _menu_rows(old.attention.network)[1]:
                 rows.normal_()
-        new = lesson(tmp_path, monkeypatch, 'look enqueue imagine blink done', dict(sensoryField=True, **mode))
+        new = lesson(tmp_path, monkeypatch, 'look imagine blink done', dict(sensoryField=True, **mode))
         try:
             assert new.attention.control.rule_names == (*old.attention.control.rule_names, 'blink')
             assert new.attention.control.writes('blink') == new.attention.control.writes('imagine') == {'activation'}

@@ -51,7 +51,7 @@ def test_four_cortex_live_round(tmp_path, monkeypatch):
     from test_item18_expect import lesson
     from test_item17_places import nominate
     import Proprioception
-    model = lesson(tmp_path, monkeypatch, 'look enqueue act done',
+    model = lesson(tmp_path, monkeypatch, 'look act done',
                    architecture_overrides={'fourCortices': 'true', 'attentionHeads': '2'})
     def forbidden(*args, **kw):
         raise AssertionError('unexpected direct control input')
@@ -197,7 +197,7 @@ def test_summit_replay_cannot_select_look_or_act_and_done_can_paint():
     scores = torch.tensor([[16., 1., 2., 0., 32.], [32., 2., 1., 0., 16.]])
     live = torch.ones(2, dtype=torch.bool)
     result = stage_choices(scores, torch.ones_like(scores, dtype=torch.bool),
-                           torch.zeros(2, 3), live, live, live,
+                           torch.zeros(2, 3), live, live, torch.zeros_like(live),
                            2, 3, 4, 5, 4, 0., summit_drive=torch.ones(2),
                            replay_action=torch.tensor([0, 4]))
     assert result['action'].tolist() == [2, 1]
@@ -360,7 +360,7 @@ def test_first_contact_is_local_to_the_rising_lane():
                            torch.zeros(2, 3), live, live, ~waiting,
                            2, 3, 4, 5, 4, 0., summit_drive=torch.zeros(2),
                            rising=waiting)
-    assert choice['action'].tolist() == [scores.size(1), 3]
+    assert choice['action'].tolist() == [scores.size(1), 2]
     assert choice['push'].tolist() == [False, True]
     assert choice['probability'].isfinite().all()
 
@@ -417,7 +417,7 @@ def test_default_summit_and_explicit_legacy_reader(tmp_path, monkeypatch):
     for name, flags in [('default', {}), ('legacy', {'fourCortices': 'false'})]:
         root = tmp_path / name
         root.mkdir()
-        model = lesson(root, monkeypatch, 'look enqueue act done', architecture_overrides=flags)
+        model = lesson(root, monkeypatch, 'look act done', architecture_overrides=flags)
         try:
             net = model.attention.network
             assert net.sigma_pi_critic

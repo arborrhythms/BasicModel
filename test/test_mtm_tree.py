@@ -65,7 +65,7 @@ def test_live_tree_shares_one_attachment_without_another_pump(tmp_path, monkeypa
     import GraphPump
     monkeypatch.setenv('BASICMODEL_MTM_TREE', '1')
     monkeypatch.setenv('BASICMODEL_INCREMENTAL_AC', str(int(incremental)))
-    model = lesson(tmp_path, monkeypatch, 'look enqueue act done',
+    model = lesson(tmp_path, monkeypatch, 'look act done',
                    architecture_overrides={'fourCortices': 'true'})
     try:
         begin_echo_lesson(model, include_act=True)

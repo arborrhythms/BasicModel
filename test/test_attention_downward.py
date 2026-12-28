@@ -101,7 +101,7 @@ def test_single_descent_silent_start_and_live_seat_limit(tmp_path, monkeypatch):
     from test_item18_expect import lesson
     from test_item17_places import nominate
     from Assessment import begin_echo_lesson
-    model = lesson(tmp_path, monkeypatch, 'look enqueue imagine act done',
+    model = lesson(tmp_path, monkeypatch, 'look imagine act done',
                    # The bounded query directions are the legacy reader's field; Summit's heads replace them.
                    architecture_overrides={'attentionDownward': 'true', 'fourCortices': 'false'})
     try:

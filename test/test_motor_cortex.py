@@ -28,7 +28,7 @@ from test_compiled_word_chunk import _tiny_canonical_model  # noqa: E402
 from test_item18_expect import lesson  # noqa: E402
 
 
-def _small_model(tmp_path, monkeypatch, *, architecture=None, rules="look done enqueue act remember dequeue apply"):
+def _small_model(tmp_path, monkeypatch, *, architecture=None, rules="look done act remember dequeue apply"):
     tmp_path.mkdir(parents=True, exist_ok=True)
     use_eager_reading(monkeypatch)
     model = _tiny_canonical_model(
@@ -144,7 +144,7 @@ def test_motor_network_owned_by_output_and_checkpoint_compatible(tmp_path, monke
     import Models
 
     orig_load = Models.BaseModel.load_weights
-    model = lesson(tmp_path, monkeypatch, "look done enqueue act")
+    model = lesson(tmp_path, monkeypatch, "look done act")
     try:
         opt = model.getOptimizer()
         opt_ids = {id(p) for pg in opt.param_groups for p in pg["params"]}
@@ -185,7 +185,7 @@ def test_act_accumulates_brush_strokes_across_rounds_and_the_output_earns_credit
     # The pump commits each stroke through GraphPump.act: the motor reads the
     # tree's native addresses (MotorNetwork.junctions), not live cognition.
     # The scripted sequence requires the serial pump's four rounds per word.
-    model = _small_model(tmp_path, monkeypatch, rules="look done enqueue remember act",
+    model = _small_model(tmp_path, monkeypatch, rules="look done remember act",
                          architecture={'fourCortices': 'false'})
     try:
         nominate(model, ("alpha", "beta"))
@@ -368,7 +368,7 @@ def _spoken(tmp_path, monkeypatch, *, declined, act, architecture=None):
     from What import What, WhatAnswer
     from reading_fixtures import SourceOrder, push_action, pushing
     from test_item17_places import nominate
-    model = _small_model(tmp_path, monkeypatch, rules="look done enqueue act", architecture=architecture)
+    model = _small_model(tmp_path, monkeypatch, rules="look done act", architecture=architecture)
     try:
         nominate(model, ("alpha", "beta"))
         motor = model.outputSpace.motor_network

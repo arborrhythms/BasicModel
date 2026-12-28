@@ -182,7 +182,7 @@ def test_live_lexical_close_runs_inside_one_pump(tmp_path, monkeypatch):
     from HostReads import accelerator_rules
     import GraphPump
     import GraphTree
-    model = lesson(tmp_path, monkeypatch, 'look enqueue understand done',
+    model = lesson(tmp_path, monkeypatch, 'look understand done',
                    dict(singlePump=True, parallelWff=True))
     try:
         begin_echo_lesson(model)

@@ -107,7 +107,7 @@ def test_xml_limit_applies_before_ascent_and_until_descent(tmp_path, monkeypatch
     from test_item17_places import nominate
     from test_item18_expect import lesson
 
-    model = lesson(tmp_path, monkeypatch, 'look enqueue act done',
+    model = lesson(tmp_path, monkeypatch, 'look act done',
                    dict(singlePump=True, sensoryCortex=2))
     try:
         assert model.sensory_cortex == 2

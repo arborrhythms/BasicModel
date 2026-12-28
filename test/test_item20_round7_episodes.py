@@ -126,7 +126,7 @@ def test_content_query_retains_entries_in_requesting_stm_and_preserves_perceptio
     from QueryWork import QueryWorkBudget
     from SentenceField import knowing
     # The one-word fixture repeated non for 31 rounds before the query.
-    model = native(tmp_path, monkeypatch, rules='look enqueue symbolize interpret', episodic_concepts=4)
+    model = native(tmp_path, monkeypatch, rules='look symbolize interpret', episodic_concepts=4)
     from taught_cut import install, taught_cut
     install(model, taught_cut())
     read_in_source_order(model, monkeypatch)

@@ -39,7 +39,7 @@ THINKING_OPERATORS = frozenset((
     'extend', 'intend', 'imagine',
     'measure', 'infer', 'inferBackward', 'intuit',
     'noun', 'verb',
-    'look', 'enqueue', 'dequeue', 'apply', 'swap',
+    'look', 'dequeue', 'apply', 'swap',
     'pending',
     'remember', 'recall', 'bind',
     'act', 'done',

@@ -50,7 +50,7 @@ def test_stm_is_not_an_ascent_input_or_an_implicit_descent_seed(monkeypatch, tmp
     from test_item18_expect import lesson
     from test_item17_places import nominate
     from Memory import STMChunks as C
-    model = lesson(tmp_path, monkeypatch, 'look enqueue imagine act done')
+    model = lesson(tmp_path, monkeypatch, 'look imagine act done')
     try:
         begin_echo_lesson(model, include_act=True)
         model.eval()

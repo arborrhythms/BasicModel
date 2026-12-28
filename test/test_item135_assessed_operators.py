@@ -12,9 +12,10 @@ def test_assessed_operators_open_at_their_earned_age(tmp_path, monkeypatch):
         animal_opened = open_assessed_operators(language, 1.49)
         assert animal_opened
         assert open_assessed_operators(language, 1.49) == ()
-        for name in ('enqueue', 'recall', 'cognize', 'imagine', 'sign', 'implies', 'act', 'noun', 'not'):
+        for name in ('recall', 'cognize', 'imagine', 'sign', 'implies', 'act', 'noun', 'not'):
             if name in language.rule_names:
                 assert language.runs(name), f'{name} should be open in animal cognition (< 1.50)'
+        assert 'enqueue' not in language.rule_names
         for name in ('interpret', 'symbolize', 'verb', 'surface'):
             if name in language.rule_names:
                 assert not language.runs(name), f'{name} should stay closed before human cognition (>= 1.50)'
@@ -23,7 +24,7 @@ def test_assessed_operators_open_at_their_earned_age(tmp_path, monkeypatch):
         order = operator_order()
         ages = [age for age, _ in order]
         names = [name for _, name in order]
-        assert len(order) == 55
+        assert len(order) == 54
         assert ages == sorted(ages)
         assert len(ages) == len(set(ages))
         assert len(names) == len(set(names))
@@ -36,7 +37,7 @@ def test_assessed_operators_open_at_their_earned_age(tmp_path, monkeypatch):
         assert set(names) <= held
 
         by_name = {name: age for age, name in order}
-        for name in ('enqueue', 'dequeue', 'remember', 'recall', 'conceptualize', 'cognize',
+        for name in ('dequeue', 'remember', 'recall', 'conceptualize', 'cognize',
                      'visualize', 'imagine', 'sign', 'implies', 'act', 'noun', 'not'):
             assert by_name[name] < ANIMAL_COGNITION_AGE
         for name in ('interpret', 'symbolize', 'define', 'verb', 'bind', 'pending',

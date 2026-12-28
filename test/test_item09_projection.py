@@ -90,7 +90,7 @@ def test_live_project_menu_in_serial_and_parallel(tmp_path, monkeypatch):
         return original(inventory, tree, *args, **kwargs)
     monkeypatch.setattr(IntensionProjection, 'request', observe)
     for parallel in (False, True):
-        model = lesson(tmp_path, monkeypatch, 'look enqueue project extend imagine intersection union done' + (' understand' if parallel else ''),
+        model = lesson(tmp_path, monkeypatch, 'look project extend imagine intersection union done' + (' understand' if parallel else ''),
                        dict(singlePump=True, parallelWff=parallel))
         try:
             begin_echo_lesson(model)

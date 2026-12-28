@@ -25,7 +25,7 @@ The dispatch spellings of [complete.grammar](../data/complete.grammar), by the l
 | Compose and generate | `conjunction`, `disjunction`, `symbolize`, `interpret`, `part`, `whole`, `implies`, `not`, `non`, `lift`, `lower`, `add`, `subtract`, `multiply`, `divide`, `modifier`, `surface`, `swap`, `marker` |
 | Additional compose rules | `define`, `project`, `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `referentialIdentity`, `sign`, `bind`, `measure`, `pending`, `is`, `is_not`, `measure_rel`, `measure_lp`, `collapse` |
 | Thought operators | `recall`, `part`, `whole`, `not`, `non`, `bind`, `define`, `is-a`, `has-a`, `infer`, `inferBackward`, `intuit`, `implies`, `act`, `measure`, `boundary`, `internalIdentity`, `externalIdentity`, `referentialIdentity` |
-| Loop controls | `look`, `enqueue`, `dequeue`, `apply`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `extend`, `intend`, `intersection`, `union`, `nothing`, `everything`, `remember`, `imagine`, `noun`, `verb`, `act`, `done` |
+| Loop controls | `look`, `dequeue`, `apply`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `extend`, `intend`, `intersection`, `union`, `nothing`, `everything`, `remember`, `imagine`, `noun`, `verb`, `act`, `done` |
 
 Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a binary one; P, C and A are perception, cognition and action at a round; S2 is a thought on available operands.
 
@@ -50,8 +50,7 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `overlap`, `underlap`, `complement`, `connected` | T2. Common parts; common wholes; the second less the first; overlap or shared boundary. | [test_book_relations_return_their_witness_fields](../test/test_item13_stm_prediction.py) |
 | `internalIdentity` (internal identity) | T2 and S2. Agreement of the two operands' parts. | [test_internal_identity_compares_all_represented_parts_in_both_directions](../test/test_item13_stm_prediction.py) |
 | `externalIdentity`, `referentialIdentity` | T2 and S2. Agreement of wholes or of referents. Intersect internal and external agreement for isomorphism. | [test_identity_equations_compare_external_isomorphic_and_referential_identity](../test/test_item125_state_and_personalities.py) |
-| `look` | P. One look replaces the attended buffer. | [test_8_the_request_is_formed_only_for_the_rows_that_look](../test/test_attention_look_act.py) |
-| `enqueue` | P. The buffer's unit becomes a leaf at the end of the vine. | [test_i_a_look_alone_keeps_nothing_in_stm_and_an_enqueue_keeps_its_percepts](../test/test_item14_single_output.py) |
+| `look` | P. One look replaces the attended buffer and implicitly stages its salient unit into STM. | [test_8_the_request_is_formed_only_for_the_rows_that_look](../test/test_attention_look_act.py) |
 | `conceptualize`, `visualize` | P. Buffer to field through one Σ; field or rooted STM entry back to buffer. | [test_conceptualize_then_visualize_uses_one_sigma_and_preserves_other_rows](../test/test_item14_tree_operators.py) |
 | `apply` | C. Present the root to the field and remove it. | [test_apply_presents_the_oldest_entry_and_removes_it](../test/test_item14_tree_operators.py) |
 | `parts`, `wholes`, `cognize` | C. The field down, up, or up then down with the delay (`look`/`cognize` decay STM recency by `1/8`). | [test_field_directions_and_one_pump_delay](../test/test_item14_tree_operators.py) |
@@ -78,7 +77,7 @@ Every `<operator>` and `<rule>` in [complete.grammar](../data/complete.grammar) 
 
 | System | Band | Operators & Rules |
 | --- | --- | --- |
-| **System 1** (`system="1"`) | Animal cognition (`age < 1.50`) | Loop: `look`, `enqueue`, `dequeue`, `conceptualize`, `visualize`, `cognize`, `imagine`, `intersection`, `union`, `nothing`, `everything`, `remember`, `noun`, `act`, `done`. Compose: `sign`, `implies`, `not`, `conjunction`, `disjunction`, `measure`, `overlap`, `underlap`, `complement`, `connected`. Thought: `recall`, `not`, `implies`, `act`, `measure`, `boundary`. Generate: `act`, `implies`, `not`, `conjunction`, `disjunction`. |
+| **System 1** (`system="1"`) | Animal cognition (`age < 1.50`) | Loop: `look`, `dequeue`, `conceptualize`, `visualize`, `cognize`, `imagine`, `intersection`, `union`, `nothing`, `everything`, `remember`, `noun`, `act`, `done`. Compose: `sign`, `implies`, `not`, `conjunction`, `disjunction`, `measure`, `overlap`, `underlap`, `complement`, `connected`. Thought: `recall`, `not`, `implies`, `act`, `measure`, `boundary`. Generate: `act`, `implies`, `not`, `conjunction`, `disjunction`. |
 | **System 2** (`system="2"`) | Human cognition (`age >= 1.50`) | Loop: `apply`, `parts`, `wholes`, `extend`, `intend`, `verb`. Compose: `symbolize`, `interpret`, `part`, `whole`, `define`, `non`, `pending`, `lift`, `lower` (`lower_unary`), `add`, `subtract`, `multiply`, `divide`, `modifier`, `surface`, `swap`, `marker`, `bind`, `internalIdentity`, `externalIdentity`, `referentialIdentity`, `project`, `is`, `is_not`, `measure_rel`, `measure_lp`, `collapse`. Thought: `part`, `whole`, `non`, `bind`, `define`, `is-a`, `has-a`, `infer`, `inferBackward`, `intuit`, `internalIdentity`, `externalIdentity`, `referentialIdentity`. Generate: `interpret`, `symbolize`, `part`, `whole`, `non`, `lift`, `lower`, `add`, `subtract`, `multiply`, `divide`, `marker`, `modifier`, `surface`, `swap`. |
 
 ## Execution Tiers (WFF Descent vs. Thinking Operators)
@@ -88,7 +87,7 @@ The canonical 2-tier classification lives in [OperationSeats.py](../bin/Operatio
 | Tier | Enum | Role | Operators |
 | --- | --- | --- | --- |
 | **WFF** | `WFF` | Extensional operators executed automatically in lock-step with Descent (`apply()` / `visualize()` under the operator node; order-2 graph nodes above order-1 POS word classes). | `intersection`, `union`, `conjunction`, `disjunction`, `not`, `non`, `overlap`, `underlap`, `complement`, `connected`, `part`, `whole`, `internalIdentity`, `externalIdentity`, `referentialIdentity`, `implies`, `modifier`, `surface`, `project`, `equal`, `generic`, `assertPart`, `boundary`, `is-a`, `has-a`, `define`, `nothing`, `everything`, `add`, `subtract`, `multiply`, `divide` |
-| **Thinking** | `THINKING` | Thinking operators executed at Summit to transform `CognitiveState`, STM, MTM, LTM, or motor state before final Descent (and Ascent when computing model error), decoupled from order-2 POS verb seats. | `symbolize`, `interpret`, `sign`, `lift`, `lower`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `extend`, `intend`, `imagine`, `measure`, `infer`, `inferBackward`, `intuit`, `noun`, `verb`, `look`, `enqueue`, `dequeue`, `apply`, `swap`, `pending`, `marker`, `remember`, `recall`, `bind`, `act`, `done` |
+| **Thinking** | `THINKING` | Thinking operators executed at Summit to transform `CognitiveState`, STM, MTM, LTM, or motor state before final Descent (and Ascent when computing model error), decoupled from order-2 POS verb seats. | `symbolize`, `interpret`, `sign`, `lift`, `lower`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `extend`, `intend`, `imagine`, `measure`, `infer`, `inferBackward`, `intuit`, `noun`, `verb`, `look`, `dequeue`, `apply`, `swap`, `pending`, `marker`, `remember`, `recall`, `bind`, `act`, `done` |
 
 ### Pipeline Slot Budgets
 
@@ -110,5 +109,7 @@ For lane-pipelined Ascent/Descent and Thought scheduling, [OperationSeats.py](..
 ## Retired from the complete grammar
 
 `verb`, `change`, `preposition`, `isTrue`, `isPart`, `isWhole` and `isEqual` are commented out in their lists. A grammar that declares them can still use their implementations.
+
+`enqueue` is retired into `<retired>` in [complete.grammar](../data/complete.grammar); salient `look` intake now stages implicitly into STM ([test_implicit_enqueue.py](../test/test_implicit_enqueue.py)).
 
 `exist` (signed occurrence evidence, or the strongest trusted matches to the requested extension on each lane) is commented out of the default thought menu since 2026-12-16. Grammars that declare it, as the explicit test grammars do, still run it: [test_40_signed_existence_is_maximum_and_analogy_is_separate](../test/test_item18_extend.py).

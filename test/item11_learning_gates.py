@@ -14,7 +14,7 @@ from SyntheticMath import ECHO_LEARNING_RATE, practice_recall
 
 def main(path, patch):
     use_eager_reading(patch)
-    m = install(model_for(path, patch, rules='look enqueue act done',
+    m = install(model_for(path, patch, rules='look act done',
                           architecture_overrides={'attentionBudget': 6}), taught_cut())
     begin_echo_lesson(m)
     optimizer = m.getOptimizer(lr=ECHO_LEARNING_RATE)

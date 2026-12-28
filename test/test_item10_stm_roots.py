@@ -198,7 +198,7 @@ def test_sentence_quota_applies_to_different_roots_and_resets(tmp_path, monkeypa
     cut = taught_cut()
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1,
         concept_rows=64, dimension=16, ltm_capacity=64,
-        language_overrides={'rulesAvailable': 'look done enqueue remember dequeue'},
+        language_overrides={'rulesAvailable': 'look done remember dequeue'},
         architecture_overrides=options)
     try:
         install(model, cut)

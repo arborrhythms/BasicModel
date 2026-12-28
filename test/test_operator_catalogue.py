@@ -337,9 +337,9 @@ def test_model_loop_inventory_matches_complete_grammar_and_chooser():
                             "inferBackward intuit implies act measure boundary internalIdentity externalIdentity "
                             "referentialIdentity").split())
     assert rules('thought') == accepted_thought == table['Thought operators']
-    controls = set(OperatorControl.TREE_OPERATORS + OperatorControl.LOOK_OPERATORS) | {OperatorControl.ENQUEUE_OPERATOR}
+    controls = set(OperatorControl.TREE_OPERATORS + OperatorControl.LOOK_OPERATORS)
     assert table['Loop controls'] == controls
-    assert grammar.findtext('.//compose/retired').split() == [f'Delimiter{i}' for i in range(1, 17)]
+    assert grammar.findtext('.//compose/retired').split() == ['enqueue'] + [f'Delimiter{i}' for i in range(1, 17)]
     listed = [op.text for op in grammar.findall('.//compose/operator')]
     listed += [op.text for op in grammar.findall('.//thought/operator')]
     assert sorted(listed) == sorted(controls)
@@ -416,7 +416,6 @@ LINKED_BEHAVIOR = {
     'infer inferBackward': 'test_backward_writes_unknown_question_then_forward_uses_filled_premise',
     'intuit': 'test_intuit_deposits_its_intuited_basic_block_then_closes',
     'look': 'test_8_the_request_is_formed_only_for_the_rows_that_look',
-    'enqueue': 'test_i_a_look_alone_keeps_nothing_in_stm_and_an_enqueue_keeps_its_percepts',
     'dequeue': 'test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail',
     'apply': 'test_apply_presents_the_oldest_entry_and_removes_it',
     'conceptualize visualize': 'test_conceptualize_then_visualize_uses_one_sigma_and_preserves_other_rows',

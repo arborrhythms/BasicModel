@@ -447,7 +447,7 @@ def test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail(tmp_path, mon
         concept_rows=64,
         dimension=16,
         ltm_capacity=64,
-        language_overrides={"rulesAvailable": "look done enqueue dequeue apply cognize nothing everything"},
+        language_overrides={"rulesAvailable": "look done dequeue apply cognize nothing everything"},
         # The encoder's units and its tail projection are the legacy reader's.
         architecture_overrides={"stmSentenceReset": True, "sigmaPiPredictors": sigma_pi, "fourCortices": "false"},
     )

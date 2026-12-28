@@ -377,7 +377,7 @@ def test_begin_echo_lesson_include_act_and_scalar_modalities(tmp_path, monkeypat
         assert not language.motor_output_enabled()
         assert begin_echo_lesson(echo_model) == ('act',)
         assert language.motor_output_enabled()
-        assert set(raised) == {'enqueue', 'done', 'act'}
+        assert set(raised) == {'done', 'act'}
     finally:
         echo_model.End()
 

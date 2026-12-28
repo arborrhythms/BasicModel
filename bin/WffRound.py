@@ -250,7 +250,8 @@ def credit(language, chooser, tape, cursor, features, chosen, cost, episode,
     tree = grammar[2][0]
     heads = chooser._rule_menu_columns[chooser.r_reduce:]
     unary = torch.where(edits.unary >= 0, heads[edits.unary.clamp_min(0)], -1)
-    push = torch.where(pushing, chooser._push_menu_column, -1)
+    push = (torch.where(pushing, chooser._push_menu_column, -1)
+            if chooser._push_menu_column.numel() else pushing.new_full(pushing.shape, -1, dtype=torch.long))
     read = torch.where(edits.understand >= 0, language.rule_names.index('understand'), -1)
     actions = torch.cat((push[:, None], read[:, None], unary), 1)
     nodes = torch.cat((node[:, None], torch.where(stroke >= 0, edits.targets[:, 0], -1)[:, None],

@@ -359,7 +359,7 @@ def test_interpret_split_recovers_the_unique_word_of_a_seated_object(tmp_path, m
     from SentenceAttends import split_entry
     from test_item17_places import nominate
     from test_item18_expect import lesson
-    model = lesson(tmp_path, monkeypatch, 'look enqueue symbolize interpret')
+    model = lesson(tmp_path, monkeypatch, 'look symbolize interpret')
     try:
         nominate(model, ('a',))
         owner = model._concept_owner()
@@ -396,7 +396,7 @@ def test_round_menu_exposes_reverse_rules_and_compiled_act_flag(tmp_path, monkey
     # The reverse offered is one the typed order contract admits at a root
     # of order zero (OrderContract.reverse_menu, eaeed6868d): a lowering,
     # whose forward image holds order zero; a lift's does not.
-    model = install(lesson(tmp_path, monkeypatch, 'look done enqueue lower_unary'), taught_cut())
+    model = install(lesson(tmp_path, monkeypatch, 'look done lower_unary'), taught_cut())
     try:
         language = model.attention.control
         layer = model._stm_reducer()

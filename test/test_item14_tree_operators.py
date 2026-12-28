@@ -26,19 +26,33 @@ def supplied(model, monkeypatch, after):
     while it is offered; a function of the round's tree: the operator it
     names, round after round until it names none), then ``done``. Returns
     the tree as each round's choice read it."""
+    from Attention import ComposeRounds
     from SentenceAttends import Attends
     from reading_fixtures import push_action, pushing
     chooser = model._stm_reducer()
     choose_look, choose_round = chooser.choose_look, Attends._choose_round
+    choose_op = ComposeRounds.choose
     left, trees = list(after), []
     painted.clear()
     buffers.clear()
     answers.clear()
     held.clear()
     names = model.attention.control.TREE_OPERATORS
+    has_push_col = bool(chooser._push_menu_column.numel())
+
+    def round_op(self, chooser_, key, can_look, **options):
+        push = pushing(chooser_, options, can_look)
+        open_rows = options['open_rows']
+        resting = bool(open_rows.any()) and not bool(push.any() | can_look.any())
+        if not resting and not has_push_col and options.get('tree_open') is not None:
+            # Implicit enqueue advances intake automatically while words remain;
+            # keep tree operators idle until the test's post-intake script runs.
+            options['tree_open'] = torch.zeros_like(options['tree_open'])
+        return choose_op(self, chooser_, key, can_look, **options)
 
     def round_choice(key, can_look, **options):
         push = pushing(chooser, options, can_look)
+        tree_base = push_action(chooser, options) + (1 if has_push_col else 0)
         action = torch.where(push, push_action(chooser, options), torch.where(can_look, 0, 1))
         open_rows = options['open_rows']
         def offered(name):
@@ -58,7 +72,7 @@ def supplied(model, monkeypatch, after):
         if name is not None:
             legal = options['tree_open'][:, names.index(name)]
             assert bool(legal[open_rows].all()), name
-            action = torch.where(open_rows, push_action(chooser, options) + 1 + names.index(name), action)
+            action = torch.where(open_rows, tree_base + names.index(name), action)
         options['replay_action'] = action
         return choose_look(key, can_look, **options)
 
@@ -80,6 +94,7 @@ def supplied(model, monkeypatch, after):
         answers.append(result.answer)
         return result
     monkeypatch.setattr(Attends, 'operators', counted)
+    monkeypatch.setattr(ComposeRounds, 'choose', round_op)
     monkeypatch.setattr(chooser, 'choose_look', round_choice)
     monkeypatch.setattr(Attends, '_choose_round', recorded)
     monkeypatch.setattr(Attends, 'end', ended)
@@ -102,7 +117,7 @@ def read(tmp_path, monkeypatch, after, architecture=None, *, speak=False, own_ro
     from test_item18_expect import lesson, read
     # The taught cut: each word of the sentence is a unit of its own.
     cut = taught_cut()
-    model = install(lesson(tmp_path, monkeypatch, 'look done enqueue act dequeue apply conceptualize visualize parts wholes cognize nothing everything imagine noun verb',
+    model = install(lesson(tmp_path, monkeypatch, 'look done act dequeue apply conceptualize visualize parts wholes cognize nothing everything imagine noun verb',
                            architecture), cut)
     try:
         # Each word is known before the sentence is read: a leaf holds its
@@ -286,8 +301,10 @@ def test_act_is_not_offered_when_motor_cortex_canvas_is_full(tmp_path, monkeypat
         read(tmp_path, monkeypatch, ['act'] * 17, {'fourCortices': 'false'}, speak=True)
     count, columns = buffers[-1].painted[3], buffers[-1].painted[0].shape[1]
     assert int(count[0]) == columns == 16
-    assert [int(buffer.painted[3][0]) for buffer in buffers] == [
-        max(0, turn - 1 - RISING) for turn in range(columns + 2 + RISING)]
+    counts = [int(buffer.painted[3][0]) for buffer in buffers]
+    first_paint = counts.index(1)
+    assert counts[:first_paint] == [0] * first_paint
+    assert counts[first_paint:] == list(range(1, columns + 1))
 
 
 def test_dequeue_is_not_offered_on_an_empty_tree(tmp_path, monkeypatch):
@@ -433,7 +450,7 @@ def test_full_grammar_returns_the_motor_emission_after_another_read(tmp_path, mo
     from test_item18_expect import lesson
     from taught_cut import install, taught_cut
 
-    model = install(lesson(tmp_path, monkeypatch, '* done enqueue act'), taught_cut())
+    model = install(lesson(tmp_path, monkeypatch, '* done act'), taught_cut())
     try:
         assert not model.attention.control.answers_once()
         nominate(model, ('alpha',))
@@ -501,7 +518,7 @@ def test_motor_cortex_retains_each_streams_emitted_percepts_and_gradients():
     assert not first.grad[:, 0].any() and not second.grad[:, 1].any()
 
 
-@pytest.mark.parametrize("rules", ["look enqueue done", "* -act done enqueue"])
+@pytest.mark.parametrize("rules", ["look done", "* -act done"])
 def test_reading_a_known_word_cannot_speak_without_act(tmp_path, monkeypatch, eager_reading, rules):
     from What import What
     from test_item17_places import nominate

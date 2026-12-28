@@ -1526,7 +1526,7 @@ class Grammar:
         operators = OperatorControl.TREE_OPERATORS
         if TheXMLConfig.get('architecture.sensoryField', default=False):
             operators = (*operators, 'blink')
-        unknown = [name for name in names if name not in ('look', 'done', 'enqueue', *operators)]
+        unknown = [name for name in names if name not in ('look', 'done', *operators)]
         if unknown:
             raise ValueError(f'<{list_name}> declares operators the loop does not have: {unknown}')
         return names
@@ -12175,7 +12175,7 @@ class OperatorControl(nn.Module):
         common = (*self.LOOK_OPERATORS, 'interpret', *(n for n in thoughts if isinstance(n, str)))
         kinds = tuple(name for name, _ in fragments)
         base = grammar_names + common
-        names = tuple(dict.fromkeys((*base, *self.TREE_OPERATORS, self.ENQUEUE_OPERATOR, *retired,
+        names = tuple(dict.fromkeys((*base, *self.TREE_OPERATORS, *retired,
                                      *self.generate_operators, *kinds)))
         if self.sensory_field_enabled:
             # Keep every existing named menu column in place.
@@ -12382,7 +12382,8 @@ class OperatorControl(nn.Module):
         columns = [names.index('look'), names.index('done'), *(names.index(kind) for kind in kinds_of_fragments)]
         operations.configure_menu(rows, columns,
                                   rule_columns=[names.index(name) for name in (*binary, *unary)],
-                                  push_column=names.index(self.ENQUEUE_OPERATOR),
+                                  push_column=(names.index(self.ENQUEUE_OPERATOR)
+                                               if self.ENQUEUE_OPERATOR in names else None),
                                   tree_columns=[names.index(name) for name in self.TREE_OPERATORS],
                                   reverse_columns=[names.index(name) for name in generate])
 

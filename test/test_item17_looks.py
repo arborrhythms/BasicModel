@@ -397,7 +397,7 @@ def test_38a_the_pump_reads_every_unit_whole_or_letter_by_letter(tmp_path, monke
     debug = tmp_path / 'debug.jsonl'
     # The model's own debug file records each round and each reading:
     # nothing of the path is patched to see them.
-    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='look enqueue symbolize interpret',
+    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='look symbolize interpret',
                              architecture_overrides={'debugTrace': str(debug)})
     # Each word's concept reads its own row: its weight there written at one
     # by hand (the model begins it at random), so that every word is found.
@@ -442,7 +442,7 @@ def test_38c_a_word_is_read_by_its_letters_before_it_is_read_whole(tmp_path, mon
     # The cut is taught (or read from its cache) before this model opens
     # its debug file: teaching runs a model of its own.
     cut = taught_cut()
-    model = lesson(tmp_path, monkeypatch, 'look enqueue symbolize interpret', {'debugTrace': str(debug)})
+    model = lesson(tmp_path, monkeypatch, 'look symbolize interpret', {'debugTrace': str(debug)})
     install(model, cut)
     push_where_offered(model, monkeypatch)
     pushes = {}

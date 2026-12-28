@@ -51,7 +51,7 @@ def test_live_walk_commits_motor_output_before_one_sensory_descent(tmp_path, mon
     from test_item18_expect import lesson
     from test_item17_places import nominate
 
-    model = lesson(tmp_path, monkeypatch, 'look enqueue imagine act done')
+    model = lesson(tmp_path, monkeypatch, 'look imagine act done')
     try:
         begin_echo_lesson(model, include_act=True)
         model.eval()
@@ -553,7 +553,7 @@ def test_legacy_branch_setting_cannot_download_choices(tmp_path, monkeypatch):
         calls.append(census.count())
         return result
 
-    model = lesson(tmp_path, monkeypatch, 'look enqueue imagine act done',
+    model = lesson(tmp_path, monkeypatch, 'look imagine act done',
                    dict(singlePump=True, branchOnChoice=True))
     try:
         begin_echo_lesson(model, include_act=True)
@@ -604,7 +604,7 @@ def test_grammar_attachment_uses_next_ascent_without_legacy_compose(tmp_path, mo
     from test_item17_places import nominate
     from Assessment import begin_echo_lesson
 
-    model = lesson(tmp_path, monkeypatch, 'look enqueue sign act done',
+    model = lesson(tmp_path, monkeypatch, 'look sign act done',
                    dict(singlePump=True))
     try:
         begin_echo_lesson(model)
@@ -681,7 +681,7 @@ def test_remember_is_offered_only_for_a_tree_it_accepts(tmp_path, monkeypatch, t
     from test_item17_places import nominate
     from Assessment import begin_echo_lesson
 
-    model = lesson(tmp_path, monkeypatch, 'look enqueue sign act remember done',
+    model = lesson(tmp_path, monkeypatch, 'look sign act remember done',
                    dict(singlePump=True))
     try:
         begin_echo_lesson(model)

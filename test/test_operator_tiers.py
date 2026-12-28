@@ -65,7 +65,7 @@ def test_tier_predicates_enforce_wff_vs_thinking_split():
 
     for name in (
         'symbolize', 'interpret', 'visualize', 'imagine', 'lift', 'lower',
-        'look', 'enqueue', 'dequeue', 'apply', 'remember', 'bind', 'act', 'done',
+        'look', 'dequeue', 'apply', 'remember', 'bind', 'act', 'done',
     ):
         assert operator_tier(name) is OperatorTier.THINKING
         assert is_wff_operator(name) is False

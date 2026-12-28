@@ -395,7 +395,7 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
     from test_motor_cortex import _small_model
     from test_item17_places import nominate
 
-    model = _small_model(tmp_path, monkeypatch, rules="look done enqueue act",
+    model = _small_model(tmp_path, monkeypatch, rules="look done act",
                          architecture={'fourCortices': str(summit).lower()})
     assert not hasattr(model, '_inverse_session')
     assert (model.attention.network.cortex is not None) is summit
