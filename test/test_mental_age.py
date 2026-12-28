@@ -159,3 +159,17 @@ def test_counting_above_the_input_bound_reports_the_unavailable_presentation(tmp
         assert '16 occurrences' in result['cases'][0]['unavailable']
     finally:
         model.End()
+
+
+def test_assess_age_rejects_rows_with_closed_required_operators(tmp_path, monkeypatch, eager_reading):
+    m = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1)
+    m._tensor_peer_while_eager = True
+    try:
+        report = assess_age(m, all_rows=False, through_age=0.70)
+        row = report['rows'][0]
+        assert row['age'] == 0.70
+        assert row['missing_operators'], 'expected closed <= 0.70 operators on fresh tiny model'
+        assert row['status'] == 'failed'
+        assert report['age'] == 0.0
+    finally:
+        m.End()

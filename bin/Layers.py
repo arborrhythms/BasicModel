@@ -13475,17 +13475,23 @@ class TruthLayer(Layer):
         _, contradictions = self.consistency(
             basis=basis, part_threshold=part_threshold, return_report=True)
         store = self.ltm_backed
+        labels = {}
         def label(index):
+            if index in labels:
+                return labels[index]
             reference = self._sources[index] if index < len(self._sources) else None
             if store is None or reference is None:
-                return f'truth #{index}'
-            row = store.location(reference)
-            owner = store.owner()
-            model = None if owner is None else owner.__dict__.get('_model')
-            wording = ''
-            if model is not None:
-                wording = model._describe_claim(store, row)
-            return (f'{wording} ' if wording else '') + f'(time {store.row_name(row)})'
+                text = f'truth #{index}'
+            else:
+                row = store.location(reference)
+                owner = store.owner()
+                model = None if owner is None else owner.__dict__.get('_model')
+                wording = ''
+                if model is not None:
+                    wording = model._describe_claim(store, row)
+                text = (f'{wording} ' if wording else '') + f'(time {store.row_name(row)})'
+            labels[index] = text
+            return text
         return [f'{label(i)} (trust={self._trusts[i]:g}) and '
                 f'{label(j)} (trust={self._trusts[j]:g}) contradict.'
                 for i,j,_ in contradictions]

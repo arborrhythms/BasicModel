@@ -232,12 +232,11 @@ def test_gate_presents_every_target_peer_and_no_older_task(monkeypatch):
 def test_barrier_reports_evidence_without_treating_an_unseen_task_as_failed():
     from AgeChart import next_barrier
     after_echo = next_barrier(dict(age=1., rows=[]))
-    assert after_echo['age'] == 1.5 and after_echo['measures'] == ['Felix']
+    assert after_echo['age'] == 1.06 and after_echo['measures'] == ['not']
     assert after_echo['status'] == 'unassessed'
-    rows = [dict(age=2.25, measure='what is cat ?', status='passed'),
-            dict(age=2.25, measure='not', status='failed'),
+    rows = [dict(age=2.5, measure='three-word lesson sentences', status='passed'),
             dict(age=2.5, measure='reading_two', status='failed')]
-    assert next_barrier(dict(age=2., rows=rows)) == dict(age=2.25, measures=['not'], status='failed')
+    assert next_barrier(dict(age=2.25, rows=rows)) == dict(age=2.5, measures=['reading_two'], status='failed')
     assert next_barrier(dict(age=22., rows=[])) is None
 
 
@@ -260,8 +259,8 @@ def test_minimum_is_only_an_admission_floor(tmp_path, monkeypatch, floor, expect
         assert target is None and kwargs['gate']
         output.mkdir()
         return dict(status='exhausted', speed=dict(sentences_per_second=1.),
-                    reload=dict(age=1., rows=[dict(measure='Felix', status='failed',
-                                                  passed=10, total=11)]))
+                    reload=dict(age=1., rows=[dict(measure='not', status='failed',
+                                                  passed=1, total=2)]))
     monkeypatch.setattr(Teacher, 'educate_to_age', staticmethod(educate))
     out = tmp_path / 'run'
     args = ['--gate', '--output', str(out)]
@@ -269,7 +268,7 @@ def test_minimum_is_only_an_admission_floor(tmp_path, monkeypatch, floor, expect
         args.extend(['--min-age', floor])
     assert main(args) == expected
     receipt = json.loads((out/'gate.json').read_text())
-    assert receipt['next_barrier'] == dict(age=1.5, measures=['Felix'], status='failed')
+    assert receipt['next_barrier'] == dict(age=1.06, measures=['not'], status='failed')
     assert receipt['achieved_age'] == 1.
 
 

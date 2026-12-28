@@ -103,6 +103,7 @@ def sleep(
     optimizer=None,
     conflict_threshold: float = 0.5,
     basis=None,
+    clarify: bool = True,
 ) -> dict:
     """Run offline Sleep consolidation, luminosity truth verification, and rehearsal.
 
@@ -147,7 +148,7 @@ def sleep(
                 luminosity = float(truth_layer.luminosity())
                 score, contradictions = truth_layer.consistency(basis=basis, return_report=True)
                 consistency = float(score)
-            if contradictions:
+            if contradictions and clarify:
                 for note in truth_layer.suggest_clarifications(basis=basis):
                     if note not in clarifications:
                         clarifications.append(note)
@@ -166,6 +167,7 @@ def sleep(
                 cs,
                 optimizer=optimizer,
                 max_repeats=max_repeats, truth_layer=truth_layer, ltm_store=ltm, basis=basis,
+                clarify=clarify,
             )
             for note in getattr(cons, "last_clarifications", ()):
                 if note not in clarifications:

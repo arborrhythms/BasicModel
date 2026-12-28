@@ -153,7 +153,11 @@ class Consolidation:
 
         if truth_layer is not None:
             _score, contradictions = truth_layer.consistency(basis=self._basis, return_report=True)
-            clarifications = truth_layer.suggest_clarifications(basis=self._basis)
+            clarifications = (
+                truth_layer.suggest_clarifications(basis=self._basis)
+                if getattr(self, "_clarify", True) and contradictions
+                else []
+            )
             if contradictions:
                 sources = list(getattr(truth_layer, "_sources", ()))
                 trusts = list(getattr(truth_layer, "_trusts", ()))
@@ -648,9 +652,12 @@ class Consolidation:
         truth_layer=None,
         ltm_store=None,
         basis=None,
+        clarify: bool = True,
     ) -> dict[str, int]:
         """Replay durable sentence relations during Sleep, or explicit maintenance requests without LTM."""
         self.last_clarifications = []
+        prev_clarify = getattr(self, "_clarify", True)
+        self._clarify = bool(clarify)
         prev_ctx = (self._truth_layer, self._ltm_store, self._basis)
         if truth_layer is not None or ltm_store is not None or basis is not None:
             self.set_verification_context(
@@ -661,6 +668,7 @@ class Consolidation:
         try:
             return self._run_on_space_body(cs, optimizer=optimizer, evidence_fn=evidence_fn, max_repeats=max_repeats)
         finally:
+            self._clarify = prev_clarify
             if truth_layer is not None or ltm_store is not None or basis is not None:
                 self.set_verification_context(*prev_ctx)
 

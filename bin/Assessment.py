@@ -916,6 +916,21 @@ def operator_order():
     return tuple((float(row['age']), row['operator']) for row in operator_ages())
 
 
+def _missing_operators(language, years):
+    """Operators scheduled at or below ``years`` that remain closed."""
+    missing = []
+    tree_ops = getattr(language, 'TREE_OPERATORS', ())
+    tree_flags = language.tree_runs() if tree_ops else None
+    for op_age, name in operator_order():
+        if op_age > years or name not in language.rule_names:
+            continue
+        closed = not bool(language.runs(name)) or (
+            name in tree_ops and not bool(tree_flags[tree_ops.index(name)]))
+        if closed:
+            missing.append(name)
+    return tuple(missing)
+
+
 def open_assessed_operators(language, earned):
     """Open every declared operator whose introduction age is at or below ``earned``."""
     raised = []
@@ -964,6 +979,8 @@ def assess_age(model, *, all_rows=True, through_age=None, synthetic_seed=None, s
         if through_age is not None and years > through_age:
             break
         first = len(rows)
+        control = getattr(getattr(model, 'attention', None), 'control', None)
+        missing = _missing_operators(control, years) if (text_model and control is not None) else ()
         for _, name, cases in group:
             if name == 'exclusive or':
                 result = (_xor_result(model, cases) if xor_model or text_model else
@@ -973,6 +990,10 @@ def assess_age(model, *, all_rows=True, through_age=None, synthetic_seed=None, s
                           else _text_row(model, cases))
             else:
                 result = dict(status='unavailable', reason='requires ' + ('text input' if cases else 'the two-input XOR presentation'))
+            if text_model:
+                result['missing_operators'] = missing
+                if missing:
+                    result['status'] = 'failed'
             rows.append(dict(age=years, measure=name, **result))
         if not all_rows and any(row['status'] != 'passed' for row in rows[first:]):
             break

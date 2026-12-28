@@ -430,7 +430,7 @@ class Teacher:
                         for owner, name, value in trusts:
                             setattr(owner, name, value)
                     if not previous_input and any(case.context for case in group):
-                        model.sleep(max_repeats=1, transition_steps=1, optimizer=optimizer)
+                        model.sleep(max_repeats=1, transition_steps=1, optimizer=optimizer, clarify=False)
                         model.train()
                     source = model.inputSpace.prepInput([case.text for case in group])
                     questions = tuple(
@@ -1629,6 +1629,12 @@ class Teacher:
                     break
                 if name in (echo, 'one word', 'recognise a form'):
                     cls.begin_echo_lesson(model, include_act=True)
+                control = getattr(getattr(model, 'attention', None), 'control', None)
+                if unmet is not None and 'age' in unmet and control is not None:
+                    from Assessment import open_assessed_operators
+                    raised = open_assessed_operators(control, unmet['age'])
+                    if raised:
+                        report.setdefault('opened_operators', {})[f"{unmet['age']:.2f}"] = list(raised)
                 if prepare and resume is None and not attempts:
                     # The next lesson already covers every delayed question.
                     delayed_lesson = (gate and name == 'one word'
