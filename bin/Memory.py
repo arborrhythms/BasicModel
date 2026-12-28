@@ -1914,6 +1914,8 @@ class Memory(MemoryStore, nn.Module):
             if self.ltm_window <= 0:
                 raise ValueError('ltmWindow must be positive')
             self.register_buffer('slots', torch.zeros(self.capacity,self.nDim))
+            self.register_buffer('_unit_slots', torch.zeros(self.capacity,self.nDim), persistent=False)
+            self._unit_slots_stamp = (id(self.slots), self.slots._version)
             self.register_buffer('episodic_concepts', torch.full((self.capacity,self.episodic_capacity),-1,dtype=torch.long))
             self._mark_empty_episodes()
             self.register_buffer('episodic_values', torch.zeros(self.capacity,self.episodic_capacity))
@@ -2443,13 +2445,12 @@ class Memory(MemoryStore, nn.Module):
                 empty_s = self.slots.new_empty(0 if squeezed else (q.shape[0], 0))
                 empty_i = self.row_names.new_empty(0 if squeezed else (q.shape[0], 0))
                 return empty_s, empty_i
-            bank = self.slots[:n]
             if normalize:
+                self._sync_unit_slots(n)
                 q_normed = q / q.norm(dim=-1, keepdim=True).clamp_min(1e-12)
-                bank = bank / bank.norm(dim=-1, keepdim=True).clamp_min(1e-12)
+                scores = torch.matmul(q_normed, self._unit_slots[:n].T)
             else:
-                q_normed = q
-            scores = torch.matmul(q_normed, bank.T)
+                scores = torch.matmul(q, self.slots[:n].T)
             if self.when_start is not None and where is not None:
                 start, width = self.when_start - WHERE_WIRES, WHERE_WIRES
                 w = torch.as_tensor(where, device=scores.device, dtype=scores.dtype)
@@ -2643,7 +2644,26 @@ class Memory(MemoryStore, nn.Module):
             row_order = source._order_at(row)
             return self._append_point(source.slots[row], pair, reference, episode, surprise, None, order=row_order)
 
+        def _slots_stamp(self):
+            if self.slots.is_inference():
+                return None
+            return (id(self.slots), self.slots._version)
+
+        def _unit_slots_current(self):
+            stamp = self._slots_stamp()
+            return stamp is not None and self.__dict__.get('_unit_slots_stamp') == stamp
+
+        def _sync_unit_slots(self, n):
+            stamp = self._slots_stamp()
+            if stamp is not None and self.__dict__.get('_unit_slots_stamp') == stamp:
+                return
+            if n > 0:
+                raw = self.slots[:n].detach().to(device=self._unit_slots.device, dtype=self._unit_slots.dtype)
+                self._unit_slots[:n].copy_(raw / raw.norm(dim=-1, keepdim=True).clamp_min(1e-12))
+            self._unit_slots_stamp = stamp
+
         def _write_point(self, row, point):
+            was_synced = self._unit_slots_current()
             if self.__dict__.get('_working_mode', False) or getattr(point, 'requires_grad', False):
                 # Functional replacement retains the live graph of working trees.
                 with torch.enable_grad():
@@ -2662,6 +2682,21 @@ class Memory(MemoryStore, nn.Module):
                 # over what the idea holds of its percepts' own.
                 self.slots[row].copy_(point)
                 self._write_name(row, name_row(self))
+            self._set_unit_row(row, point, synced=was_synced)
+
+        def _set_unit_row(self, row, point, *, synced=True):
+            if not synced:
+                return
+            p = point.detach().to(device=self._unit_slots.device, dtype=self._unit_slots.dtype)
+            self._unit_slots[row].copy_(p / p.norm().clamp_min(1e-12))
+            self._unit_slots_stamp = self._slots_stamp()
+
+        def _set_unit_slice(self, first, end, points, *, synced=True):
+            if not synced:
+                return
+            raw = points.detach().to(device=self._unit_slots.device, dtype=self._unit_slots.dtype)
+            self._unit_slots[first:end].copy_(raw / raw.norm(dim=-1, keepdim=True).clamp_min(1e-12))
+            self._unit_slots_stamp = self._slots_stamp()
 
         def _keep_working(self, row, meaning, reference):
             owner = self.owner()
@@ -2892,6 +2927,7 @@ class Memory(MemoryStore, nn.Module):
                 births.remap(births, torch.arange(len(keep), device=keep.device), keep, reset=True)
             prev_names_cache = self.__dict__.get('_name_cache') if not torch.compiler.is_compiling() else None
             prev_ref_cache = self.__dict__.get('_referent_cache') if not torch.compiler.is_compiling() else None
+            unit_was_synced = self._unit_slots_current()
             for name in self.columns:
                 value = getattr(self, name)
                 retained = value.index_select(0, keep) if keep.numel() else None
@@ -2901,6 +2937,13 @@ class Memory(MemoryStore, nn.Module):
                 if retained is not None:
                     value[:len(keep_sorted)].copy_(retained)
             self._write_count(len(keep_sorted))
+            if unit_was_synced:
+                unit_retained = self._unit_slots.index_select(0, keep) if keep.numel() else None
+                if n_before > len(keep_sorted):
+                    self._unit_slots[len(keep_sorted):n_before].zero_()
+                if unit_retained is not None:
+                    self._unit_slots[:len(keep_sorted)].copy_(unit_retained)
+                self._unit_slots_stamp = self._slots_stamp()
             if working_slots is not None:
                 working_slots[:] = [None] * self.capacity
                 working_slots[:len(kept_working)] = kept_working
@@ -5405,6 +5448,7 @@ class LongTermMemory(Memory, Memory.Ideas):
     @torch.no_grad()
     def _write_point(self,row,point):
         from RowTime import name_row
+        was_synced = self._unit_slots_current()
         self.slots[row].copy_(point)
         if hasattr(self, 'use_count'):
             self.use_count[row] = 0
@@ -5412,6 +5456,7 @@ class LongTermMemory(Memory, Memory.Ideas):
             self.ltm_choose_witness.slots[row] = 0
             self.ltm_settled[row] = True
         self._write_name(row, name_row(self))
+        self._set_unit_row(row, point, synced=was_synced)
 
     def retain_ideas(self, source, rows, names, referents):
         """Copy STM rows as they stand, including their time and graded evidence."""
@@ -5441,7 +5486,11 @@ class LongTermMemory(Memory, Memory.Ideas):
         referents = torch.cat([refs for _, _, _, refs in selections])
         for column in ('slots', 'trust', 'activity', 'episodic_concepts', 'episodic_values'):
             values = [getattr(source, column).index_select(0, rows) for source, rows, _, _ in selections]
-            getattr(self, column)[first:end].copy_(torch.cat(values))
+            packed = torch.cat(values)
+            was_synced = self._unit_slots_current() if column == 'slots' else False
+            getattr(self, column)[first:end].copy_(packed)
+            if column == 'slots':
+                self._set_unit_slice(first, end, packed, synced=was_synced)
         if hasattr(self, 'use_count'):
             self.use_count[first:end].zero_()
         self.referent[first:end].copy_(referents)

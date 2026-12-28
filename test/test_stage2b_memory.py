@@ -227,3 +227,57 @@ def test_stm_flat_view_and_export_m0_order():
         comp_out = compiled(*s)
         for e, c in zip(eager_out, comp_out, strict=True):
             torch.testing.assert_close(c, e, atol=0, rtol=0)
+
+
+def test_recall_intension_uses_prenormalized_bank_without_renormalizing():
+    from Memory import LTM0
+    D = 44
+    store = LTM0(D, capacity=8, percept_width=D, episodic_concepts=0)
+    vec_a = torch.zeros(D)
+    vec_a[:4] = torch.tensor([3.0, 4.0, 0.0, 0.0])  # norm = 5
+    vec_b = torch.zeros(D)
+    vec_b[:4] = torch.tensor([0.0, 0.0, 6.0, 8.0])  # norm = 10
+
+    row_a = store.append_idea(vec_a, trust=0.7)
+    row_b = store.append_idea(vec_b, trust=0.9)
+    assert store._unit_slots_stamp == (id(store.slots), store.slots._version)
+
+    expected_a = vec_a / vec_a.norm()
+    expected_b = vec_b / vec_b.norm()
+    torch.testing.assert_close(store._unit_slots[row_a], expected_a)
+    torch.testing.assert_close(store._unit_slots[row_b], expected_b)
+
+    # Recall must use the cached _unit_slots without calling norm/copy on slots.
+    saved_unit = store._unit_slots.clone()
+    orig_norm = torch.Tensor.norm
+    norm_calls = []
+
+    def spy_norm(self, *args, **kwargs):
+        norm_calls.append(tuple(self.shape))
+        return orig_norm(self, *args, **kwargs)
+
+    torch.Tensor.norm = spy_norm
+    try:
+        scores, idx = store.recall_intension(vec_b, top_k=2)
+    finally:
+        torch.Tensor.norm = orig_norm
+
+    assert int(idx[0]) == row_b
+    assert abs(float(scores[0]) - 1.0) < 1e-5
+    # Only the query [1, D] is normalized; the bank [n, D] is never renormalized.
+    assert (2, D) not in norm_calls
+    torch.testing.assert_close(store._unit_slots[:2], saved_unit[:2])
+
+    # Compaction preserves _unit_slots and exact recall scores.
+    store.compact_rows([row_b])
+    torch.testing.assert_close(store._unit_slots[0], expected_b)
+    scores_c, idx_c = store.recall_intension(vec_b, top_k=1)
+    assert int(idx_c[0]) == 0 and abs(float(scores_c[0]) - 1.0) < 1e-5
+
+    # Reloading via strict load_state_dict lazily refreshes _unit_slots on first recall.
+    state = {k: v.clone() for k, v in store.state_dict().items()}
+    reloaded = LTM0(D, capacity=8, percept_width=D, episodic_concepts=0)
+    reloaded.load_state_dict(state, strict=True)
+    scores_r, idx_r = reloaded.recall_intension(vec_b, top_k=1)
+    assert int(idx_r[0]) == 0 and abs(float(scores_r[0]) - 1.0) < 1e-5
+    torch.testing.assert_close(reloaded._unit_slots[0], expected_b)
