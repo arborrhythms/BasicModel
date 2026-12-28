@@ -818,3 +818,20 @@ def test_living_student_applies_xml_menu_and_data_without_replacing_parameters(t
     finally:
         model.End()
         DebugTrace.close_round_csv()
+
+
+def test_system1_preverbal_stages_have_no_prose_instructions(tmp_path):
+    from AgeChart import measured_rows
+    from data import read_conversations
+    from SyntheticMath import SYSTEM1_STAGES
+    age_of = {row['measure']: row['age'] for row in measured_rows()}
+    for stage in SYSTEM1_STAGES:
+        paths = Assessment.emit_stage_xml(stage, tmp_path/stage, count=8)
+        for split in ('train', 'test'):
+            episodes = read_conversations(paths[split])
+            assert episodes
+            for episode in episodes:
+                for turn in episode:
+                    if age_of[stage] < 1.0:
+                        assert len(turn['text'].split()) <= 2, (stage, split, turn['text'])
+
