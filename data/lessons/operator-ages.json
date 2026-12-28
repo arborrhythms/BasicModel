@@ -1,5 +1,5 @@
 [
-  {"age": 0.50, "operator": "enqueue", "band": "animal", "tier": "THINKING", "notes": "Sensory intake to STM; planned to become implicit via salience + DecayingSTM"},
+  {"age": 0.50, "operator": "enqueue", "band": "animal", "tier": "THINKING", "notes": "Sensory intake to STM"},
   {"age": 0.54, "operator": "dequeue", "band": "animal", "tier": "THINKING", "notes": "Drop top of STM"},
   {"age": 0.58, "operator": "remember", "band": "animal", "tier": "THINKING", "notes": "Episodic trace retention"},
   {"age": 0.62, "operator": "recall", "band": "animal", "tier": "THINKING", "notes": "Associative episodic retrieval"},
@@ -8,7 +8,7 @@
   {"age": 0.74, "operator": "visualize", "band": "animal", "tier": "THINKING", "notes": "General mind: conceptual hierarchy to sensory readout"},
   {"age": 0.78, "operator": "imagine", "band": "animal", "tier": "THINKING", "notes": "General mind: Descent across existing conceptual orders"},
   {"age": 0.82, "operator": "sign", "band": "animal", "tier": "THINKING", "notes": "Peircean sign without symbol hierarchy"},
-  {"age": 0.86, "operator": "implies", "band": "animal", "tier": "WFF", "notes": "Forward behavioral chaining; planned to replace infer"},
+  {"age": 0.86, "operator": "implies", "band": "animal", "tier": "WFF", "notes": "Forward behavioral chaining"},
   {"age": 0.90, "operator": "act", "band": "animal", "tier": "THINKING", "notes": "Voluntary motor emission"},
   {"age": 0.94, "operator": "noun", "band": "animal", "tier": "THINKING", "notes": "Single-time entity isolation"},
   {"age": 0.98, "operator": "nothing", "band": "animal", "tier": "WFF", "notes": "Empty field constant"},
@@ -40,8 +40,8 @@
   {"age": 2.70, "operator": "extend", "band": "human", "tier": "THINKING", "notes": "Project intension down to extension"},
   {"age": 2.75, "operator": "intend", "band": "human", "tier": "THINKING", "notes": "Lift extension up to intension"},
   {"age": 2.80, "operator": "apply", "band": "human", "tier": "THINKING", "notes": "Recursive AST / operator execution"},
-  {"age": 2.85, "operator": "is-a", "band": "human", "tier": "WFF", "planned_replacement": "equals", "notes": "Taxonomic membership; planned replacement equals()"},
-  {"age": 2.90, "operator": "has-a", "band": "human", "tier": "WFF", "planned_replacement": "comprises", "notes": "Mereological possession; planned replacement comprises()"},
+  {"age": 2.85, "operator": "is-a", "band": "human", "tier": "WFF", "notes": "Taxonomic membership"},
+  {"age": 2.90, "operator": "has-a", "band": "human", "tier": "WFF", "notes": "Mereological possession"},
   {"age": 2.95, "operator": "lift", "band": "human", "tier": "THINKING", "notes": "Raise conceptual order (k -> k+1)"},
   {"age": 3.00, "operator": "lower_unary", "band": "human", "tier": "THINKING", "notes": "Lower conceptual order (k -> k-1)"},
   {"age": 3.05, "operator": "non", "band": "human", "tier": "WFF", "notes": "Concept-level intensional negation"},
@@ -53,5 +53,5 @@
   {"age": 3.85, "operator": "multiply", "band": "human", "tier": "WFF", "notes": "Symbolic multiplication"},
   {"age": 4.00, "operator": "divide", "band": "human", "tier": "WFF", "notes": "Symbolic division"},
   {"age": 4.25, "operator": "intuit", "band": "human", "tier": "THINKING", "notes": "Learned multi-step rule firing"},
-  {"age": 4.50, "operator": "infer", "band": "human", "tier": "THINKING", "planned_replacement": "implies", "notes": "Explicit deductive step; planned replacement implies()"}
+  {"age": 4.50, "operator": "infer", "band": "human", "tier": "THINKING", "notes": "Explicit deductive step"}
 ]
