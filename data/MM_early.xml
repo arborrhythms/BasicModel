@@ -51,6 +51,6 @@
     <nOutput>1</nOutput><nOutputDim>1</nOutputDim>
   </OutputSpace>
   <SymbolSpace><ltmCapacity>16384</ltmCapacity>
-    <language><grammar>complete.grammar</grammar><rulesAvailable>look enqueue act done</rulesAvailable></language>
+    <language><grammar>complete.grammar</grammar><rulesAvailable>look act done</rulesAvailable></language>
   </SymbolSpace>
 </model>

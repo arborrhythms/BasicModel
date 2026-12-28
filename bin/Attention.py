@@ -110,6 +110,7 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
     # Rows whose supplied action is a stroke, where the motor is a drive
     # beside the grammar and no column of its draw.
     spoken = None
+    replayed_push = None
 
     def draw(mask, enabled):
         valid = legal & mask & enabled[:, None]
@@ -122,13 +123,6 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
         sampling = logits
         if temperature > 0:
             sampling = logits / temperature
-            if balance_intake and not parallel and trees > pushes:
-                # Give intake and manipulation equal proposal mass at a tie.
-                # The cost critic still prices the actual sampled command.
-                others = valid.sum(-1, keepdim=True) - valid[:, pushes:pushes+1].long()
-                boost = others.clamp_min(1).float().log()
-                sampling = sampling + torch.where(
-                    torch.arange(width + 1, device=scores.device) == pushes, boost, 0.)
             noise = torch.empty_like(sampling).exponential_().clamp_min(torch.finfo(sampling.dtype).tiny).log()
             action = (sampling - noise).argmax(-1)
         else:
@@ -139,6 +133,9 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
             if spoken is not None:
                 # The grammar rests while the supplied stroke is made.
                 action = torch.where(spoken, width, action)
+            if replayed_push is not None:
+                # Implicit intake replaces the explicit enqueue command.
+                action = torch.where(replayed_push, width, action)
             if rising is not None:
                 action = torch.where(rising, width, action)
         def selected(x):
@@ -172,22 +169,30 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
         if replay_action is not None and can_emit:
             spoken = strokes & replay_action.eq(act)
             gain = torch.where(spoken, 1., gain)
+    if replay_action is not None and trees > pushes:
+        replayed_push = opened & replay_action.eq(pushes)
     grammar = ~percept & (col != act)
-    # Sensory activation is automatic. The look and fragment columns
-    # carry no command, score, or veto.
+    # Sensory activation and STM intake are automatic. Neither look/fragment
+    # nor enqueue is a grammar command.
     legal = legal & ~percept
+    if trees > pushes:
+        grammar = grammar & (col != pushes)
+        legal = legal & (col != pushes)
     if summit_drive is not None:
         legal = legal & (col != act)
     if parallel:
-        grammar = grammar & (col != pushes)
         # A forest must still be reduced after intake drains.
         if torch.is_tensor(parallel_close):
             legal = legal & ((col != 1) | parallel_close[:, None])
         legal = legal & ((col != 1) | ~available[:, None])
+    elif push_open is not None:
+        legal = legal & ((col != 1) | ~push_open[:, None])
     required = opened if summit_drive is not None else opened & ~(gain > 0)
     if parallel:
         # Independent intake can be the only work this round.
         required = required & ~available & (legal & grammar).any(-1)
+    elif push_open is not None:
+        required = required & ~push_open
     hold = idle[:, 1] if cost_critic else torch.maximum(idle[:, 1], drive)
     hold = hold.masked_fill(required, -torch.inf)
     if rising is not None:
@@ -198,26 +203,18 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
     c = draw(grammar, opened)
     action, logits, prob, proposal = c
     done = action.eq(1) | ~opened
-    push = action.eq(pushes) & (trees > pushes)
-    if parallel and trees > pushes:
-        # Use the same exploration temperature as the grammatical draw.
-        # A deterministic sign gate during training can permanently starve
-        # a lane after intake receives its first positive cost.
-        margin = scores[:, pushes] - idle[:, 0]
-        if temperature > 0:
-            noise = torch.empty_like(margin).uniform_()
-            margin = margin + temperature * torch.logit(noise, eps=torch.finfo(noise.dtype).eps)
-        push = opened & ~done & push_open & legal[:, pushes] & (margin >= 0)
+    push = (opened & ~done & push_open) if push_open is not None else torch.zeros_like(done)
     read = torch.zeros_like(done)
     if summit_drive is None:
         gain = torch.where(done, 0., gain)
     silent = torch.full_like(action, width)
     motor_action = silent if summit_drive is not None else torch.where(gain > 0, act, silent)
-    actions = torch.stack((torch.where(push, pushes, silent) if parallel else torch.where(read, 0, silent), action,
+    push_col = pushes if trees > pushes else width
+    actions = torch.stack((torch.where(push, push_col, silent), action,
                            torch.where(done, 1, motor_action)), 1)
     def report(mask, quiet):
         return torch.cat((scores.masked_fill(~mask, -torch.inf), quiet[:, None]), -1).float()
-    intake = ((col == pushes) & legal) if parallel else torch.zeros_like(col, dtype=torch.bool)
+    intake = torch.zeros_like(col, dtype=torch.bool)
     heads = torch.stack((report(intake, idle[:, 0]), logits, report(motor, rest)), 1)
     one, zero = torch.ones_like(prob), torch.zeros_like(prob)
     stages = StageHistory(actions, heads, torch.stack((one, prob, one), 1),

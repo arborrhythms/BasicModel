@@ -25,7 +25,7 @@ def recipe(source, directory):
             ET.SubElement(block, tag)
         block.find(tag).text = 'true'
     language = xml.find('SymbolSpace/language')
-    ET.SubElement(language, 'rulesAvailable').text = 'look enqueue act done'
+    ET.SubElement(language, 'rulesAvailable').text = 'look act done'
     directory.mkdir(parents=True, exist_ok=True)
     path = directory/'conditioning.xml'
     xml.write(path)
@@ -54,7 +54,7 @@ class Animal:
         control = self.model.attention.control
         active = {name for name in control.rule_names if control.runs(name)}
         active.update(control.enabled_tree_operators())
-        if active - {'look', 'enqueue', 'act', 'done'} or 'act' not in active:
+        if active - {'look', 'act', 'done'} or 'act' not in active:
             raise ValueError(f'unexpected conditioning operators {active}')
         self.session = self.model.getOptimizer()
         self.session.begin_conditioning(gamma, explore=explore)

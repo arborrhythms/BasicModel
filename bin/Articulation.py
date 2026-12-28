@@ -84,9 +84,8 @@ class Articulation(NamedTuple):
         # A log-odds adjustment in units of the uniform menu's surprisal.
         # The chooser still applies legality, samples, and can take another
         # operator. No availability bit, action or replay history is changed.
-        columns = torch.cat((chooser._look_menu_columns[:2], chooser._push_menu_column,
-                             chooser._tree_menu_columns[:1]))
-        delta = torch.stack((attend, rest, push, emit), -1).to(menu)
+        columns = torch.cat((chooser._look_menu_columns[:2], chooser._tree_menu_columns[:1]))
+        delta = torch.stack((attend, rest, emit), -1).to(menu)
         return menu.index_add(1, columns, delta * (2 * math.log(menu.shape[1])))
 
     def activity(self, broad):
@@ -339,14 +338,11 @@ class Temporal(NamedTuple):
             # Read and write have distinct idle thresholds. A busy motor
             # must neither issue nor suppress a sensory acquisition.
             delta = torch.stack((stop - torch.maximum(acquire, emit),
-                                 torch.where(seek, drive, -strength),
                                  torch.where(speak, drive, -strength)), -1)
         else:
             delta = torch.stack((stop - acquire - emit,
-                             acquire + torch.where(seek, emit, -emit) - stop,
-                             emit - torch.maximum(acquire * ~speak, strength * mute) - stop), -1)
-        columns = torch.cat((chooser._look_menu_columns[1:2], chooser._push_menu_column,
-                             chooser._tree_menu_columns[:1]))
+                                 emit - torch.maximum(acquire * ~speak, strength * mute) - stop), -1)
+        columns = torch.cat((chooser._look_menu_columns[1:2], chooser._tree_menu_columns[:1]))
         return menu.index_add(1, columns, delta.to(menu) * (2 * math.log(menu.size(1))))
 
     def credit(self, positive, silence):

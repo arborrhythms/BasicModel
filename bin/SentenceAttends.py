@@ -3370,11 +3370,6 @@ class Attends:
                 unseen = words_left & ~(live & state.accepted).any(-1)
                 scores = s.attention_network.progress_scores(
                     scores, unseen & (buffer.unit < 0), ~unseen & (buffer.unit < 0), buffer.painted[3] > 0)
-        if concept_ready is not None and chooser._push_menu_column.numel():
-            # On a neutral menu prefer a live sensory acquisition to a
-            # no-op. Learned evidence can override this tie preference.
-            bonus = (push_open & words_left).to(scores) * torch.finfo(scores.dtype).eps
-            scores = scores.index_add(1, chooser._push_menu_column, bonus[:, None])
         if summit is None and self.articulation is not None and buffer.painted is not None:
             from Articulation import Temporal
             if isinstance(self.articulation, Temporal):

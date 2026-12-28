@@ -9728,7 +9728,12 @@ class BasicModel(BaseModel):
         from Output import no_thought_rules
         without_thought = no_thought_rules(self)
         explicit_output = 'act' in getattr(registry, 'executable_operation_ids', ())
-        if without_thought:
+        language = getattr(getattr(self, 'attention', None), 'control', None)
+        # Where the answer is one output (no generate rule and no thought
+        # operator runs) it is the field reversed once (Output.single_output):
+        # no meaning is made for each word read and no walk is prepared.
+        once = language is not None and language.answers_once()
+        if without_thought or once:
             # A closing may offer a row and return without selecting any action.
             selected_thoughts = tuple((row, result) for row, result in selected_thoughts
                                       if result.records or result.result is not None)
@@ -9743,11 +9748,6 @@ class BasicModel(BaseModel):
         # answer seed; its numerical root alone loses those operands.
         # Recover only its actual selected completed field; this performs no
         # extra parse, learned classification, thought execution or LTM write.
-        language = getattr(getattr(self, 'attention', None), 'control', None)
-        # Where the answer is one output (no generate rule and no thought
-        # operator runs) it is the field reversed once (Output.single_output):
-        # no meaning is made for each word read and no walk is prepared.
-        once = language is not None and language.answers_once()
         if (language is not None and registry is not None and (choose_thoughts or without_thought)
                 and not explicit_output and not once):
             for row, entry in enumerate(fields):

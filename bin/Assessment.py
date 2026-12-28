@@ -873,8 +873,9 @@ def units_across_modality(model):
     return dict(sorted(Counter(order for _, order, _ in units(model._concept_owner())).items()))
 
 
-# A look supplies a live symbol. Only a voluntary act speaks it.
-ECHO_OPERATORS = ('look', 'enqueue', 'done', 'act')
+# A look supplies a live symbol and implicitly stages it into STM.
+# Only a voluntary act speaks it.
+ECHO_OPERATORS = ('look', 'done', 'act')
 
 
 def begin_echo_lesson(model, *, include_act=True):
