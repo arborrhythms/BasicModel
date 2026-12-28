@@ -2370,6 +2370,9 @@ def read_conversations(path):
             if target is not None:
                 item['target'] = (float(target.text) if target.get('type') == 'number'
                                   else target.text or '')
+                if target.get('place') is not None:
+                    from What import PlacedText
+                    item['target'] = PlacedText(item['target'], int(target.get('place')))
             turns.append(item)
         if not turns:
             raise ValueError('empty conversation')

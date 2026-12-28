@@ -2,7 +2,7 @@
   {"age": 0.7, "measure": "one word", "early_lesson": "one word"},
   {"age": 0.75, "measure": "recognise a form", "early_lesson": "recognise a form"},
   {"age": 1.0, "measure": "test_echo_a_word_with_its_own_look", "corpus": "words"},
-  {"age": 1.06, "measure": "not", "cases": [{"text": "not true", "answer": "false"}, {"text": "not false", "answer": "true"}]},
+  {"age": 1.06, "measure": "not", "grounding": "Existence is nonempty sensory presence; false is an empty field whose complement pervades everything. Negation complements presence over the complete 32 by 32 field.", "cases": [{"text": "not true", "answer": "false"}, {"text": "not false", "answer": "true"}]},
   {"age": 1.46, "measure": "and and or", "cases": [{"text": "false and false", "answer": "false"}, {"text": "false and true", "answer": "false"}, {"text": "true and false", "answer": "false"}, {"text": "true and true", "answer": "true"}, {"text": "false or false", "answer": "false"}, {"text": "false or true", "answer": "true"}, {"text": "true or false", "answer": "true"}, {"text": "true or true", "answer": "true"}]},
   {"age": 1.5, "measure": "Felix", "corpus": "first_ten"},
   {"age": 1.7, "measure": "twenty words", "corpus": "words", "cases": ["cat"]},

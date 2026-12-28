@@ -534,3 +534,39 @@ def school_examples(stage, split, seed, count, shape=(32, 32, 1)):
     rng = random.Random(f'{seed}/{stage}/{split}')
     return [case for fact in rng.sample(pool, min(count, len(pool)))
             for case in _render(stage, split, fact, shape, rng)]
+
+
+def grounded_not_examples(split, seed, count):
+    """Existence and its complement on a fixed, fully observed sensory field.
+
+    Split by the anchor's spatial support before rendering. Empty scenes
+    remain genuinely empty; their preceding anchor distinguishes episodes
+    without changing the truth of absence or giving away the requested label.
+    """
+    if split not in ('train', 'test') or count < 1:
+        raise ValueError('expected train/test and a positive count')
+    rng = random.Random(f'{seed}/grounded-not/{split}')
+    columns = list(range(0, 16) if split == 'train' else range(16, 32))
+    rng.shuffle(columns)
+    result = []
+    for x in columns:
+        anchor = dict(text='Observe this field.', scene=[[x, 4, 0, 255]])
+        for present in (True, False):
+            scene = [[x, 12, 0, 255]] if present else []
+            truth = 'true' if present else 'false'
+            opposite = 'false' if present else 'true'
+            observation = dict(text='What exists?', scene=scene)
+            result.append(Example('existence', observation, truth, context=(anchor,)))
+            result.append(Example('not-scene', dict(text='not', scene=scene), opposite,
+                                  context=(anchor, observation)))
+            result.append(Example('not-word', 'not ' + truth, opposite,
+                                  context=(anchor, dict(text=truth, scene=scene))))
+        # The empty field's pervasive complement is observable too, not
+        # merely the spelling of a Boolean label.
+        everything = [[u, v, 0, 255] for u in range(32) for v in range(32)]
+        result.extend((Example('everything', dict(text='everything', scene=everything), 'true', context=(anchor,)),
+                       Example('nothing', dict(text='nothing', scene=[]), 'false', context=(anchor,))))
+        if len(result) >= count:
+            break
+    # One grounding block is the smallest complete curriculum.
+    return result[:max(8, count)]

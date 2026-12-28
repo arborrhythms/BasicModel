@@ -100,7 +100,9 @@ class Articulation(NamedTuple):
         return (support + broad.T * (1 - confidence) /
                 (1 + confidence * broad.T.detach().amax(1, keepdim=True))).T
 
-    def loss(self, model, *, painted=None):
+    def loss(self, model, *, painted=None, active=None):
+        if active is not None:
+            self = self._replace(live=self.live & active[:, None])
         # Only grade recognized outputs after the response has been fixed.
         owner = model._concept_owner()
         answers = [model.inputSpace.data.what(q) for q in model._sentence_answer_questions]
@@ -217,6 +219,12 @@ class Temporal(NamedTuple):
         valid = (mass > 0) & live.any(-1, keepdim=True)
         changed = ((current > 0) != (previous > 0)).any(-1)
         context = (live.sum(-1) > 1).long() * 4 + valid[:, 1].long() * 2 + changed.long()
+        # A changed observation can still contain the previous form (a
+        # near match). Distinguish that from an unrelated question without
+        # inspecting its text or desired answer. The learned policy decides
+        # whether either context speaks or stays silent.
+        overlaps = (current.gather(1, at[:, 1:2]).squeeze(1) > 0) & valid[:, 1]
+        context = context + 8 * overlaps.long()
         scores = weights[context] / SELECTION_SCALE
         return cls(rows[at].masked_fill(~valid, -1).unsqueeze(-1), scores, valid, context=context)
 
@@ -351,7 +359,9 @@ class Temporal(NamedTuple):
         loss = F.binary_cross_entropy_with_logits(self.scores.float(), positive.float(), reduction='none')
         return (loss * mask).sum(-1) / mask.sum(-1).clamp_min(1)
 
-    def loss(self, model, *, painted=None):
+    def loss(self, model, *, painted=None, active=None):
+        if active is not None:
+            self = self._replace(live=self.live & active[:, None])
         # Compare native addresses only after the policy has committed.
         from FieldReverse import codebook
         basic = model._concept_owner().basic_percepts
@@ -399,7 +409,7 @@ class Temporal(NamedTuple):
         response = motor.response.loss(ids, labels,
             valid & (known & (~competing | fragmented))[:, None], session)
         loss = torch.where(competing & ~fragmented, self.credit(positive, silence), response)
-        return loss if self.lexical is None else loss + self.lexical.loss(model)
+        return loss if self.lexical is None else loss + self.lexical.loss(model, active=active)
 
 
 def temporal(model, live, lexical):
@@ -422,3 +432,76 @@ def temporal(model, live, lexical):
               (lexical.scores.detach().masked_fill(~lexical.live | lexical.sensory, -1.) > 0).any(-1))
     return Temporal.project(weights, read(now), read(prior), ids, live, (*pull, len(now)))._replace(
         lexical=lexical, wanted=wanted, widths=widths)
+
+
+class PackedTemporal(NamedTuple):
+    """Per-sentence projections selected by the native ring's lane cursor."""
+    projections: tuple
+    lexical: Articulation | None
+    lives: torch.Tensor
+    frames: torch.Tensor
+    priors: torch.Tensor
+
+    def keep(self, owner, completed):
+        """Publish the last consumed opening, never the concatenated page."""
+        lane = torch.arange(len(completed), device=completed.device)
+        last = (completed - 1).clamp_min(0)
+        current = self.frames[lane, last].transpose(0, 1)
+        previous = self.priors[lane, last].transpose(0, 1)
+        with torch.no_grad():
+            owner._percept_delay_current.copy_(torch.where(
+                (completed > 0)[None, :, None], current, owner._percept_delay_current))
+            owner._percept_delay_previous.copy_(torch.where(
+                (completed > 0)[None, :, None], previous, owner._percept_delay_previous))
+
+    def at(self, index):
+        lane = torch.arange(len(index), device=index.device)
+        def take(name):
+            return torch.stack([getattr(item, name) for item in self.projections], 1)[lane, index]
+        lexical = self.lexical
+        if lexical is not None:
+            lexical = lexical._replace(live=lexical.live & self.lives[lane, index])
+        wanted = (None if lexical is None else
+                  (lexical.scores.detach().masked_fill(~lexical.live | lexical.sensory, -1.) > 0).any(-1))
+        return Temporal(take('percepts'), take('scores'), take('live'), lexical,
+                        take('context'), wanted, self.projections[0].widths)
+
+
+def packed_temporal(model, bank, live, own, scope, plan, lexical):
+    """Project each ring sentence's observed field and its immediate predecessor.
+
+    Uses the same basic-percept reader and learned temporal selector as an
+    ordinary opening. No target or requested answer enters the projection.
+    """
+    from FieldReverse import _spelling_inventory
+    from StreamBrick import stream_active_live, stream_active_own
+    owner = model._concept_owner()
+    basic = owner.basic_percepts
+    rows, table, pull = _spelling_inventory(basic)
+    prior = owner._percept_delay_previous
+    if not rows or prior is None:
+        return None
+    ids = table.new_tensor(rows)
+    widths = table.new_zeros(basic.capacity).index_copy(0, ids, (table >= 0).sum(-1))
+    previous_dense = prior
+    slots = torch.arange(live.size(1), device=live.device)[None]
+    projections, lives, frames, priors = [], [], [], []
+    for slot in range(plan.max_packed):
+        index = torch.full((len(live),), slot, device=live.device, dtype=torch.long)
+        active = stream_active_live(live, slots, plan, index)
+        present = owner.basic_percepts.read_bank(bank, stream_active_own(own, scope, active))
+        values = present.values.amax(2)
+        dense = values.new_zeros(basic.capacity, len(live), 2).index_copy(0, bank.row_ids, values)
+        frames.append(dense.transpose(0, 1))
+        current = dense.index_select(0, ids).amax(-1).T
+        if slot and plan.document_end is not None:
+            previous_dense = previous_dense * ~plan.document_end[None, :, slot - 1, None]
+        priors.append(previous_dense.transpose(0, 1))
+        previous = previous_dense.index_select(0, ids).amax(-1).T
+        item = Temporal.project(model.outputSpace.motor_network.temporal_selection,
+            current, previous, ids, active, (*pull, basic.capacity))._replace(widths=widths)
+        projections.append(item)
+        lives.append(active)
+        previous_dense = dense
+    return PackedTemporal(tuple(projections), lexical, torch.stack(lives, 1),
+                          torch.stack(frames, 1), torch.stack(priors, 1))

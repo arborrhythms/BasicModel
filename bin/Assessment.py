@@ -1467,6 +1467,41 @@ def assess_mirror_interaction(model, **kwargs):
 
 
 
+def stage_operators(stage):
+    """The declarative cumulative execution menu for an authored age stage."""
+    from AgeChart import chart, DATA
+    age = next((age for age, name, _ in chart() if name == stage), None)
+    if age is None:
+        return ()
+    rows = json.loads((DATA / 'lessons/operator-ages.json').read_text())
+    return tuple(dict.fromkeys(('look', 'done', 'act',
+        *(row['operator'] for row in rows if row['age'] <= age))))
+
+
+def rehearse_xml(current, earlier, destination):
+    """Combine training conversations only, keeping each episode intact."""
+    from copy import deepcopy
+    from xml.etree import ElementTree as ET
+    root = ET.Element('WikiOracle', stage=ET.parse(current).getroot().get('stage', ''), split='train')
+    seen = set()
+    from itertools import zip_longest
+    groups = [ET.parse(path).getroot().findall('conversation') for path in (*earlier, current)]
+    for spiral in zip_longest(*groups):
+        for episode in spiral:
+            if episode is None:
+                continue
+            key = ET.tostring(episode, encoding='unicode').split('>', 1)[1]
+            if key in seen:
+                continue
+            seen.add(key)
+            item = deepcopy(episode)
+            item.set('id', str(len(root)))
+            root.append(item)
+    ET.indent(root)
+    ET.ElementTree(root).write(destination, encoding='utf-8', xml_declaration=True)
+    return Path(destination)
+
+
 def emit_stage_xml(stage, out_dir, *, seed=None, count=16):
     """Emit two disjoint, reproducible lesson sets with public sensory turns.
 
@@ -1484,7 +1519,16 @@ def emit_stage_xml(stage, out_dir, *, seed=None, count=16):
     directory = Path(out_dir)
     directory.mkdir(parents=True, exist_ok=True)
     early = early_lessons('train')
-    if stage in early:
+    if stage == 'not':
+        from SyntheticMath import grounded_not_examples
+        splits = {split: grounded_not_examples(split, seed, count) for split in ('train', 'test')}
+    elif stage == 'test_echo_a_word_with_its_own_look':
+        from AgeChart import echo_lesson
+        # Train isolated looks among words; certify the chart's actual
+        # one-word echo presentations, not an unannounced harder exam.
+        measured = next(cases for _, name, cases in chart() if name == stage)
+        splits = dict(train=echo_lesson()[:count], test=measured[:count])
+    elif stage in early:
         splits = {'train': early[stage][:count], 'test': early_lessons('heldout')[stage][:count]}
     elif stage in STAGES:
         splits = {split: school_examples(stage, split, seed, count, (32, 32, 1))
@@ -1555,6 +1599,8 @@ def emit_stage_xml(stage, out_dir, *, seed=None, count=16):
                     ET.SubElement(turn, 'scene', shape='32 32 1').text = json.dumps(item['scene'])
                 if at == len(items)-1:
                     answer = ET.SubElement(turn, 'target')
+                    if hasattr(case.answer, 'place'):
+                        answer.set('place', str(case.answer.place))
                     if isinstance(case.answer, (int, float)):
                         answer.set('type', 'number')
                     answer.text = str(case.answer)
@@ -1602,17 +1648,39 @@ def qualify_checkpoint(config_xml, checkpoint, test_xml):
                 for turn, returned in zip(episode, outputs, strict=True):
                     if 'target' not in turn:
                         continue
-                    expected = str(turn['target'])
+                    expected = '\0' * getattr(turn['target'], 'place', 0) + str(turn['target'])
                     records.append(dict(expected=expected, returned=returned,
                                         correct=returned == expected))
         finally:
             student.End()
             DebugTrace.close_round_csv()
     counts = dict(DebugTrace.operators_used(log))
+    # Availability is a declaration; only CSV execution is evidence that
+    # an operator actually ran. Do not infer unexercised flags from silence.
+    stage = ET.parse(test_xml).getroot().get('stage')
+    required = set(stage_operators(stage))
+    configured = set(recipe.findtext('SymbolSpace/language/rulesAvailable', '').split())
+    rows = DebugTrace.read_round_csv(log)
+    exercised = set(counts) - {'idle'}
+    if any(int(row['push']) for row in rows):
+        exercised.add('look')
+    if any(int(row['motor']) for row in rows):
+        exercised.add('act')
+    # Intake is automatic in the four-cortex pump, and budget closure
+    # need not choose done. Recall may use the learned percept delay.
+    # Require sensory execution, not one prescribed solution path.
+    needed = {'look'} if required else set()
+    if stage == 'not':
+        needed.add('not')
+    operator_check = dict(configured=sorted(configured), exercised=sorted(exercised),
+        missing_configured=sorted(required - configured), missing_exercised=sorted(needed - exercised),
+        unexercised_configured=sorted(required - exercised))
+    operator_ok = not operator_check['missing_configured'] and not operator_check['missing_exercised']
     passed = sum(row['correct'] for row in records)
     return dict(passed=passed, total=len(records),
                 score=passed / len(records) if records else 0.,
-                qualified=bool(records) and bool(counts) and passed == len(records),
+                qualified=bool(records) and bool(counts) and passed == len(records) and operator_ok,
+                operator_check=operator_check,
                 records=records, operators=counts, rounds_csv=str(log),
                 checkpoint=str(Path(checkpoint).resolve()))
 

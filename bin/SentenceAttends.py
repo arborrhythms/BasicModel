@@ -861,6 +861,7 @@ class Attends:
         # done made from it (field_at_done).
         self.compose_state = None
         self.completed_sentences = None
+        self._packed_temporal = None
         self._stream_active_hist = None
         self._stream_seg_hist = None
         self._forget = forget
@@ -1788,6 +1789,8 @@ class Attends:
                 current_live(stream_carry[0])
                 if stream_carry is not None else s.live
             )
+            if self._packed_temporal is not None:
+                self.articulation = self._packed_temporal.at(stream_carry[0])
             state = object.__new__(SentenceReading)
             state.__dict__.update(walk.__dict__)
             state.accepted, state.descended, state.values = reading
@@ -2388,6 +2391,8 @@ class Attends:
         if final_stream_carry is not None:
             _, final_completed, stopped, _, final_active_hist, final_seg_hist, *_ = final_stream_carry
             self.completed_sentences = final_completed.detach()
+            if self._packed_temporal is not None:
+                self.articulation = self._packed_temporal.at((final_completed - 1).clamp_min(0))
             self._stream_active_hist = final_active_hist
             self._stream_seg_hist = final_seg_hist
             if not torch.compiler.is_compiling():
@@ -2998,6 +3003,7 @@ class Attends:
         self.articulation = (opening(model, concepts, live) if has_act and getattr(model, "answers_text", False)
                              and model.outputSpace.motor_network is not None else None)
         word_slots = torch.arange(W, device=own.device)[None]
+        self._packed_temporal = None
         raw_stream_plan = getattr(model, '_active_stream_plan', None)
         if (has_act and model.answers_text
                 and model.outputSpace.motor_network is not None and raw_stream_plan is None
@@ -3015,6 +3021,13 @@ class Attends:
             init_live = stream_active_live(live, word_slots, stream_plan, init_sent)
             cur_own = stream_active_own(own, occ_word_scope, init_live)
             stream_window = build_stream_window(bank, live, occ_word_scope, stream_plan)
+            if (has_act and model.answers_text and owner.percept_delay
+                    and model.inputSpace.data.has_supervised_outputs and bank.image_offset is None):
+                from Articulation import packed_temporal
+                self._packed_temporal = packed_temporal(model, bank, live, own,
+                    occ_word_scope, stream_plan, self.articulation)
+                if self._packed_temporal is not None:
+                    self.articulation = self._packed_temporal.at(init_sent)
         else:
             stream_plan = None
             occ_word_scope = None
@@ -4222,6 +4235,8 @@ class Attends:
             return
         post = getattr(getattr(self, '_look_inputs', None), 'current', None)
         Attends._commit(self.model._concept_owner(), tuple(final[part] for part in range(3)), post=post)
+        if getattr(self, '_packed_temporal', None) is not None and self.completed_sentences is not None:
+            self._packed_temporal.keep(self.model._concept_owner(), self.completed_sentences)
 
 
 def aligned(to, ids, evidence):

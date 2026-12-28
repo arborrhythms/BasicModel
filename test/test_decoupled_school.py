@@ -291,3 +291,200 @@ def test_every_developmental_stage_has_disjoint_datasets(tmp_path):
                     for episode in read_conversations(path)}
         train, test = inputs(paths['train']), inputs(paths['test'])
         assert train and test and train.isdisjoint(test), stage
+
+
+def test_packed_recall_has_temporal_credit_on_scan_cpu(tmp_path, monkeypatch):
+    from test_compiled_word_chunk import _tiny_canonical_model
+    from MLXTraining import ReferenceScan
+    import NativeScan
+    path = tmp_path/'train.xml'
+    data = xml_dataset(path, [('Ash', 'What was there?'), ('Bay', 'What did you see?')])
+    tree = ET.parse(path)
+    for episode in tree.findall('conversation'):
+        first, second = episode.findall('turn')
+        first.remove(first.find('target'))
+        second.find('target').text = first.findtext('text')
+    tree.write(path)
+    data.loadXML(path)
+    model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=3, data=data,
+        architecture_overrides={'attentionBudget': 6, 'perceptDelay': True, 'answerSynthesis': True},
+        training_overrides={'sentencesPerBrick': 4, 'retainBrickLtm': True},
+        language_overrides={'rulesAvailable': 'look done act recall remember dequeue conceptualize cognize'})
+    monkeypatch.setenv('MODEL_COMPILE', 'mlx-native')
+    monkeypatch.setattr(NativeScan, 'NativeRuntime', ReferenceScan)
+    before = model.outputSpace.motor_network.temporal_selection.detach().clone()
+    try:
+        optimizer = model.getOptimizer()
+        for _ in range(2):
+            model.runEpoch(optimizer=optimizer, batchSize=3)
+        assert model._last_answer_mask.tolist() == [False, True, True]
+        assert not torch.equal(before, model.outputSpace.motor_network.temporal_selection)
+    finally:
+        model.End()
+        DebugTrace.close_round_csv()
+
+
+def test_not_is_grounded_in_presence_and_absence(tmp_path):
+    paths = Assessment.emit_stage_xml('not', tmp_path, count=32)
+    episodes = {split: read_conversations(path) for split, path in paths.items()}
+    for split, cases in episodes.items():
+        assert {episode[-1]['target'] for episode in cases} == {'true', 'false'}
+        assert any(turn.get('scene') == [] for episode in cases for turn in episode)
+        assert any(turn.get('scene') for episode in cases for turn in episode)
+        assert any(len(turn.get('scene', [])) == 1024 for episode in cases for turn in episode)
+        assert any(episode[-1]['text'] == 'not' for episode in cases)
+        assert any(episode[-1]['text'] == 'not true' for episode in cases)
+        assert any(episode[-1]['text'] == 'not false' for episode in cases)
+        assert all(turn['trust'] == 1. for episode in cases for turn in episode)
+    def stimuli(cases):
+        return {json.dumps([{k:v for k,v in turn.items() if k != 'target'} for turn in case], sort_keys=True)
+                for case in cases}
+    assert stimuli(episodes['train']).isdisjoint(stimuli(episodes['test']))
+
+
+def test_school_cli_has_its_own_count_default(monkeypatch, capsys):
+    from Teacher import Teacher, main
+    calls = []
+    def school(*args, **kwargs):
+        calls.append(kwargs)
+        return dict(stages=[], achieved_age=0.)
+    monkeypatch.setattr(Teacher, 'school', school)
+    assert main(['--school']) == 0
+    assert calls[-1]['count'] == 32
+    assert main(['--school', '--count', '11']) == 0
+    assert calls[-1]['count'] == 11
+
+
+def test_checkpoint_transfer_preserves_new_xml_operator_menu(tmp_path, monkeypatch):
+    from test_compiled_word_chunk import _tiny_canonical_model
+    from Models import BaseModel
+    with monkeypatch.context() as setup:
+        student = _tiny_canonical_model(tmp_path, setup, batch_size=1,
+            language_overrides={'rulesAvailable': 'look done act'})
+        checkpoint = tmp_path/'prior.ckpt'
+        student.save_weights(checkpoint)
+        student.End()
+    saved = torch.load(checkpoint, weights_only=False)
+    old_temporal = None
+    for name, value in saved['state_dict'].items():
+        if name.endswith('.temporal_selection'):
+            old_temporal = value[:8].clone()
+            saved['state_dict'][name] = old_temporal
+    assert old_temporal is not None
+    torch.save(saved, checkpoint)
+    config = tmp_path/'tiny_chunk_model.xml'
+    tree = ET.parse(config)
+    expected = Assessment.stage_operators('not')
+    tree.find('SymbolSpace/language/rulesAvailable').text = ' '.join(expected)
+    tree.write(config)
+    student, _ = BaseModel.from_config(str(config), data=Data())
+    try:
+        assert student.load_weights(checkpoint, require_match=True, resume_training=False)
+        torch.testing.assert_close(student.outputSpace.motor_network.temporal_selection, old_temporal.repeat(2, 1))
+        control = student.attention.control
+        enabled = {name for name, flag in zip(control.rule_names, control.rule_available.tolist()) if flag}
+        assert set(expected) <= enabled
+        assert set(expected) & set(control.TREE_OPERATORS) <= set(control.enabled_tree_operators())
+    finally:
+        student.End()
+        DebugTrace.close_round_csv()
+
+
+def test_school_stage_menus_and_spiral_rehearsal(tmp_path, monkeypatch):
+    from Models import BaseModel
+    from Teacher import Teacher
+    config = tmp_path/'base.xml'
+    config.write_text('<model><architecture/><SymbolSpace><language/></SymbolSpace></model>')
+    menus, volumes, loads = [], [], []
+    class Student:
+        __slots__ = ()
+        def getOptimizer(self): return None
+        def runEpoch(self, **kwargs): pass
+        def save_weights(self, path): Path(path).write_text('checkpoint')
+        def load_weights(self, path, **kwargs):
+            loads.append(kwargs)
+            return True
+        def End(self): pass
+    def build(path, data):
+        root = ET.parse(path)
+        menus.append(set(root.findtext('SymbolSpace/language/rulesAvailable').split()))
+        volumes.append(len(read_conversations(root.findtext('architecture/data/path'))))
+        return Student(), {}
+    monkeypatch.setattr(BaseModel, 'from_config', build)
+    def qualify(config, checkpoint, test):
+        return dict(qualified=True, checkpoint=str(checkpoint), score=1., operators={'look': 1})
+    monkeypatch.setattr(Assessment, 'qualify_checkpoint', qualify)
+    stages = ['one word', 'recognise a form', 'test_echo_a_word_with_its_own_look']
+    report = Teacher.school(config, tmp_path/'school', stages=stages, epochs=1, count=8)
+    assert all(menu == set(Assessment.stage_operators(stage)) for menu, stage in zip(menus, stages))
+    assert volumes[0] < volumes[1] < volumes[2]
+    assert loads == [dict(require_match=True, resume_training=False)] * 2
+    assert report['achieved_age'] == 1.
+    assert len(report['stages'][-1]['retention']) == 2
+
+
+def test_school_recall_learns_and_qualifies_on_cpu(tmp_path, monkeypatch):
+    from Teacher import Teacher
+    monkeypatch.setenv('MODEL_COMPILE', 'none')
+    report = Teacher.school(Path(__file__).resolve().parents[1]/'data/MM_early.xml',
+        tmp_path/'school', stages=['one word'], epochs=3, batch_size=2, count=2)
+    stage, = report['stages']
+    assert stage['qualified'], stage
+    assert stage['passed'] == stage['total'] == 2
+    assert report['achieved_age'] >= .7
+
+
+def test_temporal_context_separates_recall_from_a_changed_containing_form():
+    from Articulation import Temporal
+    weights = torch.nn.Parameter(torch.zeros(16, 2))
+    prior = torch.tensor([[1., 0., 0.]]).expand(3, -1)
+    present = torch.tensor([[1., 0., 0.], [1., 1., 0.], [0., 0., 1.]])
+    path = Temporal.project(weights, present, prior, torch.arange(3), torch.ones(3, 1, dtype=torch.bool))
+    assert path.context.tolist() == [10, 11, 3]
+    path.credit(torch.tensor([[True, True], [False, False], [False, True]]),
+                torch.tensor([False, True, False])).sum().backward()
+    assert weights.grad[11].gt(0).all()  # near-match silence
+    assert weights.grad[3, 1] < 0       # recall's previous source
+
+
+def test_school_failed_extension_keeps_certified_student(tmp_path, monkeypatch):
+    from Models import BaseModel
+    from Teacher import Teacher
+    config = tmp_path/'base.xml'
+    config.write_text('<model><architecture/><SymbolSpace><language/></SymbolSpace></model>')
+    class Student:
+        __slots__ = ()
+        def getOptimizer(self): return None
+        def runEpoch(self, **kwargs): pass
+        def save_weights(self, path): Path(path).write_text('checkpoint')
+        def load_weights(self, path, **kwargs): return True
+        def End(self): pass
+    monkeypatch.setattr(BaseModel, 'from_config', lambda *args, **kwargs: (Student(), {}))
+    def qualify(config, checkpoint, test):
+        return dict(qualified='retention' not in Path(test).parts,
+                    checkpoint=str(checkpoint), score=1., operators={'look': 1})
+    monkeypatch.setattr(Assessment, 'qualify_checkpoint', qualify)
+    report = Teacher.school(config, tmp_path/'school',
+        stages=['one word', 'recognise a form'], epochs=1, count=8)
+    assert report['achieved_age'] == .7
+    assert report['certified_checkpoint'] == report['stages'][0]['checkpoint']
+    assert not report['stages'][1]['retention'][0]['qualified']
+    menu = ET.parse(report['config']).findtext('SymbolSpace/language/rulesAvailable')
+    assert set(menu.split()) == set(Assessment.stage_operators('one word'))
+
+
+def test_packed_delay_publishes_consumed_frames_and_respects_episode_boundary():
+    from Articulation import PackedTemporal
+    frames = torch.arange(24, dtype=torch.float).reshape(2, 3, 2, 2)
+    priors = torch.zeros_like(frames)
+    priors[:, 1] = frames[:, 0]  # only this pair shares a conversation
+    owner = SimpleNamespace(_percept_delay_current=torch.full((2, 2, 2), -1.),
+                            _percept_delay_previous=torch.full((2, 2, 2), -1.))
+    packed = PackedTemporal((), None, torch.empty(0), frames, priors)
+    packed.keep(owner, torch.tensor([2, 3]))
+    torch.testing.assert_close(owner._percept_delay_current[:, 0], frames[0, 1])
+    torch.testing.assert_close(owner._percept_delay_previous[:, 0], frames[0, 0])
+    assert owner._percept_delay_previous[:, 1].eq(0).all()
+    before = owner._percept_delay_current.clone()
+    packed.keep(owner, torch.tensor([0, 1]))
+    torch.testing.assert_close(owner._percept_delay_current[:, 0], before[:, 0])

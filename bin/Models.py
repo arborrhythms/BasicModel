@@ -5027,6 +5027,20 @@ class BaseModel(Mereology, nn.Module):
                     stacklevel=2,
                 )
 
+        # Weight transfer into a newly configured student keeps the XML
+        # execution policy. A true resume still restores its saved policy.
+        if not resume_training:
+            for key, value in model_state.items():
+                if key.endswith(('.rule_available', '.tree_available')):
+                    state[key] = value.clone()
+
+        # Refine each existing temporal context into overlapping and
+        # disjoint observations without changing a restored policy initially.
+        for key, value in list(state.items()):
+            if (key.endswith('.temporal_selection') and key in model_state
+                    and value.shape == (8, 2) and model_state[key].shape == (16, 2)):
+                state[key] = value.repeat(2, 1)
+
         # Retired occurrence columns and index caches are not restore inputs.
         from Memory import LongTermMemory
         index_owners = [name for name, module in self.named_modules(remove_duplicate=False)
@@ -7465,6 +7479,7 @@ class BasicModel(BaseModel):
             self.dispatch_sentence_soft_reset([False])
             self.dispatch_soft_reset()
             self.post_tick_compact()
+            self._flush_partspace_promotions()
         self.dispatch_per_row_reset([True])
         return outputs
 
@@ -22242,6 +22257,9 @@ class BasicModel(BaseModel):
         Each root written enters ``situation``, the recent discourse, where
         one is given."""
         from SentenceAttends import staged_clauses
+        plan = getattr(self, '_active_stream_plan', None)
+        # Match the fixed ring staging capacity used by Attends.
+        limit = self.memories_per_sentence * (1 if plan is None else plan.max_packed)
         for b, clauses in enumerate(staged_clauses(pending_rem)):
             if (active is not None and not bool(active[b])) or not clauses:
                 continue
@@ -22252,7 +22270,7 @@ class BasicModel(BaseModel):
             if len(pending_rem) > REM_VALID + 1 and hasattr(store, 'ltm_settled'):
                 extra['witnesses'] = pending_rem[REM_VALID+1][b, pending_rem[REM_VALID][b]]
             written = store.write_wff(clauses, trust=trust, owner=self._concept_owner(), **extra,
-                                      limit=self.memories_per_sentence)
+                                      limit=limit)
             if written is None:
                 if not store.__dict__.get('_writes_deferred', False):
                     self._wff_writes_refused = getattr(self, '_wff_writes_refused', 0) + 1
@@ -23327,7 +23345,9 @@ class BasicModel(BaseModel):
                 if self._sentence_training and self.training and looks is not None:
                     if (path.construction is not None and getattr(self, '_sentence_answer_questions', None)
                             and getattr(looks, 'articulation', None) is not None):
-                        looks.articulation.loss(self, painted=looks._painted)
+                        looks.articulation.loss(self, painted=looks._painted,
+                            active=getattr(self, '_stream_answer_complete', None)
+                                if getattr(self, '_active_stream_plan', None) is not None else present)
                     if looks._local_decisions is not None and self._inverse_session.active:
                         self._inverse_session.attention(self.attention.network, looks._local_decisions, parts,
                                                         answer=path.answer_error)
