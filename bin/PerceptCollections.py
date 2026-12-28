@@ -234,7 +234,7 @@ def members(owner, concept):
 
 
 @torch.no_grad()
-def consolidate(owner):
+def consolidate(owner, *, entries=None):
     """Sleep identifies mutually unique repeated sensory co-occurrences.
 
     Select existing responsive directions for the two fields. Only their
@@ -246,7 +246,7 @@ def consolidate(owner):
         return
     by_form = defaultdict(set)
     by_atom = {}
-    for entry in owner.mtm.entries.values():
+    for entry in (owner.mtm.entries.values() if entries is None else entries):
         pairs = entry.refinement.get('joint_units')
         if not pairs:
             continue

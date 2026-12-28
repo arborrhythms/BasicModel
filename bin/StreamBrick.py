@@ -24,6 +24,7 @@ class StreamBrickBatch:
     continuous: bool = False
     batch_rounds: int = 0
     rounds_per_commit: int = 0
+    fixed_width: bool = False
 
     @property
     def counts(self) -> list[int]:
@@ -145,6 +146,8 @@ def build_lane_stream_plan(brick: StreamBrickBatch, *, unit_span_fn=None, attent
     span_fn = unit_span_fn if unit_span_fn is not None else Meronomy.percept_spans
     B = len(brick.lane_texts)
     S = max(1, max((len(items) for items in brick.lane_texts), default=1))
+    if brick.fixed_width:
+        S = max(S, brick.target)
     starts = torch.zeros((B, S), dtype=torch.long)
     ends = torch.zeros((B, S), dtype=torch.long)
     counts = torch.zeros((B,), dtype=torch.long)

@@ -522,3 +522,15 @@ def main(argv=None):
 
 if __name__ == '__main__':
     main()
+
+
+def school_examples(stage, split, seed, count, shape=(32, 32, 1)):
+    """Partition primitive facts too, before rendering their sensory forms."""
+    if stage not in ('number names', 'feelings', 'spoken instructions', 'collections'):
+        return examples(stage, split, seed, count, shape)
+    if split not in ('train', 'validation', 'test') or count < 1:
+        raise ValueError('expected a valid split and positive count')
+    pool = [(n,) for n in range(11) if partition(stage, (n,)) == split]
+    rng = random.Random(f'{seed}/{stage}/{split}')
+    return [case for fact in rng.sample(pool, min(count, len(pool)))
+            for case in _render(stage, split, fact, shape, rng)]

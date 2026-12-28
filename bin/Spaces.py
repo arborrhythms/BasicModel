@@ -9493,6 +9493,9 @@ class InputSpace(Space):
             if isinstance(inputBatch, SentenceRows):
                 host, page = inputBatch.receive()
                 self._sentence_slots = inputBatch.sentences
+                if getattr(inputBatch, 'scenes', None) is not None:
+                    self._scenes = [self.scene_pixels(scene) for scene in inputBatch.scenes]
+                    self._imaged = any(scene is not None for scene in self._scenes)
                 self._last_sentences = None
                 self._host_input_slab = host
                 return page

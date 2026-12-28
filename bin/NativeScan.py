@@ -1206,7 +1206,7 @@ class NativeRuntime:
         # Repeated layouts need only the live input positions and padding
         # recipe. Never cache a page, an input tensor or a Python closure.
         raw, *binding = directory.rounds
-        admission = (raw.signature(), *binding,
+        admission = (raw.signature(), getattr(self, "operator_availability", ()), *binding,
                      tuple((x.device, x.dtype, x.shape, x.stride()) for x in args))
         cached = self._admissions.get(admission)
         if cached is not None and cached[0] in self.methods and not getattr(self, 'audit_layouts', False):
@@ -1220,7 +1220,7 @@ class NativeRuntime:
             child, order, draws, cursor, count, width = plan
             args = tuple(args[j] for j in positions)
             args, sizes = _history_ports(child, order, width, count, args, draws)
-            key = (child.signature(), order, draws, cursor, width,
+            key = (child.signature(), order, draws, cursor, width, getattr(self, "operator_availability", ()),
                    tuple((x.device, x.dtype, x.shape, None if x.is_contiguous() else x.stride())
                          for x in args))
             if len(self._admissions) >= self.capacity:

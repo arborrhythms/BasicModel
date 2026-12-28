@@ -4329,8 +4329,12 @@ class BaseModel(Mereology, nn.Module):
         from MemoryIndex import configure_model_index
         configure_model_index(self, getattr(getattr(self, 'symbolSpace', None), 'ltm_store', None))
 
-    def load_weights(self, path=None, strict=False, require_match=False, *, grammar_catalog=None):
+    def load_weights(self, path=None, strict=False, require_match=False, *, grammar_catalog=None, resume_training=True):
         """Load model state from a single .ckpt bundle.
+
+        ``resume_training=False`` restores model state for a new dataset or
+        evaluation without importing the old corpus cursor, optimizer or RNG.
+        Architecture matching remains enforced by ``require_match``.
 
         The new bundle format carries ``state_dict`` plus
         ``vocab_extras`` (WordVectors mappings) and ``bpe_extras``
@@ -5119,6 +5123,9 @@ class BaseModel(Mereology, nn.Module):
         self._resync_aligned_active_codebooks()
 
         # Autoload precedes creation of the local learning session.
+        if not resume_training:
+            training_state = {}
+            optimizer_state = None
         self._pending_optimizer_state = optimizer_state
         self.environment.restore_training(training_state)
         saved_manifest = training_state.get("data_manifest")
@@ -5164,6 +5171,8 @@ class BaseModel(Mereology, nn.Module):
         if not budgeted and getattr(self, "normalize_candidates", False):
             import CandidateBudget
             CandidateBudget.project(self._concept_owner())
+        if getattr(self, "symbolSpace", None) is not None:
+            self._nap_row_end = len(self.symbolSpace.ltm_store)
         TheMessage(f"[{self.name}] Weights loaded from {path}")
         return True
 
@@ -6984,6 +6993,10 @@ class BasicModel(BaseModel):
         except Exception:
             self._last_truth_assessment = None
 
+    def nap(self, *, row_start=None, optimizer=None, clarify=False):
+        from Sleep import nap
+        return nap(self, row_start=row_start, optimizer=optimizer, clarify=clarify)
+
     def sleep(self, **kwargs) -> dict:
         """Run offline sleep: consolidation, luminosity check, rehearsal, and the forgetting of LTM."""
         from Sleep import sleep as run_sleep
@@ -7430,6 +7443,30 @@ class BasicModel(BaseModel):
                 else:
                     self.__dict__[name] = value
         return per_text_rows
+
+    @torch.no_grad()
+    def conversation(self, turns):
+        """Public target-free conversation interface returning one text per turn."""
+        self.eval()
+        self.dispatch_per_row_reset([True])
+        outputs = []
+        for turn in turns:
+            self.begin_presentation()
+            value = {k: v for k, v in turn.items() if k in ('text', 'scene')}
+            row_start = len(self.symbolSpace.ltm_store) if self.napping else None
+            reading = self.understand(self.inputSpace.prepInput([value]), incoming_trust=turn.get('trust', 1.))
+            question = What.inference(0)
+            answer = self.reverseOutput(reading, self.resolveAnswer(reading, question))
+            outputs.append(answer.texts[0] if answer.texts else '')
+            self.End()
+            if self.napping:
+                self.nap(row_start=row_start)
+            self.flush_word_buffers()
+            self.dispatch_sentence_soft_reset([False])
+            self.dispatch_soft_reset()
+            self.post_tick_compact()
+        self.dispatch_per_row_reset([True])
+        return outputs
 
     def infer(self, text, max_length=None, mode='IR', *, document_key=None):
         """IR-mode infill inference.
@@ -8966,8 +9003,12 @@ class BasicModel(BaseModel):
         return 1 << (longest - 1).bit_length()
 
     @_sentence_query_mask
-    def _execute_input_sentence(self, input_data, executor=None):
+    def _execute_input_sentence(self, input_data, executor=None, *, incoming_trust=None):
         """Run caller-supplied sentence execution under the same phase mask."""
+        if incoming_trust is not None:
+            if executor is not None:
+                raise ValueError("explicit trust requires the public forward executor")
+            return self.forward(input_data, incoming_trust=incoming_trust)
         return (executor or self.forward)(input_data)
 
     def _is_compiled_host_staging(self, executor=None):
@@ -9063,7 +9104,7 @@ class BasicModel(BaseModel):
             if _interp is not None and hasattr(_interp, 'spelling_seats'):
                 _interp.spelling_seats(torch.empty(0, dtype=torch.long, device=device))
 
-    def _present_input_sentence(self, input_data, executor):
+    def _present_input_sentence(self, input_data, executor, *, incoming_trust=None):
         # runBatch admits a host delivery once. Direct public reads can
         # arrive without a batch and still need the same admission.
         isp = getattr(self, 'inputSpace', None)
@@ -9177,7 +9218,7 @@ class BasicModel(BaseModel):
                                                   '_concept_ids', '_concept_where', '_concept_when',
                                                   '_concept_inventory_rows', '_concept_code_owner'):
                                         _carrier.__dict__[_name] = None
-                            out = self._execute_input_sentence(input_data, executor)
+                            out = self._execute_input_sentence(input_data, executor, incoming_trust=incoming_trust)
                             self.__dict__.pop('_deferred_growth_commits', None)
                             deferred_meters = self.__dict__.pop('_deferred_meter_requires', ())
                             for meters, looks_t in deferred_meters:
@@ -9210,7 +9251,7 @@ class BasicModel(BaseModel):
                                 self._sentence_codes_snapshotted = False
                 finally:
                     self._query_sentence_depth -= 1
-            return self._execute_input_sentence(input_data, executor)
+            return self._execute_input_sentence(input_data, executor, incoming_trust=incoming_trust)
         if (own_forward and getattr(self, 'word_brackets', False)
                 and isinstance(getattr(self, 'inputSpace', None), InputSpace)):
             owner = self._concept_owner()
@@ -9219,9 +9260,9 @@ class BasicModel(BaseModel):
                     return _invoke()
         return _invoke()
 
-    def understand(self, input_data, *, executor=None):
+    def understand(self, input_data, *, executor=None, incoming_trust=None):
         """One bottom-up analysis pass returning its ``Understanding``."""
-        execution = self._present_input_sentence(input_data, executor)
+        execution = self._present_input_sentence(input_data, executor, incoming_trust=incoming_trust)
         understanding = self._capture_understanding(execution)
         from GroundedSequence import attend
         attend(self)
@@ -11119,6 +11160,19 @@ class BasicModel(BaseModel):
             else None for b, answer in enumerate(desired)]
         silence = [answer.provenance == 'silence' and value is not None
                    for answer, value in zip(desired, values)]
+        def completed(mask):
+            plan = getattr(self, '_active_stream_plan', None)
+            operations = getattr(self, '_sentence_operators', None)
+            if plan is not None and getattr(self.inputSpace.data, 'xml_trust', None) is not None:
+                # A target terminates the offered lane. A ragged drain can
+                # return earlier; that unconsumed label receives no credit.
+                consumed = getattr(self, '_stream_answer_complete', None)
+                if consumed is None:
+                    if operations is None:
+                        return torch.zeros_like(mask)
+                    consumed = operations.dones >= plan.count
+                return mask & consumed.to(mask.device) & (plan.count.to(mask.device) > 0)
+            return mask
         rows = []
         mask = []
         construction = getattr(self, "_last_answer_construction", None)
@@ -11151,7 +11205,7 @@ class BasicModel(BaseModel):
             # Keep the historic native target view available to diagnostics.
             # The output cost itself reads the text only after the writer returns.
             self._answer_target_texts = texts
-            mask_t = torch.tensor([t is not None for t in texts], dtype=torch.bool, device=output_tensor.device)
+            mask_t = completed(torch.tensor([t is not None for t in texts], dtype=torch.bool, device=output_tensor.device))
             if not torch.is_tensor(surface):
                 # An answer of values alone (no bytes made) has no surface
                 # to embed a text against.
@@ -11180,7 +11234,7 @@ class BasicModel(BaseModel):
                 rows.append(value.to(device=output_tensor.device,
                                      dtype=output_tensor.dtype))
                 mask.append(True)
-        mask_t = torch.tensor(mask, dtype=torch.bool, device=output_tensor.device)
+        mask_t = completed(torch.tensor(mask, dtype=torch.bool, device=output_tensor.device))
         if not any(mask):
             return None, mask_t
         template = next((row for row in rows if row is not None), output_tensor[0])
@@ -15238,12 +15292,19 @@ class BasicModel(BaseModel):
         supervised = bool(getattr(data, "has_supervised_outputs", False))
         if str(trial_mode) == "predict":
             factory = lambda row: What.future(row, split=split)
-        elif supervised:
-            factory = lambda row: What.supervised(row, split=split)
         elif str(split) == "runtime":
             factory = lambda row: What.inference(row, split=split)
+        elif supervised:
+            factory = lambda row: (What.inference(row, split=split)
+                if getattr(data, 'xml_trust', None) is not None and
+                    data.text_answers.get(split, [])[row] is None
+                else What.supervised(row, split=split))
         else:
             factory = lambda row: What.present(row, split=split)
+        if source_rows is not None:
+            return tuple(factory(row) if b < len(nested) and any(
+                value is not None and int(value) >= 0 for value in nested[b])
+                else What.inference(0, split=split) for b, row in enumerate(resolved_rows))
         return tuple(factory(row) for row in resolved_rows)
 
     @torch.no_grad()
@@ -16122,6 +16183,7 @@ class BasicModel(BaseModel):
                 elif (getattr(self.inputSpace.data,
                             "has_supervised_outputs", True)
                         and _scored_target is not None
+                        and (_answer_mask is None or bool(_answer_mask.any()))
                         and torch.is_tensor(_scored_target)
                         and _scored_target.numel() > 0
                         and outputDataPred is not None
@@ -17271,8 +17333,8 @@ class BasicModel(BaseModel):
         use_byte_cursor = text_input and byte_lexer
         curriculum = (getattr(self.inputSpace.data, 'source_manifest', None) or {}).get('dataset') == 'curriculum'
         use_sentence_cursor = bool(
-            (curriculum or (training and split == "train"
-                            and not getattr(self.inputSpace.data, "has_supervised_outputs", False)))
+            (curriculum or (getattr(self.inputSpace.data, "source_manifest", None) or {}).get("dataset") == "xml"
+             or (training and split == "train"))
             and text_input
             and not byte_lexer
             and getattr(self, "_tensor_peer_while_enabled", False)
@@ -17316,11 +17378,6 @@ class BasicModel(BaseModel):
         sentence_next = None
         brick_sentences = 1
         if use_sentence_cursor:
-            if getattr(self.inputSpace.data,
-                       "has_supervised_outputs", False):
-                raise ValueError(
-                    "complete-sentence streaming currently requires a "
-                    "self-supervised text corpus")
             self._install_unit_span_fn()
             brick_sentences = int(getattr(self, 'sentences_per_brick', 1) or 1)
             if not (1 <= brick_sentences <= 16):
@@ -17532,6 +17589,8 @@ class BasicModel(BaseModel):
                         admit_stage(self, ds, brick.all_sources)
                         from InputWorkers import SentenceRows
                         rows = SentenceRows(host, replay.stage(page, brick), brick)
+                        if getattr(ds, 'has_scenes', False):
+                            rows.scenes = [ds.scenes[lane[0]] if lane else None for lane in brick.lane_sources]
                     else:
                         brick = ds.sentence_stream_brick(
                             brick_sentences, max_words=int(self.occurrence_capacity),
@@ -17572,10 +17631,11 @@ class BasicModel(BaseModel):
                     self._brick_grad_first = True
                     self._brick_grad_last = True
                     self._brick_grad_scale = 1.0
-                    self._drop_brick_ltm = True
+                    self._drop_brick_ltm = not self.retain_brick_ltm
                     self._active_stream_plan = plan
                     self._active_stream_budget = plan.round_bound
                     self._last_stream_completed = None
+                    self._stream_answer_complete = None
                     self._packed_replay = replay
                     batch_sources = brick.all_sources
                     packet = self.environment.packet
@@ -17607,6 +17667,7 @@ class BasicModel(BaseModel):
                                     StructuralOpening, lanes, producer.depth, width, masks, trace,
                                     self.__dict__.pop("_opening_index", None))
                             packet.prepare_next = prepare_next
+                    nap_start = len(self.symbolSpace.ltm_store) if self.napping else None
                     try:
                         result, _ = self.runBatch(
                             train=training, batchNum=step,
@@ -17639,6 +17700,8 @@ class BasicModel(BaseModel):
                         self._active_stream_plan = None
                         self._active_stream_budget = None
                         self._drop_brick_ltm = False
+                    if self.napping:
+                        self.nap(row_start=nap_start, optimizer=optimizer)
                     completed = self._last_stream_completed
                     if replay is None:
                         if not completed or sum(int(c) for c in completed) == 0:
@@ -17715,7 +17778,7 @@ class BasicModel(BaseModel):
                             self._brick_grad_first = (brick_idx == 0)
                             self._brick_grad_last = (brick_idx == K - 1)
                             self._brick_grad_scale = 1.0 / float(K)
-                            self._drop_brick_ltm = True
+                            self._drop_brick_ltm = not self.retain_brick_ltm
                         else:
                             self._brick_grad_accum = False
                             self._brick_grad_first = True
@@ -17751,9 +17814,13 @@ class BasicModel(BaseModel):
                             batch_sentences = sum(
                                 1 for item in inp_items
                                 if isinstance(item, str) and item.strip())
-                            if batch_sentences < 1:
+                            if batch_sentences < 1 and not getattr(ds, 'has_scenes', False):
                                 raise RuntimeError(
                                     "sentence cursor emitted no live sentences")
+                            if getattr(ds, 'has_scenes', False):
+                                inp_items = [dict(text=text, scene=ds.scenes[src[0]] if src else None)
+                                             for text, src in zip(inp_items, source_rows)]
+                                batch_sentences = sum(bool(src) for src in source_rows)
                             inputTensor = self.inputSpace.prepInput(inp_items)
                             outputTensor = (
                                 sentence_stub_output if out_items is None
@@ -17808,6 +17875,7 @@ class BasicModel(BaseModel):
                             training=training)
                         self._thought_document_ends = tuple(hard_eos)
                         self._curriculum_generated_questions = _cur_questions is not None
+                        nap_start = len(self.symbolSpace.ltm_store) if self.napping else None
                         try:
                             result, _ = self.runBatch(
                                 train=training, batchNum=step,
@@ -17821,6 +17889,8 @@ class BasicModel(BaseModel):
                             )
                         finally:
                             self._curriculum_generated_questions = False
+                        if self.napping:
+                            self.nap(row_start=nap_start, optimizer=optimizer)
                         if result is not None:
                             record(result)
                         self._thought_document_ends = ()
@@ -17992,8 +18062,14 @@ class BasicModel(BaseModel):
         import DebugTrace
         DebugTrace.configure(TheXMLConfig.get("architecture.debugTrace", default=None))
         round_csv = TheXMLConfig.get("architecture.debugRoundCsv", default=None)
-        if round_csv:
-            DebugTrace.configure_round_csv(round_csv)
+        self.run_dir = os.path.join(ProjectPaths.OUTPUT_DIR, Path(getattr(self, '_config_path', 'model.xml')).stem)
+        self.round_csv_path = round_csv or os.path.join(self.run_dir, 'rounds.csv')
+        DebugTrace.configure_round_csv(self.round_csv_path)
+        self.napping = bool(TheXMLConfig.get('architecture.napping', default=False))
+        self.retain_brick_ltm = bool(TheXMLConfig.get(
+            'architecture.training.retainBrickLtm',
+            default=bool(getattr(data, 'has_supervised_outputs', False)) or
+                TheXMLConfig.get('architecture.data.dataset', default='text') == 'xml'))
         from SensoryField import permeability
         self.sensory_cortex = int(TheXMLConfig.get("architecture.sensoryCortex", default=64))
         if self.sensory_cortex < 1:
@@ -23177,6 +23253,9 @@ class BasicModel(BaseModel):
                                              if done_field is None else done_field)
                 # This path's compose loop as its cost reads it.
                 self._sentence_operators = None if looks is None else looks.operators()
+                plan = getattr(self, '_active_stream_plan', None)
+                if plan is not None and self._sentence_operators is not None:
+                    self._stream_answer_complete = self._sentence_operators.dones >= plan.count
                 if self.parallel_wff:
                     self._pending_wff = getattr(looks, 'wff', None)
                 if separate_closing:

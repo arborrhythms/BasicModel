@@ -3272,6 +3272,10 @@ class Memory(MemoryStore, nn.Module):
             self._nonleaf_bound = int((self.ref_kinds.eq(RELATION).any(-1) & self._occupied()).sum())
             self._chain_tails.clear()
             self._sort()
+            self._online_occurrence_edges = {}
+            self._online_pair_occurrences = {}
+            for row, pair in self._endpoints.items():
+                self._index_online_pair(row, pair)
             self.refresh_effective()
 
         def _reserved_handle(self, row, referenced=None):
@@ -3297,7 +3301,7 @@ class Memory(MemoryStore, nn.Module):
             return (id(self), self._symbol_epoch)
 
         @torch.no_grad()
-        def refresh_effective(self):
+        def refresh_effective(self, handles=None):
             """Read endpoint confidence in dependency order, without evidential access.
 
             The source pair is unchanged. An allocated concept contributes its
@@ -3306,6 +3310,31 @@ class Memory(MemoryStore, nn.Module):
             """
             owner = None if self._concept_owner is None else self._concept_owner()
             trust = None if owner is None else owner.similarity_codebook.trust
+            if handles is not None:
+                # Online consolidation follows only this suffix's dependency
+                # closure. It never refreshes or enumerates historical edges.
+                selected = set(handles)
+                seen = set()
+                def refresh(row):
+                    if row in seen:
+                        return
+                    seen.add(row)
+                    scale = 1.
+                    for kind, value in self.references(row):
+                        if kind == RELATION:
+                            if value in selected:
+                                refresh(value)
+                            scale = min(scale, float(torch.maximum(
+                                self.effective_plus[value], self.effective_minus[value])))
+                        elif kind == SYMBOL and owner is not None and trust is not None:
+                            seat = owner.symbol_seat(value)
+                            if seat is not None and bool(trust.allocated[seat]):
+                                scale = min(scale, float(trust.lengths[seat, 0]))
+                    self.effective_plus[row] = self.truth_plus[row] * scale
+                    self.effective_minus[row] = self.truth_minus[row] * scale
+                for row in handles:
+                    refresh(row)
+                return
             revision = (self.revision, None if trust is None else trust.revision)
             if revision == self._effective_source:
                 return
@@ -3552,6 +3581,7 @@ class Memory(MemoryStore, nn.Module):
                 # before rounding it into the trust columns.
                 if new or truth_plus > float(self.truth_plus[row]) or truth_minus > float(self.truth_minus[row]):
                     self._symbol_epoch += 1
+            self._index_online_pair(row, (left, right))
             self.truth_plus[row].clamp_min_(truth_plus)
             self.truth_minus[row].clamp_min_(truth_minus)
             from MemoryActivity import written, accessed
@@ -3837,6 +3867,29 @@ class Memory(MemoryStore, nn.Module):
             return values if isinstance(part, tuple) else tuple(v for k, v in values if k == SYMBOL)
 
 
+        def _index_online_pair(self, row, pair):
+            index = self.__dict__.setdefault('_online_occurrence_edges', {})
+            previous = self.__dict__.setdefault('_online_pair_occurrences', {})
+            names = {value for kind, value in pair if kind == OCCURRENCE}
+            for value in previous.get(int(row), set()) - names:
+                index[value].discard(int(row))
+                if not index[value]:
+                    del index[value]
+            for value in names:
+                index.setdefault(value, set()).add(int(row))
+            previous[int(row)] = names
+
+        def occurrence_edges(self, names):
+            index = self.__dict__.get('_online_occurrence_edges', {})
+            result = set()
+            names = set(names)
+            for name in names:
+                for row in index.get(name, ()):
+                    pair = self.reference_if_present(row)
+                    if pair is not None and any(k == OCCURRENCE and v in names for k, v in pair):
+                        result.add(row)
+            return tuple(sorted(result))
+
         def rows_referencing(self, kind, value):
             return tuple(self.referencing_mask(self.reference(value, kind)).nonzero().flatten().tolist())
 
@@ -3972,6 +4025,8 @@ class Memory(MemoryStore, nn.Module):
             if not pairs:
                 return []
             handles = self._write_tree_pairs(pairs)
+            for handle in handles:
+                self._index_online_pair(handle, self.references(handle))
             if between is not None:
                 for at, handle in enumerate(handles):
                     self.hold_between(handle, between[at])

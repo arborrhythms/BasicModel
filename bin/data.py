@@ -188,7 +188,7 @@ class SentenceStreamDataset(IterableDataset):
     """
 
     def __init__(self, inputs, num_streams, outputs=None, slab_bytes=None,
-                 document_ids=None):
+                 document_ids=None, fixed_width=False):
         """Split ``inputs`` into ``num_streams`` contiguous slabs.
 
         ``slab_bytes`` selects byte-cursor mode (UTF-8 walk over text
@@ -202,7 +202,7 @@ class SentenceStreamDataset(IterableDataset):
             raise ValueError("SentenceStreamDataset: inputs is empty")
         if num_streams < 1:
             raise ValueError(f"num_streams must be >= 1, got {num_streams}")
-        if num_streams > n:
+        if num_streams > n and not fixed_width:
             raise ValueError(
                 f"num_streams={num_streams} exceeds available items={n}"
             )
@@ -213,6 +213,18 @@ class SentenceStreamDataset(IterableDataset):
         self.document_ids = None if document_ids is None else tuple(document_ids)
         self.num_streams = num_streams
         self.stream_length = n // num_streams
+        self.fixed_width = bool(fixed_width)
+        self._windows = None
+        if fixed_width:
+            # Assign whole conversations contiguously; never split their STM
+            # context across lanes. Empty windows are genuine inactive lanes.
+            boundaries = [0] + [i for i in range(1, n)
+                if document_ids is None or document_ids[i] != document_ids[i-1]] + [n]
+            groups = len(boundaries)-1
+            self._windows = [(boundaries[b*groups//num_streams],
+                              boundaries[(b+1)*groups//num_streams])
+                             for b in range(num_streams)]
+            self.stream_length = max(hi-lo for lo, hi in self._windows)
         # Cursor state. Two regimes share ``next_tick``:
         #   * Byte cursor (slab_bytes set): per-row (doc_idx, offset)
         #     walks UTF-8 byte streams. Used by AR text byte training.
@@ -275,6 +287,16 @@ class SentenceStreamDataset(IterableDataset):
         else:
             start, stride = worker_info.id, worker_info.num_workers
         for t in range(start, L, stride):
+            if self._windows is not None:
+                indices = [lo+t if lo+t < hi else None for lo, hi in self._windows]
+                self.last_source_indices = [[i] if i is not None else [] for i in indices]
+                inp = [self.inputs[i] if i is not None else '' for i in indices]
+                if self.outputs is None:
+                    yield inp
+                else:
+                    yield inp, [self.outputs[i] if i is not None else torch.zeros_like(self.outputs[0])
+                                for i in indices]
+                continue
             indices = [b * L + t for b in range(B)]
             self.last_source_indices = list(indices)
             inp = self._slice(self.inputs, indices)
@@ -369,6 +391,8 @@ class SentenceStreamDataset(IterableDataset):
         return self._trial_next_tick()
 
     def _stream_window(self, stream):
+        if self._windows is not None:
+            return self._windows[stream]
         return stream * self.stream_length, (stream + 1) * self.stream_length
 
     def cursor_state(self):
@@ -467,6 +491,10 @@ class SentenceStreamDataset(IterableDataset):
                 hit_cap = False
                 scheduled = page_words = 0
                 limit = count if refill_limits is None else refill_limits[b]
+                if getattr(self, 'has_scenes', False):
+                    # A native scene is one atomic sensory opening. Keep the
+                    # configured physical queue, with later slots inactive.
+                    limit = min(limit, 1)
                 while cursor < L and len(lane_texts[b]) < limit:
                     source_index = start + cursor
                     item = (self.inputs[source_index]
@@ -474,7 +502,7 @@ class SentenceStreamDataset(IterableDataset):
                             else self.inputs[source_index])
                     if word_counter is not None:
                         item_words = int(word_counter(item))
-                        if item_words < 1:
+                        if item_words < 1 and not (getattr(self, 'scenes', None) is not None and self.scenes[source_index] is not None):
                             cursor += 1
                             continue
                         if max_words is not None and item_words > max_words:
@@ -528,7 +556,8 @@ class SentenceStreamDataset(IterableDataset):
                         nxt = (self.inputs[start + cursor]
                                if not isinstance(self.inputs, torch.Tensor)
                                else self.inputs[start + cursor])
-                        nxt_nonempty = int(word_counter(nxt)) >= 1 if word_counter is not None else bool(str(nxt).strip())
+                        nxt_nonempty = (int(word_counter(nxt)) >= 1 if word_counter is not None else bool(str(nxt).strip()))
+                        nxt_nonempty |= getattr(self, 'scenes', None) is not None and self.scenes[start + cursor] is not None
                         if nxt_nonempty:
                             break
                         cursor += 1
@@ -538,6 +567,11 @@ class SentenceStreamDataset(IterableDataset):
                         or self.document_ids is None
                         or self.document_ids[source_index] != self.document_ids[start + cursor]
                     )
+                    # The public answer belongs to the last presented turn.
+                    # Keep preceding context in the ring, but never pack two
+                    # independently labelled answers into one output lane.
+                    if getattr(self, 'targets', None) is not None and self.targets[source_index] is not None:
+                        break
                 self._stream_steps[b] = cursor
                 if attention_budget is None:
                     joined_texts.append(joined)
@@ -556,6 +590,7 @@ class SentenceStreamDataset(IterableDataset):
                     stops_brick=stops_brick,
                     target=count,
                     separator=separator,
+                    fixed_width=self.fixed_width,
                 )
             if not self._maybe_advance_stage():
                 break
@@ -620,7 +655,7 @@ class SentenceStreamDataset(IterableDataset):
                         else self.inputs[source_index])
                 if word_counter is not None:
                     count = int(word_counter(item))
-                    if count < 1:
+                    if count < 1 and not (getattr(self, 'scenes', None) is not None and self.scenes[source_index] is not None):
                         cursor += 1
                         continue
                     if max_words is not None and count > max_words:
@@ -647,7 +682,7 @@ class SentenceStreamDataset(IterableDataset):
                     nxt = (self.inputs[start + cursor]
                            if not isinstance(self.inputs, torch.Tensor)
                            else self.inputs[start + cursor])
-                    if int(word_counter(nxt)) >= 1:
+                    if int(word_counter(nxt)) >= 1 or (getattr(self, 'scenes', None) is not None and self.scenes[start + cursor] is not None):
                         break
                     cursor += 1
                 break
@@ -655,7 +690,7 @@ class SentenceStreamDataset(IterableDataset):
             rows.append(selected_item)
             source_rows.append([] if selected_source is None else [selected_source])
             if output_rows is not None:
-                output_rows.append(selected_output)
+                output_rows.append(selected_output if selected_output is not None else torch.zeros_like(self.outputs[0]))
             hard_eos.append(
                 selected_source is None
                 or cursor >= L
@@ -711,6 +746,8 @@ class SentenceStreamDataset(IterableDataset):
         trials and past-end ticks use all-True hard_eos for a clean boundary.
         Advances ``self._trial_step``.
         """
+        if self._windows is not None:
+            return self._sentence_next_tick()
         if self._trial_step >= self.stream_length:
             # Defensive: callers should check all_done() first; emit an
             # empty batch with all-True hard_eos so the outer loop's
@@ -978,6 +1015,8 @@ class Data():
             from Corpus import load_curriculum
             load_curriculum(self, dat or {}, max_docs=max_docs,
                             max_sentence_words=max_sentence_words)
+        if dataset == "xml":
+            self.loadXML((dat or {}).get("path"))
         if dataset == "inline":
             self.loadInline(dat or {})
         if dataset == "math":
@@ -1769,6 +1808,33 @@ class Data():
         self.test_output       = data["test"]["label"]
         self.processLM(data)
 
+    def loadXML(self, path, *, split='train', targets=True):
+        """Load complete WikiOracle conversations; answers stay loss-side."""
+        from pathlib import Path
+        conversations = read_conversations(path)
+        texts, answers, addresses, scenes, trusts = [], [], [], [], []
+        for document, turns in enumerate(conversations):
+            for sentence, turn in enumerate(turns):
+                row = len(texts)
+                texts.append(turn['text'])
+                answers.append(turn.get('target') if targets else None)
+                scenes.append(turn.get('scene'))
+                trusts.append(turn['trust'])
+                addresses.append(dict(split=split, row=row, document=document,
+                    sentence=sentence, document_key=(str(Path(path).resolve()), document),
+                    char_start=0, char_end=len(turn['text'])))
+        if not texts:
+            raise ValueError('XML dataset has no turns')
+        setattr(self, split + '_input', texts)
+        setattr(self, split + '_output', [torch.zeros(1) for _ in texts])
+        self.text_answers = {split: answers}
+        self.has_supervised_outputs = targets and any(x is not None for x in answers)
+        self.source_addresses[split] = addresses
+        self.xml_scenes = {split: scenes}
+        self.xml_trust = {split: trusts}
+        self.source_manifest = dict(dataset='xml', path=str(Path(path).resolve()),
+                                    content_sha256=hashlib.sha256(Path(path).read_bytes()).hexdigest())
+
     def loadInline(self, dat):
         """Load dataset from inline XML ``<input use="...">`` / ``<output use="...">`` elements.
 
@@ -2127,7 +2193,8 @@ class Data():
                 f"data_loader: {eff_split}_input is empty -- "
                 "load() before building a loader"
             )
-        streams = max(1, min(num_streams, n))
+        fixed_width = split != 'runtime' and (self.source_manifest or {}).get('dataset') == 'xml'
+        streams = max(1, num_streams if fixed_width else min(num_streams, n))
         addresses = self.source_addresses.get(str(split), ())
         document_ids = ([address["document"] for address in addresses]
                         if len(addresses) == n else None)
@@ -2142,8 +2209,12 @@ class Data():
             ds = SentenceStreamDataset(inputs, num_streams=streams,
                                        outputs=outputs,
                                        slab_bytes=slab_bytes,
-                                       document_ids=document_ids)
+                                       document_ids=document_ids, fixed_width=fixed_width)
 
+        if fixed_width:
+            ds.targets = self.text_answers.get(eff_split, ())
+            ds.scenes = self.xml_scenes[eff_split]
+            ds.has_scenes = any(scene is not None for scene in ds.scenes)
         self._address_cursor, self._address_split = ds, str(split)
         kwargs = {"batch_size": None, "num_workers": num_workers,
                   "pin_memory": pin_memory}
@@ -2258,3 +2329,51 @@ class Data():
         return tensor
 
 TheData = Data()
+
+def read_conversations(path):
+    """Read text and optional sparse 32×32×1 scenes without interpreting labels.
+
+    A scene uses JSON pixels ``[x,y,z,intensity]``; intensities are 0..255.
+    Each conversation is an independent episode, each turn an atomic input.
+    """
+    from xml.etree import ElementTree as ET
+    import math
+    root = ET.parse(path).getroot()
+    result = []
+    for conversation in root.findall('.//conversation'):
+        turns = []
+        for turn in conversation.findall('turn'):
+            trust = float(turn.get('trust', '1.0'))
+            if not math.isfinite(trust) or not 0 <= trust <= 1:
+                raise ValueError('turn trust must be finite and in [0,1]')
+            item = dict(text=turn.findtext('text', default=turn.text or '').strip(), trust=trust)
+            scene = turn.find('scene')
+            if scene is not None:
+                if scene.get('shape', '32 32 1') != '32 32 1':
+                    raise ValueError('XML scenes require shape 32 32 1')
+                pixels = json.loads(scene.text or '[]')
+                places = set()
+                for pixel in pixels:
+                    if len(pixel) != 4:
+                        raise ValueError('a scene pixel has x, y, z and intensity')
+                    x, y, z, level = pixel
+                    if (any(type(v) is not int for v in (x, y, z)) or
+                            not (0 <= x < 32 and 0 <= y < 32 and z == 0) or
+                            not math.isfinite(level) or not 0 <= level <= 255 or
+                            (x, y, z) in places):
+                        raise ValueError('invalid or duplicate scene pixel')
+                    places.add((x, y, z))
+                item['scene'] = pixels
+            target = turn.find('target')
+            if target is None:
+                target = turn.find('response')
+            if target is not None:
+                item['target'] = (float(target.text) if target.get('type') == 'number'
+                                  else target.text or '')
+            turns.append(item)
+        if not turns:
+            raise ValueError('empty conversation')
+        result.append(turns)
+    if not result:
+        raise ValueError('dataset requires conversation elements')
+    return result

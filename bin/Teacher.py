@@ -202,7 +202,80 @@ class ReconstructionLesson:
 
 
 class Teacher:
-    """Own data access, reconstruction loss, and the batch error registry."""
+    """External school orchestration and legacy reconstruction lesson APIs."""
+
+    @staticmethod
+    def school(config, output=None, *, student_type='default', stages=None,
+               epochs=6, batch_size=48, seed=None, count=16):
+        """External XML/checkpoint orchestration; the student owns all execution."""
+        from xml.etree import ElementTree as ET
+        from Assessment import emit_stage_xml, qualify_checkpoint
+        from Models import BaseModel
+        from data import Data
+        import DebugTrace
+        if not student_type or Path(student_type).name != student_type:
+            raise ValueError('student_type must be one directory name')
+        if epochs < 1 or batch_size < 1:
+            raise ValueError('epochs and batch_size must be positive')
+        directory = (Path(output) if output is not None else ROOT/'output/school') / student_type
+        directory.mkdir(parents=True, exist_ok=True)
+        recipe = ET.parse(config)
+        def setting(path, value):
+            node = recipe.getroot()
+            for part in path.split('/'):
+                child = node.find(part)
+                if child is None:
+                    child = ET.SubElement(node, part)
+                node = child
+            node.text = str(value)
+        for key, value in {'trust': '1.0', 'napping': 'true',
+                           'debugRoundCsv': str(directory.resolve()/'training-rounds.csv'),
+                           'training/retainBrickLtm': 'true', 'training/batchSize': batch_size,
+                           'training/sentencesPerBrick': 4, 'training/autoload': 'false',
+                           'training/autosave': 'false', 'data/dataset': 'xml'}.items():
+            setting('architecture/' + key, value)
+        config_path = directory/'config.xml'
+        history, previous = [], None
+        age_rows = chart()
+        age_of = {name: age for age, name, _ in age_rows}
+        for stage in (stages or tuple(name for _, name, _ in age_rows)):
+            stage_name = str(stage).replace(' ', '-')
+            if Path(stage_name).name != stage_name:
+                raise ValueError('stage must be a directory name')
+            stage_dir = directory/'stages'/stage_name
+            datasets = emit_stage_xml(stage, stage_dir, seed=seed, count=count)
+            setting('architecture/data/path', datasets['train'].resolve())
+            recipe.write(config_path, encoding='utf-8', xml_declaration=True)
+            data = Data()
+            data.loadXML(datasets['train'])
+            student, _ = BaseModel.from_config(str(config_path), data=data)
+            try:
+                if previous is not None and not student.load_weights(str(previous), require_match=True, resume_training=False):
+                    raise ValueError(f'could not resume stage checkpoint {previous}')
+                optimizer = student.getOptimizer()
+                for _ in range(epochs):
+                    student.runEpoch(optimizer=optimizer, batchSize=batch_size, split='train')
+                checkpoint = stage_dir/'checkpoint.ckpt'
+                student.save_weights(str(checkpoint))
+            finally:
+                student.End()
+                DebugTrace.close_round_csv()
+            qualification = qualify_checkpoint(config_path, checkpoint, datasets['test'])
+            history.append(dict(stage=stage, age=age_of.get(stage), train=str(datasets['train']), test=str(datasets['test']),
+                                **qualification))
+            passed_stages = {row['stage'] for row in history if row['qualified']}
+            achieved = 0.
+            for age in sorted({age for age, _, _ in age_rows}):
+                if not all(name in passed_stages for level, name, _ in age_rows if level <= age):
+                    break
+                achieved = age
+            report = dict(student_type=student_type, config=str(config_path), stages=history,
+                          achieved_age=achieved, checkpoints=[row['checkpoint'] for row in history])
+            (directory/'report.json').write_text(json.dumps(report, indent=2))
+            previous = checkpoint
+            if not qualification['qualified']:
+                break
+        return report
 
     PERSONALITIES = {
         'animus': 'Animus.xml',
@@ -2241,6 +2314,8 @@ class Teacher:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Teach the developmental course, an age target, or reading.')
+    parser.add_argument('--school', action='store_true', help='Use decoupled XML school training and black-box qualification')
+    parser.add_argument('--student-type', default='default')
     parser.add_argument('--model', '--config', type=Path)
     parser.add_argument('--personality', type=str, default=None,
                         help='Select a student personality XML (e.g. Animus, Basis, Plato)')
@@ -2268,7 +2343,7 @@ def main(argv=None):
     parser.add_argument('--rounds', type=int, default=4)
     parser.add_argument('--mastery', type=float, default=0.80)
     parser.add_argument('--max-hours', type=float, default=None)
-    parser.add_argument('--seed', type=int, default=0)
+    parser.add_argument('--seed', type=int, default=None)
     parser.add_argument('--bounded-qa', action='store_true', help='Mix bounded-corpus reading QA into --teach-stages')
     restart = parser.add_mutually_exclusive_group()
     restart.add_argument('--resume-course', type=Path, help='continue a saved course from its last completed cohort')
@@ -2289,6 +2364,16 @@ def main(argv=None):
     mode.add_argument('--teach-stages', action='store_true',
                       help='teach and assess developmental/visual/exam stages with strict mastery gating')
     args = parser.parse_args(argv)
+    if args.school:
+        report = Teacher.school(args.model or Teacher.personality_config(args.personality), args.output,
+            student_type=args.student_type, stages=args.stage, epochs=args.epochs or 6,
+            batch_size=args.batch_size, seed=args.seed, count=args.count)
+        print(json.dumps(report))
+        if args.gate:
+            print(f"Age gate: model age is {report['achieved_age']:.2f} years")
+            return 0 if args.min_age is None or report['achieved_age'] >= args.min_age else 1
+        return 0 if all(row['qualified'] for row in report['stages']) else 1
+    args.seed = 0 if args.seed is None else args.seed
     if args.stem_train:
         if args.target is not None or args.min_age is not None or args.resume_course:
             parser.error('STEM training accepts --resume-early, not age or course options')

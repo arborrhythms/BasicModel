@@ -368,7 +368,7 @@ class SentenceReplay:
             return self._refill(page, brick)
         self.admitted = None
         b, q, width = page.shape
-        lengths = [[len(x) for x in row] + [0]*(q-len(row)) for row in brick.lane_texts]
+        lengths = [[max(1, len(x)) for x in row] + [0]*(q-len(row)) for row in brick.lane_texts]
         flags = [[1+int(x) for x in row] + [0]*(q-len(row)) for row in brick.lane_hard_eos]
         meta = torch.tensor([x+y for x,y in zip(lengths, flags, strict=True)],
                             device=page.device, dtype=torch.long)

@@ -202,3 +202,38 @@ def sleep(
     finally:
         if was_training and hasattr(model, "train"):
             model.train()
+
+
+@torch.no_grad()
+def nap(model, *, row_start=None, optimizer=None, clarify=False):
+    """Consolidate the newly published suffix, with no historical sleep pass.
+
+    O(new rows + their relation closure); sentence and MTM capacities bound
+    the online work independently of the number of previously stored ideas.
+    An omitted start resumes after the last successful nap.
+    """
+    if getattr(model, '_open_sentence_slot', None) is not None:
+        raise RuntimeError('nap requires a closed sentence')
+    cs = model._concept_owner()
+    ltm = model.symbolSpace.ltm_store
+    start = getattr(model, '_nap_row_end', 0) if row_start is None else int(row_start)
+    if not 0 <= start <= len(ltm):
+        raise ValueError('nap row_start must be inside the current LTM')
+    from PerceptCollections import consolidate
+    if getattr(getattr(cs, 'mtm', None), 'entries', None) and hasattr(cs, 'basic_percepts'):
+        previous = getattr(model, '_nap_mtm_versions', {})
+        versions, fresh = {}, []
+        for key, entry in cs.mtm.entries.items():
+            version = repr(entry.refinement.get('joint_units'))
+            versions[key] = version
+            if previous.get(key) != version:
+                fresh.append(entry)
+        consolidate(cs, entries=fresh)
+        model._nap_mtm_versions = versions
+    from Consolidation import Consolidation
+    presented = Consolidation.present_ltm(cs, ltm, max(1, len(ltm)-start), start_row=start,
+        normalize_candidates=getattr(model, 'normalize_candidates', False))
+    stats = cs.consolidation.run_on_space(cs, optimizer=optimizer, max_repeats=1,
+        ltm_store=ltm, clarify=clarify, start_row=start)
+    model._nap_row_end = len(ltm)
+    return dict(presented=presented, consolidation=stats)

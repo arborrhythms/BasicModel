@@ -1321,7 +1321,9 @@ class BasicPercepts(nn.Module):
         from Meaning import require_sentence_tensor
         require_sentence_tensor(((seats >= 0) & (seats < self._value_count_host())).all(),
                                 'unavailable value percept reference')
-        return self.value_codes[seats]
+        # Scalar tensor indexing asks Python for an integer under a scan
+        # recorder. Keep both scalar and batched value reads on the device.
+        return self.value_codes.index_select(0, seats.reshape(-1)).reshape(seats.shape)
 
     def felt(self, rows):
         """The way back: each value's row's centroid, the value of its part
@@ -3697,14 +3699,21 @@ class BasicPercepts(nn.Module):
         holds = ((bank.span[:, None, :, 0] >= bank.where[..., :1]) & (bank.span[:, None, :, 1] <= bank.where[..., 1:])
                  & real[:, None])                                                      # [B, K, O]
         # A thing's reading is its own occurrence's alone, as a pixel's is.
-        things = [(b, int(bank.token[b, o])) for b, found in enumerate(bank.things or ()) for o, _ in found]
+        things = [(b, o) for b, found in enumerate(bank.things or ()) for o, _ in found]
         if things:
-            alone = torch.zeros(B, K, dtype=torch.bool, device=holds.device)
-            alone[tuple(torch.tensor(i, device=holds.device) for i in zip(*things))] = True
+            lanes_at, occurrences = (torch.tensor(i, device=holds.device) for i in zip(*things))
+            tokens = bank.token[lanes_at, occurrences]
+            address = lanes_at * (K + 1) + torch.where(tokens >= 0, tokens, K)
+            alone = torch.zeros(B * (K + 1), dtype=torch.bool, device=holds.device).scatter(
+                0, address, True).reshape(B, K + 1)[:, :K]
             holds = holds & ~alone[..., None]
-        readings = list(own.unbind(2))
-        for k in ((holds.sum(-1) > 1).any(0)).nonzero().flatten().tolist():
-            readings[k] = torch.maximum(readings[k], (events * holds[None, :, k, :, None].to(events)).amax(2))
+        # Fixed reading axes: the mask remains a device value through the
+        # recurrent scan. Never enumerate a data-dependent nonzero on host.
+        multiple = (holds.sum(-1) > 1).any(0)
+        readings = []
+        for k in range(K):
+            held = (events * holds[None, :, k, :, None].to(events)).amax(2)
+            readings.append(torch.where(multiple[k], torch.maximum(own[:, :, k], held), own[:, :, k]))
         lanes = torch.stack(readings, 2)
         if self.part_sigma:
             wide = (bank.where[..., 1] - bank.where[..., 0]) > self.span()              # [B, K]

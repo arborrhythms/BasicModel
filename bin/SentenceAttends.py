@@ -4110,15 +4110,13 @@ class Attends:
         history = rounds.history
         width = int(history.logits.shape[-1])
         names, _, first_tree, first_rev, act_col, width = self._round_operator_map(width)
-        actions = history.action[:n].detach().to('cpu').tolist()
-        pushes = history.push[:n].detach().to('cpu').tolist()
-        rules = history.rule[:n].detach().to('cpu').tolist()
         stages = getattr(rounds, 'stages', None)
+        columns = [history.action[:n], history.push[:n], history.rule[:n]]
         if stages is not None:
-            motor_actions = stages.actions[:n, :, 2].detach().to('cpu').tolist()
-            motor_failed = stages.failed[:n, :, 2].detach().to('cpu').tolist()
-        else:
-            motor_actions = motor_failed = None
+            columns += [stages.actions[:n, :, 2], stages.failed[:n, :, 2]]
+        block = torch.stack([column.to(dtype=torch.long) for column in columns]).detach().cpu().tolist()
+        actions, pushes, rules = block[:3]
+        motor_actions, motor_failed = block[3:] if stages is not None else (None, None)
         sentence_id = DebugTrace.next_round_sentence()
         lanes = len(actions[0]) if actions else 0
         rows = []

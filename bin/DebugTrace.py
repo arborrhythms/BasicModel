@@ -21,6 +21,8 @@ nothing when the hooks are off.
 """
 import csv
 import json
+from pathlib import Path
+import atexit
 from collections import Counter
 
 import torch
@@ -91,10 +93,14 @@ def read(path, event=None):
 
 
 def configure_round_csv(path):
-    """Open a buffered inter-sentence CSV operator log, or pass nothing to disable it.
+    """Open the always-on buffered inter-sentence CSV operator log.
     A new path truncates and writes the header; the same path keeps the open log."""
     global _csv_sink, _csv_path, _csv_buffer, _csv_sentence
     path = str(path).strip() if path is not None else ''
+    if not path:
+        from util import ProjectPaths
+        path = str(Path(ProjectPaths.OUTPUT_DIR) / 'rounds.csv')
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
     if path == (_csv_path or ''):
         return
     close_round_csv()
@@ -104,6 +110,7 @@ def configure_round_csv(path):
         _csv_buffer = []
         _csv_sentence = 0
         csv.writer(_csv_sink).writerow(ROUND_CSV_FIELDS)
+        _csv_sink.flush()
 
 
 def round_csv_on():
@@ -159,3 +166,6 @@ def operators_used(path, *, sentence=None):
             continue
         counts[row['operator']] += 1
     return counts
+
+
+atexit.register(close_round_csv)

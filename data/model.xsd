@@ -147,6 +147,8 @@
       <xs:element name="openingEverything" type="xs:boolean" minOccurs="0" default="true"/>
       <!-- Debug hooks: the one file that records what the model did. Absent or empty: off. -->
       <xs:element name="debugTrace" type="xs:string" minOccurs="0"/>
+      <xs:element name="debugRoundCsv" type="xs:string" minOccurs="0"/>
+      <xs:element name="napping" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="viterbiCredit" type="xs:boolean" minOccurs="0" default="true"/>
       <xs:element name="sigmaPiPredictors" type="xs:boolean" minOccurs="0" default="true"/>
       <xs:element name="composeTemperature" minOccurs="0" default="0">
@@ -786,6 +788,7 @@
       <xs:enumeration value="text"/>
       <xs:enumeration value="curriculum"/>
       <xs:enumeration value="inline"/>
+      <xs:enumeration value="xml"/>
       <!-- exact dependency-arithmetic / linear-constraint problems
            (bin/exact.py MathProblemGenerator; mathematical thinking spec 4). -->
       <xs:enumeration value="math"/>
@@ -840,6 +843,7 @@
       <xs:element name="conceptLessons" type="xs:string"/>
       <xs:element name="readingOrderLesson" type="xs:string"/>
       <xs:element name="dataset" type="datasetEnum"/>
+      <xs:element name="path" type="xs:string"/>
       <xs:element name="imageCorpus" type="xs:string" default="shapes" minOccurs="0"/>
       <xs:element name="numShards" type="xs:positiveInteger"/>
       <xs:element name="maxDocs" type="xs:positiveInteger"/>
@@ -900,6 +904,7 @@
        ═══════════════════════════════════════════════════════════════════ -->
   <xs:complexType name="trainingType">
     <xs:all>
+      <xs:element name="retainBrickLtm" type="xs:boolean" minOccurs="0"/>
       <!-- Refill bounded per-lane FIFOs across whole-sentence learning commits. -->
       <!-- Positive N admits up to N pages per lane under one weight version. -->
       <xs:element name="refillCommitEvery" type="xs:nonNegativeInteger" minOccurs="0" default="0"/>

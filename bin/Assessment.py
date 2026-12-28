@@ -1466,5 +1466,155 @@ def assess_mirror_interaction(model, **kwargs):
     return _assess_mirror_interaction(model, **kwargs)
 
 
+
+def emit_stage_xml(stage, out_dir, *, seed=None, count=16):
+    """Emit two disjoint, reproducible lesson sets with public sensory turns.
+
+    The seed varies presentations, never the partition or qualification bar.
+    Targets are serialized separately from the model-visible conversation.
+    """
+    import secrets
+    from itertools import islice
+    from xml.etree import ElementTree as ET
+    from SyntheticMath import STAGES, school_examples
+    from AgeChart import early_lessons, chart
+    seed = secrets.randbits(64) if seed is None else seed
+    if count < 1:
+        raise ValueError('count must be positive')
+    directory = Path(out_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    early = early_lessons('train')
+    if stage in early:
+        splits = {'train': early[stage][:count], 'test': early_lessons('heldout')[stage][:count]}
+    elif stage in STAGES:
+        splits = {split: school_examples(stage, split, seed, count, (32, 32, 1))
+                  for split in ('train', 'test')}
+    elif str(stage).startswith('stem-'):
+        from STEMCurriculum import stream
+        band = int(str(stage).removeprefix('stem-'))
+        splits = {split: [e.case for e in islice(stream(band, split, seed), count)]
+                  for split in ('train', 'test')}
+    else:
+        rows = {name: cases for _, name, cases in chart()}
+        if stage not in rows:
+            raise ValueError(f'unknown school stage {stage!r}')
+        # Rank distinct authored stimuli before partitioning, so a two-case
+        # stage always has a held-out item. Labels never select the split.
+        import hashlib
+        from AgeChart import Question, synthetic_chart
+        cases = list(rows[stage])
+        if stage == 'exclusive or':
+            cases = [Question(dict(text='exclusive or', scene=[
+                        [0, 0, 0, a * 255], [1, 0, 0, b * 255]]), str(a ^ b))
+                     for a in (0, 1) for b in (0, 1)]
+        if len(cases) == 1:
+            # Use the established developmental renderer's fresh cast for
+            # training and reserve the authored stimulus for assessment.
+            variants = dict((name, items) for _, name, items in synthetic_chart(seed))
+            cases.extend(variants[stage])
+        unique = {json.dumps([c.context, c.text, c.prompt], sort_keys=True): c for c in cases}
+        ordered = sorted(unique, key=lambda key: hashlib.sha256(key.encode()).digest())
+        cut = max(1, len(ordered) // 3)
+        splits = dict(test=[unique[key] for key in ordered[:cut]][:count],
+                      train=[unique[key] for key in ordered[cut:]][:count])
+
+    def stimulus(value):
+        if isinstance(value, str):
+            return dict(text=value)
+        item = dict(value)
+        if 'scalar' in item:
+            item['scene'] = [[0, 0, 0, round(float(item.pop('scalar')) * 255)]]
+        return item
+
+    def turns(case):
+        items = [stimulus(x) for x in (*case.context, case.text)]
+        if case.prompt is not None:
+            asked = dict(items[-1], text=case.prompt)
+            items.append(asked)
+        return items
+
+    def fingerprint(case):
+        return json.dumps(turns(case), sort_keys=True, separators=(',', ':'))
+
+    # Deduplicate on input alone. Filter collisions from the held-out set,
+    # never reclassify a training input as a test example.
+    training = {fingerprint(c): c for c in splits['train']}
+    testing = {fingerprint(c): c for c in splits['test'] if fingerprint(c) not in training}
+    if not training or not testing:
+        raise ValueError(f'{stage!r} cannot supply nonempty disjoint train and test stimuli')
+    paths = {}
+    for split, cases in (('train', training.values()), ('test', testing.values())):
+        root = ET.Element('WikiOracle', stage=str(stage), split=split, seed=str(seed))
+        for index, case in enumerate(cases):
+            episode = ET.SubElement(root, 'conversation', id=str(index))
+            items = turns(case)
+            for at, item in enumerate(items):
+                turn = ET.SubElement(episode, 'turn', trust='1.0')
+                ET.SubElement(turn, 'text').text = item['text']
+                if item.get('scene') is not None:
+                    ET.SubElement(turn, 'scene', shape='32 32 1').text = json.dumps(item['scene'])
+                if at == len(items)-1:
+                    answer = ET.SubElement(turn, 'target')
+                    if isinstance(case.answer, (int, float)):
+                        answer.set('type', 'number')
+                    answer.text = str(case.answer)
+        ET.indent(root)
+        paths[split] = directory / (split + '.xml')
+        ET.ElementTree(root).write(paths[split], encoding='utf-8', xml_declaration=True)
+    return paths
+
+
+def qualify_checkpoint(config_xml, checkpoint, test_xml):
+    """Score a freshly loaded student solely from public output and round CSV.
+
+    No target is passed to the student and no live training object is reused.
+    """
+    from tempfile import TemporaryDirectory
+    from xml.etree import ElementTree as ET
+    from Models import BaseModel
+    from data import Data, read_conversations
+    import DebugTrace
+    conversations = read_conversations(test_xml)
+    log = Path(test_xml).resolve().with_name('rounds.csv')
+    recipe = ET.parse(config_xml)
+    arch = recipe.find('architecture')
+    node = arch.find('debugRoundCsv')
+    if node is None:
+        node = ET.SubElement(arch, 'debugRoundCsv')
+    node.text = str(log)
+    records = []
+    # A private recipe overrides only the public log destination.
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / 'qualification.xml'
+        recipe.write(path)
+        data = Data()
+        data.loadXML(test_xml, targets=False)
+        student, _ = BaseModel.from_config(str(path), data=data)
+        try:
+            if not student.load_weights(str(checkpoint), require_match=True, resume_training=False):
+                raise ValueError(f'could not load checkpoint {checkpoint}')
+            student.eval()
+            for episode in conversations:
+                inputs = [{k: v for k, v in turn.items() if k != 'target'} for turn in episode]
+                outputs = student.conversation(inputs)
+                if len(outputs) != len(episode):
+                    raise ValueError('student returned an incomplete conversation')
+                for turn, returned in zip(episode, outputs, strict=True):
+                    if 'target' not in turn:
+                        continue
+                    expected = str(turn['target'])
+                    records.append(dict(expected=expected, returned=returned,
+                                        correct=returned == expected))
+        finally:
+            student.End()
+            DebugTrace.close_round_csv()
+    counts = dict(DebugTrace.operators_used(log))
+    passed = sum(row['correct'] for row in records)
+    return dict(passed=passed, total=len(records),
+                score=passed / len(records) if records else 0.,
+                qualified=bool(records) and bool(counts) and passed == len(records),
+                records=records, operators=counts, rounds_csv=str(log),
+                checkpoint=str(Path(checkpoint).resolve()))
+
 if __name__ == '__main__':
     main()

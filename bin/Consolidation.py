@@ -292,7 +292,7 @@ class Consolidation:
         return None
 
     @staticmethod
-    def _remembered(cs, ltm):
+    def _remembered(cs, ltm, start_row=None):
         """Read surviving M1 handles, including positioned WFF operands.
 
         Handles in the two stores are separate namespaces. Never apply the
@@ -302,7 +302,9 @@ class Consolidation:
         from FieldProjection import inventory, _point_seed
 
         parts = ltm.parts
-        parts.refresh_effective()
+        handles = (None if start_row is None else parts.occurrence_edges(
+            ltm.row_name(i) for i in range(start_row, len(ltm))))
+        parts.refresh_effective(handles=handles)
         concepts = {}
         rows = None
 
@@ -350,7 +352,7 @@ class Consolidation:
             concepts[name] = result
             return result
 
-        for handle in parts.indices().tolist():
+        for handle in (parts.indices().tolist() if handles is None else handles):
             left, right = parts.references(handle)
             plus = float(parts.effective_plus[handle])
             minus = float(parts.effective_minus[handle])
@@ -363,8 +365,13 @@ class Consolidation:
                     # The link records operand position. Its parent's
                     # evidence supplies polarity, including the paired row.
                     plus, minus = ltm.evidence_of(whole)
-                    for other in parts.parts(right):
-                        if other[0] != OCCURRENCE or ltm.places_of(other, right):
+                    siblings = ([(None, other) for other in parts.parts(right)] if handles is None
+                        else [(h, parts.references(h)[0]) for h in handles
+                              if parts.references(h)[1] == right])
+                    for sibling_handle, other in siblings:
+                        positioned = (ltm.places_of(other, right) if sibling_handle is None
+                                      else int(parts.position[sibling_handle]))
+                        if other[0] != OCCURRENCE or positioned:
                             continue
                         sibling = ltm.index_of_row(other[1])
                         if sibling is not None and torch.equal(ltm.slots[sibling], ltm.slots[whole]):
@@ -378,11 +385,11 @@ class Consolidation:
                 yield handle, a, b, plus, minus
 
     @torch.no_grad()
-    def _replay_memory(self, cs, store, ltm, stats, optimizer, limit, evidence_fn):
+    def _replay_memory(self, cs, store, ltm, stats, optimizer, limit, evidence_fn, start_row=None):
         """Train existing and new ladder reads from both retained lanes."""
         from Spaces import ConceptRowCapacityError
         targets = {}
-        for handle, a, b, plus, minus in self._remembered(cs, ltm):
+        for handle, a, b, plus, minus in self._remembered(cs, ltm, start_row):
             if evidence_fn is not None and not evidence_fn(handle):
                 stats['rejected'] += 1
                 continue
@@ -533,7 +540,7 @@ class Consolidation:
     @staticmethod
     @torch.inference_mode(False)
     @torch.no_grad()
-    def present_ltm(cs, ltm, batch_size, *, normalize_candidates=False):
+    def present_ltm(cs, ltm, batch_size, *, normalize_candidates=False, start_row=None):
         """One offline pass over primitive ideas and ordered relation pairs.
 
         Present a point as context and ask for its own activation (S0) or
@@ -542,6 +549,8 @@ class Consolidation:
         """
         from Memory import OCCURRENCE, SYMBOL
         counts = {'s0': 0, 's1': 0}
+        if start_row is not None and (ltm is None or not 0 <= start_row <= len(ltm)):
+            raise ValueError('start_row must be inside the current LTM')
         reader = getattr(cs, 'concept_expectation', None)
         if (reader is None or ltm is None or getattr(cs, '_online_learning_frozen', False)
                 or reader.width != ltm.slots.shape[-1]):
@@ -587,13 +596,15 @@ class Consolidation:
                     return cs.similarity_codebook.lookup_rows(seat)
 
         def presentations():
-            for index in range(len(ltm)):
+            for index in range(0 if start_row is None else start_row, len(ltm)):
                 if ltm.order_of_row(index) == 0:
                     point = ltm.slots[index]
                     yield 's0', point, point, (1., 0.)
             parts = ltm.parts
-            parts.refresh_effective()
-            for handle in parts.indices().tolist():
+            handles = (None if start_row is None else parts.occurrence_edges(
+                ltm.row_name(i) for i in range(start_row, len(ltm))))
+            parts.refresh_effective(handles=handles)
+            for handle in (parts.indices().tolist() if handles is None else handles):
                 source, target = map(endpoint, parts.references(handle))
                 pair = float(parts.effective_plus[handle]), float(parts.effective_minus[handle])
                 if source is not None and target is not None and max(pair) > 0:
@@ -653,6 +664,7 @@ class Consolidation:
         ltm_store=None,
         basis=None,
         clarify: bool = True,
+        start_row: Optional[int] = None,
     ) -> dict[str, int]:
         """Replay durable sentence relations during Sleep, or explicit maintenance requests without LTM."""
         self.last_clarifications = []
@@ -666,7 +678,7 @@ class Consolidation:
                 self._basis if basis is None else basis,
             )
         try:
-            return self._run_on_space_body(cs, optimizer=optimizer, evidence_fn=evidence_fn, max_repeats=max_repeats)
+            return self._run_on_space_body(cs, optimizer=optimizer, evidence_fn=evidence_fn, max_repeats=max_repeats, start_row=start_row)
         finally:
             self._clarify = prev_clarify
             if truth_layer is not None or ltm_store is not None or basis is not None:
@@ -679,6 +691,7 @@ class Consolidation:
         optimizer=None,
         evidence_fn: Optional[Callable[[int], bool]] = None,
         max_repeats: Optional[int] = None,
+        start_row: Optional[int] = None,
     ) -> dict[str, int]:
         pending = () if self._ltm_store is not None else cs.clear_pending_relations()
         stats = {"replayed": 0, "rejected": 0, "admitted": 0, "forgotten": 0}
@@ -716,7 +729,7 @@ class Consolidation:
         check_fn = self.verified if evidence_fn is None else evidence_fn
 
         if getattr(self._ltm_store, 'parts', None) is not None:
-            self._replay_memory(cs, store, self._ltm_store, stats, optimizer, limit, evidence_fn)
+            self._replay_memory(cs, store, self._ltm_store, stats, optimizer, limit, evidence_fn, start_row)
 
         for rel in pending:
             if not bool(check_fn(rel.row_handle)):
@@ -810,6 +823,9 @@ class Consolidation:
                             table.pi.value[entry].clamp_(min=1.0)
             else:
                 raise ValueError(f"unknown PendingRelation kind {rel.kind!r}")
+
+        if start_row is not None:
+            return stats
 
         for sigma in getattr(store, "orders", ()):
             if hasattr(sigma, "forget_zeroed"):

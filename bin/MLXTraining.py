@@ -752,6 +752,25 @@ def run(model, call):
             model._mlx_runtime = NativeRuntime()
         else:
             model._mlx_runtime = Runtime()
+    control = model.attention.control
+    stamp = tuple((id(flags), flags._version) for flags in
+                  (control.rule_available, control.tree_available))
+    cached = getattr(model, '_scan_operator_availability', None)
+    if cached is None or cached[0] != stamp:
+        availability = (tuple(control.enabled_tree_operators()),
+                        tuple(control.rule_available.detach().cpu().flatten().tolist()),
+                        tuple(control.tree_available.detach().cpu().flatten().tolist()))
+        model._scan_operator_availability = stamp, availability
+    else:
+        availability = cached[1]
+    runtime = model._mlx_runtime
+    if getattr(runtime, 'operator_availability', None) != availability:
+        if hasattr(runtime, 'methods'):
+            runtime.methods.clear()
+            runtime._admissions.clear()
+        if hasattr(runtime, 'key'):
+            runtime.key = None
+        runtime.operator_availability = availability
     policy = model.omission
     if policy._next_draw[:2] != (id(policy.rates), policy.rates._version):
         policy._next_draw = (id(policy.rates), policy.rates._version, bool(policy.rates.any()))
