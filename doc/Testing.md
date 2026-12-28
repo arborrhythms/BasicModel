@@ -22627,3 +22627,136 @@ outside_execute_s - prepare_s 0.858253
 prepare_s                     0.126870
 Total                         3.209892
 ```
+
+## One animal mind from the whole conditioning battery (2026-12-28)
+
+Base `cb4f9ef797`. Until now each protocol of the
+[conditioning battery](../bin/AnimusConditioning.py) made its own student, so
+no animal had been through more than one of them. Animus is now the special
+case among the Teacher's students: `Teacher.condition` trains one Animus
+through the battery that `Assessment.conditioning_battery` generates and
+saves it once. No age is asked of it and none is earned. `data/Animus.xml`
+is unchanged, and so are the age chart and every existing assessment.
+
+`PYTHONPATH=bin:test .venv/bin/python3 bin/Teacher.py --personality Animus --output output/animus`
+trains the battery over intensities. `--target`, `--gate` and
+`--teach-stages` are refused with that personality.
+
+What the battery now holds, each observed in training:
+
+- **Orienting.** Habituation and sensitization.
+- **CS-CR paradigms.** Acquisition, extinction with a rest and a probe for
+  spontaneous recovery, generalization, discrimination, second-order
+  conditioning, blocking, overshadowing, conditioned inhibition (A+, AB-)
+  and negative patterning (A+, B+, AB-). The last two are new.
+- **Reinforcement of a response.** Positive reinforcement, omission,
+  shaping, stimulus control, a chain, extinction of a paid response
+  (`operant-extinction`, new), and the schedules FR-1, FR-k, FI-k, VR and
+  VI (new). Every schedule is followed by as many presentations again with
+  nothing paid.
+- **Finding a way.** Approach, beacon and switch, of the scene alone.
+
+A stimulus is an intensity on the 32 by 32 map. On request
+(`--modalities intensity text` to `bin/AnimusConditioning.py`) each protocol
+but the last three is also given with a word in place of the intensity.
+What is paired with the word is still the strong intensity, so it is a word
+paired with a feeling, and the operant protocols show a lever with the word
+because a word has no place on the map to press. The report's `observed`
+table counts, by protocol and modality, the presentations that were paired,
+paid and unpaid.
+
+`Assessment.assess_conditioning` gives any student that learns locally the
+protocols a child's study shares with an animal's: habituation, acquisition,
+extinction and discrimination. It ran on the unaged `MM_early` student. It
+is not in the age chart.
+
+### Twelve-round measurement, both modalities
+
+The [full report](receipts/animus-battery-12.json) is one animal through all
+47 presentations of the battery (25 protocols, 22 of them also in words) on
+CPU with AMP and compilation off, one OMP and MKL thread, gamma 0.7 and
+k = 3. It took 421.8 s for 1836 protocol steps. All 47 held-out replays
+matched after reload in address, action and exact strength.
+
+Before, after and held out are response strengths for orienting and the
+CS-CR paradigms, single probe scores for the operant protocols and fractions
+of 12 successful episodes for the arenas, as in the table above.
+
+| Protocol | Modality | Before | After | Held out | Training emissions / steps | Reinforcers | Extinction drop |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| habituation | intensity | 0.0000 | 0.0000 | 0.0000 | 0/12 | — | — |
+| habituation | text | 0.0000 | 0.0000 | 0.0000 | 0/12 | — | — |
+| sensitization | intensity | 0.0000 | 0.0007 | 0.0005 | 12/25 | — | — |
+| sensitization | text | 0.0001 | 0.0002 | 0.0002 | 25/25 | — | — |
+| acquisition | intensity | 0.0018 | 0.0092 | 0.0061 | 24/24 | — | — |
+| acquisition | text | 0.0011 | 0.0021 | 0.0020 | 24/24 | — | — |
+| extinction | intensity | 0.0172 | 0.0242 | 0.0164 | 36/36 | — | -0.0001 |
+| extinction | text | 0.0031 | 0.0040 | 0.0040 | 36/36 | — | -0.0000 |
+| generalization | intensity | 0.0326 | 0.0394 | 0.0267 | 24/24 | — | — |
+| generalization | text | 0.0050 | 0.0059 | 0.0059 | 24/24 | — | — |
+| discrimination | intensity | 0.0470 | 0.0536 | 0.0365 | 36/36 | — | — |
+| discrimination | text | 0.0067 | 0.0078 | 0.0078 | 36/36 | — | — |
+| second-order | intensity | 0.0597 | 0.0662 | 0.0449 | 48/48 | — | — |
+| second-order | text | 0.0077 | 0.0085 | 0.0098 | 48/48 | — | — |
+| blocking | intensity | 0.0735 | 0.0856 | 0.0581 | 48/48 | — | — |
+| blocking | text | 0.0099 | 0.0115 | 0.0129 | 48/48 | — | — |
+| overshadowing | intensity | 0.0994 | 0.1050 | 0.0712 | 24/24 | — | — |
+| overshadowing | text | 0.0122 | 0.0130 | 0.0145 | 24/24 | — | — |
+| inhibition | intensity | 0.1166 | 0.1219 | 0.0849 | 36/36 | — | — |
+| inhibition | text | 0.0152 | 0.0161 | 0.0163 | 36/36 | — | — |
+| patterning | intensity | 0.1287 | 0.1391 | 0.0969 | 60/60 | — | — |
+| patterning | text | 0.0174 | 0.0190 | 0.0190 | 60/60 | — | — |
+| positive | intensity | 1.0000 | 1.0000 | 1.0000 | 12/12 | 3 | — |
+| positive | text | 1.0000 | 1.0000 | 1.0000 | 12/12 | 5 | — |
+| omission | intensity | 1.0000 | 1.0000 | 1.0000 | 23/24 | 8 | 0.0000 |
+| omission | text | 1.0000 | 1.0000 | 1.0000 | 24/24 | 8 | 0.0000 |
+| shaping | intensity | 1.0000 | 1.0000 | 1.0000 | 12/12 | 10 | — |
+| shaping | text | 1.0000 | 1.0000 | 1.0000 | 12/12 | 7 | — |
+| control | intensity | 0.5000 | 0.5000 | 0.5000 | 10/12 | 1 | — |
+| control | text | 0.5000 | 0.5000 | 0.5000 | 12/12 | 3 | — |
+| chain | intensity | 0.0000 | 0.0000 | 0.0000 | 15/16 | 0 | — |
+| chain | text | 0.0000 | 0.0000 | 0.0000 | 16/16 | 0 | — |
+| operant-extinction | intensity | 1.0000 | 1.0000 | 1.0000 | 21/24 | 3 | 0.0000 |
+| operant-extinction | text | 1.0000 | 1.0000 | 1.0000 | 24/24 | 3 | 0.0000 |
+| FR-1 | intensity | 1.0000 | 1.0000 | 1.0000 | 24/24 | 8 | 0.0000 |
+| FR-1 | text | 1.0000 | 1.0000 | 1.0000 | 23/24 | 3 | 0.0000 |
+| FR-k | intensity | 1.0000 | 1.0000 | 1.0000 | 23/24 | 0 | 0.0000 |
+| FR-k | text | 1.0000 | 1.0000 | 1.0000 | 24/24 | 2 | 0.0000 |
+| FI-k | intensity | 1.0000 | 1.0000 | 1.0000 | 20/24 | 3 | 0.0000 |
+| FI-k | text | 1.0000 | 1.0000 | 1.0000 | 24/24 | 4 | 0.0000 |
+| VR | intensity | 1.0000 | 1.0000 | 1.0000 | 23/24 | 1 | 0.0000 |
+| VR | text | 1.0000 | 1.0000 | 1.0000 | 24/24 | 2 | 0.0000 |
+| VI | intensity | 1.0000 | 1.0000 | 1.0000 | 19/24 | 2 | 0.0000 |
+| VI | text | 1.0000 | 1.0000 | 1.0000 | 23/24 | 2 | 0.0000 |
+| approach | intensity | 0.5833 | 0.4167 | 0.0833 | 43/43 | — | — |
+| beacon | intensity | 0.2500 | 0.1667 | 0.3333 | 16/16 | — | — |
+| switch | intensity | 0.0000 | 0.0000 | 0.0000 | 39/39 | — | — |
+
+What this does and does not show:
+
+- Every protocol was presented, paid and withheld as its paradigm says. That
+  is what the training now guarantees.
+- The animal's response to a stimulus rises through the whole battery, from
+  0 to about 0.14, whatever the paradigm. Nothing is extinguished (each
+  extinction drop is zero or slightly negative), the unpaired stimulus of
+  discrimination answers as the paired one, and blocking, inhibition and
+  patterning leave A, B and AB within a few parts in a hundred of each other.
+- By the operant suite the stroke already goes to the cue, so every schedule
+  starts at its ceiling and shows neither acquisition nor extinction. The
+  earlier measurement above, a fresh animal for each protocol, started them
+  at zero; `--isolated` still runs the battery that way and was not rerun
+  here at twelve rounds.
+- A word is answered about a seventh as strongly as an intensity and no more
+  selectively.
+- Generalization has no gradient: all seven held-out intensities from 49 to
+  145 answer with the same 0.0267, and the seven words with 0.0059 or
+  0.0060. The response follows the place, not the level shown there.
+- The chain is never completed: the first link was made on 4 of 12 trials
+  and the second on none. Its second link asks for a stroke to the right
+  while the cue stays up and to the left, so a stroke to the cue cannot make
+  it; the protocol needs its second cue moved.
+- Resistance to extinction by schedule is not measured. Responses in the 12
+  unpaid presentations were 2 after FR-1 and 2 to 5 after FR-k, FI-k, VR and
+  VI over intensity, but these are single runs with exploration noise on one
+  animal that met the schedules in turn, and the probe after extinction was
+  at ceiling for all of them.

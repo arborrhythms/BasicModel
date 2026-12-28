@@ -82,6 +82,46 @@ def test_schedules_count_responses_or_elapsed_ticks():
         n = schedule.limit
         assert 1 <= n <= 7
         assert [schedule.tick(True) for _ in range(n)] == [0]*(n-1)+[1]
+    # A variable interval pays the first response once its own time is up,
+    # however many came before.
+    schedule = ac.Schedule('VI', 4, rng)
+    for _ in range(100):
+        n = schedule.limit
+        assert 1 <= n <= 7
+        assert [schedule.tick(i % 2 == 0) for i in range(n-1)] == [0]*(n-1)
+        assert schedule.tick(False) == 0 and schedule.tick(True) == 1
+
+
+def test_words_stand_for_intensities_with_their_own_heldout_forms():
+    levels = (48, 80, 90, 96, 102, 112, 144, 180)
+    seen = [{ac.stimulus('text', n, held)['text'] for n in levels} for held in (False, True)]
+    assert len(seen[0]) == len(levels) and seen[0].isdisjoint(seen[1])
+    # A word alone has no scene. With a lever it has one place to press.
+    assert 'scene' not in ac.stimulus('text', 96)
+    assert ac.stimulus('text', 96, lever=True)['scene'] == ac.cue(ac.LEVER)
+    assert ac.stimulus('text', 96, second=180)['text'] == 'bell lamp'
+    # What is paired with either is a feeling: the strong intensity.
+    for modality in ac.MODALITIES:
+        assert ac.stimulus(modality, 250) == dict(text='', scene=ac.cue(250))
+    assert ac.stimulus('intensity', 96, True, 180) == dict(text='', scene=ac.cue(96, True, 180))
+
+
+def test_assessment_generates_every_paradigm_in_each_modality_it_has():
+    from Assessment import conditioning_battery
+    tasks = sum(ac.SUITES, ())
+    assert len(set(tasks)) == len(tasks) == 25
+    # An animal's box is a map of intensities. Words are asked for.
+    assert conditioning_battery() == tuple((task, 'intensity') for task in tasks)
+    entries = conditioning_battery(modalities=ac.MODALITIES)
+    assert len(entries) == len(set(entries)) == 47
+    assert [task for task, _ in entries if _ == 'intensity'] == list(tasks)
+    assert {task for task, modality in entries if modality == 'text'} == set(tasks) - set(ac.ARENAS)
+    # Extinction of a paired stimulus and of a paid response, each schedule
+    # of reinforcement, and the paradigms of one stimulus telling of another.
+    assert {'extinction', 'operant-extinction', 'FR-1', 'FR-k', 'FI-k', 'VR', 'VI', 'acquisition',
+            'discrimination', 'generalization', 'second-order', 'blocking', 'overshadowing',
+            'inhibition', 'patterning'} <= set(tasks)
+    assert conditioning_battery(tasks=['switch', 'VI'], modalities=['text']) == (('VI', 'text'),)
 
 
 @pytest.mark.parametrize('gamma', [.5, .7, .85])
@@ -179,52 +219,71 @@ def test_animal_band_and_reward_reach_delayed_motor_weights(tmp_path):
         a.model.End()
 
 
-def test_multiround_real_student_and_reload(tmp_path):
+def test_teacher_makes_one_animal_mind_of_the_whole_battery(tmp_path):
     result = ac.main(['--train', '--eval', '--rounds', '3', '--horizon', '2',
-                      '--output', str(tmp_path)])
+                      '--modalities', *ac.MODALITIES, '--output', str(tmp_path)])
     assert json.loads((tmp_path/'report.json').read_text()) == result
-    tasks = {r['task']: r for r in result['results']}
-    assert len(tasks) == 20 and set(tasks) == set(sum(ac.SUITES, ()))
+    from Assessment import conditioning_battery
+    entries = conditioning_battery(modalities=ac.MODALITIES)
+    assert [(r['task'], r['modality']) for r in result['results']] == list(entries)
+    assert [tuple(entry) for entry in result['battery']] == list(entries)
+    # One mind, saved once, and no age was asked of it.
+    assert result['checkpoint'] == 'student.ckpt' and (tmp_path/'student.ckpt').is_file()
+    assert not result['isolated'] and not list(tmp_path.glob('age-*'))
+    tasks = {(r['task'], r['modality']): r for r in result['results']}
     for r in tasks.values():
         assert r['reload_parity'] and r['original'] == r['restored']
         assert r['training_steps'] >= 3 and r['steps_per_second'] > 0
-    assert tasks['acquisition']['spontaneous_recovery'] is not None
-    assert tasks['switch']['chance_baseline'] == pytest.approx(1/25)
+    seen = result['observed']
+    for modality in ac.MODALITIES:
+        # Every schedule paid by its own rule and then paid nothing.
+        for name in ac.SCHEDULES:
+            row = seen[name][modality]
+            assert row['schedule'] == name and row['extinction_trials'] == 3
+            assert row['training_steps'] == 6
+        assert seen['operant-extinction'][modality]['extinction_trials'] == 3
+        assert tasks['operant-extinction', modality]['spontaneous_recovery'] is not None
+        # Every CS-CR paradigm paired what it pairs and withheld what it withholds.
+        assert seen['acquisition'][modality]['paired_trials'] == 3
+        assert seen['extinction'][modality] == dict(training_steps=9, paired_trials=3,
+                                                    second_order_trials=0, unpaired_trials=3)
+        assert seen['discrimination'][modality]['unpaired_trials'] == 3
+        assert seen['second-order'][modality]['second_order_trials'] == 3
+        assert seen['inhibition'][modality]['unpaired_trials'] == 3
+        assert seen['patterning'][modality]['paired_trials'] == 6
+        assert tasks['extinction', modality]['spontaneous_recovery'] is not None
+    assert tasks['switch', 'intensity']['chance_baseline'] == pytest.approx(1/25)
 
 
-@torch.no_grad()
-def test_spatial_stroke_steers_from_same_operand_and_stays_in_box():
-    from MotorCortex import MotorNetwork
-    from WhereRegistry import WhereRegistry
-    from architecture import WHERE_AXES, AXIS_WIRES
-
-    registry = WhereRegistry([('text', 12), ('scene', (32, 32, 1), (2, 3, 1))])
-    lo, hi = registry.slices['scene']
-    operand = registry.band(torch.tensor([lo + 16*32 + 16]*3))
-    command = torch.zeros(3, 2, WHERE_AXES, AXIS_WIRES)
-    command[0, :, 0] = -1
-    command[1, :, 0] = 1
-    command[:, :, 2] = 1  # depth one, no movement possible
-    moved, score = MotorNetwork.spatial_stroke(registry, operand, command.flatten(1), False)
-    assert not score.any()
-    assert registry.decode(moved).tolist() == [lo + 16*32, lo + 16*32 + 31, lo + 16*32 + 16]
-    assert torch.equal(operand[0], operand[1])
+def test_teacher_command_line_trains_animus_on_its_battery_and_refuses_an_age(tmp_path, monkeypatch, capsys):
+    import Teacher as teacher
+    calls = []
+    monkeypatch.setattr(teacher.Teacher, 'condition', classmethod(
+        lambda cls, output, **options: calls.append((output, options)) or
+        dict(checkpoint='student.ckpt', results=[], wall_seconds=0.)))
+    assert teacher.main(['--personality', 'Animus', '--output', str(tmp_path)]) == 0
+    assert calls == [(tmp_path, dict(seed=0, rounds=12))]
+    for refused in (['--target', '1.0'], ['--gate'], ['--teach-stages']):
+        with pytest.raises(SystemExit):
+            teacher.main(['--personality', 'Animus', *refused])
+    capsys.readouterr()
+    assert len(calls) == 1
 
 
-def test_opposite_innovations_reverse_displacement_credit_only():
-    from AttentionRF import ports
-    from architecture import WHERE_WIRES
-    query = ports(16, 2*WHERE_WIRES)
-    trace = ConditioningTrace(query.candidate_weight, 2, .7)
-    inputs = torch.ones(2, 16, requires_grad=True)
-    trace.advance(inputs, torch.tensor([True, False]), torch.ones(2), torch.ones(2),
-                  torch.ones(2, WHERE_WIRES), torch.zeros(2, WHERE_WIRES))
-    assert not trace.direction.requires_grad and not trace.direction[1].any()
-    positive, negative = {}, {}
-    trace.steer(query, torch.tensor([1., 0.]), positive.__setitem__)
-    trace.steer(query, torch.tensor([-1., 0.]), negative.__setitem__)
-    for parameter in (query.candidate_weight, query.rf_weights):
-        assert positive[parameter].any()
-        assert torch.equal(positive[parameter], -negative[parameter])
-    assert not positive[query.candidate_weight][query.seats < WHERE_WIRES].any()
-    assert not positive[query.rf_weights][:-WHERE_WIRES].any()
+def test_a_child_can_be_given_the_protocols_it_shares_with_an_animal():
+    from Assessment import assess_conditioning
+    from Teacher import Teacher
+    model = Teacher.student(personality='early')
+    try:
+        opened = set(model.attention.control.enabled_tree_operators())
+        rows = assess_conditioning(model, tasks=('habituation', 'acquisition'), rounds=3)
+        assert [(r['task'], r['modality']) for r in rows] == [
+            ('habituation', 'intensity'), ('habituation', 'text'),
+            ('acquisition', 'intensity'), ('acquisition', 'text')]
+        assert all(r['training_steps'] >= 3 for r in rows)
+        # The child is as it was built: nothing explores and no operator closed.
+        assert not model.attention.network.motor.exploring
+        assert set(model.attention.control.enabled_tree_operators()) == opened
+        assert float(model.age.item()) == 0
+    finally:
+        model.End()

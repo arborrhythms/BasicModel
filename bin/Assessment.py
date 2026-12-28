@@ -1254,6 +1254,36 @@ def _assess(args, cfg_path, root):
 
 
 @torch.no_grad()
+def conditioning_battery(*, tasks=None, modalities=None):
+    """The animal's battery: each conditioning protocol, as (protocol,
+    modality), in the order it is taught. Intensity alone unless words are
+    asked for as well (``modalities``).
+
+    Orienting, the CS-CR paradigms, reinforcement of a response under each
+    schedule and its extinction, then finding a way through a room. This
+    is at once what an animal mind is trained on (``Teacher.condition``)
+    and what it is measured by; no age is earned by it.
+    """
+    from AnimusConditioning import plan
+    return plan(tasks, modalities)
+
+
+def assess_conditioning(model, *, tasks=('habituation', 'acquisition', 'extinction', 'discrimination'),
+                        modalities=('intensity', 'text'), rounds=6, gamma=.7):
+    """The protocols a child's study shares with an animal's, on any student
+    that learns locally and has a motor path: looking less at what is
+    repeated (habituation), a word or an intensity paired with a feeling
+    (acquisition), its extinction, and telling two apart.
+
+    The student is trained by it, as by any lesson, and keeps what it
+    learned. It does not enter the age chart.
+    """
+    from AnimusConditioning import Animal, present
+    animal = Animal(None, gamma, model=model, explore=False)
+    return [present(animal, task, modality, rounds, 2, 2, 0)
+            for task, modality in conditioning_battery(tasks=tasks, modalities=modalities)]
+
+
 def assess_parthood(critic):
     """Freeze the chooser on the other branch. Include both structural controls."""
     from ParthoodLesson import ACTIONS, audit, branch, episode

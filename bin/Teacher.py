@@ -402,6 +402,19 @@ class Teacher:
                 open_assessed_operators(language, float(age))
         return model
 
+    @classmethod
+    def condition(cls, output, **options):
+        """Produce an animal mind: one Animus trained through the battery
+        the assessment generates (``Assessment.conditioning_battery``),
+        saved as ``student.ckpt`` in ``output`` with its report.
+
+        The special case among the students: it is not educated to an age
+        and no age gates it. ``options`` are the battery's (rounds, horizon,
+        k, seed, gamma, tasks, modalities, isolated).
+        """
+        from AnimusConditioning import battery
+        return battery(Path(output), **options)
+
     def __init__(
         self,
         data,
@@ -2425,6 +2438,16 @@ def main(argv=None):
     if age_run and (args.resume_course or args.reading or args.cut_only or args.smoke or args.teach_stages or
                     (args.gate and args.resume_early)):
         parser.error('incompatible course or resume options for age training')
+    if args.model is None and str(args.personality).strip().lower() == 'animus':
+        # The special case: an animal mind is made by its battery, to no age.
+        if age_run or args.teach_stages or args.reading or args.cut_only or args.smoke or args.resume_course:
+            parser.error('Animus is trained on its conditioning battery, not to an age or a course')
+        given = args.rounds != parser.get_default('rounds')
+        report = Teacher.condition(args.output or ROOT/'output/animus', seed=args.seed,
+                                   rounds=args.rounds if given else 12)
+        print(json.dumps(dict(checkpoint=report['checkpoint'], protocols=len(report['results']),
+                              wall_seconds=report['wall_seconds'])))
+        return 0
     if args.model is None and args.personality is not None:
         args.model = Teacher.personality_config(args.personality)
     if args.model is None:
