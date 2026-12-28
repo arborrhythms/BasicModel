@@ -895,18 +895,43 @@ class ConditioningTrace:
         self.gamma = gamma
         self.z = weight.new_zeros(batch, weight.size(1))
         self.selection = weight.new_zeros(batch)
+        from architecture import WHERE_WIRES
+        # Key by physical output and input, so publication cannot redirect
+        # outstanding eligibility to a different synapse.
+        self.direction = weight.new_zeros(batch, WHERE_WIRES, weight.size(1))
 
     @torch.no_grad()
     def reset(self, ended):
         mask = torch.as_tensor(ended, device=self.z.device, dtype=torch.bool)
         self.z.masked_fill_(mask[:, None], 0.)
         self.selection.masked_fill_(mask, 0.)
+        self.direction.masked_fill_(mask[:, None, None], 0.)
 
     @torch.no_grad()
-    def advance(self, source, available, pressure, alignment):
+    def advance(self, source, available, pressure, alignment, score=None, displacement=None):
         local = source / source.square().sum(1, keepdim=True).clamp_min(1.e-6)
         self.z.mul_(self.gamma).add_(local * available[:, None])
         self.selection.mul_(self.gamma).add_(pressure * (1-alignment) * available)
+        self.direction.mul_(self.gamma)
+        if score is not None:
+            # Gaussian score at the axis command, through the query tanh.
+            slope = score * (1 - displacement.square())
+            slope = slope * (available & (pressure > 0))[:, None]
+            self.direction.add_(slope[:, :, None] * local[:, None, :])
+
+    def steer(self, query, error, submit):
+        """Project reward-weighted eligibility onto current Ports connectivity."""
+        change = (self.direction * error[:, None, None]).mean(0)
+        first = len(query.rf_indices) - len(change)
+        idx = query.seats - first
+        wide = change.index_select(0, idx.clamp_min(0)) * (idx >= 0)[:, None]
+        submit(query.candidate_weight, wide)
+        inputs = query.rf_indices[first:]
+        local = change.gather(1, inputs.clamp_min(0)).masked_fill(inputs < 0, 0.)
+        sparse = torch.zeros_like(query.rf_weights)
+        sparse[first:] = local
+        sparse.index_fill_(0, query.seats, 0.)
+        submit(query.rf_weights, sparse)
 
 
 class LocalLearningSession(LocalTrainingStep):
@@ -926,11 +951,15 @@ class LocalLearningSession(LocalTrainingStep):
         self._o0_active_cols = None
         self.bind(model)
 
-    def begin_conditioning(self, gamma, batch=1):
+    def begin_conditioning(self, gamma, batch=1, *, explore=True):
         network = self.model.attention.network
         if not self.model.no_backprop or not network.sigma_pi_critic:
             raise ValueError('conditioning requires local learning and the Sigma/Pi cost critic')
         self.conditioning = ConditioningTrace(network.motor.drive.candidate_weight, batch, gamma)
+        if explore:
+            network.motor.enable_exploration()
+        else:
+            network.motor.exploring = False
 
     @torch.no_grad()
     def reinforce(self, error):
@@ -947,6 +976,9 @@ class LocalLearningSession(LocalTrainingStep):
         self.clear()
         self.q(drive.candidate_weight, (trace.z * error[:, None]).mean(0, keepdim=True))
         self.q(motor.select_bias, (trace.selection * error).mean().reshape_as(motor.select_bias))
+        summit = self.model.attention.network.motor
+        if summit.exploring:
+            trace.steer(summit.query, error, self.q)
         self.commit()
 
     def bind(self, model):
