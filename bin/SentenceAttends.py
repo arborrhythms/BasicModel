@@ -4058,6 +4058,98 @@ class Attends:
         where = torch.where(self._painted[3][:, None, None] > 0, painted[2], self._held[2])
         return ids, activity, where
 
+    def _round_operator_map(self, width):
+        """Map compose-round action columns to operator names matching Proprioception.operator_slots."""
+        control = getattr(getattr(self.model, 'attention', None), 'control', None)
+        chooser = getattr(self.walk, 'chooser', None)
+        rule_names = tuple(getattr(control, 'rule_names', ())) if control is not None else ()
+        names = ['look', 'done']
+        if chooser is not None:
+            names.extend(getattr(chooser, 'fragment_kinds', ()))
+            if getattr(control, '_compose_binary_availability', None) is not None:
+                for col in getattr(chooser, '_rule_menu_columns', ()).tolist():
+                    names.append(rule_names[col] if 0 <= col < len(rule_names) else f'rule_{col}')
+            push_cols = getattr(chooser, '_push_menu_column', None)
+            first_push = len(names)
+            if push_cols is not None and push_cols.numel():
+                names.append(getattr(control, 'ENQUEUE_OPERATOR', 'enqueue'))
+            first_tree = len(names)
+            tree_cols = getattr(chooser, '_tree_menu_columns', None)
+            tree_ops = tuple(getattr(control, 'TREE_OPERATORS', ())) if control is not None else ()
+            if tree_cols is not None and tree_cols.numel():
+                for idx, col in enumerate(tree_cols.tolist()):
+                    if idx < len(tree_ops):
+                        names.append(tree_ops[idx])
+                    elif 0 <= col < len(rule_names):
+                        names.append(rule_names[col])
+                    else:
+                        names.append(f'tree_{idx}')
+            first_rev = len(names)
+            rev_cols = getattr(chooser, '_reverse_menu_columns', None)
+            if getattr(self.model, 'round_reverse_rules', False) and rev_cols is not None and rev_cols.numel():
+                rev_ops = tuple(getattr(control, 'generate_operators', ())) if control is not None else ()
+                for idx, col in enumerate(rev_cols.tolist()):
+                    if idx < len(rev_ops):
+                        names.append(rev_ops[idx])
+                    elif 0 <= col < len(rule_names):
+                        names.append(rule_names[col])
+                    else:
+                        names.append(f'rev_{idx}')
+        else:
+            first_push = first_tree = first_rev = len(names)
+            tree_ops = ()
+        act_col = (first_tree + tree_ops.index('act')) if 'act' in tree_ops else -1
+        return names, first_push, first_tree, first_rev, act_col, width
+
+    def _log_round_csv(self):
+        """Buffer this sentence's per-timestep operator rows and flush once at sentence end."""
+        rounds = self._compose_rounds
+        n = int(self._round_count)
+        if rounds is None or n <= 0:
+            return
+        history = rounds.history
+        width = int(history.logits.shape[-1])
+        names, _, first_tree, first_rev, act_col, width = self._round_operator_map(width)
+        actions = history.action[:n].detach().to('cpu').tolist()
+        pushes = history.push[:n].detach().to('cpu').tolist()
+        rules = history.rule[:n].detach().to('cpu').tolist()
+        stages = getattr(rounds, 'stages', None)
+        if stages is not None:
+            motor_actions = stages.actions[:n, :, 2].detach().to('cpu').tolist()
+            motor_failed = stages.failed[:n, :, 2].detach().to('cpu').tolist()
+        else:
+            motor_actions = motor_failed = None
+        sentence_id = DebugTrace.next_round_sentence()
+        lanes = len(actions[0]) if actions else 0
+        rows = []
+        for lane in range(lanes):
+            for step in range(n):
+                action = int(actions[step][lane])
+                if action < 0:
+                    continue
+                if action == width:
+                    op_name = 'idle'
+                elif action < len(names):
+                    op_name = names[action]
+                else:
+                    op_name = f'op_{action}'
+                tree_idx = action - first_tree if first_tree <= action < first_rev else -1
+                rev_idx = action - first_rev if first_rev <= action < width else -1
+                push_flag = 1 if pushes[step][lane] else 0
+                rule_idx = int(rules[step][lane])
+                motor_flag = (
+                    1
+                    if motor_actions is not None and act_col >= 0
+                    and int(motor_actions[step][lane]) == act_col
+                    and not motor_failed[step][lane]
+                    else 0
+                )
+                done_flag = 1 if action == 1 else 0
+                rows.append((sentence_id, lane, step, op_name, push_flag, motor_flag, rule_idx, tree_idx, rev_idx, done_flag))
+        if rows:
+            DebugTrace.buffer_round_rows(rows)
+            DebugTrace.flush_round_csv()
+
     def end(self):
         """Close the path's looks: with the unit delay, its kept field is
         written into the delay; what STM holds of the looks is kept for the
@@ -4085,6 +4177,8 @@ class Attends:
         self.done_field = None
         if s is not None and self._stack is not None:
             self._held = STMChunks.held_percepts(self._stack())
+        if DebugTrace.round_csv_on() and self._compose_rounds is not None and self._round_count > 0:
+            self._log_round_csv()
         return self.reading()
 
     def _opening_primed(self, model, owner, B, held):

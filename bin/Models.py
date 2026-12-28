@@ -17991,6 +17991,9 @@ class BasicModel(BaseModel):
         self.sentences_per_brick = int(TheXMLConfig.get("architecture.training.sentencesPerBrick", default=1))
         import DebugTrace
         DebugTrace.configure(TheXMLConfig.get("architecture.debugTrace", default=None))
+        round_csv = TheXMLConfig.get("architecture.debugRoundCsv", default=None)
+        if round_csv:
+            DebugTrace.configure_round_csv(round_csv)
         from SensoryField import permeability
         self.sensory_cortex = int(TheXMLConfig.get("architecture.sensoryCortex", default=64))
         if self.sensory_cortex < 1:

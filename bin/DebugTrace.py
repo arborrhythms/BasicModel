@@ -19,7 +19,9 @@ captured, no guard is placed on this module's state and no graph breaks.
 Values become plain Python only inside ``write``, so a hook site computes
 nothing when the hooks are off.
 """
+import csv
 import json
+from collections import Counter
 
 import torch
 from torch.fx.experimental.proxy_tensor import get_proxy_mode
@@ -29,6 +31,12 @@ from torch.fx.experimental.proxy_tensor import get_proxy_mode
 timing = None
 _sink = None
 _path = None
+
+ROUND_CSV_FIELDS = ('sentence', 'lane', 'step', 'operator', 'push', 'motor', 'rule', 'tree', 'reverse', 'done')
+_csv_sink = None
+_csv_path = None
+_csv_buffer = []
+_csv_sentence = 0
 
 
 def configure(path):
@@ -80,3 +88,74 @@ def read(path, event=None):
     with open(path) as source:
         lines = [json.loads(line) for line in source if line.strip()]
     return lines if event is None else [line for line in lines if line['event'] == event]
+
+
+def configure_round_csv(path):
+    """Open a buffered inter-sentence CSV operator log, or pass nothing to disable it.
+    A new path truncates and writes the header; the same path keeps the open log."""
+    global _csv_sink, _csv_path, _csv_buffer, _csv_sentence
+    path = str(path).strip() if path is not None else ''
+    if path == (_csv_path or ''):
+        return
+    close_round_csv()
+    if path:
+        _csv_sink = open(path, 'w', newline='')
+        _csv_path = path
+        _csv_buffer = []
+        _csv_sentence = 0
+        csv.writer(_csv_sink).writerow(ROUND_CSV_FIELDS)
+
+
+def round_csv_on():
+    if torch.compiler.is_compiling() or _csv_sink is None:
+        return False
+    return get_proxy_mode() is None
+
+
+def next_round_sentence():
+    """Return the 0-based sentence index for the next buffered block and advance it."""
+    global _csv_sentence
+    index = _csv_sentence
+    _csv_sentence += 1
+    return index
+
+
+def buffer_round_rows(rows):
+    """Append per-timestep round tuples to the in-memory inter-sentence buffer."""
+    _csv_buffer.extend(rows)
+
+
+def flush_round_csv():
+    """Write all buffered per-timestep rows once at the inter-sentence boundary."""
+    if _csv_sink is None or not _csv_buffer:
+        return
+    csv.writer(_csv_sink).writerows(_csv_buffer)
+    _csv_buffer.clear()
+    _csv_sink.flush()
+
+
+def close_round_csv():
+    """Flush pending rows, close the CSV sink, and reset buffer state."""
+    global _csv_sink, _csv_path, _csv_buffer, _csv_sentence
+    if _csv_sink is not None:
+        flush_round_csv()
+        _csv_sink.close()
+    _csv_sink = _csv_path = None
+    _csv_buffer = []
+    _csv_sentence = 0
+
+
+def read_round_csv(path):
+    """Read all rows from a round CSV file as dicts."""
+    with open(path, newline='') as source:
+        return list(csv.DictReader(source))
+
+
+def operators_used(path, *, sentence=None):
+    """Count operator occurrences logged in a round CSV file (optionally for one sentence)."""
+    counts = Counter()
+    for row in read_round_csv(path):
+        if sentence is not None and int(row['sentence']) != int(sentence):
+            continue
+        counts[row['operator']] += 1
+    return counts
