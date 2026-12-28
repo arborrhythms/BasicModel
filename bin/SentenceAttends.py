@@ -1674,6 +1674,16 @@ class Attends:
                 chain = ClosedChain.empty(inputs.current, cap, B_init * segments,
                                           inputs.current.size(1), grammar[2][0][STMChunks.ROWS].size(1))
                 viterbi_carry = viterbi_carry._replace(chain=chain)
+        nap = None
+        if (self.model.napping and self.model.training and self.model._sentence_training
+                and session is not None and session.active
+                and not getattr(s.owner, '_online_learning_frozen', False)):
+            from Sleep import WithinBrickNap
+            self.model._last_nap_receipt = inputs.current.new_zeros(B_init, 2)
+            nap = WithinBrickNap(s.owner, session, self.model._last_nap_receipt)
+            nap_trust = getattr(self.model, '_brick_nap_trust', None)
+            if nap_trust is None:
+                nap_trust = inputs.current.new_full((B_init, 1), s.owner._incoming_trust_multiplier())
         receipts = tree_map(lambda t: t.new_zeros((budget, *t.shape)), report)
         initial = (rounds, inputs, (walk.accepted, walk.descended, walk.values), grammar, receipts,
                    None if s.forecasts is None else inputs.memory.new_zeros(
@@ -2289,8 +2299,17 @@ class Attends:
                     torch.where(inverse_flags[0, rule].bool(), node, -1), inverse_flags[1, rule])
                 viterbi_carry = viterbi_carry._replace(chain=chain)
             canvas = buffer.painted
+            nap_tree = grammar[2][0] if nap is not None else None
             rounds, inputs, grammar, slots, buffer, stream_carry, next_live = rollover(
                 rounds, inputs, grammar, slots, buffer, stream_carry)
+            if nap is not None:
+                if stream_carry is not None:
+                    finished_nap = stream_carry[1] > loop_state[-1][1]
+                    trust_nap = nap_trust.gather(1, loop_state[-1][0][:, None].clamp_max(nap_trust.size(1)-1))[:, 0]
+                else:
+                    finished_nap = active & rounds.closed
+                    trust_nap = nap_trust[:, 0]
+                nap.close(nap_tree, finished_nap, trust_nap)
             if stream_carry is not None:
                 reset = stream_carry[0] != loop_state[-1][0]
                 if stream_plan.document_end is not None and pool_carry is not None:

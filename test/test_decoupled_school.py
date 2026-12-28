@@ -124,6 +124,8 @@ def test_qualification_only_reads_outputs_and_csv(tmp_path, monkeypatch):
             return True
         def eval(self):
             events.append('eval')
+        def conversations(self, episodes, *, batch_size):
+            return [self.conversation(turns) for turns in episodes]
         def conversation(self, turns):
             assert all('target' not in turn for turn in turns)
             DebugTrace.buffer_round_rows([(len(events), 0, 0, 'look', 0, 0, -1, -1, -1, 0)])
@@ -151,6 +153,8 @@ def test_school_lifecycle_uses_only_public_training_api(tmp_path, monkeypatch):
     events = []
     class Student:
         __slots__ = ()
+        def configure_stage(self, path):
+            events.append('configure')
         def getOptimizer(self):
             return 'optimizer'
         def runEpoch(self, **kw):
@@ -168,26 +172,29 @@ def test_school_lifecycle_uses_only_public_training_api(tmp_path, monkeypatch):
         assert data.has_supervised_outputs
         return Student(), {}
     monkeypatch.setattr(BaseModel, 'from_config', build)
-    def qualify(config, checkpoint, test):
+    def qualify(config, checkpoint, suites, *, batch_size):
         assert Path(checkpoint).read_text() == 'checkpoint'
         events.append('qualify')
-        return dict(qualified=False, checkpoint=str(checkpoint), score=0., operators={})
-    monkeypatch.setattr(Assessment, 'qualify_checkpoint', qualify)
+        return {stage: dict(qualified=False, checkpoint=str(checkpoint), score=0., operators={})
+                for stage in suites}
+    monkeypatch.setattr(Assessment, 'qualify_suites', qualify)
     report = Teacher.school(config, tmp_path/'school', student_type='tiny',
                             stages=['one word'], epochs=1, batch_size=3)
-    assert events == ['train', 'save', 'end', 'qualify']
+    assert events == ['configure', 'train', 'save', 'qualify', 'end']
     directory = tmp_path/'school/tiny'
     assert json.loads((directory/'report.json').read_text()) == report
     assert (directory/'stages/one-word/test.xml').is_file()
 
 
-@pytest.mark.parametrize("scene", [False, True, "image-only"])
-def test_supervised_run_epoch_uses_sentence_replay_on_scan_cpu(tmp_path, monkeypatch, scene):
+@pytest.mark.parametrize("scene, trust", [(False, .25), (False, 1.), (True, .5), ("image-only", 1.)])
+def test_supervised_run_epoch_uses_sentence_replay_on_scan_cpu(tmp_path, monkeypatch, scene, trust):
     from test_compiled_word_chunk import _tiny_canonical_model
     from MLXTraining import ReferenceScan
     import NativeScan
     data = xml_dataset(tmp_path/'train.xml', [('c', 'a'), ('d', 'b')])
     tree = ET.parse(tmp_path/'train.xml')
+    for turn in tree.findall('.//turn'):
+        turn.set('trust', str(trust))
     for episode in tree.findall('conversation'):
         turn = episode.find('turn')
         turn.remove(turn.find('target'))
@@ -221,6 +228,7 @@ def test_supervised_run_epoch_uses_sentence_replay_on_scan_cpu(tmp_path, monkeyp
         runtimes.append(result)
         return result
     monkeypatch.setattr(NativeScan, 'NativeRuntime', runtime)
+    monkeypatch.setattr(model, 'nap', lambda **kwargs: pytest.fail('host nap during compiled training'))
     try:
         assert model.retain_brick_ltm
         model.runEpoch(optimizer=model.getOptimizer(), batchSize=3, max_batches=2)
@@ -228,7 +236,8 @@ def test_supervised_run_epoch_uses_sentence_replay_on_scan_cpu(tmp_path, monkeyp
         assert model._last_stream_completed == ([0, 1, 1] if scene else [0, 2, 2])
         assert set(resolved) == {1, 3}
         assert model._last_answer_mask.tolist() == [False, True, True]
-        assert model._nap_row_end == len(model.symbolSpace.ltm_store)
+        assert model._last_nap_receipt[:, 0].tolist() == model._last_stream_completed
+        torch.testing.assert_close(model._last_nap_receipt[:, 1], model._last_nap_receipt[:, 0] * trust)
         assert DebugTrace.read_round_csv(model.round_csv_path)
     finally:
         model.End()
@@ -249,7 +258,7 @@ def test_real_school_checkpoint_can_be_qualified_without_training_object(tmp_pat
                             stages=['one word'], epochs=1, batch_size=2, count=1)
     assert len(report['stages']) == 1
     receipt = report['stages'][0]
-    assert receipt['total'] == 1 and receipt['operators']
+    assert receipt['total'] == 2 and receipt['operators']
     assert Path(receipt['checkpoint']).is_file()
     assert Path(receipt['rounds_csv']).is_file()
 
@@ -396,31 +405,36 @@ def test_school_stage_menus_and_spiral_rehearsal(tmp_path, monkeypatch):
     from Teacher import Teacher
     config = tmp_path/'base.xml'
     config.write_text('<model><architecture/><SymbolSpace><language/></SymbolSpace></model>')
-    menus, volumes, loads = [], [], []
+    menus, volumes, builds, optimizers = [], [], [], []
     class Student:
         __slots__ = ()
-        def getOptimizer(self): return None
-        def runEpoch(self, **kwargs): pass
+        def getOptimizer(self):
+            optimizers.append('optimizer')
+            return optimizers
+        def configure_stage(self, path):
+            root = ET.parse(path)
+            menus.append(set(root.findtext('SymbolSpace/language/rulesAvailable').split()))
+            volumes.append(len(read_conversations(root.findtext('architecture/data/path'))))
+        def runEpoch(self, **kwargs):
+            assert kwargs['optimizer'] is optimizers
         def save_weights(self, path): Path(path).write_text('checkpoint')
-        def load_weights(self, path, **kwargs):
-            loads.append(kwargs)
-            return True
         def End(self): pass
     def build(path, data):
-        root = ET.parse(path)
-        menus.append(set(root.findtext('SymbolSpace/language/rulesAvailable').split()))
-        volumes.append(len(read_conversations(root.findtext('architecture/data/path'))))
+        builds.append(path)
         return Student(), {}
     monkeypatch.setattr(BaseModel, 'from_config', build)
-    def qualify(config, checkpoint, test):
-        return dict(qualified=True, checkpoint=str(checkpoint), score=1., operators={'look': 1})
-    monkeypatch.setattr(Assessment, 'qualify_checkpoint', qualify)
+    def qualify(config, checkpoint, suites, *, batch_size):
+        return {stage: dict(qualified=True, checkpoint=str(checkpoint), score=1., operators={'look': 1})
+                for stage in suites}
+    monkeypatch.setattr(Assessment, 'qualify_suites', qualify)
     from AgeChart import chart
     stages = [name for age, name, _ in chart() if age <= 1.]
     report = Teacher.school(config, tmp_path/'school', stages=stages, epochs=1, count=8)
     assert all(menu == set(Assessment.stage_operators(stage)) for menu, stage in zip(menus, stages))
-    assert all(a < b for a, b in zip(volumes, volumes[1:]))
-    assert loads == [dict(require_match=True, resume_training=False)] * (len(stages) - 1)
+    assert all(a <= b for a, b in zip(volumes, volumes[1:]))
+    assert volumes[-1] > volumes[0]
+    assert all(volume % 48 == 0 for volume in volumes)
+    assert len(builds) == len(optimizers) == 1
     assert report['achieved_age'] == 1.
     assert len(report['stages'][-1]['retention']) == len(stages) - 1
 
@@ -457,16 +471,18 @@ def test_school_failed_extension_keeps_certified_student(tmp_path, monkeypatch):
     config.write_text('<model><architecture/><SymbolSpace><language/></SymbolSpace></model>')
     class Student:
         __slots__ = ()
+        def configure_stage(self, path): pass
         def getOptimizer(self): return None
         def runEpoch(self, **kwargs): pass
         def save_weights(self, path): Path(path).write_text('checkpoint')
         def load_weights(self, path, **kwargs): return True
         def End(self): pass
     monkeypatch.setattr(BaseModel, 'from_config', lambda *args, **kwargs: (Student(), {}))
-    def qualify(config, checkpoint, test):
-        return dict(qualified='retention' not in Path(test).parts,
+    def qualify(config, checkpoint, suites, *, batch_size):
+        return {stage: dict(qualified='retention' not in Path(test).parts,
                     checkpoint=str(checkpoint), score=1., operators={'look': 1})
-    monkeypatch.setattr(Assessment, 'qualify_checkpoint', qualify)
+                for stage, test in suites.items()}
+    monkeypatch.setattr(Assessment, 'qualify_suites', qualify)
     report = Teacher.school(config, tmp_path/'school',
         stages=['s1_dequeue', 's1_remember'], epochs=1, count=8)
     assert report['achieved_age'] == .54
@@ -571,6 +587,8 @@ def test_system1_qualification_checks_declarative_menu_and_csv(
         def load_weights(self, *args, **kwargs): return True
         def eval(self): pass
         def End(self): pass
+        def conversations(self, episodes, *, batch_size):
+            return [self.conversation(turns) for turns in episodes]
         def conversation(self, turns):
             assert all('target' not in turn for turn in turns)
             DebugTrace.buffer_round_rows([(0, 0, 0, operation, 1, 0, -1, -1, -1, 0)])
@@ -634,3 +652,169 @@ def test_system1_sign_keeps_its_mapping_across_spatial_splits(tmp_path):
             ('flash', 'glow'), ('stripe', 'shade')}
         for episode in episodes:
             assert episode[0]['scene'] != episode[-1]['scene']
+
+
+def test_school_corpus_cache_reuses_verified_full_batches(tmp_path, monkeypatch):
+    paths = Assessment.generate_corpus(tmp_path, stages=['one word', 's1_visualize'], count=5, batch_size=3)
+    before = {path: (path.read_bytes(), path.stat().st_mtime_ns)
+              for pair in paths.values() for path in pair.values()}
+    for pair in paths.values():
+        assert len(read_conversations(pair['train'])) >= 6
+        assert len(read_conversations(pair['train'])) % 3 == 0
+        def inputs(path):
+            return {json.dumps([{k: v for k, v in turn.items() if k != 'target'}
+                               for turn in episode], sort_keys=True) for episode in read_conversations(path)}
+        assert inputs(pair['train']).isdisjoint(inputs(pair['test']))
+    monkeypatch.setattr(Assessment, 'emit_stage_xml', lambda *a, **k: pytest.fail('regenerated cached corpus'))
+    assert Assessment.generate_corpus(tmp_path, stages=list(paths), count=5, batch_size=3) == paths
+    assert all((path.read_bytes(), path.stat().st_mtime_ns) == value for path, value in before.items())
+    paths['one word']['train'].write_text('changed')
+    with pytest.raises(ValueError, match='hash mismatch'):
+        Assessment.generate_corpus(tmp_path, stages=['one word'], count=5, batch_size=3)
+
+
+def test_multi_suite_qualification_loads_checkpoint_once(tmp_path, monkeypatch):
+    from Models import BaseModel
+    suites = {stage: Assessment.emit_stage_xml(stage, tmp_path/stage, count=2)['test']
+              for stage in ('one word', 's1_visualize')}
+    config = tmp_path/'config.xml'
+    config.write_text('<model><architecture/></model>')
+    calls = []
+    class Student:
+        def load_weights(self, path, **kwargs):
+            assert kwargs == dict(require_match=True, resume_training=False)
+            calls.append('load')
+            return True
+        def eval(self): pass
+        def conversations(self, episodes, *, batch_size):
+            assert batch_size == 7
+            assert all('target' not in turn for episode in episodes for turn in episode)
+            calls.append('batch')
+            DebugTrace.buffer_round_rows([(0, 0, 0, 'look', 1, 0, -1, -1, -1, 0)])
+            return [['wrong'] * len(episode) for episode in episodes]
+        def nap(self, *a, **k): pytest.fail('evaluation consolidated')
+        def End(self): calls.append('end')
+    def build(*args, **kwargs):
+        calls.append('build')
+        return Student(), {}
+    monkeypatch.setattr(BaseModel, 'from_config', build)
+    reports = Assessment.qualify_suites(config, tmp_path/'opaque.ckpt', suites, batch_size=7)
+    assert set(reports) == set(suites)
+    assert calls == ['build', 'load', 'batch', 'batch', 'end']
+    assert all(report['total'] == 2 and report['operators'] == {'look': 1} for report in reports.values())
+
+
+def test_batched_conversations_match_serial_without_napping(tmp_path, monkeypatch):
+    from test_compiled_word_chunk import _tiny_canonical_model
+    with monkeypatch.context() as setup:
+        model = _tiny_canonical_model(tmp_path, setup, batch_size=3,
+            architecture_overrides={'attentionBudget': 2, 'occurrenceCapacity': 8,
+                                    'napping': True, 'answerSynthesis': True, 'sceneShape': '32 32 1',
+                                    'inputIntensity': 1})
+    monkeypatch.setattr(model, 'nap', lambda **kwargs: pytest.fail('evaluation consolidated'))
+    episodes = [[dict(text='Aster', trust=1.), dict(text='What was there?', trust=1.)],
+                [dict(text='Beryl', trust=1.), dict(text='What was there?', trust=1.)],
+                [dict(text='Cedar', trust=.5)], [dict(text='Dawn', trust=1.)],
+                [dict(text='Aster', scene=[[2, 3, 0, 100]], trust=1.)],
+                [dict(text='Beryl', scene=[], trust=1.)]]
+    try:
+        path = tmp_path/'original.ckpt'
+        model.save_weights(path)
+        serial = [model.conversation(episode) for episode in episodes]
+        model.End()
+        from Models import BaseModel
+        model, _ = BaseModel.from_config(str(tmp_path/'tiny_chunk_model.xml'), data=Data())
+        monkeypatch.setattr(model, 'nap', lambda **kwargs: pytest.fail('evaluation consolidated'))
+        assert model.load_weights(path, require_match=True, resume_training=False)
+        batched = model.conversations(episodes, batch_size=3)
+        assert batched == serial
+        assert len(batched) == len(episodes)
+    finally:
+        model.End()
+        DebugTrace.close_round_csv()
+
+
+
+def test_within_brick_nap_credits_real_ladder_at_trust_and_masks_padding(tmp_path, monkeypatch):
+    from test_compiled_word_chunk import _tiny_canonical_model
+    from Memory import STMChunks
+    from Sleep import WithinBrickNap
+    from LocalLearning import LocalTrainingStep
+    model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=2)
+    owner = model._concept_owner()
+    try:
+        width = owner.concept_expectation.width
+        tree = list(STMChunks.empty(2, 2, width))
+        tree[STMChunks.BUFFER][:, :3] = torch.rand(2, 3, width)
+        tree[STMChunks.ROOTS][:, 0] = 2
+        tree[STMChunks.DEPTH][:] = 1
+        tree[STMChunks.CHILDREN][:, 2] = torch.tensor([0, 1])
+        tree[STMChunks.TRUTH][:, :3, 0] = 1.
+        kinds = torch.zeros(2, tree[STMChunks.BUFFER].size(1), 2, dtype=torch.long)
+        kinds[:, 2, 0] = 1
+        tree = (*tree, kinds)
+        def proposals(trust, finished):
+            step = LocalTrainingStep(.01)
+            receipt = torch.zeros(2, 2)
+            nap = WithinBrickNap(owner, step, receipt)
+            nap.close(tree, torch.tensor(finished), torch.tensor(trust))
+            return {p: change['E'].clone() for p, change in step.changes.items()}, receipt, nap.layers
+        full, receipt, layers = proposals([1., 1.], [True, False])
+        quarter, _, _ = proposals([.25, 1.], [True, False])
+        zero, _, _ = proposals([0., 1.], [True, False])
+        assert receipt.tolist() == [[1., 1.], [0., 0.]]
+        assert full and any(value.ne(0).any() for value in full.values())
+        assert layers and any(pi.candidate_weight in full for _, pi in layers if pi.n_candidates)
+        for parameter in full:
+            torch.testing.assert_close(quarter[parameter], full[parameter] * .25)
+            assert zero[parameter].eq(0).all()
+    finally:
+        model.End()
+        DebugTrace.close_round_csv()
+
+
+
+def test_living_student_applies_xml_menu_and_data_without_replacing_parameters(tmp_path, monkeypatch):
+    from test_compiled_word_chunk import _tiny_canonical_model
+    model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=2)
+    try:
+        optimizer = model.getOptimizer()
+        parameters = tuple(map(id, model.parameters()))
+        flags = id(model.attention.control.rule_available), id(model.attention.control.tree_available)
+        data = model.inputSpace.data
+        config = ET.parse(tmp_path/'tiny_chunk_model.xml')
+        architecture = config.find('architecture')
+        node = architecture.find('data')
+        if node is None:
+            node = ET.SubElement(architecture, 'data')
+        path = node.find('path')
+        if path is None:
+            path = ET.SubElement(node, 'path')
+        language = config.find('SymbolSpace/language')
+        menu = language.find('rulesAvailable')
+        if menu is None:
+            menu = ET.SubElement(language, 'rulesAvailable')
+        for stage in ('s1_dequeue', 'one word'):
+            datasets = Assessment.emit_stage_xml(stage, tmp_path/stage, count=2)
+            path.text = str(datasets['train'])
+            menu.text = ' '.join(Assessment.stage_operators(stage))
+            recipe = tmp_path/'stage.xml'
+            config.write(recipe)
+            model.configure_stage(recipe)
+            assert model.inputSpace.data is data
+            assert data.what_extent('train') > 0
+            assert tuple(map(id, model.parameters())) == parameters
+            assert (id(model.attention.control.rule_available), id(model.attention.control.tree_available)) == flags
+            assert {name for name, flag in zip(model.attention.control.rule_names,
+                    model.attention.control.rule_available.tolist()) if flag} == set(Assessment.stage_operators(stage))
+            assert optimizer.model is model
+        budget = config.find('architecture/attentionBudget')
+        if budget is None:
+            budget = ET.SubElement(architecture, 'attentionBudget')
+        budget.text = '17'
+        config.write(recipe)
+        with pytest.raises(ValueError, match='architecture'):
+            model.configure_stage(recipe)
+    finally:
+        model.End()
+        DebugTrace.close_round_csv()

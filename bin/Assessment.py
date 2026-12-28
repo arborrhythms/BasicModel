@@ -1123,7 +1123,14 @@ def main(argv=None):
                         help='Starting developmental age in years for --sustained-speed.')
     parser.add_argument('--progress-every', type=float, default=60.0,
                         help='Progress interval in seconds during --sustained-speed (0 disables).')
+    parser.add_argument('--generate-corpus', type=Path, help='Generate or verify a cached XML school corpus and exit.')
+    parser.add_argument('--count', type=int, default=32)
+    parser.add_argument('--batch-size', type=int, default=48)
     args = parser.parse_args(argv)
+    if args.generate_corpus is not None:
+        paths = generate_corpus(args.generate_corpus, stages=args.stage, count=args.count, batch_size=args.batch_size)
+        print(json.dumps({name: {key: str(path) for key, path in pair.items()} for name, pair in paths.items()}))
+        return 0
     if args.wff_text and not args.wff:
         parser.error('--wff-text requires --wff')
     if args.wff and args.speed_only:
@@ -1478,7 +1485,7 @@ def stage_operators(stage):
         *(row['operator'] for row in rows if row['age'] <= age))))
 
 
-def rehearse_xml(current, earlier, destination):
+def rehearse_xml(current, earlier, destination, *, batch_size=None):
     """Combine training conversations only, keeping each episode intact."""
     from copy import deepcopy
     from xml.etree import ElementTree as ET
@@ -1496,6 +1503,13 @@ def rehearse_xml(current, earlier, destination):
             seen.add(key)
             item = deepcopy(episode)
             item.set('id', str(len(root)))
+            root.append(item)
+    if batch_size is not None and len(root):
+        originals = list(root)
+        total = ((len(root) + batch_size - 1) // batch_size) * batch_size
+        for i in range(len(root), total):
+            item = deepcopy(originals[i % len(originals)])
+            item.set('id', str(i))
             root.append(item)
     ET.indent(root)
     ET.ElementTree(root).write(destination, encoding='utf-8', xml_declaration=True)
@@ -1613,55 +1627,130 @@ def emit_stage_xml(stage, out_dir, *, seed=None, count=16):
     return paths
 
 
-def qualify_checkpoint(config_xml, checkpoint, test_xml):
-    """Score a freshly loaded student solely from public output and round CSV.
+def generate_corpus(directory, *, stages=None, count=32, batch_size=48, seed=None):
+    """Create immutable stage corpora once; validate bytes on every reuse.
 
-    No target is passed to the student and no live training object is reused.
+    A generation fingerprint covers the lesson sources and requested sizes.
+    Repetition fills a machine batch for finite authored lessons without
+    moving a held-out presentation into training.
     """
+    import hashlib
+    from copy import deepcopy
+    from xml.etree import ElementTree as ET
+    from AgeChart import chart, DATA
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    if count < 1 or batch_size < 1:
+        raise ValueError('count and batch_size must be positive')
+    size = max(count, batch_size)
+    size = ((size + batch_size - 1) // batch_size) * batch_size
+    sources = [Path(__file__), Path(__file__).with_name('SyntheticMath.py'),
+               Path(__file__).with_name('AgeChart.py'), *sorted((DATA/'lessons').glob('*.json')),
+               DATA/'corpus-lessons.json']
+    digest = hashlib.sha256(b''.join(path.read_bytes() for path in sources)).hexdigest()
+    result = {}
+    for stage in stages or [name for _, name, _ in chart()]:
+        name = stage.replace(' ', '-')
+        if Path(name).name != name:
+            raise ValueError('stage must be a directory name')
+        folder = directory/name
+        manifest = folder/'manifest.json'
+        key = dict(version=1, stage=stage, count=count, batch_size=batch_size,
+                   train_count=size, seed=seed, generator_sha256=digest)
+        paths = {split: folder/(split+'.xml') for split in ('train', 'test')}
+        if manifest.exists():
+            saved = json.loads(manifest.read_text())
+            if saved['generation'] != key:
+                raise ValueError(f'corpus generation differs: {manifest}; choose a new corpus directory')
+            for split, path in paths.items():
+                if hashlib.sha256(path.read_bytes()).hexdigest() != saved['sha256'][split]:
+                    raise ValueError(f'corpus hash mismatch: {path}')
+        else:
+            paths = emit_stage_xml(stage, folder, seed=seed, count=size)
+            tree = ET.parse(paths['train'])
+            root = tree.getroot()
+            episodes = list(root)
+            width = ((max(size, len(episodes)) + batch_size - 1) // batch_size) * batch_size
+            for i in range(len(episodes), width):
+                episode = deepcopy(episodes[i % len(episodes)])
+                episode.set('id', str(i))
+                root.append(episode)
+            tree.write(paths['train'], encoding='utf-8', xml_declaration=True)
+            hashes = {split: hashlib.sha256(path.read_bytes()).hexdigest() for split, path in paths.items()}
+            temporary = manifest.with_suffix('.tmp')
+            temporary.write_text(json.dumps(dict(generation=key, sha256=hashes), indent=2))
+            temporary.replace(manifest)
+        result[stage] = paths
+    return result
+
+
+def qualify_checkpoint(config_xml, checkpoint, test_xml):
+    """Compatibility wrapper around a single-load, batched suite exam."""
+    return qualify_suites(config_xml, checkpoint, {'exam': test_xml})['exam']
+
+
+def qualify_suites(config_xml, checkpoint, suite_xmls, *, batch_size=None):
+    """Load once; score independent suites using only public outputs and CSV."""
     from tempfile import TemporaryDirectory
     from xml.etree import ElementTree as ET
     from Models import BaseModel
     from data import Data, read_conversations
     import DebugTrace
-    conversations = read_conversations(test_xml)
-    log = Path(test_xml).resolve().with_name('rounds.csv')
+    suites = dict(suite_xmls)
+    if not suites:
+        raise ValueError('qualification requires at least one suite')
     recipe = ET.parse(config_xml)
+    batch_size = int(batch_size or recipe.findtext('architecture/training/batchSize', '48'))
+    if batch_size < 1:
+        raise ValueError('batch_size must be positive')
     arch = recipe.find('architecture')
     node = arch.find('debugRoundCsv')
     if node is None:
         node = ET.SubElement(arch, 'debugRoundCsv')
-    node.text = str(log)
-    records = []
-    # A private recipe overrides only the public log destination.
+    node.text = str(Path(next(iter(suites.values()))).resolve().with_name('rounds.csv'))
+    reports = {}
     with TemporaryDirectory() as tmp:
-        path = Path(tmp) / 'qualification.xml'
+        path = Path(tmp)/'qualification.xml'
         recipe.write(path)
         data = Data()
-        data.loadXML(test_xml, targets=False)
+        data.loadXML(next(iter(suites.values())), targets=False)
         student, _ = BaseModel.from_config(str(path), data=data)
         try:
             if not student.load_weights(str(checkpoint), require_match=True, resume_training=False):
                 raise ValueError(f'could not load checkpoint {checkpoint}')
             student.eval()
-            for episode in conversations:
-                inputs = [{k: v for k, v in turn.items() if k != 'target'} for turn in episode]
-                outputs = student.conversation(inputs)
-                if len(outputs) != len(episode):
-                    raise ValueError('student returned an incomplete conversation')
-                for turn, returned in zip(episode, outputs, strict=True):
-                    if 'target' not in turn:
-                        continue
-                    expected = '\0' * getattr(turn['target'], 'place', 0) + str(turn['target'])
-                    records.append(dict(expected=expected, returned=returned,
-                                        correct=returned == expected))
+            for name, test_xml in suites.items():
+                episodes = read_conversations(test_xml)
+                log = Path(test_xml).resolve().with_name('rounds.csv')
+                DebugTrace.close_round_csv()
+                DebugTrace.configure_round_csv(str(log))
+                inputs = [[{k: v for k, v in turn.items() if k != 'target'}
+                           for turn in episode] for episode in episodes]
+                outputs = student.conversations(inputs, batch_size=batch_size)
+                records = []
+                for episode, returned in zip(episodes, outputs, strict=True):
+                    for turn, text in zip(episode, returned, strict=True):
+                        if 'target' in turn:
+                            expected = '\0' * getattr(turn['target'], 'place', 0) + str(turn['target'])
+                            records.append(dict(expected=expected, returned=text, correct=text == expected))
+                DebugTrace.close_round_csv()
+                reports[name] = _qualify_records(recipe, checkpoint, test_xml, log, records)
         finally:
             student.End()
             DebugTrace.close_round_csv()
+            # Model components own cycles. Release the one exam model before
+            # the living student starts its next stage, including on failure.
             student = None
             import gc
             gc.collect()
             if torch.backends.mps.is_available():
                 torch.mps.empty_cache()
+    return reports
+
+
+def _qualify_records(recipe, checkpoint, test_xml, log, records):
+    from xml.etree import ElementTree as ET
+    import DebugTrace
     counts = dict(DebugTrace.operators_used(log))
     # Availability is a declaration; only CSV execution is evidence that
     # an operator actually ran. Do not infer unexercised flags from silence.

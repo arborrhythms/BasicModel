@@ -458,7 +458,7 @@ class Consolidation:
                 sigma.four_routes[place, 0, 1] = minus
 
     @staticmethod
-    def _presentation_loss(cs, source, destination, lanes, layers, step=None):
+    def _presentation_loss(cs, source, destination, lanes, layers, step=None, *, credit_mask=None):
         """Present held coordinates through the seated Pi/Sigma ladder.
 
         An LTM point is already a conceptual code. Start at field Pi zero,
@@ -466,6 +466,15 @@ class Consolidation:
         Compare the responses at each order with the held target's code.
         """
         from Symbols import FieldPi
+        def affinity(codes, points):
+            if credit_mask is None:
+                return F.cosine_similarity(codes[:, None], points[None], dim=-1).clamp(0, 1)
+            # Online replay contains all bounded STM slots in every lane.
+            # Do not materialize [concepts, lanes * nodes, coordinates].
+            with torch.autocast(points.device.type, enabled=False):
+                left = F.normalize(codes.float(), dim=-1, eps=1.e-8)
+                right = F.normalize(points.float(), dim=-1, eps=1.e-8)
+                return (left @ right.T).to(points).clamp(0, 1)
         points = source.clamp(0, 1)
         field = torch.stack((points, torch.zeros_like(points)), 1)
         loss = source.new_zeros(())
@@ -480,7 +489,7 @@ class Consolidation:
                     first = seats[0] - sigma.candidate_indices()[0] - sigma.full_start
                     held = cs.similarity_codebook.lookup_rows(
                         first + torch.arange(pi.nOutput, device=seats.device)).to(source)
-                    recalled = F.cosine_similarity(held[:, None], source[None], dim=-1).clamp(0, 1)
+                    recalled = affinity(held, source)
                     if previous is not None:
                         # An unplaced concept stands where the symbols it reads stand.
                         read = sigma.candidate_weight.index_select(1, previous[0]).to(source) @ previous_codes
@@ -494,8 +503,8 @@ class Consolidation:
                         read = read @ held  # the concepts it reads, as coordinates
                     codes = torch.where(codes.any(-1, keepdim=True), codes, read)
                     previous_codes = codes
-                affinity = F.cosine_similarity(codes[:, None], destination[None], dim=-1).clamp(0, 1)
-                desired = affinity[..., None] * lanes
+                similarity = affinity(codes, destination)
+                desired = similarity[..., None] * lanes
             if previous is not None:
                 columns, values = previous
                 rows = sigma.candidate_indices() + sigma.full_start
@@ -510,7 +519,10 @@ class Consolidation:
                     for w, evidence in ((sigma.candidate_weight, values),
                                         (sigma.candidate_against, values.flip(-1))):
                         if w is not None:
-                            correction = delta(evidence.flatten(1).T, (desired-response).flatten(1).T)
+                            error = desired - response
+                            if credit_mask is not None:
+                                error = error * credit_mask[None, :, None]
+                            correction = delta(evidence.flatten(1).T, error.flatten(1).T)
                             step.expectation(w, torch.zeros_like(w).index_add(1, columns, correction.to(w)))
                 if not pi.n_candidates:
                     break
@@ -531,8 +543,11 @@ class Consolidation:
             if step is not None:
                 from LocalLearning import delta
                 from Layers import membership_log
+                error = desired - values
+                if credit_mask is not None:
+                    error = error * credit_mask[None, :, None]
                 step.expectation(pi.candidate_weight, delta(membership_log(field),
-                    (desired-values).movedim(0, -1)))
+                    error.movedim(0, -1)))
             previous = seats, values
             previous_target = desired
         return loss

@@ -764,6 +764,9 @@ def run(model, call):
     else:
         availability = cached[1]
     runtime = model._mlx_runtime
+    # Napping adds sentence-boundary learning to the recorded program.
+    # It is an XML directive, not a runtime host maintenance call.
+    availability = (*availability, bool(model.napping))
     if getattr(runtime, 'operator_availability', None) != availability:
         if hasattr(runtime, 'methods'):
             runtime.methods.clear()

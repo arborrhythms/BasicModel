@@ -12260,6 +12260,17 @@ class OperatorControl(nn.Module):
         self._configure_menu(names, fragments, operations)
         self.sync_enabled_tree_ops()
 
+    def configure_available(self, names):
+        """Apply an explicit declarative stage menu without replacing a bank."""
+        names = set(names)
+        unknown = names - set(self.rule_names)
+        if unknown:
+            raise ValueError(f'unknown stage operators: {sorted(unknown)}')
+        with torch.no_grad():
+            self.rule_available.copy_(self.rule_available.new_tensor([name in names for name in self.rule_names]))
+            self.tree_available.copy_(self.tree_available.new_tensor([name in names for name in self.TREE_OPERATORS]))
+        self.sync_enabled_tree_ops()
+
     def _configure_menu(self, names, fragments, operations):
         """One menu of every operator of :attr:`rule_names`, scored by the one
         chooser, and what each needs (plan 2026-12-03, 3.1 and 3.2). A rule

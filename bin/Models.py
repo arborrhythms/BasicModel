@@ -7458,30 +7458,89 @@ class BasicModel(BaseModel):
                     self.__dict__[name] = value
         return per_text_rows
 
+    def configure_stage(self, config_xml):
+        """Apply a stage's XML data/menu to this living student at a boundary.
+
+        Parameters, optimizer, vocabulary and memories remain owned by the
+        same model. Architecture changes require normal construction.
+        """
+        from xml.etree import ElementTree as ET
+        from copy import deepcopy
+        import DebugTrace
+        self.begin_presentation()
+        recipe = ET.parse(config_xml)
+        menu = recipe.findtext('SymbolSpace/language/rulesAvailable')
+        path = recipe.findtext('architecture/data/path')
+        if menu is None or not path:
+            raise ValueError('stage XML requires rulesAvailable and a data path')
+        layout = deepcopy(recipe.getroot())
+        for key in ('SymbolSpace/language/rulesAvailable', 'architecture/data/path',
+                    'architecture/debugRoundCsv'):
+            node = layout.find(key)
+            if node is not None:
+                node.text = ''
+        signature = ET.tostring(layout)
+        previous = getattr(self, '_school_recipe_signature', signature)
+        if signature != previous:
+            raise ValueError('stage XML changed the living model architecture')
+        self.attention.control.configure_available(menu.split())
+        self.inputSpace.data.loadXML(path)
+        self._school_recipe_signature = signature
+        self.environment.resume_corpus_cursor = None
+        self.environment.resume_batches_to_skip = 0
+        TheXMLConfig.overlay(str(config_xml))
+        self.cfg = deepcopy(TheXMLConfig.data)
+        self.round_csv_path = recipe.findtext('architecture/debugRoundCsv', self.round_csv_path)
+        DebugTrace.configure_round_csv(self.round_csv_path)
+        self.train()
+
     @torch.no_grad()
-    def conversation(self, turns):
-        """Public target-free conversation interface returning one text per turn."""
+    def conversations(self, episodes, *, batch_size=48):
+        """Target-free, lane-batched conversations with independent hard EOS.
+
+        Compatible turn shapes and trust values share a batch. No optimizer
+        or consolidation runs in this public evaluation interface.
+        """
+        from collections import defaultdict
+        if batch_size < 1:
+            raise ValueError('batch_size must be positive')
         self.eval()
-        self.dispatch_per_row_reset([True])
-        outputs = []
-        for turn in turns:
-            self.begin_presentation()
-            value = {k: v for k, v in turn.items() if k in ('text', 'scene')}
-            row_start = len(self.symbolSpace.ltm_store) if self.napping else None
-            reading = self.understand(self.inputSpace.prepInput([value]), incoming_trust=turn.get('trust', 1.))
-            question = What.inference(0)
-            answer = self.reverseOutput(reading, self.resolveAnswer(reading, question))
-            outputs.append(answer.texts[0] if answer.texts else '')
-            self.End()
-            if self.napping:
-                self.nap(row_start=row_start)
-            self.flush_word_buffers()
-            self.dispatch_sentence_soft_reset([False])
-            self.dispatch_soft_reset()
-            self.post_tick_compact()
-            self._flush_partspace_promotions()
-        self.dispatch_per_row_reset([True])
+        groups = defaultdict(list)
+        outputs = [[] for _ in episodes]
+        for index, turns in enumerate(episodes):
+            key = tuple(('scene' in turn, float(turn.get('trust', 1.))) for turn in turns)
+            groups[key].append((index, turns))
+        for group in groups.values():
+            for start in range(0, len(group), batch_size):
+                batch = group[start:start + batch_size]
+                width = len(batch)
+                self.dispatch_per_row_reset([True] * width)
+                try:
+                    for turns in zip(*(turns for _, turns in batch), strict=True):
+                        self.begin_presentation()
+                        values = [{k: v for k, v in turn.items() if k in ('text', 'scene')} for turn in turns]
+                        reading = self.understand(self.inputSpace.prepInput(values),
+                                                 incoming_trust=turns[0].get('trust', 1.))
+                        questions = tuple(What.inference(i) for i in range(width))
+                        answer = self.reverseOutput(reading, self.resolveAnswer(reading, questions))
+                        texts = answer.texts or [''] * width
+                        if len(texts) != width:
+                            raise ValueError('incomplete conversation batch output')
+                        for (index, _), text in zip(batch, texts, strict=True):
+                            outputs[index].append(text)
+                        self.End()
+                        self.flush_word_buffers()
+                        self.dispatch_sentence_soft_reset([False] * width)
+                        self.dispatch_soft_reset()
+                        self.post_tick_compact()
+                        self._flush_partspace_promotions()
+                finally:
+                    self.dispatch_per_row_reset([True] * width)
         return outputs
+
+    def conversation(self, turns):
+        """Single-episode compatibility interface; evaluation never naps."""
+        return self.conversations([turns], batch_size=1)[0]
 
     def infer(self, text, max_length=None, mode='IR', *, document_key=None):
         """IR-mode infill inference.
@@ -17682,7 +17741,12 @@ class BasicModel(BaseModel):
                                     StructuralOpening, lanes, producer.depth, width, masks, trace,
                                     self.__dict__.pop("_opening_index", None))
                             packet.prepare_next = prepare_next
-                    nap_start = len(self.symbolSpace.ltm_store) if self.napping else None
+                    if self.napping and training:
+                        trusts = getattr(self.inputSpace.data, 'xml_trust', {}).get(split)
+                        self._brick_nap_trust = inputTensor.new_tensor([
+                            [(self.trust * trusts[row] if trusts is not None and row >= 0 else self.trust)
+                             for row in lane] + [0.] * (plan.max_packed-len(lane))
+                            for lane in batch_sources], dtype=torch.float32)
                     try:
                         result, _ = self.runBatch(
                             train=training, batchNum=step,
@@ -17715,8 +17779,7 @@ class BasicModel(BaseModel):
                         self._active_stream_plan = None
                         self._active_stream_budget = None
                         self._drop_brick_ltm = False
-                    if self.napping:
-                        self.nap(row_start=nap_start, optimizer=optimizer)
+                        self._brick_nap_trust = None
                     completed = self._last_stream_completed
                     if replay is None:
                         if not completed or sum(int(c) for c in completed) == 0:
@@ -17890,7 +17953,6 @@ class BasicModel(BaseModel):
                             training=training)
                         self._thought_document_ends = tuple(hard_eos)
                         self._curriculum_generated_questions = _cur_questions is not None
-                        nap_start = len(self.symbolSpace.ltm_store) if self.napping else None
                         try:
                             result, _ = self.runBatch(
                                 train=training, batchNum=step,
@@ -17904,8 +17966,6 @@ class BasicModel(BaseModel):
                             )
                         finally:
                             self._curriculum_generated_questions = False
-                        if self.napping:
-                            self.nap(row_start=nap_start, optimizer=optimizer)
                         if result is not None:
                             record(result)
                         self._thought_document_ends = ()

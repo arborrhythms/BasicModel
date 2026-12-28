@@ -206,10 +206,10 @@ class Teacher:
 
     @staticmethod
     def school(config, output=None, *, student_type='default', stages=None,
-               epochs=6, batch_size=48, seed=None, count=32):
+               epochs=6, batch_size=48, seed=None, count=32, corpus=None):
         """External XML/checkpoint orchestration; the student owns all execution."""
         from xml.etree import ElementTree as ET
-        from Assessment import emit_stage_xml, qualify_checkpoint, stage_operators, rehearse_xml
+        from Assessment import generate_corpus, qualify_suites, stage_operators, rehearse_xml
         from Models import BaseModel
         from data import Data
         import DebugTrace
@@ -235,79 +235,82 @@ class Teacher:
                            'training/autosave': 'false', 'data/dataset': 'xml'}.items():
             setting('architecture/' + key, value)
         config_path = directory/'config.xml'
-        history, previous = [], None
+        history, student, optimizer = [], None, None
         certified, certified_config, certified_age = None, None, 0.
         age_rows = chart()
         age_of = {name: age for age, name, _ in age_rows}
-        for stage in (stages or tuple(name for _, name, _ in age_rows)):
-            stage_name = str(stage).replace(' ', '-')
-            if Path(stage_name).name != stage_name:
-                raise ValueError('stage must be a directory name')
-            stage_dir = directory/'stages'/stage_name
-            datasets = emit_stage_xml(stage, stage_dir, seed=seed, count=count)
-            operators = stage_operators(stage)
-            if operators:
-                setting('SymbolSpace/language/rulesAvailable', ' '.join(operators))
-            training_xml = rehearse_xml(datasets['train'], [row['train'] for row in history],
-                                        stage_dir/'rehearsal.xml')
-            setting('architecture/data/path', training_xml.resolve())
-            recipe.write(config_path, encoding='utf-8', xml_declaration=True)
-            stage_config = stage_dir/'config.xml'
-            recipe.write(stage_config, encoding='utf-8', xml_declaration=True)
-            data = Data()
-            data.loadXML(training_xml)
-            student, _ = BaseModel.from_config(str(config_path), data=data)
-            optimizer = None
-            try:
-                if previous is not None and not student.load_weights(str(previous), require_match=True, resume_training=False):
-                    raise ValueError(f'could not resume stage checkpoint {previous}')
-                optimizer = student.getOptimizer()
+        stages = tuple(stages or (name for _, name, _ in age_rows))
+        corpora = generate_corpus(Path(corpus) if corpus is not None else directory.parent/'corpus',
+                                  stages=stages, seed=seed, count=count, batch_size=batch_size)
+        try:
+            for stage in stages:
+                stage_name = str(stage).replace(' ', '-')
+                if Path(stage_name).name != stage_name:
+                    raise ValueError('stage must be a directory name')
+                stage_dir = directory/'stages'/stage_name
+                import shutil
+                stage_dir.mkdir(parents=True, exist_ok=True)
+                datasets = {}
+                for split, source in corpora[stage].items():
+                    datasets[split] = stage_dir/(split+'.xml')
+                    shutil.copyfile(source, datasets[split])
+                operators = stage_operators(stage)
+                if operators:
+                    setting('SymbolSpace/language/rulesAvailable', ' '.join(operators))
+                training_xml = rehearse_xml(datasets['train'], [row['train'] for row in history],
+                                            stage_dir/'rehearsal.xml', batch_size=batch_size)
+                setting('architecture/data/path', training_xml.resolve())
+                recipe.write(config_path, encoding='utf-8', xml_declaration=True)
+                stage_config = stage_dir/'config.xml'
+                recipe.write(stage_config, encoding='utf-8', xml_declaration=True)
+                if student is None:
+                    data = Data()
+                    data.loadXML(training_xml)
+                    student, _ = BaseModel.from_config(str(config_path), data=data)
+                    optimizer = student.getOptimizer()
+                student.configure_stage(str(config_path))
                 for _ in range(epochs):
                     student.runEpoch(optimizer=optimizer, batchSize=batch_size, split='train')
                 checkpoint = stage_dir/'checkpoint.ckpt'
                 student.save_weights(str(checkpoint))
-            finally:
-                student.End()
-                DebugTrace.close_round_csv()
-                student = optimizer = None
-                import gc
-                gc.collect()
-                if torch.backends.mps.is_available():
-                    torch.mps.empty_cache()
-            qualification = qualify_checkpoint(config_path, checkpoint, datasets['test'])
-            history.append(dict(stage=stage, age=age_of.get(stage), config=str(stage_config), train=str(datasets['train']), test=str(datasets['test']),
-                                **qualification))
-            # Re-certify earlier held-out sets against the latest checkpoint;
-            # rehearsal is not evidence that an earlier skill was retained.
-            retained = []
-            for row in history[:-1]:
-                review_dir = stage_dir/'retention'/row['stage'].replace(' ', '-')
-                review_dir.mkdir(parents=True, exist_ok=True)
-                review_test = review_dir/'test.xml'
-                ET.parse(row['test']).write(review_test, encoding='utf-8', xml_declaration=True)
-                retained.append(dict(stage=row['stage'], **qualify_checkpoint(
-                    config_path, checkpoint, review_test)))
-            history[-1]['retention'] = retained
-            passed_stages = {row['stage'] for row in (*retained, history[-1]) if row['qualified']}
-            achieved = 0.
-            for age in sorted({age for age, _, _ in age_rows}):
-                if not all(name in passed_stages for level, name, _ in age_rows if level <= age):
+                suites = {stage: datasets['test']}
+                for row in history:
+                    review_dir = stage_dir/'retention'/row['stage'].replace(' ', '-')
+                    review_dir.mkdir(parents=True, exist_ok=True)
+                    review_test = review_dir/'test.xml'
+                    shutil.copyfile(row['test'], review_test)
+                    suites[row['stage']] = review_test
+                qualifications = qualify_suites(config_path, checkpoint, suites, batch_size=batch_size)
+                qualification = qualifications[stage]
+                history.append(dict(stage=stage, age=age_of.get(stage), config=str(stage_config), train=str(datasets['train']), test=str(datasets['test']),
+                                    **qualification))
+                # Re-certify earlier held-out sets against the latest checkpoint;
+                # rehearsal is not evidence that an earlier skill was retained.
+                retained = [dict(stage=row['stage'], **qualifications[row['stage']]) for row in history[:-1]]
+                history[-1]['retention'] = retained
+                passed_stages = {row['stage'] for row in (*retained, history[-1]) if row['qualified']}
+                achieved = 0.
+                for age in sorted({age for age, _, _ in age_rows}):
+                    if not all(name in passed_stages for level, name, _ in age_rows if level <= age):
+                        break
+                    achieved = age
+                accepted = qualification['qualified'] and all(row['qualified'] for row in retained)
+                if accepted:
+                    certified, certified_config, certified_age = checkpoint, stage_config, achieved
+                elif certified_config is not None:
+                    # A failed extension remains in the history, but cannot
+                    # replace the last independently certified student.
+                    ET.parse(certified_config).write(config_path, encoding='utf-8', xml_declaration=True)
+                report = dict(student_type=student_type, config=str(config_path), stages=history,
+                              achieved_age=certified_age, certified_checkpoint=None if certified is None else str(certified),
+                              checkpoints=[row['checkpoint'] for row in history])
+                (directory/'report.json').write_text(json.dumps(report, indent=2))
+                if not accepted:
                     break
-                achieved = age
-            accepted = qualification['qualified'] and all(row['qualified'] for row in retained)
-            if accepted:
-                certified, certified_config, certified_age = checkpoint, stage_config, achieved
-                previous = checkpoint
-            elif certified_config is not None:
-                # A failed extension remains in the history, but cannot
-                # replace the last independently certified student.
-                ET.parse(certified_config).write(config_path, encoding='utf-8', xml_declaration=True)
-            report = dict(student_type=student_type, config=str(config_path), stages=history,
-                          achieved_age=certified_age, certified_checkpoint=None if certified is None else str(certified),
-                          checkpoints=[row['checkpoint'] for row in history])
-            (directory/'report.json').write_text(json.dumps(report, indent=2))
-            if not accepted:
-                break
+        finally:
+            if student is not None:
+                student.End()
+            DebugTrace.close_round_csv()
         return report
 
     PERSONALITIES = {
@@ -2373,6 +2376,7 @@ def main(argv=None):
     parser.add_argument('--band', action='append', help='Assessment band to train under --teach-stages')
     parser.add_argument('--modality', choices=('both', 'text', 'multimodal'), default='both')
     parser.add_argument('--count', type=int, default=None)
+    parser.add_argument('--corpus', type=Path, help='Cached school corpus directory')
     parser.add_argument('--rounds', type=int, default=4)
     parser.add_argument('--mastery', type=float, default=0.80)
     parser.add_argument('--max-hours', type=float, default=None)
@@ -2400,7 +2404,8 @@ def main(argv=None):
     if args.school:
         report = Teacher.school(args.model or Teacher.personality_config(args.personality), args.output,
             student_type=args.student_type, stages=args.stage, epochs=args.epochs or 6,
-            batch_size=args.batch_size, seed=args.seed, count=32 if args.count is None else args.count)
+            batch_size=args.batch_size, seed=args.seed, count=32 if args.count is None else args.count,
+            corpus=args.corpus)
         print(json.dumps(report))
         if args.gate:
             print(f"Age gate: model age is {report['achieved_age']:.2f} years")

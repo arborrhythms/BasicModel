@@ -237,3 +237,57 @@ def nap(model, *, row_start=None, optimizer=None, clarify=False):
         ltm_store=ltm, clarify=clarify, start_row=start)
     model._nap_row_end = len(ltm)
     return dict(presented=presented, consolidation=stats)
+
+
+class WithinBrickNap:
+    """Sentence-local S0/S1 replay through the ordinary conceptual ladder.
+
+    This is the tensor learning part of consolidation. The live STM supplies
+    bounded points and ordered operand links, before rollover erases them.
+    Admissions and durable evidence retain their normal checked publication;
+    no LTM enumeration, dictionary walk or optimizer step occurs in the scan.
+    Proposals join the brick's existing local-learning transaction.
+    """
+
+    def __init__(self, owner, session, receipt):
+        self.receipt = receipt
+        self.owner, self.session = owner, session
+        self.reader = owner.concept_expectation
+        store = owner._concept_allocator.layer(0)
+        self.layers = []
+        for sigma, pi in zip((owner.order_zero, *store.orders), store.field_pi):
+            if not self.layers and not pi.n_candidates:
+                break
+            if not hasattr(sigma, 'full_start') or (pi.n_candidates and not hasattr(pi, 'full_start')):
+                break
+            self.layers.append((sigma, pi))
+
+    def close(self, tree, finished, trust):
+        from Memory import STMChunks
+        from Consolidation import Consolidation
+        self.receipt.add_(torch.stack((finished.to(trust), finished * trust), -1))
+        # Every held primitive is an S0 presentation. Every ordered child
+        # of a held parent is an S1 presentation. No padded node is evidence.
+        held = STMChunks.held(tree)
+        points = tree[STMChunks.BUFFER]
+        orders = STMChunks.orders(tree)
+        poles = tree[STMChunks.TRUTH]
+        children = tree[STMChunks.CHILDREN]
+        source = [points]
+        destination = [points]
+        truth = [torch.stack((torch.ones_like(poles[..., 0]), torch.zeros_like(poles[..., 0])), -1)]
+        valid = [held & (orders == 0)]
+        for child in children.unbind(-1):
+            source.append(STMChunks.gather(points, child.clamp_min(0)))
+            destination.append(points)
+            truth.append(poles)
+            valid.append(held & (child >= 0) & STMChunks.gather(held, child.clamp_min(0)))
+        x = torch.cat(source, 1).flatten(0, 1).detach()
+        y = torch.cat(destination, 1).flatten(0, 1).detach()
+        target = torch.cat(truth, 1).flatten(0, 1).detach()
+        weight = (torch.cat(valid, 1) * finished[:, None] * trust[:, None]).flatten().to(x)
+        self.reader.score_concepts(y[:, None], torch.zeros_like(target[:, None]),
+            context=torch.cat((x, x), -1), credit=(target[:, None], self.session.expectation, weight))
+        if self.layers:
+            Consolidation._presentation_loss(self.owner, x, y, target, self.layers,
+                                            self.session, credit_mask=weight)
