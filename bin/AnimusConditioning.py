@@ -22,7 +22,7 @@ import torch
 from Teacher import Teacher
 
 
-def recipe(source, directory):
+def recipe(source, directory, batch=1):
     xml = ET.parse(source)
     arch = xml.find('architecture')
     if arch.findtext('conceptLayers') != '1':
@@ -34,6 +34,8 @@ def recipe(source, directory):
         if block.find(tag) is None:
             ET.SubElement(block, tag)
         block.find(tag).text = 'true'
+    # One lane for each animal presented together.
+    arch.find('training/batchSize').text = str(int(batch))
     language = xml.find('SymbolSpace/language')
     ET.SubElement(language, 'rulesAvailable').text = 'look act done'
     directory.mkdir(parents=True, exist_ok=True)
@@ -48,7 +50,10 @@ SCHEDULES = ('FR-1', 'FR-k', 'FI-k', 'VR', 'VI')
 OPERANT = ('positive', 'omission', 'shaping', 'control', 'chain', 'operant-extinction', *SCHEDULES)
 CLASSICAL = ('acquisition', 'extinction', 'generalization', 'discrimination', 'second-order', 'blocking',
              'overshadowing', 'inhibition', 'patterning')
-SUITES = (('habituation', 'sensitization'), CLASSICAL, OPERANT, ARENAS)
+# A path shaped a unit step at a time: one step to the pellet, and once
+# that meets its criterion two, and so on.
+PATHS = ('steps',)
+SUITES = (('habituation', 'sensitization'), CLASSICAL, OPERANT, ARENAS, PATHS)
 MODALITIES = ('intensity', 'text')
 # One word for each intensity a protocol names. The held-out form of a word
 # is its capital, as the held-out form of an intensity is one level and one
@@ -63,14 +68,33 @@ class Stroke(NamedTuple):
     address: int
 
 
-class Animal:
-    """Teacher owns creation and restoration. No task labels enter the reader."""
+class Strokes(NamedTuple):
+    """One presentation's strokes, a lane to each animal: ``[B]``."""
+    action: torch.Tensor
+    strength: torch.Tensor
+    address: torch.Tensor
 
-    def __init__(self, directory, gamma, checkpoint=None, *, explore=True, model=None):
+    def lane(self, i=0):
+        return Stroke(int(self.action[i]), float(self.strength[i]), int(self.address[i]))
+
+
+def mean(values):
+    return float(torch.as_tensor(values).float().mean())
+
+
+class Animal:
+    """Teacher owns creation and restoration. No task labels enter the reader.
+
+    ``batch`` lanes are presented together. They are one mind: the lanes
+    share every weight and each has its own episode, trace and exploration.
+    """
+
+    def __init__(self, directory, gamma, checkpoint=None, *, explore=True, model=None, batch=1):
         """``model`` is a student another caller made (a child's, for the
         protocols the two share); it is left as it was built."""
         self.model = model if model is not None else Teacher.student(
-            personality='Animus', output=directory, conditioning=True, checkpoint=checkpoint)
+            personality='Animus', output=directory, conditioning=True, checkpoint=checkpoint,
+            batch_size=batch)
         control = self.model.attention.control
         active = {name for name in control.rule_names if control.runs(name)}
         active.update(control.enabled_tree_operators())
@@ -78,70 +102,88 @@ class Animal:
         # protocol keeps whatever its age has opened.
         if 'act' not in active or (model is None and active - {'look', 'act', 'done'}):
             raise ValueError(f'unexpected conditioning operators {active}')
+        self.batch = int(batch)
         self.session = self.model.getOptimizer()
-        self.session.begin_conditioning(gamma, explore=explore)
+        self.session.begin_conditioning(gamma, self.batch, explore=explore)
         self.steps = 0
         self.training_steps = self.emitted = self.training_emitted = 0
 
     def reset(self):
-        self.model.dispatch_per_row_reset([True])
+        self.model.dispatch_per_row_reset([True]*self.batch)
 
-    @torch.no_grad()
     def explore(self, on):
         """Motor exploration is of training alone, and of the protocols with a response to find."""
         self.model.attention.network.motor.exploring = bool(on)
 
     @torch.no_grad()
-    def see(self, scene, *, learn=False, origin=(16, 16)):
-        """Return the strongest actual stroke and its native scene address.
-
-        ``scene`` is a frame of pixels or a whole stimulus (words, a frame or both)."""
-        stimulus = scene if isinstance(scene, dict) else dict(text='', scene=scene)
-        self.steps += 1
+    def present(self, stimuli, *, learn=False, origin=(16, 16)):
+        """Present one stimulus to every lane, or a stimulus to each, and
+        return each lane's strongest actual stroke: its strength, its native
+        address, and the unit move it is from ``origin`` (the animal's own
+        place, one or a lane each): up, down, left, right, or none.
+        """
+        B = self.batch
+        stimuli = [stimuli]*B if isinstance(stimuli, dict) else list(stimuli)
+        if len(stimuli) != B:
+            raise ValueError(f'{len(stimuli)} stimuli for {B} lanes')
+        self.steps += B
         model = self.model
-        self.training_steps += int(learn)
+        self.training_steps += B*int(learn)
         model.train(learn)
         model.begin_presentation()
-        source = model.inputSpace.prepInput([stimulus])
+        source = model.inputSpace.prepInput(stimuli)
         if learn:
-            model.runBatch(train=True, optimizer=self.session, batchSize=1, split='train',
-                           batch_override=(source, source.new_empty(1, 0)))
+            model.runBatch(train=True, optimizer=self.session, batchSize=B, split='train',
+                           batch_override=(source, source.new_empty(B, 0)))
             reading = model._last_understanding
         else:
             reading = model.understand(source)
         motor = reading.motor_cortex
         if motor is None:
             raise RuntimeError('no motor cortex in scene reading')
-        power = motor.motor_activity
+        power = motor.motor_activity                       # [act ticks, B, slots]
+        stay = torch.full((B,), 4)
         if not power.numel() or not power.any():
-            return Stroke(4, 0., -1)
-        self.emitted += 1
-        self.training_emitted += int(learn)
-        strength, slot = power[:, 0].amax(0).max(0)
+            return Strokes(stay, torch.zeros(B), torch.full((B,), -1))
+        strength, slot = power.amax(0).max(1)
+        issued = strength > 0
         registry = model.where_registry
-        address = int(registry.decode(motor.wires[0, slot]))
+        address = registry.decode(motor.wires[torch.arange(B, device=slot.device), slot])
         lo, hi = registry.slices['scene']
-        if not lo <= address < hi:
-            return Stroke(4, float(strength), address)
-        x, y, _ = registry.place(address).tolist()
+        inside = issued & (address >= lo) & (address < hi)
+        place = registry.place(address.clamp(lo, hi-1))
         x0, y0, _ = registry.boxes['scene'][0]
-        dx, dy = x-x0-origin[0], y-y0-origin[1]
-        if abs(dx) > abs(dy):
-            action = 3 if dx > 0 else 2
-        else:
-            action = 1 if dy > 0 else 0 if dy < 0 else 4
-        return Stroke(action, float(strength), address)
+        origin = torch.as_tensor(origin, device=place.device).expand(B, 2)
+        dx, dy = place[:, 0]-x0-origin[:, 0], place[:, 1]-y0-origin[:, 1]
+        vertical = torch.where(dy > 0, 1, torch.where(dy < 0, 0, 4))
+        action = torch.where(dx.abs() > dy.abs(), torch.where(dx > 0, 3, 2), vertical)
+        self.emitted += int(issued.sum())
+        self.training_emitted += int(issued.sum())*int(learn)
+        return Strokes(torch.where(inside, action, 4).cpu(), strength.detach().float().cpu(),
+                       torch.where(issued, address, -1).cpu())
 
-    def reward(self, decision, value):
-        self.session.reinforce(value - decision.strength)
+    def see(self, scene, *, learn=False, origin=(16, 16)):
+        """One frame of pixels or one stimulus to every lane; the first lane's stroke."""
+        stimulus = scene if isinstance(scene, dict) else dict(text='', scene=scene)
+        return self.present(stimulus, learn=learn, origin=origin).lane()
 
-    def probe(self, scene):
+    def reward(self, decision, value, lanes=None):
+        """Pay each lane ``value`` against what its stroke expected.
+        ``lanes`` says which were judged; the rest are left as they are."""
+        strength = torch.as_tensor(decision.strength, dtype=torch.float32).expand(self.batch)
+        error = torch.as_tensor(value, dtype=torch.float32).expand(self.batch) - strength
+        if lanes is not None:
+            error = error * torch.as_tensor(lanes, dtype=torch.float32)
+        self.session.reinforce(error)
+
+    def probe(self, stimulus):
         self.reset()
-        return self.see(scene).strength
+        return self.present(stimulus).strength
 
-    def replay(self, scenes):
+    def replay(self, stimuli):
         self.reset()
-        return [self.see(scene) for scene in scenes]
+        return [{name: values.tolist() for name, values in self.present(stimulus)._asdict().items()}
+                for stimulus in stimuli]
 
 
 def frame(pixels):
@@ -281,25 +323,31 @@ def stimulus(modality, level, held=False, second=None, *, lever=False):
 
 
 def navigate(animal, task, rounds, horizon, seed):
+    lanes = range(animal.batch)
+
     def trial(train, held):
-        layouts = random.Random(f'{seed}-{task}-{held}')
+        layouts = [random.Random(f'{seed}-{task}-{held}-{lane}') for lane in lanes]
         wins = harms = unlocks = 0
         chance = 0.
         for episode in range(rounds):
-            arena = Arena(task, held, layouts, episode % 2 == 0)
+            arenas = [Arena(task, held, rng, episode % 2 == 0) for rng in layouts]
             animal.reset()
-            chance += arena.chance(horizon)
+            chance += sum(arena.chance(horizon) for arena in arenas)
             for _ in range(horizon):
-                decision = animal.see(arena.scene(), learn=train, origin=arena.agent)
-                reward = arena.step(decision.action)
-                if train:
-                    animal.reward(decision, reward)
-                if reward:
-                    wins += reward == 1
-                    harms += reward < 0
+                live = [not arena.ended for arena in arenas]
+                if not any(live):
                     break
-            unlocks += arena.unlocked and task == 'switch'
-        return wins/rounds, harms/rounds, unlocks/rounds, chance/rounds
+                decision = animal.present([dict(text='', scene=arena.scene()) for arena in arenas],
+                                          learn=train, origin=[arena.agent for arena in arenas])
+                reward = torch.tensor([arena.step(int(action)) if on else 0
+                                       for arena, action, on in zip(arenas, decision.action, live)])
+                if train:
+                    animal.reward(decision, reward.float(), live)
+                wins += int((reward == 1).sum())
+                harms += int((reward < 0).sum())
+            unlocks += sum(arena.unlocked and task == 'switch' for arena in arenas)
+        n = rounds*len(lanes)
+        return wins/n, harms/n, unlocks/n, chance/n
     before = trial(False, False)
     training = trial(True, False)
     post = trial(False, False)
@@ -310,12 +358,112 @@ def navigate(animal, task, rounds, horizon, seed):
                 if task == 'switch' else None, horizon=horizon)
 
 
+def nearness(place, goal):
+    """Successive approximation as one number: the spatial pyramid match
+    (``Layers.Error.pyramid_match``) of where the animal is against where
+    the pellet is, over the map. One at the pellet, a half in its cell of
+    two by two, a quarter in its cell of four by four, and so down."""
+    from Layers import Error
+    maps = torch.zeros(2, 32, 32, 1)
+    maps[0, place[1], place[0]] = maps[1, goal[1], goal[0]] = 1
+    match, total = Error.pyramid_match(maps[:1], maps[1:], axes=(1, 2))
+    return float(match/total)
+
+
+class Walk:
+    """The animal and a pellet ``distance`` unit steps from it in a straight
+    line. The two partitions start on different columns."""
+
+    def __init__(self, distance, held, rng):
+        margin = distance + 1
+        first = margin if margin % 2 == int(held) else margin + 1
+        self.agent = (rng.randrange(first, 32-margin, 2), rng.randrange(margin, 32-margin))
+        self.direction = rng.randrange(4)
+        dx, dy = DELTAS[self.direction]
+        self.pellet = (self.agent[0]+dx*distance, self.agent[1]+dy*distance)
+        self.left = distance
+        self.done = self.won = False
+
+    def scene(self):
+        return dict(text='', scene=frame({self.pellet: 170, self.agent: 255}))
+
+    def step(self, action, graded=False):
+        """What the move is paid, or None while the path is still right and unfinished.
+
+        A pellet is paid for the whole path and for nothing less: one wrong
+        move ends the trial unpaid. Graded, every move is paid by how near
+        it leaves the animal (``nearness``) and the trial runs its length.
+        """
+        if self.done:
+            raise ValueError('trial is over')
+        self.left -= 1
+        if graded:
+            self.agent = tuple(min(31, max(0, v)) for v in shifted(self.agent, DELTAS[action]))
+            self.won = self.agent == self.pellet
+            self.done = self.won or not self.left
+            return nearness(self.agent, self.pellet)
+        if action != self.direction:
+            self.done = True
+            return 0.
+        self.agent = shifted(self.agent, DELTAS[action])
+        self.won = self.done = not self.left
+        return 1. if self.won else None
+
+
+def walk(animal, rounds, seed, *, longest=4, criterion=.8, window=20, graded=False):
+    """Shape a path as a behaviorist would. A move is one unit up, down,
+    left or right. One right move earns the pellet. When the most recent
+    trials meet the criterion, two are required for it, and so on to
+    ``longest``; the animal acts once on each presentation of where it now
+    is, so the moves it is paid for make a path.
+    """
+    lanes = range(animal.batch)
+    layouts = {held: [random.Random(f'{seed}-steps-{held}-{lane}') for lane in lanes] for held in (False, True)}
+    size = max(window, animal.batch)
+
+    def trial(distance, train, held):
+        walks = [Walk(distance, held, rng) for rng in layouts[held]]
+        animal.reset()
+        for _ in range(distance):
+            live = [not w.done for w in walks]
+            if not any(live):
+                break
+            decision = animal.present([w.scene() for w in walks], learn=train, origin=[w.agent for w in walks])
+            paid = [w.step(int(action), graded) if on else None
+                    for w, action, on in zip(walks, decision.action, live)]
+            judged = [p is not None for p in paid]
+            if train and any(judged):
+                animal.reward(decision, torch.tensor([p or 0. for p in paid]), judged)
+        return [w.won for w in walks]
+
+    def measure(held):
+        return {str(n): mean(trial(n, False, held)) for n in range(1, longest+1)}
+
+    before = measure(False)
+    required, recent, met, trained = 1, [], [], {}
+    for _ in range(rounds):
+        wins = trial(required, True, False)
+        row = trained.setdefault(str(required), dict(trials=0, paths=0))
+        row['trials'] += len(wins)
+        row['paths'] += sum(wins)
+        recent = (recent + wins)[-size:]
+        if len(recent) == size and sum(recent) >= criterion*size and len(met) < required:
+            met.append(dict(steps=required, trials=sum(r['trials'] for r in trained.values())))
+            if required < longest:
+                required, recent = required+1, []
+    post, held = measure(False), measure(True)
+    return dict(baseline_accuracy=before['1'], post_train_accuracy=post['1'], heldout_accuracy=held['1'],
+                chance_baseline=.2, steps_required=required, criterion=criterion, window=size,
+                criteria_met=met, training_by_steps=trained, baseline_by_steps=before,
+                success_by_steps=post, heldout_by_steps=held, reward='pyramid' if graded else 'pellet')
+
+
 def orient(animal, task, rounds, modality='intensity'):
     def present(level, learn=False, held=False):
-        stroke = animal.see(stimulus(modality, level, held), learn=learn)
+        stroke = animal.present(stimulus(modality, level, held), learn=learn)
         if learn:
             animal.reward(stroke, float(level == 250))
-        return stroke.strength
+        return mean(stroke.strength)
 
     animal.reset()
     before = present(96)
@@ -345,16 +493,16 @@ def pavlov(animal, task, rounds, modality='intensity'):
         return stimulus(modality, which, held)
 
     def response(which, held=False):
-        return animal.probe(shown(which, held))
+        return mean(animal.probe(shown(which, held)))
 
     def pair(which, outcome):
         animal.reset()
-        cs = animal.see(shown(which), learn=True)
+        cs = animal.present(shown(which), learn=True)
         if outcome == 'US':
-            animal.see(stimulus(modality, 250), learn=True)
+            animal.present(stimulus(modality, 250), learn=True)
             reward = 1.
         elif outcome == 'CS':
-            reward = animal.see(shown(96), learn=True).strength
+            reward = animal.present(shown(96), learn=True).strength
         else:
             reward = 0.
         animal.reward(cs, reward)
@@ -406,25 +554,33 @@ def pavlov(animal, task, rounds, modality='intensity'):
 
 def operant(animal, task, rounds, k, seed, modality='intensity'):
     """Reinforcement of the model's own stroke. Every schedule ends in
-    extinction: as many presentations again with nothing paid."""
-    rng = random.Random(f'{seed}-{task}-{modality}')
-    schedule = Schedule(task if task in SCHEDULES else 'FR-1', k, rng)
+    extinction: as many presentations again with nothing paid. Each lane
+    keeps its own schedule; counts are over all lanes."""
+    schedules = [Schedule(task if task in SCHEDULES else 'FR-1', k, random.Random(f'{seed}-{task}-{modality}-{lane}'))
+                 for lane in range(animal.batch)]
 
     def shown(level, held=False):
         return stimulus(modality, level, held, lever=True)
 
+    def second(held=False):
+        # The chain's second link is to the animal's right, so a stroke to
+        # it is the second response and not the first again.
+        i = int(held)
+        scene = frame({(24+i, 16): (180 if modality == 'intensity' else LEVER)+i})
+        return dict(text='' if modality == 'intensity' else word(180, held), scene=scene)
+
     def press(level, held):
-        return int(animal.see(shown(level, held)).action == 0)
+        return animal.present(shown(level, held)).action == 0
 
     def measure(held):
         animal.reset()
         first = press(96, held)
         if task == 'chain':
-            return float(first and animal.see(shown(180, held)).action == 3)
+            return mean(first & (animal.present(second(held)).action == 3))
         if task == 'control':
             animal.reset()
-            return .5*(first + 1-press(180, held))
-        return float(first)
+            return mean(.5*(first.float() + 1 - press(180, held).float()))
+        return mean(first)
 
     before = measure(False)
     rewarded = hits = 0
@@ -433,37 +589,37 @@ def operant(animal, task, rounds, k, seed, modality='intensity'):
         if task == 'chain':
             animal.reset()
         delta = task == 'control' and i % 2
-        action = animal.see(shown(180 if delta else 96), learn=True)
+        action = animal.present(shown(180 if delta else 96), learn=True)
         hit = action.action == 0
-        hits += hit
+        hits += int(hit.sum())
         if task == 'chain':
+            # Every lane is shown the second link. It pays only the lanes
+            # that made the first.
             animal.reward(action, 0.)
-            if not hit:
-                continue
-            action = animal.see(shown(180), learn=True)
-            reward = float(action.action == 3)
+            action = animal.present(second(), learn=True)
+            reward = (hit & (action.action == 3)).float()
         elif task == 'shaping':
             # Moving, then vertical movement, then the final upward response.
             accepted = ((0, 1, 2, 3), (0, 1), (0,))[3*i//rounds]
-            reward = float(action.action in accepted)
+            reward = torch.isin(action.action, torch.tensor(accepted)).float()
         else:
-            reward = schedule.tick(hit and not delta)
-        rewarded += reward
+            reward = torch.tensor([schedule.tick(bool(h) and not delta) for schedule, h in zip(schedules, hit)])
+        rewarded += float(reward.sum())
         animal.reward(action, reward)
     post = measure(False)
     result = dict(baseline_accuracy=before, post_train_accuracy=post, heldout_accuracy=measure(True),
                   chance_baseline=.04 if task == 'chain' else .5 if task == 'control' else .2,
-                  initial_responses=hits, reinforcers=rewarded, schedule=schedule.kind)
+                  initial_responses=hits, reinforcers=rewarded, schedule=schedules[0].kind)
     if task == 'control':
         for label, level in (('SD', 96), ('S_delta', 180)):
             animal.reset()
-            result[label] = press(level, True)
+            result[label] = mean(press(level, True))
     if task in ('omission', 'operant-extinction', *SCHEDULES):
         animal.reset()
         unpaid = 0
         for _ in range(rounds):
-            stroke = animal.see(shown(96), learn=True)
-            unpaid += stroke.action == 0
+            stroke = animal.present(shown(96), learn=True)
+            unpaid += int((stroke.action == 0).sum())
             animal.reward(stroke, 0.)
         extinct = measure(False)
         result.update(extinction_drop=post-extinct, extinction_responses=unpaid, extinction_trials=rounds)
@@ -477,7 +633,10 @@ def operant(animal, task, rounds, k, seed, modality='intensity'):
 
 def probes(task, modality='intensity'):
     if task in ARENAS:
-        return [Arena(task, True, random.Random(task), bright).scene() for bright in (True, False)]
+        return [dict(text='', scene=Arena(task, True, random.Random(task), bright).scene())
+                for bright in (True, False)]
+    if task in PATHS:
+        return [Walk(distance, True, random.Random(task)).scene() for distance in (1, 2)]
     lever = task in OPERANT
     return [stimulus(modality, 96, True, lever=lever), stimulus(modality, 180, True, lever=lever),
             stimulus(modality, 96, True, 180, lever=lever)]
@@ -493,7 +652,7 @@ def plan(tasks=None, modalities=None):
     given on request. Finding a way through a room is of the scene alone."""
     return tuple((task, modality) for task in (tasks or sum(SUITES, ()))
                  for modality in (modalities or MODALITIES[:1])
-                 if modality == 'intensity' or task not in ARENAS)
+                 if modality == 'intensity' or task not in ARENAS + PATHS)
 
 
 def tracked(model):
@@ -504,11 +663,11 @@ def tracked(model):
 
 
 @torch.no_grad()
-def present(animal, task, modality, rounds, horizon, k, seed):
+def present(animal, task, modality, rounds, horizon, k, seed, **path):
     """Train one animal through one protocol and measure it there."""
     start = perf_counter()
     suite = suite_of(task)
-    result = dict(suite=suite, task=task, modality=modality, rounds=rounds, baseline_accuracy=None,
+    result = dict(suite=suite, task=task, modality=modality, rounds=rounds, lanes=animal.batch, baseline_accuracy=None,
                   post_train_accuracy=None, heldout_accuracy=None, chance_baseline=None,
                   extinction_drop=None, spontaneous_recovery=None)
     parameters = tracked(animal.model)
@@ -521,8 +680,10 @@ def present(animal, task, modality, rounds, horizon, k, seed):
         metrics = pavlov(animal, task, rounds, modality)
     elif suite == 3:
         metrics = operant(animal, task, rounds, k, seed, modality)
-    else:
+    elif suite == 4:
         metrics = navigate(animal, task, rounds, horizon, seed)
+    else:
+        metrics = walk(animal, rounds, seed, **path)
     elapsed = perf_counter()-start
     result.update(metrics, training_steps=animal.training_steps-trained, emitted_steps=animal.emitted-emitted,
                   training_emitted=animal.training_emitted-issued, steps=animal.steps-steps,
@@ -543,15 +704,14 @@ def reloaded(animal, directory, gamma, entries):
     expected = {entry: animal.replay(probes(*entry)) for entry in entries}
     animal.model.End()
     gc.collect()
-    restored = Animal(directory, gamma, path)
+    restored = Animal(directory, gamma, path, batch=animal.batch)
     try:
         restored.explore(False)
         actual = {entry: restored.replay(probes(*entry)) for entry in entries}
     finally:
         restored.model.End()
     return {entry: dict(reload_parity=actual[entry] == expected[entry],
-                        original=[s._asdict() for s in expected[entry]],
-                        restored=[s._asdict() for s in actual[entry]]) for entry in entries}
+                        original=expected[entry], restored=actual[entry]) for entry in entries}
 
 
 def observed(results):
@@ -563,25 +723,37 @@ def observed(results):
         row[r['modality']] = dict(
             training_steps=r['training_steps'],
             **{key: r[key] for key in ('schedule', 'reinforcers', 'extinction_trials', 'paired_trials',
-                                       'second_order_trials', 'unpaired_trials') if r.get(key) is not None})
+                                       'second_order_trials', 'unpaired_trials', 'steps_required',
+                                       'training_by_steps') if r.get(key) is not None})
     return seen
 
 
-def battery(output, rounds=12, horizon=5, k=3, seed=0, gamma=.7, tasks=None, modalities=None, isolated=False):
+def battery(output, rounds=12, horizon=5, k=3, seed=0, gamma=.7, tasks=None, modalities=None, isolated=False,
+            batch=1, longest=4, criterion=.8, reward='pellet'):
     """Train on the battery and report it.
 
     One animal goes through every protocol in order and is saved once
     (``student.ckpt``): that is the animal mind. ``isolated`` instead gives
     each protocol a fresh animal, to measure one alone.
+
+    ``rounds`` is as long as wanted and ``batch`` lanes of the one animal
+    are presented together, each with its own episode, so a protocol holds
+    ``rounds`` times ``batch`` trials. ``longest``, ``criterion`` and
+    ``reward`` ('pellet', or 'pyramid' for the graded nearness) are of the
+    shaped path (``walk``).
     """
-    if rounds < 3 or horizon < 2 or k < 2 or not .5 <= gamma <= .85:
-        raise ValueError('need at least three rounds, two steps, k >= 2 and gamma in [0.5, 0.85]')
+    if (rounds < 3 or horizon < 2 or k < 2 or not .5 <= gamma <= .85 or batch < 1 or longest < 1
+            or not 0 < criterion <= 1 or reward not in ('pellet', 'pyramid')):
+        raise ValueError('need at least three rounds, two steps, k >= 2, gamma in [0.5, 0.85], '
+                         'a batch and a path of one or more, a criterion in (0, 1] and a pellet or pyramid reward')
     from Assessment import conditioning_battery
     entries = conditioning_battery(tasks=tasks, modalities=modalities)
     directory = Path(output)
     directory.mkdir(parents=True, exist_ok=True)
     started = perf_counter()
+    path = dict(longest=longest, criterion=criterion, graded=reward == 'pyramid')
     report = dict(rounds=rounds, horizon=horizon, k=k, seed=seed, gamma=gamma, isolated=isolated,
+                  batch=batch, longest=longest, criterion=criterion, reward=reward,
                   battery=[list(entry) for entry in entries], results=[])
 
     def write(result):
@@ -594,8 +766,8 @@ def battery(output, rounds=12, horizon=5, k=3, seed=0, gamma=.7, tasks=None, mod
     try:
         for entry in entries:
             if animal is None:
-                animal = Animal(directory, gamma)
-            result = present(animal, *entry, rounds, horizon, k, seed)
+                animal = Animal(directory, gamma, batch=batch)
+            result = present(animal, *entry, rounds, horizon, k, seed, **path)
             report['results'].append(result)
             if isolated:
                 result.update(reloaded(animal, directory, gamma, [entry])[entry])
@@ -626,7 +798,12 @@ def main(argv=None):
     parser.add_argument('--tasks', nargs='+', choices=sum(SUITES, ()))
     parser.add_argument('--modalities', nargs='+', choices=MODALITIES)
     parser.add_argument('--isolated', action='store_true', help='a fresh animal for each protocol')
-    parser.add_argument('--rounds', type=int, default=12)
+    parser.add_argument('--rounds', type=int, default=12, help='trials of each protocol in each lane')
+    parser.add_argument('--batch', type=int, default=1, help='lanes of the one animal presented together')
+    parser.add_argument('--longest', type=int, default=4, help='the longest path shaped, in unit steps')
+    parser.add_argument('--criterion', type=float, default=.8, help='paths paid of the recent trials before one more step is asked')
+    parser.add_argument('--reward', choices=('pellet', 'pyramid'), default='pellet',
+                        help='of the shaped path: a pellet for the whole path, or each move by its nearness')
     parser.add_argument('--horizon', type=int, default=5)
     parser.add_argument('--k', type=int, default=3)
     parser.add_argument('--seed', type=int, default=0)

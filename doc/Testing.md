@@ -22760,3 +22760,62 @@ What this does and does not show:
   VI over intensity, but these are single runs with exploration noise on one
   animal that met the schedules in turn, and the probe after extinction was
   at ceiling for all of them.
+
+## Long batched conditioning and a path shaped a unit step at a time (2026-12-28)
+
+Base `4cc8bf2d28`. Three changes to the [battery](../bin/AnimusConditioning.py).
+
+**Lanes.** The one animal is built for `--batch` lanes and every protocol
+presents all of them together. The lanes share every weight. Each has its
+own episode, eligibility trace, exploration noise, reinforcement schedule
+and map layout, and each is paid by its own response. `--rounds` is as long
+as wanted, so a protocol holds rounds times batch trials.
+`Teacher.py --personality Animus` uses `--batch-size` (16 unless given).
+Sixteen lanes take 0.48 s a presentation against 0.20 s for one on CPU.
+
+**Unit moves and a path.** The new protocol `steps` shows the animal (255)
+and a pellet (170) some unit steps from it in a straight line, on fresh
+places each trial. A move is one unit up, down, left or right: the
+direction of the model's own stroke from where the animal is. The model
+still issues a stroke address; the environment reads it as the unit move.
+One right move earns the pellet. When 80% of the most recent trials (20, or
+one batch if that is more) were paid, two moves are required for the same
+pellet, and so on to `--longest` (4). A wrong move ends the trial unpaid.
+The animal acts once on each presentation of where it now is, and the
+discounted trace carries the pellet back over the moves that led to it.
+
+**Graded reward.** `--reward pyramid` pays every move of `steps` by
+`nearness`: the spatial pyramid match (`Layers.Error.pyramid_match`) of the
+animal's place against the pellet's over the map. It is 1 at the pellet,
+1/2 in the same cell of two by two, 1/4 in the same cell of four by four,
+down to 1/32. This is successive approximation without a shaping schedule,
+since a nearer move is paid more. Two limits: the cells are dyadic, so two
+neighbouring places on either side of a coarse boundary share little; and
+the amount paid then tells of the pellet's place, which a pellet alone
+does not.
+
+The chain's second link was up and to the left like the first, so a stroke
+to it could not be the second response. It is now to the animal's right.
+
+### 200 rounds of 16 lanes on `steps`
+
+`PYTHONPATH=bin:test .venv/bin/python3 bin/AnimusConditioning.py --train --eval --rounds 200 --batch 16 --tasks steps --reward pellet --output output/steps`
+and the same with `--reward pyramid`, a fresh animal each, on CPU with AMP
+and compilation off. Each is 3,200 training trials in about 177 s
+(22 lane-steps a second). Reload parity held for both.
+Reports: [pellet](receipts/animus-steps-200x16-pellet.json),
+[pyramid](receipts/animus-steps-200x16-pyramid.json).
+
+| Reward | Paid paths in training | One step, before | One step, after | One step, held out | Steps required at the end |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| pellet | 737 of 3,200 (23.0%) | 0.000 | 0.500 | 0.375 | 1 |
+| pyramid | 777 of 3,200 (24.3%) | 0.000 | 0.3125 | 0.0625 | 1 |
+
+Chance is 0.2 for one move. The after and held-out figures are 16 trials
+each. The criterion was not met in either run, so two steps were never
+asked and no path longer than one move has been trained. Training stayed
+within four points of chance; the one-step probes after training are above
+it for the pellet reward but on too few trials to say more. The mechanism
+is exercised by the tests; the learning it is meant to shape is not there
+yet.
+

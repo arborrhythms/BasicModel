@@ -366,7 +366,7 @@ class Teacher:
             if config.name != 'Animus.xml' or age is not None or open_operators or output is None:
                 raise ValueError('conditioning requires an unaged Animus and a recipe directory')
             from AnimusConditioning import recipe
-            config = recipe(config, Path(output))
+            config = recipe(config, Path(output), batch_size)
         if checkpoint is not None:
             with patch.dict(os.environ, BASIC_AUTOLOAD='0'):
                 model, _ = BaseModel.from_config(str(config), data=Data())
@@ -410,7 +410,8 @@ class Teacher:
 
         The special case among the students: it is not educated to an age
         and no age gates it. ``options`` are the battery's (rounds, horizon,
-        k, seed, gamma, tasks, modalities, isolated).
+        k, seed, gamma, tasks, modalities, isolated, batch, longest,
+        criterion, reward): as many rounds as wanted, ``batch`` lanes at a time.
         """
         from AnimusConditioning import battery
         return battery(Path(output), **options)
@@ -2444,7 +2445,7 @@ def main(argv=None):
             parser.error('Animus is trained on its conditioning battery, not to an age or a course')
         given = args.rounds != parser.get_default('rounds')
         report = Teacher.condition(args.output or ROOT/'output/animus', seed=args.seed,
-                                   rounds=args.rounds if given else 12)
+                                   rounds=args.rounds if given else 12, batch=args.batch_size)
         print(json.dumps(dict(checkpoint=report['checkpoint'], protocols=len(report['results']),
                               wall_seconds=report['wall_seconds'])))
         return 0

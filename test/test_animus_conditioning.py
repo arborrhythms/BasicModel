@@ -109,19 +109,19 @@ def test_words_stand_for_intensities_with_their_own_heldout_forms():
 def test_assessment_generates_every_paradigm_in_each_modality_it_has():
     from Assessment import conditioning_battery
     tasks = sum(ac.SUITES, ())
-    assert len(set(tasks)) == len(tasks) == 25
+    assert len(set(tasks)) == len(tasks) == 26
     # An animal's box is a map of intensities. Words are asked for.
     assert conditioning_battery() == tuple((task, 'intensity') for task in tasks)
     entries = conditioning_battery(modalities=ac.MODALITIES)
-    assert len(entries) == len(set(entries)) == 47
+    assert len(entries) == len(set(entries)) == 48
     assert [task for task, _ in entries if _ == 'intensity'] == list(tasks)
-    assert {task for task, modality in entries if modality == 'text'} == set(tasks) - set(ac.ARENAS)
+    assert {task for task, modality in entries if modality == 'text'} == set(tasks) - set(ac.ARENAS + ac.PATHS)
     # Extinction of a paired stimulus and of a paid response, each schedule
     # of reinforcement, and the paradigms of one stimulus telling of another.
     assert {'extinction', 'operant-extinction', 'FR-1', 'FR-k', 'FI-k', 'VR', 'VI', 'acquisition',
             'discrimination', 'generalization', 'second-order', 'blocking', 'overshadowing',
             'inhibition', 'patterning'} <= set(tasks)
-    assert conditioning_battery(tasks=['switch', 'VI'], modalities=['text']) == (('VI', 'text'),)
+    assert conditioning_battery(tasks=['switch', 'steps', 'VI'], modalities=['text']) == (('VI', 'text'),)
 
 
 @pytest.mark.parametrize('gamma', [.5, .7, .85])
@@ -219,6 +219,55 @@ def test_animal_band_and_reward_reach_delayed_motor_weights(tmp_path):
         a.model.End()
 
 
+def test_a_path_is_paid_whole_and_a_graded_move_by_its_nearness():
+    rng = random.Random()
+    for held in (False, True):
+        for distance in (1, 2, 4):
+            for _ in range(50):
+                w = ac.Walk(distance, held, rng)
+                assert w.agent[0] % 2 == int(held)
+                check(w.scene()['scene'])
+                # Unit steps in the one direction reach the pellet and are paid once, at the end.
+                assert [w.step(w.direction) for _ in range(distance)] == [None]*(distance-1) + [1.]
+                assert w.won and w.agent == w.pellet
+                with pytest.raises(ValueError, match='over'):
+                    w.step(w.direction)
+                # One wrong move ends the trial with nothing.
+                w = ac.Walk(distance, held, rng)
+                assert w.step((w.direction+1) % 4) == 0. and w.done and not w.won
+    # Nearness is the pyramid match over the map: one at the pellet and
+    # halving with each doubling of the cell the two share.
+    assert ac.nearness((8, 8), (8, 8)) == 1
+    assert ac.nearness((9, 9), (8, 8)) == pytest.approx(.5)
+    assert ac.nearness((11, 10), (8, 8)) == pytest.approx(.25)
+    assert ac.nearness((31, 31), (0, 0)) == pytest.approx(1/32)
+    w = ac.Walk(2, False, rng)
+    near = w.step(w.direction, graded=True)
+    assert near is not None and not w.done
+    assert w.step(w.direction, graded=True) == 1 and w.won
+
+
+def test_sixteen_lanes_are_one_animal_shaped_step_by_step(tmp_path):
+    result = ac.battery(tmp_path, rounds=4, batch=16, tasks=['steps', 'chain', 'VI', 'approach'], longest=2)
+    assert result['batch'] == 16 and result['checkpoint'] == 'student.ckpt'
+    tasks = {r['task']: r for r in result['results']}
+    for r in tasks.values():
+        assert r['lanes'] == 16 and r['reload_parity'] and r['original'] == r['restored']
+        # One answer for each lane from the one saved mind.
+        assert all(len(probe['strength']) == 16 for probe in r['original'])
+    steps = tasks['steps']
+    assert steps['reward'] == 'pellet' and steps['window'] == 20
+    assert sum(row['trials'] for row in steps['training_by_steps'].values()) == 4*16
+    # Two steps are asked only once one step has met its criterion.
+    assert steps['steps_required'] == 1 + len([m for m in steps['criteria_met'] if m['steps'] < 2])
+    assert set(steps['success_by_steps']) == {'1', '2'}
+    assert tasks['chain']['training_steps'] == 2*4*16
+    assert tasks['VI']['training_steps'] == 2*4*16 and tasks['VI']['extinction_trials'] == 4
+    # One set of weights: a single student was built for the sixteen lanes.
+    xml = (tmp_path/'conditioning.xml').read_text()
+    assert '<batchSize>16</batchSize>' in xml
+
+
 def test_teacher_makes_one_animal_mind_of_the_whole_battery(tmp_path):
     result = ac.main(['--train', '--eval', '--rounds', '3', '--horizon', '2',
                       '--modalities', *ac.MODALITIES, '--output', str(tmp_path)])
@@ -262,7 +311,7 @@ def test_teacher_command_line_trains_animus_on_its_battery_and_refuses_an_age(tm
         lambda cls, output, **options: calls.append((output, options)) or
         dict(checkpoint='student.ckpt', results=[], wall_seconds=0.)))
     assert teacher.main(['--personality', 'Animus', '--output', str(tmp_path)]) == 0
-    assert calls == [(tmp_path, dict(seed=0, rounds=12))]
+    assert calls == [(tmp_path, dict(seed=0, rounds=12, batch=16))]
     for refused in (['--target', '1.0'], ['--gate'], ['--teach-stages']):
         with pytest.raises(SystemExit):
             teacher.main(['--personality', 'Animus', *refused])
