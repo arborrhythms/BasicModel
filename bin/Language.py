@@ -554,7 +554,7 @@ def _grammar_xml_to_dict(node):
         else:
             text = (child.text or '').strip()
             value = {'_': text, **child.attrib} if (
-                tag in ('rule', 'start') and child.attrib) else text
+                tag in ('rule', 'start', 'operator') and child.attrib) else text
         if tag in result:
             if not isinstance(result[tag], list):
                 result[tag] = [result[tag]]
@@ -858,6 +858,7 @@ class Grammar:
         self.retired_operators = ()
         self.thought_operators = ()
         self.generate_operators = ()
+        self.operator_systems = {}
         # PartSpace meronymic rule tables. Populated only when a
         # grammar file carries a ``<PartSpace>`` section (Phase 8b,
         # doc/plans/2026-05-30-subsymbolic-analyzer-terminal-emitter.md).
@@ -1135,6 +1136,7 @@ class Grammar:
         self.retired_operators = ()
         self.thought_operators = ()
         self.generate_operators = ()
+        self.operator_systems = {}
         self._configured = True
 
         # Phase 8b (doc/plans/2026-05-30-subsymbolic-analyzer-terminal-emitter.md):
@@ -1473,6 +1475,38 @@ class Grammar:
             direct = {k: section_dict[k] for k in direct_keys}
             self._fill_rule_list(target, direct, space_role=default_space_role)
 
+    @staticmethod
+    def _operator_entry(item):
+        if isinstance(item, dict):
+            name = str(item.get('_', '')).strip()
+            raw = item.get('system')
+            if raw is None:
+                return name, None
+            system = int(raw)
+            if system not in (1, 2):
+                raise ValueError(f'operator {name!r} has invalid system level: {raw!r}')
+            return name, system
+        return str(item).strip(), None
+
+    def _record_operator_system(self, name, system):
+        if system is None:
+            return
+        system = int(system)
+        if system not in (1, 2):
+            raise ValueError(f'operator {name!r} has invalid system level: {system!r}')
+        prev = self.operator_systems.get(name)
+        if prev is not None and prev != system:
+            raise ValueError(
+                f'conflicting system levels for operator {name!r}: {prev} vs {system}')
+        self.operator_systems[name] = system
+
+    def system_operators(self, system: int) -> frozenset[str]:
+        """Return declared operator names assigned to System 1 (animal) or System 2 (human)."""
+        target = int(system)
+        if target not in (1, 2):
+            raise ValueError(f'system must be 1 or 2, got {system!r}')
+        return frozenset(name for name, level in self.operator_systems.items() if level == target)
+
     def _read_loop_operators(self, section_dict, list_name):
         """The loop operators a list declares by ``<operator>name</operator>``:
         ``look``, ``enqueue``, the tree operators and ``done``. They are not rules of the chart; the one loop holds each
@@ -1482,8 +1516,13 @@ class Grammar:
         if not isinstance(section_dict, dict):
             return ()
         declared = section_dict.get('operator') or ()
-        declared = (declared,) if isinstance(declared, str) else tuple(declared)
-        names = tuple(str(name).strip() for name in declared)
+        declared = (declared,) if isinstance(declared, (str, dict)) else tuple(declared)
+        names = []
+        for item in declared:
+            name, system = self._operator_entry(item)
+            names.append(name)
+            self._record_operator_system(name, system)
+        names = tuple(names)
         operators = OperatorControl.TREE_OPERATORS
         if TheXMLConfig.get('architecture.sensoryField', default=False):
             operators = (*operators, 'blink')
@@ -1505,7 +1544,13 @@ class Grammar:
     def _read_generate_operators(self, section_dict):
         """Terminal actions offered by this generate grammar."""
         declared = section_dict.get('operator', ()) if isinstance(section_dict, dict) else ()
-        names = (declared,) if isinstance(declared, str) else tuple(declared)
+        declared = (declared,) if isinstance(declared, (str, dict)) else tuple(declared)
+        names = []
+        for item in declared:
+            name, system = self._operator_entry(item)
+            names.append(name)
+            self._record_operator_system(name, system)
+        names = tuple(names)
         if any(name != 'act' for name in names):
             raise ValueError(f'unknown generate terminal operator in {names}')
         self.generate_operators = names
@@ -1624,6 +1669,11 @@ class Grammar:
                         raise ValueError(f'unknown rule implementation: {implementation}')
                 rule = self._declared_rule(rule._replace(
                     surface_name=rule.method_name, method_name=implementation))
+                if 'system' in attributes:
+                    system = int(attributes['system'])
+                    self._record_operator_system(rule.surface_name, system)
+                    if rule.method_name and rule.method_name != rule.surface_name:
+                        self._record_operator_system(rule.method_name, system)
                 if face == 'thought':
                     predicate = getattr(GRAMMAR_LAYER_CLASSES.get(implementation), 'thought_predicate_identity', None)
                     rule = rule._replace(predicate_identity=predicate)

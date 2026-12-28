@@ -107,3 +107,46 @@ def test_operator_slot_budget_matches_two_slot_subset():
         assert budget == (2 if name in TWO_SLOT_OPERATORS else 1)
     with pytest.raises(KeyError):
         operator_slot_budget('nonexistent_op')
+
+
+def test_complete_grammar_system1_system2_matches_operator_ages():
+    import json
+    from Language import Grammar
+
+    root = ET.parse(COMPLETE_GRAMMAR).getroot()
+    sym = root.find('Symbolic')
+    assert sym is not None
+    xml_systems: dict[str, int] = {}
+    for section_name in ('compose', 'thought', 'generate'):
+        section = sym.find(section_name)
+        assert section is not None
+        for op in section.findall('operator'):
+            sys_attr = op.attrib.get('system')
+            assert sys_attr in ('1', '2'), f'missing/invalid system on <{section_name}><operator>{op.text}'
+            name = (op.text or '').strip()
+            assert xml_systems.setdefault(name, int(sys_attr)) == int(sys_attr)
+        for rule in section.findall('rule'):
+            sys_attr = rule.attrib.get('system')
+            assert sys_attr in ('1', '2'), f'missing/invalid system on <{section_name}><rule>{rule.text}'
+            m = _RULE_OP_RE.search(rule.text or '')
+            assert m is not None
+            name = m.group(1)
+            assert xml_systems.setdefault(name, int(sys_attr)) == int(sys_attr)
+
+    grammar = Grammar()
+    grammar.load_from_grammar_file('complete.grammar')
+    assert grammar.system_operators(1) | grammar.system_operators(2) >= set(xml_systems)
+    assert grammar.system_operators(1).isdisjoint(grammar.system_operators(2))
+    for name, level in xml_systems.items():
+        assert grammar.operator_systems[name] == level
+
+    ages_path = REPO_ROOT / 'data' / 'lessons' / 'operator-ages.json'
+    ages = json.loads(ages_path.read_text(encoding='utf-8'))
+    for entry in ages:
+        op = entry['operator']
+        expected = 1 if entry['band'] == 'animal' else 2
+        if op in grammar.operator_systems:
+            assert grammar.operator_systems[op] == expected, (
+                f'operator {op!r}: complete.grammar has system={grammar.operator_systems[op]}, '
+                f'operator-ages.json has band={entry["band"]!r} (expected system={expected})'
+            )

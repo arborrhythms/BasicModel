@@ -72,6 +72,15 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `boundary` | S2 and percept cover. The least whole holding both with no third part between. | [test_boundary_thought_finds_contiguous_whole_and_rejects_intruder](../test/test_item125_state_and_personalities.py) |
 | `synthesize` | Percept cover. Two parts added; analysis recovers them. | [test_synthesis_analysis_recomposes_the_percept](../test/test_operator_catalogue.py) |
 
+## System 1 (Animal Cognition) vs. System 2 (Human Cognition)
+
+Every `<operator>` and `<rule>` in [complete.grammar](../data/complete.grammar) carries `system="1"` or `system="2"` (validated by [grammar.xsd](../data/grammar.xsd) and exposed via `Grammar.operator_systems` / `Grammar.system_operators()`), aligned 1-to-1 with [operator-ages.json](../data/lessons/operator-ages.json):
+
+| System | Band | Operators & Rules |
+| --- | --- | --- |
+| **System 1** (`system="1"`) | Animal cognition (`age < 1.50`) | Loop: `look`, `enqueue`, `dequeue`, `conceptualize`, `visualize`, `cognize`, `imagine`, `intersection`, `union`, `nothing`, `everything`, `remember`, `noun`, `act`, `done`. Compose: `sign`, `implies`, `not`, `conjunction`, `disjunction`, `measure`, `overlap`, `underlap`, `complement`, `connected`. Thought: `recall`, `not`, `implies`, `act`, `measure`, `boundary`. Generate: `act`, `implies`, `not`, `conjunction`, `disjunction`. |
+| **System 2** (`system="2"`) | Human cognition (`age >= 1.50`) | Loop: `apply`, `parts`, `wholes`, `extend`, `intend`, `verb`. Compose: `symbolize`, `interpret`, `part`, `whole`, `define`, `non`, `pending`, `lift`, `lower` (`lower_unary`), `add`, `subtract`, `multiply`, `divide`, `modifier`, `surface`, `swap`, `marker`, `bind`, `internalIdentity`, `externalIdentity`, `referentialIdentity`, `project`, `is`, `is_not`, `measure_rel`, `measure_lp`, `collapse`. Thought: `part`, `whole`, `non`, `bind`, `define`, `is-a` *(planned: `equals`)*, `has-a` *(planned: `comprises`)*, `infer`, `inferBackward` *(planned: `implies`)*, `intuit`, `internalIdentity`, `externalIdentity`, `referentialIdentity`. Generate: `interpret`, `symbolize`, `part`, `whole`, `non`, `lift`, `lower`, `add`, `subtract`, `multiply`, `divide`, `marker`, `modifier`, `surface`, `swap`. |
+
 ## Execution Tiers (WFF Descent vs. Thinking Operators)
 
 The canonical 2-tier classification lives in [OperationSeats.py](../bin/OperationSeats.py) (`OperatorTier`) and is checked against [complete.grammar](../data/complete.grammar) by [test_operator_tiers.py](../test/test_operator_tiers.py).

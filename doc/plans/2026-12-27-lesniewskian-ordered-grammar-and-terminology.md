@@ -41,6 +41,25 @@ At order 0, `.when` is a **single value** (one moment, or a simple modification 
 
 ---
 
+## 2.5 System 1 (Animal Cognition) vs. System 2 (Human Cognition) Grammar Division
+
+Every `<operator>` and `<rule>` inside `<compose>`, `<thought>`, and `<generate>` in [`data/complete.grammar`](../../data/complete.grammar) carries a schema-validated `system="1"` or `system="2"` attribute ([`data/grammar.xsd`](../../data/grammar.xsd), exposed by `Grammar.operator_systems` / `Grammar.system_operators()`), aligned 1-to-1 with [`data/lessons/operator-ages.json`](../../data/lessons/operator-ages.json):
+
+- **System 1 (`system="1"`, animal cognition, `age < 1.50`):**
+  - Loop operators: `look`, `enqueue`, `dequeue`, `conceptualize`, `visualize`, `cognize`, `imagine`, `intersection`, `union`, `nothing`, `everything`, `remember`, `noun`, `act`, `done`.
+  - Compose rules: `sign`, `implies`, `not`, `conjunction`, `disjunction`, `measure`, `overlap`, `underlap`, `complement`, `connected`.
+  - Thought rules: `recall`, `not`, `implies`, `act`, `measure`, `boundary`.
+  - Generate: `act`, `implies`, `not`, `conjunction`, `disjunction`.
+- **System 2 (`system="2"`, human cognition, `age >= 1.50`):**
+  - Loop operators: `apply`, `parts`, `wholes`, `extend`, `intend`, `verb`.
+  - Compose rules: `symbolize`, `interpret`, `part`, `whole`, `define`, `non`, `pending`, `lift`, `lower` (`lower_unary`), `add`, `subtract`, `multiply`, `divide`, `modifier`, `surface`, `swap`, `marker`, `bind`, `internalIdentity`, `externalIdentity`, `referentialIdentity`, `project`, `is`, `is_not`, `measure_rel`, `measure_lp`, `collapse`.
+  - Thought rules: `part`, `whole`, `non`, `bind`, `define`, `is-a` *(planned consolidation: `equals`)*, `has-a` *(planned consolidation: `comprises`)*, `infer`, `inferBackward` *(planned consolidation: `implies`)*, `intuit`, `internalIdentity`, `externalIdentity`, `referentialIdentity`.
+  - Generate: `interpret`, `symbolize`, `part`, `whole`, `non`, `lift`, `lower`, `add`, `subtract`, `multiply`, `divide`, `marker`, `modifier`, `surface`, `swap`.
+
+*(Existing `<thought>` surface names `is-a`, `has-a`, `infer`, `inferBackward` are retained for test/checkpoint compatibility until their consolidation lands.)*
+
+---
+
 ## 3. Order-Parsimony Pressure (Alec, 2026-12-27)
 
 Add a slight, configurable **order-parsimony pressure** (`architecture.training.orderPressure` in `data/model.xsd` / `LocalLearning` / operator cost) that gently prefers the **lowest order capable of holding an object** and discourages unnecessary `lift` / higher-order drift.
