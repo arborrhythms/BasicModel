@@ -1,0 +1,3653 @@
+{
+  "rounds": 12,
+  "horizon": 5,
+  "k": 3,
+  "seed": 0,
+  "gamma": 0.7,
+  "isolated": false,
+  "battery": [
+    [
+      "habituation",
+      "intensity"
+    ],
+    [
+      "habituation",
+      "text"
+    ],
+    [
+      "sensitization",
+      "intensity"
+    ],
+    [
+      "sensitization",
+      "text"
+    ],
+    [
+      "acquisition",
+      "intensity"
+    ],
+    [
+      "acquisition",
+      "text"
+    ],
+    [
+      "extinction",
+      "intensity"
+    ],
+    [
+      "extinction",
+      "text"
+    ],
+    [
+      "generalization",
+      "intensity"
+    ],
+    [
+      "generalization",
+      "text"
+    ],
+    [
+      "discrimination",
+      "intensity"
+    ],
+    [
+      "discrimination",
+      "text"
+    ],
+    [
+      "second-order",
+      "intensity"
+    ],
+    [
+      "second-order",
+      "text"
+    ],
+    [
+      "blocking",
+      "intensity"
+    ],
+    [
+      "blocking",
+      "text"
+    ],
+    [
+      "overshadowing",
+      "intensity"
+    ],
+    [
+      "overshadowing",
+      "text"
+    ],
+    [
+      "inhibition",
+      "intensity"
+    ],
+    [
+      "inhibition",
+      "text"
+    ],
+    [
+      "patterning",
+      "intensity"
+    ],
+    [
+      "patterning",
+      "text"
+    ],
+    [
+      "positive",
+      "intensity"
+    ],
+    [
+      "positive",
+      "text"
+    ],
+    [
+      "omission",
+      "intensity"
+    ],
+    [
+      "omission",
+      "text"
+    ],
+    [
+      "shaping",
+      "intensity"
+    ],
+    [
+      "shaping",
+      "text"
+    ],
+    [
+      "control",
+      "intensity"
+    ],
+    [
+      "control",
+      "text"
+    ],
+    [
+      "chain",
+      "intensity"
+    ],
+    [
+      "chain",
+      "text"
+    ],
+    [
+      "operant-extinction",
+      "intensity"
+    ],
+    [
+      "operant-extinction",
+      "text"
+    ],
+    [
+      "FR-1",
+      "intensity"
+    ],
+    [
+      "FR-1",
+      "text"
+    ],
+    [
+      "FR-k",
+      "intensity"
+    ],
+    [
+      "FR-k",
+      "text"
+    ],
+    [
+      "FI-k",
+      "intensity"
+    ],
+    [
+      "FI-k",
+      "text"
+    ],
+    [
+      "VR",
+      "intensity"
+    ],
+    [
+      "VR",
+      "text"
+    ],
+    [
+      "VI",
+      "intensity"
+    ],
+    [
+      "VI",
+      "text"
+    ],
+    [
+      "approach",
+      "intensity"
+    ],
+    [
+      "beacon",
+      "intensity"
+    ],
+    [
+      "switch",
+      "intensity"
+    ]
+  ],
+  "results": [
+    {
+      "suite": 1,
+      "task": "habituation",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.0,
+      "response_after": 0.0,
+      "heldout_response": 0.0,
+      "neutral_curve": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "adapted_response": 0.0,
+      "salient_response": null,
+      "transfer_curve": null,
+      "training_steps": 12,
+      "emitted_steps": 0,
+      "training_emitted": 0,
+      "steps": 15,
+      "steps_per_second": 7.501284283790463,
+      "protocol_seconds": 1.9996575829572976,
+      "parameter_l1_change": {
+        "order_zero": 9.13574504852295,
+        "drive": 0.0,
+        "selection": 0.0,
+        "query": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.00918153952807188,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009181534871459007,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009194971062242985,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.00918153952807188,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009181534871459007,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009194971062242985,
+          "address": 13066
+        }
+      ]
+    },
+    {
+      "suite": 1,
+      "task": "habituation",
+      "modality": "text",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.0,
+      "response_after": 0.0,
+      "heldout_response": 0.0,
+      "neutral_curve": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "adapted_response": 0.0,
+      "salient_response": null,
+      "transfer_curve": null,
+      "training_steps": 12,
+      "emitted_steps": 0,
+      "training_emitted": 0,
+      "steps": 15,
+      "steps_per_second": 9.815712189210204,
+      "protocol_seconds": 1.5281621660105884,
+      "parameter_l1_change": {
+        "order_zero": 18.844833374023438,
+        "drive": 0.0,
+        "selection": 0.0,
+        "query": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.01756252534687519,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.023090878501534462,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.016339780762791634,
+          "address": 0
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.01756252534687519,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.023090878501534462,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.016339780762791634,
+          "address": 0
+        }
+      ]
+    },
+    {
+      "suite": 1,
+      "task": "sensitization",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.0,
+      "response_after": 0.0007389525417238474,
+      "heldout_response": 0.0005121948197484016,
+      "neutral_curve": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "adapted_response": 0.0,
+      "salient_response": 0.0,
+      "transfer_curve": [
+        0.0007389525417238474,
+        0.0007352427346631885,
+        0.0007317920099012554,
+        0.0007284245220944285,
+        0.0007250788621604443,
+        0.0007695112726651132,
+        0.0007656958769075572,
+        0.0007619279786013067,
+        0.0008076264057308435,
+        0.000803654023911804,
+        0.0007999566732905805,
+        0.000843962945509702
+      ],
+      "training_steps": 25,
+      "emitted_steps": 13,
+      "training_emitted": 12,
+      "steps": 28,
+      "steps_per_second": 9.192855772125563,
+      "protocol_seconds": 3.0458435000036843,
+      "parameter_l1_change": {
+        "order_zero": 11.481779098510742,
+        "drive": 0.0030323590617626905,
+        "selection": 0.0,
+        "query": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.009181509725749493,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009181506000459194,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009194946847856045,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.009181509725749493,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009181506000459194,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009194946847856045,
+          "address": 13066
+        }
+      ]
+    },
+    {
+      "suite": 1,
+      "task": "sensitization",
+      "modality": "text",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 9.507031791144982e-05,
+      "response_after": 0.00019289138435851783,
+      "heldout_response": 0.00020516608492471278,
+      "neutral_curve": [
+        9.521268657408655e-05,
+        0.00010285121243214235,
+        0.00010275639942847192,
+        0.00010214850772172213,
+        0.00010650442709447816,
+        0.00010630733595462516,
+        0.00011069436732213944,
+        0.00011049082240788266,
+        0.00011033496411982924,
+        0.00011467745207482949,
+        0.00011472310143290088,
+        0.00011915109644178301
+      ],
+      "adapted_response": 0.00011864518455695361,
+      "salient_response": 0.0009601335623301566,
+      "transfer_curve": [
+        0.00019289138435851783,
+        0.00020370737183839083,
+        0.00020358806068543345,
+        0.00020346370001789182,
+        0.00020441212109290063,
+        0.00020425151160452515,
+        0.00020924927957821637,
+        0.00020887549908366054,
+        0.00021277643099892884,
+        0.00021671393187716603,
+        0.00021637356257997453,
+        0.00022070063278079033
+      ],
+      "training_steps": 25,
+      "emitted_steps": 28,
+      "training_emitted": 25,
+      "steps": 28,
+      "steps_per_second": 9.770692319829799,
+      "protocol_seconds": 2.865713000006508,
+      "parameter_l1_change": {
+        "order_zero": 4.566987991333008,
+        "drive": 0.006269774399697781,
+        "selection": 2.384185791015625e-07,
+        "query": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.017562467604875565,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.023090802133083344,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.016339728608727455,
+          "address": 0
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.017562467604875565,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.023090802133083344,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.016339728608727455,
+          "address": 0
+        }
+      ]
+    },
+    {
+      "suite": 2,
+      "task": "acquisition",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.0017699948512017727,
+      "response_after": 0.009240464307367802,
+      "heldout_response": 0.006103644147515297,
+      "response_A": 0.009240466170012951,
+      "response_B": 0.006019214168190956,
+      "response_AB": 0.00920854788273573,
+      "paired_trials": 12,
+      "second_order_trials": 0,
+      "unpaired_trials": 0,
+      "training_steps": 24,
+      "emitted_steps": 30,
+      "training_emitted": 24,
+      "steps": 30,
+      "steps_per_second": 10.020678645788928,
+      "protocol_seconds": 2.9938092079828493,
+      "parameter_l1_change": {
+        "order_zero": 3.365903854370117,
+        "drive": 0.023719625547528267,
+        "selection": 8.821487426757812e-06,
+        "query": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.00918148085474968,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009181476198136806,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.00919492356479168,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.00918148085474968,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009181476198136806,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.00919492356479168,
+          "address": 13066
+        }
+      ]
+    },
+    {
+      "suite": 2,
+      "task": "acquisition",
+      "modality": "text",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.0011300129117444158,
+      "response_after": 0.002108012093231082,
+      "heldout_response": 0.0020319290924817324,
+      "response_A": 0.0021080125588923693,
+      "response_B": 0.002167502650991082,
+      "response_AB": 0.0021914392709732056,
+      "paired_trials": 12,
+      "second_order_trials": 0,
+      "unpaired_trials": 0,
+      "training_steps": 24,
+      "emitted_steps": 30,
+      "training_emitted": 24,
+      "steps": 30,
+      "steps_per_second": 10.09798141368775,
+      "protocol_seconds": 2.970890792028513,
+      "parameter_l1_change": {
+        "order_zero": 3.5338423252105713,
+        "drive": 0.020808519795536995,
+        "selection": 2.2172927856445312e-05,
+        "query": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.017562411725521088,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.023090725764632225,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.016339674592018127,
+          "address": 0
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.017562411725521088,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.023090725764632225,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.016339674592018127,
+          "address": 0
+        }
+      ]
+    },
+    {
+      "suite": 2,
+      "task": "extinction",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": -8.80751758813858e-05,
+      "spontaneous_recovery": 0.0,
+      "response_before": 0.017173007130622864,
+      "response_after": 0.024223167449235916,
+      "heldout_response": 0.01635323464870453,
+      "response_A": 0.024223171174526215,
+      "response_B": 0.01579747162759304,
+      "response_AB": 0.0242831502109766,
+      "after_extinction": 0.024311242625117302,
+      "after_sleep": 0.024311242625117302,
+      "paired_trials": 12,
+      "second_order_trials": 0,
+      "unpaired_trials": 12,
+      "training_steps": 36,
+      "emitted_steps": 44,
+      "training_emitted": 36,
+      "steps": 44,
+      "steps_per_second": 8.327525226802335,
+      "protocol_seconds": 5.283682582958136,
+      "parameter_l1_change": {
+        "order_zero": 2.897055149078369,
+        "drive": 0.02123221382498741,
+        "selection": 3.4809112548828125e-05,
+        "query": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.009181451983749866,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009181447327136993,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.00919489935040474,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.009181451983749866,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009181447327136993,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.00919489935040474,
+          "address": 13066
+        }
+      ]
+    },
+    {
+      "suite": 2,
+      "task": "extinction",
+      "modality": "text",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": -4.867417737841606e-05,
+      "spontaneous_recovery": -9.313225746154785e-10,
+      "response_before": 0.0030563618056476116,
+      "response_after": 0.004032931290566921,
+      "heldout_response": 0.004030117765069008,
+      "response_A": 0.004032931290566921,
+      "response_B": 0.003883123630657792,
+      "response_AB": 0.004032967612147331,
+      "after_extinction": 0.004081605467945337,
+      "after_sleep": 0.004081604536622763,
+      "paired_trials": 12,
+      "second_order_trials": 0,
+      "unpaired_trials": 12,
+      "training_steps": 36,
+      "emitted_steps": 44,
+      "training_emitted": 36,
+      "steps": 44,
+      "steps_per_second": 3.7646499023679887,
+      "protocol_seconds": 11.687673792010173,
+      "parameter_l1_change": {
+        "order_zero": 2.1731255054473877,
+        "drive": 0.021567270159721375,
+        "selection": 4.863739013671875e-05,
+        "query": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.01756235398352146,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.023090651258826256,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.01633962243795395,
+          "address": 0
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.01756235398352146,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.023090651258826256,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.01633962243795395,
+          "address": 0
+        }
+      ]
+    },
+    {
+      "suite": 2,
+      "task": "generalization",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.032595451921224594,
+      "response_after": 0.03942513093352318,
+      "heldout_response": 0.026715675368905067,
+      "response_A": 0.03942513093352318,
+      "response_B": 0.025850245729088783,
+      "response_AB": 0.039788708090782166,
+      "heldout_gradient": {
+        "49": 0.02671566605567932,
+        "81": 0.026715662330389023,
+        "91": 0.026715662330389023,
+        "97": 0.026715658605098724,
+        "103": 0.026715658605098724,
+        "113": 0.026715653017163277,
+        "145": 0.026715653017163277
+      },
+      "paired_trials": 12,
+      "second_order_trials": 0,
+      "unpaired_trials": 0,
+      "training_steps": 24,
+      "emitted_steps": 37,
+      "training_emitted": 24,
+      "steps": 37,
+      "steps_per_second": 5.311331374140809,
+      "protocol_seconds": 6.96623829199234,
+      "parameter_l1_change": {
+        "order_zero": 0.4637032747268677,
+        "drive": 0.01863519847393036,
+        "selection": 5.9604644775390625e-05,
+        "query": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.009181423112750053,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.00918141845613718,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009194877929985523,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.009181423112750053,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.00918141845613718,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009194877929985523,
+          "address": 13066
+        }
+      ]
+    },
+    {
+      "suite": 2,
+      "task": "generalization",
+      "modality": "text",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.004959587939083576,
+      "response_after": 0.005909359082579613,
+      "heldout_response": 0.005904355086386204,
+      "response_A": 0.005909357685595751,
+      "response_B": 0.005681264214217663,
+      "response_AB": 0.005909410770982504,
+      "heldout_gradient": {
+        "Coat": 0.0060463109984993935,
+        "Boat": 0.006046310067176819,
+        "Bolt": 0.006046310067176819,
+        "Bell": 0.005904348101466894,
+        "Belt": 0.006046317983418703,
+        "Tell": 0.0059645455330610275,
+        "Tall": 0.0059645348228514194
+      },
+      "paired_trials": 12,
+      "second_order_trials": 0,
+      "unpaired_trials": 0,
+      "training_steps": 24,
+      "emitted_steps": 37,
+      "training_emitted": 24,
+      "steps": 37,
+      "steps_per_second": 3.681810704548985,
+      "protocol_seconds": 10.04940312501276,
+      "parameter_l1_change": {
+        "order_zero": 0.5343824028968811,
+        "drive": 0.019422143697738647,
+        "selection": 7.390975952148438e-05,
+        "query": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.017562296241521835,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.023090576753020287,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.01633956842124462,
+          "address": 0
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.017562296241521835,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.023090576753020287,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.01633956842124462,
+          "address": 0
+        }
+      ]
+    },
+    {
+      "suite": 2,
+      "task": "discrimination",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.04697451740503311,
+      "response_after": 0.053583864122629166,
+      "heldout_response": 0.03649945929646492,
+      "response_A": 0.05358384549617767,
+      "response_B": 0.051803622394800186,
+      "response_AB": 0.054086171090602875,
+      "paired_trials": 12,
+      "second_order_trials": 0,
+      "unpaired_trials": 12,
+      "training_steps": 36,
+      "emitted_steps": 42,
+      "training_emitted": 36,
+      "steps": 42,
+      "steps_per_second": 3.351495590935672,
+      "protocol_seconds": 12.531718708982226,
+      "parameter_l1_change": {
+        "order_zero": 0.04723618924617767,
+        "drive": 0.01850060373544693,
+        "selection": 7.915496826171875e-05,
+        "query": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.00918139424175024,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009181389585137367,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009194854646921158,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.00918139424175024,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009181389585137367,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009194854646921158,
+          "address": 13066
+        }
+      ]
+    },
+    {
+      "suite": 2,
+      "task": "discrimination",
+      "modality": "text",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.006739205215126276,
+      "response_after": 0.007787926588207483,
+      "heldout_response": 0.007782584987580776,
+      "response_A": 0.00778792193159461,
+      "response_B": 0.006939182989299297,
+      "response_AB": 0.007787984795868397,
+      "paired_trials": 12,
+      "second_order_trials": 0,
+      "unpaired_trials": 12,
+      "training_steps": 36,
+      "emitted_steps": 42,
+      "training_emitted": 36,
+      "steps": 42,
+      "steps_per_second": 4.345756735200414,
+      "protocol_seconds": 9.664599875046406,
+      "parameter_l1_change": {
+        "order_zero": 0.6737774014472961,
+        "drive": 0.020454857498407364,
+        "selection": 9.822845458984375e-05,
+        "query": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.01756224036216736,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.023090502247214317,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.016339514404535294,
+          "address": 0
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.01756224036216736,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.023090502247214317,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.016339514404535294,
+          "address": 0
+        }
+      ]
+    },
+    {
+      "suite": 2,
+      "task": "second-order",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.05972111597657204,
+      "response_after": 0.06616164743900299,
+      "heldout_response": 0.04489549249410629,
+      "response_A": 0.0684737116098404,
+      "response_B": 0.06616158783435822,
+      "response_AB": 0.06912633776664734,
+      "paired_trials": 12,
+      "second_order_trials": 12,
+      "unpaired_trials": 0,
+      "training_steps": 48,
+      "emitted_steps": 54,
+      "training_emitted": 48,
+      "steps": 54,
+      "steps_per_second": 3.671630877043728,
+      "protocol_seconds": 14.70736079098424,
+      "parameter_l1_change": {
+        "order_zero": 0.09471996873617172,
+        "drive": 0.018672775477170944,
+        "selection": 0.00010418891906738281,
+        "query": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.009181366302073002,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009181362576782703,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009194831363856792,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.009181366302073002,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009181362576782703,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009194831363856792,
+          "address": 13066
+        }
+      ]
+    },
+    {
+      "suite": 2,
+      "task": "second-order",
+      "modality": "text",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.007689895574003458,
+      "response_after": 0.0085377749055624,
+      "heldout_response": 0.009814782068133354,
+      "response_A": 0.009581473655998707,
+      "response_B": 0.00853776279836893,
+      "response_AB": 0.00958155281841755,
+      "paired_trials": 12,
+      "second_order_trials": 12,
+      "unpaired_trials": 0,
+      "training_steps": 48,
+      "emitted_steps": 54,
+      "training_emitted": 48,
+      "steps": 54,
+      "steps_per_second": 3.5608636456058336,
+      "protocol_seconds": 15.164860374992713,
+      "parameter_l1_change": {
+        "order_zero": 0.14359252154827118,
+        "drive": 0.020504917949438095,
+        "selection": 0.00012254714965820312,
+        "query": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.017562182620167732,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.023090431466698647,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.016339464113116264,
+          "address": 0
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.017562182620167732,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.023090431466698647,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.016339464113116264,
+          "address": 0
+        }
+      ]
+    },
+    {
+      "suite": 2,
+      "task": "blocking",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.0734819695353508,
+      "response_after": 0.0855952724814415,
+      "heldout_response": 0.05808262154459953,
+      "response_A": 0.08857198059558868,
+      "response_B": 0.08559516072273254,
+      "response_AB": 0.08943528681993484,
+      "paired_trials": 24,
+      "second_order_trials": 0,
+      "unpaired_trials": 0,
+      "training_steps": 48,
+      "emitted_steps": 54,
+      "training_emitted": 48,
+      "steps": 54,
+      "steps_per_second": 3.6072284852414542,
+      "protocol_seconds": 14.969941666000523,
+      "parameter_l1_change": {
+        "order_zero": 0.014055365696549416,
+        "drive": 0.03312788903713226,
+        "selection": 0.00028061866760253906,
+        "query": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.009181337431073189,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009181332774460316,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009194809012115002,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.009181337431073189,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009181332774460316,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009194809012115002,
+          "address": 13066
+        }
+      ]
+    },
+    {
+      "suite": 2,
+      "task": "blocking",
+      "modality": "text",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.009942587465047836,
+      "response_after": 0.011528251692652702,
+      "heldout_response": 0.012929372489452362,
+      "response_A": 0.01293976604938507,
+      "response_B": 0.011528236791491508,
+      "response_AB": 0.01293987687677145,
+      "paired_trials": 24,
+      "second_order_trials": 0,
+      "unpaired_trials": 0,
+      "training_steps": 48,
+      "emitted_steps": 54,
+      "training_emitted": 48,
+      "steps": 54,
+      "steps_per_second": 3.6723240867963995,
+      "protocol_seconds": 14.704584542021621,
+      "parameter_l1_change": {
+        "order_zero": 0.5155110955238342,
+        "drive": 0.03637019544839859,
+        "selection": 0.0003249645233154297,
+        "query": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.017562126740813255,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.023090355098247528,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.016339411959052086,
+          "address": 0
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.017562126740813255,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.023090355098247528,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.016339411959052086,
+          "address": 0
+        }
+      ]
+    },
+    {
+      "suite": 2,
+      "task": "overshadowing",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.09935280680656433,
+      "response_after": 0.1049908846616745,
+      "heldout_response": 0.07124395668506622,
+      "response_A": 0.10855239629745483,
+      "response_B": 0.10499073565006256,
+      "response_AB": 0.10961204022169113,
+      "paired_trials": 12,
+      "second_order_trials": 0,
+      "unpaired_trials": 0,
+      "training_steps": 24,
+      "emitted_steps": 30,
+      "training_emitted": 24,
+      "steps": 30,
+      "steps_per_second": 3.643823998085417,
+      "protocol_seconds": 8.233108957996592,
+      "parameter_l1_change": {
+        "order_zero": 0.006520488299429417,
+        "drive": 0.015391035936772823,
+        "selection": 0.00018858909606933594,
+        "query": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.00918130949139595,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009181755594909191,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009316219948232174,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.00918130949139595,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009181755594909191,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009316219948232174,
+          "address": 13066
+        }
+      ]
+    },
+    {
+      "suite": 2,
+      "task": "overshadowing",
+      "modality": "text",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.012181305326521397,
+      "response_after": 0.012957296334207058,
+      "heldout_response": 0.014532100409269333,
+      "response_A": 0.014543579891324043,
+      "response_B": 0.01295727863907814,
+      "response_AB": 0.014543712139129639,
+      "paired_trials": 12,
+      "second_order_trials": 0,
+      "unpaired_trials": 0,
+      "training_steps": 24,
+      "emitted_steps": 30,
+      "training_emitted": 24,
+      "steps": 30,
+      "steps_per_second": 3.9790500146418886,
+      "protocol_seconds": 7.539488041016739,
+      "parameter_l1_change": {
+        "order_zero": 0.009671756997704506,
+        "drive": 0.01778031699359417,
+        "selection": 0.00019025802612304688,
+        "query": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.01756207086145878,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.023090282455086708,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.016339361667633057,
+          "address": 0
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.01756207086145878,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.023090282455086708,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.016339361667633057,
+          "address": 0
+        }
+      ]
+    },
+    {
+      "suite": 2,
+      "task": "inhibition",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.11659581959247589,
+      "response_after": 0.12185023725032806,
+      "heldout_response": 0.08487080037593842,
+      "response_A": 0.12066443264484406,
+      "response_B": 0.11677347868680954,
+      "response_AB": 0.12185017764568329,
+      "paired_trials": 12,
+      "second_order_trials": 0,
+      "unpaired_trials": 12,
+      "training_steps": 36,
+      "emitted_steps": 42,
+      "training_emitted": 36,
+      "steps": 42,
+      "steps_per_second": 3.551554813624033,
+      "protocol_seconds": 11.825806499982718,
+      "parameter_l1_change": {
+        "order_zero": 0.008752945810556412,
+        "drive": 0.01393891591578722,
+        "selection": 0.00014591217041015625,
+        "query": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.00918600708246231,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009186802431941032,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009201089851558208,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.00918600708246231,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009186802431941032,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009201089851558208,
+          "address": 13066
+        }
+      ]
+    },
+    {
+      "suite": 2,
+      "task": "inhibition",
+      "modality": "text",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.015198895707726479,
+      "response_after": 0.016056282445788383,
+      "heldout_response": 0.016308147460222244,
+      "response_A": 0.016056101769208908,
+      "response_B": 0.014304963871836662,
+      "response_AB": 0.016056252643465996,
+      "paired_trials": 12,
+      "second_order_trials": 0,
+      "unpaired_trials": 12,
+      "training_steps": 36,
+      "emitted_steps": 42,
+      "training_emitted": 36,
+      "steps": 42,
+      "steps_per_second": 4.1652875350080745,
+      "protocol_seconds": 10.083337499992922,
+      "parameter_l1_change": {
+        "order_zero": 0.008467019535601139,
+        "drive": 0.018153101205825806,
+        "selection": 0.00020837783813476562,
+        "query": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.01756201684474945,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.02309020794928074,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.016339309513568878,
+          "address": 0
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.01756201684474945,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.02309020794928074,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.016339309513568878,
+          "address": 0
+        }
+      ]
+    },
+    {
+      "suite": 2,
+      "task": "patterning",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.12872907519340515,
+      "response_after": 0.13913597166538239,
+      "heldout_response": 0.09685159474611282,
+      "response_A": 0.13776080310344696,
+      "response_B": 0.13340149819850922,
+      "response_AB": 0.13913589715957642,
+      "paired_trials": 24,
+      "second_order_trials": 0,
+      "unpaired_trials": 12,
+      "training_steps": 60,
+      "emitted_steps": 66,
+      "training_emitted": 60,
+      "steps": 66,
+      "steps_per_second": 7.567835612870817,
+      "protocol_seconds": 8.721119666995946,
+      "parameter_l1_change": {
+        "order_zero": 0.020188968628644943,
+        "drive": 0.026996472850441933,
+        "selection": 0.0003561973571777344,
+        "query": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.009190886281430721,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.00919213704764843,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.00932762585580349,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.009190886281430721,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.00919213704764843,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.00932762585580349,
+          "address": 13066
+        }
+      ]
+    },
+    {
+      "suite": 2,
+      "task": "patterning",
+      "modality": "text",
+      "rounds": 12,
+      "baseline_accuracy": null,
+      "post_train_accuracy": null,
+      "heldout_accuracy": null,
+      "chance_baseline": null,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "response_before": 0.01735217683017254,
+      "response_after": 0.01900988630950451,
+      "heldout_response": 0.018998168408870697,
+      "response_A": 0.0190096627920866,
+      "response_B": 0.01693914271891117,
+      "response_AB": 0.019009863957762718,
+      "paired_trials": 24,
+      "second_order_trials": 0,
+      "unpaired_trials": 12,
+      "training_steps": 60,
+      "emitted_steps": 66,
+      "training_emitted": 60,
+      "steps": 66,
+      "steps_per_second": 7.7186500595241085,
+      "protocol_seconds": 8.550718000042252,
+      "parameter_l1_change": {
+        "order_zero": 0.3396991491317749,
+        "drive": 0.03440583497285843,
+        "selection": 0.0004885196685791016,
+        "query": 0.0
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.017561960965394974,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.02309013530611992,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.0163392573595047,
+          "address": 0
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.017561960965394974,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.02309013530611992,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.0163392573595047,
+          "address": 0
+        }
+      ]
+    },
+    {
+      "suite": 3,
+      "task": "positive",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": 1.0,
+      "post_train_accuracy": 1.0,
+      "heldout_accuracy": 1.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "initial_responses": 3,
+      "reinforcers": 3.0,
+      "schedule": "FR-1",
+      "training_steps": 12,
+      "emitted_steps": 15,
+      "training_emitted": 12,
+      "steps": 15,
+      "steps_per_second": 7.672113638589843,
+      "protocol_seconds": 1.9551326670334674,
+      "parameter_l1_change": {
+        "order_zero": 0.006959727965295315,
+        "drive": 0.0017197318375110626,
+        "selection": 1.3113021850585938e-05,
+        "query": 0.0003255025076214224
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.009200681000947952,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009202275425195694,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.00933785829693079,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.009200681000947952,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009202275425195694,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.00933785829693079,
+          "address": 13066
+        }
+      ]
+    },
+    {
+      "suite": 3,
+      "task": "positive",
+      "modality": "text",
+      "rounds": 12,
+      "baseline_accuracy": 1.0,
+      "post_train_accuracy": 1.0,
+      "heldout_accuracy": 1.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "initial_responses": 5,
+      "reinforcers": 5.0,
+      "schedule": "FR-1",
+      "training_steps": 12,
+      "emitted_steps": 15,
+      "training_emitted": 12,
+      "steps": 15,
+      "steps_per_second": 6.963981879424651,
+      "protocol_seconds": 2.1539401250192896,
+      "parameter_l1_change": {
+        "order_zero": 1.5983959436416626,
+        "drive": 0.0036976421251893044,
+        "selection": 7.271766662597656e-05,
+        "query": 0.0003965741489082575
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.043698862195014954,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.03789013996720314,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.021608412265777588,
+          "address": 0
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.043698862195014954,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.03789013996720314,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.021608412265777588,
+          "address": 0
+        }
+      ]
+    },
+    {
+      "suite": 3,
+      "task": "omission",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": 1.0,
+      "post_train_accuracy": 1.0,
+      "heldout_accuracy": 1.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": 0.0,
+      "spontaneous_recovery": null,
+      "initial_responses": 8,
+      "reinforcers": 8.0,
+      "schedule": "FR-1",
+      "extinction_responses": 4,
+      "extinction_trials": 12,
+      "training_steps": 24,
+      "emitted_steps": 27,
+      "training_emitted": 23,
+      "steps": 28,
+      "steps_per_second": 7.675180074587592,
+      "protocol_seconds": 3.648122875019908,
+      "parameter_l1_change": {
+        "order_zero": 0.2204015851020813,
+        "drive": 0.0044660791754722595,
+        "selection": 9.107589721679688e-05,
+        "query": 0.0013878644676879048
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.009211603552103043,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009213119745254517,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009228182956576347,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.009211603552103043,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009213119745254517,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009228182956576347,
+          "address": 13066
+        }
+      ]
+    },
+    {
+      "suite": 3,
+      "task": "omission",
+      "modality": "text",
+      "rounds": 12,
+      "baseline_accuracy": 1.0,
+      "post_train_accuracy": 1.0,
+      "heldout_accuracy": 1.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": 0.0,
+      "spontaneous_recovery": null,
+      "initial_responses": 8,
+      "reinforcers": 8.0,
+      "schedule": "FR-1",
+      "extinction_responses": 4,
+      "extinction_trials": 12,
+      "training_steps": 24,
+      "emitted_steps": 28,
+      "training_emitted": 24,
+      "steps": 28,
+      "steps_per_second": 6.063317272877571,
+      "protocol_seconds": 4.617934167035855,
+      "parameter_l1_change": {
+        "order_zero": 0.9775884747505188,
+        "drive": 0.003897355869412422,
+        "selection": 9.202957153320312e-05,
+        "query": 0.0002403414255240932
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.04369879513978958,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.037890080362558365,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.0216083787381649,
+          "address": 0
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.04369879513978958,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.037890080362558365,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.0216083787381649,
+          "address": 0
+        }
+      ]
+    },
+    {
+      "suite": 3,
+      "task": "shaping",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": 1.0,
+      "post_train_accuracy": 1.0,
+      "heldout_accuracy": 1.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "initial_responses": 8,
+      "reinforcers": 10.0,
+      "schedule": "FR-1",
+      "training_steps": 12,
+      "emitted_steps": 15,
+      "training_emitted": 12,
+      "steps": 15,
+      "steps_per_second": 6.152814583622249,
+      "protocol_seconds": 2.4379086670232937,
+      "parameter_l1_change": {
+        "order_zero": 0.0641675814986229,
+        "drive": 0.01294290367513895,
+        "selection": 0.00016117095947265625,
+        "query": 0.00047197722597047687
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.009226847440004349,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009230159223079681,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009247147478163242,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.009226847440004349,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009230159223079681,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009247147478163242,
+          "address": 13066
+        }
+      ]
+    },
+    {
+      "suite": 3,
+      "task": "shaping",
+      "modality": "text",
+      "rounds": 12,
+      "baseline_accuracy": 1.0,
+      "post_train_accuracy": 1.0,
+      "heldout_accuracy": 1.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "initial_responses": 2,
+      "reinforcers": 7.0,
+      "schedule": "FR-1",
+      "training_steps": 12,
+      "emitted_steps": 15,
+      "training_emitted": 12,
+      "steps": 15,
+      "steps_per_second": 5.047818970042738,
+      "protocol_seconds": 2.9715804170118645,
+      "parameter_l1_change": {
+        "order_zero": 0.2183152288198471,
+        "drive": 0.0049781156703829765,
+        "selection": 0.00022125244140625,
+        "query": 0.0002788632409647107
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.043698735535144806,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.03789002075791359,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.021608347073197365,
+          "address": 0
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.043698735535144806,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.03789002075791359,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.021608347073197365,
+          "address": 0
+        }
+      ]
+    },
+    {
+      "suite": 3,
+      "task": "control",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": 0.5,
+      "post_train_accuracy": 0.5,
+      "heldout_accuracy": 0.5,
+      "chance_baseline": 0.5,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "initial_responses": 4,
+      "reinforcers": 1.0,
+      "schedule": "FR-1",
+      "SD": 1,
+      "S_delta": 1,
+      "training_steps": 12,
+      "emitted_steps": 18,
+      "training_emitted": 10,
+      "steps": 20,
+      "steps_per_second": 7.446984683306879,
+      "protocol_seconds": 2.685650750005152,
+      "parameter_l1_change": {
+        "order_zero": 0.043390821665525436,
+        "drive": 0.0030327104032039642,
+        "selection": 1.52587890625e-05,
+        "query": 0.00020090250473003834
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.009250150062143803,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009253392927348614,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009392058476805687,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.009250150062143803,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009253392927348614,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009392058476805687,
+          "address": 13066
+        }
+      ]
+    },
+    {
+      "suite": 3,
+      "task": "control",
+      "modality": "text",
+      "rounds": 12,
+      "baseline_accuracy": 0.5,
+      "post_train_accuracy": 0.5,
+      "heldout_accuracy": 0.5,
+      "chance_baseline": 0.5,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "initial_responses": 3,
+      "reinforcers": 3.0,
+      "schedule": "FR-1",
+      "SD": 1,
+      "S_delta": 1,
+      "training_steps": 12,
+      "emitted_steps": 20,
+      "training_emitted": 12,
+      "steps": 20,
+      "steps_per_second": 6.693952612113051,
+      "protocol_seconds": 2.9877713749883696,
+      "parameter_l1_change": {
+        "order_zero": 0.2849296033382416,
+        "drive": 0.0014699092134833336,
+        "selection": 2.86102294921875e-05,
+        "query": 0.00011258509766776115
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.043698668479919434,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.03788996860384941,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.02160831354558468,
+          "address": 0
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.043698668479919434,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.03788996860384941,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.02160831354558468,
+          "address": 0
+        }
+      ]
+    },
+    {
+      "suite": 3,
+      "task": "chain",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": 0.0,
+      "post_train_accuracy": 0.0,
+      "heldout_accuracy": 0.0,
+      "chance_baseline": 0.04,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "initial_responses": 4,
+      "reinforcers": 0.0,
+      "schedule": "FR-1",
+      "training_steps": 16,
+      "emitted_steps": 21,
+      "training_emitted": 15,
+      "steps": 22,
+      "steps_per_second": 7.822420273367459,
+      "protocol_seconds": 2.8124287920072675,
+      "parameter_l1_change": {
+        "order_zero": 0.04897870495915413,
+        "drive": 0.00572502426803112,
+        "selection": 8.845329284667969e-05,
+        "query": 2.2802381863584742e-05
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.009278256446123123,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009282956831157207,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.00930184405297041,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.009278256446123123,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009282956831157207,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.00930184405297041,
+          "address": 13066
+        }
+      ]
+    },
+    {
+      "suite": 3,
+      "task": "chain",
+      "modality": "text",
+      "rounds": 12,
+      "baseline_accuracy": 0.0,
+      "post_train_accuracy": 0.0,
+      "heldout_accuracy": 0.0,
+      "chance_baseline": 0.04,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "initial_responses": 4,
+      "reinforcers": 0.0,
+      "schedule": "FR-1",
+      "training_steps": 16,
+      "emitted_steps": 22,
+      "training_emitted": 16,
+      "steps": 22,
+      "steps_per_second": 6.168615747261905,
+      "protocol_seconds": 3.5664403330301866,
+      "parameter_l1_change": {
+        "order_zero": 0.18008190393447876,
+        "drive": 0.003487338311970234,
+        "selection": 9.417533874511719e-05,
+        "query": 4.658203397411853e-05
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.043699342757463455,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.03790080547332764,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.021617501974105835,
+          "address": 0
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.043699342757463455,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.03790080547332764,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.021617501974105835,
+          "address": 0
+        }
+      ]
+    },
+    {
+      "suite": 3,
+      "task": "operant-extinction",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": 1.0,
+      "post_train_accuracy": 1.0,
+      "heldout_accuracy": 1.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": 0.0,
+      "spontaneous_recovery": 0.0,
+      "initial_responses": 3,
+      "reinforcers": 3.0,
+      "schedule": "FR-1",
+      "extinction_responses": 4,
+      "extinction_trials": 12,
+      "training_steps": 24,
+      "emitted_steps": 26,
+      "training_emitted": 21,
+      "steps": 29,
+      "steps_per_second": 4.401357320199445,
+      "protocol_seconds": 6.588876541994978,
+      "parameter_l1_change": {
+        "order_zero": 0.04719115048646927,
+        "drive": 0.002541833557188511,
+        "selection": 3.647804260253906e-05,
+        "query": 8.590320067014545e-05
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.009316620416939259,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009322705678641796,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009342486970126629,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.009316620416939259,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009322705678641796,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009342486970126629,
+          "address": 13066
+        }
+      ]
+    },
+    {
+      "suite": 3,
+      "task": "operant-extinction",
+      "modality": "text",
+      "rounds": 12,
+      "baseline_accuracy": 1.0,
+      "post_train_accuracy": 1.0,
+      "heldout_accuracy": 1.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": 0.0,
+      "spontaneous_recovery": 0.0,
+      "initial_responses": 3,
+      "reinforcers": 3.0,
+      "schedule": "FR-1",
+      "extinction_responses": 5,
+      "extinction_trials": 12,
+      "training_steps": 24,
+      "emitted_steps": 29,
+      "training_emitted": 24,
+      "steps": 29,
+      "steps_per_second": 3.9499603586961025,
+      "protocol_seconds": 7.341845832997933,
+      "parameter_l1_change": {
+        "order_zero": 0.17821067571640015,
+        "drive": 0.002678724005818367,
+        "selection": 2.6941299438476562e-05,
+        "query": 9.020001016324386e-05
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.0438421256840229,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.038020793348550797,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.021657416597008705,
+          "address": 0
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.0438421256840229,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.038020793348550797,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.021657416597008705,
+          "address": 0
+        }
+      ]
+    },
+    {
+      "suite": 3,
+      "task": "FR-1",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": 1.0,
+      "post_train_accuracy": 1.0,
+      "heldout_accuracy": 1.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": 0.0,
+      "spontaneous_recovery": null,
+      "initial_responses": 8,
+      "reinforcers": 8.0,
+      "schedule": "FR-1",
+      "extinction_responses": 2,
+      "extinction_trials": 12,
+      "training_steps": 24,
+      "emitted_steps": 28,
+      "training_emitted": 24,
+      "steps": 28,
+      "steps_per_second": 6.414841682671905,
+      "protocol_seconds": 4.364877792017069,
+      "parameter_l1_change": {
+        "order_zero": 0.03580775856971741,
+        "drive": 0.0034520672634243965,
+        "selection": 7.462501525878906e-05,
+        "query": 5.1211161917308345e-05
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.009366434998810291,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009375088848173618,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009398206137120724,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.009366434998810291,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009375088848173618,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009398206137120724,
+          "address": 13066
+        }
+      ]
+    },
+    {
+      "suite": 3,
+      "task": "FR-1",
+      "modality": "text",
+      "rounds": 12,
+      "baseline_accuracy": 1.0,
+      "post_train_accuracy": 1.0,
+      "heldout_accuracy": 1.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": 0.0,
+      "spontaneous_recovery": null,
+      "initial_responses": 3,
+      "reinforcers": 3.0,
+      "schedule": "FR-1",
+      "extinction_responses": 2,
+      "extinction_trials": 12,
+      "training_steps": 24,
+      "emitted_steps": 27,
+      "training_emitted": 23,
+      "steps": 28,
+      "steps_per_second": 4.868766598296716,
+      "protocol_seconds": 5.7509431669604965,
+      "parameter_l1_change": {
+        "order_zero": 0.050917014479637146,
+        "drive": 0.0023280680179595947,
+        "selection": 9.059906005859375e-06,
+        "query": 0.00022242094564717263
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.04399840161204338,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.038138024508953094,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.02169458009302616,
+          "address": 0
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.04399840161204338,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.038138024508953094,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.02169458009302616,
+          "address": 0
+        }
+      ]
+    },
+    {
+      "suite": 3,
+      "task": "FR-k",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": 1.0,
+      "post_train_accuracy": 1.0,
+      "heldout_accuracy": 1.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": 0.0,
+      "spontaneous_recovery": null,
+      "initial_responses": 2,
+      "reinforcers": 0.0,
+      "schedule": "FR-k",
+      "extinction_responses": 2,
+      "extinction_trials": 12,
+      "training_steps": 24,
+      "emitted_steps": 27,
+      "training_emitted": 23,
+      "steps": 28,
+      "steps_per_second": 6.2366731135896725,
+      "protocol_seconds": 4.489573124970775,
+      "parameter_l1_change": {
+        "order_zero": 0.02997550554573536,
+        "drive": 0.007200992666184902,
+        "selection": 0.0001285076141357422,
+        "query": 0.00018362479750066996
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.009434938430786133,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009446694515645504,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009473206475377083,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.009434938430786133,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009446694515645504,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009473206475377083,
+          "address": 13066
+        }
+      ]
+    },
+    {
+      "suite": 3,
+      "task": "FR-k",
+      "modality": "text",
+      "rounds": 12,
+      "baseline_accuracy": 1.0,
+      "post_train_accuracy": 1.0,
+      "heldout_accuracy": 1.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": 0.0,
+      "spontaneous_recovery": null,
+      "initial_responses": 6,
+      "reinforcers": 2.0,
+      "schedule": "FR-k",
+      "extinction_responses": 5,
+      "extinction_trials": 12,
+      "training_steps": 24,
+      "emitted_steps": 28,
+      "training_emitted": 24,
+      "steps": 28,
+      "steps_per_second": 5.584009769192218,
+      "protocol_seconds": 5.014317875029519,
+      "parameter_l1_change": {
+        "order_zero": 0.060663677752017975,
+        "drive": 0.004533986561000347,
+        "selection": 0.00010371208190917969,
+        "query": 0.0002280218614032492
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.04414380341768265,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.038246870040893555,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.02172895334661007,
+          "address": 0
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.04414380341768265,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.038246870040893555,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.02172895334661007,
+          "address": 0
+        }
+      ]
+    },
+    {
+      "suite": 3,
+      "task": "FI-k",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": 1.0,
+      "post_train_accuracy": 1.0,
+      "heldout_accuracy": 1.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": 0.0,
+      "spontaneous_recovery": null,
+      "initial_responses": 6,
+      "reinforcers": 3.0,
+      "schedule": "FI-k",
+      "extinction_responses": 5,
+      "extinction_trials": 12,
+      "training_steps": 24,
+      "emitted_steps": 24,
+      "training_emitted": 20,
+      "steps": 28,
+      "steps_per_second": 6.029941458930951,
+      "protocol_seconds": 4.643494500021916,
+      "parameter_l1_change": {
+        "order_zero": 0.027180679142475128,
+        "drive": 0.008351199328899384,
+        "selection": 1.4543533325195312e-05,
+        "query": 0.00011162594455527142
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.009530757553875446,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009548036381602287,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009579269215464592,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.009530757553875446,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009548036381602287,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009579269215464592,
+          "address": 13066
+        }
+      ]
+    },
+    {
+      "suite": 3,
+      "task": "FI-k",
+      "modality": "text",
+      "rounds": 12,
+      "baseline_accuracy": 1.0,
+      "post_train_accuracy": 1.0,
+      "heldout_accuracy": 1.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": 0.0,
+      "spontaneous_recovery": null,
+      "initial_responses": 7,
+      "reinforcers": 4.0,
+      "schedule": "FI-k",
+      "extinction_responses": 6,
+      "extinction_trials": 12,
+      "training_steps": 24,
+      "emitted_steps": 28,
+      "training_emitted": 24,
+      "steps": 28,
+      "steps_per_second": 4.3635368522963685,
+      "protocol_seconds": 6.416813000047114,
+      "parameter_l1_change": {
+        "order_zero": 0.1319635659456253,
+        "drive": 0.007315065246075392,
+        "selection": 6.270408630371094e-05,
+        "query": 9.5578987384215e-05
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.04427804797887802,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.03834712132811546,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.02176048792898655,
+          "address": 0
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.04427804797887802,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.03834712132811546,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.02176048792898655,
+          "address": 0
+        }
+      ]
+    },
+    {
+      "suite": 3,
+      "task": "VR",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": 1.0,
+      "post_train_accuracy": 1.0,
+      "heldout_accuracy": 1.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": 0.0,
+      "spontaneous_recovery": null,
+      "initial_responses": 6,
+      "reinforcers": 1.0,
+      "schedule": "VR",
+      "extinction_responses": 5,
+      "extinction_trials": 12,
+      "training_steps": 24,
+      "emitted_steps": 27,
+      "training_emitted": 23,
+      "steps": 28,
+      "steps_per_second": 5.21719950782329,
+      "protocol_seconds": 5.366863957955502,
+      "parameter_l1_change": {
+        "order_zero": 0.04316660761833191,
+        "drive": 0.005774068646132946,
+        "selection": 9.846687316894531e-05,
+        "query": 1.859982148744166e-06
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.009660459123551846,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009679332375526428,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009712323546409607,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.009660459123551846,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009679332375526428,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009712323546409607,
+          "address": 13066
+        }
+      ]
+    },
+    {
+      "suite": 3,
+      "task": "VR",
+      "modality": "text",
+      "rounds": 12,
+      "baseline_accuracy": 1.0,
+      "post_train_accuracy": 1.0,
+      "heldout_accuracy": 1.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": 0.0,
+      "spontaneous_recovery": null,
+      "initial_responses": 8,
+      "reinforcers": 2.0,
+      "schedule": "VR",
+      "extinction_responses": 4,
+      "extinction_trials": 12,
+      "training_steps": 24,
+      "emitted_steps": 28,
+      "training_emitted": 24,
+      "steps": 28,
+      "steps_per_second": 4.818187867900805,
+      "protocol_seconds": 5.8113134580198675,
+      "parameter_l1_change": {
+        "order_zero": 1.1572636365890503,
+        "drive": 0.004948665387928486,
+        "selection": 0.00012969970703125,
+        "query": 0.000134823756525293
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.04440084472298622,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.038438599556684494,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.02178914286196232,
+          "address": 0
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.04440084472298622,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.038438599556684494,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.02178914286196232,
+          "address": 0
+        }
+      ]
+    },
+    {
+      "suite": 3,
+      "task": "VI",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": 1.0,
+      "post_train_accuracy": 1.0,
+      "heldout_accuracy": 1.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": 0.0,
+      "spontaneous_recovery": null,
+      "initial_responses": 2,
+      "reinforcers": 2.0,
+      "schedule": "VI",
+      "extinction_responses": 3,
+      "extinction_trials": 12,
+      "training_steps": 24,
+      "emitted_steps": 23,
+      "training_emitted": 19,
+      "steps": 28,
+      "steps_per_second": 5.694966750676022,
+      "protocol_seconds": 4.916622207965702,
+      "parameter_l1_change": {
+        "order_zero": 0.3348740339279175,
+        "drive": 0.007925322279334068,
+        "selection": 4.649162292480469e-05,
+        "query": 4.3338368413969874e-05
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.009788277558982372,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009805691428482533,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009837395511567593,
+          "address": 13066
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.009788277558982372,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009805691428482533,
+          "address": 13066
+        },
+        {
+          "action": 0,
+          "strength": 0.009837395511567593,
+          "address": 13066
+        }
+      ]
+    },
+    {
+      "suite": 3,
+      "task": "VI",
+      "modality": "text",
+      "rounds": 12,
+      "baseline_accuracy": 1.0,
+      "post_train_accuracy": 1.0,
+      "heldout_accuracy": 1.0,
+      "chance_baseline": 0.2,
+      "extinction_drop": 0.0,
+      "spontaneous_recovery": null,
+      "initial_responses": 3,
+      "reinforcers": 2.0,
+      "schedule": "VI",
+      "extinction_responses": 7,
+      "extinction_trials": 12,
+      "training_steps": 24,
+      "emitted_steps": 27,
+      "training_emitted": 23,
+      "steps": 28,
+      "steps_per_second": 4.242057828892548,
+      "protocol_seconds": 6.600570084003266,
+      "parameter_l1_change": {
+        "order_zero": 1.6029094457626343,
+        "drive": 0.008266751654446125,
+        "selection": 0.00012969970703125,
+        "query": 0.00020833907183259726
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 4,
+          "strength": 0.04451194778084755,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.038521118462085724,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.02181488648056984,
+          "address": 0
+        }
+      ],
+      "restored": [
+        {
+          "action": 4,
+          "strength": 0.04451194778084755,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.038521118462085724,
+          "address": 0
+        },
+        {
+          "action": 4,
+          "strength": 0.02181488648056984,
+          "address": 0
+        }
+      ]
+    },
+    {
+      "suite": 4,
+      "task": "approach",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": 0.5833333333333334,
+      "post_train_accuracy": 0.4166666666666667,
+      "heldout_accuracy": 0.08333333333333333,
+      "chance_baseline": 0.32639999999999997,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "training_success_rate": 0.3333333333333333,
+      "training_negative_rate": 0.25,
+      "heldout_negative_rate": 0.16666666666666666,
+      "heldout_unlock_rate": null,
+      "horizon": 5,
+      "training_steps": 43,
+      "emitted_steps": 147,
+      "training_emitted": 43,
+      "steps": 147,
+      "steps_per_second": 4.604712176823908,
+      "protocol_seconds": 31.923819416959304,
+      "parameter_l1_change": {
+        "order_zero": 0.2508528232574463,
+        "drive": 0.006817894987761974,
+        "selection": 9.393692016601562e-05,
+        "query": 4.282396912458353e-05
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 0,
+          "strength": 0.057291410863399506,
+          "address": 13078
+        },
+        {
+          "action": 0,
+          "strength": 0.057291384786367416,
+          "address": 13078
+        }
+      ],
+      "restored": [
+        {
+          "action": 0,
+          "strength": 0.057291410863399506,
+          "address": 13078
+        },
+        {
+          "action": 0,
+          "strength": 0.057291384786367416,
+          "address": 13078
+        }
+      ]
+    },
+    {
+      "suite": 4,
+      "task": "beacon",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": 0.25,
+      "post_train_accuracy": 0.16666666666666666,
+      "heldout_accuracy": 0.3333333333333333,
+      "chance_baseline": 0.28032000000000007,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "training_success_rate": 0.4166666666666667,
+      "training_negative_rate": 0.5,
+      "heldout_negative_rate": 0.5833333333333334,
+      "heldout_unlock_rate": null,
+      "horizon": 5,
+      "training_steps": 16,
+      "emitted_steps": 72,
+      "training_emitted": 16,
+      "steps": 72,
+      "steps_per_second": 4.470099573789416,
+      "protocol_seconds": 16.107023750024382,
+      "parameter_l1_change": {
+        "order_zero": 0.05790535733103752,
+        "drive": 0.0023417258635163307,
+        "selection": 1.2636184692382812e-05,
+        "query": 5.203045657253824e-05
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 2,
+          "strength": 0.010198541916906834,
+          "address": 13414
+        },
+        {
+          "action": 2,
+          "strength": 0.010214699432253838,
+          "address": 13414
+        }
+      ],
+      "restored": [
+        {
+          "action": 2,
+          "strength": 0.010198541916906834,
+          "address": 13414
+        },
+        {
+          "action": 2,
+          "strength": 0.010214699432253838,
+          "address": 13414
+        }
+      ]
+    },
+    {
+      "suite": 4,
+      "task": "switch",
+      "modality": "intensity",
+      "rounds": 12,
+      "baseline_accuracy": 0.0,
+      "post_train_accuracy": 0.0,
+      "heldout_accuracy": 0.0,
+      "chance_baseline": 0.08576000000000004,
+      "extinction_drop": null,
+      "spontaneous_recovery": null,
+      "training_success_rate": 0.08333333333333333,
+      "training_negative_rate": 0.4166666666666667,
+      "heldout_negative_rate": 0.25,
+      "heldout_unlock_rate": 0.0,
+      "horizon": 5,
+      "training_steps": 39,
+      "emitted_steps": 195,
+      "training_emitted": 39,
+      "steps": 195,
+      "steps_per_second": 4.028057583163359,
+      "protocol_seconds": 48.410430082993116,
+      "parameter_l1_change": {
+        "order_zero": 0.48345106840133667,
+        "drive": 0.008774293586611748,
+        "selection": 0.00023746490478515625,
+        "query": 0.0001894617307698354
+      },
+      "reload_parity": true,
+      "original": [
+        {
+          "action": 3,
+          "strength": 0.07122623920440674,
+          "address": 13051
+        },
+        {
+          "action": 3,
+          "strength": 0.07122621685266495,
+          "address": 13051
+        }
+      ],
+      "restored": [
+        {
+          "action": 3,
+          "strength": 0.07122623920440674,
+          "address": 13051
+        },
+        {
+          "action": 3,
+          "strength": 0.07122621685266495,
+          "address": 13051
+        }
+      ]
+    }
+  ],
+  "wall_seconds": 421.7566934589995,
+  "observed": {
+    "habituation": {
+      "intensity": {
+        "training_steps": 12
+      },
+      "text": {
+        "training_steps": 12
+      }
+    },
+    "sensitization": {
+      "intensity": {
+        "training_steps": 25
+      },
+      "text": {
+        "training_steps": 25
+      }
+    },
+    "acquisition": {
+      "intensity": {
+        "training_steps": 24,
+        "paired_trials": 12,
+        "second_order_trials": 0,
+        "unpaired_trials": 0
+      },
+      "text": {
+        "training_steps": 24,
+        "paired_trials": 12,
+        "second_order_trials": 0,
+        "unpaired_trials": 0
+      }
+    },
+    "extinction": {
+      "intensity": {
+        "training_steps": 36,
+        "paired_trials": 12,
+        "second_order_trials": 0,
+        "unpaired_trials": 12
+      },
+      "text": {
+        "training_steps": 36,
+        "paired_trials": 12,
+        "second_order_trials": 0,
+        "unpaired_trials": 12
+      }
+    },
+    "generalization": {
+      "intensity": {
+        "training_steps": 24,
+        "paired_trials": 12,
+        "second_order_trials": 0,
+        "unpaired_trials": 0
+      },
+      "text": {
+        "training_steps": 24,
+        "paired_trials": 12,
+        "second_order_trials": 0,
+        "unpaired_trials": 0
+      }
+    },
+    "discrimination": {
+      "intensity": {
+        "training_steps": 36,
+        "paired_trials": 12,
+        "second_order_trials": 0,
+        "unpaired_trials": 12
+      },
+      "text": {
+        "training_steps": 36,
+        "paired_trials": 12,
+        "second_order_trials": 0,
+        "unpaired_trials": 12
+      }
+    },
+    "second-order": {
+      "intensity": {
+        "training_steps": 48,
+        "paired_trials": 12,
+        "second_order_trials": 12,
+        "unpaired_trials": 0
+      },
+      "text": {
+        "training_steps": 48,
+        "paired_trials": 12,
+        "second_order_trials": 12,
+        "unpaired_trials": 0
+      }
+    },
+    "blocking": {
+      "intensity": {
+        "training_steps": 48,
+        "paired_trials": 24,
+        "second_order_trials": 0,
+        "unpaired_trials": 0
+      },
+      "text": {
+        "training_steps": 48,
+        "paired_trials": 24,
+        "second_order_trials": 0,
+        "unpaired_trials": 0
+      }
+    },
+    "overshadowing": {
+      "intensity": {
+        "training_steps": 24,
+        "paired_trials": 12,
+        "second_order_trials": 0,
+        "unpaired_trials": 0
+      },
+      "text": {
+        "training_steps": 24,
+        "paired_trials": 12,
+        "second_order_trials": 0,
+        "unpaired_trials": 0
+      }
+    },
+    "inhibition": {
+      "intensity": {
+        "training_steps": 36,
+        "paired_trials": 12,
+        "second_order_trials": 0,
+        "unpaired_trials": 12
+      },
+      "text": {
+        "training_steps": 36,
+        "paired_trials": 12,
+        "second_order_trials": 0,
+        "unpaired_trials": 12
+      }
+    },
+    "patterning": {
+      "intensity": {
+        "training_steps": 60,
+        "paired_trials": 24,
+        "second_order_trials": 0,
+        "unpaired_trials": 12
+      },
+      "text": {
+        "training_steps": 60,
+        "paired_trials": 24,
+        "second_order_trials": 0,
+        "unpaired_trials": 12
+      }
+    },
+    "positive": {
+      "intensity": {
+        "training_steps": 12,
+        "schedule": "FR-1",
+        "reinforcers": 3.0
+      },
+      "text": {
+        "training_steps": 12,
+        "schedule": "FR-1",
+        "reinforcers": 5.0
+      }
+    },
+    "omission": {
+      "intensity": {
+        "training_steps": 24,
+        "schedule": "FR-1",
+        "reinforcers": 8.0,
+        "extinction_trials": 12
+      },
+      "text": {
+        "training_steps": 24,
+        "schedule": "FR-1",
+        "reinforcers": 8.0,
+        "extinction_trials": 12
+      }
+    },
+    "shaping": {
+      "intensity": {
+        "training_steps": 12,
+        "schedule": "FR-1",
+        "reinforcers": 10.0
+      },
+      "text": {
+        "training_steps": 12,
+        "schedule": "FR-1",
+        "reinforcers": 7.0
+      }
+    },
+    "control": {
+      "intensity": {
+        "training_steps": 12,
+        "schedule": "FR-1",
+        "reinforcers": 1.0
+      },
+      "text": {
+        "training_steps": 12,
+        "schedule": "FR-1",
+        "reinforcers": 3.0
+      }
+    },
+    "chain": {
+      "intensity": {
+        "training_steps": 16,
+        "schedule": "FR-1",
+        "reinforcers": 0.0
+      },
+      "text": {
+        "training_steps": 16,
+        "schedule": "FR-1",
+        "reinforcers": 0.0
+      }
+    },
+    "operant-extinction": {
+      "intensity": {
+        "training_steps": 24,
+        "schedule": "FR-1",
+        "reinforcers": 3.0,
+        "extinction_trials": 12
+      },
+      "text": {
+        "training_steps": 24,
+        "schedule": "FR-1",
+        "reinforcers": 3.0,
+        "extinction_trials": 12
+      }
+    },
+    "FR-1": {
+      "intensity": {
+        "training_steps": 24,
+        "schedule": "FR-1",
+        "reinforcers": 8.0,
+        "extinction_trials": 12
+      },
+      "text": {
+        "training_steps": 24,
+        "schedule": "FR-1",
+        "reinforcers": 3.0,
+        "extinction_trials": 12
+      }
+    },
+    "FR-k": {
+      "intensity": {
+        "training_steps": 24,
+        "schedule": "FR-k",
+        "reinforcers": 0.0,
+        "extinction_trials": 12
+      },
+      "text": {
+        "training_steps": 24,
+        "schedule": "FR-k",
+        "reinforcers": 2.0,
+        "extinction_trials": 12
+      }
+    },
+    "FI-k": {
+      "intensity": {
+        "training_steps": 24,
+        "schedule": "FI-k",
+        "reinforcers": 3.0,
+        "extinction_trials": 12
+      },
+      "text": {
+        "training_steps": 24,
+        "schedule": "FI-k",
+        "reinforcers": 4.0,
+        "extinction_trials": 12
+      }
+    },
+    "VR": {
+      "intensity": {
+        "training_steps": 24,
+        "schedule": "VR",
+        "reinforcers": 1.0,
+        "extinction_trials": 12
+      },
+      "text": {
+        "training_steps": 24,
+        "schedule": "VR",
+        "reinforcers": 2.0,
+        "extinction_trials": 12
+      }
+    },
+    "VI": {
+      "intensity": {
+        "training_steps": 24,
+        "schedule": "VI",
+        "reinforcers": 2.0,
+        "extinction_trials": 12
+      },
+      "text": {
+        "training_steps": 24,
+        "schedule": "VI",
+        "reinforcers": 2.0,
+        "extinction_trials": 12
+      }
+    },
+    "approach": {
+      "intensity": {
+        "training_steps": 43
+      }
+    },
+    "beacon": {
+      "intensity": {
+        "training_steps": 16
+      }
+    },
+    "switch": {
+      "intensity": {
+        "training_steps": 39
+      }
+    }
+  },
+  "checkpoint": "student.ckpt"
+}
