@@ -120,12 +120,13 @@ test : $(VENV_STAMP)
 
 # Teach until progress stalls and certify the achieved model age on reload.
 # Pin the recipe independently of MODEL and TRAIN_ARGS used by other targets.
+AGE_GATE_EPOCHS ?= 6
 .PHONY: age_gate
 age_gate : $(VENV_STAMP)
 	PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 \
 		PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
 		BASIC_AUTOLOAD=0 MODEL_COMPILE=none $(PYTHON) bin/Teacher.py --gate \
-		--model data/MM_early.xml --epochs 2 $(AGE_GATE_ARGS)
+		--model data/MM_early.xml --epochs $(AGE_GATE_EPOCHS) $(AGE_GATE_ARGS)
 
 # Steady throughput gate on MPS/MLX (required before submitting to main).
 # Runs the 10-brick mlx-native benchmark (B=48 S=4, FUSE=8, SUPERSTEP=4)

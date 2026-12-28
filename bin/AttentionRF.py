@@ -163,6 +163,7 @@ class Cortex(nn.Module):
     # Preserve the ordered frontier alongside pooled STM content. These
     # columns are part of root_view itself. Pooling them with arbitrary
     # code coordinates erases whether an operand actually exists.
+    learned = slice(128, 160)
     frontier = slice(160, 176)
 
     def __init__(self, encoding):
@@ -277,12 +278,8 @@ class Cortex(nn.Module):
 
     def finish(self, prepared, encoded, submit=None, active=None):
         field, canopy, surprise, learned, gathered = prepared
-        source = field.flatten(1)
-        if submit is not None:
-            # Learn the local discrepancy in each patch, independently of
-            # the operator menu. Empty / draining lanes contribute nothing.
-            target = surprise.view(len(field), self.regions, 4)[..., :2].flatten(1)
-            self.read.learn(source, (target - learned) * active[:, None], submit, gathered=gathered)
+        # Cortex.read learns strictly from cost (Bellman TD and answer/motor
+        # error via :meth:`teach`), never from raw surprise/expectation error.
         # Fold ordered STM features into fixed contiguous patches.
         stm = encoded.stm
         if stm is None or stm.size(1) == 0:
@@ -301,6 +298,12 @@ class Cortex(nn.Module):
                 occupied = torch.zeros_like(content)
             roots = torch.cat((occupied, content), -1)
         return torch.cat((canopy, surprise, learned, roots, encoded.tail.detach().float()), 1)
+
+    def teach(self, source, direction, submit, *, active=None, gathered=None):
+        """Train Cortex.read strictly from cost direction on the learned slice."""
+        if active is not None:
+            direction = direction * active[:, None]
+        self.read.learn(source, direction.clamp(-1., 1.), submit, gathered=gathered)
 
 
 class SummitMotor(nn.Module):
@@ -353,7 +356,7 @@ class SummitMotor(nn.Module):
         result = self.query.project(hidden).tanh()
         return result[:, :-WHERE_WIRES], result[:, -WHERE_WIRES:]
 
-    def teach(self, pending, answer, submit, total=None):
+    def teach(self, pending, answer, submit, total=None, *, cortex=None, source=None):
         hidden = pending.state[:, :self.drive.inputs]
         if total is not None:
             # Settle once, from the same final answer error for all writes.
@@ -368,6 +371,11 @@ class SummitMotor(nn.Module):
         # positive target. Keep this update out of operator TD credit.
         error = torch.where(charge > 0, charge * (1 - gain), -gain)
         self.drive.learn(hidden, (error * pending.active)[:, None], submit)
+        if cortex is not None and source is not None and len(source) == len(hidden):
+            span = cortex.learned
+            w = self.drive.matrix(span.start, span.stop - span.start)
+            dcortex = error[:, None] * w.squeeze(0)
+            cortex.teach(source, dcortex, submit, active=pending.active)
 
 
 class SummitHeads(Downward):

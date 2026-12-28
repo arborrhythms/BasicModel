@@ -383,6 +383,13 @@ class SparseCritic(OperatorCritic):
         w = self.pi.matrix(self.inputs - width - self.phase_width, width)
         return cost_pi_inverse(w.view(len(self.names), self.hidden, width))
 
+    def cortex_control(self, span):
+        from SigmaPiOperator import cost_pi_inverse
+        width = span.stop - span.start
+        w = self.pi.matrix(span.start, width).view(len(self.names), self.hidden, width)
+        eye = torch.eye(width, device=w.device, dtype=w.dtype).expand(len(self.names), -1, -1)
+        return cost_pi_inverse(torch.cat((w, eye), dim=1))[..., :self.hidden]
+
     def seen_inverses(self, action, active):
         # Offline trajectory diagnostics expect a full input-shaped answer.
         # The online path consumes only the small field map above.

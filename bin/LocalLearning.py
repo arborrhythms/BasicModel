@@ -389,6 +389,8 @@ class OnlineUpdates(NamedTuple):
     transfer: torch.Tensor | None
     edit_menu: torch.Tensor | None
     bind_menu: torch.Tensor | None
+    cortex_control: torch.Tensor | None = None
+    cortex_source: dict | None = None
 
 
 class LocalTrainingStep:
@@ -442,7 +444,7 @@ class LocalTrainingStep:
         with torch.autocast(critic.cost_pi.device.type, enabled=False):
             if hasattr(critic, 'control'):
                 control = critic.control(width)
-                transfer = network.downward.prepare(control) if width else None
+                transfer = network.downward.prepare(control) if (width and network.downward is not None) else None
             else:
                 control = cost_pi_inverse(critic.cost_pi.float())[:, -width-3:-3]
                 transfer = None
@@ -451,12 +453,17 @@ class LocalTrainingStep:
             reservations = (critic.cost_pi.new_zeros(pages, critic.inputs),
                             critic.coverage.new_zeros(pages, dtype=torch.bool),
                             critic.coverage.new_zeros(pages, dtype=torch.bool))
+        cortex_control = None
+        if getattr(network, 'cortex', None) is not None and hasattr(critic, 'cortex_control'):
+            with torch.autocast(critic.cost_pi.device.type, enabled=False):
+                cortex_control = critic.cortex_control(network.cortex.learned)
         self._td = OnlineUpdates(control, torch.zeros_like(critic.coverage),
             tuple(torch.zeros_like(p) for p in (critic.cost_pi, critic.cost_sigma, critic.bias)),
             {}, critic.coverage.new_zeros(()), round_cost(), illegal_operator_cost(),
             reservations, transfer,
             self._menu(network, False) if critic.forest and hasattr(network, 'operation_layer') else None,
-            self._menu(network, True) if reservations is not None else None)
+            self._menu(network, True) if reservations is not None else None,
+            cortex_control, {})
 
     def finish_online(self, network, answer=None):
         """Average by actual witnesses once, independently for each operator."""
@@ -579,7 +586,7 @@ class LocalTrainingStep:
                                  decision.positive[lane, choice], decision.negative[lane, choice],
                                  decision.logits[lane, choice])
         if sparse:
-            cached.update(with_direction=td.transfer is not None, submit=submit)
+            cached.update(with_direction=(td.transfer is not None or td.cortex_control is not None), submit=submit)
         dw, ds, db, change = critic.corrections(
             features if 'lanes' in cached else features.index_select(0, lane),
             actions, targets, take,
@@ -587,9 +594,18 @@ class LocalTrainingStep:
         td.coverage.index_add_(0, choice, take.float())
         for dest, delta_ in zip(td.deltas, (dw, ds, db)):
             dest.index_add_(0, choice, delta_)
-        if td.transfer is not None:
+        if td.transfer is not None or td.cortex_control is not None:
             change, direction = change
+        else:
+            direction = None
         dx.index_add_(0, lane, change)
+        if td.cortex_control is not None and direction is not None and td.cortex_source:
+            src = td.cortex_source.get('latest')
+            if src is not None and len(src) == len(features):
+                with torch.autocast(direction.device.type, enabled=False):
+                    moved_c = td.cortex_control.index_select(0, choice) @ direction.float().unsqueeze(-1)
+                dcortex = moved_c.new_zeros(len(features), moved_c.size(1)).index_add_(0, lane, moved_c.squeeze(-1))
+                network.cortex.teach(src, dcortex, submit, active=decision.active)
         if network.downward is not None:
             linked = decision.active & decision.linked
             correction = torch.where(linked[:, None], dx, 0.).clamp(-1., 1.)
@@ -764,7 +780,9 @@ class LocalTrainingStep:
         if isinstance(state, OnlineCredit):
             if getattr(network, 'cortex', None) is not None:
                 if state.motor_sum is not None:
-                    network.motor.teach(state.pending, parts[..., 2], self.answer, state.motor_sum)
+                    src = self._td.cortex_source.get('latest') if self._td is not None and self._td.cortex_source else None
+                    network.motor.teach(state.pending, parts[..., 2], self.answer, state.motor_sum,
+                                        cortex=network.cortex, source=src)
                 # Motor loss belongs only to the motor head.
                 parts = parts[..., :2]
             weight = float(TheXMLConfig.get('architecture.inverseChainWeight', default=0.))

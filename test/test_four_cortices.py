@@ -435,3 +435,51 @@ def test_empty_sensory_order_has_zero_discrepancy():
     empty = torch.empty(0, 2, 2)
     live = torch.tensor([True, False])
     assert torch.equal(discrepancies(empty, empty, .5, live), empty.new_zeros((2, 2)))
+
+
+def test_cortex_read_learns_from_cost_not_surprise():
+    from AttentionNetwork import SparseCritic
+    from AttentionRF import Cortex
+    from LocalLearning import LocalTrainingStep
+    from LookNetwork import Encoded
+    from ViterbiCredit import OnlineCredit
+
+    rows = 64
+    ac = Cortex(SimpleNamespace(rows=rows, order_caps=(rows - 16, 16)))
+    z = torch.zeros(2, rows, 2)
+    x = z.clone()
+    x[:, 5, 0] = 1.0  # large surprise |world - mind|
+    e = Encoded(torch.zeros(2, 16), torch.zeros(2, 8), torch.zeros(2, 64), torch.zeros(2, 8), torch.zeros(2, 8))
+
+    # Surprise-only forward pass must submit zero updates to Cortex.read.
+    called = []
+    def record(param, delta):
+        called.append((param, delta.clone()))
+
+    h = ac(x, z, e, submit=record, active=torch.ones(2, dtype=torch.bool))
+    assert not called, f'Cortex.read updated on surprise alone: {len(called)}'
+
+    # Cost credit via OnlineCredit must wake sigma (step 1) and propagate non-zero
+    # Bellman cost updates into Cortex.read (step 2) with bounded ridged inverse gain.
+    critic = SparseCritic(('look', 'done', 'act'), ac.width + 8, 8, field_width=8, forest=False, phase_width=0)
+    assert float(critic.cortex_control(ac.learned).abs().max()) <= 0.51
+    network = SimpleNamespace(critic=critic, field_width=8, downward=None, cortex=ac)
+    features = torch.cat((h, torch.zeros(2, 8)), 1)
+    actions = torch.tensor([0, 1])
+    zero = torch.zeros(2, dtype=torch.long)
+    for _ in range(2):
+        step = LocalTrainingStep(0.05)
+        step.begin_online(network)
+        step._td.cortex_source['latest'] = x.flatten(1).detach()
+        book = OnlineCredit.empty(features, 2, critic.inputs, 8)
+        book = book.record(zero, features, actions, torch.zeros(2), zero, torch.ones(2, dtype=torch.bool), zero - 1)
+        book.close(step, network, torch.ones(2), 0.0)
+        if _ == 0:
+            step.publish_offline()
+    assert any(p is ac.read.candidate_weight or p is ac.read.rf_weights for p in step.changes), (
+        'expected cost credit to propose updates to Cortex.read'
+    )
+    assert any(delta.abs().sum() > 0 for p, delta in
+               ((p, step.changes[p]['Q']) for p in (ac.read.candidate_weight, ac.read.rf_weights)
+                if p in step.changes and 'Q' in step.changes[p]))
+

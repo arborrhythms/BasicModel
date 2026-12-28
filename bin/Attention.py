@@ -642,13 +642,21 @@ class Attention(nn.Module):
                 hidden = net.units(encoded) if units is None else units(net, encoded)
             else:
                 session = getattr(walk.model, '_inverse_session', None)
-                submit = session.expectation if net.training and session is not None and session.active else None
                 if ac is not None and fields is not None:
-                    hidden = summit.finish(fields, encoded, submit, open_rows)
+                    hidden = summit.finish(fields, encoded, None, open_rows)
+                    source = fields[0].detach().flatten(1)
                 else:
-                    hidden = summit(*cognitive.conceptual_fields(), encoded, submit, open_rows,
+                    hidden = summit(*cognitive.conceptual_fields(), encoded, None, open_rows,
                                 beta=walk.model.expectation_beta,
                                 alpha=float(getattr(walk.model, 'attention_alpha', 0.0)))
+                    from SensoryField import combine_top_down, world_weight
+                    world, mind = (t.detach().float() for t in cognitive.conceptual_fields())
+                    source = combine_top_down(world, mind, b=world_weight(walk.model.expectation_beta),
+                                              alpha=float(getattr(walk.model, 'attention_alpha', 0.0))).flatten(1)
+                if (net.training and session is not None and session.active
+                        and getattr(session, '_td', None) is not None
+                        and not torch.compiler.is_compiling()):
+                    session._td.cortex_source['latest'] = source.detach()
             if summit is not None:
                 field = net.encoding._geometry.take(inputs.current.transpose(0, 1))
                 previous = None
