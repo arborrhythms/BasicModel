@@ -22599,3 +22599,31 @@ outside_execute_s - prepare_s   0.832006
 prepare_s                       0.185728
 Total                           3.155332
 ```
+
+## Ordered grammar and free ideas (2026-12-27)
+
+Implementation `e9e26c3c1b` on `cbf96bef82`. The CPU selection covered order
+contracts, grammar categories, thought, binding, projection, personalities,
+symbol access, the teacher gate, operator catalogues and documentation.
+610 passed, 2 skipped, 0 failures in 164.74 s. The existing parts-of-speech
+checks lacked the `np_definite` and `np_description` phase artifacts.
+A separate run of the sentence loop, ordered grammar and document links
+passed 188 tests in 130.48 s with two Dynamo warnings about cached functions.
+These runs overlap.
+
+The unchanged age gate exited 0 after 275.732 s with no minimum override.
+Reload certified **1.75 years**. One word scored 8/8, recognise a form 8/8,
+echo a word 19/19, Felix 10/10, twenty words 20/20 and two-word echo 6/6.
+Felix ran scored 0/2.
+
+The four-cortex Metal speed gate passed (48 streams, four sentences per
+brick, ten bricks). Nine steady bricks processed 8,859 words in 28.889024 s
+at **306.656255 words/s** with zero program rebuilds and zero MLX rebuilds.
+Peak MLX memory was 4,080.16 MiB. Mean seconds per steady brick were
+
+```text
+execute_s                     2.224769
+outside_execute_s - prepare_s 0.858253
+prepare_s                     0.126870
+Total                         3.209892
+```
