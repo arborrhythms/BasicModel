@@ -128,7 +128,7 @@ AGE_GATE_PYTHONPATH ?= /private/tmp/arbor-mx:bin
 age_gate : $(VENV_STAMP)
 	PYTORCH_ENABLE_MPS_FALLBACK=1 PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.35 \
 		PYTORCH_MPS_LOW_WATERMARK_RATIO=0.30 \
-		BASIC_AUTOLOAD=0 PYTHONPATH=$(AGE_GATE_PYTHONPATH) MODEL_COMPILE=$(AGE_GATE_COMPILE) $(PYTHON) bin/Teacher.py --school --gate \
+		BASIC_AUTOLOAD=0 PYTHONPATH=$(AGE_GATE_PYTHONPATH) MODEL_COMPILE=$(AGE_GATE_COMPILE) $(VENV_PYTHON) bin/Teacher.py --school --gate \
 		--model data/MM_early.xml --epochs $(AGE_GATE_EPOCHS) --batch-size $(AGE_GATE_BATCH_SIZE) $(AGE_GATE_ARGS)
 
 # Steady throughput gate on MPS/MLX (required before submitting to main).
