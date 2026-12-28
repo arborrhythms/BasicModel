@@ -1243,7 +1243,9 @@ class Attends:
         elif name in ('noun', 'verb'):
             # Isolate the one strongest active concept of the kind: a noun
             # reads one time, a verb two. Every other seat goes dark.
-            eligible = owner.is_noun_concept_mask() if name == 'noun' else owner.is_verb_concept_mask()
+            cached = getattr(self, '_noun_concept_mask' if name == 'noun' else '_verb_concept_mask', None)
+            eligible = (cached if cached is not None else
+                        (owner.is_noun_concept_mask() if name == 'noun' else owner.is_verb_concept_mask()))
             kind = eligible.to(field.device)[:field.shape[0], None, None]
             strength = torch.where(kind, field[..., 0], torch.full_like(field[..., 0], -1.))
             best = strength.argmax(0, keepdim=True)
@@ -2955,6 +2957,15 @@ class Attends:
         has_remember = (
             lang is not None and hasattr(lang, 'enabled_tree_operators')
             and 'remember' in lang.enabled_tree_operators()
+        )
+        enabled_ops = () if lang is None or not hasattr(lang, 'enabled_tree_operators') else lang.enabled_tree_operators()
+        self._noun_concept_mask = (
+            owner.is_noun_concept_mask().detach().to(device=own.device)
+            if not compiling and 'noun' in enabled_ops else None
+        )
+        self._verb_concept_mask = (
+            owner.is_verb_concept_mask().detach().to(device=own.device)
+            if not compiling and 'verb' in enabled_ops else None
         )
         has_act = (
             lang is not None and (

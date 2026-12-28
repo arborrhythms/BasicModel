@@ -1654,6 +1654,11 @@ def qualify_checkpoint(config_xml, checkpoint, test_xml):
         finally:
             student.End()
             DebugTrace.close_round_csv()
+            student = None
+            import gc
+            gc.collect()
+            if torch.backends.mps.is_available():
+                torch.mps.empty_cache()
     counts = dict(DebugTrace.operators_used(log))
     # Availability is a declaration; only CSV execution is evidence that
     # an operator actually ran. Do not infer unexercised flags from silence.

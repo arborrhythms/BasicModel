@@ -257,6 +257,7 @@ class Teacher:
             data = Data()
             data.loadXML(training_xml)
             student, _ = BaseModel.from_config(str(config_path), data=data)
+            optimizer = None
             try:
                 if previous is not None and not student.load_weights(str(previous), require_match=True, resume_training=False):
                     raise ValueError(f'could not resume stage checkpoint {previous}')
@@ -268,6 +269,11 @@ class Teacher:
             finally:
                 student.End()
                 DebugTrace.close_round_csv()
+                student = optimizer = None
+                import gc
+                gc.collect()
+                if torch.backends.mps.is_available():
+                    torch.mps.empty_cache()
             qualification = qualify_checkpoint(config_path, checkpoint, datasets['test'])
             history.append(dict(stage=stage, age=age_of.get(stage), config=str(stage_config), train=str(datasets['train']), test=str(datasets['test']),
                                 **qualification))
