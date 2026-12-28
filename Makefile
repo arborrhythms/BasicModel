@@ -133,11 +133,8 @@ age_gate : $(VENV_STAMP)
 
 # Steady throughput gate on MPS/MLX (required before submitting to main).
 # Runs the 10-brick mlx-native benchmark (B=48 S=4, FUSE=8, SUPERSTEP=4)
-# with --four-cortices and requires zero warm rebuilds and STEADY >= 95%
-# of our best verified steady speed (306.29 w/s -> 290.98 w/s).
-SPEED_GATE_BEST_WPS ?= 306.29
-SPEED_GATE_RATIO ?= 0.95
-SPEED_GATE_MIN_WPS ?= $(shell awk 'BEGIN { printf "%.2f", $(SPEED_GATE_BEST_WPS) * $(SPEED_GATE_RATIO) }')
+# with --four-cortices and requires zero warm rebuilds and STEADY >= 300 w/s.
+SPEED_GATE_MIN_WPS ?= 300
 SPEED_GATE_ARGS ?= --four-cortices
 SPEED_GATE_PYTHONPATH ?= /private/tmp/arbor-mx:bin:test
 .PHONY: speed_gate speed_gate_remote
