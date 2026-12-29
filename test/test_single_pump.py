@@ -272,7 +272,7 @@ def test_look_score_cannot_override_direct_enqueue():
                            2, 3, 4, 5, 4, 0.)
     assert choice['push'].all() and not choice['look'].any()
     choice['probability'].sum().backward()
-    assert scores.grad[0, 0] == 0 and scores.grad[0, 3] > 0
+    assert scores.grad[0, 0] == 0 and scores.grad[0, 3] == 0 and scores.grad[0, 2] > 0
 
 
 def test_completed_canvas_survives_rollover_and_omits_partial_lane():
@@ -681,7 +681,7 @@ def test_remember_is_offered_only_for_a_tree_it_accepts(tmp_path, monkeypatch, t
     from test_item17_places import nominate
     from Assessment import begin_echo_lesson
 
-    model = lesson(tmp_path, monkeypatch, 'look sign act remember done',
+    model = lesson(tmp_path, monkeypatch, 'look sign act store done',
                    dict(singlePump=True))
     try:
         begin_echo_lesson(model)
@@ -692,7 +692,7 @@ def test_remember_is_offered_only_for_a_tree_it_accepts(tmp_path, monkeypatch, t
         monkeypatch.setattr(language, 'learned_legality', False)
         rule = len(language._compose_binary_rules) + next(
             i for i, op in enumerate(language._compose_unary_rules) if op.method_name == 'sign')
-        remember = language.TREE_OPERATORS.index('remember')
+        remember = language.TREE_OPERATORS.index('store')
         choose, finish = Attention.stage_choices, GraphTree.finish
         offered, seated = [], []
 
@@ -871,7 +871,7 @@ def test_tensor_only_training_charges_silence_for_unjoined_trees():
         _tensor_pushed_ideas=torch.zeros(B, W, D),
         _publish_sentence_scratch=lambda _state: None,
         _trial_understanding=lambda _state, _sid, _active: None,
-        _compose_round_owners=lambda owners: (owners, owners, None),
+        _compose_round_owners=lambda owners, *_args: (owners, owners, None),
         _has_answer_supervision=lambda: False,
         _sentence_operators=None,
         _concept_owner=lambda: NS(components=NS(reference_close=None)),
