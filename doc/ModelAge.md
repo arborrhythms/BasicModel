@@ -198,8 +198,7 @@ order-hierarchy traversal, and recursion. Planned grammar replacements:
 | Chart age | WFF operations | Thinking and control operations |
 | ---: | --- | --- |
 | 0.54 | — | `activate` |
-| 0.58 | — | `remember` |
-| 0.62 | — | `recall` |
+| 0.58 | — | `remember`, `recall` |
 | 0.66 | — | `conceptualize` |
 | 0.70 | — | `cognize` |
 | 0.74 | — | `visualize` |

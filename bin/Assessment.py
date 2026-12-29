@@ -1749,6 +1749,10 @@ def qualify_suites(config_xml, checkpoint, suite_xmls, *, batch_size=None):
             if not student.load_weights(str(checkpoint), require_match=True, resume_training=False):
                 raise ValueError(f'could not load checkpoint {checkpoint}')
             student.eval()
+            params = getattr(student, 'parameters', None)
+            eval_batch = (min(batch_size, 16)
+                          if callable(params) and any(p.device.type == 'mps' for p in params())
+                          else batch_size)
             for name, test_xml in suites.items():
                 episodes = read_conversations(test_xml)
                 log = Path(test_xml).resolve().with_name('rounds.csv')
@@ -1756,7 +1760,7 @@ def qualify_suites(config_xml, checkpoint, suite_xmls, *, batch_size=None):
                 DebugTrace.configure_round_csv(str(log))
                 inputs = [[{k: v for k, v in turn.items() if k != 'target'}
                            for turn in episode] for episode in episodes]
-                outputs = student.conversations(inputs, batch_size=batch_size)
+                outputs = student.conversations(inputs, batch_size=eval_batch)
                 records = []
                 for episode, returned in zip(episodes, outputs, strict=True):
                     for turn, text in zip(episode, returned, strict=True):
@@ -1765,6 +1769,8 @@ def qualify_suites(config_xml, checkpoint, suite_xmls, *, batch_size=None):
                             records.append(dict(expected=expected, returned=text, correct=text == expected))
                 DebugTrace.close_round_csv()
                 reports[name] = _qualify_records(recipe, checkpoint, test_xml, log, records)
+                if torch.backends.mps.is_available():
+                    torch.mps.empty_cache()
         finally:
             student.End()
             DebugTrace.close_round_csv()
@@ -1806,6 +1812,8 @@ def _qualify_records(recipe, checkpoint, test_xml, log, records):
     needed = {'look'} if required else set()
     if stage == 'not':
         needed.add('not')
+    elif stage == 's1_remember_recall':
+        needed.update(('remember', 'recall'))
     elif stage and stage.startswith('s1_') and stage != 's1_act':
         needed.add(stage.removeprefix('s1_'))
     operator_check = dict(configured_stage=configured_stage, configured=sorted(configured), exercised=sorted(exercised),

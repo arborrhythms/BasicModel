@@ -1,7 +1,6 @@
 [
   {"age": 0.54, "measure": "s1_activate", "system1_operator": "activate"},
-  {"age": 0.58, "measure": "s1_remember", "system1_operator": "remember"},
-  {"age": 0.62, "measure": "s1_recall", "system1_operator": "recall"},
+  {"age": 0.58, "measure": "s1_remember_recall", "system1_operators": ["remember", "recall"]},
   {"age": 0.66, "measure": "s1_conceptualize", "system1_operator": "conceptualize"},
   {"age": 0.7, "measure": "one word", "early_lesson": "one word"},
   {"age": 0.74, "measure": "s1_visualize", "system1_operator": "visualize"},

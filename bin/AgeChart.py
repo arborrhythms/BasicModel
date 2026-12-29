@@ -104,9 +104,9 @@ def chart():
     early = early_lessons('heldout')
     rows = []
     for row in measured_rows():
-        if 'system1_operator' in row:
-            from SyntheticMath import system1_case
-            cases = tuple(system1_case(row['measure'], 16 + v, 8 + v, v, ('Aster', 'Beryl')) for v in range(4))
+        if 'system1_operator' in row or 'system1_operators' in row:
+            from SyntheticMath import WORLD_PAIRS, system1_case
+            cases = tuple(system1_case(row['measure'], 16 + v, 8 + v, v, WORLD_PAIRS[v % len(WORLD_PAIRS)]) for v in range(4))
             rows.append((row['age'], row['measure'], cases))
             continue
         if 'early_lesson' in row:

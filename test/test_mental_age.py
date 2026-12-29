@@ -23,7 +23,7 @@ def test_a_higher_pass_cannot_bridge_one_missing_measure_at_the_same_age():
 
 def test_chart_uses_the_committed_echo_and_all_measured_rows():
     rows = chart()
-    assert len(rows) == 65
+    assert len(rows) == 64
     assert [row[0] for row in rows] == sorted(row[0] for row in rows)
     assert rows[0][0] == 0.54 and rows[-1][0] == 22.0
     for age, name, cases in rows:

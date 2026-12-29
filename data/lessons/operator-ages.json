@@ -1,7 +1,7 @@
 [
   {"age": 0.54, "operator": "activate", "band": "animal", "tier": "THINKING", "notes": "Activate STM slot or enqueue sensory item to 1.0"},
   {"age": 0.58, "operator": "remember", "band": "animal", "tier": "THINKING", "notes": "Episodic trace retention"},
-  {"age": 0.62, "operator": "recall", "band": "animal", "tier": "THINKING", "notes": "Associative episodic retrieval"},
+  {"age": 0.58, "operator": "recall", "band": "animal", "tier": "THINKING", "notes": "Associative episodic retrieval"},
   {"age": 0.66, "operator": "conceptualize", "band": "animal", "tier": "THINKING", "notes": "General mind: percept buffer to conceptual hierarchy"},
   {"age": 0.70, "operator": "cognize", "band": "animal", "tier": "THINKING", "notes": "General mind: Ascent across existing conceptual orders"},
   {"age": 0.74, "operator": "visualize", "band": "animal", "tier": "THINKING", "notes": "General mind: conceptual hierarchy to sensory readout"},

@@ -280,6 +280,10 @@ class Teacher:
                     review_test = review_dir/'test.xml'
                     shutil.copyfile(row['test'], review_test)
                     suites[row['stage']] = review_test
+                import gc
+                gc.collect()
+                if torch.backends.mps.is_available():
+                    torch.mps.empty_cache()
                 qualifications = qualify_suites(config_path, checkpoint, suites, batch_size=batch_size)
                 qualification = qualifications[stage]
                 history.append(dict(stage=stage, age=age_of.get(stage), config=str(stage_config), train=str(datasets['train']), test=str(datasets['test']),

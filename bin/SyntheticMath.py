@@ -4,7 +4,9 @@ from dataclasses import dataclass, replace
 from fractions import Fraction
 from hashlib import sha256
 from itertools import product
+import json
 from math import gcd, prod
+from pathlib import Path
 import random
 
 from math_chain_corpus import NUMBER_WORDS, HELD_OUT_PAIRS, chain_document
@@ -572,8 +574,25 @@ def grounded_not_examples(split, seed, count):
     return result[:max(8, count)]
 
 
+WORLD_ENTITIES_PATH = Path(__file__).resolve().parents[1] / 'data/lessons/world-entities.json'
+WORLD_PAIRS = (('Felix', 'Ciao'), ('self', 'Felix'), ('cat', 'dog'))
+
+
+def world_entities():
+    """Canonical persistent entities and their fixed sensory forms across all ages."""
+    return json.loads(WORLD_ENTITIES_PATH.read_text())
+
+
+def entity_scene(name, origin):
+    """Render a persistent world entity's canonical intensity/offset form at ``origin``."""
+    spec = world_entities()[name]
+    level = int(spec['intensity'])
+    ox, oy = origin
+    return sorted([[ox + int(dx), oy + int(dy), 0, level] for dx, dy in spec['offsets']])
+
+
 SYSTEM1_STAGES = tuple('s1_' + name for name in (
-    'activate', 'remember', 'recall', 'conceptualize', 'visualize', 'imagine',
+    'activate', 'remember_recall', 'conceptualize', 'visualize', 'imagine',
     'sign', 'implies', 'act', 'noun', 'nothing', 'everything', 'measure',
     'intersection', 'union', 'complement', 'overlap', 'underlap', 'connected',
     'boundary', 'conjunction'))
@@ -583,7 +602,8 @@ def system1_case(stage, x, y, variant, cast):
     """Render a sensory fact; compute its target from the observed support.
 
     The anchor identifies an episode even when its task field is empty or
-    pervasive. Neither the anchor nor the cast encodes the answer.
+    pervasive. Canonical world entities keep the same intensity and relative
+    form across train, test, and every age stage.
     """
     op = stage.removeprefix('s1_')
     a, b = cast
@@ -591,44 +611,52 @@ def system1_case(stage, x, y, variant, cast):
         return [[u, v, 0, 255] for u, v in sorted(points)]
     def turn(text, points):
         return dict(text=text, scene=scene(points))
+    def eturn(text, pixels):
+        return dict(text=text, scene=pixels)
     def truth(value):
         return 'true' if value else 'false'
-    # Keep all local regions inside their split's half of the field.
-    u = (x // 16) * 16 + x % 13
+    # Keep all local regions inside their split's half of the field (dx <= 2, shift <= 1).
+    u = (x // 16) * 16 + x % 12
     p, q = {(u, y)}, {(u + 1, y)}
     anchor = turn('', {(x, 4)})
     if op == 'activate':
-        return Example(stage, turn(a, p), a, context=(turn(a, p), turn(b, q)))
-    if op == 'remember':
-        return Example(stage, turn('', p), a, context=(turn(a, p),))
-    if op == 'recall':
-        return Example(stage, 'bell', a, context=(turn(f'bell {a}', p),
-                       turn('', q)))
+        return Example(stage, eturn(a, entity_scene(a, (u, y))), a,
+                       context=(eturn(a, entity_scene(a, (u, y))),
+                                eturn(b, entity_scene(b, (u + 1, y + 2)))))
+    if op == 'remember_recall':
+        return Example(stage, eturn('bell', entity_scene('bell', (u, y))), a,
+                       context=(eturn(f'bell {a}', entity_scene('bell', (u, y))),
+                                eturn('', entity_scene(b, (u + 1, y + 2)))))
     if op == 'conceptualize':
-        form = p if variant % 2 == 0 else p | {(u, y + 1)}
         label = a if variant % 2 == 0 else b
-        shifted = {(px + 1, py + 1) for px, py in form}
-        return Example(stage, turn('', shifted), label,
-                       context=(turn(label, form),))
+        form = entity_scene(label, (u, y))
+        shifted = entity_scene(label, (u + 1, y + 1))
+        return Example(stage, eturn('', shifted), label,
+                       context=(eturn(label, form),))
     if op == 'visualize':
-        return Example(stage, a, a, context=(turn(a, p),))
+        return Example(stage, a, a, context=(eturn(a, entity_scene(a, (u, y))),))
     if op == 'imagine':
         whole = p | q if variant % 2 else p
         return Example(stage, turn('', q), a if (whole & q) else '',
-                       context=(turn(a, whole), turn('', p)))
+                       context=(eturn(a, entity_scene(a, (u, y)) if variant % 2 == 0 else scene(whole)),
+                                turn('', p)))
     if op == 'sign':
         cue, target = ('flash', 'glow') if variant % 2 == 0 else ('stripe', 'shade')
-        form = p if variant % 2 == 0 else p | {(u, y + 1)}
-        shifted = {(px + 1, py + 1) for px, py in form}
-        return Example(stage, turn(cue, shifted), target,
-                       context=(turn(f'{cue} {target}', form),))
+        form = entity_scene(cue, (u, y))
+        shifted = entity_scene(cue, (u + 1, y + 1))
+        return Example(stage, eturn(cue, shifted), target,
+                       context=(eturn(f'{cue} {target}', form),))
     if op == 'implies':
-        return Example(stage, turn(a, p), b, context=(turn(a, p), turn(b, q)))
+        return Example(stage, eturn(a, entity_scene(a, (u, y))), b,
+                       context=(eturn(a, entity_scene(a, (u, y))),
+                                eturn(b, entity_scene(b, (u + 1, y + 2)))))
     if op == 'act':
-        return Example(stage, turn('', p), a, context=(turn(a, p),))
+        return Example(stage, eturn('', entity_scene(a, (u, y))), a,
+                       context=(eturn(a, entity_scene(a, (u, y))),))
     if op == 'noun':
-        return Example(stage, turn('', p), a,
-                       context=(turn(a, p), turn(b, q)))
+        return Example(stage, eturn('', entity_scene(a, (u, y))), a,
+                       context=(eturn(a, entity_scene(a, (u, y))),
+                                eturn(b, entity_scene(b, (u + 1, y + 2)))))
     if op in ('nothing', 'everything', 'measure'):
         full = {(i, j) for i in range(32) for j in range(32)}
         field = (full, set(), p, set())[variant % 4] if op == 'everything' else (p if variant % 2 else set())
@@ -683,6 +711,5 @@ def system1_examples(stage, split, seed, count):
     start = 0 if split == 'train' else 16
     locations = [(x, y) for x in range(start, start + 16) for y in range(6, 28)]
     rng.shuffle(locations)
-    cast = ('Ash', 'Bay') if split == 'train' else ('Aster', 'Beryl')
-    return [system1_case(stage, x, y, i, cast)
+    return [system1_case(stage, x, y, i, WORLD_PAIRS[i % len(WORLD_PAIRS)])
             for i, (x, y) in enumerate(locations[:count])]

@@ -484,7 +484,7 @@ def test_school_failed_extension_keeps_certified_student(tmp_path, monkeypatch):
                 for stage, test in suites.items()}
     monkeypatch.setattr(Assessment, 'qualify_suites', qualify)
     report = Teacher.school(config, tmp_path/'school',
-        stages=['s1_activate', 's1_remember'], epochs=1, count=8)
+        stages=['s1_activate', 's1_remember_recall'], epochs=1, count=8)
     assert report['achieved_age'] == .54
     assert report['certified_checkpoint'] == report['stages'][0]['checkpoint']
     assert not report['stages'][1]['retention'][0]['qualified']
@@ -514,11 +514,14 @@ def test_system1_age_chart_opens_at_most_one_operator_per_step():
     from SyntheticMath import SYSTEM1_STAGES
     rows = [row for row in measured_rows() if row['age'] < 1.5]
     operators = json.loads((DATA/'lessons/operator-ages.json').read_text())
-    expected = {row['age']: row['operator'] for row in operators if .54 <= row['age'] <= 1.46}
-    assert len(expected) == 24
-    assert len(SYSTEM1_STAGES) == 21
+    expected = {}
+    for row in operators:
+        if .54 <= row['age'] <= 1.46:
+            expected.setdefault(row['age'], set()).add(row['operator'])
+    assert sum(len(v) for v in expected.values()) == 24
+    assert len(SYSTEM1_STAGES) == 20
     assert {r['measure'] for r in rows if r['measure'].startswith('s1_')} == set(SYSTEM1_STAGES)
-    assert len(rows) == 26  # 24 operator ages plus the .75 and 1.00 milestones
+    assert len(rows) == 25  # 23 steps (remember+recall paired at 0.58) plus .75 and 1.00 milestones
     previous, last_age = {'look', 'done', 'act'}, 0.
     milestones = {.70: 'one word', .75: 'recognise a form',
                   1.: 'test_echo_a_word_with_its_own_look', 1.06: 'not', 1.46: 'and and or'}
@@ -526,13 +529,18 @@ def test_system1_age_chart_opens_at_most_one_operator_per_step():
         assert row['age'] > last_age
         current = set(Assessment.stage_operators(row['measure']))
         added = current - previous
-        assert previous <= current and len(added) <= 1
-        operator = expected.get(row['age'])
-        assert added == ({operator} if operator and operator != 'act' else set())
-        if row['age'] in milestones:
-            assert row['measure'] == milestones[row['age']]
+        ops = expected.get(row['age'], set())
+        assert previous <= current
+        if row['age'] == .58:
+            assert added == {'remember', 'recall'}
+            assert row['measure'] == 's1_remember_recall'
         else:
-            assert row['measure'] == 's1_' + operator
+            assert len(added) <= 1
+            assert added == (ops - {'act'})
+            if row['age'] in milestones:
+                assert row['measure'] == milestones[row['age']]
+            else:
+                assert row['measure'] == 's1_' + next(iter(ops))
         previous, last_age = current, row['age']
     assert set(expected) <= {row['age'] for row in rows}
 
@@ -570,7 +578,7 @@ def test_system1_stages_emit_disjoint_multimodal_xml(tmp_path, stage):
     ('s1_visualize', '', 'visualize', True),
     ('s1_visualize', '', 'idle', False),
     ('s1_visualize', ' nothing', 'visualize', False),
-    ('s1_recall', '', 'visualize', False),
+    ('s1_remember_recall', '', 'visualize', False),
     ('s1_imagine', '', 'visualize', True),  # earlier-stage retention
 ])
 def test_system1_qualification_checks_declarative_menu_and_csv(
@@ -834,4 +842,29 @@ def test_system1_preverbal_stages_have_no_prose_instructions(tmp_path):
                 for turn in episode:
                     if age_of[stage] < 1.0:
                         assert len(turn['text'].split()) <= 2, (stage, split, turn['text'])
+
+
+def test_world_entities_persist_across_splits_and_stages(tmp_path):
+    from data import read_conversations
+    from SyntheticMath import world_entities
+    spec = world_entities()
+    for name in ('self', 'Felix', 'Ciao'):
+        assert name in spec
+    seen = {}
+    for stage in ('s1_activate', 's1_noun'):
+        paths = Assessment.emit_stage_xml(stage, tmp_path/stage, count=12)
+        for split in ('train', 'test'):
+            for episode in read_conversations(paths[split]):
+                for turn in episode:
+                    if turn['text'] in ('self', 'Felix', 'Ciao') and turn.get('scene'):
+                        xs = [p[0] for p in turn['scene']]
+                        ys = [p[1] for p in turn['scene']]
+                        ox, oy = min(xs), min(ys)
+                        form = (
+                            tuple(sorted((p[0] - ox, p[1] - oy) for p in turn['scene'])),
+                            tuple(sorted({p[3] for p in turn['scene']})),
+                        )
+                        seen.setdefault(turn['text'], set()).add(form)
+    for name in ('self', 'Felix', 'Ciao'):
+        assert len(seen[name]) == 1, (name, seen[name])
 
