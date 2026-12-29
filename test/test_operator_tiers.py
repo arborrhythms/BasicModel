@@ -65,7 +65,7 @@ def test_tier_predicates_enforce_wff_vs_thinking_split():
 
     for name in (
         'symbolize', 'interpret', 'visualize', 'imagine', 'lift', 'lower',
-        'look', 'activate', 'apply', 'remember', 'bind', 'act', 'done',
+        'look', 'activate', 'apply', 'store', 'remember', 'forget', 'bind', 'act', 'done',
     ):
         assert operator_tier(name) is OperatorTier.THINKING
         assert is_wff_operator(name) is False
@@ -99,7 +99,7 @@ def test_operator_slot_budget_matches_two_slot_subset():
 
     assert TWO_SLOT_OPERATORS < set(OPERATOR_TIERS)
     assert TWO_SLOT_OPERATORS == frozenset(
-        {'extend', 'imagine', 'intersection', 'union', 'remember', 'bind'}
+        {'extend', 'imagine', 'intersection', 'union', 'store', 'bind'}
     )
     for name in OPERATOR_TIERS:
         budget = operator_slot_budget(name)

@@ -592,7 +592,7 @@ def entity_scene(name, origin):
 
 
 SYSTEM1_STAGES = tuple('s1_' + name for name in (
-    'activate', 'remember_recall', 'conceptualize', 'visualize', 'imagine',
+    'activate', 'store_remember', 'conceptualize', 'visualize', 'imagine',
     'sign', 'implies', 'act', 'noun', 'nothing', 'everything', 'measure',
     'intersection', 'union', 'complement', 'overlap', 'underlap', 'connected',
     'boundary', 'conjunction'))
@@ -623,7 +623,7 @@ def system1_case(stage, x, y, variant, cast):
         return Example(stage, eturn(a, entity_scene(a, (u, y))), a,
                        context=(eturn(a, entity_scene(a, (u, y))),
                                 eturn(b, entity_scene(b, (u + 1, y + 2)))))
-    if op == 'remember_recall':
+    if op == 'store_remember':
         return Example(stage, eturn('bell', entity_scene('bell', (u, y))), a,
                        context=(eturn(f'bell {a}', entity_scene('bell', (u, y))),
                                 eturn('', entity_scene(b, (u + 1, y + 2)))))

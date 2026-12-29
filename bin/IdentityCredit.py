@@ -153,7 +153,7 @@ class BirthRows(torch.nn.Module):
 
 
 def configure(store, critic, session):
-    if 'remember' not in critic.names:
+    if 'store' not in critic.names:
         return
     object.__setattr__(store, '_birth_session', session)
     object.__setattr__(store, '_birth_critic', critic)
@@ -184,7 +184,7 @@ def settle_birth(store, rows, *, used, cost=None, rebate=None):
         state = store.ltm_choose_witness.index_select(0, rows)
         target = state.new_full(active.shape, cost - rebate if used else cost, dtype=torch.float32)
         step = session if session.active else LocalTrainingStep(session.lr)
-        teach(step, critic, critic.names.index('remember'), state, target, active)
+        teach(step, critic, critic.names.index('store'), state, target, active)
         if step is not session:
             step.publish_offline()
         store.ltm_settled.index_fill_(0, rows, True)

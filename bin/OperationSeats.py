@@ -41,7 +41,7 @@ THINKING_OPERATORS = frozenset((
     'noun', 'verb',
     'look', 'activate', 'apply', 'swap',
     'pending',
-    'remember', 'recall', 'bind',
+    'store', 'remember', 'forget', 'bind',
     'act', 'done',
 ))
 
@@ -54,7 +54,7 @@ OPERATOR_TIERS: dict[str, OperatorTier] = {
 
 
 TWO_SLOT_OPERATORS = frozenset((
-    'extend', 'imagine', 'intersection', 'union', 'remember', 'bind',
+    'extend', 'imagine', 'intersection', 'union', 'store', 'bind',
 ))
 
 assert TWO_SLOT_OPERATORS <= set(OPERATOR_TIERS), 'TWO_SLOT_OPERATORS must be a subset of OPERATOR_TIERS'

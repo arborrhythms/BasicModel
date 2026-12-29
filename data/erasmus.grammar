@@ -39,12 +39,13 @@
       <operator>union</operator>
       <operator>nothing</operator>
       <operator>everything</operator>
-      <operator>remember</operator>
+      <operator>store</operator>
       <operator>imagine</operator>
       <operator>noun</operator>
       <operator>verb</operator>
       <operator>act</operator>
       <operator>done</operator>
+      <operator>forget</operator>
       <!-- Retired names keep their chooser rows and saved flag places. -->
       <retired>enqueue Delimiter1 Delimiter2 Delimiter3 Delimiter4 Delimiter5 Delimiter6 Delimiter7 Delimiter8 Delimiter9 Delimiter10 Delimiter11 Delimiter12 Delimiter13 Delimiter14 Delimiter15 Delimiter16</retired>
       <!-- Structural rules. Part covers material inclusion and membership.
@@ -88,7 +89,7 @@
       <rule orders="k:k" stm="field" sentence="NODE:REL">O1 = collapse(I1)</rule>
     </compose>
     <thought>
-      <rule>O1 = recall(I1)</rule>
+      <rule>O1 = remember(I1)</rule>
       <rule>O1 = part(I1, I2)</rule>
       <rule family="part" permutation="I2,I1">O1 = whole(I1, I2)</rule>
       <rule>O1 = non(I1)</rule>

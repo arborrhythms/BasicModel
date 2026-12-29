@@ -45,12 +45,13 @@
       <operator system="1">union</operator>
       <operator system="1">nothing</operator>
       <operator system="1">everything</operator>
-      <operator system="1">remember</operator>
+      <operator system="1">store</operator>
       <operator system="1">imagine</operator>
       <operator system="1">noun</operator>
       <operator system="2">verb</operator>
       <operator system="1">act</operator>
       <operator system="1">done</operator>
+      <operator system="1">forget</operator>
       <!-- Retired names keep their chooser rows and saved flag places. -->
       <retired>enqueue Delimiter1 Delimiter2 Delimiter3 Delimiter4 Delimiter5 Delimiter6 Delimiter7 Delimiter8 Delimiter9 Delimiter10 Delimiter11 Delimiter12 Delimiter13 Delimiter14 Delimiter15 Delimiter16</retired>
       <!-- Structural rules. Part covers material inclusion and membership.
@@ -98,7 +99,7 @@
     <thought>
       <!-- Planned System 2 consolidations: is-a -> equals, has-a -> comprises,
            infer / inferBackward -> implies. -->
-      <rule system="1">O1 = recall(I1)</rule>
+      <rule system="1">O1 = remember(I1)</rule>
       <rule system="2">O1 = part(I1, I2)</rule>
       <rule system="2" family="part" permutation="I2,I1">O1 = whole(I1, I2)</rule>
       <rule system="1">O1 = not(I1)</rule>

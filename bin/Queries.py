@@ -1857,7 +1857,7 @@ _thought_executors = (
         (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.LTM, Mind.BUDGET), (Mind.SERIAL,), 'presence', _exist,
         evidence_pair=True, method_grants=(('conceptual_space', ('payload', 'extent', 'negate')),
                         ('ltm', ('existence_evidence', 'end_evidence')))),
-    ThoughtExecutorDescriptor('recall', 'conceptual-lookup', ('description',), Mind.SERIAL,
+    ThoughtExecutorDescriptor('remember', 'conceptual-lookup', ('description',), Mind.SERIAL,
         (Mind.SERIAL, Mind.LTM, Mind.PRIMING, Mind.BUDGET), (Mind.SERIAL,), 'retrieval', _recall,
         evidence_pair=True, content_kind='set', effect_kind='recall', method_grants=(('ltm', ('recall', 'resolve_description')),)),
     ThoughtExecutorDescriptor('gain', 'expectation-gain', ('concept',), Mind.EXPECTATION,
@@ -2047,7 +2047,7 @@ for name in ('isEqual', 'equal', 'queryEqual'):
     _signatures.append(_signature(name, 'equal', 'conceptual-identity', (0, 2),
         ('concept', 'concept'), 'concept', 'conceptual-identity', _equal, compose_faces=('equal',)))
 _signatures += [
-    _signature('recall', 'recall', 'conceptual-lookup', (0,), ('description',),
+    _signature('remember', 'remember', 'conceptual-lookup', (0,), ('description',),
                'set', 'retrieval', _recall, result_roles=(2,)),
 ]
 BUILTIN_QUERIES = MappingProxyType({item.name: item for item in _signatures})

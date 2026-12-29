@@ -35,7 +35,7 @@ def test_ltm0_order_views_checkpoint_migration_and_inner_product_recall():
     assert int(store.concept_ids[row_a]) == 5 and int(store.concept_ids[row_b]) == -1
     assert int(store.identity_ids[row_b]) == 9 and int(store.identity_ids[row_a]) == -1
 
-    # Inner-product recall over the whole intension, without and with a .where filter.
+    # Squared-distance matching over the whole intension, without and with a .where filter.
     scores, idx = store.recall_intension(store.slots[row_b], top_k=2)
     assert int(idx[0]) == row_b and float(scores[0]) > 0.99
 
@@ -53,7 +53,9 @@ def test_ltm0_order_views_checkpoint_migration_and_inner_product_recall():
 
     # EpisodicMemory.query routes tensor intension queries via recall_intension when episodic_capacity == 0.
     qres = episode_query(store, vec_b, max_records=2)
-    assert len(qres['value']) == 2
+    # The squared-distance score of the unrelated row falls below min_score=0.
+    assert 2 * vec_b.dot(vec_a) - vec_a.square().sum() < 0
+    assert len(qres['value']) == 1
     assert qres['value'][0]['index'] == row_b
 
     # Backward-compatible strict load when checkpoint lacks `order`.
@@ -229,7 +231,7 @@ def test_stm_flat_view_and_export_m0_order():
             torch.testing.assert_close(c, e, atol=0, rtol=0)
 
 
-def test_recall_intension_uses_prenormalized_bank_without_renormalizing():
+def test_recall_intension_uses_squared_norms_without_normalizing():
     from Memory import LTM0
     D = 44
     store = LTM0(D, capacity=8, percept_width=D, episodic_concepts=0)
@@ -240,15 +242,15 @@ def test_recall_intension_uses_prenormalized_bank_without_renormalizing():
 
     row_a = store.append_idea(vec_a, trust=0.7)
     row_b = store.append_idea(vec_b, trust=0.9)
-    assert store._unit_slots_stamp == (id(store.slots), store.slots._version)
+    assert store._slot_sq_norm_stamp == (id(store.slots), store.slots._version)
 
-    expected_a = vec_a / vec_a.norm()
-    expected_b = vec_b / vec_b.norm()
-    torch.testing.assert_close(store._unit_slots[row_a], expected_a)
-    torch.testing.assert_close(store._unit_slots[row_b], expected_b)
+    expected_a = vec_a.square().sum()
+    expected_b = vec_b.square().sum()
+    torch.testing.assert_close(store._slot_sq_norm[row_a], expected_a)
+    torch.testing.assert_close(store._slot_sq_norm[row_b], expected_b)
 
-    # Recall must use the cached _unit_slots without calling norm/copy on slots.
-    saved_unit = store._unit_slots.clone()
+    # Recall must use the cached _slot_sq_norm without calling norm/copy on slots.
+    saved_unit = store._slot_sq_norm.clone()
     orig_norm = torch.Tensor.norm
     norm_calls = []
 
@@ -263,21 +265,20 @@ def test_recall_intension_uses_prenormalized_bank_without_renormalizing():
         torch.Tensor.norm = orig_norm
 
     assert int(idx[0]) == row_b
-    assert abs(float(scores[0]) - 1.0) < 1e-5
-    # Only the query [1, D] is normalized; the bank [n, D] is never renormalized.
-    assert (2, D) not in norm_calls
-    torch.testing.assert_close(store._unit_slots[:2], saved_unit[:2])
+    assert abs(float(scores[0]) - 100.) < 1e-5
+    assert not norm_calls
+    torch.testing.assert_close(store._slot_sq_norm[:2], saved_unit[:2])
 
-    # Compaction preserves _unit_slots and exact recall scores.
+    # Compaction preserves _slot_sq_norm and exact recall scores.
     store.compact_rows([row_b])
-    torch.testing.assert_close(store._unit_slots[0], expected_b)
+    torch.testing.assert_close(store._slot_sq_norm[0], expected_b)
     scores_c, idx_c = store.recall_intension(vec_b, top_k=1)
-    assert int(idx_c[0]) == 0 and abs(float(scores_c[0]) - 1.0) < 1e-5
+    assert int(idx_c[0]) == 0 and abs(float(scores_c[0]) - 100.) < 1e-5
 
-    # Reloading via strict load_state_dict lazily refreshes _unit_slots on first recall.
+    # Reloading via strict load_state_dict recomputes _slot_sq_norm at load time.
     state = {k: v.clone() for k, v in store.state_dict().items()}
     reloaded = LTM0(D, capacity=8, percept_width=D, episodic_concepts=0)
     reloaded.load_state_dict(state, strict=True)
     scores_r, idx_r = reloaded.recall_intension(vec_b, top_k=1)
-    assert int(idx_r[0]) == 0 and abs(float(scores_r[0]) - 1.0) < 1e-5
-    torch.testing.assert_close(reloaded._unit_slots[0], expected_b)
+    assert int(idx_r[0]) == 0 and abs(float(scores_r[0]) - 100.) < 1e-5
+    torch.testing.assert_close(reloaded._slot_sq_norm[0], expected_b)

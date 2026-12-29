@@ -319,7 +319,7 @@ def test_packed_recall_has_temporal_credit_on_scan_cpu(tmp_path, monkeypatch):
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=3, data=data,
         architecture_overrides={'attentionBudget': 6, 'perceptDelay': True, 'answerSynthesis': True},
         training_overrides={'sentencesPerBrick': 4, 'retainBrickLtm': True},
-        language_overrides={'rulesAvailable': 'look done act recall remember dequeue conceptualize cognize'})
+        language_overrides={'rulesAvailable': 'look done act store remember dequeue conceptualize cognize'})
     monkeypatch.setenv('MODEL_COMPILE', 'mlx-native')
     monkeypatch.setattr(NativeScan, 'NativeRuntime', ReferenceScan)
     before = model.outputSpace.motor_network.temporal_selection.detach().clone()
@@ -484,7 +484,7 @@ def test_school_failed_extension_keeps_certified_student(tmp_path, monkeypatch):
                 for stage, test in suites.items()}
     monkeypatch.setattr(Assessment, 'qualify_suites', qualify)
     report = Teacher.school(config, tmp_path/'school',
-        stages=['s1_activate', 's1_remember_recall'], epochs=1, count=8)
+        stages=['s1_activate', 's1_store_remember'], epochs=1, count=8)
     assert report['achieved_age'] == .54
     assert report['certified_checkpoint'] == report['stages'][0]['checkpoint']
     assert not report['stages'][1]['retention'][0]['qualified']
@@ -518,10 +518,10 @@ def test_system1_age_chart_opens_at_most_one_operator_per_step():
     for row in operators:
         if .54 <= row['age'] <= 1.46:
             expected.setdefault(row['age'], set()).add(row['operator'])
-    assert sum(len(v) for v in expected.values()) == 24
+    assert sum(len(v) for v in expected.values()) == 25
     assert len(SYSTEM1_STAGES) == 20
     assert {r['measure'] for r in rows if r['measure'].startswith('s1_')} == set(SYSTEM1_STAGES)
-    assert len(rows) == 25  # 23 steps (remember+recall paired at 0.58) plus .75 and 1.00 milestones
+    assert len(rows) == 25  # 23 steps (memory triad at 0.58) plus .75 and 1.00 milestones
     previous, last_age = {'look', 'done', 'act'}, 0.
     milestones = {.70: 'one word', .75: 'recognise a form',
                   1.: 'test_echo_a_word_with_its_own_look', 1.06: 'not', 1.46: 'and and or'}
@@ -532,8 +532,8 @@ def test_system1_age_chart_opens_at_most_one_operator_per_step():
         ops = expected.get(row['age'], set())
         assert previous <= current
         if row['age'] == .58:
-            assert added == {'remember', 'recall'}
-            assert row['measure'] == 's1_remember_recall'
+            assert added == {'store', 'remember', 'forget'}
+            assert row['measure'] == 's1_store_remember'
         else:
             assert len(added) <= 1
             assert added == (ops - {'act'})
@@ -578,7 +578,7 @@ def test_system1_stages_emit_disjoint_multimodal_xml(tmp_path, stage):
     ('s1_visualize', '', 'visualize', True),
     ('s1_visualize', '', 'idle', False),
     ('s1_visualize', ' nothing', 'visualize', False),
-    ('s1_remember_recall', '', 'visualize', False),
+    ('s1_store_remember', '', 'visualize', False),
     ('s1_imagine', '', 'visualize', True),  # earlier-stage retention
 ])
 def test_system1_qualification_checks_declarative_menu_and_csv(

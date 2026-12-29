@@ -1457,22 +1457,44 @@ class Attends:
                           or getattr(self.model, '_fixed_round_schedule', False))
         control = self.model.attention.control
         enabled_tree = control.enabled_tree_operators()
-        # Freeze the read bank at the brick boundary, never in the recurrent
-        # body. Normalization belongs exclusively to LTM's write path.
-        s.recall_bank = None
-        ltm = self.model.symbolSpace.ltm_store
-        n_ltm = len(ltm) if 'recall' in enabled_tree else 0
+        # The immutable bank is shared. Each lane owns its own working set
+        # and votes until the cache commits the brick.
+        s.recall_bank = memory = None
+        ltm = self.model.ltm
+        n_ltm = len(ltm) if {'remember', 'forget'} & enabled_tree else 0
         s.ltm_has_entries = self.present.new_tensor(n_ltm > 0)
+        s.mtm_has_entries = self.present.new_tensor(False)
         if n_ltm:
+            from Memory import order_boundaries
+            cache = s.owner.mtm.idea_cache
+            working = self.model.symbolSpace.ltm_store
+            held_names = tuple(ltm._occupied_names()[2])
+            seated = working._occupied_names()[3]
+            resident = self.present.new_tensor([name in seated for name in held_names], dtype=torch.bool)
+            s.mtm_has_entries = resident.any()
             def concept_row(index):
                 reference = ltm.referent_of(index)
                 seat = s.owner.symbol_seat(reference[1]) if reference is not None and reference[0] == 'sym' else None
                 return -1 if seat is None else seat
             rows = ltm.referent.new_tensor([concept_row(i) for i in range(n_ltm)])
-            orders = ltm.referent.new_tensor([ltm.order_of_row(i) for i in range(n_ltm)])
-            trust = ltm.trust[:n_ltm]
-            s.recall_bank = (ltm._unit_slots[:n_ltm], ltm.slots[:n_ltm], rows, orders,
-                             torch.stack((trust.clamp_min(0), (-trust).clamp_min(0)), -1))
+            points, norms = ltm.slots[:n_ltm], ltm._slot_sq_norm[:n_ltm]
+            trust, weights = ltm.trust[:n_ltm], ltm.weight[:n_ltm]
+            if working is not ltm and seated:
+                # Read resident coordinates from MTM in preference to their
+                # durable copies, retaining one column per stable name.
+                local = rows.new_tensor([seated.get(name, 0) for name in held_names])
+                points = torch.where(resident[:, None], working.slots[local], points)
+                norms = torch.where(resident, working._slot_sq_norm[local], norms)
+                trust = torch.where(resident, working.trust[local], trust)
+                weights = torch.where(resident, working.weight[local], weights)
+            boundaries = (order_boundaries(s.codebook_w, s.owner._order_caps())
+                          if s.codebook_w is not None else trust[:0])
+            capacity = max(1, len(seated))
+            s.recall_bank = (norms, points, rows, ltm.refresh_parents(),
+                             torch.stack((trust.clamp_min(0), (-trust).clamp_min(0)), -1),
+                             boundaries, capacity)
+            memory = (weights.expand(len(self.present), -1).clone(),
+                      resident.expand(len(self.present), -1).clone())
         # ``syntacticOrder``: the most closing rounds a row takes (0: the
         # budget alone bounds them).
         self._closing_cap = int(closing_cap)
@@ -1705,7 +1727,7 @@ class Attends:
         initial = (rounds, inputs, (walk.accepted, walk.descended, walk.values), grammar, receipts,
                    None if s.forecasts is None else inputs.memory.new_zeros(
                        len(self.present), len(s.forecasts.inventory_rows()), 2),
-                   slots, buffer, pool_carry, rem_carry, viterbi_carry, stream_carry)
+                   slots, buffer, pool_carry, rem_carry, memory, viterbi_carry, stream_carry)
 
         if fixed_schedule:
             # Some configurations have optional columns or fixed layout integers. Only
@@ -1813,7 +1835,7 @@ class Attends:
         routes = cortex.prepare_routes() if cortex is not None and cortex.incremental else None
 
         def _body_step(loop_state, *, write_if=None, has_stroke=True, first=None, observation=None):
-            scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry, viterbi_carry, stream_carry = loop_state
+            scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry, memory, viterbi_carry, stream_carry = loop_state
             cur_live = (
                 current_live(stream_carry[0])
                 if stream_carry is not None else s.live
@@ -2137,16 +2159,19 @@ class Attends:
                     if len(stm) > STMChunks.RECENCY:
                         stm = STMChunks.activate(stm, target_slot, activating_stm)
                     stm = STMChunks.dequeue(stm, leaving)
-                if s.recall_bank is not None and (active_trees is None or names.index('recall') in active_trees):
-                    recalling = (tree == names.index('recall')) & rooted
-                    stm, recalled, recall_row, recall_truth = STMChunks.recall(stm, s.recall_bank, recalling)
+                if s.recall_bank is not None and (active_trees is None or
+                        names.index('remember') in active_trees or names.index('forget') in active_trees):
+                    recalling = (tree == names.index('remember')) & rooted
+                    forgetting = (tree == names.index('forget')) & rooted
+                    stm, recalled, recall_row, recall_truth, memory = STMChunks.remember(
+                        stm, s.recall_bank, memory, recalling, forgetting)
                     v_idx = torch.arange(inputs.current.shape[1], device=inputs.current.device)[None, :, None]
                     selected = recalled[:, None, None] & (recall_row[:, None, None] == v_idx)
                     illuminated = torch.where(selected, torch.maximum(inputs.current, recall_truth[:, None].to(inputs.current)), inputs.current)
                     inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(illuminated))
                 surprise_threshold = float(getattr(self.model, 'surprise_remember_threshold', 1.0))
                 need_remember = (rem_carry is not None and (
-                    ('remember' in enabled_tree and (active_trees is None or names.index('remember') in active_trees))
+                    ('store' in enabled_tree and (active_trees is None or names.index('store') in active_trees))
                     or surprise_threshold < 1.0
                 ))
                 if need_remember:
@@ -2156,8 +2181,8 @@ class Attends:
                     # Otherwise it does nothing, and is charged as any
                     # operator whose precondition fails.
                     rem_cap = rem_valid.shape[1]
-                    chose_by_chooser = ((tree == names.index('remember'))
-                                        if 'remember' in names else torch.zeros_like(active))
+                    chose_by_chooser = ((tree == names.index('store'))
+                                        if 'store' in names else torch.zeros_like(active))
                     if surprise_threshold < 1.0:
                         from SensoryField import surprise_remember_gate
                         forced_remember = surprise_remember_gate(
@@ -2234,11 +2259,11 @@ class Attends:
                 options = None
                 if delegated:
                     missing = torch.full_like(chosen, -1)
-                    memory = remember_option or (missing, cost)
+                    memory_cost = remember_option or (missing, cost)
                     motor = (missing, cost)
                     if motor_trace is not None and viterbi_carry.motor_sum is None:
                         motor = (torch.where(motor_feedback[:, -1] > 0, scheduled[11][4], -1), motor_trace)
-                    options = torch.stack((torch.stack(memory, 1), torch.stack(motor, 1)), 1)
+                    options = torch.stack((torch.stack(memory_cost, 1), torch.stack(motor, 1)), 1)
                 if not parallel:
                     viterbi_carry = viterbi_carry.record(cursor, features, chosen, cost, episode,
                                                         active & legal.any(1), scheduled[11][4],
@@ -2410,7 +2435,7 @@ class Attends:
                               idea=command.idea, latch=latch, pending=pending, errors=errors)
             scheduled = (rounds, outgoing)
             return (scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts,
-                    prediction, slots, buffer, pool_carry, rem_carry, viterbi_carry, stream_carry)
+                    prediction, slots, buffer, pool_carry, rem_carry, memory, viterbi_carry, stream_carry)
 
         if fixed_schedule:
             result = _carries_with_grad(pack(initial)) if capturing else pack(initial)
@@ -2464,7 +2489,15 @@ class Attends:
                 if not (self.present & ~scheduled[0].closed).any():
                     break
                 loop_out = _body_step(loop_out, has_stroke=s.has_act, first=located if tick == 0 else None)
-        scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_viterbi_carry, final_stream_carry = loop_out
+        scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_memory, final_viterbi_carry, final_stream_carry = loop_out
+        if final_memory is not None:
+            weights, residents = final_memory
+            settled = weights.detach().mean(0)
+            if cache is not None and cache.open:
+                pulled = residents.any(0) & ~resident
+                cache.priming.append((held_names, settled, pulled))
+            else:
+                ltm.weight[:n_ltm].copy_(settled)
         # Each pump took one tick of the clock.
         self.model.set_present(self.model.when_time + scheduled[0].turn.to(self.model.when_time), host=False)
         if local_costs:
@@ -3046,7 +3079,7 @@ class Attends:
         )
         has_remember = (
             lang is not None and hasattr(lang, 'enabled_tree_operators')
-            and 'remember' in lang.enabled_tree_operators()
+            and 'store' in lang.enabled_tree_operators()
         )
         enabled_ops = () if lang is None or not hasattr(lang, 'enabled_tree_operators') else lang.enabled_tree_operators()
         self._noun_concept_mask = (
@@ -3376,11 +3409,12 @@ class Attends:
             runs = language.tree_runs()
             ready = dict(
                 activate=rooted,
-                recall=rooted & getattr(s, 'ltm_has_entries', False),
+                remember=rooted & getattr(s, 'ltm_has_entries', False),
+                forget=rooted & getattr(s, 'mtm_has_entries', False),
                 apply=rooted,
                 act=has_motor_room,
                 conceptualize=(buffer.percepts >= 0).any(-1),
-                remember=((rooted & STMChunks.closed(held_stack,
+                store=((rooted & STMChunks.closed(held_stack,
                             under=(STMChunks.gather(held_stack[STMChunks.REACH], STMChunks.root(held_stack).clamp_min(0))
                                    if len(held_stack) > STMChunks.REACH else None), **open_cues(language)) & ~STMChunks.remembered(held_stack)
                            & (rem_carry[0] < rem_carry[REM_VALID].shape[1])
@@ -3392,7 +3426,7 @@ class Attends:
                 # A menu that masks offers only what the operator accepts: a
                 # refusal leaves it as it was. Learned legality leaves every
                 # operator open and charges the refusal.
-                ready['remember'] = ready['remember'] & admissible_clause(
+                ready['store'] = ready['store'] & admissible_clause(
                     STMChunks.clause(held_stack), held_stack[STMChunks.BLOCK_ENDS])
             tree_open = torch.stack([ready.get(name, open_rows) for name in language.TREE_OPERATORS], -1)
             tree_open = tree_open & open_rows[:, None] & runs.to(rooted.device)[None]

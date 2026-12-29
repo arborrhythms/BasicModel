@@ -198,7 +198,7 @@ order-hierarchy traversal, and recursion. Planned grammar replacements:
 | Chart age | WFF operations | Thinking and control operations |
 | ---: | --- | --- |
 | 0.54 | — | `activate` |
-| 0.58 | — | `remember`, `recall` |
+| 0.58 | — | `store`, `remember`, `forget` |
 | 0.66 | — | `conceptualize` |
 | 0.70 | — | `cognize` |
 | 0.74 | — | `visualize` |
@@ -250,6 +250,12 @@ order-hierarchy traversal, and recursion. Planned grammar replacements:
 | 4.00 | `divide` | — |
 | 4.25 | — | `intuit` |
 | 4.50 | — | `infer` |
+
+At 0.58, `s1_store_remember` requires both `store` and `remember` in the round log.
+`store` records a clause subject to the per-sentence budget. `remember` primes
+matching memories and brings the strongest resident idea into STM. `forget`
+reduces priming without erasing the idea. It opens at the same age and is
+optional for this lesson. Sleep favors low-weight memories for eviction.
 
 The initial echo lesson supplies `look`, `done` and `act` (`enqueue` is retired into `<retired>` in [complete.grammar](../data/complete.grammar); salient `look` intake stages implicitly into STM).
 The grammar calls the `lower_unary` implementation `lower`. The registry
@@ -368,7 +374,7 @@ pretraining. With no age or reading mode, the CLI runs the full curriculum.
 2. **Sequences & reading (`1.50–3.00`):** hold word order, read sentences, answer simple *what/where/who* questions, and stop at sentence end.
 3. **Counting & relations (`2.75–5.00`):** count words once, compare magnitudes, and apply mereological/logical operators.
 
-Each passed row unlocks its declared `opens` operators (`enqueue`, `act`, `surface` at `1.00`; `symbolize`, `interpret` at `1.50`; `bind`, `noun`, `verb`, `swap`, `compound` at `1.75`; `ask`, `not`, `recall`, `imagine` at `2.00`; `part`, `whole` at `2.50`; `add`, lattice/graph ops, `activate`, `remember`, `apply`, `cognize` at `2.75`). Reading and counting share one weights/delimiter mechanism where every non-padding byte is a candidate unit ([ModelLoop](ModelLoop.md#attention)).
+Each passed row unlocks its declared `opens` operators (`enqueue`, `act`, `surface` at `1.00`; `symbolize`, `interpret` at `1.50`; `bind`, `noun`, `verb`, `swap`, `compound` at `1.75`; `ask`, `not`, `remember`, `imagine` at `2.00`; `part`, `whole` at `2.50`; `add`, lattice/graph ops, `activate`, `store`, `apply`, `cognize` at `2.75`). Reading and counting share one weights/delimiter mechanism where every non-padding byte is a candidate unit ([ModelLoop](ModelLoop.md#attention)).
 
 ## Status
 

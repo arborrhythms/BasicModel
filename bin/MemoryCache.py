@@ -1,6 +1,6 @@
 """MTM's resident rows of long-term memory.
 
-A brick never reads or writes the idea rows of LTM. It works on a small store
+The memory triad stages a read-only LTM bank at opening. Writes use a small store
 of the same class and the same row names, which MTM owns: a close writes its
 ideas there, and a query is answered at once by whatever is resident. What the
 resident rows could not settle is recorded as a request. At the brick's break
@@ -35,7 +35,7 @@ _STATE = ('activity_config', 'ltm_window', '_has_trees', 'unresolved_trees')
 
 def _version(store):
     """What the columns of ``store`` hold, or ``None`` where no version is kept."""
-    columns = [getattr(store, name) for name in store.columns]
+    columns = [getattr(store, name) for name in store.columns] + [store.weight]
     if hasattr(store, 'ltm_settled'):
         columns.extend(store.ltm_choose_witness.buffers())
     if any(column.is_inference() for column in columns):
@@ -50,6 +50,7 @@ class IdeaCache:
         self.store, self.open = None, False
         self._stamp, self._held = None, ()
         self.last = {}
+        self.priming = []
 
     # -- what is bound to a store -----------------------------------------
 
@@ -135,6 +136,7 @@ class IdeaCache:
         self._held = tuple(store._occupied_names()[2])
         self._partial = len(store) < len(durable)
         store._requests.clear()
+        self.priming.clear()
         self._bind(store)
         self.open = True
         try:
@@ -215,18 +217,27 @@ class IdeaCache:
             durable._write_count(end)
             durable._has_trees = store._has_trees
             durable.rebuild_after_publication()
-            durable._unit_slots.index_copy_(0, at, store._unit_slots[:len(names)])
-            durable._unit_slots_stamp = durable._slots_stamp() if store._unit_slots_current() else None
+            durable.weight.index_copy_(0, at, store.weight[:len(names)])
+            durable._slot_sq_norm.index_copy_(0, at, store._slot_sq_norm[:len(names)])
+            durable._slot_sq_norm_stamp = durable._slots_stamp() if store._slot_sq_norm_current() else None
         # Resolve events by name only after new seats have durable addresses.
         # Rejected bricks must never copy trial events onto durable rows.
         self._carry_events(store, durable)
         requests, store._requests = store._requests, []
         wanted = self._answer(durable, requests) if self._partial else ()
+        for held, weights, pulled in self.priming:
+            # Resolve names after compaction. Only accepted bricks publish evidence.
+            seats = [durable.index_of_row(name) for name in held]
+            valid = [i for i, seat in enumerate(seats) if seat is not None]
+            durable.weight[[seats[i] for i in valid]] = weights[valid]
+            wanted = tuple(seats[i] for i, selected in enumerate(pulled.tolist()) if selected and seats[i] is not None) + wanted
+        changed = bool(self.priming)
+        self.priming.clear()
         room = store.slots.shape[0] - len(store)
         crowded = store.slots.shape[0] < durable.capacity and room < store.slots.shape[0] // 2
         missing = [row for row in wanted if store.index_of_row(durable.row_name(row)) is None]
         self.last = dict(written=len(new), removed=len(gone), requests=len(requests), gathered=len(missing))
-        if missing or crowded or len(store) != len(names):
+        if changed or missing or crowded or len(store) != len(names):
             self._fill(self._select(durable, wanted))
         else:
             self._stamp = _version(durable)
@@ -262,7 +273,7 @@ class IdeaCache:
         heads = [-head - 2 for head in model.stm.proprioception._heads[
             :model.stm.proprioception._used_ticks, 1:].reshape(-1).tolist() if head < -1]
         first = [durable.index_of_row(name) for name in (*sorted(referred), *heads[-limit // 4:])]
-        activity = durable.activity[:count]
+        activity = durable.activity[:count] + durable.weight[:count]
         ranked = torch.argsort(activity.flip(0), descending=True, stable=True)
         rest = (count - 1 - ranked)[:limit].tolist()
         parts, members = durable.parts, {}
@@ -296,9 +307,10 @@ class IdeaCache:
             store.ltm_choose_witness.remap(durable.ltm_choose_witness, torch.arange(len(at), device=at.device), at, reset=True)
         store._write_count(len(at))
         store.rebuild_after_publication()
-        # Residency is a row copy, not a new cosine normalization pass.
-        store._unit_slots[:len(at)].copy_(durable._unit_slots.index_select(0, at))
-        store._unit_slots_stamp = store._slots_stamp() if durable._unit_slots_current() else None
+        # Squared norms and priming follow the copied rows.
+        store.weight[:len(at)].copy_(durable.weight.index_select(0, at))
+        store._slot_sq_norm[:len(at)].copy_(durable._slot_sq_norm.index_select(0, at))
+        store._slot_sq_norm_stamp = store._slots_stamp() if durable._slot_sq_norm_current() else None
         self._stamp = _version(durable)
 
     def _carry_events(self, source, target):

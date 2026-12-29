@@ -141,7 +141,7 @@ def forget(store, config=None, *, open_sentence=False, retained_occurrences=()):
     if pressure:
         # Least active head first, and among equals the older.
         heads=sorted((row for row in alive if not count[row]),
-                     key=lambda row:(float(store.activity[row]),store.row_name(row)))
+                     key=lambda row:(float(store.weight[row]),float(store.activity[row]),store.row_name(row)))
         for head in heads:
             if len(alive)<=target:
                 break

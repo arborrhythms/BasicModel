@@ -1,4 +1,4 @@
-"""Compose-loop recall and sentence-local remember budgets, including native scan."""
+"""Compose-loop recall and sentence-local store budgets, including native scan."""
 import torch
 import pytest
 
@@ -6,13 +6,13 @@ import DebugTrace
 from Memory import STMChunks as C
 
 
-def test_recall_operator_retrieves_remembered_idea_into_stm_and_logs_csv(tmp_path, monkeypatch):
+def test_remember_operator_retrieves_stored_idea_into_stm_and_logs_csv(tmp_path, monkeypatch):
     from test_item18_expect import lesson, read
     from test_item14_tree_operators import supplied
-    model = lesson(tmp_path, monkeypatch, 'look done act activate remember recall',
+    model = lesson(tmp_path, monkeypatch, 'look done act activate store remember forget',
                    {'attentionBudget': 8, 'debugRoundCsv': str(tmp_path/'rounds.csv')})
     try:
-        trees = supplied(model, monkeypatch, ['remember'])
+        trees = supplied(model, monkeypatch, ['store'])
         with torch.no_grad():
             read(model, 'alpha')
         remembered = C.parse_read(trees[-1][C.BUFFER], C.root(trees[-1]).clamp_min(0)).clone()
@@ -23,18 +23,18 @@ def test_recall_operator_retrieves_remembered_idea_into_stm_and_logs_csv(tmp_pat
         store.compact_rows([int(matching.long().argmax())])
         model.dispatch_per_row_reset([True])
         transitions = []
-        recall = C.recall
-        def observed(state, bank, gate):
-            result = recall(state, bank, gate)
+        recall = C.remember
+        def observed(state, bank, memory, gate, forget):
+            result = recall(state, bank, memory, gate, forget)
             transitions.append((tuple(t.clone() for t in state),
-                (tuple(t.clone() for t in result[0]), *(t.clone() for t in result[1:]))))
+                (tuple(t.clone() for t in result[0]), *(t.clone() for t in result[1:4]))))
             return result
         # A fresh patch scope avoids wrapping the previous scripted chooser.
         monkeypatch.undo()
         with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(C, 'recall', staticmethod(observed))
-            patch.setattr(type(store), '_sync_unit_slots', lambda *a: pytest.fail('recall renormalized LTM'))
-            supplied(model, patch, ['recall'])
+            patch.setattr(C, 'remember', staticmethod(observed))
+            patch.setattr(type(store), '_sync_slot_sq_norm', lambda *a: pytest.fail('recall renormalized LTM'))
+            supplied(model, patch, ['remember', 'forget'])
             with torch.no_grad():
                 read(model, 'alpha')
         hits = [(before, result) for before, result in transitions if result[1].any()]
@@ -46,24 +46,26 @@ def test_recall_operator_retrieves_remembered_idea_into_stm_and_logs_csv(tmp_pat
         old = C.held(before)
         torch.testing.assert_close(after[C.RECENCY][old], (before[C.RECENCY][old]-.125).clamp_min(0))
         DebugTrace.flush_round_csv()
-        assert DebugTrace.operators_used(tmp_path/'rounds.csv')['recall'] == 1
+        used = DebugTrace.operators_used(tmp_path/'rounds.csv')
+        assert used['remember'] == used['forget'] == 1
+        assert len(store) and store.weight[0] < 1.
     finally:
         model.End()
         DebugTrace.close_round_csv()
 
 
 @pytest.mark.parametrize('sensory_field', [False, True])
-def test_recall_not_offered_when_ltm_empty(tmp_path, monkeypatch, sensory_field):
+def test_remember_not_offered_when_ltm_empty(tmp_path, monkeypatch, sensory_field):
     from test_item18_expect import lesson, read
     from Attention import ComposeRounds
-    model = lesson(tmp_path, monkeypatch, 'look done act recall',
+    model = lesson(tmp_path, monkeypatch, 'look done act remember forget',
                    {'attentionBudget': 3, 'sensoryField': sensory_field,
                     'debugRoundCsv': str(tmp_path/'rounds.csv')})
     offered = []
     choose = ComposeRounds.choose
     def observe(self, chooser, key, can_look, **options):
         if options.get('tree_open') is not None:
-            offered.append(options['tree_open'][:, model.attention.control.TREE_OPERATORS.index('recall')].clone())
+            offered.append(options['tree_open'][:, model.attention.control.TREE_OPERATORS.index('remember')].clone())
         return choose(self, chooser, key, can_look, **options)
     monkeypatch.setattr(ComposeRounds, 'choose', observe)
     try:
@@ -73,18 +75,19 @@ def test_recall_not_offered_when_ltm_empty(tmp_path, monkeypatch, sensory_field)
         assert offered and not torch.cat(offered).any()
         from Language import NEED_END, STORE_STM, STORE_ACTIVATION
         control = model.attention.control
-        assert control.rule_names.count('recall') == 1
-        assert control.TREE_OPERATORS[-1] == 'recall'
+        assert control.rule_names.count('remember') == 1
+        assert control.TREE_OPERATORS[-2:] == ('remember', 'forget')
         if sensory_field:
-            assert control.TREE_OPERATORS[-2] == 'blink'
-        assert control._operator_needs[control.rule_names.index('recall'), NEED_END]
-        assert control.writes('recall') == {STORE_STM, STORE_ACTIVATION}
+            assert control.TREE_OPERATORS[-3] == 'blink'
+        assert control._operator_needs[control.rule_names.index('remember'), NEED_END]
+        assert control.writes('remember') == control.writes('forget') == {STORE_STM, STORE_ACTIVATION}
+        assert control.writes('store') == {STORE_STM}
     finally:
         model.End()
         DebugTrace.close_round_csv()
 
 
-def test_remember_respects_per_sentence_cap_across_rollover(tmp_path, monkeypatch):
+def test_store_respects_per_sentence_cap_across_rollover(tmp_path, monkeypatch):
     from test_compiled_word_chunk import _tiny_canonical_model
     from test_decoupled_school import xml_dataset
     from MLXTraining import ReferenceScan
@@ -102,16 +105,16 @@ def test_remember_respects_per_sentence_cap_across_rollover(tmp_path, monkeypatc
         architecture_overrides={'attentionBudget': 32, 'memoriesPerSentence': 1,
                                 'debugRoundCsv': str(tmp_path/'rounds.csv')},
         training_overrides={'sentencesPerBrick': 2, 'retainBrickLtm': True},
-        language_overrides={'rulesAvailable': 'look done apply remember'})
+        language_overrides={'rulesAvailable': 'look done apply store'})
     chooser = model._stm_reducer()
     choose = chooser.choose_look
     names = model.attention.control.TREE_OPERATORS
     def choose_remember(key, can_look, **options):
         push = pushing(chooser, options, can_look)
         base = push_action(chooser, options) + int(bool(chooser._push_menu_column.numel()))
-        remember = options['tree_open'][:, names.index('remember')]
+        remember = options['tree_open'][:, names.index('store')]
         applying = options['tree_open'][:, names.index('apply')]
-        action = torch.where(remember, base + names.index('remember'),
+        action = torch.where(remember, base + names.index('store'),
                  torch.where(applying, base + names.index('apply'),
                  torch.where(push, push_action(chooser, options), torch.where(can_look, 0, 1))))
         return choose(key, can_look, **dict(options, replay_action=action))
@@ -144,7 +147,7 @@ def test_remember_respects_per_sentence_cap_across_rollover(tmp_path, monkeypatc
         DebugTrace.close_round_csv()
 
 
-def test_recall_uses_one_matmul_and_preserves_eviction_and_inactive_lanes():
+def test_remember_uses_one_matmul_and_preserves_eviction_and_inactive_lanes():
     from torch.fx.experimental.proxy_tensor import make_fx
     tree = C.empty(2, 2, 4)
     for value in (torch.tensor([[1., 0, 0, 0]]).expand(2, -1),
@@ -152,14 +155,15 @@ def test_recall_uses_one_matmul_and_preserves_eviction_and_inactive_lanes():
         tree, slot = C.deposit(tree, value, torch.ones(2, dtype=torch.bool))
         tree = C.activate(tree, slot, torch.ones(2, dtype=torch.bool))
     points = torch.tensor([[0., 2, 0, 0], [-1., 0, 0, 0]])
-    bank = (torch.nn.functional.normalize(points, dim=-1), points,
-            torch.tensor([3, -1]), torch.zeros(2, dtype=torch.long), torch.tensor([[1., 0], [1., 0]]))
+    bank = (points.square().sum(-1), points,
+            torch.tensor([3, -1]), torch.full((2,), -1), torch.tensor([[1., 0], [1., 0]]), torch.empty(0), 2)
     gate = torch.tensor([True, False])
+    memory = (torch.ones(2, 2), torch.ones(2, 2, dtype=torch.bool))
     from HostReads import accelerator_rules
     with accelerator_rules():
-        graph = make_fx(C.recall)(tree, bank, gate)
+        graph = make_fx(C.remember)(tree, bank, memory, gate, torch.zeros_like(gate))
     assert sum(node.target == torch.ops.aten.mm.default for node in graph.graph.nodes) == 1
-    result, hit, rows, truth = graph(tree, bank, gate)
+    result, hit, rows, truth, _ = graph(tree, bank, memory, gate, torch.zeros_like(gate))
     assert hit.tolist() == [True, False]
     assert rows[0] == 3
     assert C.parse_read(result[C.RECENCY], C.most_active_root(result))[0] == 1.
@@ -169,7 +173,7 @@ def test_recall_uses_one_matmul_and_preserves_eviction_and_inactive_lanes():
         torch.testing.assert_close(old[1], new[1])
 
 
-def test_recall_executes_in_native_reference_scan(tmp_path, monkeypatch):
+def test_remember_executes_in_native_reference_scan(tmp_path, monkeypatch):
     from test_compiled_word_chunk import _tiny_canonical_model
     from test_decoupled_school import xml_dataset
     from MLXTraining import ReferenceScan
@@ -178,7 +182,7 @@ def test_recall_executes_in_native_reference_scan(tmp_path, monkeypatch):
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1,
         data=xml_dataset(tmp_path/'train.xml', [('alpha',)]), ltm_capacity=64,
         architecture_overrides={'attentionBudget': 5, 'debugRoundCsv': str(tmp_path/'rounds.csv')},
-        language_overrides={'rulesAvailable': 'look done recall'})
+        language_overrides={'rulesAvailable': 'look done remember'})
     store = model.symbolSpace.ltm_store
     point = torch.arange(1, store.nDim + 1, device=store.slots.device, dtype=store.slots.dtype)
     for point in (point, -point):
@@ -189,8 +193,8 @@ def test_recall_executes_in_native_reference_scan(tmp_path, monkeypatch):
     def choose_recall(key, can_look, **options):
         push = pushing(chooser, options, can_look)
         base = push_action(chooser, options) + int(bool(chooser._push_menu_column.numel()))
-        recall = options['tree_open'][:, names.index('recall')]
-        action = torch.where(recall, base + names.index('recall'),
+        recall = options['tree_open'][:, names.index('remember')]
+        action = torch.where(recall, base + names.index('remember'),
                  torch.where(push, push_action(chooser, options), torch.where(can_look, 0, 1)))
         return choose(key, can_look, **dict(options, replay_action=action))
     monkeypatch.setattr(chooser, 'choose_look', choose_recall)
@@ -205,30 +209,121 @@ def test_recall_executes_in_native_reference_scan(tmp_path, monkeypatch):
         model.runEpoch(optimizer=model.getOptimizer(), batchSize=1, max_batches=1)
         assert runtimes and runtimes[0].last_call['reference']
         DebugTrace.flush_round_csv()
-        assert DebugTrace.operators_used(tmp_path/'rounds.csv')['recall'] > 0
+        assert DebugTrace.operators_used(tmp_path/'rounds.csv')['remember'] > 0
     finally:
         model.End()
         DebugTrace.close_round_csv()
 
 
-def test_ltm_unit_bank_survives_checkpoint_and_residency(tmp_path, monkeypatch):
+def test_ltm_squared_norms_survives_checkpoint_and_residency(tmp_path, monkeypatch):
     from test_item18_expect import lesson
-    model = lesson(tmp_path, monkeypatch, 'look done recall')
+    model = lesson(tmp_path, monkeypatch, 'look done remember')
     try:
         store = model.symbolSpace.ltm_store
         point = torch.arange(1, store.nDim + 1, device=store.slots.device, dtype=store.slots.dtype)
         store.append_idea(point, trust=1., order=0)
-        expected = torch.nn.functional.normalize(store.slots[:1].clone(), dim=-1)
+        expected = store.slots[:1].float().square().sum(-1)
         checkpoint = {name: value.clone() for name, value in store.state_dict().items()}
-        store._unit_slots.zero_()
+        store._slot_sq_norm.zero_()
         store.load_state_dict(checkpoint)
-        torch.testing.assert_close(store._unit_slots[:1], expected)
+        torch.testing.assert_close(store._slot_sq_norm[:1], expected)
         with model._concept_owner().mtm.resident_ideas(model):
             resident = model.symbolSpace.ltm_store
             assert resident is not store
-            torch.testing.assert_close(resident._unit_slots[:1], expected)
+            torch.testing.assert_close(resident._slot_sq_norm[:1], expected)
             resident.append_idea(-point, trust=1., order=0)
-        torch.testing.assert_close(store._unit_slots[:2], torch.cat((expected, -expected)))
+        torch.testing.assert_close(store._slot_sq_norm[:2], expected.repeat(2))
     finally:
         model.End()
         DebugTrace.close_round_csv()
+
+
+def test_unnormalized_score_uses_sq_norm_and_preserves_magnitude():
+    from Memory import memory_scores
+    from torch.fx.experimental.proxy_tensor import make_fx
+    points = torch.tensor([[.3, 0], [.6, 0], [.3, .3]])
+    q = points[:1].clone()
+    norms = points.square().sum(-1)
+    graph = make_fx(memory_scores)(q, points, norms)
+    ops = [str(node.target) for node in graph.graph.nodes if node.op == 'call_function']
+    assert ops.count('aten.mm.default') == 1
+    assert not any('norm' in op or 'div' in op for op in ops)
+    scores = graph(q, points, norms)
+    torch.testing.assert_close(scores, torch.tensor([[.09, 0., 0.]]), atol=1e-6, rtol=0)
+    assert scores.argmax() == 0
+
+
+def test_order_boundaries_bucketize_monotone_codes():
+    from Memory import order_boundaries, infer_order
+    codes = torch.tensor([[1.], [2.], [3.]])
+    cue = torch.tensor([[1.8]])
+    assert infer_order(cue, order_boundaries(codes, (1, 1, 1))).tolist() == [1]
+    codes[1:] += 1
+    shifted = order_boundaries(codes, (1, 1, 1))
+    assert infer_order(cue, shifted).tolist() == [0]
+    assert infer_order(codes, shifted).tolist() == [0, 1, 2]
+
+
+def working_bank(points, capacity, parents=None):
+    n = len(points)
+    return (points.square().sum(-1), points, torch.arange(n),
+            torch.full((n,), -1) if parents is None else parents,
+            torch.tensor([[1., 0.]]).repeat(n, 1), torch.empty(0), capacity)
+
+
+def test_remember_returns_containing_relation_r():
+    from Memory import LongTermMemory, prime_memory
+    store = LongTermMemory(32, 8)
+    for point in torch.eye(32)[:3]:
+        store.append_idea(point, trust=1., order=0)
+    for i in range(2):
+        store.parts.add(store.occurrence_reference(i), store.occurrence_reference(2),
+                        truth_plus=1., position=i)
+    assert store.parent_r[:3].tolist() == [2, 2, -1]
+    bank = working_bank(store.slots[:3], 3, store.refresh_parents())
+    memory = torch.ones(2, 3), torch.ones(2, 3, dtype=torch.bool)
+    _, best, hit = prime_memory(store.slots[:2], bank, memory,
+                                torch.tensor([True, True]), torch.tensor([False, False]))
+    assert hit.all() and best.tolist() == [2, 2]
+
+
+def test_remember_queries_mtm_first_then_pulls_nonresident_ltm():
+    points = torch.eye(3)
+    bank = working_bank(points, 2)
+    memory = torch.tensor([[1., .5, 1.]]), torch.tensor([[True, True, False]])
+    for cue, expected in [(0, [True, True, False]), (2, [True, False, True])]:
+        state, _ = C.deposit(C.empty(1, 3, 3), points[cue:cue+1], torch.tensor([True]))
+        state, hit, row, _, memory = C.remember(state, bank, memory, torch.tensor([True]), torch.tensor([False]))
+        assert hit.all() and row.tolist() == [cue]
+        assert memory[1].tolist() == [expected]
+        assert C.parse_read(state[C.RECENCY], C.most_active_root(state)).eq(1.).all()
+
+
+def test_remember_triangulation_and_forget_dual():
+    from Memory import prime_memory
+    points = torch.tensor([[1., 0.], [0., 1.], [.5, .5]])
+    bank = working_bank(points, 3)
+    memory = torch.ones(1, 3), torch.ones(1, 3, dtype=torch.bool)
+    yes, no = torch.tensor([True]), torch.tensor([False])
+    for cue in points[:2]:
+        memory, best, hit = prime_memory(cue[None], bank, memory, yes, no)
+    assert hit.all() and best.tolist() == [2]
+    before = memory[0].clone()
+    memory, _, hit = prime_memory(points[2:], bank, memory, no, yes)
+    assert not hit.any() and memory[1].all() and memory[0][0, 2] < before[0, 2]
+    memory, best, hit = prime_memory(points[2:], bank, memory, yes, no)
+    assert hit.all() and best.tolist()[0] in (0, 1)
+
+
+def test_ltm_eviction_prefers_low_weight_entries():
+    from Memory import LongTermMemory
+    from Forgetting import forget, ForgettingConfig
+    store = LongTermMemory(32, 3)
+    for point in torch.eye(32)[:3]:
+        store.append_idea(point, trust=.5, order=0)
+    store.activity.fill_(.5)
+    store.weight.copy_(torch.tensor([3., 1., .1]))
+    forget(store, ForgettingConfig(high_water=1., low_water=.7))
+    assert len(store) == 2
+    torch.testing.assert_close(store.slots[:2], torch.eye(32)[:2])
+    torch.testing.assert_close(store.weight[:2], torch.tensor([3., 1.]))

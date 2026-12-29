@@ -1753,7 +1753,7 @@ class Grammar:
         """All grammar syntaxes and implementation aliases share retirement checks."""
         retired = {'and': 'intersection', 'or': 'union',
                    'what': 'recall (LTM lookup)',
-                   'lookup': 'recall', 'chunk': 'synthesize; inverse analyze',
+                   'lookup': 'remember', 'chunk': 'synthesize; inverse analyze',
                    'true': 'measure', 'queryPart': 'part', 'queryEqual': 'a grammar-declared equality query',
                    'quantize': 'all concepts are symbolized; conceptualize is future work',
                    'arma': 'sentenceExpectation and gain', 'expect': 'sentenceExpectation and gain'}
@@ -5194,7 +5194,7 @@ _OPERATOR_SURFACE_SCHEMAS = {
     'not':          T1_UNARY_AFFIX,
     'non':          T1_UNARY_AFFIX,
     'measure':      T1_UNARY_AFFIX,
-    'recall':       T1_UNARY_AFFIX,
+    'remember':     T1_UNARY_AFFIX,
     'queryEqual':   T1_UNARY_AFFIX,
     'null':         T1_UNARY_AFFIX,
     # Binary infix (T2): one INFIX/CIRCUM marker slot that may select
@@ -11882,8 +11882,8 @@ class OperatorControl(nn.Module):
         self.sensory_field_enabled = TheXMLConfig.get('architecture.sensoryField', default=False)
         if self.sensory_field_enabled:
             self.FIELD_OPERATORS = (*self.FIELD_OPERATORS, 'blink')
-            # Preserve blink's existing tree seat as recall is appended.
-            self.TREE_OPERATORS = (*self.TREE_OPERATORS[:-1], 'blink', 'recall')
+            # Preserve blink's existing tree seat when memory controls are appended.
+            self.TREE_OPERATORS = (*self.TREE_OPERATORS[:-2], 'blink', 'remember', 'forget')
         self.intake_first = bool(TheXMLConfig.get('architecture.intakeFirst', default=False))
         self.learned_legality = bool(TheXMLConfig.get('architecture.learnedLegality', default=True))
         self.illegal_operator_cost = illegal_operator_cost()
@@ -12106,7 +12106,7 @@ class OperatorControl(nn.Module):
     # The compose loop's two operators: ``look`` (one look) and ``done``
     # (the sentence closes). Every model holds both.
     LOOK_OPERATORS = ('look', 'done')
-    OPERATOR_ALIASES = {'close': 'done', 'dequeue': 'activate'}
+    OPERATOR_ALIASES = {'recall': 'remember', 'close': 'done', 'dequeue': 'activate'}
 
     @classmethod
     def _canonical_op(cls, name):
@@ -12127,12 +12127,12 @@ class OperatorControl(nn.Module):
     # ``verb`` isolate the one strongest active concept that reads one time,
     # or two (:meth:`Spaces.ConceptualSpace.concept_temporal_arity`).
     # The menu's embeddings are positional, so later operators come after
-    # ``remember`` and no earlier column moves.
+    # ``store`` and no earlier column moves.
     LATER_FIELD_OPERATORS = ('imagine', 'noun', 'verb')
     FIELD_OPERATORS = ('apply', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize', 'extend', 'intend',
                        'intersection', 'union', 'nothing', 'everything', *LATER_FIELD_OPERATORS)
-    TREE_OPERATORS = ('act', 'activate', *FIELD_OPERATORS[:-len(LATER_FIELD_OPERATORS)], 'remember',
-                      *LATER_FIELD_OPERATORS, 'recall')
+    TREE_OPERATORS = ('act', 'activate', *FIELD_OPERATORS[:-len(LATER_FIELD_OPERATORS)], 'store',
+                      *LATER_FIELD_OPERATORS, 'remember', 'forget')
     # ``enqueue`` puts the unit a row's last look took, what the percept
     # buffer holds, on its STM tree as a leaf (the grammar's arrival). Every
     # model holds it: a look writes nothing to STM, and nothing reaches the
@@ -12301,7 +12301,7 @@ class OperatorControl(nn.Module):
                 kinds[i, NEED_PAIR if arity[name] >= 2 else NEED_END] = True
             if name in generate or name in self.generate_operators:
                 kinds[i, NEED_TREE] = True
-            if name in ('act', 'activate', 'apply', 'remember', 'recall', 'understand'):
+            if name in ('act', 'activate', 'apply', 'store', 'remember', 'forget', 'understand'):
                 kinds[i, NEED_END] = True
             if name == 'look' or name in kinds_of_fragments:
                 kinds[i, NEED_WORD] = True
@@ -12324,7 +12324,7 @@ class OperatorControl(nn.Module):
                 declare(i, LOOK_WRITES)
             if name == self.ENQUEUE_OPERATOR:
                 declare(i, PUSH_WRITES)
-            if name in ('act', 'apply', 'activate', 'remember', 'understand'):
+            if name in ('act', 'apply', 'activate', 'store', 'understand'):
                 declare(i, TREE_WRITES)
             if name == 'visualize' or (name == 'imagine' and not self.sensory_field_enabled):
                 declare(i, LOOK_WRITES)
@@ -12336,7 +12336,7 @@ class OperatorControl(nn.Module):
                 declare(i, GENERATE_WRITES)
             if name in arity:
                 declare(i, thought_writes(name) or ())
-            if name == 'recall':
+            if name in ('remember', 'forget'):
                 writes[i].zero_()
                 declare(i, (STORE_STM, STORE_ACTIVATION))
         self.register_buffer('_operator_writes', writes, persistent=False)
@@ -12369,7 +12369,7 @@ class OperatorControl(nn.Module):
                if name not in binary and name not in unary and name not in generate
                and name not in ('look', 'done') and name not in kinds_of_fragments]
         # Old menu embeddings are positional. Append the new controls after every old row.
-        added = [name for name in own if name in (*self.FIELD_OPERATORS, *self.DIRECTED_RELATIONS, 'remember')]
+        added = [name for name in own if name in (*self.FIELD_OPERATORS, *self.DIRECTED_RELATIONS, 'store')]
         own = [name for name in own if name not in added] + added
         chooser.field_menu_rows = len(added)
         # Inverse-only verbs need a seat. Reuse compose rows for the
@@ -12379,6 +12379,8 @@ class OperatorControl(nn.Module):
                        and name not in ('look', 'done') and name not in kinds_of_fragments))
         chooser.legacy_inverse = tuple(generate.index(name) for name in inverse)
         own.extend(inverse)
+        own.remove('forget')
+        own.append('forget')
         chooser.extend(len(own))
         rows = []
         for name in names:
@@ -12483,6 +12485,8 @@ class OperatorControl(nn.Module):
         if order is None:
             order = self._post_delimiter_rules
             state_dict[names_key] = order
+        if 'recall' in order and 'store' not in order:
+            order = tuple({'remember': 'store', 'recall': 'remember'}.get(n, n) for n in order)
         key = prefix + 'rule_available'
         saved = state_dict.get(key)
         if (torch.is_tensor(saved) and saved.ndim == 1 and len(saved) <= len(order)
