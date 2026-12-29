@@ -192,6 +192,7 @@ class PerceptBank:
     # start in a unified sentence+image bank ``(O_text, K_text, R_text)``.
     image_rows: tuple = ()
     image_offset: tuple = None
+    image_plan: object = field(default=None, repr=False, compare=False)
     # Set only by the text bank built from a single sentence clock.
     shared_instant: bool = field(default=False, init=False, repr=False, compare=False)
     stream_occurrences: int = field(default=0, init=False, repr=False, compare=False)
@@ -1806,7 +1807,7 @@ class BasicPercepts(nn.Module):
             factor = factor * field_factor(state_of(table, self.width), self._state_entries(rows, table))
         return factor
 
-    def value_events(self, bank):
+    def value_events(self, bank, *, unit=False):
         """Each row of an image's bank at each of its occurrences on two
         lanes, ``[rows, B, O, 2]``, read as a form is (:func:`held_at`): for
         where the occurrence holds the row's part and lies under its whole,
@@ -1833,7 +1834,7 @@ class BasicPercepts(nn.Module):
             known = bank.table[..., :self.identity_width].ne(0).any(-1)
             part[value] = torch.where(known, (level[None] >= lower[:, None, None]).to(part), part[value])
             whole[value] = torch.where(known, (level[None] <= upper[:, None, None]).to(part), whole[value])
-        at = bank.activity[None].to(part) * self.parthood(bank)
+        at = torch.ones_like(part) if unit else bank.activity[None].to(part) * self.parthood(bank)
         return self.thing_events(bank, torch.stack((part * whole * at, torch.zeros_like(at)), -1), at)
 
     def levels_of(self, bank):
@@ -3175,6 +3176,63 @@ class BasicPercepts(nn.Module):
                         attention=focus, shared_instant=bank.shared_instant)
         return tick._replace(percepts=field, wires=wires)
 
+    def image_banks(self, bank, activity):
+        O_text, K_text, R_text = bank.image_offset
+        text_bank = replace(
+            bank,
+            rows=bank.rows[:R_text],
+            codes=bank.codes[:R_text],
+            span=bank.span[:, :O_text],
+            token=bank.token[:, :O_text],
+            time=bank.time[:, :O_text],
+            table=bank.table[:, :O_text],
+            activity=bank.activity[:, :O_text],
+            where=bank.where[:, :K_text],
+            when=bank.when[:, :K_text],
+            when_band=None if bank.when_band is None else bank.when_band[:, :K_text],
+            things=None,
+            values=None,
+            image_rows=(),
+            image_offset=None,
+        )
+        if bank.part_support is not None:
+            object.__setattr__(text_bank, 'part_support', bank.part_support[:R_text, :, :O_text])
+        img_rows = tuple(bank.image_rows)
+        pos_map = {r: i for i, r in enumerate(bank.rows)}
+        img_codes = (
+            bank.codes.index_select(
+                0, torch.tensor([pos_map[r] for r in img_rows],
+                                dtype=torch.long, device=bank.codes.device))
+            if img_rows else bank.codes.new_empty(0, bank.width)
+        )
+        img_token = bank.token[:, O_text:]
+        img_token = torch.where(img_token >= 0, img_token - K_text, -1)
+        img_things = (
+            None if bank.things is None else tuple(
+                tuple((o - O_text, tuple((off, p - O_text) for off, p in members))
+                      for o, members in stream)
+                for stream in bank.things
+            )
+        )
+        img_bank = replace(
+            bank,
+            rows=img_rows,
+            codes=img_codes,
+            span=bank.span[:, O_text:],
+            token=img_token,
+            time=bank.time[:, O_text:],
+            table=bank.table[:, O_text:],
+            activity=(bank.activity if activity is None else activity)[:, O_text:],
+            where=bank.where[:, K_text:-1],
+            when=bank.when[:, K_text:-1],
+            when_band=None,
+            things=img_things,
+            values=None if bank.values is None else bank.values[:, O_text:],
+            image_rows=(),
+            image_offset=None,
+        )
+        return text_bank, img_bank, pos_map
+
     def read_bank(self, bank, activity=None, look=None, *, fixation=None, located=False):
         """The basic percepts of a bank's readings over a look's table
         (``look``, or every occurrence, :func:`attended`), each occurrence
@@ -3193,6 +3251,8 @@ class BasicPercepts(nn.Module):
         A reading's value is the greatest over the attended percepts it
         holds."""
         from PerceptField import PerceptField
+        if bank.image_plan is not None and look is None and fixation is None:
+            return bank.image_plan.read(bank, activity)
         if (bank.values is not None or bank.image_offset is not None) and (look is not None or fixation is not None):
             # A fixation may be a pixel, a word, or a larger part. Gather
             # its occurrences from the same readings as the opening.
@@ -3219,62 +3279,11 @@ class BasicPercepts(nn.Module):
                 index=torch.where(bank.token >= 0, indices, -1), row_tensor=bank.row_ids, codes=self._content_codes(bank))
         if bank.image_offset is not None:
             O_text, K_text, R_text = bank.image_offset
-            text_bank = replace(
-                bank,
-                rows=bank.rows[:R_text],
-                codes=bank.codes[:R_text],
-                span=bank.span[:, :O_text],
-                token=bank.token[:, :O_text],
-                time=bank.time[:, :O_text],
-                table=bank.table[:, :O_text],
-                activity=bank.activity[:, :O_text],
-                where=bank.where[:, :K_text],
-                when=bank.when[:, :K_text],
-                when_band=None if bank.when_band is None else bank.when_band[:, :K_text],
-                things=None,
-                values=None,
-                image_rows=(),
-                image_offset=None,
-            )
-            if bank.part_support is not None:
-                object.__setattr__(text_bank, 'part_support', bank.part_support[:R_text, :, :O_text])
+            text_bank, img_bank, pos_map = self.image_banks(bank, activity)
             sentence = self.read_bank(text_bank, None if activity is None else activity[:, :O_text])
             B, O_total = bank.token.shape
             O_img = O_total - O_text
-            img_rows = tuple(bank.image_rows)
-            pos_map = {r: i for i, r in enumerate(bank.rows)}
-            img_codes = (
-                bank.codes.index_select(
-                    0, torch.tensor([pos_map[r] for r in img_rows],
-                                    dtype=torch.long, device=bank.codes.device))
-                if img_rows else bank.codes.new_empty(0, bank.width)
-            )
-            img_token = bank.token[:, O_text:]
-            img_token = torch.where(img_token >= 0, img_token - K_text, -1)
-            img_things = (
-                None if bank.things is None else tuple(
-                    tuple((o - O_text, tuple((off, p - O_text) for off, p in members))
-                          for o, members in stream)
-                    for stream in bank.things
-                )
-            )
-            img_bank = replace(
-                bank,
-                rows=img_rows,
-                codes=img_codes,
-                span=bank.span[:, O_text:],
-                token=img_token,
-                time=bank.time[:, O_text:],
-                table=bank.table[:, O_text:],
-                activity=(bank.activity if activity is None else activity)[:, O_text:],
-                where=bank.where[:, K_text:-1],
-                when=bank.when[:, K_text:-1],
-                when_band=None,
-                things=img_things,
-                values=None if bank.values is None else bank.values[:, O_text:],
-                image_rows=(),
-                image_offset=None,
-            )
+            img_rows, img_token = img_bank.rows, img_bank.token
             image = self.read_bank(img_bank)
             events_img, lanes_img = image.events, image.values
             own = set(img_rows)
@@ -3668,6 +3677,26 @@ class BasicPercepts(nn.Module):
             read[index] = True
         return back.reshape(B, P), read.reshape(B, P)
 
+    @staticmethod
+    def image_scope(bank):
+        B, K = bank.where.shape[:2]
+        real = bank.span[..., 1] > bank.span[..., 0]
+        holds = ((bank.span[:, None, :, 0] >= bank.where[..., :1]) & (bank.span[:, None, :, 1] <= bank.where[..., 1:])
+                 & real[:, None])                                                      # [B, K, O]
+        # A thing's reading is its own occurrence's alone, as a pixel's is.
+        things = [(b, o) for b, found in enumerate(bank.things or ()) for o, _ in found]
+        if things:
+            lanes_at, occurrences = (torch.tensor(i, device=holds.device) for i in zip(*things))
+            tokens = bank.token[lanes_at, occurrences]
+            address = lanes_at * (K + 1) + torch.where(tokens >= 0, tokens, K)
+            alone = torch.zeros(B * (K + 1), dtype=torch.bool, device=holds.device).scatter(
+                0, address, True).reshape(B, K + 1)[:, :K]
+            holds = holds & ~alone[..., None]
+        # Fixed reading axes: the mask remains a device value through the
+        # recurrent scan. Never enumerate a data-dependent nonzero on host.
+        multiple = (holds.sum(-1) > 1).any(0)
+        return holds, multiple
+
     def read_values(self, bank, events=None):
         """The Pi over values: each row of an image's bank at each of its
         readings, ``[rows, B, readings, 2]``, each occurrence read as a form
@@ -3695,21 +3724,7 @@ class BasicPercepts(nn.Module):
         slot = torch.where(bank.token >= 0, bank.token, K)
         own = events.new_zeros(len(rows), B, K + 1, 2).scatter_reduce(
             2, slot[None, ..., None].expand_as(events), events, 'amax')[:, :, :K]
-        real = bank.span[..., 1] > bank.span[..., 0]
-        holds = ((bank.span[:, None, :, 0] >= bank.where[..., :1]) & (bank.span[:, None, :, 1] <= bank.where[..., 1:])
-                 & real[:, None])                                                      # [B, K, O]
-        # A thing's reading is its own occurrence's alone, as a pixel's is.
-        things = [(b, o) for b, found in enumerate(bank.things or ()) for o, _ in found]
-        if things:
-            lanes_at, occurrences = (torch.tensor(i, device=holds.device) for i in zip(*things))
-            tokens = bank.token[lanes_at, occurrences]
-            address = lanes_at * (K + 1) + torch.where(tokens >= 0, tokens, K)
-            alone = torch.zeros(B * (K + 1), dtype=torch.bool, device=holds.device).scatter(
-                0, address, True).reshape(B, K + 1)[:, :K]
-            holds = holds & ~alone[..., None]
-        # Fixed reading axes: the mask remains a device value through the
-        # recurrent scan. Never enumerate a data-dependent nonzero on host.
-        multiple = (holds.sum(-1) > 1).any(0)
+        holds, multiple = self.image_scope(bank)
         readings = []
         for k in range(K):
             held = (events * holds[None, :, k, :, None].to(events)).amax(2)

@@ -1233,6 +1233,7 @@ class NativeRuntime:
             import hashlib
             import json
             receipt = dict(code=key[0].hex(), bindings=repr(key[1:5]),
+                           operator_availability=key[5],
                            layouts=[str(item) for item in key[-1]],
                            instructions=[repr(op) for op in child.slots],
                            outputs=repr(child.results))

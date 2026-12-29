@@ -910,3 +910,88 @@ def test_world_entities_persist_across_splits_and_stages(tmp_path):
     for name in ('self', 'Felix', 'Ciao'):
         assert len(seen[name]) == 1, (name, seen[name])
 
+
+
+def test_school_rehearsal_reuses_native_scan_layout(tmp_path, monkeypatch):
+    import ImagePercepts
+    import NativeScan
+    import util
+    from BasicPercepts import stamp_bank_state
+    from Models import BaseModel
+    from reference_scan import CPUScan
+
+    layouts = tmp_path/'layouts'
+    monkeypatch.setenv('BASICMODEL_MLX_LAYOUTS', str(layouts))
+    monkeypatch.setenv('MODEL_COMPILE', 'mlx-native')
+    builds = []
+
+    class AuditedScan(CPUScan):
+        def _compile(self, body, args):
+            builds.append(self._sequence)
+            return super()._compile(body, args)
+
+    monkeypatch.setattr(NativeScan, 'NativeRuntime', AuditedScan)
+    monkeypatch.setattr(util, 'MODEL_AMP', 'off')
+    stages = ('s1_activate', 's1_store_remember')
+    width = 4
+    corpus = Assessment.generate_corpus(tmp_path/'corpus', stages=stages, count=4, batch_size=width)
+    train = Assessment.rehearse_xml(corpus[stages[1]]['train'], [corpus[stages[0]]['train']],
+                                   tmp_path/'rehearsal.xml', batch_size=width)
+    recipe = ET.parse(Path(__file__).resolve().parents[1]/'data/MM_early.xml')
+    for path, value in {
+            'architecture/trust': 1., 'architecture/napping': 'true',
+            'architecture/softOpenOperators': 0.5, 'architecture/debugRoundCsv': tmp_path/'rounds.csv',
+            'architecture/training/retainBrickLtm': 'true', 'architecture/training/batchSize': width,
+            'architecture/training/sentencesPerBrick': 4, 'architecture/training/autoload': 'false',
+            'architecture/training/autosave': 'false', 'architecture/data/dataset': 'xml',
+            'architecture/data/path': train,
+            'SymbolSpace/language/rulesAvailable': ' '.join(Assessment.stage_operators(stages[1]))}.items():
+        node = recipe.getroot()
+        for part in path.split('/'):
+            child = node.find(part)
+            node = child if child is not None else ET.SubElement(node, part)
+        node.text = str(value)
+    config = tmp_path/'config.xml'
+    recipe.write(config)
+    prepare = ImagePercepts.prepare_scan
+    shapes = set()
+
+    def checked_prepare(basic, bank):
+        padded = prepare(basic, bank)
+        n, o = len(bank.rows), bank.token.size(1)
+        shapes.add((n, o))
+        activity = torch.rand_like(bank.activity)
+        state = torch.rand(*activity.shape, 2, device=activity.device)
+        def read(b):
+            pad = b.token.size(1) - o
+            stamped = stamp_bank_state(b, torch.nn.functional.pad(state, (0, 0, 0, pad)),
+                                       basic=basic, for_read=True)
+            return basic.read_bank(stamped, torch.nn.functional.pad(activity, (0, pad)))
+        ref, actual = read(bank), read(padded)
+        for left, right in ((ref.values, actual.values[:n]), (ref.events, actual.events[:n, :, :o]),
+                            (ref.boundaries, actual.boundaries[:, :n]), (ref.index, actual.index[:, :o]),
+                            (ref.reading, actual.reading[:, :o]), (ref.codes, actual.codes[:n])):
+            torch.testing.assert_close(left, right, atol=0, rtol=0)
+        assert not actual.values[n:].any() and not actual.events[:, :, o:].any()
+        return padded
+
+    monkeypatch.setattr(ImagePercepts, 'prepare_scan', checked_prepare)
+    data = Data()
+    data.loadXML(train)
+    model, _ = BaseModel.from_config(str(config), data=data)
+    try:
+        model.attention.network.motor.enable_exploration()
+        model.configure_stage(str(config))
+        optimizer = model.getOptimizer()
+        receipts = []
+        for _ in range(2):
+            previous = len(receipts)
+            model.runEpoch(optimizer=optimizer, batchSize=width, split='train')
+            receipts = sorted(layouts.glob('*.json'))
+            assert len(receipts) >= previous + 2
+            assert len(builds) == 1
+            assert len({p.stem.split('-')[1] for p in receipts}) == 1
+        assert len(shapes) > 1
+    finally:
+        model.End()
+        DebugTrace.close_round_csv()

@@ -66,6 +66,8 @@ def opening(model, walk, inputs, live):
     from architecture import WHERE_WIRES
     current = inputs.current
     expected, focus = opening_signals(model, walk, inputs, live)
+    if getattr(walk.bank, "image_plan", None) is not None:
+        expected = expected * walk.bank.image_plan.valid[:, None, None]
     return Pump(expected, focus,
                 current.new_zeros(len(current), WHERE_WIRES + 2),
                 node=current.new_full((len(current),), -1, dtype=torch.long), seed=torch.zeros_like(current),
@@ -543,6 +545,8 @@ def manifest(tick):
     known = Salience.past(owner, down[..., 0], held=None if sensed is None else (rows, sensed))
     bottom = Salience.rows_asked_lanes(owner.order_zero, rows, down, charted=True,
                                        known=known).squeeze(2)
+    if getattr(s.bank, "image_plan", None) is not None:
+        bottom = bottom * s.bank.image_plan.valid[:, None, None]
     expected = bottom
     latch = None
     if getattr(owner, 'proprioceptive_rows', 0):
