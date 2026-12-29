@@ -156,7 +156,7 @@ def test_remember_uses_one_matmul_and_preserves_eviction_and_inactive_lanes():
         tree = C.activate(tree, slot, torch.ones(2, dtype=torch.bool))
     points = torch.tensor([[0., 2, 0, 0], [-1., 0, 0, 0]])
     bank = (points.square().sum(-1), points,
-            torch.tensor([3, -1]), torch.full((2,), -1), torch.tensor([[1., 0], [1., 0]]), torch.empty(0), 2)
+            torch.tensor([3, -1]), torch.full((2,), -1), torch.tensor([[1., 0], [1., 0]]), torch.empty(0), 2, torch.ones(2, dtype=torch.bool))
     gate = torch.tensor([True, False])
     memory = (torch.ones(2, 2), torch.ones(2, 2, dtype=torch.bool))
     from HostReads import accelerator_rules
@@ -268,7 +268,7 @@ def working_bank(points, capacity, parents=None):
     n = len(points)
     return (points.square().sum(-1), points, torch.arange(n),
             torch.full((n,), -1) if parents is None else parents,
-            torch.tensor([[1., 0.]]).repeat(n, 1), torch.empty(0), capacity)
+            torch.tensor([[1., 0.]]).repeat(n, 1), torch.empty(0), capacity, torch.ones(n, dtype=torch.bool))
 
 
 def test_remember_returns_containing_relation_r():
@@ -327,3 +327,115 @@ def test_ltm_eviction_prefers_low_weight_entries():
     assert len(store) == 2
     torch.testing.assert_close(store.slots[:2], torch.eye(32)[:2])
     torch.testing.assert_close(store.weight[:2], torch.tensor([3., 1.]))
+
+
+def test_recall_bank_uses_static_bucket_capacity_across_ltm_growth():
+    from Memory import LongTermMemory, prime_memory
+    from MemoryCache import stage_recall
+    ltm = LongTermMemory(44, 512)
+    signature = None
+    yes = torch.ones(48, dtype=torch.bool)
+    for n in (0, 1, 2, 5, 33):
+        while len(ltm) < n:
+            ltm.append_idea(torch.eye(44)[len(ltm)], trust=1., order=0)
+        names, bank, state = stage_recall(ltm, ltm, None, None, 48)
+        shapes = [(x.shape, x.dtype, x.stride()) for x in (*bank, *state)]
+        if signature is None:
+            signature = shapes
+        assert shapes == signature
+        assert len(names) == n and bank[-1].tolist() == [True] * n + [False] * (256 - n)
+        assert (bank[3][n:] == -1).all()
+        # Padded zero points would outrank every live row for a zero cue.
+        cue = torch.zeros(48, 44)
+        if n:
+            cue[0, n-1] = 1.
+            compact = (*[x[:n] for x in bank[:5]], *bank[5:7], bank[-1][:n])
+            reference = tuple(x[:, :n] for x in state)
+        for read in (yes, ~yes, yes):
+            state, best, hit = prime_memory(cue, bank, state, read, ~read)
+            assert not state[0][:, n:].any() and not state[1][:, n:].any()
+            if n:
+                reference, expected, live = prime_memory(cue, compact, reference, read, ~read)
+                torch.testing.assert_close(best, expected)
+                torch.testing.assert_close(hit, live)
+                for full, small in zip(state, reference):
+                    torch.testing.assert_close(full[:, :n], small)
+            else:
+                assert not hit.any()
+
+
+def test_store_remember_multi_brick_growth_with_priming_commit(tmp_path, monkeypatch):
+    from MemoryCache import stage_recall, settle_recall
+    from test_compiled_word_chunk import _tiny_canonical_model
+    model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=48, ltm_capacity=512,
+        language_overrides={'rulesAvailable': 'look done store remember forget'})
+    owner, durable = model._concept_owner(), model.ltm
+    yes = torch.ones(48, dtype=torch.bool)
+    try:
+        for start, end in ((0, 1), (1, 35), (35, 37)):
+            with owner.mtm.resident_ideas(model):
+                working = model.symbolSpace.ltm_store
+                names, bank, state = stage_recall(durable, working, owner, None, 48)
+                assert len(names) == start
+                initial = state[1][0]
+                if start:
+                    cue = 32 if start > 32 else 0
+                    tree, _ = C.deposit(C.empty(48, 3, durable.nDim),
+                                        durable.slots[cue].expand(48, -1), yes)
+                    tree, hit, _, _, state = C.remember(tree, bank, state, yes, ~yes)
+                    assert hit.all()
+                    torch.testing.assert_close(C.parse_read(tree[C.BUFFER], C.most_active_root(tree)),
+                                               durable.slots[cue].expand(48, -1))
+                    _, _, _, _, state = C.remember(tree, bank, state, ~yes, yes)
+                for row in range(start, end):
+                    point = torch.zeros(durable.nDim)
+                    point[row] = 1.
+                    working.append_idea(point, trust=1., order=0)
+                settle_recall(durable, owner.mtm.idea_cache, names, initial, state)
+                if start:
+                    held, weights, pulled = owner.mtm.idea_cache.priming[-1]
+                    assert len(held) == len(weights) == len(pulled) == start
+            assert len(durable) == end
+            assert durable.weight[start:end].eq(1.).all()
+            if start:
+                assert durable.weight[cue] == 0
+            assert durable._slot_sq_norm[:end].eq(1.).all()
+    finally:
+        model.End()
+        DebugTrace.close_round_csv()
+
+
+def test_rollback_to_one_resident_invalidates_seat_32():
+    from Memory import LongTermMemory
+    from MemoryCache import stage_recall
+    durable, working = (LongTermMemory(44, 512) for _ in range(2))
+    for point in torch.eye(44)[:33]:
+        for store in (durable, working):
+            store.append_idea(point, trust=1., order=0)
+    name = durable.row_name(32)
+    assert working._occupied_names()[3][name] == 32
+    # A count-only rollback leaves the backing column and its version intact.
+    working._write_count(1)
+    assert name not in working._occupied_names()[3]
+    _, bank, (_, resident) = stage_recall(durable, working, None, None, 48)
+    assert resident[:, 0].all() and not resident[:, 1:].any()
+    assert bank[6] == 1
+
+
+def test_sigma_fixed_route_overlapping_candidate_slot_32():
+    from SigmaPi4 import SparseSigma4
+    from SparseGraph import Sigma
+    layer = SparseSigma4(64, 32, 2, n_candidates=32)
+    layer.normalized = False
+    layer.negation.scale = 0.
+    layer.enable_four_route(init_existing=False)
+    layer.seat_candidates(0, 0)
+    layer.full_start = 0
+    edge = layer.add_read(31, 2)
+    with torch.no_grad():
+        layer.four_routes[edge].copy_(torch.eye(2))
+    bank = Sigma(layer)
+    assert bank.op.rows[[0, 32]].tolist() == [31, 31]
+    assert bank.slot[31] == 0
+    assert bank.op.weight[0, 2] == 1
+    assert bank.slot[30] == 31
