@@ -285,12 +285,12 @@ class ReferenceClose(nn.Module):
 
     def seat_references(self, chunks):
         """Each stream's references, identity, order and resolved token code by node."""
-        from Memory import STMChunks
-        refs, identities = chunks[STMChunks.REFS], chunks[STMChunks.IDENTITY]
+        from Memory import ParseFrontier
+        refs, identities = chunks[ParseFrontier.REFS], chunks[ParseFrontier.IDENTITY]
         ledger = self.components.owner.mtm.reference_ledger
         resolved = ledger.reference_codes(refs, identities, self.store.address_domain)
         return torch.cat((refs.flatten(-2), identities[..., None],
-                          STMChunks.orders(chunks)[..., None], resolved[..., None]), -1)
+                          ParseFrontier.orders(chunks)[..., None], resolved[..., None]), -1)
 
     def access_pages(self, chunks):
         """Fixed-width seat and ledger addresses for all preview lanes.
@@ -298,11 +298,11 @@ class ReferenceClose(nn.Module):
         Do not decode inactive or empty streams. A stale seat must not seed
         either the native identity fallback or the two typed references.
         """
-        from Memory import STMChunks
+        from Memory import ParseFrontier
         from ReferenceLedger import _NONE
         ledger = self.components.owner.mtm.reference_ledger
         seats = self.seat_references(chunks)
-        live = chunks[STMChunks.READ] > 0
+        live = chunks[ParseFrontier.READ] > 0
         empty = seats.new_tensor([-1, -1, -1, -1, -1, -1, _NONE])
         seats = torch.where(live[..., None], seats, empty)
         keys = ledger.ordered_codes('entry', ledger.entry_live)
@@ -332,8 +332,8 @@ class ReferenceClose(nn.Module):
     def accessible(self, chunks, *, stream=None, include_pool=True, seats=None, page=None):
         """Read identities from shared chunks, optionally adding the live MTM
         pool. ``seats``: their :meth:`seat_references`, where already read."""
-        from Memory import STMChunks
-        if len(chunks) != len(STMChunks.FIELDS) or not all(torch.is_tensor(value) for value in chunks):
+        from Memory import ParseFrontier
+        if len(chunks) != len(ParseFrontier.FIELDS) or not all(torch.is_tensor(value) for value in chunks):
             raise ValueError('reference access requires the shared chunk tuple')
         store, pool = self.store, self.components.owner.mtm
         from Spaces import _concept_alloc_of
@@ -359,7 +359,7 @@ class ReferenceClose(nn.Module):
                     records[identity] = ('sym',identity), dict(role=0,
                         position=(position,0),identity=identity,value=chunks[0][b,position])
                 for tag, reference in ((left_kind, left), (right_kind, right)):
-                    if tag == STMChunks.OCCURRENCE:
+                    if tag == ParseFrontier.OCCURRENCE:
                         row = store.index_of_row(reference)
                         if row is not None:
                             tokens.extend(pool.tokens_at(store.occurrence_of(row)))
@@ -2044,7 +2044,7 @@ class ReferenceClose(nn.Module):
         trials. The close assigns actual pool seats; no trial mutates the pool.
         The journal's compact handle map identifies those admissions exactly.
         """
-        from Memory import STMChunks as chunks
+        from Memory import ParseFrontier as chunks
         from ReferenceLedger import (E_ADDRESS, E_CANDIDATE, E_CHUNK, E_SYMBOL,
                                      E_TIMELINES, E_TRANSIENT, _NONE)
         ledger = self.components.owner.mtm.reference_ledger

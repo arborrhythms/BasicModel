@@ -48,7 +48,7 @@ class ThoughtSnapshot:
             None if (store is None or torch.compiler.is_compiling() or not hasattr(store, '_known_names_issued'))
             else store._known_names_issued()
         )
-        from Memory import STMChunks
+        from Memory import ParseFrontier
         stm = getattr(getattr(model, 'conceptualSpace', None), 'stm', None)
         if torch.compiler.is_compiling():
             owners = []
@@ -59,7 +59,7 @@ class ThoughtSnapshot:
                             '_sentence_answer_cost', '_sentence_answer_predictions',
                             '_sentence_answer_raw_cost'))]
         if stm is not None:
-            owners.append((stm, tuple('_live_' + name for name in STMChunks.FIELDS) +
+            owners.append((stm, tuple('_live_' + name for name in ParseFrontier.FIELDS) +
                            ('_thought_contents', '_active_batch', '_live_max_depth_host')))
         conceptual = (model._concept_owner() if hasattr(model, '_concept_owner') else
                       getattr(model, 'conceptualSpace', None))
@@ -102,8 +102,8 @@ class ThoughtSnapshot:
                                  or '_concept_activations' in names):
                 continue
             if '_thought_contents' in names:
-                from Memory import STMChunks
-                owner.set_state(tuple(values['_live_' + name] for name in STMChunks.FIELDS))
+                from Memory import ParseFrontier
+                owner.set_state(tuple(values['_live_' + name] for name in ParseFrontier.FIELDS))
                 owner.ensure_batch(values['_active_batch'])
                 owner._live_max_depth_host = values['_live_max_depth_host']
                 owner._thought_contents = values['_thought_contents']

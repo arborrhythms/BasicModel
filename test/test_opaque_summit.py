@@ -30,13 +30,19 @@ def test_recalled_point_speaks_without_percept_ids(tmp_path, monkeypatch):
         point = owner.similarity_codebook.lookup_rows(torch.tensor([seat]))
         durable = LongTermMemory(point.size(1), 4)
         working = LongTermMemory(point.size(1), 4)
-        durable.append_idea(point[0], trust=1., order=0)
-        _, bank, memory = stage_recall(durable, working, owner, None, 1)
+        from CognitiveState import CognitiveState
+        state = CognitiveState.from_open(torch.zeros(1, 2, 2)).temporal(point.size(1))
         yes = torch.ones(1, dtype=torch.bool)
-        tree, _ = C.deposit(C.empty(1, 3, point.size(1)), point * .9, yes)
-        tree, hit, _, _, _ = C.remember(tree, bank, memory, ~yes, ~yes, recall=yes)
+        state = state.advance(state.symbols, state.point(point, yes.long() - 1)[:, None], yes)
+        stored, rank = state.unpack_point(state.focus[:, 0, 0])
+        durable.append_idea(stored[0], trust=1., order=int(rank[0]))
+        _, bank, memory = stage_recall(durable, working, owner, None, 1)
+        state = state.advance(state.symbols, state.point(point * .9, rank)[:, None], yes)
+        recalled, hit, memory = state.recall(bank, memory, yes)
+        cognition = state.advance(state.symbols, recalled[:, None], hit)
+        tree = C.empty(1, 3, point.size(1))
         assert hit.all()
-        slot = C.at(tree)
+        slot = C.at(tree).clamp_min(0)
         assert C.gather(tree[C.PERCEPTS], slot).eq(-1).all()
         assert not C.gather(tree[C.PERCEPT_ACTIVITY], slot).any()
         net = model.attention.network
@@ -47,7 +53,7 @@ def test_recalled_point_speaks_without_percept_ids(tmp_path, monkeypatch):
         canvas = open_canvas(1, 2, point.size(1), point)
         buffer = AttendBuffer(None, None, None, None, canvas)
         hidden = torch.rand(1, net.width)
-        buffer, _, _ = GraphPump.act(reader, NS(current=point), tree, buffer, hidden,
+        buffer, _, _ = GraphPump.act(reader, NS(current=point, state=cognition), tree, buffer, hidden,
                                      yes.float(), None, yes)
         assert buffer.painted[3].tolist() == [1]
         torch.testing.assert_close(buffer.painted[0][:, 0], point, rtol=0, atol=0)

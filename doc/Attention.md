@@ -1,10 +1,17 @@
 # Attention, `look` and `act`
 
-With the opt-in [single pump](plans/2026-12-16-single-pump-cognition.md#direct-enqueue),
-sensory activity is part of Cognitive State. `enqueue()` pushes the
-strongest concept from the current ascent directly onto STM. It can run
-on the first turn. The preceding pump’s descent directs attention by
-changing how evidence enters this ascent.
+Sensory Cortex and Attention Cortex are graph computations at opposite ends
+of the stable graph. Motor Cortex receives opaque post-symbolic points,
+locations and pressure from Attention at Summit. CognitiveState is the
+activation history shared across these three cortices.
+
+A look acquires implicitly. The eight slots of `trace` cache graph evidence
+and the aligned slots of `focus` carry internal ideas and external requests
+for all `architecture.attentionHeads`. The record after the clock, stroke
+and latch seats exposes those points through `Proprioception.summit_record`.
+The former 64 focus seats are retired. `SummitHeads.project_heads` compares
+whole ideas to the concatenated basis in one matrix multiplication. Only
+the newest extension descends. `activate(τ)` reuses a cached pair directly.
 
 ## Default schedule
 

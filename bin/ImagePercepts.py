@@ -446,7 +446,7 @@ def scene_idea(model, tree, field):
     This close cannot generate an action or make another lexical arrival.
     """
     from GraphPump import deposit
-    from Memory import STMChunks as C
+    from Memory import ParseFrontier as C
     from SentenceField import inventory
     at = C.at(tree)
     if field.where.size(1):
@@ -533,7 +533,7 @@ def look(model, tree, field):
     if not found or not field.where.size(1):
         return
     from architecture import WHERE_WIRES
-    from Memory import STMChunks as C
+    from Memory import ParseFrontier as C
     at = C.at(tree)
     held = C.gather(tree[C.WHERE], at.clamp_min(0))[..., :WHERE_WIRES]
     wires = None if field.wires is None else field.wires[..., :WHERE_WIRES]

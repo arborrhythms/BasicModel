@@ -1673,8 +1673,8 @@ orders**) never enter the STM as its chunks.
 
 | Property | Default | Configurable via |
 |---|---|---|
-| Capacity | 8 chunks (within Miller's $7 \pm 2$ band) | `<ConceptualSpace><stmCapacity>N</stmCapacity></ConceptualSpace>` |
-| Storage | the fourteen `STMChunks.FIELDS` tensors, `[batch, capacity, ...]`, fixed at construction | working state, not saved |
+| Capacity | Eight temporal slices | `stmCapacity` controls grammar capacity |
+| Storage | `trace[B,8,V,2]` plus `focus[B,8,H,D+1]` on CognitiveState | The focus history extends `summit_record` outside the fixed latch and clock rows |
 | Cleared | softly at a sentence or document reset (the unfinished sentence's operands); hard at the epoch reset | `ConceptualSpace.Reset` (soft), the epoch reset (hard) |
 
 The signal router (`SymbolSubSpace.languageLayer`) consumes

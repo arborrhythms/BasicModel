@@ -545,7 +545,7 @@ def _script_tree_ops(model, monkeypatch, plan):
                   pool_carry=None, rem_carry=None, cur_live=None, **options):
         if rem_carry is not None:
             seen.append((int(rem_carry[0][0]), tuple(t.clone() for t in held_stack),
-                         rem_carry[-1].clone(), int(slots[2][0])))
+                         rem_carry[-2].clone(), int(slots[2][0]), inputs.state.focus.clone()))
         return orig_choose_round(
             self, state, rounds, inputs, held_stack, slots, grammar, buffer,
             pool_carry=pool_carry, rem_carry=rem_carry, cur_live=cur_live, **options,
@@ -572,10 +572,12 @@ def _read_and_remember_one_clause(model, monkeypatch):
     stm_before, stm_after = seen[at - 1][1], seen[at][1]
     assert _same_nodes(stm_before, stm_after)
     assert int(stm_after[STMChunks.DEPTH][0]) >= 2
-    assert bool(STMChunks.remembered(stm_after)[0]) and not bool(STMChunks.remembered(stm_before)[0])
+    slot = STMChunks.at(stm_after)
+    assert bool(STMChunks.remembered(stm_after, root=slot)[0]) and not bool(STMChunks.remembered(stm_before, root=slot)[0])
     assert float(seen[at - 1][2].abs().sum()) == 0.0
     # One clause of one leaf: one idea, no relation to a WFF's row.
-    root_vec = stm_after[STMChunks.BUFFER][0, int(STMChunks.root(stm_after)[0])]
+    from CognitiveState import CognitiveState
+    root_vec, _ = CognitiveState.unpack_point(seen[at - 1][4][0, 0, 0])
     rows = [row for row in range(before, len(model.ltm))
             if torch.allclose(_what(model.ltm, model.ltm.slots[row]), _what(model.ltm, model.ltm._fit(root_vec)), atol=1e-4)]
     assert rows and len(model.ltm) >= before + 1

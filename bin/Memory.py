@@ -3,7 +3,7 @@
 Trial-local STM updates are functional; a discarded trial changes no retained
 store. The kept close retains STM's working set, commits MTM's identities and
 writes LTM's durable ideas and relations. State keys and layouts do not depend
-on this module path. STMChunks shares canonical OCCURRENCE, SYMBOL, and RELATION
+on this module path. ParseFrontier shares canonical OCCURRENCE, SYMBOL, and RELATION
 tags with Memory/LTM1. ShortTermMemory still owns its unchanged shift/reduce
 scorer; that coupling is carried for a later round.
 """
@@ -167,24 +167,14 @@ def prime_memory(query, bank, memory, remember, forget, recall=None):
     return (weight, resident), best, hit
 
 
-class STMChunks:
-    """Functional operations over each row's STM tree.
+class ParseFrontier:
+    """Grammar provenance in MTM's tree bank, indexed by ordered root links.
 
-    Each stream holds a bounded ordered array of temporary symbol indices.
-    ROOTS indexes MTM's functional tree bank. INTENSION keeps POS/NEG;
-    BUFFER is its collapsed single-vector graph view. Positions are derived on demand from
-    the root array. CHILDREN holds ordered links in that
-    bank, even when several applications refer to the same operand.
-    The head is used by dequeue and remember. Grammar reductions work
-    at the newest end. Look and cognize decay recency by 1/8
-    per tick (:meth:`tick_decay`). ``NAMED``
-    marks a node that holds its identity's value: the mention a publication
-    named (``ChunkJournal.publish``) or an identity given to the tree with
-    its value; such nodes are what a refresh and the bind menu read.
-
-    Readers address the vine newest first (:meth:`at`, :meth:`stack_indices`):
-    position 0 is the end.
+    These records retain operand edges, lexical witnesses and references for
+    clause publication and binding. They have no time axis. The only live
+    short-term activations and points are CognitiveState.trace and focus.
     """
+
     BUFFER, DEPTH, RULE, BLOCK_ENDS, ROWS, ACTIVATIONS = range(6)
     REFS, IDENTITY, TIMELINE, RESERVED, READ, WHERE, WHEN = range(6, 13)
     TRUTH = 13
@@ -200,7 +190,7 @@ class STMChunks:
     # The operator that made a rule's node: its concept (``-1`` for a leaf).
     # The operator is a node of the tree; no trace beside the tree names it.
     OPERATOR = 20
-    # Linear recency activation in [0, 1], decaying by 1/8 per look/cognize tick.
+    # Reserved checkpoint column for pre-ring snapshots. Never used for scheduling.
     RECENCY = 21
     # Whether ``remember`` has recorded the node as a clause (``[B, C]``, 0 or
     # 1). Set on the root alone; a node a rule or an arrival makes is cleared
@@ -251,7 +241,7 @@ class STMChunks:
         this set. ``nodes``: the places of the pool (``2 * capacity`` where
         not given, and never fewer).
         """
-        shape = (int(batch), max(STMChunks.nodes(capacity), int(nodes or 0)))
+        shape = (int(batch), max(ParseFrontier.nodes(capacity), int(nodes or 0)))
         if min(shape) < 1 or int(width) < 0:
             raise ValueError('STM construction requires positive streams and capacity')
         if percepts is None:
@@ -262,7 +252,7 @@ class STMChunks:
         def floats(extra=()):
             return torch.zeros((*shape, *extra), dtype=dtype, device=device)
         return (floats((int(width),)), torch.zeros(shape[0], dtype=torch.long, device=device),
-                longs(fill=-1), STMChunks.block_ends(batch, order_caps, device), longs(fill=-1), floats(),
+                longs(fill=-1), ParseFrontier.block_ends(batch, order_caps, device), longs(fill=-1), floats(),
                 longs((2, 2)), longs(fill=-1), longs(),
                 torch.empty((shape[0], 0), dtype=torch.long, device=device), longs(),
                 floats((WHERE_WIRES,)), floats((4,)), floats((2,)), longs((2,)),
@@ -276,18 +266,18 @@ class STMChunks:
     @staticmethod
     def upgrade(state):
         """Migrate old snapshots once. Phase was never perception or attention."""
-        if len(state) == len(STMChunks.FIELDS) and state[STMChunks.INTENSION].ndim == 4:
+        if len(state) == len(ParseFrontier.FIELDS) and state[ParseFrontier.INTENSION].ndim == 4:
             return state
-        if len(state) not in (26, 28, 29) or state[21].shape != state[STMChunks.TRUTH].shape:
+        if len(state) not in (26, 28, 29) or state[21].shape != state[ParseFrontier.TRUTH].shape:
             raise ValueError("invalid STM snapshot layout")
         state = (*state[:21], *state[22:])
-        if len(state) == STMChunks.STATE:
+        if len(state) == ParseFrontier.STATE:
             from FieldLogic import node_state
-            evidence = node_state(state[STMChunks.TRUTH]) * STMChunks.held(state)[..., None]
-            state = (*state, evidence, torch.zeros_like(state[STMChunks.ROWS]))
-        if len(state) == STMChunks.INTENSION:
+            evidence = node_state(state[ParseFrontier.TRUTH]) * ParseFrontier.held(state)[..., None]
+            state = (*state, evidence, torch.zeros_like(state[ParseFrontier.ROWS]))
+        if len(state) == ParseFrontier.INTENSION:
             from Intensions import positive
-            state = (*state, positive(state[STMChunks.BUFFER]).packed())
+            state = (*state, positive(state[ParseFrontier.BUFFER]).packed())
         return state
 
     @staticmethod
@@ -303,12 +293,12 @@ class STMChunks:
         RULE is the grammar operator, never its result. No tick's
         expression order survives in the tree or in its checkpoint.
         """
-        return STMChunks.types(state)[0]
+        return ParseFrontier.types(state)[0]
 
     @staticmethod
     def types(state):
-        if len(state) > STMChunks.TYPES:
-            return state[STMChunks.TYPES].unbind(-1)
+        if len(state) > ParseFrontier.TYPES:
+            return state[ParseFrontier.TYPES].unbind(-1)
         from OrderContract import tree_types
         return tree_types(state)
 
@@ -322,30 +312,30 @@ class STMChunks:
     @staticmethod
     def entries(state):
         """The vine's bound, ``stmCapacity``: the width of ``VINE``."""
-        return state[STMChunks.VINE].shape[1]
+        return state[ParseFrontier.VINE].shape[1]
 
     @staticmethod
     def room(state):
         """``[B]`` bool: a push can be placed, the vine short of its bound and
         a place free in the tree."""
-        return (state[STMChunks.DEPTH] < STMChunks.entries(state)) & ~STMChunks.held(state).all(-1)
+        return (state[ParseFrontier.DEPTH] < ParseFrontier.entries(state)) & ~ParseFrontier.held(state).all(-1)
 
     @staticmethod
     def held(state):
         """``[B, C]`` bool: the nodes of each row's tree, those on the vine and
         every child of a held node."""
         from TemporaryPools import BindSymbolLinks
-        roots = STMChunks.vine(state)
-        if state[STMChunks.RESERVED].size(1):
-            roots = torch.cat((roots, state[STMChunks.RESERVED]), 1)
-        return BindSymbolLinks.tree_references(roots, state[STMChunks.CHILDREN]) > 0
+        roots = ParseFrontier.vine(state)
+        if state[ParseFrontier.RESERVED].size(1):
+            roots = torch.cat((roots, state[ParseFrontier.RESERVED]), 1)
+        return BindSymbolLinks.tree_references(roots, state[ParseFrontier.CHILDREN]) > 0
 
     @staticmethod
     def parents(state):
         """A deterministic representative parent for prefix presentation.
         Ownership and clause traversal use all edges, including shared ones.
         """
-        children = state[STMChunks.CHILDREN]
+        children = state[ParseFrontier.CHILDREN]
         B, C = children.shape[:2]
         slots = torch.arange(C, device=children.device)[None, :, None].expand(B, C, 2)
         out = torch.full((B, C + 1), -1, dtype=torch.long, device=children.device)
@@ -355,27 +345,27 @@ class STMChunks:
     @staticmethod
     def vine(state):
         """Ordered pass-through indices relative to MTM's tree bank."""
-        return state[STMChunks.ROOTS]
+        return state[ParseFrontier.ROOTS]
 
     @staticmethod
     def positions(state):
         """Transient node-to-position view. The root array is authoritative."""
-        roots = STMChunks.vine(state)
-        B, N = state[STMChunks.ROWS].shape
+        roots = ParseFrontier.vine(state)
+        B, N = state[ParseFrontier.ROWS].shape
         positions = index_range(roots.shape[1], roots.device)[None].expand_as(roots)
         return roots.new_full((B, N + 1), -1).scatter(
             1, torch.where(roots >= 0, roots, N), positions)[:, :N]
 
     @staticmethod
     def root_mask(state):
-        return STMChunks.positions(state) >= 0
+        return ParseFrontier.positions(state) >= 0
 
     @staticmethod
     def with_roots(state, roots):
         """Install the ordered root array and its occupied length."""
         result = list(state)
-        result[STMChunks.ROOTS] = roots.reshape(-1).view_as(roots)
-        result[STMChunks.DEPTH] = (roots >= 0).sum(1)
+        result[ParseFrontier.ROOTS] = roots.reshape(-1).view_as(roots)
+        result[ParseFrontier.DEPTH] = (roots >= 0).sum(1)
         return tuple(result)
 
     @staticmethod
@@ -385,27 +375,27 @@ class STMChunks:
         Move it to the grammar's application end, preserving all other
         roots in order. A full array still allows an existing root to move.
         """
-        roots = STMChunks.vine(state)
+        roots = ParseFrontier.vine(state)
         node = node.reshape(-1)
-        held = STMChunks.held(state)
+        held = ParseFrontier.held(state)
         exists = (node >= 0) & (node < held.shape[1])
         held_here = held.gather(1, node.clamp(0, held.shape[1]-1)[:, None])[:, 0]
         match = roots == node[:, None]
-        depth = state[STMChunks.DEPTH]
+        depth = state[ParseFrontier.DEPTH]
         last = depth - match.any(-1).long()
         take = gate.reshape(-1).bool() & exists & held_here & (last < roots.shape[1])
         indices = index_range(roots.shape[1], roots.device)[None]
         move = (match.long().cumsum(1) > 0) & (indices < last[:, None])
         shifted = torch.where(move, roots.roll(-1, 1), roots)
         selected = torch.where(indices == last[:, None], node[:, None], shifted)
-        return STMChunks.with_roots(state, torch.where(take[:, None], selected, roots))
+        return ParseFrontier.with_roots(state, torch.where(take[:, None], selected, roots))
 
     @staticmethod
     def flat_view(state):
         """Compact all held tree nodes ``[B, C]`` into fixed width ``K = 2 * stmCapacity``."""
-        held = STMChunks.held(state)
+        held = ParseFrontier.held(state)
         B, C = held.shape
-        K = min(C, STMChunks.nodes(STMChunks.entries(state)))
+        K = min(C, ParseFrontier.nodes(ParseFrontier.entries(state)))
         slots = torch.arange(C, device=held.device)[None].expand_as(held)
         nodes = torch.where(held, slots, C).sort(-1).values[:, :K]
         valid = nodes < C
@@ -413,27 +403,27 @@ class STMChunks:
         idx_k = torch.arange(K, device=held.device)[None].expand(B, K)
         inv = torch.full((B, C + 1), -1, dtype=torch.long, device=held.device).scatter(
             1, torch.where(valid, safe, C), idx_k)
-        gather = STMChunks.gather
-        intension = gather(state[STMChunks.BUFFER], safe) * valid[..., None]
-        evidence = gather(state[STMChunks.TRUTH], safe) * valid[..., None]
-        order = torch.where(valid, gather(STMChunks.orders(state), safe), -1)
-        concept = torch.where(valid, gather(state[STMChunks.ROWS], safe), -1)
-        identity = torch.where(valid, gather(state[STMChunks.IDENTITY], safe), -1)
-        activity = gather(state[STMChunks.ACTIVATIONS], safe) * valid
-        where = gather(state[STMChunks.WHERE], safe) * valid[..., None]
-        when = gather(state[STMChunks.WHEN], safe) * valid[..., None]
-        raw_children = gather(state[STMChunks.CHILDREN], safe)
+        gather = ParseFrontier.gather
+        intension = gather(state[ParseFrontier.BUFFER], safe) * valid[..., None]
+        evidence = gather(state[ParseFrontier.TRUTH], safe) * valid[..., None]
+        order = torch.where(valid, gather(ParseFrontier.orders(state), safe), -1)
+        concept = torch.where(valid, gather(state[ParseFrontier.ROWS], safe), -1)
+        identity = torch.where(valid, gather(state[ParseFrontier.IDENTITY], safe), -1)
+        activity = gather(state[ParseFrontier.ACTIVATIONS], safe) * valid
+        where = gather(state[ParseFrontier.WHERE], safe) * valid[..., None]
+        when = gather(state[ParseFrontier.WHEN], safe) * valid[..., None]
+        raw_children = gather(state[ParseFrontier.CHILDREN], safe)
         children = torch.where(
             valid[..., None] & (raw_children >= 0),
             inv.gather(1, raw_children.clamp(0, C - 1).flatten(1)).reshape(B, K, 2),
             -1,
         )
-        refs = torch.where(valid[..., None, None], gather(state[STMChunks.REFS], safe), 0)
-        op = torch.where(valid, gather(state[STMChunks.OPERATOR], safe), -1)
-        recency = gather(state[STMChunks.RECENCY], safe) * valid if len(state) > STMChunks.RECENCY else None
-        remembered = (gather(state[STMChunks.REMEMBERED], safe) * valid
-                      if len(state) > STMChunks.REMEMBERED else None)
-        raw_vine = STMChunks.vine(state)
+        refs = torch.where(valid[..., None, None], gather(state[ParseFrontier.REFS], safe), 0)
+        op = torch.where(valid, gather(state[ParseFrontier.OPERATOR], safe), -1)
+        recency = gather(state[ParseFrontier.RECENCY], safe) * valid if len(state) > ParseFrontier.RECENCY else None
+        remembered = (gather(state[ParseFrontier.REMEMBERED], safe) * valid
+                      if len(state) > ParseFrontier.REMEMBERED else None)
+        raw_vine = ParseFrontier.vine(state)
         vine = torch.where(raw_vine >= 0, inv.gather(1, raw_vine.clamp(0, C - 1)), -1)
         return STMFlatView(
             intension=intension,
@@ -449,45 +439,45 @@ class STMChunks:
             refs=refs,
             op=op,
             vine=vine,
-            depth=state[STMChunks.DEPTH],
-            state=gather(state[STMChunks.STATE], safe) * valid[..., None],
-            negated=gather(state[STMChunks.NEGATED], safe) * valid,
+            depth=state[ParseFrontier.DEPTH],
+            state=gather(state[ParseFrontier.STATE], safe) * valid[..., None],
+            negated=gather(state[ParseFrontier.NEGATED], safe) * valid,
             recency=recency,
             remembered=remembered,
-            region=gather(state[STMChunks.REGION], safe) * valid[..., None],
+            region=gather(state[ParseFrontier.REGION], safe) * valid[..., None],
         )
 
     @staticmethod
     def set_attention(state, slot, attention, gate):
-        current = STMChunks.gather(state[STMChunks.STATE], slot.clamp_min(0))
+        current = ParseFrontier.gather(state[ParseFrontier.STATE], slot.clamp_min(0))
         value = torch.cat((current[..., :2], attention.to(current)), -1)
         result = list(state)
-        result[STMChunks.STATE] = STMChunks.write(state[STMChunks.STATE], slot, value, gate & (slot >= 0))
+        result[ParseFrontier.STATE] = ParseFrontier.write(state[ParseFrontier.STATE], slot, value, gate & (slot >= 0))
         return tuple(result)
 
     @staticmethod
     def attend(state, symbols):
         """Read this pass's FA at node addresses, without rewriting their OA."""
-        rows = state[STMChunks.ROWS]
-        valid = (rows >= 0) & (rows < symbols.size(1)) & STMChunks.held(state)
+        rows = state[ParseFrontier.ROWS]
+        valid = (rows >= 0) & (rows < symbols.size(1)) & ParseFrontier.held(state)
         attention = symbols.gather(1, rows.clamp(0, symbols.size(1)-1)[..., None].expand(-1, -1, 2))
-        attention = torch.where(state[STMChunks.NEGATED][..., None].bool(), attention.flip(-1), attention)
-        old = state[STMChunks.STATE]
+        attention = torch.where(state[ParseFrontier.NEGATED][..., None].bool(), attention.flip(-1), attention)
+        old = state[ParseFrontier.STATE]
         updated = torch.cat((old[..., :2], torch.where(valid[..., None], attention.to(old), old[..., 2:])), -1)
         result = list(state)
-        result[STMChunks.STATE] = updated
+        result[ParseFrontier.STATE] = updated
         return tuple(result)
 
     @staticmethod
     def logic_lanes(state, *, mode='not-both', beta=1., negate=False):
         from FieldLogic import logic_lanes
-        bias = (1 - 2 * state[STMChunks.NEGATED]) * beta
-        return logic_lanes(state[STMChunks.STATE], mode=mode, beta=bias, negate=negate)
+        bias = (1 - 2 * state[ParseFrontier.NEGATED]) * beta
+        return logic_lanes(state[ParseFrontier.STATE], mode=mode, beta=bias, negate=negate)
 
     @staticmethod
     def named(state):
         """``[B, C]`` bool: the held nodes that hold their identity's value."""
-        return STMChunks.held(state) & (state[STMChunks.NAMED] > 0)
+        return ParseFrontier.held(state) & (state[ParseFrontier.NAMED] > 0)
 
     @staticmethod
     def leaf_order(state, value=None):
@@ -498,9 +488,9 @@ class STMChunks:
         Each node's count of leaves, then the place of its first leaf, by
         rounds of relaxation over the children and the vine; a write that
         lands nowhere goes to a spare column."""
-        children, stack = state[STMChunks.CHILDREN], STMChunks.positions(state)
+        children, stack = state[ParseFrontier.CHILDREN], ParseFrontier.positions(state)
         B, C = stack.shape
-        held = STMChunks.held(state)
+        held = ParseFrontier.held(state)
         left, right = children[..., 0], children[..., 1]
         leaf = held & (left < 0)
         def of(t, index):
@@ -537,20 +527,20 @@ class STMChunks:
             return state
         kind = choice.kind
         active = choice.applied.bool() & ((kind == 1) | (kind == 2))
-        target = STMChunks.at(state, torch.where(kind == 2, choice.position, 0))
-        made = STMChunks.gather(state[STMChunks.CHILDREN][..., 0], target.clamp_min(0)[:, None])[:, 0] >= 0
+        target = ParseFrontier.at(state, torch.where(kind == 2, choice.position, 0))
+        made = ParseFrontier.gather(state[ParseFrontier.CHILDREN][..., 0], target.clamp_min(0)[:, None])[:, 0] >= 0
         result = list(state)
-        result[STMChunks.OPERATOR] = STMChunks.write(
-            state[STMChunks.OPERATOR], target, operator.to(target.device), active & (target >= 0) & made)
+        result[ParseFrontier.OPERATOR] = ParseFrontier.write(
+            state[ParseFrontier.OPERATOR], target, operator.to(target.device), active & (target >= 0) & made)
         contract = getattr(choice, 'rule_id', None)
         if contract is not None:
-            result[STMChunks.RULE] = STMChunks.write(
-                state[STMChunks.RULE], target, contract, active & (target >= 0) & made)
+            result[ParseFrontier.RULE] = ParseFrontier.write(
+                state[ParseFrontier.RULE], target, contract, active & (target >= 0) & made)
         referent_row = getattr(choice, 'referent_row', None)
         if referent_row is not None:
             seat = referent_row.to(target.device)
-            result[STMChunks.ROWS] = STMChunks.write(
-                state[STMChunks.ROWS], target, seat, active & (target >= 0) & made & (seat >= 0))
+            result[ParseFrontier.ROWS] = ParseFrontier.write(
+                state[ParseFrontier.ROWS], target, seat, active & (target >= 0) & made & (seat >= 0))
         return tuple(result)
 
     @staticmethod
@@ -564,11 +554,11 @@ class STMChunks:
         entry); the successors and then each node's distance to the end are
         resolved by reading twice as far each round, so the rounds grow
         with the logarithm of the pool and not with the tree's depth."""
-        children, stack, depth = state[STMChunks.CHILDREN], STMChunks.positions(state), state[STMChunks.DEPTH]
+        children, stack, depth = state[ParseFrontier.CHILDREN], ParseFrontier.positions(state), state[ParseFrontier.DEPTH]
         B, C = stack.shape
         rounds = max(1, C.bit_length())
         if parent is None:
-            parent = STMChunks.parents(state)
+            parent = ParseFrontier.parents(state)
         # The prefix reader visits each seat once. Give active roots
         # precedence, then choose a deterministic parent for shared nodes.
         parent = torch.where(stack >= 0, -1, parent)
@@ -588,7 +578,7 @@ class STMChunks:
         above = parent.clamp_min(0)
         sibling = right.gather(1, above)
         direct = (parent >= 0) & (left.gather(1, above) == slots) & (sibling >= 0)
-        vine = STMChunks.vine(state)
+        vine = ParseFrontier.vine(state)
         entries = vine.shape[1]
         following = torch.where((stack >= 0) & (stack + 1 < depth[:, None]),
                                 vine.gather(1, (stack + 1).clamp(0, max(entries - 1, 0))), C)
@@ -619,23 +609,23 @@ class STMChunks:
     def root(state):
         """``[B]``: each row's root, the head of its vine (``-1`` with no
         node): what ``act``, ``apply`` and ``dequeue`` remove."""
-        return torch.where(state[STMChunks.DEPTH] > 0, STMChunks.vine(state)[:, 0], -1)
+        return torch.where(state[ParseFrontier.DEPTH] > 0, ParseFrontier.vine(state)[:, 0], -1)
 
     @staticmethod
-    def remembered(state):
+    def remembered(state, *, root=None):
         """``[B]`` bool: whether each row's root has been recorded by
         ``remember`` as it stands (false with no root)."""
-        root = STMChunks.root(state)
-        flag = state[STMChunks.REMEMBERED].gather(1, root.clamp_min(0)[:, None])[:, 0]
+        root = ParseFrontier.root(state) if root is None else root
+        flag = state[ParseFrontier.REMEMBERED].gather(1, root.clamp_min(0)[:, None])[:, 0]
         return (root >= 0) & (flag > 0)
 
     @staticmethod
-    def mark_remembered(state, gate):
+    def mark_remembered(state, gate, *, root=None):
         """Set the flag on each gated row's root. Nothing else of STM changes."""
-        root = STMChunks.root(state)
+        root = ParseFrontier.root(state) if root is None else root
         result = list(state)
-        result[STMChunks.REMEMBERED] = STMChunks.write(
-            state[STMChunks.REMEMBERED], root, torch.ones_like(root), gate.reshape(-1).bool() & (root >= 0))
+        result[ParseFrontier.REMEMBERED] = ParseFrontier.write(
+            state[ParseFrontier.REMEMBERED], root, torch.ones_like(root), gate.reshape(-1).bool() & (root >= 0))
         return tuple(result)
 
     @staticmethod
@@ -645,37 +635,37 @@ class STMChunks:
         Used when ``parallel_wff`` is enabled and a sentence calls ``remember()``
         multiple times so the single STM WFF tree holds one conjoined sentence.
         """
-        free = (~STMChunks.held(state)).any(-1)
+        free = (~ParseFrontier.held(state)).any(-1)
         live = gate.reshape(-1).bool() & (left >= 0) & (right >= 0) & (left != right) & free
         if not bool(live.any()):
             return state, torch.where(gate.reshape(-1).bool(), right, -1)
-        state, conj = STMChunks.allocate_chunk(state, live)
+        state, conj = ParseFrontier.allocate_chunk(state, live)
         result = list(state)
         pair = torch.stack((left.clamp_min(0), right.clamp_min(0)), -1)
-        result[STMChunks.CHILDREN] = STMChunks.write(state[STMChunks.CHILDREN], conj, pair, live)
+        result[ParseFrontier.CHILDREN] = ParseFrontier.write(state[ParseFrontier.CHILDREN], conj, pair, live)
         if op_concept >= 0:
             op_val = torch.full_like(conj, int(op_concept))
-            result[STMChunks.OPERATOR] = STMChunks.write(state[STMChunks.OPERATOR], conj, op_val, live)
+            result[ParseFrontier.OPERATOR] = ParseFrontier.write(state[ParseFrontier.OPERATOR], conj, op_val, live)
         if rule >= 0:
             rule_val = torch.full_like(conj, int(rule))
-            result[STMChunks.RULE] = STMChunks.write(state[STMChunks.RULE], conj, rule_val, live)
-        l_buf = STMChunks.gather(state[STMChunks.INTENSION], left.clamp_min(0)[:, None])[:, 0]
-        r_buf = STMChunks.gather(state[STMChunks.INTENSION], right.clamp_min(0)[:, None])[:, 0]
-        result = STMChunks.put(result, conj, {STMChunks.INTENSION: 0.5 * (l_buf + r_buf)}, live)
-        l_truth = STMChunks.gather(state[STMChunks.TRUTH], left.clamp_min(0)[:, None])[:, 0]
-        r_truth = STMChunks.gather(state[STMChunks.TRUTH], right.clamp_min(0)[:, None])[:, 0]
+            result[ParseFrontier.RULE] = ParseFrontier.write(state[ParseFrontier.RULE], conj, rule_val, live)
+        l_buf = ParseFrontier.gather(state[ParseFrontier.INTENSION], left.clamp_min(0)[:, None])[:, 0]
+        r_buf = ParseFrontier.gather(state[ParseFrontier.INTENSION], right.clamp_min(0)[:, None])[:, 0]
+        result = ParseFrontier.put(result, conj, {ParseFrontier.INTENSION: 0.5 * (l_buf + r_buf)}, live)
+        l_truth = ParseFrontier.gather(state[ParseFrontier.TRUTH], left.clamp_min(0)[:, None])[:, 0]
+        r_truth = ParseFrontier.gather(state[ParseFrontier.TRUTH], right.clamp_min(0)[:, None])[:, 0]
         c_truth = torch.stack((torch.minimum(l_truth[:, 0], r_truth[:, 0]),
                                torch.maximum(l_truth[:, 1], r_truth[:, 1])), -1)
-        result[STMChunks.TRUTH] = STMChunks.write(state[STMChunks.TRUTH], conj, c_truth, live)
+        result[ParseFrontier.TRUTH] = ParseFrontier.write(state[ParseFrontier.TRUTH], conj, c_truth, live)
         # Conjoin OA and FA separately. Relational truth may have been measured.
-        lhs = STMChunks.gather(state[STMChunks.STATE], left.clamp_min(0))
-        rhs = STMChunks.gather(state[STMChunks.STATE], right.clamp_min(0))
+        lhs = ParseFrontier.gather(state[ParseFrontier.STATE], left.clamp_min(0))
+        rhs = ParseFrontier.gather(state[ParseFrontier.STATE], right.clamp_min(0))
         paired = torch.stack((torch.minimum(lhs[:, ::2], rhs[:, ::2]),
                               torch.maximum(lhs[:, 1::2], rhs[:, 1::2])), -1)
-        result[STMChunks.STATE] = STMChunks.write(state[STMChunks.STATE], conj, paired.flatten(1), live)
-        result[STMChunks.REMEMBERED] = STMChunks.write(state[STMChunks.REMEMBERED], conj, torch.ones_like(conj), live)
-        roots = STMChunks.vine(tuple(result))
-        depth = result[STMChunks.DEPTH]
+        result[ParseFrontier.STATE] = ParseFrontier.write(state[ParseFrontier.STATE], conj, paired.flatten(1), live)
+        result[ParseFrontier.REMEMBERED] = ParseFrontier.write(state[ParseFrontier.REMEMBERED], conj, torch.ones_like(conj), live)
+        roots = ParseFrontier.vine(tuple(result))
+        depth = result[ParseFrontier.DEPTH]
         # Replace left/right on the vine with conj at the head if present, keeping a single conjoined root.
         pos = torch.arange(roots.shape[1], device=conj.device)[None]
         keep = (roots >= 0) & (roots != left[:, None]) & (roots != right[:, None])
@@ -684,13 +674,13 @@ class STMChunks:
         order_idx = (~keep).long() * roots.shape[1] + pos
         compacted = kept.gather(1, order_idx.argsort(1))
         new_roots = torch.cat((conj[:, None], compacted[:, :-1]), 1)
-        result[STMChunks.ROOTS] = torch.where(live[:, None], new_roots, roots)
+        result[ParseFrontier.ROOTS] = torch.where(live[:, None], new_roots, roots)
         new_depth = (keep.sum(-1) + 1).clamp_max(roots.shape[1])
-        result[STMChunks.DEPTH] = torch.where(live, new_depth, depth)
+        result[ParseFrontier.DEPTH] = torch.where(live, new_depth, depth)
         return tuple(result), torch.where(live, conj, right)
 
     @staticmethod
-    def closed(state, *, pending=None, modifier=None, under=None):
+    def closed(state, *, pending=None, modifier=None, under=None, root=None):
         """``[B]`` bool: whether each row's root is a clause that can be
         remembered: there is a root, and no node at or under it holds an
         operator without an operand. A leaf is closed.
@@ -701,11 +691,11 @@ class STMChunks:
         has a child and still waits: it is closed only once a ``modifier``
         (that operator's concept) holds it on the right and its operand,
         the head, on the left."""
-        root = STMChunks.root(state)
-        slots = torch.arange(state[STMChunks.ROWS].shape[1], device=root.device)[None]
+        root = ParseFrontier.root(state) if root is None else root
+        slots = torch.arange(state[ParseFrontier.ROWS].shape[1], device=root.device)[None]
         if under is None:
-            under = STMChunks.under(state, (root >= 0)[:, None] & (slots == root[:, None]))
-        operator, children = state[STMChunks.OPERATOR], state[STMChunks.CHILDREN]
+            under = ParseFrontier.under(state, (root >= 0)[:, None] & (slots == root[:, None]))
+        operator, children = state[ParseFrontier.OPERATOR], state[ParseFrontier.CHILDREN]
         waiting = (operator >= 0) & (children[..., 0] < 0)
         if pending is not None:
             cue = (operator == pending) & (pending >= 0)
@@ -721,53 +711,24 @@ class STMChunks:
         return (root >= 0) & ~(under & waiting).any(-1)
 
     @staticmethod
-    def clause(state):
+    def clause(state, *, root=None):
         """The tree at each row's root, as ``remember`` records it: the nodes
         at and under the root (``held`` ``[B, C]``), the root's slot ``[B]``,
         and for every node its intension, children, operator, order,
         evidence, place and time, zero or ``-1`` off the tree. Children are
         slots of the same record."""
-        root = STMChunks.root(state)
-        slots = torch.arange(state[STMChunks.ROWS].shape[1], device=root.device)[None]
-        held = STMChunks.under(state, (root >= 0)[:, None] & (slots == root[:, None]))
+        root = ParseFrontier.root(state) if root is None else root
+        slots = torch.arange(state[ParseFrontier.ROWS].shape[1], device=root.device)[None]
+        held = ParseFrontier.under(state, (root >= 0)[:, None] & (slots == root[:, None]))
         def keep(field, fill=0):
             value = state[field]
             mask = held.reshape(*held.shape, *([1] * (value.ndim - 2)))
             return torch.where(mask, value, fill)
-        return dict(held=held, root=root, nodes=keep(STMChunks.BUFFER), children=keep(STMChunks.CHILDREN, -1),
-                    operator=keep(STMChunks.OPERATOR, -1), orders=torch.where(held, STMChunks.orders(state), -1),
-                    rows=keep(STMChunks.ROWS, -1), rule=keep(STMChunks.RULE, -1),
-                    refs=keep(STMChunks.REFS), identity=keep(STMChunks.IDENTITY, -1), heads=keep(STMChunks.HEADS),
-                    truth=keep(STMChunks.TRUTH), where=keep(STMChunks.WHERE), when=keep(STMChunks.WHEN))
-
-    @staticmethod
-    def lowest_recency_root(state):
-        """``[B]``: each row's vine entry with minimum recency (oldest tie-break), or ``-1``."""
-        stack = STMChunks.positions(state)
-        C = stack.shape[1]
-        on_vine = stack >= 0
-        rec = state[STMChunks.RECENCY].masked_fill(~on_vine, float('inf'))
-        min_rec = rec.amin(dim=-1, keepdim=True)
-        is_min = on_vine & (state[STMChunks.RECENCY] <= min_rec)
-        tie_stack = torch.where(is_min, stack, C + 1)
-        return torch.where(on_vine.any(-1), tie_stack.argmin(dim=-1), -1)
-
-    @staticmethod
-    def tick_decay(state, gate=None, decay: float = 0.125):
-        """Linearly decay held STM node recency by ``decay`` (default ``1/8``) on gated rows."""
-        if len(state) <= STMChunks.RECENCY:
-            return state
-        cur = state[STMChunks.RECENCY]
-        held = STMChunks.held(state)
-        decayed = (cur - float(decay)).clamp_min(0.0)
-        if gate is None:
-            updated = torch.where(held, decayed, cur)
-        else:
-            g = gate.reshape(-1, 1).bool() & held
-            updated = torch.where(g, decayed, cur)
-        result = list(state)
-        result[STMChunks.RECENCY] = updated
-        return tuple(result)
+        return dict(held=held, root=root, nodes=keep(ParseFrontier.BUFFER), children=keep(ParseFrontier.CHILDREN, -1),
+                    operator=keep(ParseFrontier.OPERATOR, -1), orders=torch.where(held, ParseFrontier.orders(state), -1),
+                    rows=keep(ParseFrontier.ROWS, -1), rule=keep(ParseFrontier.RULE, -1),
+                    refs=keep(ParseFrontier.REFS), identity=keep(ParseFrontier.IDENTITY, -1), heads=keep(ParseFrontier.HEADS),
+                    truth=keep(ParseFrontier.TRUTH), where=keep(ParseFrontier.WHERE), when=keep(ParseFrontier.WHEN))
 
     @staticmethod
     def spoken(state, gate):
@@ -778,15 +739,15 @@ class STMChunks:
         nodes ``[B, K]`` and which are present ``[B, K]``, ``K`` at most two
         for each entry of the vine. A node with children and no percepts is
         never one: it is spoken by its leaves."""
-        root = STMChunks.root(state)
-        C = state[STMChunks.ROWS].shape[1]
+        root = ParseFrontier.root(state)
+        C = state[ParseFrontier.ROWS].shape[1]
         slots = torch.arange(C, device=root.device)[None]
         at = (gate.reshape(-1).bool() & (root >= 0))[:, None] & (slots == root[:, None])
-        speaks = STMChunks.under(state, at) & ((state[STMChunks.PERCEPTS] >= 0).any(-1)
-                                               | (state[STMChunks.CHILDREN][..., 0] < 0))
-        order = STMChunks.prefix(state)
+        speaks = ParseFrontier.under(state, at) & ((state[ParseFrontier.PERCEPTS] >= 0).any(-1)
+                                               | (state[ParseFrontier.CHILDREN][..., 0] < 0))
+        order = ParseFrontier.prefix(state)
         chosen = (order >= 0) & speaks.gather(1, order.clamp_min(0))
-        K = min(C, STMChunks.nodes(STMChunks.entries(state)))
+        K = min(C, ParseFrontier.nodes(ParseFrontier.entries(state)))
         places = torch.where(chosen, slots, C).sort(-1).values[:, :K]
         present = places < C
         return order.gather(1, places.clamp_max(C - 1)).clamp_min(0), present
@@ -799,13 +760,13 @@ class STMChunks:
         back and paints, and ``imagine`` lights. A leaf that holds a value
         alone has its column and no percepts in it (:meth:`unspoken` gives
         its value). The root is read and stays."""
-        nodes, present = STMChunks.spoken(state, gate)
-        percepts = STMChunks.gather(state[STMChunks.PERCEPTS], nodes)
+        nodes, present = ParseFrontier.spoken(state, gate)
+        percepts = ParseFrontier.gather(state[ParseFrontier.PERCEPTS], nodes)
         held = present[..., None] & (percepts >= 0)
         holds = held.any(-1, keepdim=True)
         return (torch.where(held, percepts, -1),
-                STMChunks.gather(state[STMChunks.PERCEPT_ACTIVITY], nodes) * held,
-                STMChunks.gather(state[STMChunks.WHERE], nodes) * holds)
+                ParseFrontier.gather(state[ParseFrontier.PERCEPT_ACTIVITY], nodes) * held,
+                ParseFrontier.gather(state[ParseFrontier.WHERE], nodes) * holds)
 
     @staticmethod
     def unspoken(state, gate):
@@ -813,10 +774,10 @@ class STMChunks:
         percepts, in the columns of :meth:`act`: their values ``[B, K, D]``,
         their ``.where`` bands ``[B, K, wires]`` and which columns they are
         ``[B, K]``."""
-        nodes, present = STMChunks.spoken(state, gate)
-        alone = present & ~(STMChunks.gather(state[STMChunks.PERCEPTS], nodes) >= 0).any(-1)
-        return (STMChunks.gather(state[STMChunks.BUFFER], nodes) * alone[..., None],
-                STMChunks.gather(state[STMChunks.WHERE], nodes) * alone[..., None], alone)
+        nodes, present = ParseFrontier.spoken(state, gate)
+        alone = present & ~(ParseFrontier.gather(state[ParseFrontier.PERCEPTS], nodes) >= 0).any(-1)
+        return (ParseFrontier.gather(state[ParseFrontier.BUFFER], nodes) * alone[..., None],
+                ParseFrontier.gather(state[ParseFrontier.WHERE], nodes) * alone[..., None], alone)
 
     @staticmethod
     def paint(painted, readings):
@@ -840,57 +801,13 @@ class STMChunks:
                 (count + new.sum(-1)).clamp_max(columns))
 
     @staticmethod
-    def remember(state, bank, memory, read, forget, recall=None):
-        _, points, rows, _, truth, _, _, _ = bank
-        query_slot = STMChunks.most_active_root(state)
-        query = STMChunks.parse_read(state[STMChunks.BUFFER], query_slot.clamp_min(0))
-        recall_gate = torch.zeros_like(read) if recall is None else recall & (query_slot >= 0)
-        memory, best, hit = prime_memory(query.detach(), bank, memory,
-                                         read & (query_slot >= 0), forget & (query_slot >= 0),
-                                         recall=recall_gate)
-        row, evidence = rows[best], truth[best]
-        state, slot = STMChunks.deposit(state, points[best], hit,
-            row=row, truth=evidence, perception=evidence,
-            activation=evidence.amax(-1), replace_lowest_recency=True)
-        hit = hit & (slot >= 0)
-        state = STMChunks.activate(state, slot, hit)
-        return state, hit, row, evidence, memory
-
-    @staticmethod
-    def most_active_root(state):
-        """``[B]``: each row's held vine root with highest ``RECENCY`` (newest tie-break), or ``-1``."""
-        stack = STMChunks.positions(state)
-        C = stack.shape[1]
-        on_vine = stack >= 0
-        rec = state[STMChunks.RECENCY].masked_fill(~on_vine, float('-inf'))
-        max_rec = rec.amax(dim=-1, keepdim=True)
-        is_max = on_vine & (state[STMChunks.RECENCY] >= max_rec)
-        # Smaller stack position is newer (position 0 is the end).
-        tie_stack = torch.where(is_max, stack, C + 1)
-        return torch.where(on_vine.any(-1), tie_stack.argmin(dim=-1), -1)
-
-    @staticmethod
-    def activate(state, slot, gate, decay: float = 0.125):
-        """Unified enqueue/activate transition: decay all held activations on
-        gated rows and set ``slot``'s ``RECENCY`` to ``1.0`` without moving slots."""
-        if len(state) <= STMChunks.RECENCY:
-            return state
-        g = gate.reshape(-1).bool() & (slot >= 0)
-        state = STMChunks.tick_decay(state, g, decay=decay)
-        rec = state[STMChunks.RECENCY]
-        result = list(state)
-        result[STMChunks.RECENCY] = STMChunks.write(
-            rec, slot.clamp_min(0), torch.ones_like(rec[:, 0]), g)
-        return tuple(result)
-
-    @staticmethod
     def dequeue(state, gate):
         """Each gated row's root, the oldest entry, is removed with what is
         under it: ``dequeue`` compiles/retires it, ``act`` and ``apply`` remove it
         after using it. The entry after it is the root."""
-        root = STMChunks.root(state)
-        slots = torch.arange(state[STMChunks.ROWS].shape[1], device=root.device)[None]
-        return STMChunks.clear(state, (gate.reshape(-1).bool() & (root >= 0))[:, None] & (slots == root[:, None]))
+        root = ParseFrontier.root(state)
+        slots = torch.arange(state[ParseFrontier.ROWS].shape[1], device=root.device)[None]
+        return ParseFrontier.clear(state, (gate.reshape(-1).bool() & (root >= 0))[:, None] & (slots == root[:, None]))
 
     @staticmethod
     def split(state, gate, left, right, binary):
@@ -904,63 +821,63 @@ class STMChunks:
         kept). A row with no root, or with no room for the parts (a binary
         split on a full vine, or too few places free once the root is gone),
         is unchanged. The values keep their gradient."""
-        root = STMChunks.root(state)
+        root = ParseFrontier.root(state)
         binary = binary.reshape(-1).bool()
-        slots = torch.arange(state[STMChunks.ROWS].shape[1], device=root.device)[None]
+        slots = torch.arange(state[ParseFrontier.ROWS].shape[1], device=root.device)[None]
         at = (root >= 0)[:, None] & (slots == root[:, None])
         parts = 1 + binary.long()
-        free = (~STMChunks.held(state) | STMChunks.released(state, at)).sum(-1)
+        free = (~ParseFrontier.held(state) | ParseFrontier.released(state, at)).sum(-1)
         live = (gate.reshape(-1).bool() & (root >= 0) & (free >= parts)
-                & (~binary | (state[STMChunks.DEPTH] < STMChunks.entries(state))))
-        split_state = STMChunks.gather(state[STMChunks.STATE], root.clamp_min(0))
-        state = STMChunks.clear(state, at & live[:, None])
+                & (~binary | (state[ParseFrontier.DEPTH] < ParseFrontier.entries(state))))
+        split_state = ParseFrontier.gather(state[ParseFrontier.STATE], root.clamp_min(0))
+        state = ParseFrontier.clear(state, at & live[:, None])
         made = []
         # Each part is allocated at the end of the vine, so that the second
         # allocation cannot take the first's place; then the parts move to
         # the head, preserving the split root's ``.state``.
         for take, value in ((live, left), (live & binary, right)):
-            depth = state[STMChunks.DEPTH]
-            state, node = STMChunks.allocate_chunk(state, take)
+            depth = state[ParseFrontier.DEPTH]
+            state, node = ParseFrontier.allocate_chunk(state, take)
             result = list(state)
-            result[STMChunks.ROOTS] = STMChunks.write(STMChunks.vine(state), depth, node, take)
+            result[ParseFrontier.ROOTS] = ParseFrontier.write(ParseFrontier.vine(state), depth, node, take)
             from Intensions import Intension, collapse_edge
             if isinstance(value, Intension):
                 # Binary inverses return graph coordinates, which may be signed.
                 point = torch.where(binary[:, None], value.pos, collapse_edge(value))
-                members = {STMChunks.BUFFER: point.to(state[STMChunks.BUFFER]),
-                           STMChunks.INTENSION: value.packed().to(state[STMChunks.INTENSION])}
+                members = {ParseFrontier.BUFFER: point.to(state[ParseFrontier.BUFFER]),
+                           ParseFrontier.INTENSION: value.packed().to(state[ParseFrontier.INTENSION])}
             else:
-                members = {STMChunks.BUFFER: value.to(state[STMChunks.BUFFER])}
-            result = STMChunks.put(result, node, members, take)
-            result[STMChunks.STATE] = STMChunks.write(result[STMChunks.STATE], node, split_state, take)
-            result[STMChunks.DEPTH] = depth + take.long()
+                members = {ParseFrontier.BUFFER: value.to(state[ParseFrontier.BUFFER])}
+            result = ParseFrontier.put(result, node, members, take)
+            result[ParseFrontier.STATE] = ParseFrontier.write(result[ParseFrontier.STATE], node, split_state, take)
+            result[ParseFrontier.DEPTH] = depth + take.long()
             state = tuple(result)
             made.append(node)
         first, second = made
-        roots = STMChunks.vine(state)
+        roots = ParseFrontier.vine(state)
         pos = torch.arange(roots.shape[1], device=root.device)[None]
         source = (pos - parts[:, None]).clamp_min(0)
         ordered = torch.where(pos == 0, first[:, None],
                               torch.where((pos == 1) & binary[:, None], second[:, None],
                                           roots.gather(1, source)))
-        valid = live[:, None] & (pos < state[STMChunks.DEPTH][:, None])
-        state = STMChunks.with_roots(state, torch.where(valid, ordered, roots))
-        return STMChunks.read(state, torch.stack((first, second), -1), torch.stack((live, live & binary), -1))
+        valid = live[:, None] & (pos < state[ParseFrontier.DEPTH][:, None])
+        state = ParseFrontier.with_roots(state, torch.where(valid, ordered, roots))
+        return ParseFrontier.read(state, torch.stack((first, second), -1), torch.stack((live, live & binary), -1))
 
     @staticmethod
     def binary_roots(state):
         """All live binary subtrees, including those below a vine root."""
-        return STMChunks.held(state) & (state[STMChunks.CHILDREN][..., 1] >= 0)
+        return ParseFrontier.held(state) & (state[ParseFrontier.CHILDREN][..., 1] >= 0)
 
     @staticmethod
     def swap_node(state, query):
         """The node a swap acts on, ``[B]`` (``-1`` none): of the held nodes a
         binary rule made, the one whose value best matches ``query`` ``[B, D]``,
         a score for each node as the bind menu scores chunks."""
-        value = state[STMChunks.BUFFER]
+        value = state[ParseFrontier.BUFFER]
         width = min(value.shape[-1], query.shape[-1])
         score = (value[..., :width] * query[:, None, :width].to(value)).sum(-1)
-        binary = STMChunks.binary_roots(state)
+        binary = ParseFrontier.binary_roots(state)
         score = score.detach().masked_fill(~binary, -torch.inf)
         return torch.where(binary.any(-1), score.argmax(-1), -1)
 
@@ -968,12 +885,12 @@ class STMChunks:
     @staticmethod
     def locate(state, where, *, band=WHERE):
         """Resolve an occupied chunk by an exact where or when band."""
-        if band not in (STMChunks.WHERE, STMChunks.WHEN):
+        if band not in (ParseFrontier.WHERE, ParseFrontier.WHEN):
             raise ValueError('chunk lookup requires the WHERE or WHEN band')
         where = (where.to(state[band]) if torch.is_tensor(where) else
                  torch.as_tensor(where, device=state[band].device, dtype=state[band].dtype))
         where = where.expand(state[band].shape[0], state[band].shape[-1])
-        match = (state[band] == where[:, None]).all(-1) & (state[STMChunks.READ] > 0)
+        match = (state[band] == where[:, None]).all(-1) & (state[ParseFrontier.READ] > 0)
         return torch.where(match.any(-1), match.long().argmax(-1), -1)
 
 
@@ -995,28 +912,28 @@ class STMChunks:
     @staticmethod
     def at(state, position=0):
         """The node at a newest-first vine position (0 the end); -1 when absent."""
-        depth = state[STMChunks.DEPTH]
+        depth = state[ParseFrontier.DEPTH]
         if isinstance(position, int):
             place = depth - (1 + position)
         elif torch.is_tensor(position) and position.device == depth.device:
             place = depth - 1 - position
         else:
             place = depth - 1 - torch.as_tensor(position, device=depth.device)
-        roots = STMChunks.vine(state)
+        roots = ParseFrontier.vine(state)
         idx = roots.gather(1, place.clamp(0, roots.shape[1]-1)[:, None])[:, 0]
         return torch.where((place >= 0) & (place < roots.shape[1]), idx, -1)
 
     @staticmethod
     def stack_indices(state):
         """Active symbols from the application end, padded with -1."""
-        roots = STMChunks.vine(state)
-        place = state[STMChunks.DEPTH][:, None] - 1 - index_range(roots.shape[1], roots.device)[None]
+        roots = ParseFrontier.vine(state)
+        place = state[ParseFrontier.DEPTH][:, None] - 1 - index_range(roots.shape[1], roots.device)[None]
         return torch.where(place >= 0, roots.gather(1, place.clamp_min(0)), -1)
 
     @staticmethod
     def scope(state):
         """Newest-first clause view of the physical nodes, padded for the chooser."""
-        C = STMChunks
+        C = ParseFrontier
         ids = C.stack_indices(state)
         bank = state[C.SCOPE]
         ids = torch.nn.functional.pad(ids, (0, bank.size(1) - ids.size(1)), value=-1)
@@ -1027,7 +944,7 @@ class STMChunks:
     @staticmethod
     def set_head_scope(state, value, gate):
         """A deposit or a reduction initializes only its newly allocated root."""
-        C = STMChunks
+        C = ParseFrontier
         out = list(state)
         out[C.SCOPE] = C.write(state[C.SCOPE], C.at(state), value, gate)
         return tuple(out)
@@ -1035,7 +952,7 @@ class STMChunks:
     @staticmethod
     def with_scope(state, scope):
         """Scatter only roots. Internal operands retain their original provenance."""
-        C = STMChunks
+        C = ParseFrontier
         out = list(state)
         bank = state[C.SCOPE]
         ids = C.stack_indices(state)
@@ -1047,13 +964,13 @@ class STMChunks:
 
     @staticmethod
     def push_head(state, word, gate):
-        index = STMChunks.at(state)
+        index = ParseFrontier.at(state)
         if not torch.is_tensor(word) or word.device != index.device:
             word = torch.as_tensor(word, device=index.device)
         word = word.expand_as(index)
         head = torch.stack((torch.full_like(index, OCCURRENCE), word), -1)
         result = list(state)
-        result[STMChunks.HEADS] = STMChunks.write(state[STMChunks.HEADS], index, head, gate.reshape(-1))
+        result[ParseFrontier.HEADS] = ParseFrontier.write(state[ParseFrontier.HEADS], index, head, gate.reshape(-1))
         return tuple(result)
 
     @staticmethod
@@ -1066,12 +983,12 @@ class STMChunks:
         seen = events[..., 0] >= 0
         first = committed & ~seen.gather(1, position[:, None]).squeeze(1)
         stamp = torch.stack((order.amax(-1) + 1, seen.sum(-1), depth), -1)
-        return STMChunks.write(events, position, stamp, first)
+        return ParseFrontier.write(events, position, stamp, first)
 
     @staticmethod
     def stamp_head(state, position, column, applied, active, order):
         """A swap advances the clock without allocating a relation."""
-        C = STMChunks
+        C = ParseFrontier
         col = column.expand_as(applied)
         order = C.write(order, col, order.amax(-1) + 1, applied)
         head = torch.stack((torch.full_like(col, RELATION), 2 * col + 1), -1)
@@ -1081,14 +998,14 @@ class STMChunks:
 
     @staticmethod
     def parse_roots(state):
-        ids = STMChunks.vine(state)
-        heads = STMChunks.gather(state[STMChunks.HEADS], ids.clamp_min(0))
+        ids = ParseFrontier.vine(state)
+        heads = ParseFrontier.gather(state[ParseFrontier.HEADS], ids.clamp_min(0))
         return torch.where((ids >= 0)[..., None], heads, 0)
 
     @staticmethod
     def pairs(state, width):
         """Project the final physical links once, including swaps and shared operands."""
-        C = STMChunks
+        C = ParseFrontier
         heads, links, op = state[C.HEADS], state[C.CHILDREN], state[C.OPERATOR]
         left = C.gather(heads, links[..., 0].clamp_min(0))
         right = C.gather(heads, links[..., 1].clamp_min(0))
@@ -1108,8 +1025,8 @@ class STMChunks:
         """A newest-first vine view ``[B, stmCapacity, ...]`` laid on the
         tree's places ``[B, C, ...]``: each position's value at its node,
         zero at every node off the vine."""
-        indices = STMChunks.stack_indices(state)
-        B, C = state[STMChunks.ROWS].shape
+        indices = ParseFrontier.stack_indices(state)
+        B, C = state[ParseFrontier.ROWS].shape
         out = positional.new_zeros(B, C + 1, *positional.shape[2:])
         target = torch.where(indices >= 0, indices, C)
         target = target.reshape(*target.shape, *([1] * (positional.ndim - 2))).expand_as(positional)
@@ -1118,51 +1035,51 @@ class STMChunks:
     @staticmethod
     def stack_view_with_indices(state, *, orders=None):
         """Return ``(stack_view, stack_indices)`` while computing stack indices once."""
-        indices = STMChunks.stack_indices(state)
+        indices = ParseFrontier.stack_indices(state)
         result = []
         # Keep the six-field read interface used by the chooser and checkpoints.
         # The grammar reads the same live order as the conceptual operand.
         if orders is None:
-            orders = STMChunks.orders(state)
+            orders = ParseFrontier.orders(state)
         for field, value in enumerate((*state[:2], orders, orders, *state[4:6])):
-            if field == STMChunks.DEPTH:
+            if field == ParseFrontier.DEPTH:
                 result.append(value)
                 continue
-            member = STMChunks.gather(value, indices.clamp_min(0))
+            member = ParseFrontier.gather(value, indices.clamp_min(0))
             mask = (indices >= 0).reshape(*indices.shape, *([1]*(value.ndim-2)))
-            result.append(torch.where(mask, member, -1 if field in (2, 3, STMChunks.ROWS) else 0))
+            result.append(torch.where(mask, member, -1 if field in (2, 3, ParseFrontier.ROWS) else 0))
         return tuple(result), indices
 
     @staticmethod
     def buffer_stack_view(state):
-        """A read-only positional view of only ``STMChunks.BUFFER``."""
-        indices = STMChunks.stack_indices(state)
-        value = state[STMChunks.BUFFER]
-        member = STMChunks.gather(value, indices.clamp_min(0))
+        """A read-only positional view of only ``ParseFrontier.BUFFER``."""
+        indices = ParseFrontier.stack_indices(state)
+        value = state[ParseFrontier.BUFFER]
+        member = ParseFrontier.gather(value, indices.clamp_min(0))
         mask = (indices >= 0).reshape(*indices.shape, *([1] * (value.ndim - 2)))
         return torch.where(mask, member, 0)
 
     @staticmethod
     def stack_view(state):
         """A read-only positional view for grammar and legacy stack consumers."""
-        return STMChunks.stack_view_with_indices(state)[0]
+        return ParseFrontier.stack_view_with_indices(state)[0]
 
     @staticmethod
     def parse_table_empty(state, width: int, *, dtype=torch.float32, fill=0):
         """``[B, stmNodes, width]`` parse table indexed by STM tree node slot."""
-        B, C = state[STMChunks.ROWS].shape
-        return state[STMChunks.BUFFER].new_full((B, C, int(width)), fill, dtype=dtype)
+        B, C = state[ParseFrontier.ROWS].shape
+        return state[ParseFrontier.BUFFER].new_full((B, C, int(width)), fill, dtype=dtype)
 
     @staticmethod
     def parse_write(table, physical, values, gate):
         """Write ``values`` ``[B, width]`` at node ``physical`` ``[B]`` where ``gate`` ``[B]``."""
-        return STMChunks.write(table, physical, values.to(table), gate)
+        return ParseFrontier.write(table, physical, values.to(table), gate)
 
     @staticmethod
     def parse_read(table, physical):
         """Gather ``[B, width]`` from node ``physical`` ``[B]`` (zeros where ``physical < 0``)."""
         valid = physical >= 0
-        gathered = STMChunks.gather(table, physical.clamp_min(0)[:, None])[:, 0]
+        gathered = ParseFrontier.gather(table, physical.clamp_min(0)[:, None])[:, 0]
         return torch.where(valid.reshape(-1, *([1] * (gathered.ndim - 1))), gathered, 0)
 
 
@@ -1183,16 +1100,16 @@ class STMChunks:
         references (REFS); a position with no entry is all zeros. The
         depth closes it."""
         state = tuple(value.detach() for value in state)
-        view, indices = STMChunks.stack_view_with_indices(state)
+        view, indices = ParseFrontier.stack_view_with_indices(state)
         present = indices >= 0
-        kinds = STMChunks.gather(state[STMChunks.REFS][..., 0], indices.clamp_min(0))      # [B, C, 2]
+        kinds = ParseFrontier.gather(state[ParseFrontier.REFS][..., 0], indices.clamp_min(0))      # [B, C, 2]
         kinds = torch.where(present[..., None], kinds, 0)
-        buffer = view[STMChunks.BUFFER]
+        buffer = view[ParseFrontier.BUFFER]
         scalars = torch.stack((present.to(buffer), (view[2] + 1).to(buffer),
-                               (view[3] + 1).to(buffer), view[STMChunks.ACTIVATIONS].to(buffer),
+                               (view[3] + 1).to(buffer), view[ParseFrontier.ACTIVATIONS].to(buffer),
                                *kinds.to(buffer).unbind(-1)), -1)
         entries = torch.cat((buffer, scalars), -1).flatten(1)
-        return torch.cat((entries, view[STMChunks.DEPTH].to(buffer)[:, None]), -1)
+        return torch.cat((entries, view[ParseFrontier.DEPTH].to(buffer)[:, None]), -1)
 
 
     @staticmethod
@@ -1203,7 +1120,7 @@ class STMChunks:
 
     @staticmethod
     def write(value, indices, member, gate):
-        mask = STMChunks.seat(value.shape[1], indices, gate)
+        mask = ParseFrontier.seat(value.shape[1], indices, gate)
         return torch.where(mask.reshape(*mask.shape, *([1]*(value.ndim-2))), member[:, None], value)
 
     @staticmethod
@@ -1212,18 +1129,18 @@ class STMChunks:
         from Intensions import Intension, positive, collapse_edge
         state = list(state)
         members = dict(members)
-        if STMChunks.INTENSION in members:
-            if STMChunks.BUFFER not in members:
-                members[STMChunks.BUFFER] = collapse_edge(Intension.from_packed(members[STMChunks.INTENSION]))
-        elif STMChunks.BUFFER in members:
-            buf = members[STMChunks.BUFFER]
+        if ParseFrontier.INTENSION in members:
+            if ParseFrontier.BUFFER not in members:
+                members[ParseFrontier.BUFFER] = collapse_edge(Intension.from_packed(members[ParseFrontier.INTENSION]))
+        elif ParseFrontier.BUFFER in members:
+            buf = members[ParseFrontier.BUFFER]
             if isinstance(buf, Intension):
-                members[STMChunks.INTENSION] = buf.packed()
-                members[STMChunks.BUFFER] = collapse_edge(buf)
+                members[ParseFrontier.INTENSION] = buf.packed()
+                members[ParseFrontier.BUFFER] = collapse_edge(buf)
             else:
-                members[STMChunks.INTENSION] = torch.stack((buf, torch.zeros_like(buf)), -1)
+                members[ParseFrontier.INTENSION] = torch.stack((buf, torch.zeros_like(buf)), -1)
         if members:
-            mask = STMChunks.seat(state[STMChunks.ROWS].shape[1], indices, gate)
+            mask = ParseFrontier.seat(state[ParseFrontier.ROWS].shape[1], indices, gate)
             for field, member in members.items():
                 value = state[field]
                 state[field] = torch.where(mask.reshape(*mask.shape, *([1]*(value.ndim-2))), member[:, None], value)
@@ -1234,30 +1151,30 @@ class STMChunks:
     def under(state, mask):
         """All descendants including the starting nodes, following both edges."""
         from TemporaryPools import BindSymbolLinks
-        return BindSymbolLinks.reachable(state[STMChunks.CHILDREN], mask)
+        return BindSymbolLinks.reachable(state[ParseFrontier.CHILDREN], mask)
 
     @staticmethod
     def released(state, mask):
         """A parent or another root can still hold any of the selected nodes."""
         from HostReads import free
         from TemporaryPools import BindSymbolLinks
-        starts = STMChunks.root_mask(state) & ~mask
+        starts = ParseFrontier.root_mask(state) & ~mask
         if free(mask):
-            return STMChunks.under(state, mask) & ~STMChunks.under(state, starts)
-        closure = BindSymbolLinks.closure(state[STMChunks.CHILDREN])
+            return ParseFrontier.under(state, mask) & ~ParseFrontier.under(state, starts)
+        closure = BindSymbolLinks.closure(state[ParseFrontier.CHILDREN])
         return BindSymbolLinks.below(closure, mask) & ~BindSymbolLinks.below(closure, starts)
 
     @staticmethod
     def clear(state, mask):
         """Release roots and reclaim only nodes with no remaining owner."""
-        roots = STMChunks.vine(state)
+        roots = ParseFrontier.vine(state)
         kept = (roots >= 0) & ~mask.gather(1, roots.clamp_min(0))
         # Stable compaction. Discarded entries all write the spare column.
         K = roots.shape[1]
         dst = torch.where(kept, kept.long().cumsum(1) - 1, K)
         compact = roots.new_full((len(roots), K + 1), -1).scatter(1, dst, roots)
-        result = STMChunks._initialize_nodes(state, STMChunks.released(state, mask))
-        return STMChunks.with_roots(result, compact[:, :K])
+        result = ParseFrontier._initialize_nodes(state, ParseFrontier.released(state, mask))
+        return ParseFrontier.with_roots(result, compact[:, :K])
 
     @staticmethod
     def _initialize_nodes(state, mask, members=None):
@@ -1265,14 +1182,14 @@ class STMChunks:
         result = list(state)
         masks = {}
         for field, value in enumerate(state):
-            if field in STMChunks._ROW_FIELDS:
+            if field in ParseFrontier._ROW_FIELDS:
                 continue
             ndim = value.ndim
             selected = masks.get(ndim)
             if selected is None:
                 selected = masks[ndim] = mask.reshape(*mask.shape, *([1] * (ndim - 2)))
-            fill = -1 if field in STMChunks._MINUS else 0
-            if field == STMChunks.SCOPE:
+            fill = -1 if field in ParseFrontier._MINUS else 0
+            if field == ParseFrontier.SCOPE:
                 fill = -(torch.arange(value.size(-1), device=value.device) == 1).long()
             if members is not None and field in members:
                 fill = members[field][:, None]
@@ -1283,9 +1200,9 @@ class STMChunks:
     def allocate_chunk(state, gate):
         """Reserve one free pass-through seat without disturbing live edges."""
         from TemporaryPools import BindSymbolLinks
-        index = BindSymbolLinks.reserve_tree(STMChunks.held(state), state[STMChunks.READ], gate)
-        mask = torch.arange(state[STMChunks.BUFFER].shape[1], device=index.device)[None] == index[:, None]
-        return STMChunks._initialize_nodes(state, mask), index
+        index = BindSymbolLinks.reserve_tree(ParseFrontier.held(state), state[ParseFrontier.READ], gate)
+        mask = torch.arange(state[ParseFrontier.BUFFER].shape[1], device=index.device)[None] == index[:, None]
+        return ParseFrontier._initialize_nodes(state, mask), index
 
     @staticmethod
     def read(state, indices, gate=None, *, count=None):
@@ -1297,11 +1214,11 @@ class STMChunks:
             gate = torch.ones_like(indices, dtype=torch.bool)
         elif gate.ndim == 1:
             gate = gate[:, None]
-        count = state[STMChunks.READ].amax(-1)+1 if count is None else torch.as_tensor(count, device=indices.device).expand(indices.shape[0])
-        positions = index_range(state[STMChunks.ROWS].shape[1], device=indices.device)[None, :, None]
+        count = state[ParseFrontier.READ].amax(-1)+1 if count is None else torch.as_tensor(count, device=indices.device).expand(indices.shape[0])
+        positions = index_range(state[ParseFrontier.ROWS].shape[1], device=indices.device)[None, :, None]
         touched = ((positions == indices[:, None]) & gate[:, None] & (indices[:, None] >= 0)).any(-1)
         result = list(state)
-        result[STMChunks.READ] = torch.where(touched, count[:, None], state[STMChunks.READ])
+        result[ParseFrontier.READ] = torch.where(touched, count[:, None], state[ParseFrontier.READ])
         return tuple(result)
 
 
@@ -1309,9 +1226,9 @@ class STMChunks:
     def deposit(state, value, gate, *, order=None, grammar_order=None, row=None,
                 activation=None, refs=None, identity=None, timeline=None,
                 where=None, when=None, truth=None, count=None, named=False,
-                perception=None, attention=None, node_state=None, replace_lowest_recency=False,
+                perception=None, attention=None, node_state=None, replace_oldest=False,
                 region=None, percepts=None, percept_activity=None):
-        """Push one arrival at the end of the vine; optionally replace lowest-recency root when full."""
+        """Push one arrival at the end of the vine; optionally replace the oldest syntax root when full."""
         from Intensions import Intension, collapse_edge
         if isinstance(value, Intension):
             pair_packed = value.packed()
@@ -1319,25 +1236,25 @@ class STMChunks:
         else:
             pair_packed = torch.stack((value, torch.zeros_like(value)), -1)
         gate_b = gate.reshape(-1).bool()
-        if replace_lowest_recency and len(state) > STMChunks.RECENCY:
-            need_evict = gate_b & ~STMChunks.room(state) & (state[STMChunks.DEPTH] > 0)
-            victim = STMChunks.lowest_recency_root(state)
-            slots = torch.arange(state[STMChunks.ROWS].shape[1], device=victim.device)[None]
+        if replace_oldest:
+            need_evict = gate_b & ~ParseFrontier.room(state) & (state[ParseFrontier.DEPTH] > 0)
+            victim = ParseFrontier.root(state)
+            slots = torch.arange(state[ParseFrontier.ROWS].shape[1], device=victim.device)[None]
             evict_mask = (need_evict & (victim >= 0))[:, None] & (slots == victim[:, None])
-            state = STMChunks.clear(state, evict_mask)
+            state = ParseFrontier.clear(state, evict_mask)
         from TemporaryPools import BindSymbolLinks
         # reserve_tree already checks physical space. Only the vine limit
         # is independent of its ownership scan.
-        depth = state[STMChunks.DEPTH]
-        index = BindSymbolLinks.reserve_tree(STMChunks.held(state), state[STMChunks.READ],
-                                             gate_b & (depth < STMChunks.entries(state)))
+        depth = state[ParseFrontier.DEPTH]
+        index = BindSymbolLinks.reserve_tree(ParseFrontier.held(state), state[ParseFrontier.READ],
+                                             gate_b & (depth < ParseFrontier.entries(state)))
         active = index >= 0
         b = value.shape[0]
-        defaults = {STMChunks.BUFFER:value, STMChunks.INTENSION:pair_packed, STMChunks.ROWS:row,
-                    STMChunks.ACTIVATIONS:activation, STMChunks.REFS:refs, STMChunks.IDENTITY:identity,
-                    STMChunks.TIMELINE:timeline, STMChunks.WHERE:where, STMChunks.WHEN:when, STMChunks.TRUTH:perception if truth is None else truth,
-                    STMChunks.STATE:node_state, STMChunks.REGION:region,
-                    STMChunks.PERCEPTS:percepts, STMChunks.PERCEPT_ACTIVITY:percept_activity}
+        defaults = {ParseFrontier.BUFFER:value, ParseFrontier.INTENSION:pair_packed, ParseFrontier.ROWS:row,
+                    ParseFrontier.ACTIVATIONS:activation, ParseFrontier.REFS:refs, ParseFrontier.IDENTITY:identity,
+                    ParseFrontier.TIMELINE:timeline, ParseFrontier.WHERE:where, ParseFrontier.WHEN:when, ParseFrontier.TRUTH:perception if truth is None else truth,
+                    ParseFrontier.STATE:node_state, ParseFrontier.REGION:region,
+                    ParseFrontier.PERCEPTS:percepts, ParseFrontier.PERCEPT_ACTIVITY:percept_activity}
         members = {field: (member.to(state[field]) if torch.is_tensor(member) else
                            torch.as_tensor(member, device=state[field].device, dtype=state[field].dtype)
                            ).expand(b, *state[field].shape[2:])
@@ -1346,19 +1263,17 @@ class STMChunks:
             from FieldLogic import node_state as evidence_state
             perceived = (value.new_zeros(b, 2) if perception is None else
                          torch.as_tensor(perception, device=value.device, dtype=value.dtype).expand(b, 2))
-            members[STMChunks.STATE] = evidence_state(perceived, attention)
-        members[STMChunks.NAMED] = torch.full_like(index, int(named))
-        if len(state) > STMChunks.RECENCY:
-            members[STMChunks.RECENCY] = torch.ones_like(index, dtype=state[STMChunks.RECENCY].dtype)
-        members[STMChunks.READ] = (state[STMChunks.READ].amax(-1) + 1 if count is None else
+            members[ParseFrontier.STATE] = evidence_state(perceived, attention)
+        members[ParseFrontier.NAMED] = torch.full_like(index, int(named))
+        members[ParseFrontier.READ] = (state[ParseFrontier.READ].amax(-1) + 1 if count is None else
                                    torch.as_tensor(count, device=index.device).expand_as(index))
-        mask = index_range(state[STMChunks.ROWS].size(1), device=index.device)[None] == index[:, None]
-        result = list(STMChunks._initialize_nodes(state, mask, members))
-        result[STMChunks.ROOTS] = STMChunks.write(STMChunks.vine(state), depth, index, active)
-        result[STMChunks.DEPTH] = depth + active.long()
+        mask = index_range(state[ParseFrontier.ROWS].size(1), device=index.device)[None] == index[:, None]
+        result = list(ParseFrontier._initialize_nodes(state, mask, members))
+        result[ParseFrontier.ROOTS] = ParseFrontier.write(ParseFrontier.vine(state), depth, index, active)
+        result[ParseFrontier.DEPTH] = depth + active.long()
         # The captured loop must own the remaining two row fields too.
-        result[STMChunks.BLOCK_ENDS] = state[STMChunks.BLOCK_ENDS].clone()
-        result[STMChunks.RESERVED] = state[STMChunks.RESERVED].clone()
+        result[ParseFrontier.BLOCK_ENDS] = state[ParseFrontier.BLOCK_ENDS].clone()
+        result[ParseFrontier.RESERVED] = state[ParseFrontier.RESERVED].clone()
         return tuple(result), index
 
     @staticmethod
@@ -1372,17 +1287,17 @@ class STMChunks:
         none)."""
         live = gate.reshape(-1).bool() & (slot >= 0)
         state = list(state)
-        state[STMChunks.PERCEPTS] = STMChunks.write(state[STMChunks.PERCEPTS], slot,
-            percepts.to(state[STMChunks.PERCEPTS]), live)
-        state[STMChunks.PERCEPT_ACTIVITY] = STMChunks.write(state[STMChunks.PERCEPT_ACTIVITY], slot,
-            activity.to(state[STMChunks.PERCEPT_ACTIVITY]), live)
+        state[ParseFrontier.PERCEPTS] = ParseFrontier.write(state[ParseFrontier.PERCEPTS], slot,
+            percepts.to(state[ParseFrontier.PERCEPTS]), live)
+        state[ParseFrontier.PERCEPT_ACTIVITY] = ParseFrontier.write(state[ParseFrontier.PERCEPT_ACTIVITY], slot,
+            activity.to(state[ParseFrontier.PERCEPT_ACTIVITY]), live)
         return tuple(state), torch.where(live, slot, -1)
 
     @staticmethod
     def response_layout(state, width):
         """Resize sentence-local responses without changing the STM node axis."""
         out = list(state)
-        for field, fill in ((STMChunks.PERCEPTS, -1), (STMChunks.PERCEPT_ACTIVITY, 0)):
+        for field, fill in ((ParseFrontier.PERCEPTS, -1), (ParseFrontier.PERCEPT_ACTIVITY, 0)):
             old = state[field]
             if old.size(-1) < width:
                 out[field] = torch.nn.functional.pad(old, (0, width - old.size(-1)), value=fill)
@@ -1393,11 +1308,11 @@ class STMChunks:
     @staticmethod
     def restore_responses(before, after, present):
         """A narrower bank must not truncate responses in lanes without input."""
-        old = before[STMChunks.PERCEPTS].size(-1)
-        if old <= after[STMChunks.PERCEPTS].size(-1):
+        old = before[ParseFrontier.PERCEPTS].size(-1)
+        if old <= after[ParseFrontier.PERCEPTS].size(-1):
             return after
-        out = list(STMChunks.response_layout(after, old))
-        for field in (STMChunks.PERCEPTS, STMChunks.PERCEPT_ACTIVITY):
+        out = list(ParseFrontier.response_layout(after, old))
+        for field in (ParseFrontier.PERCEPTS, ParseFrontier.PERCEPT_ACTIVITY):
             out[field] = torch.where(present[:, None, None], out[field], before[field])
         return tuple(out)
 
@@ -1407,9 +1322,9 @@ class STMChunks:
         last sentence's pushes kept go; they are of another bank."""
         gate = gate.reshape(-1).bool()
         state = list(state)
-        state[STMChunks.PERCEPTS] = torch.where(gate[:, None, None], -1, state[STMChunks.PERCEPTS])
-        state[STMChunks.PERCEPT_ACTIVITY] = torch.where(
-            gate[:, None, None], 0., state[STMChunks.PERCEPT_ACTIVITY])
+        state[ParseFrontier.PERCEPTS] = torch.where(gate[:, None, None], -1, state[ParseFrontier.PERCEPTS])
+        state[ParseFrontier.PERCEPT_ACTIVITY] = torch.where(
+            gate[:, None, None], 0., state[ParseFrontier.PERCEPT_ACTIVITY])
         return tuple(state)
 
     @staticmethod
@@ -1420,32 +1335,32 @@ class STMChunks:
         that an arrival takes, is cleared, and its percepts with it.
         ``only`` ``[B, C]`` bool: the nodes read (every node where not
         given)."""
-        percepts = state[STMChunks.PERCEPTS]
+        percepts = state[ParseFrontier.PERCEPTS]
         held = (percepts >= 0).any(-1)
         if only is not None:
             held = held & only
-        activity = state[STMChunks.PERCEPT_ACTIVITY] * (percepts >= 0)
-        where = state[STMChunks.WHERE] * held[..., None]
+        activity = state[ParseFrontier.PERCEPT_ACTIVITY] * (percepts >= 0)
+        where = state[ParseFrontier.WHERE] * held[..., None]
         # The chunks that hold percepts, side by side: the readings do not
         # grow with the pool. At most two for each entry of the vine, the
         # first by place.
         C = held.shape[1]
-        columns = min(C, STMChunks.nodes(STMChunks.entries(state)))
+        columns = min(C, ParseFrontier.nodes(ParseFrontier.entries(state)))
         slots = torch.arange(C, device=held.device)[None].expand_as(held)
         nodes = torch.where(held, slots, C).sort(-1).values[:, :columns]
         present = nodes < C
         nodes = nodes.clamp_max(C - 1)
-        return (torch.where(present[..., None], STMChunks.gather(percepts, nodes), -1),
-                STMChunks.gather(activity, nodes) * present[..., None],
-                STMChunks.gather(where, nodes) * present[..., None])
+        return (torch.where(present[..., None], ParseFrontier.gather(percepts, nodes), -1),
+                ParseFrontier.gather(activity, nodes) * present[..., None],
+                ParseFrontier.gather(where, nodes) * present[..., None])
 
     @staticmethod
     def resolve_top_reference(state, value, row, order, activation, gate):
-        index = STMChunks.at(state)
+        index = ParseFrontier.at(state)
         gate = gate.reshape(-1).bool() & (index >= 0) & (row.reshape(-1) >= 0)
         result = list(state)
-        result = STMChunks.put(result, index, {STMChunks.BUFFER: value, STMChunks.ROWS: row,
-            STMChunks.RULE: torch.full_like(row, -1), STMChunks.ACTIVATIONS: activation}, gate)
+        result = ParseFrontier.put(result, index, {ParseFrontier.BUFFER: value, ParseFrontier.ROWS: row,
+            ParseFrontier.RULE: torch.full_like(row, -1), ParseFrontier.ACTIVATIONS: activation}, gate)
         return tuple(result)
 
 
@@ -1456,25 +1371,25 @@ class STMChunks:
         # incoming edge and is already in held, including shared children.
         # No surviving root in that lane can keep one of them alive.
         lanes = gate.reshape(-1, 1).bool()
-        result = STMChunks._initialize_nodes(state, lanes & STMChunks.held(state))
-        return STMChunks.with_roots(result, STMChunks.vine(state).masked_fill(lanes, -1))
+        result = ParseFrontier._initialize_nodes(state, lanes & ParseFrontier.held(state))
+        return ParseFrontier.with_roots(result, ParseFrontier.vine(state).masked_fill(lanes, -1))
 
 
     @staticmethod
     def keep_close(state, gate, *, refs, value=None, when=None):
         """The kept close: the end of the vine becomes the tree's one node, its
         idea, and every other node is cleared."""
-        top = STMChunks.at(state)
+        top = ParseFrontier.at(state)
         active = gate.reshape(-1).bool() & (top >= 0)
-        positions = torch.arange(state[STMChunks.ROWS].shape[1], device=top.device)[None]
+        positions = torch.arange(state[ParseFrontier.ROWS].shape[1], device=top.device)[None]
         # The surviving idea no longer owns its operand edges.
         cut = list(state)
-        cut[STMChunks.CHILDREN] = STMChunks.write(
-            state[STMChunks.CHILDREN], top, top.new_full((len(top), 2), -1), active)
-        result = list(STMChunks.clear(tuple(cut), active[:, None] & STMChunks.held(state) & (positions != top[:, None])))
-        result = STMChunks.put(result, top, {field: member for field, member in
-            ((STMChunks.REFS,refs), (STMChunks.BUFFER,value), (STMChunks.WHEN,when)) if member is not None}, active)
-        return STMChunks.read(tuple(result), top, active)
+        cut[ParseFrontier.CHILDREN] = ParseFrontier.write(
+            state[ParseFrontier.CHILDREN], top, top.new_full((len(top), 2), -1), active)
+        result = list(ParseFrontier.clear(tuple(cut), active[:, None] & ParseFrontier.held(state) & (positions != top[:, None])))
+        result = ParseFrontier.put(result, top, {field: member for field, member in
+            ((ParseFrontier.REFS,refs), (ParseFrontier.BUFFER,value), (ParseFrontier.WHEN,when)) if member is not None}, active)
+        return ParseFrontier.read(tuple(result), top, active)
 
 
     @staticmethod
@@ -1482,14 +1397,14 @@ class STMChunks:
         """Locate the named node of the tree that holds an identity and
         timeline (:attr:`NAMED`), one that names the identity first; never
         the node ``exclude`` (the reader itself) where it is given."""
-        match = ((identities[..., None] == state[STMChunks.IDENTITY][:, None])
-                 & (timelines[..., None] == state[STMChunks.TIMELINE][:, None])
-                 & STMChunks.named(state)[:, None] & (identities[..., None] >= 0))
+        match = ((identities[..., None] == state[ParseFrontier.IDENTITY][:, None])
+                 & (timelines[..., None] == state[ParseFrontier.TIMELINE][:, None])
+                 & ParseFrontier.named(state)[:, None] & (identities[..., None] >= 0))
         if exclude is not None:
             slots = torch.arange(match.shape[-1], device=match.device)
             match = match & (slots != exclude[..., None])
-        field = match & ((state[STMChunks.REFS][:,None,:,0,0] == STMChunks.SYMBOL)
-                         | (state[STMChunks.REFS][:,None,:,0,0] == STMChunks.IDENTITY_REF))
+        field = match & ((state[ParseFrontier.REFS][:,None,:,0,0] == ParseFrontier.SYMBOL)
+                         | (state[ParseFrontier.REFS][:,None,:,0,0] == ParseFrontier.IDENTITY_REF))
         match = torch.where(field.any(-1)[...,None],field,match)
         return match.long().argmax(-1), match.any(-1)
 
@@ -1497,16 +1412,16 @@ class STMChunks:
     @staticmethod
     def refresh(state, indices, gate=None, *, witness=False):
         """Read the current value of a bound identity/timeline from the tree."""
-        identities = STMChunks.gather(state[STMChunks.IDENTITY], indices.clamp_min(0))
-        timelines = STMChunks.gather(state[STMChunks.TIMELINE], indices.clamp_min(0))
-        sources, available = STMChunks.identity_sources(state, identities, timelines, exclude=indices)
+        identities = ParseFrontier.gather(state[ParseFrontier.IDENTITY], indices.clamp_min(0))
+        timelines = ParseFrontier.gather(state[ParseFrontier.TIMELINE], indices.clamp_min(0))
+        sources, available = ParseFrontier.identity_sources(state, identities, timelines, exclude=indices)
         available = available & (indices >= 0)
         if gate is not None:
             available &= gate
-        values = torch.where(available[..., None], STMChunks.gather(state[STMChunks.BUFFER], sources),
-                             STMChunks.gather(state[STMChunks.BUFFER], indices.clamp_min(0)))
-        state = STMChunks.read(state, torch.where(available, sources, -1), available)
-        result = STMChunks.read(state, indices, gate), values
+        values = torch.where(available[..., None], ParseFrontier.gather(state[ParseFrontier.BUFFER], sources),
+                             ParseFrontier.gather(state[ParseFrontier.BUFFER], indices.clamp_min(0)))
+        state = ParseFrontier.read(state, torch.where(available, sources, -1), available)
+        result = ParseFrontier.read(state, indices, gate), values
         if witness:
             record = torch.stack((sources, identities, timelines), -1)
             return (*result, torch.where(available[..., None], record, -1))
@@ -1534,17 +1449,17 @@ class STMChunks:
         # The named nodes of the tree, at most two for each entry of the vine
         # (the first by place): the menu does not grow with the pool.
         discourse_places = ids.shape[1]
-        named = STMChunks.named(state) & (state[STMChunks.IDENTITY] >= 0)
+        named = ParseFrontier.named(state) & (state[ParseFrontier.IDENTITY] >= 0)
         C = named.shape[1]
-        columns = min(C, STMChunks.nodes(STMChunks.entries(state)))
+        columns = min(C, ParseFrontier.nodes(ParseFrontier.entries(state)))
         slots = torch.arange(C, device=named.device)[None].expand_as(named)
         nodes = torch.where(named, slots, C).sort(-1).values[:, :columns]
         present = nodes < C
         nodes = nodes.clamp_max(C - 1)
-        values = torch.cat((values, STMChunks.gather(state[STMChunks.BUFFER], nodes).to(mention)), 1)
+        values = torch.cat((values, ParseFrontier.gather(state[ParseFrontier.BUFFER], nodes).to(mention)), 1)
         offered = torch.cat((ids >= 0, present), 1)
-        ids = torch.cat((ids, torch.where(present, state[STMChunks.IDENTITY].gather(1, nodes), -1)), 1)
-        ranks = torch.cat((ranks, torch.where(present, STMChunks.orders(state).gather(1, nodes), -1)), 1)
+        ids = torch.cat((ids, torch.where(present, state[ParseFrontier.IDENTITY].gather(1, nodes), -1)), 1)
+        ranks = torch.cat((ranks, torch.where(present, ParseFrontier.orders(state).gather(1, nodes), -1)), 1)
         own = mention[:, :, None]
         candidates = values[:, None].expand(batch, positions, -1, width)
         available = offered[:, None].expand(batch, positions, -1)
@@ -1599,8 +1514,8 @@ class STMChunks:
                 (choice.kind == 1) & (choice.stack_arity == 1))
         binary = active & (choice.kind == 1) & ~bind
         unary = active & ((choice.kind == 2) | bind)
-        newest, older = STMChunks.at(state), STMChunks.at(state, 1)
-        chosen = torch.where(bind, newest, STMChunks.at(state, choice.position))
+        newest, older = ParseFrontier.at(state), ParseFrontier.at(state, 1)
+        chosen = torch.where(bind, newest, ParseFrontier.at(state, choice.position))
         head = torch.ones_like(newest) if choice.head_role is None else choice.head_role
         source = torch.where(binary, torch.where(head == 2, newest, older), chosen)
         first = torch.where(binary, older, chosen)
@@ -1609,53 +1524,53 @@ class STMChunks:
             from OrderContract import permits
             legal = permits(state, contract, first, torch.where(binary, newest, -1), bind, contracts=contracts)
             binary, unary = binary & legal, unary & legal
-        state, fresh = STMChunks.allocate_chunk(state, (binary & (older >= 0)) | (unary & (chosen >= 0)))
+        state, fresh = ParseFrontier.allocate_chunk(state, (binary & (older >= 0)) | (unary & (chosen >= 0)))
         node = fresh
         binary = binary & (older >= 0) & (fresh >= 0)
         unary = unary & (chosen >= 0) & (fresh >= 0)
         valid = binary | unary
-        state = STMChunks.read(state, torch.stack((newest, first), -1),
+        state = ParseFrontier.read(state, torch.stack((newest, first), -1),
                      torch.stack((valid, valid), -1))
         result = list(state)
         # What this application states itself is written below, once.
-        stated = (STMChunks.CHILDREN, STMChunks.BUFFER, STMChunks.INTENSION, STMChunks.OPERATOR, STMChunks.ROWS,
-                  STMChunks.ACTIVATIONS, STMChunks.RULE, STMChunks.REMEMBERED)
+        stated = (ParseFrontier.CHILDREN, ParseFrontier.BUFFER, ParseFrontier.INTENSION, ParseFrontier.OPERATOR, ParseFrontier.ROWS,
+                  ParseFrontier.ACTIVATIONS, ParseFrontier.RULE, ParseFrontier.REMEMBERED)
         origin = source.clamp_min(0)[:, None]
-        result = STMChunks.put(state, node, {
-            field: STMChunks.gather(value, origin)[:, 0] for field, value in enumerate(state)
-            if field not in STMChunks._ROW_FIELDS and field not in stated
-            and field not in (STMChunks.READ, STMChunks.PERCEPTS, STMChunks.PERCEPT_ACTIVITY)}, valid)
-        if len(state) > STMChunks.REGION:
-            regions = state[STMChunks.REGION]
-            a = STMChunks.gather(regions, older.clamp_min(0))
-            b = STMChunks.gather(regions, newest.clamp_min(0))
+        result = ParseFrontier.put(state, node, {
+            field: ParseFrontier.gather(value, origin)[:, 0] for field, value in enumerate(state)
+            if field not in ParseFrontier._ROW_FIELDS and field not in stated
+            and field not in (ParseFrontier.READ, ParseFrontier.PERCEPTS, ParseFrontier.PERCEPT_ACTIVITY)}, valid)
+        if len(state) > ParseFrontier.REGION:
+            regions = state[ParseFrontier.REGION]
+            a = ParseFrontier.gather(regions, older.clamp_min(0))
+            b = ParseFrontier.gather(regions, newest.clamp_min(0))
             lo = torch.minimum(torch.where(a[:, 1] > a[:, 0], a[:, 0], b[:, 0]),
                                torch.where(b[:, 1] > b[:, 0], b[:, 0], a[:, 0]))
             span = torch.stack((lo, torch.maximum(a[:, 1], b[:, 1])), 1)
-            result[STMChunks.REGION] = STMChunks.write(result[STMChunks.REGION], node, span, binary)
+            result[ParseFrontier.REGION] = ParseFrontier.write(result[ParseFrontier.REGION], node, span, binary)
         truth_action = getattr(choice, 'truth_action', None)
         if truth_action is not None:
             from FieldLogic import scoped_truth, TRUTH_ACTION
-            source_state = STMChunks.gather(state[STMChunks.STATE], source.clamp_min(0))
-            parity = STMChunks.gather(state[STMChunks.NEGATED], source.clamp_min(0))
+            source_state = ParseFrontier.gather(state[ParseFrontier.STATE], source.clamp_min(0))
+            parity = ParseFrontier.gather(state[ParseFrontier.NEGATED], source.clamp_min(0))
             negating = (truth_action == TRUTH_ACTION['not']) | (truth_action == TRUTH_ACTION['is_not'])
             attention = torch.where(negating[:, None], source_state[..., 2:].flip(-1), source_state[..., 2:])
-            result[STMChunks.STATE] = STMChunks.write(result[STMChunks.STATE], node,
+            result[ParseFrontier.STATE] = ParseFrontier.write(result[ParseFrontier.STATE], node,
                 torch.cat((source_state[..., :2], attention), -1), unary)
-            result[STMChunks.NEGATED] = STMChunks.write(result[STMChunks.NEGATED], node,
+            result[ParseFrontier.NEGATED] = ParseFrontier.write(result[ParseFrontier.NEGATED], node,
                 torch.where(negating, 1-parity, parity), unary)
-            poles = STMChunks.gather(state[STMChunks.TRUTH], source.clamp_min(0)[:, None])[:, 0]
-            result[STMChunks.TRUTH] = STMChunks.write(result[STMChunks.TRUTH], node,
+            poles = ParseFrontier.gather(state[ParseFrontier.TRUTH], source.clamp_min(0)[:, None])[:, 0]
+            result[ParseFrontier.TRUTH] = ParseFrontier.write(result[ParseFrontier.TRUTH], node,
                 scoped_truth(poles, truth_action,
                     source_state, beta=1-2*parity), unary)
         # Keep a shared identity available to the other parent.
-        named = STMChunks.write(result[STMChunks.NAMED], node, torch.zeros_like(node), valid)
-        shared = STMChunks.parents(state).gather(1, chosen.clamp_min(0)[:, None])[:, 0] >= 0
-        result[STMChunks.NAMED] = STMChunks.write(named, chosen, torch.zeros_like(node), unary & ~shared)
-        place = state[STMChunks.DEPTH] - 1 - torch.where(binary, 1, torch.where(bind, 0, choice.position))
-        result[STMChunks.DEPTH] = state[STMChunks.DEPTH] - binary.long()
-        roots = STMChunks.write(STMChunks.vine(state), place, node, valid)
-        result[STMChunks.ROOTS] = STMChunks.write(roots, result[STMChunks.DEPTH], torch.full_like(node, -1), binary)
+        named = ParseFrontier.write(result[ParseFrontier.NAMED], node, torch.zeros_like(node), valid)
+        shared = ParseFrontier.parents(state).gather(1, chosen.clamp_min(0)[:, None])[:, 0] >= 0
+        result[ParseFrontier.NAMED] = ParseFrontier.write(named, chosen, torch.zeros_like(node), unary & ~shared)
+        place = state[ParseFrontier.DEPTH] - 1 - torch.where(binary, 1, torch.where(bind, 0, choice.position))
+        result[ParseFrontier.DEPTH] = state[ParseFrontier.DEPTH] - binary.long()
+        roots = ParseFrontier.write(ParseFrontier.vine(state), place, node, valid)
+        result[ParseFrontier.ROOTS] = ParseFrontier.write(roots, result[ParseFrontier.DEPTH], torch.full_like(node, -1), binary)
         children = torch.stack((first, torch.where(binary, newest, -1)), -1)
         target = node
         # The node is its operator: the operator's concept where the choice
@@ -1670,48 +1585,53 @@ class STMChunks:
         if candidate_intension is None:
             candidate_intension = positive(choice.candidate).packed()
             if truth_action is not None:
-                source_pair = STMChunks.gather(state[STMChunks.INTENSION], source.clamp_min(0))
+                source_pair = ParseFrontier.gather(state[ParseFrontier.INTENSION], source.clamp_min(0))
                 candidate_intension = torch.where((unary & negating)[:, None, None],
                                                   source_pair.flip(-1), candidate_intension)
-        result = STMChunks.put(result, target, {
-            STMChunks.INTENSION: candidate_intension,
-            STMChunks.CHILDREN: children, STMChunks.REMEMBERED: torch.zeros_like(node),
-            STMChunks.BUFFER: choice.candidate, STMChunks.OPERATOR: none if operator is None else operator,
-            STMChunks.RULE: none if contract is None else contract, STMChunks.ROWS: seat,
-            STMChunks.ACTIVATIONS: choice.candidate.new_zeros(len(newest))}, valid)
+        result = ParseFrontier.put(result, target, {
+            ParseFrontier.INTENSION: candidate_intension,
+            ParseFrontier.CHILDREN: children, ParseFrontier.REMEMBERED: torch.zeros_like(node),
+            ParseFrontier.BUFFER: choice.candidate, ParseFrontier.OPERATOR: none if operator is None else operator,
+            ParseFrontier.RULE: none if contract is None else contract, ParseFrontier.ROWS: seat,
+            ParseFrontier.ACTIVATIONS: choice.candidate.new_zeros(len(newest))}, valid)
         # SYMBOL/IDENTITY and reference-free compressed values are resolved.
         # ACTION records remain only until both operands can be compressed.
-        unresolved = (state[STMChunks.REFS][..., 0] == STMChunks.ACTION).any(-1)
-        unresolved = STMChunks.gather(unresolved, torch.stack((older, newest), -1).clamp_min(0)).any(-1)
-        references = state[STMChunks.REFS].new_zeros(len(newest), 2, 2)
+        unresolved = (state[ParseFrontier.REFS][..., 0] == ParseFrontier.ACTION).any(-1)
+        unresolved = ParseFrontier.gather(unresolved, torch.stack((older, newest), -1).clamp_min(0)).any(-1)
+        references = state[ParseFrontier.REFS].new_zeros(len(newest), 2, 2)
         if operand_actions is not None:
-            references = torch.stack((torch.full_like(operand_actions,STMChunks.ACTION), operand_actions), -1)
+            references = torch.stack((torch.full_like(operand_actions,ParseFrontier.ACTION), operand_actions), -1)
             references = torch.where(unresolved[:, None, None], references, 0)
-        result[STMChunks.REFS] = STMChunks.write(result[STMChunks.REFS], target, references, binary)
+        result[ParseFrontier.REFS] = ParseFrontier.write(result[ParseFrontier.REFS], target, references, binary)
         if choice.identity is not None:
-            result[STMChunks.IDENTITY] = STMChunks.write(result[STMChunks.IDENTITY], target, choice.identity, bind & valid)
+            result[ParseFrontier.IDENTITY] = ParseFrontier.write(result[ParseFrontier.IDENTITY], target, choice.identity, bind & valid)
         if choice.chunk is not None:
             selected = choice.chunk.clamp_min(0)
-            timeline = STMChunks.gather(state[STMChunks.TIMELINE], selected[:, None])[:, 0]
-            result[STMChunks.TIMELINE] = STMChunks.write(result[STMChunks.TIMELINE], target, timeline, bind & valid & (choice.chunk >= 0))
-            result = list(STMChunks.read(tuple(result), choice.chunk, bind & valid & (choice.chunk >= 0)))
+            timeline = ParseFrontier.gather(state[ParseFrontier.TIMELINE], selected[:, None])[:, 0]
+            result[ParseFrontier.TIMELINE] = ParseFrontier.write(result[ParseFrontier.TIMELINE], target, timeline, bind & valid & (choice.chunk >= 0))
+            result = list(ParseFrontier.read(tuple(result), choice.chunk, bind & valid & (choice.chunk >= 0)))
         held_bind = getattr(choice, 'held_bind', None)
         if held_bind is not None:
             # A referent of the discourse gives its timeline (identity, timeline).
-            result[STMChunks.TIMELINE] = STMChunks.write(result[STMChunks.TIMELINE], target, held_bind[:, 2],
+            result[ParseFrontier.TIMELINE] = ParseFrontier.write(result[ParseFrontier.TIMELINE], target, held_bind[:, 2],
                                                          bind & valid & (held_bind[:, 1] >= 0))
-        result = list(STMChunks.read(tuple(result), node, valid))
+        result = list(ParseFrontier.read(tuple(result), node, valid))
         # Swap exchanges the two sides of the chosen binary root.
         swapped = getattr(choice, 'swapped_node', None)
         if swapped is None:
-            swapped = STMChunks.swap_node(state, choice.candidate)
+            swapped = ParseFrontier.swap_node(state, choice.candidate)
         transpose = active & (choice.kind == 3) & (swapped >= 0)
-        sides = STMChunks.gather(state[STMChunks.CHILDREN], swapped.clamp_min(0)[:, None])[:, 0]
-        result[STMChunks.CHILDREN] = STMChunks.write(result[STMChunks.CHILDREN], swapped, sides.flip(-1), transpose)
+        sides = ParseFrontier.gather(state[ParseFrontier.CHILDREN], swapped.clamp_min(0)[:, None])[:, 0]
+        result[ParseFrontier.CHILDREN] = ParseFrontier.write(result[ParseFrontier.CHILDREN], swapped, sides.flip(-1), transpose)
         swapped_value = getattr(choice, 'swapped_value', None)
         if swapped_value is not None:
-            result = STMChunks.put(result, swapped, {STMChunks.BUFFER: swapped_value}, transpose)
+            result = ParseFrontier.put(result, swapped, {ParseFrontier.BUFFER: swapped_value}, transpose)
         return tuple(result)
+
+
+# Import compatibility for old snapshot and grammar clients. This name
+# owns no bank, recency logic, activation, or memory operators.
+STMChunks = ParseFrontier
 
 
 class MemoryStore:
@@ -2879,7 +2799,7 @@ class Memory(MemoryStore, nn.Module):
             """Write the sentence as one tree, including clauses joined in STM.
 
             ``clauses``: a sequence, each a mapping of one clause's record
-            (:meth:`STMChunks.clause` for one stream): ``held`` ``[C]``,
+            (:meth:`ParseFrontier.clause` for one stream): ``held`` ``[C]``,
             ``root`` (a slot), ``nodes`` ``[C, D]``, ``children`` ``[C, 2]``,
             ``rows``, ``rule``, ``operator`` and ``truth`` ``[C, 2]``.
 
@@ -4458,10 +4378,10 @@ class ShortTermMemory(Memory, Layer):
             nodes = TheXMLConfig.space('ConceptualSpace', 'stmNodes', default=0) or 0
         if TheXMLConfig.get("architecture.parallelWff", default=False):
             nodes = max(256, int(nodes))
-        self._init_nodes = max(STMChunks.nodes(self._init_capacity), int(nodes))
+        self._init_nodes = max(ParseFrontier.nodes(self._init_capacity), int(nodes))
         self._order_caps = tuple(order_caps)
         self._response_width = 0
-        for name, value in zip(STMChunks.FIELDS, STMChunks.empty(
+        for name, value in zip(ParseFrontier.FIELDS, ParseFrontier.empty(
                 batch, self._init_capacity, concept_dim, nodes=self._init_nodes,
                 percepts=self._response_width, order_caps=self._order_caps)):
             self.register_buffer('_live_'+name, value, persistent=False)
@@ -4497,7 +4417,7 @@ class ShortTermMemory(Memory, Layer):
             self._active_batch = batch
             return
         dev = self._live_buffer.device if device is None else torch.device(device)
-        for name, value in zip(STMChunks.FIELDS, STMChunks.empty(
+        for name, value in zip(ParseFrontier.FIELDS, ParseFrontier.empty(
                 batch, self._init_capacity, self._init_concept_dim, nodes=self._init_nodes,
                 percepts=self._response_width, order_caps=self._order_caps)):
             self.register_buffer('_live_' + name, value.to(dev), persistent=False)
@@ -4536,18 +4456,18 @@ class ShortTermMemory(Memory, Layer):
 
     @property
     def state(self):
-        return tuple(getattr(self, '_live_'+name)[:self._active_batch] for name in STMChunks.FIELDS)
+        return tuple(getattr(self, '_live_'+name)[:self._active_batch] for name in ParseFrontier.FIELDS)
 
     def set_state(self, state):
-        state = STMChunks.upgrade(state)
-        if len(state) != len(STMChunks.FIELDS):
+        state = ParseFrontier.upgrade(state)
+        if len(state) != len(ParseFrontier.FIELDS):
             raise ValueError('STM requires the complete shared chunk state')
-        if state[STMChunks.PERCEPTS].shape != state[STMChunks.PERCEPT_ACTIVITY].shape:
+        if state[ParseFrontier.PERCEPTS].shape != state[ParseFrontier.PERCEPT_ACTIVITY].shape:
             raise ValueError('STM percept IDs and activity must have the same layout')
         batch = state[0].shape[0]
         self.ensure_batch(batch)
         compiling = torch.compiler.is_compiling()
-        for name, value in zip(STMChunks.FIELDS, state):
+        for name, value in zip(ParseFrontier.FIELDS, state):
             previous = getattr(self, '_live_'+name)
             if value.shape[1:] != previous.shape[1:]:
                 if (name not in ('chunk_percepts', 'chunk_percept_activity')
@@ -4677,7 +4597,7 @@ class ShortTermMemory(Memory, Layer):
 
     def configure_inventory(self, caps):
         self._order_caps = tuple(caps)
-        self._live_block_ends = STMChunks.block_ends(self._init_batch, caps, self._live_buffer.device)
+        self._live_block_ends = ParseFrontier.block_ends(self._init_batch, caps, self._live_buffer.device)
 
     @property
     def _rule(self):
@@ -4718,7 +4638,7 @@ class ShortTermMemory(Memory, Layer):
 
     @property
     def _clause_state(self):
-        return STMChunks.scope(self.state)[..., :self._scope_columns]
+        return ParseFrontier.scope(self.state)[..., :self._scope_columns]
 
     @_clause_state.setter
     def _clause_state(self, value):
@@ -4726,7 +4646,7 @@ class ShortTermMemory(Memory, Layer):
             raise ValueError('STM clause scope exceeds its constructed provenance width')
         columns = value.shape[-1]
         padded = torch.nn.functional.pad(value,(0,14-columns))
-        physical = STMChunks.with_scope(self.state, padded)[STMChunks.SCOPE]
+        physical = ParseFrontier.with_scope(self.state, padded)[ParseFrontier.SCOPE]
         self._set_member('chunk_scope', torch.where((self._depth == 0)[:, None, None], padded, physical))
         self._scope_columns = columns
 
@@ -4763,7 +4683,7 @@ class ShortTermMemory(Memory, Layer):
     @property
     def nodes(self):
         """The places of each row's tree: the pool (``stmNodes``)."""
-        return max(self._init_nodes, STMChunks.nodes(self.capacity))
+        return max(self._init_nodes, ParseFrontier.nodes(self.capacity))
 
     @property
     def capacity(self):
@@ -4782,12 +4702,12 @@ class ShortTermMemory(Memory, Layer):
     def begin_forward(self, batch, device=None, dtype=None):
         """Start another forward in the same constructed shared working set."""
         self.ensure_batch(batch)
-        for name in STMChunks.FIELDS:
+        for name in ParseFrontier.FIELDS:
             value = getattr(self, '_live_'+name)
             target = dtype if value.is_floating_point() and dtype is not None else value.dtype
             self._assign_live(self, '_live_'+name, value.detach().to(device=device, dtype=target))
         gate = torch.ones(batch, dtype=torch.bool, device=self._buffer.device)
-        self.set_state(STMChunks.soft_reset_rows(self.state, gate))
+        self.set_state(ParseFrontier.soft_reset_rows(self.state, gate))
         from ClauseScope import ClauseScope
         self._clause_state = ClauseScope.reset(self._clause_state[:batch].to(self._buffer.device), gate)
 
@@ -5034,11 +4954,11 @@ class ShortTermMemory(Memory, Layer):
     @staticmethod
     def functional_push_step_masked(state, ideas, gate_b_1, inserted_orders, inserted_grammar_orders,
                                     inserted_concept_rows, inserted_concept_activations):
-        return STMChunks.deposit(state, ideas, gate_b_1,
+        return ParseFrontier.deposit(state, ideas, gate_b_1,
             order=inserted_orders, grammar_order=inserted_grammar_orders,
             row=inserted_concept_rows, activation=inserted_concept_activations,
             # A pushed idea is witnessed true: (for, against) = (1, 0).
-            truth=torch.eye(2, dtype=state[STMChunks.TRUTH].dtype, device=ideas.device)[0])[0]
+            truth=torch.eye(2, dtype=state[ParseFrontier.TRUTH].dtype, device=ideas.device)[0])[0]
 
     @staticmethod
     def functional_snapshot_mask(buffer, depth, active_rows=None):
@@ -5073,63 +4993,63 @@ class ShortTermMemory(Memory, Layer):
             self.push_step(ideas[:, i], item(orders), item(grammar_orders), item(concept_rows), item(concept_activations))
 
     def pop(self, b):
-        index = STMChunks.at(self.state)
+        index = ParseFrontier.at(self.state)
         if int(index[b]) < 0:
             return None
         idea = self._buffer[b, index[b]].clone()
         rows = torch.arange(self._active_batch, device=index.device) == int(b)
         positions = torch.arange(self.nodes, device=index.device)[None]
-        self.set_state(STMChunks.clear(self.state, rows[:, None] & (positions == index[:, None])))
+        self.set_state(ParseFrontier.clear(self.state, rows[:, None] & (positions == index[:, None])))
         return idea
 
     def peek(self, b, n=0):
-        indices = STMChunks.at(self.state, n)
+        indices = ParseFrontier.at(self.state, n)
         if int(indices[b]) < 0:
             return None
         gate = torch.arange(self._active_batch, device=indices.device) == int(b)
-        self.set_state(STMChunks.read(self.state, indices, gate))
+        self.set_state(ParseFrontier.read(self.state, indices, gate))
         return self._buffer[b, indices[b]]
 
     def snapshot(self, detach=False):
         width = min(int(self._max_depth_host), self.capacity)
         if width <= 0:
             return None
-        value = STMChunks.stack_view(self.state)[0][:, :width]
+        value = ParseFrontier.stack_view(self.state)[0][:, :width]
         return self._snapshot_tensor(value, detach=detach)
 
     def snapshot_orders(self, detach=False):
         width = min(int(self._max_depth_host), self.capacity)
         if width <= 0:
             return None
-        value = STMChunks.stack_view(self.state)[2][:, :width]
+        value = ParseFrontier.stack_view(self.state)[2][:, :width]
         return self._snapshot_tensor(value, detach=detach)
 
     def snapshot_grammar_orders(self, detach=False):
         width = min(int(self._max_depth_host), self.capacity)
         if width <= 0:
             return None
-        value = STMChunks.stack_view(self.state)[3][:, :width]
+        value = ParseFrontier.stack_view(self.state)[3][:, :width]
         return self._snapshot_tensor(value, detach=detach)
 
     def snapshot_concept_rows(self, detach=False):
         width = min(int(self._max_depth_host), self.capacity)
         if width <= 0:
             return None
-        value = STMChunks.stack_view(self.state)[4][:, :width]
+        value = ParseFrontier.stack_view(self.state)[4][:, :width]
         return self._snapshot_tensor(value, detach=detach)
 
     def snapshot_concept_activations(self, detach=False):
         width = min(int(self._max_depth_host), self.capacity)
         if width <= 0:
             return None
-        value = STMChunks.stack_view(self.state)[5][:, :width]
+        value = ParseFrontier.stack_view(self.state)[5][:, :width]
         return self._snapshot_tensor(value, detach=detach)
 
     def size(self, b):
         return int(self._depth[b].item())
 
     def is_full(self, b):
-        return not bool(STMChunks.room(self.state)[b])
+        return not bool(ParseFrontier.room(self.state)[b])
 
     def is_empty(self, b):
         return self.size(b) == 0
@@ -5137,12 +5057,12 @@ class ShortTermMemory(Memory, Layer):
     def idea_fields(self):
         """Slice of batched STM state belonging to ideas and scalar metadata."""
         state = self.state
-        return {name: state[i] for i, name in enumerate(STMChunks.FIELDS) if name in STMChunks.IDEA_FIELDS}
+        return {name: state[i] for i, name in enumerate(ParseFrontier.FIELDS) if name in ParseFrontier.IDEA_FIELDS}
 
     def relation_fields(self):
         """Slice of batched STM state belonging to tree/vine topology and relations."""
         state = self.state
-        return {name: state[i] for i, name in enumerate(STMChunks.FIELDS) if name in STMChunks.RELATION_FIELDS}
+        return {name: state[i] for i, name in enumerate(ParseFrontier.FIELDS) if name in ParseFrontier.RELATION_FIELDS}
 
     m0_fields = idea_fields
     m1_fields = relation_fields
@@ -5179,24 +5099,24 @@ class ShortTermMemory(Memory, Layer):
         else:
             gate = torch.ones(self._active_batch, dtype=torch.bool, device=self._buffer.device) if b is None else (
                 torch.arange(self._active_batch, device=self._buffer.device) == int(b))
-        state = (STMChunks.clear(self.state, gate[:, None].expand_as(self.state[STMChunks.ROWS])) if hard
-                 else STMChunks.soft_reset_rows(self.state, gate))
+        state = (ParseFrontier.clear(self.state, gate[:, None].expand_as(self.state[ParseFrontier.ROWS])) if hard
+                 else ParseFrontier.soft_reset_rows(self.state, gate))
         self.set_state(state)
         from ClauseScope import ClauseScope
         self._clause_state = ClauseScope.reset(self.ensure_clause_state(), gate)
 
     @torch.no_grad()
     def flat_view(self):
-        return STMChunks.flat_view(self.state)
+        return ParseFrontier.flat_view(self.state)
 
     @torch.no_grad()
     def export_ideas_relations(self, stream=0, *, capacity=None):
-        """Materialize stream ``stream``'s held STMChunks tree as canonical ``(Ideas, Relations)``."""
+        """Materialize stream ``stream``'s held ParseFrontier tree as canonical ``(Ideas, Relations)``."""
         s = int(stream)
         if not 0 <= s < self._active_batch:
             raise IndexError(f'STM stream {s} out of range [0, {self._active_batch})')
         state = self.state
-        held = STMChunks.held(state)[s]
+        held = ParseFrontier.held(state)[s]
         nodes = [int(n) for n in held.nonzero(as_tuple=False).flatten().tolist()]
         width = int(self._live_buffer.shape[-1])
         cap = max(1, len(nodes)) if capacity is None else max(1, int(capacity))
@@ -5206,7 +5126,7 @@ class ShortTermMemory(Memory, Layer):
             address_domain='stm-v1', working=True,
         ).to(device=dev, dtype=dtype)
         node_to_name = {}
-        orders = STMChunks.orders(state)[s]
+        orders = ParseFrontier.orders(state)[s]
         for node in nodes:
             pair = self._live_chunk_truth[s, node].detach().tolist()
             ev = (min(1.0, max(0.0, float(pair[0]))), min(1.0, max(0.0, float(pair[1]))))

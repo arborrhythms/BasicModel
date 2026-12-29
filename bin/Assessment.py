@@ -1408,7 +1408,7 @@ def reading_window(reports):
 
 def ordered_regions(tree, row):
     """Read leaves in operand order, including both sides of every binary."""
-    from Memory import STMChunks as C
+    from Memory import ParseFrontier as C
     if int(tree[C.DEPTH][row]) != 1:
         return []
     children = tree[C.CHILDREN][row].tolist()

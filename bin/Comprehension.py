@@ -327,7 +327,7 @@ class Evaluation:
             if seat >= 0:
                 point = self.held.read(self.control.held_refresh[at, role].tolist(), seat=seat)
             # Occurrence coordinates were read before the reference choice:
-            # choose_operation reads relative time, then STMChunks.refresh can
+            # choose_operation reads relative time, then ParseFrontier.refresh can
             # take an off-stack value (whose occurrence band may be empty).
             # Read the recorded band directly. Computing a relative clock here
             # would only produce four coordinates discarded by this splice.

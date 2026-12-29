@@ -25,7 +25,7 @@ The dispatch spellings of [complete.grammar](../data/complete.grammar), by the l
 | Compose and generate | `conjunction`, `disjunction`, `symbolize`, `interpret`, `part`, `whole`, `implies`, `not`, `non`, `lift`, `lower`, `add`, `subtract`, `multiply`, `divide`, `modifier`, `surface`, `swap`, `marker` |
 | Additional compose rules | `define`, `project`, `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `referentialIdentity`, `sign`, `bind`, `measure`, `pending`, `is`, `is_not`, `measure_rel`, `measure_lp`, `collapse` |
 | Thought operators | `recall`, `part`, `whole`, `not`, `non`, `bind`, `define`, `is-a`, `has-a`, `infer`, `inferBackward`, `intuit`, `implies`, `act`, `measure`, `boundary`, `internalIdentity`, `externalIdentity`, `referentialIdentity` |
-| Loop controls | `look`, `dequeue`, `apply`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `extend`, `intend`, `intersection`, `union`, `nothing`, `everything`, `remember`, `imagine`, `noun`, `verb`, `act`, `done` |
+| Loop controls | `look`, `activate`, `store`, `recall`, `apply`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `extend`, `intend`, `intersection`, `union`, `nothing`, `everything`, `remember`, `imagine`, `noun`, `verb`, `act`, `done` |
 
 Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a binary one; P, C and A are perception, cognition and action at a round; S2 is a thought on available operands.
 
@@ -51,19 +51,20 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `internalIdentity` (internal identity) | T2 and S2. Agreement of the two operands' parts. | [test_internal_identity_compares_all_represented_parts_in_both_directions](../test/test_item13_stm_prediction.py) |
 | `externalIdentity`, `referentialIdentity` | T2 and S2. Agreement of wholes or of referents. Intersect internal and external agreement for isomorphism. | [test_identity_equations_compare_external_isomorphic_and_referential_identity](../test/test_item125_state_and_personalities.py) |
 | `look` | P. One look replaces the attended buffer and implicitly stages its salient unit into STM. | [test_8_the_request_is_formed_only_for_the_rows_that_look](../test/test_attention_look_act.py) |
-| `conceptualize`, `visualize` | P. Buffer to field through one Σ; field or rooted STM entry back to buffer. | [test_conceptualize_then_visualize_uses_one_sigma_and_preserves_other_rows](../test/test_item14_tree_operators.py) |
+| `conceptualize`, `visualize` | P. Buffer to field through one Σ; newest cached field back to buffer. | [test_conceptualize_then_visualize_uses_one_sigma_and_preserves_other_rows](../test/test_item14_tree_operators.py) |
 | `apply` | C. Present the root to the field and remove it. | [test_apply_presents_the_oldest_entry_and_removes_it](../test/test_item14_tree_operators.py) |
-| `parts`, `wholes`, `cognize` | C. The field down, up, or up then down with the delay (`look`/`cognize` decay STM recency by `1/8`). | [test_field_directions_and_one_pump_delay](../test/test_item14_tree_operators.py) |
+| `parts`, `wholes`, `cognize` | C. The field down, up, or up then down with the delay (every active round ages the ring by `1/8`). | [test_field_directions_and_one_pump_delay](../test/test_item14_tree_operators.py) |
 | `extend`, `intend` | C. Illuminate parts (`.reverse()`) and wholes (`.forward()`) independently; triangulate spreading activation back to peak concept. | [test_extend_illuminates_parts_and_wholes_without_sibling_bleed](../test/test_graph_idea_homomorphism.py) |
 | `intersection`, `union` | C. Bilattice intersection/union directly on live graph node activations in `CognitiveState` (and incoming STM extension); `visualize` reads overlap as input. | [test_fullgraph_compile_extend_intend_intersection_union](../test/test_graph_idea_homomorphism.py) |
 | `nothing`, `everything` | C. Darken (zero) or illuminate (full `for`) the symbolic field. | [test_nothing_and_everything_darken_and_illuminate_field](../test/test_item14_tree_operators.py) |
 | `imagine` | C and P. The field down through every order, and what it lights into the buffer. | [test_imagine_falls_through_every_order_and_fills_the_sensory_buffer](../test/test_item14_tree_operators.py) |
 | `noun`, `verb` | C. Keep the one strongest active concept that reads one time, or two; darken the rest. | [test_concept_temporal_arity_identifies_one_time_nouns_and_two_time_verbs](../test/test_item115_stm_cognition_bind.py) |
-| `remember` | C. Stage a closed WFF without clearing STM or changing `.state`. Charge reconstruction loss. Reject repeats and writes above the sentence allowance. | [test_remember_writes_directly_to_ltm_with_recon_loss](../test/test_mtm_remember_and_states.py) |
-| `dequeue` | C. Transfer the head entry's symbol back into cognition (`CognitiveState`) and remove it from STM; inverse of `enqueue`. | [test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail](../test/test_item115_stm_cognition_bind.py) |
-| `act` | A and S2. Map live symbols (`CognitiveState`) via `MotorNetwork` into a `MotorCortex` brush stroke accumulating until close; in thought, record an emission. | [test_act_says_each_leaf_the_tree_takes_and_leaves_stm](../test/test_item14_tree_operators.py) |
+| `store` | Commit the focused idea within the sentence quota. Credit settles when a later recall uses it. | [Tests](../test/test_stm_remember_recall.py) |
+| `activate(τ)` | Reuse the cached extension and focus at full recency. | [Tests](../test/test_paired_temporal.py) |
+| `act` | Summit writes a whole opaque value, location and pressure to Motor Cortex. | [Tests](../test/test_opaque_summit.py) |
 | `done` | A. End the operator loop for the current sentence. | [test_done_without_act_leaves_motor_output_empty](../test/test_item14_tree_operators.py) |
-| `recall` | S2. Recall the best match for the top of STM. | [test_content_query_keeps_all_roles_and_conflicting_fact_sources](../test/test_query_executors.py) |
+| `recall` | Match a nonresident LTM idea by content and materialize its extension without modifying weight. | [Tests](../test/test_stm_remember_recall.py) |
+| `remember`, `forget` | Deferred MTM activation duals, disabled for training and evaluation. | [Menu](../bin/Language.py) |
 | `is-a`, `has-a` | S2. The same signed relation read as thought `part` (geometrically bounded by concept codes for *knowing*, Alec 2026-12-15; contrast `query`/`recall`/`is_part` for *heard* LTM testimony), with member first for `is-a` and whole first for `has-a`. | [test_directed_definition_keeps_one_edge_for_sleep](../test/test_item18_operators_a.py) |
 | `define` | S2. Equality of the two codes; both directions written. | [test_74_define_writes_two_parts_and_counts_their_witnesses](../test/test_item18_operators_a.py) |
 | `infer`, `inferBackward` | S2. A rule applied to a premise; a rule's antecedent sought as a subgoal. | [test_backward_writes_unknown_question_then_forward_uses_filled_premise](../test/test_thought_infer.py) |
@@ -77,7 +78,7 @@ Every `<operator>` and `<rule>` in [complete.grammar](../data/complete.grammar) 
 
 | System | Band | Operators & Rules |
 | --- | --- | --- |
-| **System 1** (`system="1"`) | Animal cognition (`age < 1.50`) | Loop: `look`, `dequeue`, `conceptualize`, `visualize`, `cognize`, `imagine`, `intersection`, `union`, `nothing`, `everything`, `remember`, `noun`, `act`, `done`. Compose: `sign`, `implies`, `not`, `conjunction`, `disjunction`, `measure`, `overlap`, `underlap`, `complement`, `connected`. Thought: `recall`, `not`, `implies`, `act`, `measure`, `boundary`. Generate: `act`, `implies`, `not`, `conjunction`, `disjunction`. |
+| **System 1** (`system="1"`) | Animal cognition (`age < 1.50`) | Loop: `look`, `activate`, `store`, `recall`, `conceptualize`, `visualize`, `cognize`, `imagine`, `intersection`, `union`, `nothing`, `everything`, `remember`, `noun`, `act`, `done`. Compose: `sign`, `implies`, `not`, `conjunction`, `disjunction`, `measure`, `overlap`, `underlap`, `complement`, `connected`. Thought: `recall`, `not`, `implies`, `act`, `measure`, `boundary`. Generate: `act`, `implies`, `not`, `conjunction`, `disjunction`. |
 | **System 2** (`system="2"`) | Human cognition (`age >= 1.50`) | Loop: `apply`, `parts`, `wholes`, `extend`, `intend`, `verb`. Compose: `symbolize`, `interpret`, `part`, `whole`, `define`, `non`, `pending`, `lift`, `lower` (`lower_unary`), `add`, `subtract`, `multiply`, `divide`, `modifier`, `surface`, `swap`, `marker`, `bind`, `internalIdentity`, `externalIdentity`, `referentialIdentity`, `project`, `is`, `is_not`, `measure_rel`, `measure_lp`, `collapse`. Thought: `part`, `whole`, `non`, `bind`, `define`, `is-a`, `has-a`, `infer`, `inferBackward`, `intuit`, `internalIdentity`, `externalIdentity`, `referentialIdentity`. Generate: `interpret`, `symbolize`, `part`, `whole`, `non`, `lift`, `lower`, `add`, `subtract`, `multiply`, `divide`, `marker`, `modifier`, `surface`, `swap`. |
 
 ## Execution Tiers (WFF Descent vs. Thinking Operators)
@@ -87,7 +88,7 @@ The canonical 2-tier classification lives in [OperationSeats.py](../bin/Operatio
 | Tier | Enum | Role | Operators |
 | --- | --- | --- | --- |
 | **WFF** | `WFF` | Extensional operators executed automatically in lock-step with Descent (`apply()` / `visualize()` under the operator node; order-2 graph nodes above order-1 POS word classes). | `intersection`, `union`, `conjunction`, `disjunction`, `not`, `non`, `overlap`, `underlap`, `complement`, `connected`, `part`, `whole`, `internalIdentity`, `externalIdentity`, `referentialIdentity`, `implies`, `modifier`, `surface`, `project`, `equal`, `generic`, `assertPart`, `boundary`, `is-a`, `has-a`, `define`, `nothing`, `everything`, `add`, `subtract`, `multiply`, `divide` |
-| **Thinking** | `THINKING` | Thinking operators executed at Summit to transform `CognitiveState`, STM, MTM, LTM, or motor state before final Descent (and Ascent when computing model error), decoupled from order-2 POS verb seats. | `symbolize`, `interpret`, `sign`, `lift`, `lower`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `extend`, `intend`, `imagine`, `measure`, `infer`, `inferBackward`, `intuit`, `noun`, `verb`, `look`, `dequeue`, `apply`, `swap`, `pending`, `marker`, `remember`, `recall`, `bind`, `act`, `done` |
+| **Thinking** | `THINKING` | Thinking operators executed at Summit to transform `CognitiveState`, STM, MTM, LTM, or motor state before final Descent (and Ascent when computing model error), decoupled from order-2 POS verb seats. | `symbolize`, `interpret`, `sign`, `lift`, `lower`, `conceptualize`, `visualize`, `parts`, `wholes`, `cognize`, `extend`, `intend`, `imagine`, `measure`, `infer`, `inferBackward`, `intuit`, `noun`, `verb`, `look`, `activate`, `store`, `recall`, `apply`, `swap`, `pending`, `marker`, `remember`, `recall`, `bind`, `act`, `done` |
 
 ### Pipeline Slot Budgets
 
@@ -103,7 +104,7 @@ For lane-pipelined Ascent/Descent and Thought scheduling, [OperationSeats.py](..
 1. **`swap` has no generate operator.** Generate drops rules that keep their pair.
 2. **Control declarations:** `parts` and `wholes` dispatch through `OperatorControl` (`bin/Language.py`). The sixteen retired delimiter names run nothing and are on no menu; `<retired>` keeps their chooser rows and positional flag places so that older checkpoints load at the same addresses.
 3. **`PartSpace` rules** (`boundary`) are parsed without a dedicated layer.
-4. **Unpenalized / silent no-ops:** `visualize`, `parts`, `wholes`, and `cognize` carry no precondition failure charge; `act` pops even when no stroke is painted; `look`/`visualize` overwrite an unenqueued unit silently; `apply` removes its STM root while its field contribution clears on the next `look`.
+4. **Effects on syntax.** `act` writes only the motor canvas. `apply` consumes a grammar root. Both age the paired ring uniformly.
 5. **Overloaded names / semantics:** `act` names the loop op, thought op, and generate terminal; `boundary` names the percept rule, least-whole thought, `Ops` asymmetry score, and legacy controller hook; `non` clears both lanes on the tree vs. clearing all roles in thought; `infer` vs. `inferBackward` differ only in operand permutation; arithmetic subtraction/division clip or zero rather than commuting.
 
 ## Retired from the complete grammar

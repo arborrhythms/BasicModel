@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import torch
 
-from Memory import STMChunks
+from Memory import ParseFrontier
 import Salience
 
 
@@ -46,20 +46,20 @@ def present_stm_root(owner, stm, current, *, quantize_unidentified=True):
 
     V, B = current.shape[1], current.shape[0]
     rows = torch.arange(V, device=current.device)
-    head = STMChunks.root(stm)
+    head = ParseFrontier.root(stm)
     root = head.clamp_min(0)
     batch = torch.arange(len(root), device=root.device)
-    point = stm[STMChunks.BUFFER][batch, root]
+    point = stm[ParseFrontier.BUFFER][batch, root]
     # STM keeps no order: an unseated root's is unknown, and its point is
     # matched among the base concepts.
-    order = STMChunks.orders(stm)[batch, root].clamp_min(0)
+    order = ParseFrontier.orders(stm)[batch, root].clamp_min(0)
     names, live = seated_names(owner._concept_allocator, V, current)
     occupied = (names[:-1] >= 0) & live
-    address = stm[STMChunks.ROWS][batch, root]
-    identified = (stm[STMChunks.NAMED][batch, root] > 0) | (stm[STMChunks.CHILDREN][batch, root, 0] < 0)
+    address = stm[ParseFrontier.ROWS][batch, root]
+    identified = (stm[ParseFrontier.NAMED][batch, root] > 0) | (stm[ParseFrontier.CHILDREN][batch, root, 0] < 0)
     located = (rows[:, None] == address) & occupied[:, None] & identified
-    activation = stm[STMChunks.ACTIVATIONS][batch, root]
-    truth = stm[STMChunks.TRUTH][batch, root].to(current)
+    activation = stm[ParseFrontier.ACTIVATIONS][batch, root]
+    truth = stm[ParseFrontier.TRUTH][batch, root].to(current)
     presence = torch.stack((activation, torch.zeros_like(activation)), -1)
     evidence = torch.where(truth.ne(0).any(-1, keepdim=True), truth, presence)
     named = located[..., None] * evidence
@@ -69,10 +69,10 @@ def present_stm_root(owner, stm, current, *, quantize_unidentified=True):
     # a grammatical type. A soft read can still compare its native
     # content against the basic inventory. Never assign a syntax order
     # to a missing root, a dangling application or an unresolved rule.
-    bare = ((head >= 0) & (address < 0) & (stm[STMChunks.NAMED][batch, root] == 0)
-            & (stm[STMChunks.CHILDREN][batch, root] < 0).all(-1)
-            & (stm[STMChunks.OPERATOR][batch, root] < 0)
-            & (stm[STMChunks.RULE][batch, root] < 0))
+    bare = ((head >= 0) & (address < 0) & (stm[ParseFrontier.NAMED][batch, root] == 0)
+            & (stm[ParseFrontier.CHILDREN][batch, root] < 0).all(-1)
+            & (stm[ParseFrontier.OPERATOR][batch, root] < 0)
+            & (stm[ParseFrontier.RULE][batch, root] < 0))
     order = torch.where(bare, 0, order)
     codes = owner.similarity_codebook.lookup_rows(rows).to(point)
     poles = [match(point[None], codes[:, None], codebook=owner.similarity_codebook, lane=lane)[0] for lane in (0, 1)]

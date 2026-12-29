@@ -309,12 +309,12 @@ class SharedEncoding(_CodebookBank, nn.Module):
 
     With ``concept_dim == 0`` (a reader built alone on row-indexed fields)
     the fields are read flat and the stack through
-    :meth:`Memory.STMChunks.request_view`, with no learned part."""
+    :meth:`Memory.ParseFrontier.request_view`, with no learned part."""
 
     def __init__(self, rows, device=None, stack=(0, 0), concept_dim=0, codebook=None, language=None,
                  percept_seats=PERCEPT_SEATS, order_caps=None, sigma_pi=None):
         super().__init__()
-        from Memory import STMChunks
+        from Memory import ParseFrontier
         from architecture import WHERE_WIRES, WHEN_WIRES, NODE_STATE_WIRES as STATE_WIRES
         from Proprioception import SEATS
         self.rows = int(rows)
@@ -353,7 +353,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
                               if self.stack[0] and self.stack[1] else 0)
         else:
             self.fields_width = 4 * self.rows
-            self.stm_width = STMChunks.request_width(*self.stack)
+            self.stm_width = ParseFrontier.request_width(*self.stack)
         self.stm_width += self.wff_width
 
     def clear_caches(self):
@@ -450,7 +450,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
         slots hold the proposal and a reserved zero slot. Neither contributes
         to depth or owns an operand in the grammar.
         """
-        from Memory import STMChunks as C
+        from Memory import ParseFrontier as C
         if not self.concept_dim or not self.stm_width:
             return self.stm(graph, like)
         roots = C.vine(graph)
@@ -508,7 +508,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
         its side once, including repeated uses of a shared descendant.
         The chooser also reads individual nodes through TreeRead.
         """
-        from Memory import STMChunks as C
+        from Memory import ParseFrontier as C
         from TemporaryPools import TreeSymbols, BindSymbolLinks
         if stack is None or not self.stm_width:
             return like.new_zeros(len(like), self.stm_width)
@@ -604,7 +604,7 @@ class SharedEncoding(_CodebookBank, nn.Module):
             zeros(self.percept_width) if percepts is None else percepts.to(fields),
             nodes)
 
-    def forward(self, cognitive_state, stack=None, *, include_percepts=True, leaf=None):
+    def forward(self, cognitive_state, stack=None, *, include_percepts=True, leaf=None, temporal=False):
         """The round's :class:`Encoded` from the :class:`CognitiveState` and
         the STM tree ``stack``."""
         read = self.given if leaf is None else self.pump_fields
@@ -620,6 +620,11 @@ class SharedEncoding(_CodebookBank, nn.Module):
                 raise ValueError(f'the shared encoding seats {self.percept_seats} occurrences of a sentence '
                                  f'(SharedEncoding.percept_seats); the state holds {rows.shape[1]}')
             percepts = F.pad(rows, (0, 0, 0, self.percept_seats - rows.shape[1])).flatten(1)
+        if temporal:
+            # The grammar frontier is provenance, never a second Summit history.
+            return Encoded(fields, fields.new_zeros(len(fields), 8) if tail is None else tail.to(fields),
+                           fields.new_zeros(len(fields), self.proprio_width) if proprio is None else proprio.to(fields),
+                           fields.new_zeros(len(fields), self.percept_width), cognitive_state.attention_features())
         tree = cognitive_state.tree if cognitive_state.tree is not None else stack
         return self.of(fields, tree, tail=tail, proprio=proprio, percepts=percepts, leaf=leaf)
 

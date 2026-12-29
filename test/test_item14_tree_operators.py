@@ -211,15 +211,15 @@ def test_done_without_act_leaves_motor_output_empty(tmp_path, monkeypatch):
     assert int(length[0]) == 0 and capacity == painted[-1][0].shape[1] > 0
 
 
-def test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing(tmp_path, monkeypatch):
+def test_activate_preserves_syntax_and_does_not_emit(tmp_path, monkeypatch):
     trees = read(tmp_path, monkeypatch, ['activate'])
     before, after = trees[-2], trees[-1]
     order = leaves(before)
-    # ``activate`` keeps every STM tree in place and boosts the focused slot to 1.0.
+    # The paired ring moves independently of the grammar frontier.
     assert len(order) == kept(trees, 2)
     assert leaves(after) == order
     assert int(C.root(after)[0]) == order[0]
-    assert float(after[C.RECENCY][0, int(C.most_active_root(after)[0])]) == pytest.approx(1.0)
+    assert torch.equal(after[C.RECENCY], before[C.RECENCY])
     # Activation does not emit to MotorCortex.
     assert filled(painted[-1]) == []
     length, _ = answers[-1]
@@ -317,12 +317,13 @@ def test_act_is_not_offered_when_motor_cortex_canvas_is_full(tmp_path, monkeypat
     assert counts[first_paint:] == list(range(1, columns + 1))
 
 
-def test_dequeue_is_not_offered_on_an_empty_tree(tmp_path, monkeypatch):
-    # Empty STM with ``apply``, then try ``activate``.
-    with pytest.raises(AssertionError, match='activate'):
-        read(tmp_path, monkeypatch, ['apply*', 'activate'])
-    # It was offered down to the last leaf and refused on the empty tree.
-    counts = [len(leaves(tree)) for tree in held]
+def test_activate_can_use_cached_history_after_parser_empties(tmp_path, monkeypatch):
+    # The grammar has consumed its operands. The eight-round history
+    # still contains the last occurrence and can refresh it.
+    trees = read(tmp_path, monkeypatch, ['apply*', 'activate'])
+    assert not leaves(trees[-1])
+    counts = [len(leaves(tree)) for tree in trees]
+    counts = counts[:counts.index(0, counts.index(max(counts))) + 1]
     emptied = counts[len(counts) - 1 - counts[::-1].index(max(counts)):]
     assert emptied == list(range(max(counts), -1, -1)) and max(counts) >= UNITS
 
@@ -362,7 +363,7 @@ def test_visualize_lights_the_attended_buffer_and_leaves_the_tree(tmp_path, monk
         # entry's concepts, and a letter the draw took alone brought none.
         from Spaces import _concept_alloc_of
         words.update(int(percept) for percept in _concept_alloc_of(model._concept_owner()).brought)
-        return [lambda tree: None if leaves(tree) and of(tree, leaves(tree)[0])[0] in words else 'dequeue', 'visualize']
+        return [lambda tree: None if leaves(tree) and of(tree, leaves(tree)[0])[0] in words else 'apply', 'visualize']
     trees = read(tmp_path, monkeypatch, a_known_word_at_the_root, own_rows=True)
     # The entry stays where it was: visualizing does not consume the thought.
     assert leaves(trees[-1]) == leaves(trees[-2]) and leaves(trees[-1])

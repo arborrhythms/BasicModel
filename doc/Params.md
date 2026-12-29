@@ -78,7 +78,7 @@ sub-elements `<training>` and `<data>` (see below).
 | `eventLevelSpeech` | boolean | false | Descend the final sentence field to order-zero events before rendering speech. |
 | `ergodic` | bool | `false` | Ergodic exploration: eligible layers use `W_eff = bias * W + var * noise`; `bias`/`var` are gradient-energy buffers, not Adam parameters. See [Ergodic.md](Ergodic.md). |
 | `naive` | bool | `false` | Materialise `W_eff` densely in `InvertibleLinearLayer`. Slower; debugging only. `false` uses sequential L / D / U triangular solves. |
-| `attentionBudget` | nonnegative int | `64` | One allowance for the rounds of a sentence's loop, symbol recall and thought attention. Each round spends one turn, whatever it takes: `look`, the `enqueue` of the unit a look took, or a rule. The compiled native memory reader runs a `torch.while_loop` until the active streams finish or spend their allowance. The sentence grammar that shifts and reduces words on the STM stack still uses a fixed number of rounds when compiled, masking each stream after `done`. Grammatical word composition itself costs no look. Zero disables looks and thought work while retaining ordinary word composition for the VP-only control. |
+| `attentionBudget` | nonnegative int | `64` | Total rounds, including implicit acquisition and grammar work. Each active round shifts the eight-slot ring once. |
 | `placeCapacity` | positive int | `1024` | Room for the places met, each a row of where wires with its cone and count. It is no more than the percept capacity and no less than 16. The host path grows it where more are met; a compiled region does not, and a place met there beyond the room is not kept. |
 | `thoughtSearchExhaustion` | positive int | `1` | Consecutive completed region queries with no candidate before conclude is legal despite free variables or missing evidence. At that closing, source-supported forward referents are provisionally minted; regions without source evidence stay question rows. A query cut short by the budget is not a completed empty search. |
 | `bindingDepth` | nonnegative int | `1` | Number of constructed percept/concept binding layers, with live recurrence between them; model capacity, not an attention work allowance. Exactly one WholeSpace is shared by these stages; its property inventory and where slice do not multiply with this depth. |
@@ -110,7 +110,7 @@ sub-elements `<training>` and `<data>` (see below).
 | `transformChooserDepth` | int | `1` | Number of hidden Linear/GELU blocks in each grammar MLP, followed by one scalar Linear head; must be positive. Not the number of grammatical reductions or thought iterations. |
 | `whatThinkingHidden`, `whatThinkingDepth` | int | `16`, `1` | Unread in effect: both are parsed and validated, but nothing they size is built (thought is scored by `OperationSelectionLayer.thought_logits`). |
 | `intuitionCapacity` | positive int | `4096` | Slots in each preallocated sparse Pi and Sigma bank of the conceptual space's `IntuitionLayer`, which applies stored implications when thought calls `infer`. Pi addresses are rule/literal references and Sigma addresses are rules. Unit initial exponents give the exact max-min DNF. Exhaustion raises; storage never grows. `intuit` has no stack of its own: it deposits `expect`'s field and closes it upward. |
-| `useProprioception` | bool | `true` | Keep proprioception's record of the previous mental state (`Proprioception.last_round`: the operator drawn, whether it ran, words left, a unit pending, room for a stroke, the now in the clock's code, the place of the last stroke in the where code, and how full the motor canvas is). The record takes 256 reserved rows of the field Attention reads (`CognitiveState.with_proprioception`); Attention and `look` read them through their own `proprio_proj` and `act` uses `proprio_scale`. These start at zero. The place of its last stroke reaches `act` on these rows alone. The last 32 rows are the model's own two-lane rows (`Proprioception.latch_seats`, 16 concepts) and the 64 before them carry the focus idea of the last descent (`Proprioception.focus_seats`). The rows have a range of places (`WhereRegistry`, `proprioception`) and the order-zero Σ has an input for each (`ConceptualSpace.proprioceptive_input`), given at every look after the opening. |
+| `useProprioception` | bool | `true` | Expose operator, clock, stroke and latch rows. `Proprioception.summit_record` adds `8 × attentionHeads × (dim + 1)` focus values and four error signals beyond the core. |
 | `ramsifiedOrders` | bool | `true` | Planned [Item 1.0](plans/2026-12-12-item10-recalled-trees.md) policy. True enforces Ramsey ramification during cognition. False permits typed recurrence. Neither stores an order on a memory node. |
 | `attentionWidth` | int | `64` | The width of Attention's own hidden layer (`AttentionNetwork.first`). `requestReadWidth` sizes `look`'s and `act`'s. |
 | `sharedEncodingGradient` | bool | `true` | Whether the losses of `look` and `act` train the embedding of the STM nodes that the three networks share (`LookNetwork.SharedEncoding.stm_node`). With `true` the request's losses, Attention's credit and the output loss through `act` all reach it, and the one optimizer that holds it (the `attention` group) steps it. With `false` `look` and `act` read it detached, and only Attention's credit trains it. |
@@ -409,7 +409,7 @@ Grammatical lift/lower own their chart maps.
 | `nonlinear` | bool | `true` | Tanh-bound output to $[-1, 1]$. |
 | `codebook` | mode | `none` | `none`, `quantize`, or `project`. |
 | `butterfly` | bool | -- | Unread; configurations still declare it. |
-| `stmCapacity` | int | `8` | STM ring depth (within Miller's $7 \pm 2$ band). Per-batch buffer `[B, stmCapacity, nDim]` + depth pointers `[B]`. Thought content starts at four rows per focus chunk and may grow to its exact size, bounded by four times the declared sentence leaves plus operator seats; this changes no focus depth. |
+| `stmCapacity` | int | `8` | Maximum pending grammar roots. The short-term state has a fixed depth `T = 8` independent of this setting. Its paired histories are `trace[B,T,V,2]` and `focus[B,T,H,D+1]`. |
 | `mtmCapacity` | positive int | `64` | Shared capacity of `ConceptualSpace.mtm` for identities and familiar candidates. Identities retain working values, mention readings and event histories; candidates retain bounded sparse support, a centroid and two-lane readings. Oldest access is evicted at capacity without changing LTM rows. Candidate content reads through the live member codes. |
 | `mtmHorizon` | positive int | `16` | Maximum intervening kept closes in a stream since the last reference. Identities and candidates share this access clock and horizon. MTM is not cleared at the end of a document or at an epoch boundary. Recurrence for `conceptMintCount` counts retained observations within the horizon, independently of access count. Pending definition operands hold their seats. Among the others, eviction takes an entry untouched this close first, then the least recent access, then the earliest entry time. If all seats are held, admission raises "MTM capacity ... exhausted by pending definition operands". |
 | `mtmPrepend` | positive int | `64` | Leading symbol entries reserved at construction for MTM identities and candidates together. |
@@ -553,7 +553,7 @@ Grammar infrastructure (SyntacticLayers, TruthLayer). Lives outside
 | `equalityWitnessCapacity` | positive int | `8192` | Fixed `SymbolSpace` first-equality-witness row reservation in `ConceptAllocator.singleton_values`; independent of relation storage. Snapshots use the actual conceptual width. No live resizing. |
 | `downwardGeneration` | bool | `false` | Emit a codebook head via `SymbolSpace.reconstruct()` and stash on `self._predicted_head`. |
 | `language.interpretation` | float | `0.5` | Soft-interpolation weight between forward and generation directions. |
-| `language.rulesAvailable` | string | `* -done` | The operators that run at the start, by name, separated by spaces: the compose and generate rules, the compose loop's `look` and `done`, `interpret`, and each thought operator. `*` is every one, empty is none, `-name` leaves one out. In the compose loop the tree's operators `next`, `dequeue`, `imagine` and `act` are not among those `*` names: each runs there where it is named or its age opens it (an untaught chooser offered them takes them in place of the next word). An operator that does not run is never taken. At each round of the compose loop one operator is taken: `look` (one look) while a word is left, or `done` (the sentence closes); where `done` does not run, `look` is taken while it can be, then `done`. `OperatorControl.make_available` raises a flag; the flags are saved with the model. |
+| `language.rulesAvailable` | string | `* -done` | Space-separated menu. `*` expands the default set and `-name` removes a name. A salient `look` acquires implicitly. `activate` refreshes a cached pair, `store` retains a focused idea and `recall` retrieves one. `remember` and `forget` remain disabled. `OperatorControl.make_available` opens a choice and checkpoints save the menu. |
 
 The `<language><grammar>` block names a grammar file
 (`<grammar>complete.grammar</grammar>`) or holds a grammar written as a
@@ -892,8 +892,8 @@ rejects these by name:
   (renamed `synthesis`), and any `synthesis` or `analysis` value other than
   `meronomy`.
 - `<SymbolSpace>`: `parserBackend`, `routerKind`, `chartTau`, `chartTopK`,
-  `chartNoiseEps` and `wMax` (the signal router is the one parser, and STM
-  depth is `stmCapacity`).
+  `chartNoiseEps` and `wMax` (the signal router is the one parser, and the parser
+  frontier is bounded by `stmCapacity`).
 - `<OutputSpace>`: `conceptIds` (the output reads every concept row and both
   lanes).
 
@@ -984,16 +984,11 @@ The sentence's path keeps its own, which is kept at the
 sentence's end. A hard reset clears what is kept, the opening's field and the
 trace, so nothing is one step back across a document's boundary. On by
 default (Alec, 2026-11-27).
-The request of `look` also reads the state of the parse, the whole STM
-stack (plan §9.6, 1: "just pass the whole stack"), as the last look's shift
-and reduces left it, and at a sentence's first look as the sentence begins.
-Each of the `stmCapacity` stack positions, the top first, gives its entry's
-value (the conceptual width), its occupancy, its order and grammar order (each
-plus one), its activation and the kinds of its two references; the depth
-closes it (`STMChunks.request_view`). It is read through its own weight
-(`LookNetwork.stack_weight`), which starts at zero, so that at the start the
-request is what it is without the stack; a checkpoint without the weight
-loads it at zero. Each path of a sentence reads its own STM.
+Summit reads each delay’s evidence, strength and order. A salient `look`
+adds its point to the present. Each active round ages all earlier points
+by `1/8`. A grammar reduction keeps its operand links separately so it can
+still publish a typed clause after the original observations expire.
+
 `architecture.perceptsFromIgnoto` starts a new character property inventory
 with no examples. A delivered byte enters the universal property before the
 first cut. A subsequent property split learns which child holds that byte.

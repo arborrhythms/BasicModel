@@ -377,7 +377,7 @@ input roles name formals: `head="I1"`, `reference="I2"`,
 `permutation="I2,I1"`.
 
 **Loop operators.** `<operator>name</operator>` lists a loop operator
-(`look`, `enqueue`, the tree operators, `done`) in a list
+(`look`, `activate`, the grammar operators, `done`) in a list
 (`Grammar._read_loop_operators`, `bin/Language.py:1476`). The listing does
 not start a loop: the one loop holds every operator the model has.
 `complete.grammar` lists `parts` in `<thought>` ("parts(x) does not return an
@@ -453,42 +453,14 @@ to an occurrence in either direction. `look` and the field operators
 `intersection`, `union` and `not` act on the request's two lanes; none of
 them acts on an interval of the input. Attention has no act that accepts a
 word. What the walk has done is kept as concepts in the slots of episodic
-memory, which the chooser reads ([STM](STM.md#1-stm-data-model)). Beside the
-looks, operators act on the root of a row's STM tree, the head of its
-vine (`STMChunks.root`), the oldest entry. Three take it off the tree with
-what is under it (`STMChunks.dequeue`): `act` takes it down the way back to
-the motor field and emits it, `think` presents it to cognition, and
-`dequeue` drops it unused (Alec, 2026-12-08: "those are the three options
-for elements leaving stm, and enqueue is the one way in from sensory
-cortex"; and of `think` and `act`: "yes, and both use it. Drop will not use
-it."). `imagine` takes the root down the way back to the basic
-percepts and lights the attended buffer with it, leaving the root where it is
-(`Attends._imagine`). `next` puts the root at the end of the
-vine (`STMChunks.next`), so that reading the root and taking `next`, again and
-again, goes through the vine in order and comes round, which is how a row does
-one thing after another. Each is taken by a round of the compose loop, an
-action of its choice after `enqueue`, where the tree has a root. They are
-operators of the model's inventory whatever the grammar declares
-(`OperatorControl.TREE_OPERATORS`), each with a running flag in `rule_available`.
-
-Every look is perceived and conceptualized, whether or not it returns a
-word: the concepts of every order are given from its activity, and its field
-is kept beside the sentence's own. Then, before `look` acts again, the
-grammar has its option. The attention MLP requests concepts, and their
-evidence at the eligible occurrences supplies the scores for a softmax.
-Training samples one occurrence from those probabilities. Evaluation takes
-the most probable occurrence, drawing fairly between exact ties. A look
-writes nothing to STM: what it returned stands in the loop's buffer, which
-the next look replaces. `enqueue` is an operator of the round's one menu
-(`OperationSelectionLayer.choose_look`), offered where the buffer holds a
-unit and the tree has room; its choice is recorded, explored and credited
-like every other round's. A word that is
-pushed is deposited in the tree as a leaf, with the percepts its look
-returned, and it is
-lowered in the bank's activity over its extent, so that the next request
-finds the next word. A word that is looked at and not pushed stays a
-word: its concepts are active in the field, but it is no leaf and joins no
-tree.
+memory. A look implicitly accepts a sensory occurrence. Every live round
+shifts the paired temporal state once. `activate(τ)` refreshes both the
+extension and the ordered point without consuming an operand. Binary
+rules contract their left and right operands in order. Grammar links
+record provenance and never allocate a graph vertex for an intermediate
+relation. `store` stages the focused idea, while `recall` supplies a
+nonresident LTM point. At Summit, `act` can issue the point directly to
+Motor Cortex. See [STM](STM.md#1-stm-data-model).
 
 **A literal**. A word left uninterpreted may enter the
 tree as a literal, a sign and not a symbol, as if it had been quoted. It
@@ -749,8 +721,8 @@ readings chosen by the compose chooser with ordinary credit: `sign`,
 Peirce's index, which opens the pointed-at occurrence's MTM token with the
 null-concept as its kind; or the symbol, the object above, the interpreted
 leaf left standing as that object, with no operation of its own. One
-thing is forced now. A word reaches the tree by `enqueue`, a choice of the
-round ([Grammar](#grammar)); a word never pushed is no leaf. For a leaf,
+thing is forced now. A salient `look` places its reading in the newest paired slice
+and records its provenance for [grammar](#grammar). For a leaf,
 the leaf takes the word's object (`InterpretLayer.mandatory`), the chooser
 takes the second decision only, and `Interpret.leaf_readings` checks that
 every forced leaf ends as a sign or a symbol. The eager word transaction is
@@ -950,7 +922,7 @@ from the state it reads, a candidate result, role context, its row of the
 chooser's table and position. Its table has a row for each compose rule and for
 `look`, `done` and each fragment, a row for each operator of the inventory
 that has none of these (each thought operator, `act`,
-`next`, `dequeue`), and a row for each choice of the generate walk (`extend`, `table`).
+`activate`, `store`, `recall`), and a row for each choice of the generate walk (`extend`, `table`).
 It is the only chooser of acts ("The Transform chooser should be
 MLP-only"). `<architecture><transformChooserHidden>` selects its
 hidden width (`0` means `max(8, d_model)`) and `transformChooserDepth` selects
@@ -990,8 +962,8 @@ and its words left (`OperatorControl.needs`, `operator_needs`): a binary rule
 needs two nodes on the vine, a unary rule and `interpret` one, swap a node a
 binary rule made anywhere in the tree, `look` and a fragment a word left, a
 thought operator the nodes it reads (one for a unary operator and `recall`, two
-for a binary one), a generate rule and `next` a node in
-the tree, `act`, `think`, `dequeue` and `imagine` an entry on the vine, and `done` nothing; a unary rule is not on it straight after its own
+for a binary one), a generate rule a grammar root, `activate` a cached
+point, `act` motor room, and `done` nothing; a unary rule is not on it straight after its own
 inverse. Rules act at the end of the vine: a binary rule on its last two
 entries, a unary rule on its last. The compose loop reads `look`, `done` and
 the fragments from this menu (`choose_look`), and the compose rounds' chooser
@@ -1340,8 +1312,8 @@ and has the rest commented out.
   successor ([Training](Training.md)).
 - **Attention finds a word for grammar.** `look` asks for concepts, and
   the look returns a set of concepts at their tokens. Where that set holds
-  a word concept a later round may `enqueue` the selected occurrence onto the
-  tree ([The looks](#the-looks)).
+  a word concept, acquisition writes the selected occurrence into
+  `trace[:, 0]` and its opaque idea into `focus[:, 0]` ([The looks](#the-looks)).
 
 ## Exist and thought operations at the completed boundary
 

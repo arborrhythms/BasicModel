@@ -6,7 +6,7 @@ import torch
 
 def order_charge(stm, node, pressure):
     """Price successful Sk compositions. R's table index has no semantic cost."""
-    from Memory import STMChunks as C
+    from Memory import ParseFrontier as C
     orders, kinds = C.types(stm)
     at = node.clamp_min(0)
     level = C.gather(orders, at)

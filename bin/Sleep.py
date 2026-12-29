@@ -265,23 +265,23 @@ class WithinBrickNap:
             self.layers.append((sigma, pi))
 
     def close(self, tree, finished, trust):
-        from Memory import STMChunks
+        from Memory import ParseFrontier
         from Consolidation import Consolidation
         self.receipt.add_(torch.stack((finished.to(trust), finished * trust), -1))
         # Every held primitive is an S0 presentation. Every ordered child
         # of a held parent is an S1 presentation. No padded node is evidence.
         # Select a static top-K budget so OrderFieldPi never materializes
         # [B * (1 + C) * S, 2, n_concepts] for empty or inactive slots.
-        held = STMChunks.held(tree)
-        points = tree[STMChunks.BUFFER]
-        orders = STMChunks.orders(tree)
-        poles = tree[STMChunks.TRUTH]
-        children = tree[STMChunks.CHILDREN]
+        held = ParseFrontier.held(tree)
+        points = tree[ParseFrontier.BUFFER]
+        orders = ParseFrontier.orders(tree)
+        poles = tree[ParseFrontier.TRUTH]
+        children = tree[ParseFrontier.CHILDREN]
         B, S, D = points.shape
         C = children.shape[-1]
         valid_parts = [held & (orders == 0)]
         for child in children.unbind(-1):
-            valid_parts.append(held & (child >= 0) & STMChunks.gather(held, child.clamp_min(0)))
+            valid_parts.append(held & (child >= 0) & ParseFrontier.gather(held, child.clamp_min(0)))
         valid = torch.stack(valid_parts, 1)
         weight_all = (valid * finished[:, None, None] * trust[:, None, None]).reshape(-1).to(points)
         K = min(weight_all.numel(), self.MAX_PRESENTATIONS)

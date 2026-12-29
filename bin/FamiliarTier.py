@@ -531,7 +531,7 @@ def open_sentence(model, sid, present, *, device_rows=False, return_evidence=Fal
         post_prev = getattr(owner, '_concept_delay_post_prev', None)
         prior_post = None if post_prev is None else opening_symbol_reading(owner, post_prev)
         cost = opening_transition_loss(model.symbolSpace.expectation,
-            opening_symbol_reading(owner, owner._concept_delay_previous),
+            opening_symbol_reading(owner, owner._delay_state('concept')[1]),
             opening_symbol_reading(owner, owner._concept_delay_opening), present, prior=prior_post)
         if cost is not None:
             model.__dict__.setdefault('_sentence_opening_costs', {})[int(sid)] = cost

@@ -36,7 +36,7 @@ class Concepts:
 
 
 def snapshot(state):
-    from Memory import STMChunks as C
+    from Memory import ParseFrontier as C
     valid = C.named(state) & (state[C.IDENTITY] >= 0)
     return Concepts(*(state[column].clone() for column in
         (C.BUFFER,C.IDENTITY,C.TIMELINE,C.WHERE,C.WHEN)), valid, torch.zeros_like(valid))
@@ -121,7 +121,7 @@ class Evaluation:
 
 def install(state, programs):
     """Before the kept close, replace only surviving publications the tree's named nodes hold."""
-    from Memory import STMChunks as C
+    from Memory import ParseFrontier as C
     values = state[C.BUFFER].clone()
     for stream,program in enumerate(programs):
         concepts = None if program is None else program.held_final

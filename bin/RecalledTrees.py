@@ -161,7 +161,7 @@ def resolve(store, names, owner, *, verify_edges=True):
 
 def referenced(state, store):
     """Reference counts include both local parent edges and roots."""
-    from Memory import STMChunks as C, OCCURRENCE
+    from Memory import ParseFrontier as C, OCCURRENCE
     from TemporaryPools import BindSymbolLinks
     refs = BindSymbolLinks.tree_references(C.vine(state), state[C.CHILDREN])
     held = state[C.REFS]
@@ -197,7 +197,7 @@ def install(store, state, mtm, *, stream=0, occurrences=None, query=None, top_k=
     A sequence is one transaction. Return the untouched incoming state on
     capacity refusal. Corrupt references are errors, also without publication.
     """
-    from Memory import STMChunks as C, OCCURRENCE
+    from Memory import ParseFrontier as C, OCCURRENCE
     if not 0 <= stream < len(state[C.ROOTS]):
         raise IndexError('unknown STM stream')
     if (occurrences is None) == (query is None):

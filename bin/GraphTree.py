@@ -2,7 +2,7 @@
 from typing import NamedTuple
 
 import torch
-from Memory import STMChunks as C
+from Memory import ParseFrontier as C
 
 
 class Attachment(NamedTuple):

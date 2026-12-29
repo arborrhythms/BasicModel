@@ -69,14 +69,14 @@ def relevance(results, present):
 def stm_address(stm, row):
     """The place of the held query, when available. Its time is no address:
     a temporal cue is matched through the whole intension."""
-    from Memory import STMChunks
+    from Memory import ParseFrontier
     state = getattr(stm, 'state', None)
     if state is None or not 0 <= row < len(state[0]):
         return {}
-    top = int(STMChunks.at(state)[row])
+    top = int(ParseFrontier.at(state)[row])
     if top < 0:
         return {}
-    return dict(where=state[STMChunks.WHERE][row, top])
+    return dict(where=state[ParseFrontier.WHERE][row, top])
 
 
 def recall(store, cue, *, stream=0, max_records, work=None, references=(), excluded=(),
@@ -200,7 +200,7 @@ def held_rows(store, stm, row):
     holds."""
     if stm is None or not hasattr(stm, 'state'):
         return ()
-    from Memory import STMChunks as chunks
+    from Memory import ParseFrontier as chunks
     state = stm.state
     if not 0 <= row < state[0].shape[0]:
         return ()
@@ -224,7 +224,7 @@ def stm_key(store, stm, row, *, work=None):
     its idea's extension made into an entry as a row's is made."""
     if stm is None or not hasattr(stm, 'state') or not store.episodic_capacity:
         return ()
-    from Memory import STMChunks as chunks
+    from Memory import ParseFrontier as chunks
     from Extension import Node
     state = stm.state
     if not 0 <= row < state[0].shape[0]:

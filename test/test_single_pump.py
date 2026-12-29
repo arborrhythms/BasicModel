@@ -351,33 +351,27 @@ def test_segment_opening_discards_future_readings_and_resets_only_arrivals():
 
 def test_set_operations_use_resident_stm_operand_without_another_walk(monkeypatch):
     from types import SimpleNamespace
-    from Memory import STMChunks
     import IntensionProcess
-    from SentenceAttends import Attends
-
-    class Inputs:
-        current = torch.tensor([[[.5, .25]], [[.25, .75]]])
-        previous = torch.tensor([[[0., 1.]], [[.75, .25]]])
-
-        def cognitive_state(self):
-            return SimpleNamespace(with_symbols=lambda symbols: symbols)
-
-        def with_cognitive(self, symbols):
-            return symbols
+    from SentenceAttends import Attends, LookInputs
 
     reader = SimpleNamespace(model=SimpleNamespace(),
                              _walk_state=SimpleNamespace(owner=None))
-    operand = torch.tensor([[[[.75, .5]], [[1., 0.]]]])
-    monkeypatch.setattr(STMChunks, 'root', lambda stm: torch.tensor([0, -1]))
-    monkeypatch.setattr(IntensionProcess, 'present_stm_root', lambda *a, **kw: operand)
+    current = torch.tensor([[[.5, .25]], [[.25, .75]]])
+    operand = torch.tensor([[[.75, .5]], [[.75, .25]]])
+    inputs = LookInputs.of(None, None, None, torch.zeros_like(current), None, None, None, None)
+    state = inputs.state.temporal(4)
+    for extension in (operand, current):
+        state = state.advance(extension, torch.rand_like(state.focus[:, 0]), torch.ones(2, dtype=torch.bool))
+    inputs = inputs._replace(state=state)
     def forbid(*args, **kwargs):
         raise AssertionError('second traversal')
     monkeypatch.setattr(IntensionProcess, 'extend', forbid)
+    monkeypatch.setattr(IntensionProcess, 'present_stm_root', forbid)
     for name, expected in [('union', [[.75, .25], [.75, .25]]),
                            ('intersection', [[.5, .5], [.25, .75]])]:
         result, _ = Attends._field_step(reader, name, torch.ones(2, dtype=torch.bool),
-                                         object(), Inputs(), None)
-        assert torch.equal(result[:, 0], torch.tensor(expected))
+                                         object(), inputs, None)
+        assert torch.equal(result.current[:, 0], torch.tensor(expected))
 
 
 def test_open_pump_requires_command_even_when_idle_scores_win():
@@ -463,7 +457,7 @@ def test_deposit_reinitializes_recycled_leaf_and_preserves_other_streams():
         assert torch.equal(field[0, 0], dirty[i][0, 0])
         expected = {chunks.BUFFER: value[0], chunks.IDENTITY: 19, chunks.NAMED: 1,
                     chunks.INTENSION: torch.stack((value[0], torch.zeros_like(value[0])), -1),
-                    chunks.READ: 4, chunks.RECENCY: 1,
+                    chunks.READ: 4, chunks.RECENCY: 0,
                     chunks.STATE: torch.tensor([0., 0., 1., 0.])}.get(i, clean[i][0, 1])
         assert (field[0, 1] == expected).all()
     out[chunks.BUFFER].sum().backward()

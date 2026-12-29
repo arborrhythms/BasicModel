@@ -3,7 +3,14 @@ import torch
 import pytest
 
 import DebugTrace
-from Memory import STMChunks as C
+from Memory import ParseFrontier as C, prime_memory
+from CognitiveState import CognitiveState
+
+
+def focused(cue):
+    active = torch.ones(len(cue), dtype=torch.bool)
+    state = CognitiveState.from_open(cue.new_zeros(len(cue), 1, 2)).temporal(cue.size(1))
+    return state.advance(state.symbols, state.point(cue, torch.zeros(len(cue)))[:, None], active)
 
 
 def test_remember_operator_retrieves_stored_idea_into_stm_and_logs_csv(tmp_path, monkeypatch):
@@ -12,10 +19,19 @@ def test_remember_operator_retrieves_stored_idea_into_stm_and_logs_csv(tmp_path,
     model = lesson(tmp_path, monkeypatch, 'look done act activate store recall',
                    {'attentionBudget': 8, 'debugRoundCsv': str(tmp_path/'rounds.csv')})
     try:
-        trees = supplied(model, monkeypatch, ['store'])
+        import GraphPump
+        from CognitiveState import CognitiveState
+        writes = []
+        concentrate = GraphPump.concentrate
+        def observe(tick, before, *args):
+            if (tick.tree == model.attention.control.TREE_OPERATORS.index('store')).any():
+                writes.append(before.unpack_point(before.focus[:, 0, 0])[0].clone())
+            return concentrate(tick, before, *args)
+        monkeypatch.setattr(GraphPump, 'concentrate', observe)
+        supplied(model, monkeypatch, ['store'])
         with torch.no_grad():
             read(model, 'alpha')
-        remembered = C.parse_read(trees[-1][C.BUFFER], C.root(trees[-1]).clamp_min(0)).clone()
+        remembered, = writes
         store = model.symbolSpace.ltm_store
         assert len(store) > 0
         matching = torch.isclose(store.slots[:len(store)], remembered).all(-1)
@@ -23,28 +39,22 @@ def test_remember_operator_retrieves_stored_idea_into_stm_and_logs_csv(tmp_path,
         store.compact_rows([int(matching.long().argmax())])
         model.dispatch_per_row_reset([True])
         transitions = []
-        recall = C.remember
-        def observed(state, bank, memory, gate, forget, recall_gate=None):
-            result = recall(state, bank, memory, gate, forget, recall=recall_gate)
-            transitions.append((tuple(t.clone() for t in state),
-                (tuple(t.clone() for t in result[0]), *(t.clone() for t in result[1:4]))))
+        def observed(tick, before, syntax, node, pushing, leaf, refreshing, tau, hit, point, active):
+            result = concentrate(tick, before, syntax, node, pushing, leaf, refreshing, tau, hit, point, active)
+            if hit.any():
+                transitions.append((before, result.inputs.state))
             return result
-        # A fresh patch scope avoids wrapping the previous scripted chooser.
         monkeypatch.undo()
         with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(C, 'remember', staticmethod(lambda state, bank, memory, gate, forget, recall=None: observed(state, bank, memory, gate, forget, recall)))
+            patch.setattr(GraphPump, 'concentrate', observed)
             patch.setattr(type(store), '_sync_slot_sq_norm', lambda *a: pytest.fail('recall renormalized LTM'))
             supplied(model, patch, ['recall'])
             with torch.no_grad():
                 read(model, 'alpha')
-        hits = [(before, result) for before, result in transitions if result[1].any()]
-        assert len(hits) == 1
-        before, (after, hit, row, truth) = hits[0]
-        slot = C.most_active_root(after)
-        torch.testing.assert_close(C.parse_read(after[C.BUFFER], slot), remembered)
-        assert C.parse_read(after[C.RECENCY], slot).eq(1.).all()
-        old = C.held(before)
-        torch.testing.assert_close(after[C.RECENCY][old], (before[C.RECENCY][old]-.125).clamp_min(0))
+        (before, after), = transitions
+        torch.testing.assert_close(CognitiveState.unpack_point(after.focus[:, 0, 0])[0], remembered)
+        torch.testing.assert_close(after.focus[:, 1:], before.focus[:, :-1], rtol=0, atol=0)
+        torch.testing.assert_close(after.recency()[:2], torch.tensor([1., .875]), rtol=0, atol=0)
         DebugTrace.flush_round_csv()
         used = DebugTrace.operators_used(tmp_path/'rounds.csv')
         assert used['recall'] == 1
@@ -150,11 +160,7 @@ def test_store_respects_per_sentence_cap_across_rollover(tmp_path, monkeypatch):
 
 def test_remember_uses_one_matmul_and_preserves_eviction_and_inactive_lanes():
     from torch.fx.experimental.proxy_tensor import make_fx
-    tree = C.empty(2, 2, 4)
-    for value in (torch.tensor([[1., 0, 0, 0]]).expand(2, -1),
-                  torch.tensor([[0., 1, 0, 0]]).expand(2, -1)):
-        tree, slot = C.deposit(tree, value, torch.ones(2, dtype=torch.bool))
-        tree = C.activate(tree, slot, torch.ones(2, dtype=torch.bool))
+    cue = torch.tensor([[0., 1, 0, 0]]).expand(2, -1)
     points = torch.tensor([[0., 2, 0, 0], [-1., 0, 0, 0]])
     bank = (points.square().sum(-1), points,
             torch.tensor([3, -1]), torch.full((2,), -1), torch.tensor([[1., 0], [1., 0]]), torch.empty(0), 2, torch.ones(2, dtype=torch.bool))
@@ -162,16 +168,15 @@ def test_remember_uses_one_matmul_and_preserves_eviction_and_inactive_lanes():
     memory = (torch.ones(2, 2), torch.ones(2, 2, dtype=torch.bool))
     from HostReads import accelerator_rules
     with accelerator_rules():
-        graph = make_fx(lambda t, b, m, r, f, c: C.remember(t, b, m, r, f, c))(
-            tree, bank, memory, gate, torch.zeros_like(gate), torch.zeros_like(gate))
+        def step(query, bank, memory, read, forget, recall):
+            return prime_memory(query, bank, memory, read, forget, recall)
+        graph = make_fx(step)(cue, bank, memory, gate, torch.zeros_like(gate), torch.zeros_like(gate))
     assert sum(node.target == torch.ops.aten.mm.default for node in graph.graph.nodes) == 1
-    result, hit, rows, truth, _ = graph(tree, bank, memory, gate, torch.zeros_like(gate), torch.zeros_like(gate))
+    result, best, hit = graph(cue, bank, memory, gate, torch.zeros_like(gate), torch.zeros_like(gate))
     assert hit.tolist() == [True, False]
-    assert rows[0] == 3
-    assert C.parse_read(result[C.RECENCY], C.most_active_root(result))[0] == 1.
-    torch.testing.assert_close(C.parse_read(result[C.BUFFER], C.most_active_root(result))[0], points[0])
-    assert result[C.DEPTH].tolist() == [2, 2]
-    for old, new in zip(tree, result):
+    assert bank[2][best[0]] == 3
+    torch.testing.assert_close(bank[1][best[0]], points[0])
+    for old, new in zip(memory, result):
         torch.testing.assert_close(old[1], new[1])
 
 
@@ -295,15 +300,19 @@ def test_remember_queries_mtm_first_then_pulls_nonresident_ltm():
     memory = torch.tensor([[1., .5, 10.]]), torch.tensor([[True, True, False]])
     yes, no = torch.tensor([True]), torch.tensor([False])
     # recall() content-matches only non-resident LTM rows without modifying weight.
-    state, _ = C.deposit(C.empty(1, 3, 3), points[0:1], yes)
-    state, hit, row, _, memory = C.remember(state, bank, memory, no, no, recall=yes)
-    assert hit.all() and row.tolist() == [2]
+    state = focused(points[0:1])
+    point, hit, memory = state.recall(bank, memory, yes)
+    state = state.advance(state.symbols, point[:, None], hit)
+    assert hit.all()
+    torch.testing.assert_close(state.unpack_point(state.focus[:, 0, 0])[0], points[[2]])
     assert memory[1].tolist() == [[True, False, True]]
     torch.testing.assert_close(memory[0], torch.tensor([[1., .5, 10.]]))
-    assert C.parse_read(state[C.RECENCY], C.most_active_root(state)).eq(1.).all()
+    assert state.recency()[0] == 1.
     # Second recall skips already-resident MTM rows (0 and 2), evicts lowest-weight row 0 (1.0 < 10.0), and pulls row 1.
-    state, hit, row, _, memory = C.remember(state, bank, memory, no, no, recall=yes)
-    assert hit.all() and row.tolist() == [1]
+    point, hit, memory = state.recall(bank, memory, yes)
+    state = state.advance(state.symbols, point[:, None], hit)
+    assert hit.all()
+    torch.testing.assert_close(state.unpack_point(state.focus[:, 0, 0])[0], points[[1]])
     assert memory[1].tolist() == [[False, True, True]]
     torch.testing.assert_close(memory[0], torch.tensor([[1., .5, 10.]]))
 
@@ -389,13 +398,13 @@ def test_store_remember_multi_brick_growth_with_priming_commit(tmp_path, monkeyp
                 initial = state[1][0]
                 if start:
                     cue = 32 if start > 32 else 0
-                    tree, _ = C.deposit(C.empty(48, 3, durable.nDim),
-                                        durable.slots[cue].expand(48, -1), yes)
-                    tree, hit, _, _, state = C.remember(tree, bank, state, ~yes, ~yes, recall=yes)
+                    expected = durable.slots[cue].expand(48, -1)
+                    ring = focused(expected)
+                    point, hit, state = ring.recall(bank, state, yes)
                     assert hit.all()
-                    torch.testing.assert_close(C.parse_read(tree[C.BUFFER], C.most_active_root(tree)),
-                                               durable.slots[cue].expand(48, -1))
-                    _, _, _, _, state = C.remember(tree, bank, state, ~yes, yes)
+                    value, _ = ring.unpack_point(point)
+                    torch.testing.assert_close(value, expected)
+                    state, _, _ = prime_memory(value, bank, state, ~yes, yes)
                 for row in range(start, end):
                     point = torch.zeros(durable.nDim)
                     point[row] = 1.
@@ -532,8 +541,7 @@ def test_store_and_recall_are_credit_linked_via_birth_settlement(tmp_path, monke
             working = model.symbolSpace.ltm_store
             names, bank, state = stage_recall(durable, working, owner, None, 1)
             initial = state[1][0]
-            tree, _ = C.deposit(C.empty(1, 2, durable.nDim), point[None], yes)
-            _, hit, _, _, state = C.remember(tree, bank, state, no, no, recall=yes)
+            _, hit, state = focused(point[None]).recall(bank, state, yes)
             assert hit.all()
             settle_recall(durable, owner.mtm.idea_cache, names, initial, state)
         assert bool(durable.ltm_settled[0])

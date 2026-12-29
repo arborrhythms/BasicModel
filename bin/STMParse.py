@@ -8,7 +8,7 @@ from typing import NamedTuple
 
 import torch
 
-from Memory import OCCURRENCE, SYMBOL, RELATION, STMChunks
+from Memory import OCCURRENCE, SYMBOL, RELATION, ParseFrontier
 
 
 class PackedParse(NamedTuple):
@@ -22,8 +22,8 @@ class PackedParse(NamedTuple):
     active: torch.Tensor
 
 
-push = STMChunks.push_head
-record_arrival = STMChunks.record_arrival
+push = ParseFrontier.push_head
+record_arrival = ParseFrontier.record_arrival
 
 
 def _apply_core(before, after, applied, kind, local_op, position, stack_arity,
@@ -38,13 +38,13 @@ def _apply_core(before, after, applied, kind, local_op, position, stack_arity,
             return torch.zeros_like(col)
         return table[local_op.clamp(0, table.numel() - 1)]
     op = symbols[torch.where(kind == 2, operator(unary_operators), operator(binary_operators))]
-    result, order = STMChunks.stamp_head(after, pos, col, applied, active, order)
+    result, order = ParseFrontier.stamp_head(after, pos, col, applied, active, order)
     result = list(result)
-    target = STMChunks.at(after, pos)
-    result[STMChunks.OPERATOR] = STMChunks.write(after[STMChunks.OPERATOR], target, op, active)
+    target = ParseFrontier.at(after, pos)
+    result[ParseFrontier.OPERATOR] = ParseFrontier.write(after[ParseFrontier.OPERATOR], target, op, active)
     # Legacy standalone callers request an immediate snapshot.
     if pairs.size(1):
-        pairs = STMChunks.pairs(result, pairs.size(1))
+        pairs = ParseFrontier.pairs(result, pairs.size(1))
     return tuple(result), pairs, order
 
 
@@ -65,7 +65,7 @@ def apply(before, after, choice, column, pairs, order, symbols, binary_operators
               symbols, binary_operators, unary_operators)
 
 
-roots = STMChunks.parse_roots
+roots = ParseFrontier.parse_roots
 
 
 def copy_pairs(pairs, roots, words, names, order):

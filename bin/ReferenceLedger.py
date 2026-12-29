@@ -1319,7 +1319,7 @@ class ReferenceLedger(nn.Module):
         A candidate is a direct key. For occurrences, precedence is key,
         mention, then oldest actor event. An untagged identity must be unique.
         """
-        from Memory import STMChunks as C
+        from Memory import ParseFrontier as C
         first, second = refs.unbind(-2)
         candidate = second[..., 0] == C.IDENTITY_REF
         occurrence = (second[..., 0] == C.OCCURRENCE) | (first[..., 0] == C.OCCURRENCE)

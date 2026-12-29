@@ -21,10 +21,7 @@ after them keep their places in a saved model's readers.
 
 The last seats are kept for two things no sensor writes:
 
-- the focus idea of the last pump (:func:`focus_seats`,
-  ``GraphPump.idea_code``): one opaque vector, where and when Attention
-  looked inside its content, so the next pump knows what it just attended
-  with no record of places beside the graph;
+- the eight rounds of opaque focus in :func:`summit_record`, outside the core seats;
 - the model's own rows (:func:`latch_seats`), :data:`LATCH_ROWS` of them
   with a for and an against lane each. The descent writes what it asks of
   them and the next ascent reads them at order zero with the rest, so a
@@ -66,28 +63,20 @@ SPARE = 2
 #: How many rows the model keeps for itself, a for and an against lane each.
 LATCH_ROWS = 16
 
-#: How many seats hold the focus idea of the last pump.
-FOCUS_SEATS = 64
-
-
 def summit_width(dim, heads):
-    """Mental, world, luminosity and reconstruction scalars follow all heads."""
-    return (dim + 1) * heads + 4
+    from CognitiveState import TEMPORAL_DEPTH
+    return TEMPORAL_DEPTH * (dim + 1) * heads + 4
 
 
-def summit_record(core, heads, errors):
-    return torch.cat((core, heads.detach().to(core), errors.detach().to(core)), -1)
+def summit_record(core, focus, errors):
+    """Expose the ring on ascent without carrying a duplicate in the round record."""
+    return torch.cat((core, focus.detach().flatten(1).to(core), errors.detach().to(core)), -1)
 
 
 def latch_seats():
     """The seats of the model's own rows: the for lanes, then the against
     lanes, the last ``2 * LATCH_ROWS`` seats."""
     return slice(SEATS - 2 * LATCH_ROWS, SEATS)
-
-
-def focus_seats():
-    """The seats of the focus idea, before the model's own rows."""
-    return slice(latch_seats().start - FOCUS_SEATS, latch_seats().start)
 
 
 def latch_inputs(owner, device=None):

@@ -191,7 +191,7 @@ class Inventory(NamedTuple):
 
     def typed(self, tree):
         """Read a typed object tree without changing any lexical occurrence."""
-        from Memory import STMChunks as C
+        from Memory import ParseFrontier as C
         from OrderContract import _resolve_tree_types
         rows = tree[C.ROWS]
         leaf = (tree[C.CHILDREN][..., 0] < 0) & (rows >= 0) & (rows < len(self.codes))
@@ -250,7 +250,7 @@ class Read(NamedTuple):
 
 
 def _named(tree, node, rows, like):
-    from Memory import STMChunks as C
+    from Memory import ParseFrontier as C
     at = node.clamp_min(0)
     row = C.gather(rows, at)
     is_name = (C.gather(tree[C.CHILDREN], at)[:, 0] < 0) | (C.gather(tree[C.NAMED], at) > 0)
@@ -261,7 +261,7 @@ def _named(tree, node, rows, like):
 
 def request(inventory, tree, node, query, extend, imagining, *, witness_order=None):
     """Select one source per tick. Never admit a projection as a direct witness."""
-    from Memory import STMChunks as C
+    from Memory import ParseFrontier as C
     from OrderContract import rule_id
     from Extension import MEREOLOGICAL
     root = C.at(tree)
@@ -411,7 +411,7 @@ class Examination(NamedTuple):
 
     def record(self, inventory, tree, read, imagining, direct, expected):
         """Keep the real extension for this expression, never for a replacement."""
-        from Memory import STMChunks as C
+        from Memory import ParseFrontier as C
         from OrderContract import rule_id
         root = C.at(tree)
         at = root.clamp_min(0)

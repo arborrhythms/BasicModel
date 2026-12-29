@@ -280,10 +280,12 @@ class Cortex(nn.Module):
         field, canopy, surprise, learned, gathered = prepared
         # Cortex.read learns strictly from cost (Bellman TD and answer/motor
         # error via :meth:`teach`), never from raw surprise/expectation error.
-        # Fold ordered STM features into fixed contiguous patches.
+        # Paired time slices already supply four signals per delay.
         stm = encoded.stm
         if stm is None or stm.size(1) == 0:
             roots = field.new_zeros(len(field), 32)
+        elif stm.size(1) == 32:
+            roots = stm.float()
         else:
             width = self.regions
             roots = torch.nn.functional.pad(stm.float(), (0, (-stm.size(1)) % width))
@@ -396,8 +398,10 @@ class SummitHeads(Downward):
         """Keep B and H separate through the interaction with perception."""
         levels = torch.arange(self.orders, device=order.device)
         mix = (1 - (order[..., None] - levels).abs()).relu()
-        scores = torch.cat([(idea @ codes.T) * mix[..., i:i+1]
-                            for i, codes in enumerate(basis)], -1)
+        bank = torch.cat(basis, 0)
+        scale = torch.cat([m.expand(*order.shape, len(codes))
+                           for m, codes in zip(mix.split(1, -1), basis, strict=True)], -1)
+        scores = (idea @ bank.T) * scale
         return torch.stack((scores.relu(), (-scores).relu()), -1).clamp_max(1.)
 
     def project(self, idea, order, basis):
@@ -428,7 +432,7 @@ class SummitHeads(Downward):
             focus = self.project_heads(idea, order, basis)
             if not separate:
                 focus = focus.amax(1)
-            if self.heads > 1 and previous is not None:
+            if previous is not None:
                 # Contact is local to a head. The next request cannot
                 # condition its own evidence or another head's read.
                 z, _ = self.perceive(current, previous, basis, beta=beta, alpha=alpha)

@@ -937,7 +937,7 @@ concept is declared for it to ask for.
 the sentence's open field; the trace, which is what the looks before left
 ("The look cycle" below); and the vine of the STM
 tree as the last look's shift and reduces left it, each of its entries, the
-end first, with its length (`STMChunks.request_view`). The stack is read
+end first, with its length (the grammar frontier). The stack is read
 through a weight of its own that starts at zero (`LookNetwork.stack_weight`),
 so before any teaching the request is what it is without the stack. Each
 path of a sentence reads its own STM. It asks for the word level in general
@@ -1552,7 +1552,7 @@ The psychological motivation is recorded in
 **`interpret`: word-concept to object-concept.** At a look, `interpret`
 takes the most active word concept of the returned set and replaces the
 word by its object ([Language](Language.md#the-looks)); the word itself
-reaches the tree by `enqueue`. The object is
+reaches the grammar through implicit acquisition. The object is
 the concept that the word reads and that reads the word; a word with no
 object stands for itself. `Interpret.define` states such a reading each way
 (`ConceptualSpace.read_each_other`); `DefinitionIndex` is a cache rebuilt
@@ -2767,7 +2767,7 @@ reward or learned-utility claim. See [shared query work](QueryWork.md).
 
 Serial thought uses the fixed STM working set.
 `chunk_truth [B, C, 2]` holds the independent evidence lanes beside each
-chunk's content and references. `STMChunks.locate` resolves a chunk by its
+chunk's content and references. The parser resolves a recorded chunk by its
 exact `.when` stamp; the episode pins its `focus_when` until finish.
 `ThoughtRecord.address` names the written chunk by that stamp, while the
 record's ordinal identifies its chronological occurrence.
@@ -3242,7 +3242,7 @@ Two exactness tests coexist. The pair search (`OperatorControl._bounded_binary_r
 
 Before its first event, an MTM identity's actual meaning is computed from its held references. A reading typed as a word contributes the current concept that `InterpretLayer.referent` resolves: the first live denotation, otherwise the single remembered object not superseded by a recorded raise, otherwise the word; ambiguity raises. A derived-kind reading, a wordless mention and a kept thought contribute their own occurrence rows. The explicit native individual or promoted symbol is also a held concept reference. `MediumTermMemory.value_of` joins these detached meanings by elementwise maximum after `percept_event_width`, preserving the stored carrier's form and location; a chart with no meaning pairs keeps its stored value. The first event freezes only the actual timeline's computed state. Alternative timelines keep their producer's starting states, and an identity with an event thereafter reads its selected timeline's stored state. An eventless identity rejects direct state updates: a kept thought adds its written occurrence instead. Native and ingestion pools retain their conceptual owner, and an ownerless semantic reference raises; numerical pools with synthetic handles keep their explicit value API. Held readings are protected from conceptual reclamation, and `ReferenceClose.accessible` indexes names and reads each token once per call. Consolidation candidates retain their separate weighted live-support read before events.
 
-A mention associates by content only when one of the two numbers of the one match is exactly one: either the request contains the candidate or the candidate contains the request. One function compares a content with conceptual space for every client (`ConceptualMatch.match`; match the object, not the word): the compiled STM binding menu (`STMChunks.bind_menu`), the closing, arrival and thought scorer (`ReferenceClose`), MTM's link and merge (`MemoryLink`, `MediumTermMemory.merge`), the field read of a point (`FieldProjection.wholes`) and the scalar part kernel. It returns parthood both ways, two numbers: how much of the candidate is found in the content, and how much of the content is found in the candidate. Over the coordinates furry, meows, barks and black, the description "cat" is (.8, .8, 0, 0), Felix (.8, .8, 0, .8) and Rex (.8, 0, .8, 0). "Cat" and Felix share 1.6, so .67 of Felix is found in "cat" and all of "cat" in Felix: everything the description says is true of Felix, and Felix is offered. "Cat" and Rex share .8, half of each, and Rex is not offered. With Felix as the content and the kind cat as the candidate the first number is 1: a token implies its type. Where the codebook has a form block the function compares only the meaning coordinates after it, and where the mention at the binding menu is a single word it compares that word's staged object (`ReferenceContext.bind_content`). The measure is provisional and kept inside the one function, so that changing it is a change in one place; it is parthood as shared size ([Mereology](Mereology.md#parthood-as-shared-size)). Witnessed incompatibilities remain exclusions. Empty meaning supplies no identity evidence. Named-token reads, stored-identity re-entry and committing a selected re-identification are joins by identity and retain their existing reference paths. No tolerance, distance threshold or word-class rule replaces exact containment.
+A mention associates by content only when one of the two numbers of the one match is exactly one: either the request contains the candidate or the candidate contains the request. One function compares a content with conceptual space for every client (`ConceptualMatch.match`; match the object, not the word): the grammar binding menu (`ParseFrontier.bind_menu`), the closing, arrival and thought scorer (`ReferenceClose`), MTM's link and merge (`MemoryLink`, `MediumTermMemory.merge`), the field read of a point (`FieldProjection.wholes`) and the scalar part kernel. It returns parthood both ways, two numbers: how much of the candidate is found in the content, and how much of the content is found in the candidate. Over the coordinates furry, meows, barks and black, the description "cat" is (.8, .8, 0, 0), Felix (.8, .8, 0, .8) and Rex (.8, 0, .8, 0). "Cat" and Felix share 1.6, so .67 of Felix is found in "cat" and all of "cat" in Felix: everything the description says is true of Felix, and Felix is offered. "Cat" and Rex share .8, half of each, and Rex is not offered. With Felix as the content and the kind cat as the candidate the first number is 1: a token implies its type. Where the codebook has a form block the function compares only the meaning coordinates after it, and where the mention at the binding menu is a single word it compares that word's staged object (`ReferenceContext.bind_content`). The measure is provisional and kept inside the one function, so that changing it is a change in one place; it is parthood as shared size ([Mereology](Mereology.md#parthood-as-shared-size)). Witnessed incompatibilities remain exclusions. Empty meaning supplies no identity evidence. Named-token reads, stored-identity re-entry and committing a selected re-identification are joins by identity and retain their existing reference paths. No tolerance, distance threshold or word-class rule replaces exact containment.
 
 A forward compiled whole reads one sentence for each stream and refuses an input with more; inputs of several sentences compile the sentence regions. The whole-sentence forward with a positive concept order limit remains eager: its sparse store, conceptual inventory and percept parse grow while reading. `enable_compiled_step` declares this host work instead of admitting changing graph shapes. Tensor STM writes leave the host depth mirror untouched during compilation; `_forward_per_stage` refreshes that mirror from live depths at the eager whole-sentence boundary. Native `stage_cs_sub` and `stage_cs_sym` word bricks declare two initial phases through `CompileGuard.carried_state_phase`: fresh state with no autograd history, and carried state with at least one differentiable tensor. The phase admits the first graph for each state; further guard changes within either phase still raise. Target word bytes retain the fixed `wordSurfaceCapacity` axis and are never marked as dynamic residual parts.
 
@@ -3325,9 +3325,9 @@ At the kept sentence boundary, observed members are collected across active stre
 
 ## One memory file and thought time
 
-[Memory.py](../bin/Memory.py) owns `STMChunks`' constants and functional operations
-over each row's STM tree (the vine counted from the head, the end linked to the
-head, `stmCapacity` entries on the vine in `2 x stmCapacity` places, nothing held off the tree; [STM](STM.md#1-stm-data-model)),
+[CognitiveState.py](../bin/CognitiveState.py) owns the eight paired time slots.
+Slot τ addresses cached evidence and an ordered point for every head.
+[Memory.py](../bin/Memory.py) owns syntax provenance, binding and long-term storage,
 `ShortTermMemory` and its live buffers and shift/reduce scorer,
 `MediumTermMemory` with `Name`, `Token`, `Timeline` and `Event`, and `Ideas` and
 `Relations`. `OccurrenceRows`, `ClauseRows` and `EntryRead` are read/write mixins in
@@ -3467,7 +3467,7 @@ The mechanism is described under "When" in [One where, one when, many whats](#on
 
 | store | concept side | episodic side |
 |---|---|---|
-| STM | the ideas and relations of `STMChunks` | the attended `PerceptField` (`ConceptualSpace._percept_field`) |
+| STM | `CognitiveState.trace` and `focus` | Single-round descent over slot zero and whole-point content matching |
 | MTM | identity collections and their timelines | collections of basic percepts (`member_kind` `'percept'`, order $-1$) |
 | LTM | `Ideas` ideas, `Relations` relations and the minted concepts | the slots beside each `Ideas` row's idea: up to `episodicConcepts`, each one concept of the row's moment with its value signed by its lane (`episodic_concepts`, `episodic_values`), at the row's `.when` |
 

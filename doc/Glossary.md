@@ -327,7 +327,7 @@ classified by what it acts on: the sensory cortex (`look`, `analyse`,
 (`conceptualize`, `visualize`, `symbolize`, `interpret`), an *idea* (the
 mereological operators, the identities, `noun`, `verb`, `implies`,
 arithmetic), the *field* (`apply`, `bind`, `negate`, `ignore`, `nothing`,
-`everything`, `measure`, `sign`), or STM (`enqueue`, `dequeue`). Three exist
+`everything`, `measure`, `sign`), or STM (implicit acquisition, `activate(τ)`). Three exist
 for their side effect: `act` writes to motor cortex, `remember` writes to
 LTM, `done` closes the row. Each operator, that is each round, has a small
 cost. The [model loop](ModelLoop.md) defines each; the
@@ -417,7 +417,7 @@ looks before (`LookNetwork.prime`).
 
 **Idea.** One conceptual point (intension) at *any* conceptual order (`0, 1, 2, …`),
 held as a row of an `Ideas` store (`Memory.Ideas` / `LongTermMemory` in durable
-LTM, or working nodes in `DecayingSTMState` / `STMChunks`). An idea carries its
+LTM, or working nodes in the paired cognitive history). An idea carries its
 content and spatiotemporal coordinates (`.what`, `.where`, `.when`, `.state`),
 its conceptual `order` (`int8`, `-1` when unspecified), signed `trust`, `activity`,
 optional `referent`, `row_names` count, and episodic `episodic_concepts` /
@@ -427,24 +427,25 @@ optional `referent`, `row_names` count, and episodic `episodic_concepts` /
 **Relation.** A directed binary link between ideas, symbols, or other
 relations (`is-a`, `has-a`, `part`, `implies`/transition, or `type`), held as a
 row of a `Relations` store (`Memory.Relations`, attached as `.parts` on an
-`Ideas` store, and relational tree topology in `DecayingSTMState` / `STMChunks`).
+`Ideas` store, and relational tree topology in the paired cognitive history).
 A relation's kind is not stored and not classified: its readers take what
 they need from its two ends and their places. *(Canonical technical term for what older notes called `M1` /
 `LTM1`.)*
 
-**STM.** Short-term memory: the decaying-activation chunks held while a
-sentence is read and thought about in a single-parent tree (`DecayingSTM` /
-`STMChunks`). The head is the live chunk with highest recency (`1.0` on enqueue
-or look, decaying by `1/8` per cognition tick). In the source:
-`ShortTermMemory` (with working idea/relation rows in `Ideas` / `Relations`).
-A tree is moved, never copied, and operators act on the head alone. STM is
-an adjunct to cognition, and operates it: `enqueue` adds the active node and
-`dequeue` returns the head to cognition and removes it.
+**STM.** Eight successive cognitive rounds, each pairing the graph field
+`trace[B,8,V,2]` with `focus[B,8,H,D+1]`. The present has age zero.
+Each shift adds one to age and subtracts 1/8 from recency. `activate(τ)`
+copies a cached pair to the present. `store` commits an idea and `recall`
+retrieves by content. Syntax and discourse references retain separate lifetimes.
+
+**Three cortices.** Sensory Cortex and Attention Cortex compute graph
+responses. Attention writes opaque strokes to Motor Cortex. CognitiveState
+is the shared temporal activation state.
 
 **MTM.** Medium-term memory: manages the unified per-stream table of temporary
 concepts and pass-through symbols (`BindSymbolLinks` / `TemporaryConceptLinks`)
 shared by `bind()` (high-order temporary `Sigma` identity equivalence classes)
-and `apply()` / `dequeue()` on novel STM ideas (single pass-through symbol +
+and `apply()` on novel ideas (single pass-through symbol +
 concept activation at the idea's order without forced base quantization),
 reference-counting active slots and scheduling unreferenced ones for deletion
 (`sweep_deleted`). Legacy host-side reference/candidate/pending bookkeeping is

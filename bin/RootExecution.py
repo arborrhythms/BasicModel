@@ -11,7 +11,7 @@ from typing import NamedTuple
 import torch
 
 from CognitiveState import CognitiveState
-from Memory import STMChunks as C
+from Memory import ParseFrontier as C
 
 
 class RootTick(NamedTuple):

@@ -57,7 +57,7 @@ warnings.filterwarnings(
 from Generative import WALK_FEATURE_WIDTH
 import torch
 from architecture import WHERE_WIRES
-from Memory import STMChunks
+from Memory import ParseFrontier
 import ChunkJournal
 import collections
 import torch.nn as nn
@@ -1452,10 +1452,10 @@ class TensorPeerWhilePipeline:
 
 class FunctionalPeerSTM:
     """The complete fixed-capacity chunk tuple of one sentence reading."""
-    from Memory import STMChunks
-    allocate_chunk = staticmethod(STMChunks.allocate_chunk)
-    soft_reset_rows = staticmethod(STMChunks.soft_reset_rows)
-    resolve_top_reference = staticmethod(STMChunks.resolve_top_reference)
+    from Memory import ParseFrontier
+    allocate_chunk = staticmethod(ParseFrontier.allocate_chunk)
+    soft_reset_rows = staticmethod(ParseFrontier.soft_reset_rows)
+    resolve_top_reference = staticmethod(ParseFrontier.resolve_top_reference)
 
 # Per-word stage records deliberately carry tensors, not mutable SubSpace
 # carriers.  The next A tick reuses each Space's live carrier in place; a B/C
@@ -7071,7 +7071,7 @@ class BasicModel(BaseModel):
     ) -> dict:
         """Hold co-located modal readings in ``.state`` superposition in STM and LTM."""
         from Meaning import ConceptualMeaning
-        from Memory import STMChunks
+        from Memory import ParseFrontier
         from Spaces import StateEncoding
 
         sup = StateEncoding().superpose(readings, temperature=temperature)
@@ -7090,11 +7090,11 @@ class BasicModel(BaseModel):
         elif whats.shape[-1] < stm_width:
             whats = F.pad(whats, (0, stm_width - whats.shape[-1]))
 
-        stm_state = STMChunks.empty(K, capacity, stm_width, device=dev, dtype=dtype, order_caps=getattr(stm_mod, "_order_caps", ()))
+        stm_state = ParseFrontier.empty(K, capacity, stm_width, device=dev, dtype=dtype, order_caps=getattr(stm_mod, "_order_caps", ()))
         rows_t = torch.tensor([r.concept_row for r in sup.readings], dtype=torch.long, device=dev)
         acts_t = sup.probabilities.to(device=dev, dtype=dtype)
         gate_t = torch.ones(K, dtype=torch.bool, device=dev)
-        stm_state, _ = STMChunks.deposit(
+        stm_state, _ = ParseFrontier.deposit(
             stm_state,
             whats,
             gate_t,
@@ -7151,7 +7151,7 @@ class BasicModel(BaseModel):
         from ConceptualMatch import match
         from FieldProjection import seated_names
         from Meaning import ConceptualMeaning
-        from Memory import STMChunks
+        from Memory import ParseFrontier
 
         owner = self._concept_owner() if hasattr(self, "_concept_owner") else self.conceptualSpace
         if stm_state is None:
@@ -7160,7 +7160,7 @@ class BasicModel(BaseModel):
                 return dict(intension=None, field=None, ltm_row=None)
             stm_state = stm_mod.state
 
-        flat = STMChunks.flat_view(stm_state)
+        flat = ParseFrontier.flat_view(stm_state)
         if not bool(flat.valid.any()):
             return dict(intension=None, field=None, ltm_row=None)
 
@@ -8423,7 +8423,7 @@ class BasicModel(BaseModel):
         self._compiled_sentence_regions.update(
             pump_start=_compile_region(ContinuousBrick.start, dynamic=True),
             pump_end=_compile_region(ContinuousBrick.end, dynamic=True),
-            reset_stm=_compile_region(STMChunks.soft_reset_rows),
+            reset_stm=_compile_region(ParseFrontier.soft_reset_rows),
             attach_tree=_compile_region(GraphTree._attach_tree),
             # Across orders the same local reduction sees several
             # candidate counts. Avoid first specializing each shape.
@@ -9357,11 +9357,11 @@ class BasicModel(BaseModel):
         """Inject isolated symbols straight into STM and parse in ``OperatorControl``.
 
         Bypasses sensory spelling (``inputSpace`` / ``perceptualSpace``) while
-        running ``STMChunks`` deposits and ``OperationSelectionLayer`` compose
+        running ``ParseFrontier`` deposits and ``OperationSelectionLayer`` compose
         and close rounds over the student's own grammar weights.
         """
         from types import SimpleNamespace
-        from Memory import STMChunks
+        from Memory import ParseFrontier
 
         rows_list = [int(r) for r in symbol_rows]
         if not rows_list:
@@ -9431,7 +9431,7 @@ class BasicModel(BaseModel):
                 raise ValueError("orders length must match symbol_rows")
 
         capacity = max(2, int(getattr(stm_mod, "_init_capacity", getattr(stm_mod, "capacity", 8))), len(rows_list))
-        stm_state = STMChunks.empty(1, capacity, stm_width, device=dev, dtype=dtype, order_caps=getattr(stm_mod, "_order_caps", ()))
+        stm_state = ParseFrontier.empty(1, capacity, stm_width, device=dev, dtype=dtype, order_caps=getattr(stm_mod, "_order_caps", ()))
         previous_unary = torch.full((1, capacity), -1, dtype=torch.long, device=dev)
         step_budget = (
             max(2, len(rows_list))
@@ -9476,12 +9476,12 @@ class BasicModel(BaseModel):
         def _run_parse_rounds(cur_stm, cur_unary, *, closing, budget, step_idx):
             nonlocal round_count
             for _ in range(budget):
-                depth = cur_stm[STMChunks.DEPTH]
+                depth = cur_stm[ParseFrontier.DEPTH]
                 d_val = int(depth[0].item())
                 if d_val <= 0 or (closing and d_val <= 1):
                     break
                 # Convert newest-first buffer_stack_view to oldest-first order for OperationSelectionLayer.
-                stack_buf = STMChunks.buffer_stack_view(cur_stm)
+                stack_buf = ParseFrontier.buffer_stack_view(cur_stm)
                 n_slots = int(stack_buf.shape[1])
                 pos = torch.arange(n_slots, device=dev)[None, :]
                 rev_idx = (depth[:, None] - 1 - pos).clamp_min(0)
@@ -9493,7 +9493,7 @@ class BasicModel(BaseModel):
                 )
                 if x.shape[-1] < d_op:
                     x = torch.nn.functional.pad(x, (0, d_op - x.shape[-1]))
-                swap_ready = (STMChunks.held(cur_stm) & (cur_stm[STMChunks.CHILDREN][..., 1] >= 0)).any(-1)
+                swap_ready = (ParseFrontier.held(cur_stm) & (cur_stm[ParseFrontier.CHILDREN][..., 1] >= 0)).any(-1)
                 grammar_ctx = None
                 if hasattr(lang, "_structural_context"):
                     try:
@@ -9547,7 +9547,7 @@ class BasicModel(BaseModel):
                     chunk=None,
                     operator=op_concept,
                 )
-                cur_stm = STMChunks.apply_choice(cur_stm, choice)
+                cur_stm = ParseFrontier.apply_choice(cur_stm, choice)
                 cur_unary = routing.get("previous_unary", cur_unary)
                 applied_ops.append(
                     dict(
@@ -9565,7 +9565,7 @@ class BasicModel(BaseModel):
         with torch.no_grad():
             for t, (row_i, cid_i, ord_i) in enumerate(zip(rows_list, ids_list, orders_list)):
                 gate = torch.ones(1, dtype=torch.bool, device=dev)
-                stm_state, _ = STMChunks.deposit(
+                stm_state, _ = ParseFrontier.deposit(
                     stm_state,
                     vecs[t:t + 1],
                     gate,
@@ -9579,27 +9579,27 @@ class BasicModel(BaseModel):
                     stm_state, previous_unary, closing=False, budget=step_budget, step_idx=t
                 )
 
-            close_budget = max(2, int(stm_state[STMChunks.DEPTH][0].item()) * 2)
+            close_budget = max(2, int(stm_state[ParseFrontier.DEPTH][0].item()) * 2)
             stm_state, previous_unary = _run_parse_rounds(
                 stm_state, previous_unary, closing=True, budget=close_budget, step_idx=len(rows_list)
             )
 
-            root_slot = int(STMChunks.root(stm_state)[0].item())
+            root_slot = int(ParseFrontier.root(stm_state)[0].item())
             root = (
-                stm_state[STMChunks.BUFFER][0, root_slot].detach().clone()
+                stm_state[ParseFrontier.BUFFER][0, root_slot].detach().clone()
                 if root_slot >= 0
                 else torch.zeros(stm_width, device=dev, dtype=dtype)
             )
             ltm_row = None
             if commit_ltm and root_slot >= 0 and getattr(self, "ltm", None) is not None:
-                root_order = int(STMChunks.orders(stm_state)[0, root_slot].item())
+                root_order = int(ParseFrontier.orders(stm_state)[0, root_slot].item())
                 ltm_row = self.attention.mtm.ideas(self).append_idea(root.detach(), trust=1.0, order=root_order)
 
         return dict(
             root=root,
             root_slot=root_slot,
             stm_state=stm_state,
-            depth=int(stm_state[STMChunks.DEPTH][0].item()),
+            depth=int(stm_state[ParseFrontier.DEPTH][0].item()),
             symbol_rows=tuple(rows_list),
             symbol_ids=tuple(ids_list),
             orders=tuple(orders_list),
@@ -13401,7 +13401,7 @@ class BasicModel(BaseModel):
         one its single root) and the depth."""
         B, D = int(S.shape[0]), int(S.shape[-1])
         stm = getattr(getattr(self, "conceptualSpace", None), "stm", None)
-        buf = STMChunks.buffer_stack_view(stm.state) if stm is not None else None
+        buf = ParseFrontier.buffer_stack_view(stm.state) if stm is not None else None
         if (torch.is_tensor(buf) and buf.dim() == 3 and int(buf.shape[0]) == B
                 and int(buf.shape[-1]) == D and torch.is_tensor(post_depth)):
             k = min(3, int(buf.shape[1]))
@@ -20167,11 +20167,11 @@ class BasicModel(BaseModel):
         """The rows whose word is placed. The reduction deadline keeps the
         vine short of its bound, so a word reaching a full vine is an
         assertion; a row whose tree holds every place drops the word."""
-        from Memory import STMChunks
+        from Memory import ParseFrontier
         state = self.conceptualSpace.stm.state
-        torch._assert_async((~gate.reshape(-1) | (state[STMChunks.DEPTH] < STMChunks.entries(state))).all(),
+        torch._assert_async((~gate.reshape(-1) | (state[ParseFrontier.DEPTH] < ParseFrontier.entries(state))).all(),
                             'compose admission reached a full stack despite its reduction deadline')
-        return gate & STMChunks.room(state).reshape(gate.shape)
+        return gate & ParseFrontier.room(state).reshape(gate.shape)
 
     @staticmethod
     def _transpose_provenance(slab, choice):
@@ -20255,7 +20255,7 @@ class BasicModel(BaseModel):
         B = int(stm._buffer.shape[0])
         rows = torch.arange(B, device=stm._buffer.device)
         root_idx = (post_depth - 1).clamp(min=0)            # [B]
-        S = STMChunks.buffer_stack_view(stm.state)[rows, root_idx]                     # [B, D]
+        S = ParseFrontier.buffer_stack_view(stm.state)[rows, root_idx]                     # [B, D]
         return S, torch.where(complete, post_depth, -post_depth.clamp_min(1))
 
     def _maybe_concept_index_read(self, idea_bd):
@@ -21412,14 +21412,14 @@ class BasicModel(BaseModel):
         ``index``: the concept rows of STM slot 1 (left, older) and slot 0
         (right, newest) of ``state`` (a functional STM state tuple), -1
         where the fold did not fire."""
-        from Memory import STMChunks
-        r_idx = STMChunks.at(state, 0)
-        l_idx = STMChunks.at(state, 1)
-        rows = state[STMChunks.ROWS]
+        from Memory import ParseFrontier
+        r_idx = ParseFrontier.at(state, 0)
+        l_idx = ParseFrontier.at(state, 1)
+        rows = state[ParseFrontier.ROWS]
         B, width = int(left_slab.shape[0]), int(left_slab.shape[1])
         active = valid.reshape(B).to(device=left_slab.device, dtype=torch.bool)
-        left_val = torch.where(l_idx >= 0, STMChunks.gather(rows, l_idx.clamp_min(0)), -1)
-        right_val = torch.where(r_idx >= 0, STMChunks.gather(rows, r_idx.clamp_min(0)), -1)
+        left_val = torch.where(l_idx >= 0, ParseFrontier.gather(rows, l_idx.clamp_min(0)), -1)
+        right_val = torch.where(r_idx >= 0, ParseFrontier.gather(rows, r_idx.clamp_min(0)), -1)
         left = torch.where(active, left_val, -1)
         right = torch.where(active, right_val, -1)
         column = index.clamp(0, width - 1).reshape(-1, 1).expand(B, 1)
@@ -21513,15 +21513,15 @@ class BasicModel(BaseModel):
     @staticmethod
     def _record_round_log(round_log, index, choice, before_stm, after_stm, pair_choice):
         """Append one compose/closing round's non-causal record in a single scatter."""
-        from Memory import STMChunks
+        from Memory import ParseFrontier
         B, width, _ = round_log.shape
         col = index.clamp(0, width - 1).reshape(-1, 1, 1).expand(B, 1, 9)
         prev = round_log.gather(1, col)[:, 0]
-        r_idx = STMChunks.at(before_stm, 0)
-        l_idx = STMChunks.at(before_stm, 1)
-        rows = before_stm[STMChunks.ROWS]
-        left_val = torch.where(l_idx >= 0, STMChunks.gather(rows, l_idx.clamp_min(0)), -1)
-        right_val = torch.where(r_idx >= 0, STMChunks.gather(rows, r_idx.clamp_min(0)), -1)
+        r_idx = ParseFrontier.at(before_stm, 0)
+        l_idx = ParseFrontier.at(before_stm, 1)
+        rows = before_stm[ParseFrontier.ROWS]
+        left_val = torch.where(l_idx >= 0, ParseFrontier.gather(rows, l_idx.clamp_min(0)), -1)
+        right_val = torch.where(r_idx >= 0, ParseFrontier.gather(rows, r_idx.clamp_min(0)), -1)
         valid = choice.valid.reshape(B, 1)
         applied = choice.applied.reshape(B)
         pair_active = pair_choice.reshape(B)
@@ -21536,7 +21536,7 @@ class BasicModel(BaseModel):
         head = torch.where(valid, head, prev[:, :6])
         left_col = torch.where(pair_active, left_val.to(torch.long), prev[:, 6])
         right_col = torch.where(pair_active, right_val.to(torch.long), prev[:, 7])
-        depth_col = torch.where(applied, after_stm[STMChunks.DEPTH].to(torch.long), prev[:, 8])
+        depth_col = torch.where(applied, after_stm[ParseFrontier.DEPTH].to(torch.long), prev[:, 8])
         entry = torch.cat((head, torch.stack((left_col, right_col, depth_col), -1)), -1)
         return round_log.scatter(1, col, entry[:, None, :])
 
@@ -21630,8 +21630,8 @@ class BasicModel(BaseModel):
         current_stm, lang, feedback = state
         stm = self.conceptualSpace.stm
         stm.set_state(current_stm)
-        from Memory import STMChunks
-        stm._scope_columns = STMChunks.SCOPE_WIDTH
+        from Memory import ParseFrontier
+        stm._scope_columns = ParseFrontier.SCOPE_WIDTH
         stm._last_unary = lang[22]
         stm._unary_history_depth = current_stm[1]
         stm._wholes = lang[7]
@@ -21649,7 +21649,7 @@ class BasicModel(BaseModel):
         trace._choice_ref_relations = lang[21]
         trace._choice_log_probabilities = lang[23]
         trace._chunk_state = current_stm
-        trace._chunk_scope = STMChunks.scope(current_stm)
+        trace._chunk_scope = ParseFrontier.scope(current_stm)
         trace._parse_pairs, trace._parse_roots = lang[25:27]
         trace._parse_order = lang[27]
         trace._parse_word_events, trace._parse_depths = lang[28:30]
@@ -22217,7 +22217,7 @@ class BasicModel(BaseModel):
 
     def _clause_end_state(self, state, sid, clauses, row_addresses, written):
         """Publish the ended field and keep its top as a recent shared chunk."""
-        from Memory import STMChunks as chunks
+        from Memory import ParseFrontier as chunks
         current, lang, feedback = state
         values = tuple(value.clone() for value in current)
         store = self.symbolSpace.ltm_store
@@ -23192,7 +23192,7 @@ class BasicModel(BaseModel):
             from SentenceAttention import masked_payload
             from FragmentRead import node_input
             from SymbolField import SymbolField
-            from Memory import STMChunks
+            from Memory import ParseFrontier
             discourse = getattr(self.symbolSpace, 'expectation', None)
             if discourse is not None:
                 from ModelAttention import stage_symbol_bank
@@ -23295,7 +23295,7 @@ class BasicModel(BaseModel):
                         # The percepts the last sentence's pushes kept in
                         # this path's STM go at its opening.
                         nonlocal path
-                        path = STMChunks.forget_percepts(path[0], rows), path[1], path[2]
+                        path = ParseFrontier.forget_percepts(path[0], rows), path[1], path[2]
                     looks = Attends(self,reading_walk,sid,present,forget=forget)
                     # The path reads its own parse: the STM it restored and
                     # its own words have shifted and reduced since.
@@ -23341,11 +23341,11 @@ class BasicModel(BaseModel):
                     path = GraphTree.close(path, present & active.any(1))
                 tree, columns, output = path
                 from ChunkJournal import close_bindings
-                columns = close_bindings(columns, tree[STMChunks.BUFFER])
-                size = 2 * columns[1].size(1) + (tree[STMChunks.ROWS].size(1) if self.parallel_wff else 0)
-                heads = STMChunks.parse_roots(tree)
+                columns = close_bindings(columns, tree[ParseFrontier.BUFFER])
+                size = 2 * columns[1].size(1) + (tree[ParseFrontier.ROWS].size(1) if self.parallel_wff else 0)
+                heads = ParseFrontier.parse_roots(tree)
                 roots = torch.where((columns[11][:, :1] > 0)[:, :, None, None], heads[:, None], 0)
-                columns = (*columns[:25], STMChunks.pairs(tree, size), roots, *columns[27:])
+                columns = (*columns[:25], ParseFrontier.pairs(tree, size), roots, *columns[27:])
                 path = tree, columns, output
                 return path, field, looks, reading
             def score(path, field, looks):
@@ -23490,8 +23490,8 @@ class BasicModel(BaseModel):
                 # Raw forward has not backpropagated. Expose its current
                 # numerical root to callers, while the committed history and
                 # the next sentence's carries remain detached below.
-                from Memory import STMChunks
-                buffer, depth = STMChunks.stack_view(chosen[0])[:2]
+                from Memory import ParseFrontier
+                buffer, depth = ParseFrontier.stack_view(chosen[0])[:2]
                 root = buffer[torch.arange(B, device=words.device),
                               (depth - 1).clamp(0, buffer.shape[1] - 1)]
                 live_root = (root if live_root is None else
@@ -24151,9 +24151,9 @@ class BasicModel(BaseModel):
             """Stamp the new occurrence without shifting any existing node.
             ``reading`` is the leaf's address where it is not a word's."""
             reading = index.clamp(0, width - 1) if reading is None else reading
-            from Memory import STMChunks
+            from Memory import ParseFrontier
             # Deposit has already advanced the vine. Initialize just its new end.
-            clause_state = scope.push(resolved[STMChunks.SCOPE][:, :1], commit.reshape(B), word_ids)
+            clause_state = scope.push(resolved[ParseFrontier.SCOPE][:, :1], commit.reshape(B), word_ids)
             from ChunkJournal import push as chunk_push
             id_cursor = current_cs_lang[30]
             resolved, clause_state, id_cursor = chunk_push(resolved, clause_state, commit.reshape(B),
@@ -24164,13 +24164,13 @@ class BasicModel(BaseModel):
                 lexical_word=lexical_word,
                 id_cursor=id_cursor, free_count=getattr(language, '_free_transient_count', None),
                 graph_mention=graph_mentions and direct, _regions=_compiled_regions)
-            final_stm = STMChunks.push_head(resolved, reading, commit.reshape(B))
-            word_events = STMChunks.record_arrival(
+            final_stm = ParseFrontier.push_head(resolved, reading, commit.reshape(B))
+            word_events = ParseFrontier.record_arrival(
                 current_cs_lang[28], reading.reshape(-1).expand(B),
-                current_cs_lang[27], final_stm[STMChunks.DEPTH], commit.reshape(B))
+                current_cs_lang[27], final_stm[ParseFrontier.DEPTH], commit.reshape(B))
             current_cs_lang = (*current_cs_lang[:28], word_events, current_cs_lang[29], id_cursor, *current_cs_lang[31:])
-            final_stm = STMChunks.set_head_scope(final_stm, clause_state[:, 0], commit.reshape(B))
-            return final_stm, current_cs_lang, None if direct else STMChunks.scope(final_stm)
+            final_stm = ParseFrontier.set_head_scope(final_stm, clause_state[:, 0], commit.reshape(B))
+            return final_stm, current_cs_lang, None if direct else ParseFrontier.scope(final_stm)
 
         # The opening owns these bands for the entire walk. Bind views
         # before recording a round so spare stream capacity never becomes
@@ -24180,29 +24180,29 @@ class BasicModel(BaseModel):
 
         def leaf_coordinates(peak, current_stm, now=None):
             """Place the winning physical concept without a lexical re-interpretation."""
-            from Memory import STMChunks
+            from Memory import ParseFrontier
             index = peak.place.clamp_min(0)
             def band(source, field):
                 if source is None:
                     return torch.zeros_like(current_stm[field][:, 0])
                 return _gather_word(source, index).reshape(B, -1)
-            where = band(leaf_where, STMChunks.WHERE) if peak.where is None else peak.where
+            where = band(leaf_where, ParseFrontier.WHERE) if peak.where is None else peak.where
             # A concept is dated by the pump that attended it.
-            when = band(leaf_when, STMChunks.WHEN) if now is None else now
+            when = band(leaf_when, ParseFrontier.WHEN) if now is None else now
             codes = self._concept_owner().similarity_codebook.lookup_rows(peak.row.clamp_min(0), streams=True)
             from GraphPump import located_value
             value = located_value(codes, where, when, self.symbolSpace.ltm_store.when_start,
-                                  current_stm[STMChunks.BUFFER].size(-1))
+                                  current_stm[ParseFrontier.BUFFER].size(-1))
             return value, where[:, :WHERE_WIRES], when
 
         def direct_leaf(leaf, rows, current_stm, lang):
-            from Memory import STMChunks
+            from Memory import ParseFrontier
             from GraphPump import deposit
             peak, codes, where, when, percepts, activity, stamp = leaf
             index = peak.place.clamp_min(0)
             if _compiled_regions and not torch.compiler.is_compiling():
                 deposit = _compiled_regions.get('pump_deposit', deposit)
-                for t in (current_stm[STMChunks.PERCEPTS], current_stm[STMChunks.PERCEPT_ACTIVITY],
+                for t in (current_stm[ParseFrontier.PERCEPTS], current_stm[ParseFrontier.PERCEPT_ACTIVITY],
                           percepts, activity):
                     torch._dynamo.maybe_mark_dynamic(t, t.ndim - 1)
             tree, slot = deposit(current_stm, peak, rows, codes, where, when,
@@ -24220,7 +24220,7 @@ class BasicModel(BaseModel):
                 committed = committed & (index < width)
                 index = index.clamp_max(width - 1)
             columns = list(lang)
-            columns[0] = STMChunks.write(lang[0], index, peak.evidence.to(lang[0]), committed)
+            columns[0] = ParseFrontier.write(lang[0], index, peak.evidence.to(lang[0]), committed)
             columns[7] = ShortTermMemory.functional_wholes_push(
                 lang[7], committed, _gather_unit_column(unit_parent, index), index,
                 _gather_unit_column(unit_clause, index))
@@ -24231,7 +24231,7 @@ class BasicModel(BaseModel):
             return tree, tuple(columns), slot, where[:, :WHERE_WIRES]
 
         def lexical_leaf(cs_sym_payload, index, current_cs_lang, current_stm, attended_concept):
-            from Memory import STMChunks
+            from Memory import ParseFrontier
             (symbolic_event, symbolic_orders, row, activation, _, _, _, _, commit,
              _, _, leaf_evidence) = cs_sym_payload[:12]
             word_idea = symbolic_event[:, 0, :]
@@ -24273,7 +24273,7 @@ class BasicModel(BaseModel):
                                      if att_idea.shape[-1] < concept_dim else att_idea[..., :concept_dim])
                     word_idea = torch.where(has_word_row[:, None], word_idea, fallback_idea.to(word_idea))
             grammar_order = torch.zeros_like(word_order)
-            commit = commit & (STMChunks.held(pre_state).sum(-1) < capacity).reshape(commit.shape)
+            commit = commit & (ParseFrontier.held(pre_state).sum(-1) < capacity).reshape(commit.shape)
             pushed_word = ShortTermMemory.functional_push_step_masked(
                 pre_state, word_idea, commit, word_order, grammar_order,
                 row, activation)
@@ -24286,26 +24286,26 @@ class BasicModel(BaseModel):
             # the read, by the same recorded formula used for its extension.
             resolved = pushed_word
             object_gate = commit.reshape(B) & has_word_row.reshape(B)
-            physical = STMChunks.at(resolved)
+            physical = ParseFrontier.at(resolved)
             stamped = list(resolved)
             _word_bands = {}
-            for field, name in ((STMChunks.WHERE,'symbol_where'), (STMChunks.WHEN,'symbol_when')):
+            for field, name in ((ParseFrontier.WHERE,'symbol_where'), (ParseFrontier.WHEN,'symbol_when')):
                 bands = word_view(isp, name)
                 if torch.is_tensor(bands):
                     gathered_band = _gather_word(bands, index).reshape(B, -1)
                     _word_bands[field] = gathered_band
-                    stamped[field] = STMChunks.write(resolved[field], physical, gathered_band, commit.reshape(B))
+                    stamped[field] = ParseFrontier.write(resolved[field], physical, gathered_band, commit.reshape(B))
             when_start = self.symbolSpace.ltm_store.when_start
             if when_start is not None:
-                point = STMChunks.gather(resolved[0],physical.clamp_min(0)[:,None])[:,0].clone()
-                when_vals = (_word_bands[STMChunks.WHEN] if STMChunks.WHEN in _word_bands
-                             else STMChunks.gather(stamped[STMChunks.WHEN],physical.clamp_min(0)[:,None])[:,0])
+                point = ParseFrontier.gather(resolved[0],physical.clamp_min(0)[:,None])[:,0].clone()
+                when_vals = (_word_bands[ParseFrontier.WHEN] if ParseFrontier.WHEN in _word_bands
+                             else ParseFrontier.gather(stamped[ParseFrontier.WHEN],physical.clamp_min(0)[:,None])[:,0])
                 point[:,when_start:when_start+4] = when_vals
                 if when_start >= WHERE_WIRES:
-                    where_vals = (_word_bands[STMChunks.WHERE] if STMChunks.WHERE in _word_bands
-                                  else STMChunks.gather(stamped[STMChunks.WHERE],physical.clamp_min(0)[:,None])[:,0])
+                    where_vals = (_word_bands[ParseFrontier.WHERE] if ParseFrontier.WHERE in _word_bands
+                                  else ParseFrontier.gather(stamped[ParseFrontier.WHERE],physical.clamp_min(0)[:,None])[:,0])
                     point[:,when_start-WHERE_WIRES:when_start] = where_vals
-                stamped[0] = STMChunks.write(resolved[0],physical,point,commit.reshape(B))
+                stamped[0] = ParseFrontier.write(resolved[0],physical,point,commit.reshape(B))
             resolved = tuple(stamped)
             # The word tree carries lexical identities, not physical rows.
             native_ids = word_view(isp, 'concept_ids')
@@ -24325,11 +24325,11 @@ class BasicModel(BaseModel):
              object_row, object_order, object_atom, row_gate, commit,
              routing, routing_valid, leaf_evidence) = cs_sym_payload[:12]
             if legal:
-                from Memory import STMChunks
+                from Memory import ParseFrontier
                 rows_in = row_gate.reshape(B)
-                before, _, _ = STMChunks.refresh(current_stm, STMChunks.stack_indices(current_stm)[:, :2],
+                before, _, _ = ParseFrontier.refresh(current_stm, ParseFrontier.stack_indices(current_stm)[:, :2],
                                                  rows_in[:, None], witness=True)
-                clause_state = STMChunks.scope(current_stm)
+                clause_state = ParseFrontier.scope(current_stm)
                 cap_t = torch.full_like(before[1], capacity)
                 if torch.is_tensor(at_close):
                     closing_mask = at_close.reshape(B).to(device=before[1].device, dtype=torch.bool)
@@ -24347,7 +24347,7 @@ class BasicModel(BaseModel):
                     reference_scope=clause_state if sentence_transactions else None,
                     previous_unary=current_cs_lang[22],
                     policy_grad=False, symbol_read=None, legality=True)
-            from Memory import STMChunks
+            from Memory import ParseFrontier
             (final_stm, current_cs_lang, clause_state,
              wholes, commit, word_idea) = lexical_leaf(
                 cs_sym_payload, index, current_cs_lang, current_stm, attended_concept)
@@ -24400,7 +24400,7 @@ class BasicModel(BaseModel):
             root_index = (end_depth - 1).clamp(
                 min=0, max=capacity - 1)
             root_rows = torch.arange(B, device=words.device)
-            end_buf = STMChunks.buffer_stack_view(end_stm)
+            end_buf = ParseFrontier.buffer_stack_view(end_stm)
             end_root = end_buf[root_rows, root_index].clone()
             root_slot = _gather_word(
                 sentence_ids, index).reshape(B).clamp(
@@ -24620,8 +24620,8 @@ class BasicModel(BaseModel):
             trace._parse_order = final_cs_lang[27]
             trace._parse_word_events, trace._parse_depths = final_cs_lang[28:30]
             trace._chunk_state = final_stm if sentence_transactions else None
-            trace._chunk_scope = STMChunks.scope(final_stm) if sentence_transactions else None
-        stm._scope_columns = STMChunks.SCOPE_WIDTH
+            trace._chunk_scope = ParseFrontier.scope(final_stm) if sentence_transactions else None
+        stm._scope_columns = ParseFrontier.SCOPE_WIDTH
         stm._last_unary = final_cs_lang[22].clone()
         stm._unary_history_depth = stm._depth.clone()
         sentence_roots = final_cs_lang[6].clone()

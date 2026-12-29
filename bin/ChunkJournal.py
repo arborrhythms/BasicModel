@@ -9,7 +9,7 @@ from torch import nn
 
 from FieldLogic import TRUTH_ACTION
 from ClauseScope import ClauseScope
-from Memory import STMChunks as chunks
+from Memory import ParseFrontier as chunks
 
 _CoreChoice = namedtuple('_CoreChoice', (
     'applied', 'valid', 'kind', 'local_op', 'position', 'order',
@@ -403,7 +403,7 @@ class ChunkJournal(nn.Module):
 
     @staticmethod
     def _publish_core(state, identity, timeline, value, active, percept_band, *, witness=False):
-        """A node of the tree holds an identity's value (``STMChunks.NAMED``).
+        """A node of the tree holds an identity's value (``ParseFrontier.NAMED``).
         The first publication names the mention at the end of the vine: it
         takes the identity and its value under its own percept stamp. A later
         one writes the value into the named node, which keeps its stamp.

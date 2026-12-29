@@ -1499,11 +1499,11 @@ class ThoughtLTMCapability:
         address = dict(where=where) if located else (stm_address(stm, stream) if cue else {})
         if (not cue and not located and store is not None and hasattr(stm, 'state')
                 and 0 <= stream < stm.state[0].shape[0]):
-            from Memory import STMChunks
+            from Memory import ParseFrontier
             state = stm.state
-            top = int(STMChunks.at(state)[stream])
+            top = int(ParseFrontier.at(state)[stream])
             if top >= 0:
-                cue = state[STMChunks.BUFFER][stream, top]
+                cue = state[ParseFrontier.BUFFER][stream, top]
         matched = recall(store, cue, stream=stream,
                         max_records=min(1, max_records), work=work, references=references,
                         excluded=held, **address)

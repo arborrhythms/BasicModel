@@ -60,7 +60,7 @@ def candidate_eligible(owner, identity, record, *, kind, order, stream, allow_pr
 
 def unpooled(ledger, domain, kinds, members):
     """Whether a primary endpoint may be offered outside its collection."""
-    from Memory import STMChunks as chunks
+    from Memory import ParseFrontier as chunks
     occurrence = kinds == chunks.OCCURRENCE
     eligible = occurrence | (kinds == chunks.RELATION)
     base = ledger._codes.lookup(('ltm', domain, 0))
@@ -74,7 +74,7 @@ def unpooled(ledger, domain, kinds, members):
 
 def chunk_candidates(owner, kind, order, stream, *, page=None):
     """Read unpooled retained members through the Ideas/LongTermMemory common reader."""
-    from Memory import STMChunks as chunks
+    from Memory import ParseFrontier as chunks
     stm = getattr(owner, 'stm', None)
     if stm is None or stream is None:
         return {}

@@ -243,6 +243,7 @@ class Descent(NamedTuple):
     idea: torch.Tensor | None = None
     located: tuple | None = None
     query: object = None
+    temporal: torch.Tensor | None = None
 
 
 def highlight(tick, emphasis, geometry, issuing, *, heads=None, mtm_tree=None):
@@ -354,7 +355,7 @@ def act(reader, inputs, tree, buffer, encoded, acting, live, active):
         last = (inputs.history.occurrences.turn - 1).clamp_min(0).reshape(1)
         acquired = inputs.history.decisions['pushed'].index_select(0, last)[0]
     result = s.motor_network.junctions(encoded, tree, buffer.painted, acting * active,
-                                       articulation, s.motor_text_grid, witness=witness,
+                                       articulation, s.motor_text_grid, cognition=getattr(inputs, "state", None), witness=witness,
                                        summit=summit, acquired=acquired)
     junctions = result[0] if witness else result
     canvas, feedback = output(buffer.painted, junctions, buffer.painted[0].size(1))
@@ -376,9 +377,91 @@ def act(reader, inputs, tree, buffer, encoded, acting, live, active):
     return buffer._replace(painted=canvas), feedback, trace
 
 
+def concentrate(tick, before, syntax, node, pushing, leaf, refreshing, tau, recalled, retrieved, active):
+    """Commit one simultaneous Summit write, independent of the parser's storage.
+
+    The leading head takes the internal command when one is issued. All
+    remaining heads keep their outward requests. A cache hit replaces the
+    whole pair, including the occurrence field, before the single descent.
+    """
+    from Memory import ParseFrontier as C
+    from OrderContract import rule_id
+    reader, inputs = tick.reader, tick.inputs
+    s = reader._walk_state
+    net = s.attention_network
+    state = inputs.state
+    points = before.focus[:, 0]
+    if net.cortex is not None and tick.idea is not None:
+        heads = tick.idea.reshape_as(points)
+        external, level = before.unpack_point(heads)
+        external = before.point(external * 2. - 1., level * max(1, net.downward.orders - 1))
+        points = torch.where(tick.active[:, None, None], external, points)
+    # Consume the winning witness directly. No second lookup via a syntax slot.
+    order = (leaf.peak.row[:, None] >= syntax[C.BLOCK_ENDS]).sum(-1)
+    # An outward request is not the subject of a pending clause. While the
+    # parser holds one, preserve its internal focus until another acquisition,
+    # contraction, activation or retrieval explicitly replaces it.
+    held = syntax[C.DEPTH] > 0
+    primary = torch.where(held[:, None], before.focus[:, 0, 0], points[:, 0])
+    primary = torch.where(pushing[:, None], before.point(leaf.codes, order), primary)
+    built = node >= 0
+    extension = state.symbols
+    if reader.model.attention.control.composition_enabled:
+        at = node.clamp_min(0)
+        row = C.gather(syntax[C.ROWS], at)
+        codes = s.codebook_w
+        op = codes[row.clamp(0, len(codes)-1)].masked_fill((row < 0)[:, None], 0.)
+        rule = C.gather(syntax[C.RULE], at)
+        negate = (rule == rule_id('not')) | (rule == rule_id('is_not'))
+        pair = C.gather(syntax[C.CHILDREN], at)[:, 1] >= 0
+        composer = getattr(getattr(reader.model, 'shared_encoding', None), 'wff_composer', None)
+        result = before.contract(op, pair, negate, None if composer is None else composer.weight)
+        primary = torch.where(built[:, None], result, primary)
+    else:
+        built = torch.zeros_like(active)
+    primary = torch.where(recalled[:, None], retrieved, primary)
+    points = torch.cat((primary[:, None], points[:, 1:]), 1)
+    if net.cortex is not None and (s.recall_bank is not None or reader.model.attention.control.composition_enabled):
+        idea, level = before.unpack_point(primary[:, None])
+        projected = net.downward.project_heads(idea.float(), level.clamp(0, net.downward.orders-1),
+                                                reader._downward_basis).squeeze(1)
+        material = net.encoding._geometry.expand_rows(projected.transpose(0, 1),
+                                                     state.effective_base).transpose(0, 1)
+        extension = state.with_symbols(torch.where((built | recalled)[:, None, None],
+                                        material.to(inputs.current), inputs.current)).symbols
+        if reader.model.attention.control.composition_enabled:
+            extension = torch.where((built & negate)[:, None, None], before.trace[:, 0].flip(-1), extension)
+    if 'activate' in tick.enabled:
+        cached, kept = before.at_delay(tau)
+        points = torch.where(refreshing[:, None, None], kept, points)
+        extension = torch.where(refreshing[:, None, None], cached, extension)
+    # Resolve all requests before shifting. The cache holds the exact input
+    # to descent, while an outward request never fabricates an observation.
+    internal = refreshing | recalled | built
+    if 'intersection' in tick.enabled or 'union' in tick.enabled:
+        names = reader.model.attention.control.TREE_OPERATORS
+        internal = internal | (tick.tree == names.index('intersection')) | (tick.tree == names.index('union'))
+    command = tick._replace(inputs=inputs._replace(state=state._replace(symbols=extension)),
+                            temporal=internal)
+    command = _request(command)
+    cached = command.seed.squeeze(2).transpose(0, 1)
+    material = command.inputs.state.with_symbols(cached).symbols
+    following = state.advance(material, points, active)._replace(symbols=extension)
+    return command._replace(inputs=inputs._replace(state=following), seed=None, source=None)
+
+
 def intent(tick):
-    """Resolve the sensory query from cognition and any highlighted operand."""
-    from Memory import STMChunks
+    """Only the newest cached extension crosses the descent boundary."""
+    if tick.temporal is None:
+        return _request(tick)
+    state = tick.inputs.state
+    source = state.base(state.trace[:, 0]).transpose(0, 1).unsqueeze(2)
+    return tick._replace(source=torch.where(tick.active[None, :, None, None], source, 0.), seed=source)
+
+
+def _request(tick):
+    """Resolve highlights and explicit commands on one field before descent."""
+    from Memory import ParseFrontier
     reader, inputs, before, previous_stm, _, active, tree, enabled = tick[:8]
     s = reader._walk_state
     owner = s.owner
@@ -392,9 +475,15 @@ def intent(tick):
     if summit:
         command = torch.where(changed[None, :, None, None], source, 0.)
     if ('visualize' in enabled or 'extend' in enabled) and previous_stm is not None:
-        from IntensionProcess import present_stm_root
-        root = present_stm_root(owner, previous_stm, before.current,
-                                quantize_unidentified=s.quantize_unidentified)
+        if tick.temporal is not None:
+            state = before.state
+            root = state.base(state.trace[:, 0]).transpose(0, 1).unsqueeze(2)
+            live = state.unpack_point(state.focus[:, 0, 0])[0].ne(0).any(-1)
+        else:
+            from IntensionProcess import present_stm_root
+            root = present_stm_root(owner, previous_stm, before.current,
+                                    quantize_unidentified=s.quantize_unidentified)
+            live = ParseFrontier.root(previous_stm) >= 0
         use_root = tree == names.index('visualize')
         if 'extend' in enabled:
             if highlight is not None:
@@ -404,7 +493,7 @@ def intent(tick):
                 changed = changed & ~extend
             empty = source.abs().amax((0, 2, 3)) == 0
             use_root = use_root | (empty & (tree == names.index('extend')))
-        rooted = use_root & (STMChunks.root(previous_stm) >= 0)
+        rooted = use_root & live
         if summit:
             root = torch.maximum(root, command)
         source = torch.where(rooted[None, :, None, None], root, source)
@@ -418,6 +507,9 @@ def intent(tick):
             requested = torch.where(imagining[None, :, None, None],
                                     torch.maximum(requested, command), requested)
         source = torch.where(query.active[None, :, None, None], requested, source)
+    if tick.temporal is not None:
+        cached = inputs.current.transpose(0, 1).unsqueeze(2)
+        source = torch.where(tick.temporal[None, :, None, None], cached, source)
     if highlight is not None:
         tick = tick._replace(highlighted=(source, changed))
     return tick._replace(source=torch.where(active[None, :, None, None], source, 0.), seed=source)
@@ -535,7 +627,7 @@ def manifest(tick):
     import Salience
     from SentenceAttends import strongest
     (reader, inputs, before, _, buffer, active, tree, enabled, observed,
-     source, seed, down, learning, _, highlight, sensed, _, located, query) = tick
+     source, seed, down, learning, _, highlight, sensed, _, located, query, _) = tick
     s = reader._walk_state
     owner = s.owner
     names = reader.model.attention.control.TREE_OPERATORS
@@ -683,7 +775,7 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
     """Publish prior command, motor feedback and cognitive time together,
     with the focus idea of this pump (``idea``) and proprioception's own
     rows as the descent leaves them (``latch``, what it asked of them)."""
-    from Proprioception import carried, focus_seats, last_round, latch_seats, seated
+    from Proprioception import carried, last_round, latch_seats, seated
     if not getattr(state.chooser, 'use_proprioception', False):
         return rounds
     model = reader.model
@@ -708,15 +800,11 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
         phase = control_phase(live, state.accepted, (live & ~state.accepted).any(-1),
                               buffer.unit >= 0, canvas)
         record = torch.cat((record, phase[:, :1].to(record)), 1)
-    if record.shape[-1] > focus_seats().start:
+    if record.shape[-1] > latch_seats().start:
         raise ValueError(f'the round\'s record needs {record.shape[-1]} rows of proprioception; '
-                         f'{focus_seats().start} stand before the focus idea')
+                         f'{latch_seats().start} stand before the latches')
     new = seated(record)[..., 0].to(rounds.seats)
     kept = rounds.seats[:, latch_seats()]
-    if idea is not None and errors is None:
-        at = focus_seats()
-        code = torch.nn.functional.pad(idea.to(new), (0, at.stop - at.start - idea.size(1)))
-        new = torch.cat((new[:, :at.start], code, new[:, at.stop:]), 1)
     decay = float(getattr(reader._walk_state.owner, '_priming_decay', .9))
     own = carried(kept, latch, decay)
     new = torch.cat((new[:, :latch_seats().start], own), 1)
@@ -724,8 +812,7 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
     # starts with nothing held.
     idle = torch.cat((torch.zeros_like(new[:, :latch_seats().start]), kept), 1)
     if errors is not None:
-        from Proprioception import summit_record
-        new = summit_record(new, idea, errors)
+        new = torch.cat((new, errors.detach().to(new)), -1)
         idle = torch.nn.functional.pad(idle, (0, new.size(1) - idle.size(1)))
     seats = torch.where(active[:, None], new, idle)
     return rounds._replace(seats=torch.where((step > 0)[:, None], seats, 0.))
@@ -784,25 +871,25 @@ def located_value(codes, where, when, when_start, width):
 
 def deposit(tree, peak, rows, codes, where, when, when_start, percepts, activity, stamp):
     """Initialize a single slot. A pump supplies an already located value."""
-    from Memory import STMChunks
+    from Memory import ParseFrontier
     from architecture import WHERE_WIRES
     where = where[..., :WHERE_WIRES]
-    value = located_value(codes, where, when, when_start, tree[STMChunks.BUFFER].size(-1))
-    return STMChunks.deposit(
+    value = located_value(codes, where, when, when_start, tree[ParseFrontier.BUFFER].size(-1))
+    return ParseFrontier.deposit(
         tree, value, rows & (peak.row >= 0), row=peak.row,
         activation=peak.evidence.sum(-1), perception=peak.evidence,
         where=where, when=when, attention=stamp, region=peak.span,
         percepts=percepts, percept_activity=activity,
-        replace_lowest_recency=len(tree) <= STMChunks.TYPES)
+        replace_oldest=len(tree) <= ParseFrontier.TYPES)
 
 
 def last_place(tree):
     """The span ``[B, 2]`` of the newest root of the tree, ``-1`` in a row
     whose tree is empty: the place last attended, as the graph holds it. A
     reduction's root spans its operands, so its end is the last one read."""
-    from Memory import STMChunks
-    newest = STMChunks.at(tree)
-    span = STMChunks.gather(tree[STMChunks.REGION], newest.clamp_min(0))
+    from Memory import ParseFrontier
+    newest = ParseFrontier.at(tree)
+    span = ParseFrontier.gather(tree[ParseFrontier.REGION], newest.clamp_min(0))
     held = (newest >= 0) & (span[:, 1] > span[:, 0])
     return torch.where(held[:, None], span, -1)
 
@@ -820,8 +907,8 @@ def propose(reader, ascent, peak, tree, coordinates, now=None):
     place = (peak.place if peak.occurrence is None else peak.occurrence).clamp_min(0)
     values = ascent[5].values if peak.occurrence is None else ascent[5].events
     sensory = values[:, s.stream, place]
-    from Memory import STMChunks
-    layout = tree[STMChunks.PERCEPTS]
+    from Memory import ParseFrontier
+    layout = tree[ParseFrontier.PERCEPTS]
     read = (s.regions or {}).get('enqueue_read', responses) if not torch.compiler.is_compiling() else responses
     if read is not responses:
         torch._dynamo.maybe_mark_dynamic(sensory, 0)

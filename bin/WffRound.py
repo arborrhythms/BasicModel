@@ -1,7 +1,7 @@
 """Snapshot scheduling and allocation for parallel WFF construction."""
 from typing import NamedTuple
 import torch
-from Memory import STMChunks as C, OCCURRENCE, RELATION
+from Memory import ParseFrontier as C, OCCURRENCE, RELATION
 import UnaryHistory
 
 

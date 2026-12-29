@@ -27,7 +27,7 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
-from Memory import STMChunks
+from Memory import ParseFrontier
 
 # is operator, arguments taken / 2, arguments had / 2, arguments open / 2,
 # first argument of its parent, second argument, on the vine, nearness to
@@ -87,7 +87,7 @@ def menu_seats(language):
 
 def application_prefix(language, tree, *, parent=None):
     """Visit each conditioning child before the operand it will act on."""
-    operators = tree[STMChunks.OPERATOR]
+    operators = tree[ParseFrontier.OPERATOR]
     speech = language.parts_of_speech
     op_syms = speech._operation_symbols
     rf_ops = language._right_first_operations
@@ -106,7 +106,7 @@ def application_prefix(language, tree, *, parent=None):
         if not compiling:
             language.__dict__['_right_first_symbols_cache'] = (key, op_syms, rf_ops, symbols)
     right_first = (operators >= 0) & (operators[..., None] == symbols).any(-1)
-    return STMChunks.prefix(tree, right_first=right_first, parent=parent)
+    return ParseFrontier.prefix(tree, right_first=right_first, parent=parent)
 
 
 def prediction_operands(language, tree):
@@ -117,15 +117,15 @@ def prediction_operands(language, tree):
     symbols = speech._operation_symbols
     if not symbols.numel():
         return None
-    end = STMChunks.at(tree)
+    end = ParseFrontier.at(tree)
     rows = torch.arange(len(end), device=end.device)
-    ops, children = tree[STMChunks.OPERATOR], tree[STMChunks.CHILDREN]
+    ops, children = tree[ParseFrontier.OPERATOR], tree[ParseFrontier.CHILDREN]
 
     def marked(slot, name):
         symbol = symbols[speech.operations.index(name)]
         return (slot >= 0) & (symbol >= 0) & (ops[rows, slot.clamp_min(0)] == symbol)
 
-    before = STMChunks.at(tree, 1)
+    before = ParseFrontier.at(tree, 1)
     opening = marked(end, 'pending')
     taking = marked(before, 'pending') & ~opening
     anchor = torch.where(opening, end, torch.where(taking, before, -1))
@@ -134,12 +134,12 @@ def prediction_operands(language, tree):
     # An operator can stay open while two or more following entries
     # are being reduced to its single argument.
     symbol = symbols[speech.operations.index('pending')]
-    roots = STMChunks.vine(tree)
+    roots = ParseFrontier.vine(tree)
     places = torch.arange(roots.shape[1], device=roots.device)[None].expand_as(roots)
     waiting = (symbol >= 0) & (roots >= 0) & (ops.gather(1, roots.clamp_min(0)) == symbol)
     place = places.masked_fill(~waiting, -1).amax(-1)
     slot = roots.gather(1, place.clamp_min(0)[:, None])[:, 0]
-    building = (anchor < 0) & (place >= 0) & (place < tree[STMChunks.DEPTH] - 2)
+    building = (anchor < 0) & (place >= 0) & (place < tree[ParseFrontier.DEPTH] - 2)
     anchor = torch.where(building, slot, anchor)
     if 'modifier' in speech.operations:
         # Once the two vine entries have been joined, the same references
@@ -160,15 +160,15 @@ def node_rows(language, tree, tables=None):
     row's nodes first, in order). Detached: the chooser reads the tree as
     given."""
     speech = language.parts_of_speech
-    parent_all = STMChunks.parents(tree)
+    parent_all = ParseFrontier.parents(tree)
     order = application_prefix(language, tree, parent=parent_all)
     valid = order >= 0
     index = order.clamp_min(0)
-    children, depth = tree[STMChunks.CHILDREN], tree[STMChunks.DEPTH]
-    value = STMChunks.gather(tree[STMChunks.BUFFER], index).detach()
+    children, depth = tree[ParseFrontier.CHILDREN], tree[ParseFrontier.DEPTH]
+    value = ParseFrontier.gather(tree[ParseFrontier.BUFFER], index).detach()
     seats = len(speech.arguments)
     fits = speech.value_scores(value) if seats else value.new_zeros(*index.shape, 0)
-    operator = tree[STMChunks.OPERATOR].gather(1, index)
+    operator = tree[ParseFrontier.OPERATOR].gather(1, index)
     symbols, takes, gives = tables if tables is not None else seat_tables(language, device=value.device, dtype=value.dtype)
     match = ((operator[..., None] == symbols) & valid[..., None]).to(value)
     takes, gives = (match @ torch.cat((takes, gives), 1)).chunk(2, -1)
@@ -180,7 +180,7 @@ def node_rows(language, tree, tables=None):
     above = children.gather(1, parent.clamp_min(0)[..., None].expand(-1, -1, 2))
     first = (parent >= 0) & (above[..., 0] == index)
     second = (parent >= 0) & (above[..., 1] == index)
-    place = STMChunks.positions(tree).gather(1, index)
+    place = ParseFrontier.positions(tree).gather(1, index)
     on_vine = (place >= 0) & valid
     near = torch.where(on_vine, 1. / (depth[:, None] - place).clamp_min(1).to(value), 0.)
     flags = torch.stack((is_operator.to(value), taken / 2, had / 2, (taken - had).clamp_min(0) / 2,

@@ -1,5 +1,10 @@
 # The Model Loop (Specification)
 
+The three cortices are Sensory and Attention at opposite ends of the stable
+graph, and Motor at output. CognitiveState carries activation across them.
+At Summit both graph cortices are ready. Attention reads the current graph
+and temporal history and writes opaque motor values, location and pressure.
+
 Normative contract for one BasicModel cognitive step, its attention/control policy, and its operator inventory. Mathematical definitions live in [FormalSpec.md](FormalSpec.md). Default configuration (`data/model.xml`):
 
 | Switch | Default | Role |
@@ -21,8 +26,8 @@ Normative contract for one BasicModel cognitive step, its attention/control poli
 | `PS` | `BasicPercepts` / `SensoryCortex` | Located occurrences: `.what`, `.where[2]` (`[start, end]`), `.when`, `.state`. Cap `64` active seats/lane. |
 | `CS` | `ConceptualSpace` / `SparseGraph` | Stacked ramsified orders `[V, B, 2]` (paired `(for, against)` lanes). `Pi` stays at order `k`; `Sigma` maps `k → k+1`. |
 | `SS` | `SymbolSpace` | Named/indexed symbols over `CS`; owns `<compose>`, `<generate>`, and `<thought>` grammars. |
-| `STM` | `Memory.STMChunks` | Short-term root array of pending expression trees; dynamic response width sized from native spans. |
-| `MTM` | `Memory.MTM` / `BindSymbolLinks` | Temporary concept links for `bind`, novel `dequeue`/`apply`, and recalled references; reclaimed on zero refs. |
+| `STM` | `CognitiveState` | `trace[B,8,V,2]` and `focus[B,8,H,D+1]`, newest first |
+| `MTM` | `BindSymbolLinks`, `ReferenceLedger` | Reference-counted multi-sentence bindings |
 | `LTM` | `LongTermMemory` (`Ideas`, `Relations`) | Durable episodic/relational store. Forgetting runs **only** in Sleep. |
 | `Motor` | `MotorCortex` | Accumulated output strokes (`canvas`); emits feedback `(where, strength)` on next ascent. |
 | `Proprio` | `Proprioception` | Previous-round record (last op, ran flag, words left, pending unit, motor room, clock, last stroke's `.where`, canvas fill), the focus idea of the last pump, and sixteen two-lane rows of the model's own that the descent writes and `primingDecay` fades. |
@@ -44,14 +49,14 @@ Executed once per sentence at admission (`open_look`, `SensoryCortex.index_input
 Default single-pump transition on tick `t` (device-resident, `0/0/0` host producer reads inside the brick):
 
 1. **Ascent (`_pump_up`):** select `≤ 64` live occurrences (`SensoryCortex.select`, gated by `expected` from tick `t-1`); evaluate `concept[k] → Pi[k] → symbol[k] → Sigma[k] → concept[k+1]` with `K=8` established fan-in + order-boundary normalization; restore page; publish `symbols`. Optional: `PumpPlacement.observe(symbols, active)`.
-2. **Attention & Proposal:** `select_concept` picks the peak eligible concept; `GraphPump.propose` forms the provisional leaf; `_choose_round` reads live roots + proprioception (`SharedEncoding.pump_fields` / `root_view`) and runs `OperatorCritic` + policy sampling, settling the preceding decision and recording the new one in `OnlineCredit`.
+2. **Attention & Proposal:** `select_concept` picks the peak eligible concept; `GraphPump.propose` forms the provisional leaf; `_choose_round` reads the paired history and proprioception (`SharedEncoding.pump_fields` / `CognitiveState.attention_features`) and runs `OperatorCritic` + policy sampling, settling the preceding decision and recording the new one in `OnlineCredit`.
 3. **Action & Edits:**
    - `GraphPump.act`: commits stroke to `MotorCortex` from pre-edit snapshot `committed_inputs`.
-   - `GraphTree.attach`: applies grammar rule / `swap` to `STM`.
-   - `GraphPump.enqueue`: commits accepted leaf using its original bank address and advances proprioceptive `.where` cursor.
+   - `GraphTree.attach` updates grammar provenance.
+   - `GraphPump.concentrate` shifts both histories once and caches the new extension. Only slot zero descends. Earlier slots keep their materialized activations.
    - Optional (`parallelWff`): `GraphPump.apply` runs cached `understand(node)` projection.
 4. **Attention Emphasis (`attentionDownward=true`):** inject compact projected top-down highlight via `GraphPump.highlight` / `GraphPump.attend` before descent ([spec](plans/2026-12-19-attention-downward-pass.md)). Explicit `visualize`/`extend` roots take priority.
-5. **Single Descent (`model.reverse`):** `GraphPump.intent` (`SS → CS → PS`; yields to explicit `visualize`/`extend` STM roots) → `Salience.above` → `GraphPump.manifest` emits `(expected, focus)` for tick `t+1` and appends one `order_zero` local-learning receipt anchored to observed input.
+5. **Single Descent (`model.reverse`):** `GraphPump.intent` (`SS → CS → PS`; yields to the cached `visualize`/`extend` field) → `Salience.above` → `GraphPump.manifest` emits `(expected, focus)` for tick `t+1` and appends one `order_zero` local-learning receipt anchored to observed input.
 6. **Rollover & Register:** reset closed lanes, seal completed motor canvas, update `rounds` and `Pump` state via `GraphPump.register`.
 
 **Brick-end barrier (once per brick):** `LocalLearning.commit()` + optional `PumpPlacement.stage()` + `SparseGraph.adopt()` run through one async `BreakPacket` (`~33–37 KB`, `~0.03 ms` wait+decode); any non-finite or invalid check rejects the entire brick atomically.
@@ -60,11 +65,11 @@ Default single-pump transition on tick `t` (device-resident, `0/0/0` host produc
 
 #### Expected STM traversal for comprehension
 
-Comprehension descends top-down over the active STM root while bottom-up percepts ascend through `PS`. `apply` presents one reference to the current operation; `cognize` advances recurrent `CS`/`SS` state by one tick (a pair of operand presentations may share a tick).
+Comprehension descends top-down from the newest cached extension while bottom-up percepts ascend through `PS`. `apply` presents one reference to the current operation; `cognize` advances recurrent `CS`/`SS` state by one tick (a pair of operand presentations may share a tick).
 
 ### Thought within focused attention
 
-Grammar and thought share **one** masked menu over resident STM nodes and one round budget (`attentionBudget`). Thought executes through the same pump — never as a separate post-close loop over a finished field.
+Grammar and thought share **one** masked menu over the paired ring and grammar frontier and one round budget (`attentionBudget`). Thought executes through the same pump — never as a separate post-close loop over a finished field.
 
 ## Registered rounds
 
@@ -105,7 +110,7 @@ Every evidence slot carries two unsigned lanes `(for, against) ∈ [0, 1]²`:
 | Level | `Sigma` / `Pi` at one order | `conceptualize`, `visualize`, `symbolize`, `interpret` |
 | Idea | Intension in `STM` | `conjunction`, `disjunction`, mereology, identities, `noun`, `verb`, `implies`, arithmetic |
 | Field | Live `CS` extension | `apply`, `bind`, `intersection`, `union`, `negate` (`not`), `ignore` (`non`), `nothing`, `everything`, `measure`, `sign` |
-| STM | `STMChunks` | `enqueue`, `dequeue` |
+| STM | `CognitiveState` | implicit acquisition, `activate(τ)`, `store`, `recall` |
 | Side-effect | External / control | `act`, `remember`, `done` |
 
 ### Signatures & Contracts
@@ -114,7 +119,7 @@ Declared in [`complete.grammar`](../data/complete.grammar) and exposed by `Gramm
 
 | Arity `in → out` | Form | Examples |
 | --- | --- | --- |
-| `0 → 0` | `f()` | `look`, `enqueue`, `dequeue`, `remember`, `act`, `done` |
+| `0 → 0` | `f()` | `look`, `activate`, `store`, `recall`, `act`, `done` |
 | `1 → 1` | `O1 = f(I1)` | `symbolize`, `interpret`, `project`, `sign`, `not`, `non`, `pending`, `lift`, `lower`, `marker`, `measure`, `recall` |
 | `2 → 1` | `O1 = f(I1, I2)` | `part`, `whole`, `implies`, `conjunction`, `disjunction`, `add`, `subtract`, `multiply`, `divide`, `modifier`, `surface`, `bind`, `overlap`, `underlap`, `complement`, `connected`, `internalIdentity`, `externalIdentity`, `referentialIdentity`, `synthesize` |
 | `1 → 2` | `I1, I2 = f(O1)` | Generate operands of `part`; `analyze` a synthesized percept |
@@ -127,16 +132,17 @@ Head roles: `bind`, `symbolize`, `pending` take `I1`; `surface` takes `I2`; `who
 | Operator | Reads | Requires | Writes |
 | --- | --- | --- | --- |
 | `look` | Sensory request | — | `STM`, activation |
-| `enqueue` | Buffer unit | Pending unit + `STM` room/evict | `STM`, activation |
-| `dequeue` | Root | Root | `STM`, activation |
+| `activate(τ)` | Cached pair | Occupied delay | New present at full recency |
 | `apply` | Root | Root | `STM`, activation |
-| `act` | Live symbols | Motor canvas room | `Motor` |
-| `remember` | Selected WFF | Closed unrecorded root + slot | Staged WFF, remembered flag |
+| `act` | Attention and focused point | Motor room | Opaque point, location and pressure |
+| `store` | Focused idea and closed syntax | Available sentence quota | Staged durable idea |
+| `recall` | Focused cue | Nonresident LTM match | Retrieved point and projected extension |
+| `remember`, `forget` | Deferred MTM modifiers | Disabled | None |
 | `conceptualize` | Buffer | Percepts in buffer | Activation |
-| `visualize` | Field or root | — | `STM`, activation |
+| `visualize` | Newest cached field | — | Sensory expectation |
 | `imagine` | Active concepts | — | Imagined record (`sensoryField`) |
 | `parts`, `wholes`, `cognize`, `extend`, `intend` | Field | — | Activation |
-| `intersection`, `union` | Field + root | — | Activation |
+| `intersection`, `union` | Cached extensions at delays zero and one | — | Bilattice result at delay zero |
 | `noun`, `verb` | Field | — | Activation (strongest single noun/verb) |
 | `nothing`, `everything` | — | — | Activation (clear / set 1) |
 | `done` | — | — | — (closes sentence) |

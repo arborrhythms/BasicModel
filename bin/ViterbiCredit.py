@@ -205,7 +205,7 @@ class ClosedChain(NamedTuple):
                    ids(pages, seats))
 
     def observe(self, cursor, episode, active, close, source, tree, node, mode):
-        from Memory import STMChunks as C
+        from Memory import ParseFrontier as C
         pages = len(self.root)
         batch = len(active)
         page = episode.clamp(0, pages // batch - 1) * batch + torch.arange(batch, device=node.device)

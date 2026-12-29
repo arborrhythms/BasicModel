@@ -30,6 +30,9 @@ import torch
 from torch.nn import functional as F
 
 
+TEMPORAL_DEPTH = 8
+
+
 class CognitiveState(NamedTuple):
     """Unified symbolic activation state over base and optional reserved-tail seats.
 
@@ -65,6 +68,92 @@ class CognitiveState(NamedTuple):
     percept_slots: int = 0
     # Round-local graph view. The sentence owns its storage.
     tree: Optional[TreeSymbols] = None
+    # B,T,V,2 and B,T,H,D+1. Binding and proprioception rows are transient.
+    trace: Optional[torch.Tensor] = None
+    focus: Optional[torch.Tensor] = None
+
+    def temporal(self, dim, heads=1):
+        """Allocate once, after the opening has attached its occurrence rows."""
+        field = self.stored().symbols
+        trace = field.new_zeros(len(field), TEMPORAL_DEPTH, *field.shape[1:])
+        focus = field.new_zeros(len(field), TEMPORAL_DEPTH, heads, dim + 1, dtype=torch.float32)
+        return self._replace(trace=trace, focus=focus)
+
+    @staticmethod
+    def point(idea, order):
+        return torch.cat((idea, order.to(idea).unsqueeze(-1)), -1)
+
+    @staticmethod
+    def unpack_point(point):
+        idea, order = point.split((point.size(-1) - 1, 1), -1)
+        return idea, order.squeeze(-1)
+
+    def at_delay(self, tau):
+        """Gather a complete cached pair, with one address per stream."""
+        if isinstance(tau, int):
+            return self.trace[:, tau], self.focus[:, tau]
+        lanes = torch.arange(len(tau), device=tau.device)
+        return self.trace[lanes, tau], self.focus[lanes, tau]
+
+    def recency(self):
+        return 1. - torch.arange(TEMPORAL_DEPTH, device=self.trace.device,
+                                 dtype=self.trace.dtype) / TEMPORAL_DEPTH
+
+    def attention_features(self):
+        """Four signals per delay for the 32 existing Summit inputs."""
+        ideas, orders = self.unpack_point(self.focus)
+        strength = ideas.abs().amax(-1)
+        level = torch.where(strength > 0, orders, 0.).amax(-1)
+        signals = torch.cat((self.trace.amax(2).float(), strength.amax(-1, keepdim=True),
+                             level.unsqueeze(-1)), -1)
+        return (signals * self.recency()[None, :, None]).flatten(1)
+
+    def storable(self, native):
+        """A signed outward request cannot serve as a native identity role."""
+        idea, _ = self.unpack_point(self.focus[:, 0, 0])
+        live = idea.ne(0).any(-1)
+        if native:
+            return live & (idea.amin(-1) >= 0) & (idea.amax(-1) <= 1)
+        return live
+
+    def nearest(self, cue):
+        ideas, _ = self.unpack_point(self.focus.select(2, 0))
+        live = ideas.ne(0).any(-1)
+        score = (ideas * (2 * cue[:, None] - ideas)).sum(-1)
+        return score.masked_fill(~live, -torch.inf).argmax(1), live.any(1)
+
+    def advance(self, extension, points, active):
+        """One functional shift. No computation on descending history."""
+        def shift(old, entry):
+            moved = torch.cat((entry.to(old).unsqueeze(1), old[:, :-1]), 1)
+            return torch.where(active[:, None, None, None], moved, old)
+        return self._replace(trace=shift(self.trace, extension), focus=shift(self.focus, points))
+
+    def activate(self, tau, active):
+        extension, points = self.at_delay(tau)
+        return self.advance(extension, points, active)._replace(
+            symbols=torch.where(active[:, None, None], extension, self.symbols))
+
+    def recall(self, bank, memory, selected):
+        """Query one whole focus against nonresident LTM. Return a fresh point."""
+        from Memory import prime_memory, infer_order
+        cue, _ = self.unpack_point(self.focus[:, 0, 0])
+        off = torch.zeros_like(selected)
+        memory, row, hit = prime_memory(cue.detach(), bank, memory, off, off, recall=selected)
+        value = bank[1][row]
+        return self.point(value, infer_order(value, bank[5])), hit, memory
+
+    def contract(self, operator, pair, negate, weight=None):
+        """Use the shared ordered WFF contraction with the newest argument on the right."""
+        from WffFrontier import compose
+        right, ro = self.unpack_point(self.focus[:, 0, 0])
+        left, lo = self.unpack_point(self.focus[:, 1, 0])
+        first = torch.where(pair[:, None], left, right)
+        def rails(x):
+            return torch.stack((x.relu(), (-x).relu()), -1)
+        positive, negative = compose(rails(first), rails(right), operator, pair, negate, weight).unbind(-1)
+        return self.point(positive - negative, torch.where(pair, torch.maximum(lo, ro), ro) + 1)
+
 
     @property
     def state(self):
@@ -360,6 +449,8 @@ class CognitiveState(NamedTuple):
             proprio_slots=self.proprio_slots,
             percept_slots=self.percept_slots,
             tree=None if self.tree is None else self.tree.detached(),
+            trace=None if self.trace is None else self.trace.detach(),
+            focus=None if self.focus is None else self.focus.detach(),
         )
 
     def lit_symbols(self, owner) -> torch.Tensor:
@@ -383,7 +474,7 @@ NON_MIGRATABLE_AUDIT: tuple[tuple[str, str], ...] = (
         "CognitiveState.symbols via conceptualize / intuit_sensory.",
     ),
     (
-        "STMChunks / DecayingSTM & LTM Ideas/Relations stores",
+        "ParseFrontier / DecayingSTM & LTM Ideas/Relations stores",
         "Temporary bind() Sigma concepts occupy reserved tail seats in CognitiveState "
         "([B, V_base + K_bind, 2]) with refcount tracking in MTM BindSymbolLinks; "
         "STM parse trees and durable Ideas/Relations remain explicit.",

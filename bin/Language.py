@@ -7205,12 +7205,12 @@ def operator_needs(kinds, state, words_left, *, pending=None, excluded=None):
     and no ``enqueue`` has placed, ``pending`` ``[B]`` (``-1`` none; none in any
     row where not given). ``excluded`` ``[B, R]`` takes
     operators off (a unary rule straight after its own inverse)."""
-    from Memory import STMChunks
-    depth = state[STMChunks.DEPTH]
-    held = STMChunks.held(state)
-    binary_node = STMChunks.binary_roots(state).any(-1)
+    from Memory import ParseFrontier
+    depth = state[ParseFrontier.DEPTH]
+    held = ParseFrontier.held(state)
+    binary_node = ParseFrontier.binary_roots(state).any(-1)
     unit = (torch.zeros_like(binary_node) if pending is None
-            else (pending.to(depth.device) >= 0) & STMChunks.room(state))
+            else (pending.to(depth.device) >= 0) & ParseFrontier.room(state))
     have = torch.stack((torch.ones_like(binary_node), torch.as_tensor(words_left, device=depth.device) > 0,
                         depth >= 1, depth >= 2, binary_node, held.any(-1), unit), -1)
     needs = (have[:, None, :] & kinds.to(have.device)[None]).any(-1)
@@ -7420,17 +7420,17 @@ class OperationSelectionLayer(nn.Module):
         D = int(self.d_model)
         if state is None:
             return self._menu_rows.new_zeros(1, D, dtype=torch.float32)
-        from Memory import STMChunks
-        value = state[STMChunks.BUFFER].detach()
-        held = STMChunks.held(state)
-        end = STMChunks.at(state)
-        last = torch.where((end >= 0)[:, None], STMChunks.gather(value, end.clamp_min(0)), 0.)
+        from Memory import ParseFrontier
+        value = state[ParseFrontier.BUFFER].detach()
+        held = ParseFrontier.held(state)
+        end = ParseFrontier.at(state)
+        last = torch.where((end >= 0)[:, None], ParseFrontier.gather(value, end.clamp_min(0)), 0.)
         denom = held.sum(-1, keepdim=True).clamp_min(1)
         mean = (value * held[..., None]).sum(1) / denom
         read = last + mean
         read = F.pad(read, (0, max(0, D - read.shape[-1])))[:, :D]
-        if len(state) > STMChunks.STATE and getattr(self, 'state_proj', None) is not None:
-            st = state[STMChunks.STATE].detach()
+        if len(state) > ParseFrontier.STATE and getattr(self, 'state_proj', None) is not None:
+            st = state[ParseFrontier.STATE].detach()
             mean_state = (st * held[..., None]).sum(1) / denom
             if self.use_sigma_pi:
                 from LookNetwork import sigma_pi_read
@@ -12826,11 +12826,11 @@ class OperatorControl(nn.Module):
         ones), which the loop's round offers, and last whether it could
         stop. ``observe``: nothing is applied or recorded; returned is the
         round as a lesson records it, ``(slot, window, arguments, route)``."""
-        from Memory import STMChunks
+        from Memory import ParseFrontier
         if legality and not torch.compiler.is_compiling():
             layer = self.language_layer.operation_layer
             state_tensors = tuple(t for i, t in enumerate(state)
-                                  if (len(state) <= STMChunks.READ or i != STMChunks.READ) and torch.is_tensor(t))
+                                  if (len(state) <= ParseFrontier.READ or i != ParseFrontier.READ) and torch.is_tensor(t))
             state_sig = tuple((id(t), getattr(t, '_version', None)) for t in state_tensors)
             raw_bank = self._reference_bank if reference_scope is not None else None
             bank_sig = (None if raw_bank is None else (
@@ -12865,7 +12865,7 @@ class OperatorControl(nn.Module):
         chunks = state
         from OrderContract import tree_types
         order, category = tree_types(chunks)
-        state, stack_idx = STMChunks.stack_view_with_indices(chunks, orders=order)
+        state, stack_idx = ParseFrontier.stack_view_with_indices(chunks, orders=order)
         buffer, depth = state[:2]
         B, K, D = buffer.shape
         n = min(2, K)
@@ -12887,8 +12887,8 @@ class OperatorControl(nn.Module):
             from OrderContract import menu
             categories = category.gather(1, physical.clamp_min(0))
             typed_menu = menu(self._binary_contracts, self._unary_contracts,
-                              window_orders, categories, chunks[STMChunks.BLOCK_ENDS])
-        _, window, held_refresh = STMChunks.refresh(chunks, physical, window_active, witness=True)
+                              window_orders, categories, chunks[ParseFrontier.BLOCK_ENDS])
+        _, window, held_refresh = ParseFrontier.refresh(chunks, physical, window_active, witness=True)
         # Native leaves carry their projection coefficient separately. A wide
         # cube value is a present working identity, not a unit direction:
         # its Euclidean length is not an activation probability.
@@ -12966,7 +12966,7 @@ class OperatorControl(nn.Module):
         if legality:
             layer = self.language_layer.operation_layer
             prev_unary_g = None if previous_unary is None else previous_unary.gather(1, source)
-            swap_ready = STMChunks.binary_roots(chunks).any(-1)
+            swap_ready = ParseFrontier.binary_roots(chunks).any(-1)
             if not torch.compiler.is_compiling():
                 self.__dict__['_legality_prep_cache'] = (
                     prep_key,
@@ -13003,7 +13003,7 @@ class OperatorControl(nn.Module):
         if structural_context is not None and reference_scope is not None and reference_scope.shape[-1] > 2:
             from dataclasses import replace
             from ChunkJournal import read_identity, OBJECT, VERB, LEAVES, TIMELINE
-            stack = STMChunks.gather(reference_scope,source)
+            stack = ParseFrontier.gather(reference_scope,source)
             right = stack[:,1:]
             obj = right[...,OBJECT]
             object_value, present, _ = read_identity(chunks,obj,torch.zeros_like(obj))
@@ -13034,7 +13034,7 @@ class OperatorControl(nn.Module):
             operand_orders=window_orders, policy_grad=policy_grad,
             previous_unary=(None if previous_unary is None else previous_unary.gather(1, source)),
             op_prior=op_prior, grammar_context=structural_context, reference_data=references,
-            swap_ready=STMChunks.binary_roots(chunks).any(-1),
+            swap_ready=ParseFrontier.binary_roots(chunks).any(-1),
             only_rule=only_rule)
         from ReferenceContext import composition_orders
         arguments['candidate_orders'] = composition_orders(
@@ -13094,7 +13094,7 @@ class OperatorControl(nn.Module):
                 .gather(1, route['action'].clamp_min(0)[:, None]).squeeze(1), 0.),
             output_order, route.get('identity'))
         binding = route.get('bind',torch.zeros_like(choice.applied))
-        # A bind's referent is a place of its menu (STMChunks.bind_menu): one
+        # A bind's referent is a place of its menu (ParseFrontier.bind_menu): one
         # of what MTM reaches (PrependedSymbols.reachable: the identities it
         # holds, recent LTM, the words' concepts), else a named node of this
         # sentence's tree. The menu's bank differs from this one only in its
@@ -13105,8 +13105,8 @@ class OperatorControl(nn.Module):
         P = held_ids.shape[1]
         bound_place = route.get('chunk', torch.full_like(position, -1))
         bound_chunk = torch.where(bound_place >= P, bound_place - P, -1)
-        in_tree = (STMChunks.gather(table, bound_chunk.clamp_min(0)[:, None])[:, 0]
-                   for table in (chunks[STMChunks.IDENTITY], STMChunks.orders(chunks), chunks[STMChunks.TIMELINE]))
+        in_tree = (ParseFrontier.gather(table, bound_chunk.clamp_min(0)[:, None])[:, 0]
+                   for table in (chunks[ParseFrontier.IDENTITY], ParseFrontier.orders(chunks), chunks[ParseFrontier.TIMELINE]))
         def held(table, tree):
             told = (table.gather(1, bound_place.clamp(0, P-1)[:, None])[:, 0] if P
                     else torch.full_like(bound_place, -1))
@@ -13127,12 +13127,12 @@ class OperatorControl(nn.Module):
         # the node it swaps (its head names that column's pair record:
         # STMParse.apply), so that the reading replays it (ReadingIndex).
         from Memory import RELATION
-        swapped = STMChunks.swap_node(chunks, choice.candidate)
+        swapped = ParseFrontier.swap_node(chunks, choice.candidate)
         if any(self.language_layer.operation_layer.pair_rewrites):
             from TreeEvaluation import swapped_root_value
             root = torch.where((choice.kind == 3) & choice.applied, swapped, -1)
             choice = choice._replace(swapped_value=swapped_root_value(self, original, root), swapped_node=swapped)
-        made = STMChunks.gather(chunks[STMChunks.HEADS], swapped.clamp_min(0)[:, None])[:, 0]
+        made = ParseFrontier.gather(chunks[ParseFrontier.HEADS], swapped.clamp_min(0)[:, None])[:, 0]
         made_column = torch.where((swapped >= 0) & (made[:, 0] == RELATION), (made[:, 1] - 1).div(2, rounding_mode='floor'), -1)
         choice = choice._replace(position=torch.where(choice.kind == 3, made_column, choice.position))
         bind_read = torch.stack((bound_chunk,held(held_ids,tree_identity),held(held_timelines,tree_timeline)),-1)
@@ -13163,17 +13163,17 @@ class OperatorControl(nn.Module):
                 if bank.concept_rows is not None and bank.ids.shape[1]:
                     current = torch.where(bank.ids == reference[:, None], bank.concept_rows, -1).amax(-1)
                     seat = torch.where(binding | (ids == rule_id('interpret')), current, -1)
-                local = chunks[STMChunks.ROWS].gather(1, bound_chunk.clamp_min(0)[:, None])[:, 0]
+                local = chunks[ParseFrontier.ROWS].gather(1, bound_chunk.clamp_min(0)[:, None])[:, 0]
                 seat = torch.where(binding & (bound_chunk >= 0), local, seat)
             choice = choice._replace(rule_id=ids, referent_row=seat)
         start = model.symbolSpace.ltm_store.when_start
         if start is not None:
-            newest, older = STMChunks.at(original, 0), STMChunks.at(original, 1)
-            chosen = STMChunks.at(original, choice.position)
+            newest, older = ParseFrontier.at(original, 0), ParseFrontier.at(original, 1)
+            chosen = ParseFrontier.at(original, choice.position)
             binary = (choice.kind == 1) & (choice.stack_arity == 2)
             target = torch.where(binary, torch.where(choice.head_role == 2, newest, older),
                 torch.where((choice.kind == 1) & (choice.stack_arity == 1), newest, chosen))
-            band = STMChunks.gather(original[STMChunks.WHEN], target.clamp_min(0)[:, None])[:, 0]
+            band = ParseFrontier.gather(original[ParseFrontier.WHEN], target.clamp_min(0)[:, None])[:, 0]
             candidate = torch.cat((choice.candidate[..., :start], band,
                                    choice.candidate[..., start+4:]), -1)
             choice = choice._replace(candidate=candidate)

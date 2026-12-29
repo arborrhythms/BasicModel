@@ -39,7 +39,7 @@ def discourse(source, like):
 
 def reachable(source, bank, like):
     """What MTM reaches for each row, the referents ``bind`` reads
-    (``STMChunks.bind_menu``), in three groups laid side by side, each
+    (``ParseFrontier.bind_menu``), in three groups laid side by side, each
     already staged before the sentence's loop with a fixed width:
 
     - the identities MTM holds, registered when a sentence published them,
@@ -265,7 +265,7 @@ def chunk_token(pool, store, state, batch, index):
     entries already carry an occurrence in their first reference. No epoch or
     additional identity/value slab is needed to reject a reused transient id.
     """
-    from Memory import STMChunks as chunks
+    from Memory import ParseFrontier as chunks
     refs = state[chunks.REFS][batch, index]
     identity = state[chunks.IDENTITY][batch, index].reshape(1)
     # The MTM pool takes Python keys. Read the seat once for both tagged
@@ -274,7 +274,7 @@ def chunk_token(pool, store, state, batch, index):
 
 
 def token_from_references(pool, store, first_kind, first, second_kind, second, identity):
-    from Memory import STMChunks as chunks
+    from Memory import ParseFrontier as chunks
     if second_kind == chunks.IDENTITY_REF:
         key = ('candidate', second)
         return key if key in pool.entries else None
@@ -286,7 +286,7 @@ def token_from_references(pool, store, first_kind, first, second_kind, second, i
 
 def reconcile(state, pool, store):
     """Retire expired field identities and remap promoted seats at staging."""
-    from Memory import STMChunks as chunks
+    from Memory import ParseFrontier as chunks
     refs = state[chunks.REFS]
     first, second = refs.unbind(-2)
     candidate = second[..., 0] == chunks.IDENTITY_REF
@@ -314,7 +314,7 @@ def reconcile(state, pool, store):
 
 def _reconcile_tensor(state, entries):
     """Compiled fullgraph tensor reconciliation over pre-staged MTM alias tables."""
-    from Memory import STMChunks as chunks
+    from Memory import ParseFrontier as chunks
     refs = state[chunks.REFS]
     first, second = refs.unbind(-2)
     candidate = second[..., 0] == chunks.IDENTITY_REF
@@ -344,7 +344,7 @@ def prepare_host_stage(model, batch_size):
         return
     store = model.symbolSpace.ltm_store
     pool = owner.mtm
-    from Memory import STMChunks as chunks
+    from Memory import ParseFrontier as chunks
     device = entries.concept_ids.device
     # 1. Alias table for reconcile()
     aliases = {}
@@ -390,7 +390,7 @@ def prepare_host_stage(model, batch_size):
 def _stage_candidates(model, batch_size, *, live):
     # Only the variable-length timelines need the retained payload. The
     # same candidate order serves eager and compiled symbol presentations.
-    from Memory import STMChunks as chunks
+    from Memory import ParseFrontier as chunks
     owner, entries = model._concept_owner(), model.inputSpace.symbol_entries
     pool, store = owner.mtm, model.symbolSpace.ltm_store
     if entries._host_values.requires_grad or entries._host_wheres.requires_grad:

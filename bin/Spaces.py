@@ -14073,8 +14073,8 @@ class ConceptualSpace(Space):
 
     @staticmethod
     def apply_language_choice(state, choice):
-        from Memory import STMChunks
-        return STMChunks.apply_choice(state, choice)
+        from Memory import ParseFrontier
+        return ParseFrontier.apply_choice(state, choice)
 
 
     def _stm_set_all_slots(self, slab):
@@ -14520,12 +14520,12 @@ class ConceptualSpace(Space):
 
     @staticmethod
     def apply_phrase_rows(state, phrase_row, applied):
-        from Memory import STMChunks
-        index = STMChunks.at(state)
+        from Memory import ParseFrontier
+        index = ParseFrontier.at(state)
         valid = applied.reshape(-1).bool() & (phrase_row >= 0) & (index >= 0)
         result = list(state)
-        result[4] = STMChunks.write(state[4], index, phrase_row, valid)
-        result[5] = STMChunks.write(state[5], index, torch.ones_like(phrase_row,dtype=state[5].dtype), valid)
+        result[4] = ParseFrontier.write(state[4], index, phrase_row, valid)
+        result[5] = ParseFrontier.write(state[5], index, torch.ones_like(phrase_row,dtype=state[5].dtype), valid)
         return tuple(result)
 
 
@@ -15468,7 +15468,7 @@ class ConceptualSpace(Space):
     #: (:meth:`_save_to_state_dict`), for the room of streams the space was
     #: built with.
     _DELAY_BUFFERS = dict(percept=('_percept_delay_current', '_percept_delay_previous'),
-                          concept=('_concept_delay_current', '_concept_delay_previous'))
+                          concept=None)
 
     #: Beside the concepts' two (item 1.4, plan §9.5), made and cleared with
     #: them: the field observed at the last opening, which is one step back
@@ -15507,6 +15507,9 @@ class ConceptualSpace(Space):
     def _delay_state(self, kind):
         """The kept activations of ``kind`` (``'percept'`` or ``'concept'``),
         ``(current, previous)``, or ``None`` where none are kept."""
+        if kind == 'concept':
+            ring = getattr(self, '_concept_ring', None)
+            return None if ring is None else (ring[:, 0].transpose(0, 1), ring[:, 1].transpose(0, 1))
         current, previous = self._DELAY_BUFFERS[kind]
         if kind == 'percept':
             host = self._percept_delay_host()
@@ -15528,16 +15531,17 @@ class ConceptualSpace(Space):
             return state, False
         if torch.compiler.is_compiling():
             raise RuntimeError('the unit delay is made before a forward compiled whole (prepare_delay)')
-        current, previous = self._DELAY_BUFFERS[kind]
-        host = self._percept_delay_host() if kind == 'percept' else self
-        cur_key = self._percept_delay_key(host, current) if kind == 'percept' else current
-        prev_key = self._percept_delay_key(host, previous) if kind == 'percept' else previous
-        host.register_buffer(cur_key, torch.zeros(rows, B, 2, device=device, dtype=dtype), persistent=False)
-        host.register_buffer(prev_key, torch.zeros(rows, B, 2, device=device, dtype=dtype), persistent=False)
         if kind == 'concept':
+            from CognitiveState import TEMPORAL_DEPTH
+            self.register_buffer('_concept_ring', torch.zeros(B, TEMPORAL_DEPTH, rows, 2,
+                                 device=device, dtype=dtype), persistent=False)
             for name in (*self._DELAY_KEPT, *self._DELAY_POST):
                 self.register_buffer(name, torch.zeros(rows, B, 2, device=device, dtype=dtype), persistent=False)
         if kind == 'percept':
+            host = self._percept_delay_host()
+            for name in self._DELAY_BUFFERS[kind]:
+                host.register_buffer(self._percept_delay_key(host, name),
+                                     torch.zeros(rows, B, 2, device=device, dtype=dtype), persistent=False)
             host.register_buffer(
                 self._percept_delay_key(host, '_percept_pair_current'),
                 torch.zeros(rows, B, 2, device=device, dtype=dtype), persistent=False)
@@ -15573,7 +15577,7 @@ class ConceptualSpace(Space):
             if state is None:
                 continue
             if kind == 'concept':
-                state = (*state, *(buf for name in (*self._DELAY_KEPT, *self._DELAY_POST)
+                state = (self._concept_ring.transpose(0, 1), *(buf for name in (*self._DELAY_KEPT, *self._DELAY_POST)
                                    if (buf := getattr(self, name, None)) is not None))
             for held in state:
                 if batch is None:
@@ -15731,11 +15735,11 @@ class ConceptualSpace(Space):
             addresses = addresses[:, None].expand(-1, B)
         found = field[:S].detach().amax(2).to(current).reshape(S * B, 2)          # [S * B, 2]
         valid = ((addresses >= 0) & (addresses < N)).reshape(-1, 1)
-        flat = (addresses.clamp(0, N - 1) * B + torch.arange(B, device=field.device)).reshape(-1)
+        index = addresses.clamp(0, N - 1)[..., None].expand(-1, -1, 2)
         # A seat with no row gives nothing: its value is below every kept
         # one, so the greatest is unchanged (no host read of the seats).
         found = torch.where(valid, found, torch.full_like(found, float('-inf')))
-        current.view(N * B, 2).scatter_reduce_(0, flat[:, None].expand(-1, 2), found, 'amax')
+        current.scatter_reduce_(0, index, found.reshape(S, B, 2), 'amax')
 
     def delayed_concepts(self, sources, B, device):
         """The activations one step back of the concepts of rows
@@ -17592,7 +17596,7 @@ class ConceptualSpace(Space):
         if publish and self.percept_delay:
             self.keep_concept_activations(field, inventory)
             with torch.no_grad():
-                self._concept_delay_opening.copy_(self._concept_delay_current)
+                self._concept_delay_opening.copy_(self._delay_state('concept')[0])
                 oz = self.__dict__.get('_modules', {}).get('order_zero')
                 if field.shape[2] > 1 and reading is not None and oz is not None:
                     B_cur = int(field.shape[1])
@@ -19891,9 +19895,9 @@ class ConceptualSpace(Space):
                 "prior-tick SS decode requires STM payload [B,K,D]")
         # The slabs hold one place for each node of the row's tree; the
         # locations are the vine's entries, counted from its head.
-        from Memory import STMChunks
+        from Memory import ParseFrontier
         state = stm.state
-        vine = STMChunks.vine(state)
+        vine = ParseFrontier.vine(state)
         B, K = int(vine.shape[0]), int(vine.shape[1])
         n_locations = int(self.outputShape[0])
         if K != n_locations:
@@ -19910,7 +19914,7 @@ class ConceptualSpace(Space):
         on_vine, node = vine >= 0, vine.clamp_min(0)
         prior_rows, prior_activations = stm.ensure_reference_state()
         return self.decode_prior_stm_tensors(
-            STMChunks.gather(state[STMChunks.BUFFER], node), state[STMChunks.DEPTH],
+            ParseFrontier.gather(state[ParseFrontier.BUFFER], node), state[ParseFrontier.DEPTH],
             torch.where(on_vine, prior_rows.gather(1, node), -1),
             prior_activations.gather(1, node) * on_vine,
             active_rows, staged_rows=staged_rows,

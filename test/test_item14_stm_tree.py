@@ -191,27 +191,22 @@ def test_the_root_is_the_head_of_the_vine():
     assert int(root[1]) == -1
 
 
-def test_tick_decay_and_lowest_recency_root():
-    """``look`` and ``cognize`` linearly decay STM recency by ``1/8`` per tick,
-    and full-STM replacement evicts the lowest-recency root (and its subtree)."""
-    state = empty()
+def test_temporal_decay_and_full_parser_replacement():
+    from CognitiveState import CognitiveState
+    ring = CognitiveState.from_open(torch.zeros(2, 1, 2)).temporal(3)
     gate = torch.tensor([True, False])
-    state, n0 = C.deposit(state, word(10), gate, order=10)
-    assert float(state[C.RECENCY][0, n0[0]]) == pytest.approx(1.0)
+    point = ring.point(torch.ones(2, 3), torch.zeros(2))[:, None]
+    ring = ring.advance(ring.symbols, point, gate)
     for _ in range(2):
-        state = C.tick_decay(state, gate, decay=0.125)
-    assert float(state[C.RECENCY][0, n0[0]]) == pytest.approx(0.75)
-    assert float(state[C.RECENCY][1, n0[1]].item()) == 0.0
-    state, n1 = C.deposit(state, word(11), gate, order=11)
-    assert float(state[C.RECENCY][0, n1[0]]) == pytest.approx(1.0)
-    assert int(C.lowest_recency_root(state)[0]) == int(n0[0])
-    # Full vine replacement evicts lowest-recency root on gated rows when replace_lowest_recency=True.
+        ring = ring.advance(ring.symbols, torch.zeros_like(point), gate)
+    assert ring.recency()[2] == pytest.approx(.75)
+    assert torch.equal(ring.focus[0, 2], point[0])
+    assert not ring.focus[1].any()
     full = empty()
     g_all = torch.tensor([True, True])
     for tok in range(20, 28):
         full, _ = C.deposit(full, word(tok), g_all, order=tok)
-    full = C.tick_decay(full, torch.tensor([True, False]), decay=0.125)
-    full, inserted = C.deposit(full, word(99), torch.tensor([True, False]), order=99, replace_lowest_recency=True)
+    full, inserted = C.deposit(full, word(99), torch.tensor([True, False]), order=99, replace_oldest=True)
     assert int(inserted[0]) >= 0
     assert 99 in read_order(full, 0) and 20 not in read_order(full, 0)
     assert read_order(full, 1) == list(range(20, 28))
@@ -270,7 +265,7 @@ def test_kept_close_leaves_one_node():
 def test_apply_is_an_operator_of_the_inventory_and_runs(tmp_path, monkeypatch):
     from Language import Grammar, OperatorControl
     from test_item17_places import model_for
-    listed = Grammar._read_loop_operators(SimpleNamespace(), {'operator': ['look', 'done', 'apply']}, 'compose')
+    listed = Grammar()._read_loop_operators({'operator': ['look', 'done', 'apply']}, 'compose')
     assert listed == ('look', 'done', 'apply')
     assert 'apply' in OperatorControl.TREE_OPERATORS
     assert 'next' not in OperatorControl.TREE_OPERATORS

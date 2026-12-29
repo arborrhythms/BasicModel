@@ -8,7 +8,7 @@ import torch
 from architecture import WHERE_WIRES
 
 
-from Memory import STMChunks as chunks
+from Memory import ParseFrontier as chunks
 from ThoughtReferences import bindings, evidence_pair, evidence_pair_raw, open_slots, with_slots
 
 

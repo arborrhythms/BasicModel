@@ -1,46 +1,32 @@
 # Short-Term Memory
 
-## Item 1.0 working roots
+## Paired temporal state
 
-Each stream has `stmCapacity` root indices, in order, padded with -1.
-`ShortTermMemory.roots` exposes this array. The first entry is the head for
-`remember` and `dequeue`. Reductions consume the newest operands. A fragment
-can stay open while later operands reduce to another root. The grammar's
-pending-operand reader can then find both roots again.
+The [paired ring](plans/2026-12-29-temporal-cognitive-state-stm.md) belongs to
+`CognitiveState`. It holds the graph extension in `trace[B,8,V,2]` and opaque
+points of concentration in `focus[B,8,H,D+1]`. Each point pairs one complete
+idea with its order. Repeated ideas occupy distinct times. The value of a
+cached extension stays unchanged as its recency falls from 1 to 1/8.
 
-During a choice, `CognitiveState.with_tree` places the live graph's two
-evidence lanes after the explicit binding seats and before the percepts.
-`TreeSymbols.symbols` translates bank-relative indices to that round's
-absolute symbol indices. Both kinds of tree share one differentiable node
-table with the existing grammar. A permanent seat gets its order from the
-inventory boundaries. A temporary expression without a permanent seat has
-one result-order witness on the node. Root handles contain neither value
-nor order. Readers derive stack positions from the ordered root array.
+A live round writes slot zero and moves both histories one slot towards
+expiry. An inactive stream retains its history. Descent receives a single
+`[B,V,2]` field. Frozen graph weights make the seven earlier extensions
+reusable inside the brick. `activate(τ)` selects the saved pair before
+the shift, so it can refresh even the oldest slot without another projection.
 
-`CognitiveState.tree` carries the bank during a round. Its `nodes` view
-names the same device tensors the grammar uses. Occupancy follows links
-even when both evidence lanes are silent. Attention gathers the ordered
-roots and reduces left and right operand edges separately. The grammar
-reader follows the links for individual pending arguments. No learned
-slot embedding or sorted copy sits between cognition and Attention.
-`stored()` drops the round view. The sentence owns the graph between choices.
+Implicit acquisition supplies a point. Ordered WFF contraction combines
+left and right ideas before projection, so an unseated relation needs no
+temporary vertex in V. The grammar keeps operand links, source spans and
+type evidence for syntax, binding and durable clause provenance. Its root
+indices are not temporal addresses.
 
-`TreeSymbols.resume` moves a suspended root to the application end or
-exposes a held operand there. A reduction creates a fresh parent with
-ordered operand links. Several parents can refer to one node. The prefix
-read presents each seat once, while clause capture and reclamation follow
-every edge. MTM's `BindSymbolLinks` manages free seats and references
-functionally in the loop. Only explicit binding establishes identity.
+`store` stages the focused point with the closed clause. A repeated write
+boosts the matching idea. The per-sentence allowance resets at rollover.
+`recall` reads a nonresident idea by content, without a weight update.
+The recalled point can drive the same opaque Motor Cortex stroke as a
+perceived idea. `remember` and `forget` remain disabled.
 
-`architecture.memoriesPerSentence` defaults to 1. A successful
-`remember` snapshots the closed tree for the durable write. An open or
-unchanged root and a full allowance incur the existing failed-action cost.
-The allowance resets on the next sentence. Larger values allow distinct
-roots to be recorded without adding a conjunction. Parallel execution of
-several recalled trees is a later milestone.
-
-See the [plan](plans/2026-12-11-stm-roots-in-cognition.md) and
-[CPU regression tests](../test/test_item10_stm_roots.py).
+See the [ring tests](../test/test_paired_temporal.py).
 
 ## Relation to LLMs, Formal Concept Analysis, and DisCoCat
 
@@ -53,17 +39,17 @@ untyped context vectors.
 
 ## Overview
 
-ConceptualSpace manages **STM** as a per-batch working set of unquantized ideas accumulated across a sentence and reduced at close (`Spaces.md#shorttermmemory`, [Memory.py](../bin/Memory.py)).
+The sentence loop carries paired history in [CognitiveState](../bin/CognitiveState.py).
 
 ![Memory: in focus, familiar, known, and the long-term strata](diagrams/memory_strata.svg)
 
 | Store | Role |
 | --- | --- |
-| **STM** (`ShortTermMemory`) | Per-sentence working array of up to `stmCapacity` (default 8) root indices, gradient-live |
-| **MTM** (`BindSymbolLinks` / `ReferenceLedger`) | Manages explicit temporary binding/novel-`dequeue` concepts and live reference counts |
+| **STM** | Eight rounds of graph extensions and ordered focus points |
+| **MTM** (`BindSymbolLinks` / `ReferenceLedger`) | Reference-counted identities outlive a sentence and are cleared at a document boundary |
 | **LTM** (`Ideas`, `Relations`) | Durable history of time-stamped closed ideas and relations, queried by content |
 
-Only the unit delay ([Architecture](Architecture.md)) stays directly on conceptual wires across ticks rather than in memory. `proprioception.look_history` tracks per-turn fixations, candidates, and forecast surprise in fixed-shape tensor columns. Two cadences (`<serial>`): `SERIAL` (push per look/enqueue) and `PARALLEL` (whole-slab pass).
+The clock, operator, stroke and latch rows occupy the core proprioceptive seats. The flattened focus history and four error signals follow the core in `summit_record`.
 
 ---
 
@@ -84,86 +70,18 @@ saved in a checkpoint as its extra state.
 
 ## 1. STM data model
 
-`ShortTermMemory` ([Memory.py](../bin/Memory.py)) is a `Layer`
-(not a `Space`): it carries no SubSpace and no forward / reverse
-tensor-map contract. ConceptualSpace builds one at construction as
-`self.stm` and treats it as the primary structure it manages.
+Temporal capacity is eight rounds. `stmCapacity` sizes the grammar frontier
+separately. Its pending roots can have children, typed links and identities.
+A reduction consumes syntax operands, while the temporal history ages
+uniformly whether the round reduces, acquires, acts or waits.
 
-**Capacity.** Default `8`, set via
-`<ConceptualSpace><stmCapacity>N</stmCapacity></ConceptualSpace>`
-(`DEFAULT_CAPACITY = 8`). Eight sits inside Miller's $7 \pm 2$ band, the
-working-set size psycholinguistics ascribes to human short-term memory. The
-capacity is the number of entries of each row's vine, fixed at construction.
-What a rule made hangs under its entry and leaves the count. The tree is stored
-in `2 x stmCapacity` places for each row (`STMChunks.nodes`), the fifteen nodes
-of a full binary tree over eight entries and one more; the vine's bound is read
-back as half the places (`STMChunks.entries`). With eight entries on the vine, or
-no place free, a new node is dropped: an arrival is not placed, a binary rule
-changes nothing, and the round is spent (`STMChunks.room`). Only the physical shifter of the ungated serial path (Section 2) rolls,
-dropping the oldest.
+### Parser records and historical tree operations
 
-**STM is one tree.** The working set is `B x 2 stmCapacity` nodes held in the
-`STMChunks.FIELDS` tensors. Each row's STM is one rooted tree, and it is the
-only place: nothing is held off it. Its right side is the vine. A node's
-`STACK` is its place on the vine counted from the head (0, the root, the first
-entry of the sentence) to the end (`DEPTH - 1`, the newest), $-1$ for a node off
-the vine.
-`CHILDREN` names a binary node's left and right ($-1$ none). A node is held when it is on the vine or a child of a held node
-(`STMChunks.held`). Readers address the vine newest first: position 0 is the end
-(`STMChunks.at`, `stack_indices`).
+The following descriptions refer to grammar provenance and the earlier
+tree-based implementation. The paired state above defines live STM, motor
+output and delay addressing.
 
-A node with a concept row gets its order from the inventory's contiguous
-blocks. STM keeps the block ends once per stream. Only a rowless expression
-needs an explicit result order. The node holds its vector `[form | meaning]`,
-concept row, activation and two tagged references
-`(tag, value)`, each `SYMBOL`, `IDENTITY_REF` (an MTM identity), `ACTION` (a
-journal column of this reading), `RELATION` (an `Relations` handle) or `OCCURRENCE`
-(an `Ideas` address); the bound identity and its timeline; its place on the
-vine; the tick of its last read; its `.where` and `.when` bands; its two truth
-lanes; and its children. Each row also has its place, where it reads from
-(`PLACE`). An arrival takes a node no tree holds, the first never read, and is
-pushed at the end of the vine (`deposit`). A node is read when it is a compose
-operand, when a bind to it is kept, when its value is refreshed into the
-window and when recall returns it; being offered in a menu is not a read. The
-physical shifter `_stm_shift_and_push` described below remains only on the
-ungated serial path.
-
-**Rules act at the end of the vine.** A binary rule reads the last two entries
-of the vine and leaves one new node in their place whose left and right are
-the two it read; a unary rule (`interpret` and `bind` among them) rewrites the
-entry it reads in place (`apply_choice`). The new node starts as a copy of the
-grammatical head and takes the rule's value; what the rule read stays in the
-tree under it. So what a rule makes hangs to the left of the vine, the vine
-shortens by one for each binary rule, and a sentence wholly reduced is one
-node at the root, its idea. The tree is read in preorder: the root first, then its
-left, then its right (Alec, 2026-12-06: "Root first, then left, then right.
-That's preorder"; "we need preorder for the compile step"). An operator is
-therefore met before what it reads. The leaves come in the same order under
-that walk (`STMChunks.leaf_order`): each vine entry's subtree in the vine's
-order, each rule node's left before its right, which gives the words in the
-order they were read. The end is the only
-place a new node can join what is there: an entry inside the vine already has
-the entry after it on its right, and joining two inside entries would cross a
-link. Swap exchanges the left and right of one node a binary rule made, the
-one whose value best matches the choice's candidate (`STMChunks.swap_node`).
-The root is the head of the vine (`STMChunks.root`), the oldest entry. It
-leaves the tree with what is under it (`STMChunks.dequeue`) by one of three
-operators of the compose loop: `act` reads it (`STMChunks.act`) and takes it
-down the way back to the motor field, which it emits; `think` presents its
-point to cognition; `dequeue` drops it unused. Alec, 2026-12-08: "we have
-think() operation, which is an apply of the last element in the queue to
-cognition, and an act(), which is an apply of that same element to the motor
-cortex. We can also dequeue(), which is a drop(). But those are the three
-options for elements leaving stm, and enqueue is the one way in from sensory
-cortex." Asked whether `think` and `act` remove the element: "yes, and both
-use it. Drop will not use it. that means that act() maps through motor cortex
-and is routed to text or intensity outputs from there." `imagine` reads the
-root and what is under it without removing them (`STMChunks.act`), and `next`
-puts it at the end of the vine (`STMChunks.next`), so reading the root and
-taking `next` goes through the vine in order and comes round. The tree keeps no
-separate place a row reads from.
-
-**A reverse rule splits the root.** `STMChunks.split(state, gate, left, right,
+**A reverse rule splits the root.** `ParseFrontier.split(state, gate, left, right,
 binary)` (`bin/Memory.py:486`) removes each gated row's root with what is under
 it and leaves its parts in its place: `left` becomes the root and, where
 `binary`, `right` stands after it; every later entry keeps its order after them.
@@ -236,11 +154,11 @@ weights of its own.
 **A leaf that holds a value alone is said as a known word.** Alec, 2026-12-08:
 "Raw values are allowed at intermediate notes, but not at leaf nodes, because
 we share the langauge corpus." `act` (`GraphPump.act`; the older `Attends._act` is `attends_act` in
-`bin/Legacy.py`) speaks the nodes `STMChunks.spoken`
+`bin/Legacy.py`) speaks the nodes `ParseFrontier.spoken`
 (`bin/Memory.py:406`) gives under the acted root, in preorder, so the surface
 order is the tree's order. These are each node that holds percepts and each
-leaf that holds a value alone. `STMChunks.act` (:428) gives their percept
-columns and `STMChunks.unspoken` (:444) the values of the leaves that kept no
+leaf that holds a value alone. `ParseFrontier.act` (:428) gives their percept
+columns and `ParseFrontier.unspoken` (:444) the values of the leaves that kept no
 percepts, in the same columns. A leaf that kept its percepts is generated from
 them (`Attends._generate`). A leaf that holds a value alone is said in its own
 column (`Attends._say`, `bin/SentenceAttends.py:776`) as follows:
@@ -394,14 +312,8 @@ sentence's percepts are and where they stand
 ([Architecture](Architecture.md#one-attention),
 [Language](Language.md#the-looks)). STM is what moves the request: `look`
 asks for the word level in general and changes the place it asks for from the
-state of STM, so as to find the next word not yet read. Its inputs
-(`LookNetwork`) are the sentence's open field, the trace the looks before
-left, and the whole STM stack: each entry, the
-top first, gives its value, whether it is held, the live operand order in
-both legacy order positions to preserve the projection width, its activation and the kinds of its two references, and the depth closes it
-(`STMChunks.request_view`). The stack is read through a weight that starts
-at zero, so the reduce after one word can come to inform the look at the
-next. Each path of a sentence reads its own STM.
+state of STM, so as to find the next word not yet read. The Summit reads the two evidence maxima, whole-point strength and order
+at each delay, weighted by recency. Each stream has its own eight slices.
 A form that was interpreted is lowered in the sentence's percept bank over its
 extent, so a request that did not change finds the next word. Where the
 returned set holds a word concept, the grammar may interpret the occurrence
@@ -459,13 +371,9 @@ capacity beyond the construction. Batch push primitives (masked / whole-slab
 writers used by the per-word and parallel forwards): `push_step(ideas)`,
 `push_step_masked(ideas, gate_b_1)`, `push_window_batch(ideas)`. The
 functional chunk operations (`deposit`, `apply_choice`, `keep_close`,
-`refresh`, `bind_menu`, `locate`) live on `STMChunks`. The signal router
-consumes `stm.snapshot()` as its slab input.
-
-**Lifecycle.** At a sentence or document reset ConceptualSpace clears STM
-softly: each row's tree is cleared (`STMChunks.soft_reset_rows`). The epoch
-reset clears STM hard, freeing every node and expiring the thought stores (see "Memory module and thought
-stamps" below and [Spaces.md](Spaces.md#reset-cascade-hard-vs-soft)).
+The grammar keeps these operations for parse and reference bookkeeping.
+A lane rollover clears its temporal history and unfinished syntax. A hard
+document boundary also releases discourse references.
 
 ---
 
@@ -1191,15 +1099,10 @@ their own documents; the memory side is this.
 
 The chunk field `chunk_truth [B, C, 2]` holds the for and against lanes of
 each chunk's content: a recalled entry's trust on the lane of its sign, the registered sentence's own
-ideas at `(1, 0)`, a derivation's pair, a question chunk at `(0, 0)`. Thought
-operands and results name a chunk by its `.when` stamp through
-`STMChunks.locate(..., band=WHEN)` (exact match, $-1$ when absent; a duplicate
-occupied stamp raises in `ThoughtChunks`); a thought chunk has no place, its
-`.where` band being $-1$. The episode's focus is a node pushed at the end of
-the vine, and it stays on the tree until the tree is cleared. The chunk's pair is the working copy the operators
-read; the thought record keeps the pair in the history
-(`ThoughtRecord.support_true`, `support_false`), and its address is the chunk's
-stamp, which replay resolves the same way. A derivation's pair is the path
+ideas at `(1, 0)`, a derivation's pair, a question chunk at `(0, 0)`. Temporal operands are addressed by delay. Persistent references use
+the ledger's own identity and event tables because a mention can outlive
+all eight rounds. Replay retains the support pair in `ThoughtRecord`.
+A derivation's pair is the path
 minimum over premise $p$, match support $m^+$ (1 for a direct identity) and
 rule $r$, $(\min(p^+, m^+, r^+), \min(p^+, m^+, r^-))$, recomputed on replay.
 A new thought idea is pushed at the end of the vine like any arrival, and a
@@ -1209,8 +1112,8 @@ grammatical occurrences".
 
 ## Memory module and thought stamps
 
-The live `ShortTermMemory` owner lives in [Memory.py](../bin/Memory.py),
-beside the `STMChunks` namespace, `MediumTermMemory`, `LongTermMemory` (`Ideas`), and `Relations`;
+The parser snapshot owner `ShortTermMemory` lives in [Memory.py](../bin/Memory.py)
+beside `ParseFrontier`, `MediumTermMemory`, `LongTermMemory` (`Ideas`), and `Relations`;
 `MemoryStore` shares only tensor snapshot copying, and Layers.py owns the
 other layers and `Ops`. The kept close retains STM, commits MTM and writes
 LTM. The short-lived working stores reuse the canonical classes: working `Ideas` (`address_domain='stm-v1', working=True`)

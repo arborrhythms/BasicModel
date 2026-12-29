@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import torch
 
-from Memory import STMChunks
+from Memory import ParseFrontier
 
 BINARY, UNARY, SWAP = 1, 2, 3
 
@@ -35,7 +35,7 @@ class OperatorStores:
     def concept(self, kind, local):
         """``[B]``: the concept of the rule of ``kind`` at place ``local``
         among its kind's rules (``-1`` where the grammar names none)."""
-        like = self._held()[STMChunks.DEPTH]
+        like = self._held()[ParseFrontier.DEPTH]
         language = None if self._language is None else self._language()
         if language is None or local is None:
             return torch.full_like(like, -1)
@@ -46,12 +46,12 @@ class OperatorStores:
         return self.tree is not None
 
     def open(self, tree, rows=None):
-        """Open the stores on ``tree`` (the fields of ``STMChunks``) for the
+        """Open the stores on ``tree`` (the fields of ``ParseFrontier``) for the
         rows ``rows`` ``[B]`` (every row where not given)."""
         if self.tree is not None:
             raise RuntimeError('the stores are open already: a round closes them before another opens them')
         self.tree = tuple(tree)
-        depth = self.tree[STMChunks.DEPTH]
+        depth = self.tree[ParseFrontier.DEPTH]
         self.rows = torch.ones_like(depth, dtype=torch.bool) if rows is None else rows.to(depth.device).bool()
         return self
 
@@ -69,9 +69,9 @@ class OperatorStores:
 
     def _value(self, back):
         tree = self._held()
-        node = STMChunks.at(tree, back)
+        node = ParseFrontier.at(tree, back)
         from Intensions import Intension
-        value = STMChunks.gather(tree[STMChunks.INTENSION], node.clamp_min(0)[:, None])[:, 0]
+        value = ParseFrontier.gather(tree[ParseFrontier.INTENSION], node.clamp_min(0)[:, None])[:, 0]
         return Intension.from_packed(torch.where((node >= 0)[:, None, None], value, 0.)), node >= 0
 
     def end(self):
@@ -88,20 +88,20 @@ class OperatorStores:
     def binary_node(self):
         """``[B]``: a node a binary rule made stands in the tree."""
         tree = self._held()
-        return (STMChunks.held(tree) & (tree[STMChunks.CHILDREN][..., 1] >= 0)).any(-1)
+        return (ParseFrontier.held(tree) & (tree[ParseFrontier.CHILDREN][..., 1] >= 0)).any(-1)
 
     def write(self, value, kind, *, present, head_role=None, arity=2, operator=None, truth_action=None):
         """Write a rule's node at the end of the vine in the open rows where
         what it read stands (``present``): a binary rule's node takes the
         place of the two entries it read, a unary rule rewrites the entry it
         read, swap exchanges the sides of the binary node its value matches
-        (:meth:`STMChunks.apply_choice`)."""
+        (:meth:`ParseFrontier.apply_choice`)."""
         from Intensions import positive, collapse_edge
         pair = positive(value)
         value = collapse_edge(pair)
         tree = self._held()
         rows = self.rows & present
-        like = tree[STMChunks.DEPTH]
+        like = tree[ParseFrontier.DEPTH]
         choice = SimpleNamespace(
             applied=rows, kind=torch.full_like(like, int(kind)), position=torch.zeros_like(like),
             candidate=value, candidate_intension=pair.packed(), order=None,
@@ -109,5 +109,5 @@ class OperatorStores:
             stack_arity=torch.full_like(like, int(arity)), identity=None, chunk=None, operator=operator)
         if truth_action is not None:
             choice.truth_action = torch.full_like(like, truth_action)
-        self.tree = STMChunks.apply_choice(tree, choice)
+        self.tree = ParseFrontier.apply_choice(tree, choice)
         return rows

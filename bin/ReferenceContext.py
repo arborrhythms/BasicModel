@@ -206,7 +206,7 @@ def composition_orders(orders, denotations, binary_rules, unary_rules, *, refere
             if getattr(binary_rules[index], 'method_name', None) == 'bind')}
     if bound:
         # A referent's order is its menu column's (the discourse, else a
-        # named node of the tree: STMChunks.bind_menu).
+        # named node of the tree: ParseFrontier.bind_menu).
         at = torch.tensor(tuple(bound), device=orders.device)
         chunk = references['binary_choices'][..., 1].index_select(2, at)
         referents = torch.where(chunk >= 0, references['binary_requested_orders'][..., 1].index_select(2, at),
@@ -513,7 +513,7 @@ def bind_content(mention, order, *, word_source, inputs, interpreter, chunks, ph
     A composed node is a phrase, even if it has only one leaf. Its word-tree
     value stays the menu's content. This read writes neither STM nor MTM.
     """
-    from Memory import STMChunks
+    from Memory import ParseFrontier
     from PrependedSymbols import word_view
     single = torch.zeros_like(order, dtype=torch.bool) if word_source is None else word_source < 0
     object_id = torch.full_like(order, -1)
@@ -531,13 +531,13 @@ def bind_content(mention, order, *, word_source, inputs, interpreter, chunks, ph
         native_order = orders.gather(1, at)
         code = atoms.gather(1, at[..., None].expand(*at.shape, atoms.shape[-1]))
         physical = physical.clamp_min(0)
-        presence = STMChunks.gather(chunks[STMChunks.ACTIVATIONS], physical)
-        evidence = STMChunks.gather(chunks[STMChunks.TRUTH], physical)
+        presence = ParseFrontier.gather(chunks[ParseFrontier.ACTIVATIONS], physical)
+        evidence = ParseFrontier.gather(chunks[ParseFrontier.TRUTH], physical)
         point = interpreter.activate(code, presence, evidence=evidence)
-        timeline = STMChunks.gather(chunks[STMChunks.TIMELINE], physical)
-        source, held = STMChunks.identity_sources(chunks, object_id, timeline)
+        timeline = ParseFrontier.gather(chunks[ParseFrontier.TIMELINE], physical)
+        source, held = ParseFrontier.identity_sources(chunks, object_id, timeline)
         held = held & found
-        point = torch.where(held[..., None], STMChunks.gather(chunks[STMChunks.BUFFER], source), point)
+        point = torch.where(held[..., None], ParseFrontier.gather(chunks[ParseFrontier.BUFFER], source), point)
     return BindContent(torch.where(single[..., None], torch.where(found[..., None], point, 0.), mention),
         torch.where(single, native_order, order), single, object_id, found, held)
 
@@ -805,7 +805,7 @@ def prepare_operands(window, identities, flags, positions, *, orders, rules, una
         if getattr(rule, 'method_name', None) == 'bind':
             if chunk_state is None:
                 raise ValueError('binary bind requires the shared chunk field')
-            from Memory import STMChunks
+            from Memory import ParseFrontier
             newest = (active.long().sum(-1)-1).clamp_min(0)[:,None]
             mention = window.gather(1,newest[...,None].expand(B,1,D))
             mention_order = orders.gather(1,newest)
@@ -813,21 +813,21 @@ def prepare_operands(window, identities, flags, positions, *, orders, rules, una
             own_relative = flags.gather(1,newest).bitwise_and(1) != 0
             codebook = getattr(getattr(interpreter, 'owner', None), 'similarity_codebook', None)
             physical = (None if source is None else
-                        STMChunks.stack_indices(chunk_state).gather(1, source).gather(1, newest))
+                        ParseFrontier.stack_indices(chunk_state).gather(1, source).gather(1, newest))
             content = bind_content(mention, mention_order,
                 word_source=None if word_sources is None else word_sources.gather(1, newest),
                 inputs=word_inputs, interpreter=word_interpreter or interpreter,
                 chunks=chunk_state, physical=physical)
             from PrependedSymbols import reachable
             held = reachable(word_inputs, bank, mention)
-            points, ids, chunks, available = STMChunks.bind_menu(chunk_state,content.value,
+            points, ids, chunks, available = ParseFrontier.bind_menu(chunk_state,content.value,
                 discourse=held, orders=content.order,
                 exclusions=getattr(bank,'exclusions',None), codebook=codebook)
             # Each column's order, read at its place: the discourse's places
             # first, then the named node's own place in the tree.
             discourse_places = held[2].shape[1]
             place = chunks[:, 0, 1:]
-            ranks = STMChunks.orders(chunk_state).gather(1, (place - discourse_places).clamp_min(0))
+            ranks = ParseFrontier.orders(chunk_state).gather(1, (place - discourse_places).clamp_min(0))
             if discourse_places:
                 ranks = torch.where(place < discourse_places,
                                     held[2].gather(1, place.clamp(0, discourse_places - 1)), ranks)

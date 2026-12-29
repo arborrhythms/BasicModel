@@ -20,7 +20,7 @@ import torch
 
 from HostReads import free
 
-from Memory import STMChunks
+from Memory import ParseFrontier
 
 
 def _cached_kernels_state(language):
@@ -99,7 +99,7 @@ def evaluate(language, tree, *, leaves=None, eligible=None, intensions=False):
     As in OperatorStores, replay the stored operands directly. Applying
     content_operand here would erase the position bands a second time."""
     from Intensions import Intension, positive, collapse_edge
-    rails = tree[STMChunks.INTENSION] if leaves is None else positive(leaves).packed()
+    rails = tree[ParseFrontier.INTENSION] if leaves is None else positive(leaves).packed()
     # The schedule has one coordinate axis. Packing preserves both rails;
     # only the kernel adapter and final graph boundary interpret that axis.
     width = rails.size(-2)
@@ -118,9 +118,9 @@ def evaluate(language, tree, *, leaves=None, eligible=None, intensions=False):
             batched = adapter(*(torch.cat((p.pos, p.neg), 0) for p in pairs))
             made = Intension(*batched.chunk(2, 0))
         return made.packed().flatten(-2)
-    children, operator = tree[STMChunks.CHILDREN], tree[STMChunks.OPERATOR]
+    children, operator = tree[ParseFrontier.CHILDREN], tree[ParseFrontier.OPERATOR]
     left, right = children[..., 0], children[..., 1]
-    held = STMChunks.held(tree)
+    held = ParseFrontier.held(tree)
     table, concepts = _kernels_and_concepts(language, operator.device)
     if not table:
         return finish(value, torch.zeros_like(held))
@@ -217,11 +217,11 @@ def evaluate(language, tree, *, leaves=None, eligible=None, intensions=False):
 def swapped_root_value(language, tree, root):
     """Evaluate a transposed root using its own operator and both child values."""
     slots = root.clamp_min(0)
-    sides = STMChunks.gather(tree[STMChunks.CHILDREN], slots)
-    operator = STMChunks.gather(tree[STMChunks.OPERATOR], slots)
-    values = tree[STMChunks.BUFFER]
-    result = STMChunks.gather(values, slots)
-    children = STMChunks.gather(values, sides.clamp_min(0))
+    sides = ParseFrontier.gather(tree[ParseFrontier.CHILDREN], slots)
+    operator = ParseFrontier.gather(tree[ParseFrontier.OPERATOR], slots)
+    values = tree[ParseFrontier.BUFFER]
+    result = ParseFrontier.gather(values, slots)
+    children = ParseFrontier.gather(values, sides.clamp_min(0))
     layer = language.language_layer.operation_layer
     symbols = language.parts_of_speech._operation_symbols
     table = language._parse_binary_operators
@@ -251,6 +251,6 @@ def compiled(language, tree):
     from Intensions import collapse_edge
     values, computed = evaluate(language, tree, intensions=True)
     result = list(tree)
-    result[STMChunks.INTENSION] = torch.where(computed[..., None, None], values.packed(), tree[STMChunks.INTENSION])
-    result[STMChunks.BUFFER] = torch.where(computed[..., None], collapse_edge(values).to(tree[STMChunks.BUFFER]), tree[STMChunks.BUFFER])
+    result[ParseFrontier.INTENSION] = torch.where(computed[..., None, None], values.packed(), tree[ParseFrontier.INTENSION])
+    result[ParseFrontier.BUFFER] = torch.where(computed[..., None], collapse_edge(values).to(tree[ParseFrontier.BUFFER]), tree[ParseFrontier.BUFFER])
     return tuple(result)

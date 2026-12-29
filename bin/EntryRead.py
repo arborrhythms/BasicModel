@@ -131,7 +131,7 @@ class EntryRead:
         stm = getattr(owner,'stm',None)
         if stm is None:
             return tuple(missing)
-        from Memory import STMChunks as chunks
+        from Memory import ParseFrontier as chunks
         from ChainRead import head_idea
         state = stm.state
         if not 0 <= stream < state[0].shape[0]:

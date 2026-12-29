@@ -200,7 +200,11 @@ Three boundaries stay explicit:
 
 1. **Classical, not quantum:** BasicModel operates on real non-negative `[0, 1]^2` lanes with no complex phase interference and therefore satisfies Bell's inequality. What it borrows is non-factorizable *classical* two-boundary constraint satisfaction, not quantum entanglement.
 2. **Discrete-clock vs. zero-lag encounter:** At inference time, the meeting of $I$ and $O$ inside $z(I^{(k)}, O^{(k)})$ represents a zero-lag interaction of boundaries. On synchronous digital hardware, computing an uncontaminated reconstruction residual $f^{-1}(f(x)) - x$ still uses a discrete round trip with `WorldReceipts` separating observation from willful edits.
-3. **Cross-tick signaling:** Two coupled BasicModel instances signal causally across ticks through `MotorCortex` ($I_A(t) = T_{B\to A}(O_B(t-1))$). The within-encounter two-boundary structure governs how each model receives and contextualizes that signal without overwriting its world model.
+3. **Cross-tick signaling.** Each model issues opaque motor points with
+   placement and pressure. The rendered output of one model becomes the
+   next tick’s input to its peer. Write the cognitive history as
+   $S_t=((E_{t-τ},F_{t-τ}))_{τ=0}^{7}$, where $E$ is the cached two-lane
+   extension and $F$ holds ordered focus points. Only $E_t$ descends.
 
 ---
 

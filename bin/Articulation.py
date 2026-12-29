@@ -69,13 +69,14 @@ class Articulation(NamedTuple):
         A bound lexical command applies only to its own complete occurrence.
         Other points, including unlocated concepts, retain their whole code.
         """
-        from Memory import STMChunks as C
+        from Memory import ParseFrontier as C
         slot = C.at(tree)
         if self.regions is None:
             match = (self.values == code[:, None]).all(-1)
         else:
             region = C.gather(tree[C.REGION], slot.clamp_min(0))
-            match = (self.regions == region[:, None]).all(-1) & (region[:, 1:] > region[:, :1])
+            bound = (C.gather(tree[C.BUFFER], slot.clamp_min(0)) == code).all(-1)
+            match = bound[:, None] & (self.regions == region[:, None]).all(-1) & (region[:, 1:] > region[:, :1])
         return match & self.live & (slot >= 0)[:, None]
 
     def pressure(self, painted):
@@ -291,7 +292,7 @@ class Temporal(NamedTuple):
     def holds_declined(self, tree, declined):
         """Whether the leaf ``act`` would say ``[B]`` is such a word. The leaf
         may hold companion percepts beside the word's own."""
-        from Memory import STMChunks as C
+        from Memory import ParseFrontier as C
         slot = C.at(tree)
         at = slot.clamp_min(0)
         from MotorCortex import motor_root
@@ -309,7 +310,7 @@ class Temporal(NamedTuple):
 
     def from_tree(self, tree):
         """Arbitrate the whole accepted STM point and the delayed motor command."""
-        from Memory import STMChunks as C
+        from Memory import ParseFrontier as C
         ready = C.at(tree) >= 0
         # Coincident sources must not paint the entire prior stimulus over
         # every current constituent. Arbitrate the two learned drives once.

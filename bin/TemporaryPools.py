@@ -49,18 +49,18 @@ class TreeSymbols(NamedTuple):
 
     @property
     def roots(self):
-        from Memory import STMChunks
-        return STMChunks.vine(self.graph)
+        from Memory import ParseFrontier
+        return ParseFrontier.vine(self.graph)
 
     @property
     def children(self):
-        from Memory import STMChunks
-        return self.graph[STMChunks.CHILDREN]
+        from Memory import ParseFrontier
+        return self.graph[ParseFrontier.CHILDREN]
 
     @property
     def values(self):
-        from Memory import STMChunks
-        return self.graph[STMChunks.BUFFER]
+        from Memory import ParseFrontier
+        return self.graph[ParseFrontier.BUFFER]
 
     @property
     def nodes(self):
@@ -69,7 +69,7 @@ class TreeSymbols(NamedTuple):
         No compaction or copy. The valid mask distinguishes a free seat from a
         held node whose numerical value is zero.
         """
-        from Memory import STMChunks as C, STMFlatView
+        from Memory import ParseFrontier as C, STMFlatView
         g = self.graph
         return STMFlatView(
             intension=self.values, evidence=self.evidence, order=C.orders(g),
@@ -83,10 +83,10 @@ class TreeSymbols(NamedTuple):
         return TreeSymbols(self.base, tuple(x.detach() for x in self.graph), self.evidence.detach(), self.held)
 
     def order(self, symbols):
-        from Memory import STMChunks
+        from Memory import ParseFrontier
         local = symbols - self.base
         seat = local.clamp(0, self.values.shape[1] - 1)
-        ranks = STMChunks.orders(self.graph).gather(1, seat[:, None])[:, 0]
+        ranks = ParseFrontier.orders(self.graph).gather(1, seat[:, None])[:, 0]
         return torch.where(local == seat, ranks, -1)
 
     def symbols(self, offsets):
@@ -102,8 +102,8 @@ class TreeSymbols(NamedTuple):
 
     def resume(self, symbols, gate):
         """Bring an existing fragment to the application end of the root array."""
-        from Memory import STMChunks
-        return STMChunks.resume(self.graph, symbols - self.base, gate)
+        from Memory import ParseFrontier
+        return ParseFrontier.resume(self.graph, symbols - self.base, gate)
 
 
 class BindSymbolLinks(nn.Module):
@@ -120,7 +120,7 @@ class BindSymbolLinks(nn.Module):
         A node participates in cognition while referenced by a root or
         parent. A fragment does not add a member to an identity class.
         """
-        from Memory import STMChunks as C
+        from Memory import ParseFrontier as C
         held = C.held(state)
         truth = state[C.TRUTH]
         positive = state[C.ACTIVATIONS]

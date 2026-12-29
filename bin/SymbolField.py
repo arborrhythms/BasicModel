@@ -74,9 +74,9 @@ def _read_core(logits, source, known, addresses, incoming_ids, incoming_lanes, i
 
 def _state_orders(state):
     """The order of each entry: a tree's is derived from its seats and
-    operators, and a stack view (:meth:`STMChunks.stack_view`) holds it."""
-    from Memory import STMChunks
-    return state[2] if len(state) <= STMChunks.REFS else STMChunks.orders(state)
+    operators, and a stack view (:meth:`ParseFrontier.stack_view`) holds it."""
+    from Memory import ParseFrontier
+    return state[2] if len(state) <= ParseFrontier.REFS else ParseFrontier.orders(state)
 
 
 class SymbolField:

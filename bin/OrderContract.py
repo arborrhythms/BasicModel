@@ -245,7 +245,7 @@ _last_read = threading.local()
 
 def tree_types(state):
     """Reuse the last eager fixed point only while all structural columns agree."""
-    from Memory import STMChunks as C
+    from Memory import ParseFrontier as C
     from HostReads import free
     # Large reserved STM pools often hold a tree just a few levels deep.
     # The local CPU reader can stop at its exact fixed point. A captured
@@ -429,7 +429,7 @@ def _resolve_tree_types(state, *, by_level=False, with_reach=False, forest=None,
     Resolve leaves first. A shared child is evaluated once per level.
     A structural cycle or missing child cannot bootstrap a positive type.
     """
-    from Memory import STMChunks as C
+    from Memory import ParseFrontier as C
     rows, ends, links = state[C.ROWS], state[C.BLOCK_ENDS], state[C.CHILDREN]
     operators, rules = state[C.OPERATOR], state[C.RULE]
     limit = _inventory_size(ends)
@@ -537,7 +537,7 @@ def projected(types, ends):
 
 def reverse_menu(state, rule_ids):
     """Inverse image of the declared forward relation at this root."""
-    from Memory import STMChunks as C
+    from Memory import ParseFrontier as C
     order, category = tree_types(state)
     root = C.root(state).clamp_min(0)[:, None]
     ends = state[C.BLOCK_ENDS]
@@ -553,7 +553,7 @@ def reverse_menu(state, rule_ids):
 
 def permits(state, rules, first, second, binding, *, contracts=None):
     """Recheck externally supplied applications before reserving a node."""
-    from Memory import STMChunks as C
+    from Memory import ParseFrontier as C
     ends = state[C.BLOCK_ENDS]
     limit = _inventory_size(ends)
     if not limit:

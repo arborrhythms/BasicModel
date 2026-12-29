@@ -117,13 +117,13 @@ def finish(model, sub, sym, perception_sub, perception_sym, written, perception_
     for space in model.conceptualSpaces:
         stm = getattr(space, 'stm', None)
         if stm is not None:
-            from Memory import STMChunks
+            from Memory import ParseFrontier
             # Include inactive capacity rows: set_state would concatenate
             # their old graph back onto the detached active prefix.
             if hasattr(stm, 'strata'):
                 for store in stm.strata.recent_stores:
                     store.slots = store.slots.detach()
-            for field in STMChunks.FIELDS:
+            for field in ParseFrontier.FIELDS:
                 name = '_live_' + field
                 stm._assign_live(stm, name, getattr(stm, name).detach())
             ms = getattr(stm, 'proprioception', None)

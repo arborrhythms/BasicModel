@@ -25,8 +25,8 @@ def stm_owners(model):
 
 
 def stm_fields():
-    from Memory import STMChunks
-    return tuple('_live_'+name for name in (*STMChunks.FIELDS, 'clause_state', 'wholes',
+    from Memory import ParseFrontier
+    return tuple('_live_'+name for name in (*ParseFrontier.FIELDS, 'clause_state', 'wholes',
                                            'last_unary', 'unary_history_depth'))
 
 

@@ -18,7 +18,7 @@ import contextlib
 import os
 from typing import NamedTuple
 from collections.abc import Sequence
-from Memory import STMChunks, STMAttendHistory
+from Memory import ParseFrontier, STMAttendHistory
 from SensoryField import Surface
 from ValueOps import cover_loss, remember_clause
 
@@ -31,7 +31,7 @@ REM_VALID, REM_ROUND, REM_LOSS = range(1 + len(REM_TREE), 4 + len(REM_TREE))
 
 
 def open_cues(language):
-    """What :meth:`STMChunks.closed` needs to see an application that still
+    """What :meth:`ParseFrontier.closed` needs to see an application that still
     waits for its operand: the grammar's optional ``pending`` concept."""
     speech = getattr(language, 'parts_of_speech', None)
     symbols = getattr(speech, '_operation_symbols', None)
@@ -372,14 +372,14 @@ def round_masks(present, closed, within_budget, words_left, tree, unit, concept_
     """Per-lane permission to push, use a root, or emit a stroke."""
     open_rows = present & ~closed & within_budget
     empty = torch.zeros_like(open_rows)
-    room = STMChunks.room(tree) if tree is not None else torch.ones_like(open_rows)
-    evict = tree[STMChunks.DEPTH] > 0 if tree is not None else empty
+    room = ParseFrontier.room(tree) if tree is not None else torch.ones_like(open_rows)
+    evict = tree[ParseFrontier.DEPTH] > 0 if tree is not None else empty
     pending = unit >= 0 if concept_ready is None else empty
     ready = pending if concept_ready is None else concept_ready
     if reserved is not None:
         ready = ready | reserved
     push = open_rows & ready & (room | evict)
-    rooted = open_rows & (STMChunks.root(tree) >= 0) if tree is not None else empty
+    rooted = open_rows & (ParseFrontier.root(tree) >= 0) if tree is not None else empty
     motor = open_rows & (painted < capacity) if painted is not None else open_rows
     return open_rows, open_rows & words_left, room, pending, push, rooted, motor
 
@@ -699,8 +699,8 @@ def choose_nodes(chooser, stm, state, requests, rows, stops, children, legal, re
     omitted operands. An exhausted or entirely masked lane selects no node.
     The executor owns the work debit, including the cost of a lookup.
     """
-    from Memory import STMChunks
-    resident = stm[STMChunks.READ] if isinstance(stm, (list, tuple)) else stm
+    from Memory import ParseFrontier
+    resident = stm[ParseFrontier.READ] if isinstance(stm, (list, tuple)) else stm
     valid = (children >= 0) & (children < resident.shape[1])
     slots = children.clamp(0, resident.shape[1] - 1).flatten(1)
     held = resident.gather(1, slots).reshape_as(children)
@@ -754,7 +754,7 @@ def choose_thought(chooser, stm, row, active, actions, tree, remaining, previous
     A chunk reference names an exact .when, not just a matching payload.
     Only an omitted operand gets -1. A missing or stale child is illegal.
     """
-    from Memory import STMChunks
+    from Memory import ParseFrontier
     requests = tuple(None if a is None else a.request for a in actions)
     operators = tuple(None if a is None else a.semantic_id for a in actions)
     state, proposals, rows, stops, columns = chooser.thought_inputs(
@@ -776,8 +776,8 @@ def choose_thought(chooser, stm, row, active, actions, tree, remaining, previous
         logits = chooser.thought_menu(state, proposals, rows, stops,
                                       legal[None] if offered is None else legal[None] & offered)
         return chooser.select_logits(logits, structural=None)
-    reads = stm[STMChunks.READ][row:row+1]
-    stamps = stm[STMChunks.WHEN][row:row+1]
+    reads = stm[ParseFrontier.READ][row:row+1]
+    stamps = stm[ParseFrontier.WHEN][row:row+1]
     addressed = [(i * 3 + j, *ref[1]) for i, request in enumerate(requests) if request is not None
                  for j, ref in enumerate(request.role_refs)
                  if ref is not None and ref[0] == 'chunk']
@@ -852,7 +852,7 @@ class Attends:
         self._walk_state = None
         # The path's STM as it stands (run's ``stack``); ``forget(rows)``,
         # which at the opening clears the percepts the last sentence's
-        # pushes kept there (:meth:`Memory.STMChunks.forget_percepts`); what
+        # pushes kept there (:meth:`Memory.ParseFrontier.forget_percepts`); what
         # STM holds of the units pushed as the rounds end, and the field at
         # done made from it (field_at_done).
         self.compose_state = None
@@ -1078,11 +1078,11 @@ class Attends:
         word = torch.where(pushing, unit, -1)
         # The arrival reads the word as read: its value is the reading's.
         stm0, lang0, feedback0 = grammar[2]
-        if stm0 is not None and len(stm0) > STMChunks.RECENCY:
-            need_evict = pushing & ~STMChunks.room(stm0) & (stm0[STMChunks.DEPTH] > 0)
-            victim = STMChunks.lowest_recency_root(stm0)
-            ev_slots = torch.arange(stm0[STMChunks.ROWS].shape[1], device=victim.device)[None]
-            stm0 = STMChunks.clear(stm0, (need_evict & (victim >= 0))[:, None] & (ev_slots == victim[:, None]))
+        if stm0 is not None:
+            need_evict = pushing & ~ParseFrontier.room(stm0) & (stm0[ParseFrontier.DEPTH] > 0)
+            victim = ParseFrontier.root(stm0)
+            ev_slots = torch.arange(stm0[ParseFrontier.ROWS].shape[1], device=victim.device)[None]
+            stm0 = ParseFrontier.clear(stm0, (need_evict & (victim >= 0))[:, None] & (ev_slots == victim[:, None]))
             grammar = (*grammar[:2], (stm0, lang0, feedback0), *grammar[3:])
         state.record(word.clamp_min(0), pushing)
         o0_width = int(s.owner._order_caps()[0]) or int(inputs.current.shape[1])
@@ -1107,10 +1107,10 @@ class Attends:
         grammar = _advance_where(active, grammar, advanced)
         stm, lang, feedback = grammar[2]
         slot = self._held_slot(stm, pushing, word)
-        if stm is not None and stm[STMChunks.PERCEPTS].size(-1):
-            stm, _ = STMChunks.hold(stm, percepts, activity, pushing, slot)
+        if stm is not None and stm[ParseFrontier.PERCEPTS].size(-1):
+            stm, _ = ParseFrontier.hold(stm, percepts, activity, pushing, slot)
         if buffer.state is not None and stm is not None:
-            stm = STMChunks.set_attention(stm, slot, buffer.state, pushing)
+            stm = ParseFrontier.set_attention(stm, slot, buffer.state, pushing)
         grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
         if reservation is None:
             reservation = self._release_unit(state, inputs, buffer, pushing, word)
@@ -1190,7 +1190,7 @@ class Attends:
 
     def _visualize_entry(self, readings):
         """Visualize an STM entry: the top-down half of cognition. What the entry
-        holds (:meth:`Memory.STMChunks.act`) goes down the model's way back
+        holds (:meth:`Memory.ParseFrontier.act`) goes down the model's way back
         (:meth:`_way_back`) and lights the attended buffer, the sensory
         field a look fills."""
         rows, values = self._way_back(readings)
@@ -1215,19 +1215,12 @@ class Attends:
         elif name == 'intend':
             field = IntensionProcess.intend(owner, field)
         elif name in ('intersection', 'union'):
-            rhs_prev = (
-                inputs.previous.transpose(0, 1).unsqueeze(2).to(field)
-                if inputs.previous is not None else torch.zeros_like(field)
-            )
-            if stm is not None:
-                stm_seed = IntensionProcess.present_stm_root(owner, stm, current, quantize_unidentified=quantize)
-                # The pump combines the resident operand at the apex. An
-                # independent extension here would recurse up and down.
-                rhs_stm = stm_seed
-                rooted = STMChunks.root(stm) >= 0
-                rhs = torch.where(rooted[None, :, None, None], rhs_stm, rhs_prev)
+            if inputs.state.trace is not None:
+                field = inputs.state.base(inputs.state.trace[:, 0]).transpose(0, 1).unsqueeze(2)
+                rhs = inputs.state.base(inputs.state.trace[:, 1]).transpose(0, 1).unsqueeze(2)
             else:
-                rhs = rhs_prev
+                rhs = (inputs.previous.transpose(0, 1).unsqueeze(2).to(field)
+                       if inputs.previous is not None else torch.zeros_like(field))
             field = (
                 IntensionProcess.graph_intersection(field, rhs)
                 if name == 'intersection' else IntensionProcess.graph_union(field, rhs)
@@ -1281,9 +1274,9 @@ class Attends:
             lit, strength = strongest(percepts, values.squeeze(2))
             viz_fn = getattr(self, '_visualize_entry', None)
             if descended is None and stm is not None and callable(viz_fn):
-                readings = STMChunks.act(stm, selected)
+                readings = ParseFrontier.act(stm, selected)
                 root_lit, root_str = viz_fn(readings)
-                use_root = (STMChunks.root(stm) >= 0) & (readings[0] >= 0).any((-1, -2))
+                use_root = (ParseFrontier.root(stm) >= 0) & (readings[0] >= 0).any((-1, -2))
                 lit = torch.where(use_root[:, None], root_lit.to(lit), lit)
                 strength = torch.where(use_root[:, None], root_str.to(strength), strength)
             return inputs, buffer._replace(unit=torch.where(selected, -1, buffer.unit),
@@ -1327,9 +1320,9 @@ class Attends:
             else:
                 kernels = getattr(self.model, '_compiled_sentence_regions', None) or {}
                 if 'reset_stm' in kernels and not torch.compiler.is_compiling():
-                    for slot in (STMChunks.PERCEPTS, STMChunks.PERCEPT_ACTIVITY):
+                    for slot in (ParseFrontier.PERCEPTS, ParseFrontier.PERCEPT_ACTIVITY):
                         torch._dynamo.maybe_mark_dynamic(stm[slot], 2)
-                stm = kernels.get('reset_stm', STMChunks.soft_reset_rows)(stm, mask)
+                stm = kernels.get('reset_stm', ParseFrontier.soft_reset_rows)(stm, mask)
         if lang is not None and len(lang) >= 31:
             wholes = ShortTermMemory.functional_wholes_reset(lang[7], mask)
             unary_history = torch.where(mask[:, None], -1, lang[22])
@@ -1392,7 +1385,7 @@ class Attends:
         B = len(mask)
         st = inputs.state
         updates = {}
-        for name in ('symbols', 'primed', 'observed', 'previous'):
+        for name in ('symbols', 'primed', 'observed', 'previous', 'trace', 'focus'):
             val = getattr(st, name)
             if torch.is_tensor(val):
                 reset = hard if name == 'primed' and hard is not None else mask
@@ -1455,6 +1448,8 @@ class Attends:
         enabled_tree = control.enabled_tree_operators()
         # The immutable bank is shared. Each lane owns its own working set
         # and votes until the cache commits the brick.
+        geometry = getattr(s.owner.similarity_codebook, 'mereology', None)
+        s.native_roles = geometry is not None and geometry.meaning_pairs > 0
         s.recall_bank = memory = None
         if 'recall' in enabled_tree or (getattr(control, 'soft_open_alpha', 0.0) > 0.0 and self.model.training):
             from MemoryCache import stage_recall
@@ -1471,6 +1466,10 @@ class Attends:
         grammar, report = open_state()
         inputs = self._look_inputs
         inputs = inputs._replace(history=self._reserve_look_history(inputs))
+        net = s.attention_network
+        heads = getattr(net.downward, 'heads', 1)
+        dim = net.encoding.concept_dim
+        inputs = inputs._replace(state=inputs.state.temporal(dim, heads))
         # Where a rule the round takes stands in each row: at the word that
         # last arrived (none yet, -1), or with no word left at the close,
         # of whose rounds the row has taken ``closed``. The round's own
@@ -1484,20 +1483,20 @@ class Attends:
             from MotorCortex import open_canvas
             if tree is not None:
                 width = s.bank.response_width or max(1, len(s.bank.rows))
-                tree = STMChunks.response_layout(tree, width)
+                tree = ParseFrontier.response_layout(tree, width)
                 grammar = (*grammar[:2], (tree, *grammar[2][1:]), *grammar[3:])
             # No node has painted yet. Avoid gathering the entire tree to
             # manufacture a blank canvas, especially when its width differs.
-            columns = (min(tree[STMChunks.BUFFER].size(1), STMChunks.nodes(STMChunks.entries(tree)))
+            columns = (min(tree[ParseFrontier.BUFFER].size(1), ParseFrontier.nodes(ParseFrontier.entries(tree)))
                        if tree is not None else max(8, s.W))
-            like = tree[STMChunks.BUFFER] if tree is not None else inputs.current
+            like = tree[ParseFrontier.BUFFER] if tree is not None else inputs.current
             buffer = buffer._replace(painted=open_canvas(B_init, columns, s.motor_network.query_width, like))
         bind_links = getattr(s.owner, 'bind_links', None)
         resolver = getattr(getattr(s.owner, 'components', None), 'reference_close', None)
         bind_scorer = getattr(resolver, 'bind_target', None)
         stm0 = grammar[2][0]
         if bind_links is not None and s.bind_slots > 0:
-            d_pool = (int(stm0[STMChunks.BUFFER].shape[-1])
+            d_pool = (int(stm0[ParseFrontier.BUFFER].shape[-1])
                       if stm0 is not None else int(getattr(s.owner, 'concept_dim', bind_links.width)))
             pool_carry = bind_links.initial_loop_carry(
                 B_init, width=d_pool, device=inputs.current.device, dtype=inputs.current.dtype
@@ -1517,10 +1516,10 @@ class Attends:
         s.quantize_unidentified = (pool_carry is None)
         if s.has_remember and grammar[2][0] is not None:
             stm0 = grammar[2][0]
-            d_stm = int(stm0[STMChunks.BUFFER].shape[-1])
+            d_stm = int(stm0[ParseFrontier.BUFFER].shape[-1])
             # The sentence's clause records: a count, then for each
             # remember a copy of the tree at the root (the fields
-            # ``STMChunks.clause`` gives, each ``[B, K, N, ...]``), the
+            # ``ParseFrontier.clause`` gives, each ``[B, K, N, ...]``), the
             # root's slot and whether the record is in use, and last the
             # row's cover of the open field. Only a successful remember
             # advances the per-stream count, initialized on every sentence.
@@ -1533,12 +1532,12 @@ class Attends:
             witness_width = getattr(getattr(s.attention_network, 'critic', None), 'inputs', 0)
             rem_carry = (
                 torch.zeros((B_init,), dtype=torch.long, device=dev0),
-                _record(STMChunks.BUFFER), _record(STMChunks.CHILDREN, -1),
-                _record(STMChunks.OPERATOR, -1), _record(STMChunks.ROWS, -1),
-                _record(STMChunks.RULE, -1), _record(STMChunks.REFS),
-                _record(STMChunks.IDENTITY, -1), _record(STMChunks.HEADS),
-                _record(STMChunks.TRUTH), _record(STMChunks.WHERE), _record(STMChunks.WHEN),
-                torch.zeros((B_init, rem_cap, stm0[STMChunks.ROWS].shape[1]), dtype=torch.bool, device=dev0),
+                _record(ParseFrontier.BUFFER), _record(ParseFrontier.CHILDREN, -1),
+                _record(ParseFrontier.OPERATOR, -1), _record(ParseFrontier.ROWS, -1),
+                _record(ParseFrontier.RULE, -1), _record(ParseFrontier.REFS),
+                _record(ParseFrontier.IDENTITY, -1), _record(ParseFrontier.HEADS),
+                _record(ParseFrontier.TRUTH), _record(ParseFrontier.WHERE), _record(ParseFrontier.WHEN),
+                torch.zeros((B_init, rem_cap, stm0[ParseFrontier.ROWS].shape[1]), dtype=torch.bool, device=dev0),
                 torch.full((B_init, rem_cap), -1, dtype=torch.long, device=dev0),
                 torch.zeros((B_init, rem_cap), dtype=torch.bool, device=dev0),
                 # The round each clause was remembered at, and the loss
@@ -1598,7 +1597,7 @@ class Attends:
         if parallel:
             grammar = WffRound.start(grammar)
             s.wff_basis = WffCompiler.projection_basis(
-                self.model, inputs.current, s.codebook_w, grammar[2][0][STMChunks.BUFFER].size(-1))
+                self.model, inputs.current, s.codebook_w, grammar[2][0][ParseFrontier.BUFFER].size(-1))
         if programs:
             expected, focus, feedback, node, seed, region, sensed = empty_pump
             opening = GraphPump.Pump(expected, focus, feedback, node=node, seed=seed, region=region,
@@ -1612,7 +1611,7 @@ class Attends:
                                             pool_carry if bind_scorer is not None else None,
                                             pin_tree=getattr(self.model, '_assess_wff_tree', None) is not None)
             if projecting:
-                inventory = Inventory.open(s.owner, inputs.current, s.codebook_w, grammar[2][0][STMChunks.BLOCK_ENDS])
+                inventory = Inventory.open(s.owner, inputs.current, s.codebook_w, grammar[2][0][ParseFrontier.BLOCK_ENDS])
                 compilation = compilation._replace(query=Query.empty(inputs.current),
                     examination=Examination.open(inputs.current, opening.expected) if 'imagine' in enabled_tree else None)
             opening = opening._replace(compilation=compilation)
@@ -1660,7 +1659,7 @@ class Attends:
                 viterbi_carry = viterbi_carry._replace(pending=viterbi_carry.pending._replace(options=blank))
             session.begin_online(net, B_init * segments)
             if parallel:
-                viterbi_carry = viterbi_carry.parallel(STMChunks.entries(grammar[2][0]))
+                viterbi_carry = viterbi_carry.parallel(ParseFrontier.entries(grammar[2][0]))
             if getattr(self.model, 'inverse_chain_weight', 0.):
                 from ViterbiCredit import ClosedChain
                 # Ordered exactly like the reducer columns. Missing rules
@@ -1677,7 +1676,7 @@ class Attends:
                 inverse_flags = torch.tensor([reversible + [False], modes + [0]],
                                              dtype=torch.long, device=inputs.current.device)
                 chain = ClosedChain.empty(inputs.current, cap, B_init * segments,
-                                          inputs.current.size(1), grammar[2][0][STMChunks.ROWS].size(1))
+                                          inputs.current.size(1), grammar[2][0][ParseFrontier.ROWS].size(1))
                 viterbi_carry = viterbi_carry._replace(chain=chain)
         nap = None
         if (self.model.napping and self.model.training and self.model._sentence_training
@@ -1915,46 +1914,17 @@ class Attends:
                     grammar = WffRound.wrap(self.model, grammar, edits)
                 grammar, inputs, node, seed, missed = GraphTree.attach(
                     self.model, state.chooser, rule, column, grammar, inputs)
-                pushing = pushing & ~STMChunks.held(grammar[2][0]).all(-1) & (missed == 0)
+                pushing = pushing & ~ParseFrontier.held(grammar[2][0]).all(-1) & (missed == 0)
                 grammar = WffRound.spill(grammar, pushing)
-            # Unified enqueue/activate: when ``activate`` is open, held STM roots
-            # compete on the same attention step as the sensory peak. The winner
-            # gets RECENCY=1.0 while all previously held activations decay; no
-            # slot moves and no tree is dropped.
-            stm_pre = grammar[2][0]
-            prev_depth = stm_pre[STMChunks.DEPTH] if stm_pre is not None else None
-            stm_wins = torch.zeros_like(active)
-            best_stm_slot = torch.full_like(active, -1, dtype=torch.long)
-            if ('activate' in enabled_tree and stm_pre is not None
-                    and len(stm_pre) > STMChunks.RECENCY):
-                activate_idx = self.model.attention.control.TREE_OPERATORS.index('activate')
-                vine_pre = STMChunks.vine(stm_pre)
-                held_root = vine_pre >= 0
-                safe_vine = vine_pre.clamp_min(0)
-                root_vecs = stm_pre[STMChunks.BUFFER].gather(
-                    1, safe_vine[..., None].expand(-1, -1, stm_pre[STMChunks.BUFFER].size(-1)))
-                cue_norm = F.normalize(leaf.codes.detach().float(), dim=-1, eps=1e-6)
-                root_norm = F.normalize(root_vecs.detach().float(), dim=-1, eps=1e-6)
-                stm_scores = (root_norm * cue_norm[:, None, :]).sum(-1).masked_fill(~held_root, -1.0)
-                _, best_stm_pos = stm_scores.max(-1)
-                best_stm_slot = vine_pre.gather(1, best_stm_pos[:, None])[:, 0]
-                stm_wins = active & held_root.any(-1) & (tree == activate_idx)
-                pushing = pushing & ~stm_wins
-            if stm_pre is not None and len(stm_pre) > STMChunks.RECENCY:
-                stm_decayed = STMChunks.tick_decay(stm_pre, pushing)
-                grammar = (*grammar[:2], (stm_decayed, *grammar[2][1:]), *grammar[3:])
+            # Choose the delay before advancing the paired histories.
+            cognition = committed_inputs.state
+            tau = torch.zeros_like(tree)
+            refreshing = torch.zeros_like(active)
+            if 'activate' in enabled_tree:
+                tau, available = cognition.nearest(leaf.codes)
+                refreshing = active & available & (tree == self.model.attention.control.TREE_OPERATORS.index('activate'))
+                pushing = pushing & ~refreshing
             grammar, pushing = GraphPump.enqueue(self, leaf, peak, pushing, grammar, arrive[1])
-            stm_post = grammar[2][0]
-            if stm_post is not None and len(stm_post) > STMChunks.RECENCY and prev_depth is not None:
-                enqueued_depth = stm_post[STMChunks.DEPTH]
-                new_pos = (enqueued_depth - 1).clamp_min(0)[:, None]
-                new_slot = STMChunks.vine(stm_post).gather(1, new_pos)[:, 0]
-                grew = pushing & (enqueued_depth > prev_depth) & (new_slot >= 0)
-                rec_post = STMChunks.write(
-                    stm_post[STMChunks.RECENCY], new_slot.clamp_min(0),
-                    torch.ones_like(stm_post[STMChunks.RECENCY][:, 0]), grew)
-                stm_post = (*stm_post[:STMChunks.RECENCY], rec_post, *stm_post[STMChunks.RECENCY + 1:])
-                grammar = (*grammar[:2], (stm_post, *grammar[2][1:]), *grammar[3:])
             word = torch.where(pushing, peak.place, -1)
             if peak.occurrence is None:
                 from Proprioception import where_after
@@ -2005,25 +1975,25 @@ class Attends:
                     bind_round = getattr(self.model, '_compiled_sentence_regions', {}).get('bind_round', bind_round)
                 at = node.clamp_min(0)
                 tree_state = grammar[2][0]
-                child = STMChunks.gather(tree_state[STMChunks.CHILDREN], at)[:, 0].clamp_min(0)
+                child = ParseFrontier.gather(tree_state[ParseFrontier.CHILDREN], at)[:, 0].clamp_min(0)
                 def operand(index):
-                    return STMChunks.gather(tree_state[index], child)
+                    return ParseFrontier.gather(tree_state[index], child)
                 binding = ((node >= 0) & (rule >= 0) & (rule < state.chooser.r_reduce)
                            & state.chooser._bind_rules[rule.clamp(0, state.chooser.r_reduce-1)].bool())
-                order = STMChunks.gather(STMChunks.orders(tree_state), child)
+                order = ParseFrontier.gather(ParseFrontier.orders(tree_state), child)
                 from ChunkJournal import bind_source
-                identity = STMChunks.gather(tree_state[STMChunks.IDENTITY], at)
+                identity = ParseFrontier.gather(tree_state[ParseFrontier.IDENTITY], at)
                 reserved = pool_carry[4]
-                content = operand(STMChunks.BUFFER)
+                content = operand(ParseFrontier.BUFFER)
                 pool_carry = bind_round(pool_carry, bind_scorer, binding & (identity > 0), content,
-                                        operand(STMChunks.WHERE), operand(STMChunks.TRUTH), order,
+                                        operand(ParseFrontier.WHERE), operand(ParseFrontier.TRUTH), order,
                                         superposition=s.owner.mtm.superposition,
                                         episode=None if stream_carry is None else stream_carry[0])
                 published = binding & (pool_carry[4] & ~reserved).any(1)
                 missed = missed + (binding & ~published).long()
                 _, lang, feedback = grammar[2]
                 sources = bind_source(lang[20], pool_carry[4] & ~reserved, column, identity,
-                                      operand(STMChunks.SCOPE))
+                                      operand(ParseFrontier.SCOPE))
                 lang = (*lang[:20], sources, *lang[21:])
                 grammar = (*grammar[:2], (tree_state, lang, feedback), *grammar[3:])
             history = inputs.history
@@ -2054,13 +2024,10 @@ class Attends:
                 priced = node.masked_fill(swaps[rule.clamp_min(0)], -1)
                 order_cost = order_charge(stm, priced, control.order_pressure)
             if stm is not None:
-                rooted = STMChunks.root(stm) >= 0
-                # ``apply`` uses and pops the STM root; ``activate`` boosts a held
-                # STM slot's activation to 1.0 (decaying others) and projects it to
-                # cognition without dropping any tree or moving slots.
-                need_apply_act = ({'apply', 'activate'} & enabled_tree) and (
-                    active_trees is None or names.index('apply') in active_trees or names.index('activate') in active_trees)
-                leaving = rooted & (tree == names.index('apply')) if need_apply_act else None
+                rooted = ParseFrontier.root(stm) >= 0
+                need_apply = 'apply' in enabled_tree and (
+                    active_trees is None or names.index('apply') in active_trees)
+                leaving = rooted & (tree == names.index('apply')) if need_apply else None
                 for name in self.model.attention.control.FIELD_OPERATORS:
                     if name not in enabled_tree:
                         continue
@@ -2070,7 +2037,7 @@ class Attends:
                     selected = tree == op_idx
                     if name in ('wholes', 'parts', 'extend', 'intend', 'visualize', 'imagine'):
                         continue
-                    if name == 'cognize' or (projecting and name in ('intersection', 'union')):
+                    if name == 'cognize':
                         continue
                     operand, changed = self._field_step(name, selected, previous_stm,
                                                         committed_inputs, committed_buffer)
@@ -2078,66 +2045,30 @@ class Attends:
                     inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(merged))
                     if name == 'blink':
                         buffer = buffer.blink(selected)
-                if need_apply_act:
-                    applying = (tree == names.index('apply')) & rooted
-                    activating_stm = (tree == names.index('activate')) & rooted
-                    activating = applying | activating_stm
-                    fallback_slot = STMChunks.root(stm).clamp_min(0)
-                    target_slot = torch.where(stm_wins & (best_stm_slot >= 0), best_stm_slot, fallback_slot).clamp_min(0)
-                    root_slot = torch.where(activating_stm, target_slot, fallback_slot)
-                    root_row = STMChunks.parse_read(stm[STMChunks.ROWS], root_slot)
-                    root_vec = STMChunks.parse_read(stm[STMChunks.BUFFER], root_slot)
-                    root_order = STMChunks.parse_read(STMChunks.orders(stm), root_slot)
-                    root_truth = STMChunks.parse_read(stm[STMChunks.TRUTH], root_slot)
-                    root_act = STMChunks.parse_read(stm[STMChunks.ACTIVATIONS], root_slot)
-                    root_named = STMChunks.parse_read(stm[STMChunks.NAMED], root_slot)
-                    root_left = STMChunks.parse_read(stm[STMChunks.CHILDREN], root_slot)[..., 0]
-                    presence = torch.stack((root_act, torch.zeros_like(root_act)), dim=-1)
-                    fallback_ev = F.pad(torch.ones_like(root_truth[..., :1]), (0, 1))
-                    deq_ev = torch.where(
-                        root_truth.abs().sum(-1, keepdim=True) > 0,
-                        root_truth,
-                        torch.where(root_act.unsqueeze(-1) > 0, presence, fallback_ev),
-                    ).to(inputs.current)
-                    V_cur = inputs.current.shape[1]
-                    known_base = (root_row >= 0) & (root_row < V_cur) & ((root_named > 0) | (root_left < 0))
-                    direct_gate = activating_stm & known_base
-                    v_idx = torch.arange(V_cur, device=inputs.current.device)[None, :, None]
-                    sym_mask = direct_gate[:, None, None] & (
-                        v_idx == root_row.clamp(0, max(0, V_cur - 1))[:, None, None]
-                    )
-                    next_symbols = torch.where(
-                        sym_mask, torch.maximum(inputs.current, deq_ev[:, None, :]), inputs.current
-                    )
-                    inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(next_symbols))
-                    novel_gate = activating & ~known_base
+                if need_apply:
+                    # Applying syntax may bind a discourse identity. Activation
+                    # never allocates a binding or changes the parse frontier.
+                    root_slot = ParseFrontier.root(stm).clamp_min(0)
+                    root_row = ParseFrontier.parse_read(stm[ParseFrontier.ROWS], root_slot)
+                    known = (root_row >= 0) & (root_row < inputs.current.size(1))
                     if isinstance(pool_carry, tuple):
                         from TemporaryPools import BindSymbolLinks
-                        refused = novel_gate & pool_carry[4].all(-1)
+                        novel = leaving & ~known
+                        refused = novel & pool_carry[4].all(-1)
                         leaving = leaving & ~refused
                         failures = failures + refused.long()
+                        value, order = cognition.unpack_point(cognition.focus[:, 0, 0])
+                        truth = ParseFrontier.parse_read(stm[ParseFrontier.TRUTH], root_slot)
                         allocated = BindSymbolLinks.allocate_in_carry(
-                            pool_carry[:5], novel_gate,
-                            intension=root_vec, order=root_order, evidence=deq_ev,
-                        )
+                            pool_carry[:5], novel, intension=value, order=order.long(), evidence=truth)
                         pool_carry = (*allocated, *pool_carry[5:])
-                    else:
-                        composed_deq = activating_stm & ~known_base
-                        inputs, buffer = self._field_step('apply', composed_deq, stm, inputs, buffer)
-                    if len(stm) > STMChunks.RECENCY:
-                        stm = STMChunks.activate(stm, target_slot, activating_stm)
-                    stm = STMChunks.dequeue(stm, leaving)
-                if s.recall_bank is not None and (active_trees is None or names.index('recall') in active_trees):
-                    ltm_recalling = (tree == names.index('recall')) & rooted
-                    zero_gate = torch.zeros_like(ltm_recalling)
-                    stm, recalled, recall_row, recall_truth, memory = STMChunks.remember(
-                        stm, s.recall_bank, memory, zero_gate, zero_gate, recall=ltm_recalling)
-                    s.mtm_has_entries = memory[1].any(-1)
-                    failures = failures + (ltm_recalling & ~recalled).long()
-                    v_idx = torch.arange(inputs.current.shape[1], device=inputs.current.device)[None, :, None]
-                    selected = recalled[:, None, None] & (recall_row[:, None, None] == v_idx)
-                    illuminated = torch.where(selected, torch.maximum(inputs.current, recall_truth[:, None].to(inputs.current)), inputs.current)
-                    inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(illuminated))
+                    stm = ParseFrontier.dequeue(stm, leaving)
+                recalled = torch.zeros_like(active)
+                retrieved = cognition.focus[:, 0, 0]
+                if s.recall_bank is not None:
+                    reading_ltm = (tree == names.index('recall')) & active
+                    retrieved, recalled, memory = cognition.recall(s.recall_bank, memory, reading_ltm)
+                    failures = failures + (reading_ltm & ~recalled).long()
                 surprise_threshold = float(getattr(self.model, 'surprise_remember_threshold', 1.0))
                 need_remember = (rem_carry is not None and (
                     ('store' in enabled_tree and (active_trees is None or names.index('store') in active_trees))
@@ -2160,16 +2091,20 @@ class Attends:
                         )
                     else:
                         forced_remember = torch.zeros_like(active)
+                    store_at = ParseFrontier.at(stm)
                     remembering = ((chose_by_chooser | forced_remember)
-                                   & STMChunks.closed(stm, **open_cues(getattr(getattr(self.model, 'attention', None), 'control', None)))
-                                   & ~STMChunks.remembered(stm)
+                                   & cognition.storable(s.native_roles)
+                                   & ParseFrontier.closed(stm, root=store_at, **open_cues(getattr(getattr(self.model, 'attention', None), 'control', None)))
+                                   & ~ParseFrontier.remembered(stm, root=store_at)
                                    & (rem_count < rem_cap)
                                    & (rem_sent_count < self.model.memories_per_sentence))
-                    clause = STMChunks.clause(stm)
+                    clause = ParseFrontier.clause(stm, root=store_at)
                     if getattr(self.model.attention.control, '_typed_orders', False):
-                        remembering &= admissible_clause(clause, stm[STMChunks.BLOCK_ENDS])
+                        remembering &= admissible_clause(clause, stm[ParseFrontier.BLOCK_ENDS])
                     remember_failed = chose_by_chooser & ~remembering
-                    root_vec = STMChunks.parse_read(stm[STMChunks.BUFFER], clause['root'].clamp_min(0))
+                    root_vec, _ = cognition.unpack_point(cognition.focus[:, 0, 0])
+                    clause['nodes'] = ParseFrontier.write(clause['nodes'], clause['root'].clamp_min(0),
+                                                      root_vec.to(clause['nodes']), remembering)
                     joined = remember_clause(
                         rem_cover, root_vec, s.held[:, :int(s.owner.nVectors), :],
                         symbol_decoder=s.codebook_w, gate=remembering,
@@ -2200,13 +2135,13 @@ class Attends:
                     rem_sent_count = rem_sent_count + remembering.long()
                     # STM keeps the clause: only the root's flag is set,
                     # so later clauses of the WFF can share its parts.
-                    stm = STMChunks.mark_remembered(stm, remembering)
+                    stm = ParseFrontier.mark_remembered(stm, remembering, root=store_at)
                     if parallel:
                         from OrderContract import rule_id
                         prev_root = rem_root.gather(1, (rem_count - 1).clamp_min(0)[:, None])[:, 0]
                         conjoin_gate = remembering & (rem_count >= 1)
                         conj_op = getattr(getattr(s.owner, 'operations', None), 'concept', lambda _n: -1)('conjunction')
-                        stm, joined_root = STMChunks.conjoin(
+                        stm, joined_root = ParseFrontier.conjoin(
                             stm, conjoin_gate, prev_root, clause['root'],
                             op_concept=conj_op, rule=rule_id('conjunction'), order=1)
                         rem_root = torch.where(slot_mask & conjoin_gate[:, None], joined_root[:, None], rem_root)
@@ -2215,7 +2150,7 @@ class Attends:
                 grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
             if getattr(self.model, 'round_reverse_rules', False):
                 stm, lang, feedback = grammar[2]
-                splitting = (reverse >= 0) & (STMChunks.root(stm) >= 0)
+                splitting = (reverse >= 0) & (ParseFrontier.root(stm) >= 0)
                 stm = split_entry(self.model.attention.control, stm, splitting, reverse)
                 grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
             failed_ops = failed_ops + failures
@@ -2245,7 +2180,7 @@ class Attends:
                 swapped = (rule >= 0) & state.chooser._pair_rewrite_rules[rule.clamp_min(0)]
                 grammar = WffRound.refresh(grammar)
                 generation = carry.compilation.cache.generation
-                syntax = WffRound.snapshot(grammar[2][0], STMChunks.scope(grammar[2][0]), generation,
+                syntax = WffRound.snapshot(grammar[2][0], ParseFrontier.scope(grammar[2][0]), generation,
                                            s.owner.interpret.mandatory, open_cues(self.model.attention.control))
                 # Turnover also closes an exhausted lane, even when
                 # its final legal edit wasn't a separate done command.
@@ -2280,22 +2215,13 @@ class Attends:
                     compiled = WffCompiler.serial(previous_stm, edited, carry.compilation,
                                                   node, s.codebook_w, composer)
                 view = WffCompiler.view(edited, compiled.cache)
-                addressed = torch.where(effects.publish, STMChunks.at(view), edits.understand) if parallel else node
+                addressed = torch.where(effects.publish, ParseFrontier.at(view), edits.understand) if parallel else node
                 query = IntensionProjection.request(inventory, view, addressed, carry.compilation.query,
                     tree == names.index('extend'), tree == names.index('imagine'))
-                if 'intersection' in enabled_tree or 'union' in enabled_tree:
-                    from IntensionProcess import present_stm_root
-                    lhs = committed_inputs.current
-                    rhs = present_stm_root(s.owner, previous_stm, lhs,
-                                           quantize_unidentified=s.quantize_unidentified)
-                    fallback = committed_inputs.previous
-                    if fallback is None:
-                        fallback = torch.zeros_like(lhs)
-                    rhs = torch.where((STMChunks.root(previous_stm) >= 0)[:, None, None],
-                                      rhs.squeeze(2).transpose(0, 1), fallback.to(lhs))
-                    query = IntensionProjection.field_request(query, lhs, rhs,
-                        tree == names.index('intersection'), tree == names.index('union'))
                 command = command._replace(query=query, active=command.active | query.second)
+            if stm is not None:
+                command = GraphPump.concentrate(command, cognition, stm, node, pushing, leaf,
+                                                refreshing, tau, recalled, retrieved, active)
             inputs, buffer, expected, focus, latch = self.model.reverse(command, field=None)
             if projecting:
                 following, result = IntensionProjection.answer(
@@ -2319,15 +2245,15 @@ class Attends:
                 # original sensory support, including out-of-window rows.
                 inspect = (scheduled[11] >= 0) & (tree == names.index('visualize'))
                 if free(inspect) and inspect.any():
-                    ids, powers = self._visualize_entry(STMChunks.act(previous_stm, inspect))
+                    ids, powers = self._visualize_entry(ParseFrontier.act(previous_stm, inspect))
                     ids, powers = select_readings(inspect, (ids, powers),
                                                   (buffer.percepts, buffer.activity))
                     buffer = buffer._replace(percepts=ids, activity=powers)
             region = torch.zeros_like(carry.region)
             if previous_stm is not None and ('visualize' in enabled_tree or 'imagine' in enabled_tree):
-                root = STMChunks.root(previous_stm)
+                root = ParseFrontier.root(previous_stm)
                 intent = (tree == names.index('visualize')) | (tree == names.index('imagine'))
-                span = STMChunks.gather(previous_stm[STMChunks.REGION], root.clamp_min(0))
+                span = ParseFrontier.gather(previous_stm[ParseFrontier.REGION], root.clamp_min(0))
                 region = torch.where((intent & (root >= 0))[:, None], span, region)
             outgoing = GraphPump.Pump(expected, focus, motor_feedback, node=node, seed=seed.detach(), region=region,
                                      compilation=compiled,
@@ -2574,7 +2500,7 @@ class Attends:
         stm, lang, feedback = grammar[2]
         executor = getattr(self.model, 'root_executor', None)
         if stm is not None and executor is not None and not parallel:
-            selected = (STMChunks.vine(stm) >= 0) & self.present[:, None]
+            selected = (ParseFrontier.vine(stm) >= 0) & self.present[:, None]
             reply = executor(self._look_inputs.state, stm, selected=selected,
                 ticks=self.model.root_ticks, concurrent=self.model.concurrent_roots)
             self._look_inputs = self._look_inputs.with_cognitive(reply.field)
@@ -2586,7 +2512,7 @@ class Attends:
             self.wff = scheduled[1].compilation
             grammar = WffRound.finish(grammar)
         if opening_tree is not None:
-            final_tree = STMChunks.restore_responses(opening_tree, grammar[2][0], self.present)
+            final_tree = ParseFrontier.restore_responses(opening_tree, grammar[2][0], self.present)
             grammar = (*grammar[:2], (final_tree, *grammar[2][1:]), *grammar[3:])
         self._placement = None
         if bind_scorer is not None and final_pool_carry is not None:
@@ -3054,7 +2980,7 @@ class Attends:
                       or getattr(getattr(getattr(model, 'attention', None), 'network', None), 'sigma_pi_critic', False)))
         if getattr(net, 'cortex', None) is not None:
             self._compose_rounds = self._compose_rounds._replace(
-                seats=F.pad(self._compose_rounds.seats, (0, net.field_width + 4)))
+                seats=F.pad(self._compose_rounds.seats, (0, 4)))
         # A record that nothing reads (§19.125): each reading's .where
         # wires and code on the .what columns, at its bracket in the bank.
         from Places import readings
@@ -3419,17 +3345,20 @@ class Attends:
         tree_open = None
         if held_stack is not None and language is not None and chooser._tree_menu_columns.numel():
             runs = language.tree_runs()
+            store_at = ParseFrontier.at(held_stack)
             ready = dict(
-                activate=rooted,
-                recall=rooted & getattr(s, 'ltm_has_entries', False),
+                activate=inputs.state.unpack_point(inputs.state.focus.select(2, 0))[0].ne(0).any((1, 2)) if inputs.state.focus is not None else rooted,
+                recall=(inputs.state.unpack_point(inputs.state.focus[:, 0, 0])[0].ne(0).any(1) if inputs.state.focus is not None else rooted)
+                       & getattr(s, 'ltm_has_entries', False),
                 remember=torch.zeros_like(rooted),
                 forget=torch.zeros_like(rooted),
                 apply=rooted,
                 act=has_motor_room,
                 conceptualize=(buffer.percepts >= 0).any(-1),
-                store=((rooted & STMChunks.closed(held_stack,
-                            under=(STMChunks.gather(held_stack[STMChunks.REACH], STMChunks.root(held_stack).clamp_min(0))
-                                   if len(held_stack) > STMChunks.REACH else None), **open_cues(language)) & ~STMChunks.remembered(held_stack)
+                store=((rooted & inputs.state.storable(s.native_roles)
+                           & ParseFrontier.closed(held_stack, root=store_at,
+                            under=(ParseFrontier.gather(held_stack[ParseFrontier.REACH], store_at.clamp_min(0))
+                                   if len(held_stack) > ParseFrontier.REACH else None), **open_cues(language)) & ~ParseFrontier.remembered(held_stack, root=store_at)
                            & (rem_carry[0] < rem_carry[REM_VALID].shape[1])
                            & (rem_carry[-1] < self.model.memories_per_sentence))
                           if rem_carry is not None else torch.zeros_like(rooted)),
@@ -3440,7 +3369,7 @@ class Attends:
                 # refusal leaves it as it was. Learned legality leaves every
                 # operator open and charges the refusal.
                 ready['store'] = ready['store'] & admissible_clause(
-                    STMChunks.clause(held_stack), held_stack[STMChunks.BLOCK_ENDS])
+                    ParseFrontier.clause(held_stack, root=store_at), held_stack[ParseFrontier.BLOCK_ENDS])
             tree_open = torch.stack([ready.get(name, open_rows) for name in language.TREE_OPERATORS], -1)
             disabled = torch.tensor(
                 [name in getattr(language, 'DISABLED_TREE_OPERATORS', ()) for name in language.TREE_OPERATORS],
@@ -3464,7 +3393,7 @@ class Attends:
                 reverse_open = reverse_open & reverse_menu(held_stack, language._reverse_contracts)
         rules = done_open = rule_exec = None
         if learned or concept_ready is not None:
-            depth = None if held_stack is None else held_stack[STMChunks.DEPTH]
+            depth = None if held_stack is None else held_stack[ParseFrontier.DEPTH]
             if self._rule_columns(chooser):
                 rules = self._static_rule_availability(language, left.device)[None].expand(len(open_rows), -1)
                 done_open = ~words_left
@@ -3476,7 +3405,7 @@ class Attends:
                     needs_pair = chooser._needs_pair
                     executable = torch.where(needs_pair[None], (depth >= 2)[:, None], (depth >= 1)[:, None])
                     swaps = chooser._menu_swaps
-                    executable = torch.where(swaps[None], STMChunks.binary_roots(held_stack).any(-1)[:, None], executable)
+                    executable = torch.where(swaps[None], ParseFrontier.binary_roots(held_stack).any(-1)[:, None], executable)
                     if (pool_carry is not None and len(pool_carry) == 13 and chooser.r_reduce
                             and not getattr(self.model, 'parallel_wff', False)):
                         from ChunkJournal import bind_available
@@ -3506,7 +3435,7 @@ class Attends:
             net = s.attention_network
             if summit is not None:
                 if net.critic.forest and held_stack is not None and done_open is not None:
-                    done_open = done_open & (held_stack[STMChunks.DEPTH] <= 1)
+                    done_open = done_open & (held_stack[ParseFrontier.DEPTH] <= 1)
                 attention = net.decide(encoded, None, None, *prepared)
             elif critic:
                 from Proprioception import control_phase
@@ -3516,7 +3445,7 @@ class Attends:
                 if s.attention_network.critic.forest and held_stack is not None:
                     # A silent reader has no canvas. Distinguish the empty,
                     # single-root and reducible phases before choosing.
-                    depth = held_stack[STMChunks.DEPTH]
+                    depth = held_stack[ParseFrontier.DEPTH]
                     phase = torch.stack((depth > 0, concept_ready, depth >= 2), -1)
                     if done_open is not None:
                         done_open = done_open & (depth <= 1)
@@ -3570,7 +3499,7 @@ class Attends:
                 # edits. Do not offer done before it is publishable.
                 import WffRound
                 ready_close = WffRound.snapshot(
-                    held_stack, STMChunks.scope(held_stack), rounds.turn,
+                    held_stack, ParseFrontier.scope(held_stack), rounds.turn,
                     s.owner.interpret.mandatory, open_cues(language)).well_formed
                 options['pipeline'] += (True, ready_close)
                 push_open = push_open & words_left
@@ -3578,11 +3507,11 @@ class Attends:
                 rules = rules & rule_exec & (torch.arange(rules.size(1), device=rules.device) < chooser.r_reduce)
                 if language._typed_orders:
                     from OrderContract import menu
-                    slots_at = STMChunks.stack_indices(held_stack)[:, :2].flip(1).clamp_min(0)
-                    orders, categories = STMChunks.types(held_stack)
+                    slots_at = ParseFrontier.stack_indices(held_stack)[:, :2].flip(1).clamp_min(0)
+                    orders, categories = ParseFrontier.types(held_stack)
                     allowed, _ = menu(language._binary_contracts, language._unary_contracts,
                         orders.gather(1, slots_at), categories.gather(1, slots_at),
-                        held_stack[STMChunks.BLOCK_ENDS])
+                        held_stack[ParseFrontier.BLOCK_ENDS])
                     rules = torch.cat((rules[:, :chooser.r_reduce] & allowed[:, 0],
                                        rules[:, chooser.r_reduce:]), -1)
                 # Legacy apply must never discard unfinished operands.
@@ -3818,6 +3747,9 @@ class Attends:
         """Sensory and proprioceptive ascent precedes the current decision."""
         s = self._walk_state
         seats = rounds.seats if getattr(state.chooser, 'use_proprioception', False) else None
+        if seats is not None and s.attention_network.cortex is not None:
+            from Proprioception import SEATS, summit_record
+            seats = summit_record(seats[:, :SEATS], inputs.state.focus, seats[:, SEATS:])
         # The shared descent supplies the next encounter.
         modality = carry.focus.detach()
         # With local predictor boundaries and Viterbi, the focused ascent
@@ -4164,14 +4096,14 @@ class Attends:
     def _held_slot(self, stack, pushed, index):
         """The chunk of the leaf a ``enqueue`` placed for the word ``index``
         ``[B]``, found by the word's ``.where`` band
-        (:meth:`Memory.STMChunks.locate`); ``-1`` where none."""
+        (:meth:`Memory.ParseFrontier.locate`); ``-1`` where none."""
         from PrependedSymbols import word_view
         slot = torch.full_like(index, -1)
         bands = word_view(self.model.inputSpace, 'symbol_where')
         if torch.is_tensor(bands) and stack is not None:
             stream = torch.arange(len(index), device=index.device)
             band = bands[stream, index.clamp(0, bands.shape[1] - 1)].detach()
-            slot = torch.where(pushed, STMChunks.locate(stack, band), -1)
+            slot = torch.where(pushed, ParseFrontier.locate(stack, band), -1)
         return slot
 
     def field_at_done(self):
@@ -4187,7 +4119,7 @@ class Attends:
         return self.done_field
 
     def _held_field(self):
-        """The readings of every slot STM holds (:meth:`Memory.STMChunks.held_percepts`,
+        """The readings of every slot STM holds (:meth:`Memory.ParseFrontier.held_percepts`,
         as the looks ended), side by side, each slot one reading
         (:func:`slot_readings`): what was seen as an overview and in detail,
         nothing merged. Any readings beyond the bank retain their opening values."""
@@ -4326,10 +4258,10 @@ class Attends:
                 self.model.conceptualSpace.stm.model_state.look_costs = history.errors, history.active
             s.observation.look_history = None
         if s is not None and self._look_inputs.observed is not None:
-            Attends._commit(s.owner, self.final, post=self._look_inputs.current.detach())
+            Attends._commit(s.owner, self.final, post=self._look_inputs.current.detach(), ring=self._look_inputs.state.trace)
         self.done_field = None
         if s is not None and self._stack is not None:
-            self._held = STMChunks.held_percepts(self._stack())
+            self._held = ParseFrontier.held_percepts(self._stack())
         if DebugTrace.round_csv_on() and self._compose_rounds is not None and self._round_count > 0:
             self._log_round_csv()
         return self.reading()
@@ -4344,7 +4276,7 @@ class Attends:
         # The open look's cycle: attention fully open, nothing masked.
         self.opening_primed = (observed, Attends._trace(model, owner, observed, None, None, None))
         # What the opening had one step back: the opening before it.
-        self.opening_before = owner._concept_delay_previous.transpose(0, 1).clone()
+        self.opening_before = owner._delay_state('concept')[1].transpose(0, 1).clone()
         return self.opening_primed
 
     @property
@@ -4357,12 +4289,15 @@ class Attends:
 
     @staticmethod
     @torch.no_grad()
-    def _commit(owner, final, post=None):
+    def _commit(owner, final, post=None, ring=None):
         """Write a path's kept field into the unit delay: what is one step
         back, what the last look observed, and the trace."""
         before, observed, trace = final
-        owner._concept_delay_previous.copy_(before.transpose(0, 1))
-        owner._concept_delay_current.copy_(observed.transpose(0, 1))
+        if ring is not None:
+            owner._concept_ring.copy_(ring[:, :, :observed.size(1)])
+        else:
+            owner._delay_state('concept')[1].copy_(before.transpose(0, 1))
+            owner._delay_state('concept')[0].copy_(observed.transpose(0, 1))
         owner._concept_trace.copy_(trace.transpose(0, 1))
         post_buf = getattr(owner, '_concept_delay_post', None)
         if post_buf is not None:
@@ -4376,7 +4311,8 @@ class Attends:
         if final is None:
             return
         post = getattr(getattr(self, '_look_inputs', None), 'current', None)
-        Attends._commit(self.model._concept_owner(), tuple(final[part] for part in range(3)), post=post)
+        Attends._commit(self.model._concept_owner(), tuple(final[part] for part in range(3)), post=post,
+                        ring=getattr(getattr(self._look_inputs, "state", None), "trace", None))
         if getattr(self, '_packed_temporal', None) is not None and self.completed_sentences is not None:
             self._packed_temporal.keep(self.model._concept_owner(), self.completed_sentences)
 
@@ -4424,7 +4360,7 @@ def split_entry(language, stm, gate, choice):
     module of the rule ``choice`` ``[B]`` (an index of the generate faces,
     ``language._generate_binary_ops`` then ``_generate_unary_ops``), and the
     entry is replaced by its parts, first part oldest
-    (:meth:`Memory.STMChunks.split`); a unary rule leaves one part. The
+    (:meth:`Memory.ParseFrontier.split`); a unary rule leaves one part. The
     module is the one whose ``.forward()`` composes in the rounds (each
     generate face is a view of it): the reverse of the forward pass, with no
     bank and no search (Alec, 2026-12-08: "the currying work entails apply()
@@ -4437,11 +4373,11 @@ def split_entry(language, stm, gate, choice):
     the entry's value and the module's weights. Returns the tree."""
     binary = len(language._generate_binary_ops)
     ops = (*language._generate_binary_ops, *language._generate_unary_ops)
-    root = STMChunks.root(stm)
+    root = ParseFrontier.root(stm)
     live = gate.reshape(-1).bool() & (root >= 0) & (choice >= 0) & (choice < len(ops))
-    parent = STMChunks.parse_read(stm[STMChunks.BUFFER], root)
+    parent = ParseFrontier.parse_read(stm[ParseFrontier.BUFFER], root)
     from Intensions import Intension
-    idea = Intension.from_packed(STMChunks.parse_read(stm[STMChunks.INTENSION], root))
+    idea = Intension.from_packed(ParseFrontier.parse_read(stm[ParseFrontier.INTENSION], root))
     neg = torch.zeros_like(parent)
     left, right, split = parent, parent, torch.zeros_like(live)
     indices = range(len(ops))
@@ -4450,7 +4386,7 @@ def split_entry(language, stm, gate, choice):
         # Another row's value never enters this module's graph.
         options = {}
         if index == getattr(language, 'name_action', None):
-            rows = STMChunks.parse_read(stm[STMChunks.ROWS], root)
+            rows = ParseFrontier.parse_read(stm[ParseFrontier.ROWS], root)
             options['reference_rows'] = torch.where(selected, rows, -1)
         op = getattr(ops[index], 'gl', ops[index])
         if index >= binary:
@@ -4476,7 +4412,7 @@ def split_entry(language, stm, gate, choice):
         left = torch.where(selected[:, None], parts[0].to(parent), left)
         right = torch.where(selected[:, None], parts[-1].to(parent), right)
         split = split | selected
-    return STMChunks.split(stm, split, Intension(left, neg), right, choice < binary)
+    return ParseFrontier.split(stm, split, Intension(left, neg), right, choice < binary)
 
 
 def reversed_parts(module, value, **options):

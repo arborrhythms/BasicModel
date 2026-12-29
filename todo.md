@@ -34,12 +34,11 @@ keep the numbers their items had when they landed. Earlier history and trimmed i
 Standing rules:
 
 - **No architectural bypasses (Alec, 2026-12-27).** Never bolt on side-car readouts, parallel sensory modalities/forks (e.g., `ScalarPercepts` beside `ImagePercepts`), external delay/memory buffers duplicating `perceptDelay` or STM/MTM/LTM, or single-case side doors (`len(scene) == 1`) that skip the model's canonical `InputSpace` → `BasicPercepts` → Σ/Π graph → `perceptDelay` → STM/MTM/LTM → `MotorCortex` pipeline, and never freeze the model in `.eval()` to train an external head instead of the model's own Σ/Π weights. If a task cannot be learned through the canonical architecture yet, fix the missing architectural link or report the block — do not work around it with a bypass.
-- **Canonical STM/cognition loop (`look`, `enqueue`, `dequeue`, `apply`, `visualize`, `act` → `MotorCortex`, `remember`).**
-  `look` fills the attended sensory buffer and advances `.when` with `1/8` STM recency decay; `enqueue`
-  pushes it onto the decaying STM tree; `dequeue` transfers the STM root back into `CognitiveState`;
-  `apply` presents STM to cognition; `visualize` projects cognition/STM top-down to sensory percepts;
-  `act` reads live symbols (`CognitiveState`) via `MotorNetwork` into `MotorCortex` strokes;
-  `remember` stores the STM root idea directly in `LTM` (`Ideas`) ([ModelLoop](doc/ModelLoop.md), [OperatorCatalogue](doc/OperatorCatalogue.md)).
+- **Canonical STM/cognition loop.** Sensory and Attention are the graph cortices. At Summit, Attention reads
+  [paired temporal CognitiveState](doc/plans/2026-12-29-temporal-cognitive-state-stm.md) and writes
+  opaque strokes to Motor Cortex. Each active round shifts `trace[B,8,V,2]` and `focus[B,8,H,D+1]`.
+  Only slot zero descends. Acquisition is implicit, `activate(τ)` reuses a cached pair, `store` stages
+  the focused idea and `recall` retrieves nonresident content. MTM keeps cross-sentence bindings.
 - **C(O) is charged on the answer's length (Alec, 2026-12-07).** `minimalWFF` = `k` (0 = no length charge);
   no training run with `k > 0` has been made yet.
 - **Access by symbol or percept (Alec, 2026-12-07).** `test/test_item135_symbol_access.py` ratchets down remaining accesses file by file.
@@ -98,6 +97,10 @@ Standing rules:
 
 ### OpenIssues
 
+- **Temporal migration.** The paired ring carries short-term state. `ParseFrontier`
+  retains ordered grammar links and clause provenance. MTM retains cross-sentence
+  identity and timeline links. `STMChunks` remains an import alias for old clients.
+  Measure GPU throughput and warm builds on integration.
 - **Concept-opacity violations (Alec, 2026-12-29).** Audit and remove indexing/slicing into concept vectors via `when_start` / `WHERE_WIRES` (the only permitted exception is `.where` on reconstruction to locate percept content). `prime_memory` and `write_wff` already match on full opaque concept vectors; remaining legacy sites:
   - `bin/Memory.py:2346` (`when_band`) and `bin/Memory.py:2567-2568` (`recall_intension` optional `where` weighting)
   - `bin/EntryRead.py:12-14, 100, 191-198`

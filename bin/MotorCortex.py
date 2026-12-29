@@ -201,7 +201,7 @@ def _combine_evidence(current, previous, repeat):
 
 def motor_root(tree, at):
     """Present the cached code to the learned pressure head without changing addresses."""
-    from Memory import STMChunks as C
+    from Memory import ParseFrontier as C
     code = C.gather(tree[C.BUFFER], at)
     if len(tree) <= C.READY:
         return code
@@ -470,19 +470,23 @@ class MotorNetwork(nn.Module):
         score = score[:, None, :, None].expand_as(signal).reshape_as(displacement)
         return torch.where(valid[:, None], moved, where), score
 
-    def junctions(self, encoded, tree, canvas, acting, articulation, grid, *, witness=False, summit=None, acquired=None):
+    def junctions(self, encoded, tree, canvas, acting, articulation, grid, *, cognition=None, witness=False, summit=None, acquired=None):
         """Summit issues a whole motor point, a location and scalar pressure."""
         from Articulation import Temporal
-        from Memory import STMChunks as C
+        from Memory import ParseFrontier as C
         from Proprioception import MotorJunctions, last_stroke
 
         query, displacement = self._query(encoded) if summit is None else summit.stroke(encoded)
         slot = C.at(tree)
         at = slot.clamp_min(0)
-        code = motor_root(tree, at)
+        if cognition is not None and cognition.focus is not None:
+            code, _ = cognition.unpack_point(cognition.focus[:, 0, 0])
+            ready = code.ne(0).any(-1)
+        else:
+            code = motor_root(tree, at)
+            ready = slot >= 0
         alignment = F.cosine_similarity(query.float(), code.float(), dim=1)
         select = torch.sigmoid(self.select_bias + alignment)
-        ready = slot >= 0
         cursor = self._cursor(displacement, grid, canvas[3], canvas[0].size(1))
         where = C.gather(tree[C.WHERE], at)
         where = torch.where(where.any(1, keepdim=True), where, cursor)
