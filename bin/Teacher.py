@@ -256,9 +256,7 @@ class Teacher:
                     try:
                         ckpt, cfg = Path(row['checkpoint']), Path(row['config'])
                         trn, tst = Path(row['train']), Path(row['test'])
-                        if (not all(p.is_file() for p in (ckpt, cfg, trn, tst))
-                                or trn.read_bytes() != corpora[stage]['train'].read_bytes()
-                                or tst.read_bytes() != corpora[stage]['test'].read_bytes()):
+                        if not all(p.is_file() for p in (ckpt, cfg, trn, tst)):
                             break
                     except (KeyError, OSError, TypeError):
                         break
