@@ -7638,9 +7638,12 @@ class OperationSelectionLayer(nn.Module):
         if tree_open is not None and self._tree_menu_columns.numel():
             scores = torch.cat((scores, menu.index_select(-1, self._tree_menu_columns)), -1)
             if learned_legality:
-                tree_runs = (owner.tree_runs().to(legal.device) if owner is not None
-                             else torch.ones(tree_open.shape[-1], dtype=torch.bool, device=legal.device))
-                tree_legal = row_open[:, None] & tree_runs[None]
+                if owner is not None and getattr(owner, 'soft_open_alpha', 0.0) > 0.0:
+                    tree_legal = row_open[:, None].expand(-1, tree_open.shape[-1])
+                else:
+                    tree_runs = (owner.tree_runs().to(legal.device) if owner is not None
+                                 else torch.ones(tree_open.shape[-1], dtype=torch.bool, device=legal.device))
+                    tree_legal = row_open[:, None] & tree_runs[None]
             else:
                 tree_legal = tree_open.to(legal.device)
             if replay_action is not None:
@@ -11886,6 +11889,9 @@ class OperatorControl(nn.Module):
             self.TREE_OPERATORS = (*self.TREE_OPERATORS[:-3], 'blink', 'remember', 'forget', 'recall')
         self.intake_first = bool(TheXMLConfig.get('architecture.intakeFirst', default=False))
         self.learned_legality = bool(TheXMLConfig.get('architecture.learnedLegality', default=True))
+        self.soft_open_alpha = float(TheXMLConfig.get('architecture.softOpenOperators', default=0.0) or 0.0)
+        if not 0.0 <= self.soft_open_alpha <= 1.0:
+            raise ValueError('softOpenOperators must be in [0, 1]')
         self.illegal_operator_cost = illegal_operator_cost()
         self.order_pressure = float(TheXMLConfig.training('orderPressure', 0.001))
         if not 0 <= self.order_pressure < float('inf'):

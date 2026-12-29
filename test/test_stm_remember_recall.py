@@ -351,7 +351,7 @@ def test_recall_bank_uses_static_bucket_capacity_across_ltm_growth():
         if signature is None:
             signature = shapes
         assert shapes == signature
-        assert len(names) == n and bank[-1].tolist() == [True] * n + [False] * (256 - n)
+        assert len(names) == n and bank[-1].tolist() == [True] * n + [False] * (512 - n)
         assert (bank[3][n:] == -1).all()
         # Padded zero points would outrank every live row for a zero cue.
         cue = torch.zeros(48, 44)
@@ -447,3 +447,41 @@ def test_sigma_fixed_route_overlapping_candidate_slot_32():
     assert bank.slot[31] == 0
     assert float(bank.op.weight[0, 2]) == pytest.approx(1.0, abs=1e-5)
     assert bank.slot[30] == 31
+
+
+@pytest.mark.parametrize('alpha,expect_finite', [(0.0, False), (0.5, True)])
+def test_soft_open_operators_stay_legal_with_scaled_reward(tmp_path, monkeypatch, alpha, expect_finite):
+    from types import SimpleNamespace
+    from Proprioception import operator_slots
+    from SentenceAttends import Attends
+    from test_item18_expect import lesson
+    model = lesson(tmp_path, monkeypatch, 'look done act activate',
+                   {'attentionBudget': 4, 'softOpenOperators': alpha})
+    try:
+        control = model.attention.control
+        assert control.soft_open_alpha == alpha
+        chooser = model._stm_reducer()
+        names = control.TREE_OPERATORS
+        store_idx = names.index('store')
+        act_idx = names.index('activate')
+        width = max(int(chooser._look_menu_columns.max().item()),
+                    int(chooser._tree_menu_columns.max().item())) + 1
+        menu = torch.zeros(1, width)
+        tree_open = torch.zeros(1, len(names), dtype=torch.bool)
+        out = chooser.choose_look(
+            menu, torch.tensor([False]), tree_open=tree_open,
+            learned_legality=True, open_rows=torch.tensor([True]))
+        tree_offset = out['logits'].shape[-1] - len(names)
+        assert bool(torch.isfinite(out['logits'][0, tree_offset + store_idx])) is expect_finite
+        if alpha == 0.5:
+            first_tree, _ = operator_slots(model, chooser)
+            attends = object.__new__(Attends)
+            attends.model = model
+            attends.walk = SimpleNamespace(chooser=chooser)
+            actions = torch.tensor([[first_tree + store_idx, first_tree + store_idx, first_tree + act_idx]])
+            values = torch.tensor([[-1.0, 1.0, -1.0]])
+            scaled = attends._soft_open_scale(actions, values)
+            torch.testing.assert_close(scaled, torch.tensor([[-0.5, 1.0, -1.0]]))
+    finally:
+        model.End()
+        DebugTrace.close_round_csv()

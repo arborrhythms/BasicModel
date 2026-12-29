@@ -2824,6 +2824,7 @@ class Attends:
                 term = step_cost.new_zeros((len(self.present),))
             advantages, _, critic_loss = bellman_trace_backup(
                 step_cost, term, taken, values=values, td_lambda=1.0, segment_ids=seg_id, num_segments=n_seg)
+            advantages = self._soft_open_scale(action, advantages)
             self._viterbi_critic_loss = critic_loss
             if stages is not None:
                 motor_adv = (advantages if ans_delta is None
@@ -2840,6 +2841,7 @@ class Attends:
         self._viterbi_critic_loss = None
         if stages is not None and credit is not None:
             difference, eligible = credit
+            difference = self._soft_open_scale(self.round_column('action'), difference)
             answer = getattr(self, '_stage_answer', None)
             if answer is None:
                 answer = torch.zeros_like(difference)
@@ -2857,8 +2859,25 @@ class Attends:
         # to its own sampled decision, including failed no-ops. Supplied
         # choices have no policy gradient.
         difference, eligible = credit
+        difference = self._soft_open_scale(self.round_column('action'), difference)
         failed = self.round_column('failed') & (self.round_column('proposal') > 0)
         return difference + failed.to(difference) * self.model.attention.control.illegal_operator_cost, eligible
+
+    def _soft_open_scale(self, action, values):
+        """Scale negative cost-advantages (rewards) for staged operators by ``soft_open_alpha``."""
+        control = getattr(getattr(self.model, 'attention', None), 'control', None)
+        alpha = float(getattr(control, 'soft_open_alpha', 0.0))
+        if not (0.0 < alpha < 1.0):
+            return values
+        from Proprioception import operator_slots
+        first_tree, _ = operator_slots(self.model, self.walk.chooser)
+        runs = control.tree_runs().to(action.device)
+        n_tree = runs.shape[0]
+        if n_tree == 0:
+            return values
+        tree_idx = action - first_tree
+        is_staged = (tree_idx >= 0) & (tree_idx < n_tree) & ~runs[tree_idx.clamp(0, n_tree - 1)]
+        return torch.where(is_staged & (values < 0), values * alpha, values)
 
     def _clause_returns(self, round_cost, *, normalize_answer=False):
         construction = self.__dict__.pop('_answer_construction', None)
@@ -3403,7 +3422,10 @@ class Attends:
                 ready['store'] = ready['store'] & admissible_clause(
                     STMChunks.clause(held_stack), held_stack[STMChunks.BLOCK_ENDS])
             tree_open = torch.stack([ready.get(name, open_rows) for name in language.TREE_OPERATORS], -1)
-            tree_open = tree_open & open_rows[:, None] & runs.to(rooted.device)[None]
+            if getattr(language, 'soft_open_alpha', 0.0) > 0.0:
+                tree_open = tree_open & open_rows[:, None]
+            else:
+                tree_open = tree_open & open_rows[:, None] & runs.to(rooted.device)[None]
         reverse_open = None
         if (held_stack is not None and language is not None
                 and getattr(self.model, 'round_reverse_rules', False)

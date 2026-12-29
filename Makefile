@@ -120,7 +120,7 @@ test : $(VENV_STAMP)
 
 # Teach until progress stalls and certify the achieved model age on reload.
 # Pin the recipe independently of MODEL and TRAIN_ARGS used by other targets.
-AGE_GATE_EPOCHS ?= 6
+AGE_GATE_EPOCHS ?= 2
 AGE_GATE_BATCH_SIZE ?= 48
 AGE_GATE_COMPILE ?= mlx-native
 AGE_GATE_PYTHONPATH ?= /private/tmp/arbor-mx:bin

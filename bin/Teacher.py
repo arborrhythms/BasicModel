@@ -229,7 +229,7 @@ class Teacher:
                     child = ET.SubElement(node, part)
                 node = child
             node.text = str(value)
-        for key, value in {'trust': '1.0', 'napping': 'true',
+        for key, value in {'trust': '1.0', 'napping': 'true', 'softOpenOperators': '0.5',
                            'debugRoundCsv': str(directory.resolve()/'training-rounds.csv'),
                            'training/retainBrickLtm': 'true', 'training/batchSize': batch_size,
                            'training/sentencesPerBrick': 4, 'training/autoload': 'false',
@@ -322,6 +322,9 @@ class Teacher:
                                 restart = True
                                 break
                         optimizer = student.getOptimizer()
+                        motor = getattr(getattr(getattr(student, 'attention', None), 'network', None), 'motor', None)
+                        if motor is not None and callable(getattr(motor, 'enable_exploration', None)):
+                            motor.enable_exploration()
                     student.configure_stage(str(config_path))
                     for _ in range(epochs):
                         student.runEpoch(optimizer=optimizer, batchSize=batch_size, split='train')

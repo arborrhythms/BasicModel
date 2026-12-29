@@ -48,7 +48,7 @@ def stage_recall(ltm, working, owner, codes, batch):
     from Memory import order_boundaries
     names = tuple(ltm._occupied_names()[2])
     n = len(names)
-    width = min(ltm.capacity, max(256, 1 << (n - 1).bit_length()))
+    width = min(ltm.capacity, max(2048, 1 << (n - 1).bit_length()))
     seats = working._occupied_names()[3]
     indices = [seats.get(name, -1) for name in names]
     device = ltm.slots.device
