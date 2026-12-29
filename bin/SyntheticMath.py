@@ -624,8 +624,8 @@ def system1_case(stage, x, y, variant, cast):
                        context=(eturn(a, entity_scene(a, (u, y))),
                                 eturn(b, entity_scene(b, (u + 1, y + 2)))))
     if op == 'store_remember':
-        return Example(stage, eturn('bell', entity_scene('bell', (u, y))), a,
-                       context=(eturn(f'bell {a}', entity_scene('bell', (u, y))),
+        return Example(stage, eturn('', entity_scene(a, (u, y))), a,
+                       context=(eturn(a, entity_scene(a, (u, y))),
                                 eturn('', entity_scene(b, (u + 1, y + 2)))))
     if op == 'conceptualize':
         label = a if variant % 2 == 0 else b

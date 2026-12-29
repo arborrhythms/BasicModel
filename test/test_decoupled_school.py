@@ -492,6 +492,48 @@ def test_school_failed_extension_keeps_certified_student(tmp_path, monkeypatch):
     assert set(menu.split()) == set(Assessment.stage_operators('s1_activate'))
 
 
+def test_school_resumes_from_cached_certified_stage(tmp_path, monkeypatch):
+    from Models import BaseModel
+    from Teacher import Teacher
+    config = tmp_path/'base.xml'
+    config.write_text('<model><architecture/><SymbolSpace><language/></SymbolSpace></model>')
+    loaded = []
+    trained = []
+    allow_second = False
+    class Student:
+        __slots__ = ('current_stage',)
+        def configure_stage(self, path):
+            self.current_stage = Path(ET.parse(path).findtext('architecture/data/path')).parent.name
+        def getOptimizer(self): return None
+        def runEpoch(self, **kwargs):
+            trained.append(self.current_stage)
+        def save_weights(self, path): Path(path).write_text('checkpoint')
+        def load_weights(self, path, **kwargs):
+            loaded.append((str(path), kwargs))
+            return True
+        def End(self): pass
+    monkeypatch.setattr(BaseModel, 'from_config', lambda *args, **kwargs: (Student(), {}))
+    def qualify(config, checkpoint, suites, *, batch_size):
+        return {stage: dict(qualified=True if (allow_second or stage == 's1_activate') else False,
+                    checkpoint=str(checkpoint), score=1., operators={'look': 1})
+                for stage, test in suites.items()}
+    monkeypatch.setattr(Assessment, 'qualify_suites', qualify)
+    first = Teacher.school(config, tmp_path/'school',
+        stages=['s1_activate', 's1_store_remember'], epochs=1, count=8)
+    assert first['achieved_age'] == .54
+    assert trained == ['s1_activate', 's1_store_remember']
+    assert loaded == []
+    trained.clear()
+    allow_second = True
+    second = Teacher.school(config, tmp_path/'school',
+        stages=['s1_activate', 's1_store_remember'], epochs=1, count=8)
+    assert trained == ['s1_store_remember']
+    expected_ckpt = str(tmp_path/'school/default/stages/s1_activate/checkpoint.ckpt')
+    assert loaded == [(expected_ckpt, {'require_match': True, 'resume_training': False})]
+    assert second['achieved_age'] >= .58
+    assert len(second['stages']) == 2
+
+
 def test_packed_delay_publishes_consumed_frames_and_respects_episode_boundary():
     from Articulation import PackedTemporal
     frames = torch.arange(24, dtype=torch.float).reshape(2, 3, 2, 2)
