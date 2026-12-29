@@ -467,10 +467,7 @@ class Consolidation:
         """
         from Symbols import FieldPi
         def affinity(codes, points):
-            if credit_mask is None:
-                return F.cosine_similarity(codes[:, None], points[None], dim=-1).clamp(0, 1)
-            # Online replay contains all bounded STM slots in every lane.
-            # Do not materialize [concepts, lanes * nodes, coordinates].
+            # Do not materialize [concepts, points, coordinates].
             with torch.autocast(points.device.type, enabled=False):
                 left = F.normalize(codes.float(), dim=-1, eps=1.e-8)
                 right = F.normalize(points.float(), dim=-1, eps=1.e-8)
