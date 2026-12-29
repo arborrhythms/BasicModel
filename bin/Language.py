@@ -11882,7 +11882,8 @@ class OperatorControl(nn.Module):
         self.sensory_field_enabled = TheXMLConfig.get('architecture.sensoryField', default=False)
         if self.sensory_field_enabled:
             self.FIELD_OPERATORS = (*self.FIELD_OPERATORS, 'blink')
-            self.TREE_OPERATORS = (*self.TREE_OPERATORS, 'blink')
+            # Preserve blink's existing tree seat as recall is appended.
+            self.TREE_OPERATORS = (*self.TREE_OPERATORS[:-1], 'blink', 'recall')
         self.intake_first = bool(TheXMLConfig.get('architecture.intakeFirst', default=False))
         self.learned_legality = bool(TheXMLConfig.get('architecture.learnedLegality', default=True))
         self.illegal_operator_cost = illegal_operator_cost()
@@ -12131,7 +12132,7 @@ class OperatorControl(nn.Module):
     FIELD_OPERATORS = ('apply', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize', 'extend', 'intend',
                        'intersection', 'union', 'nothing', 'everything', *LATER_FIELD_OPERATORS)
     TREE_OPERATORS = ('act', 'activate', *FIELD_OPERATORS[:-len(LATER_FIELD_OPERATORS)], 'remember',
-                      *LATER_FIELD_OPERATORS)
+                      *LATER_FIELD_OPERATORS, 'recall')
     # ``enqueue`` puts the unit a row's last look took, what the percept
     # buffer holds, on its STM tree as a leaf (the grammar's arrival). Every
     # model holds it: a look writes nothing to STM, and nothing reaches the
@@ -12300,7 +12301,7 @@ class OperatorControl(nn.Module):
                 kinds[i, NEED_PAIR if arity[name] >= 2 else NEED_END] = True
             if name in generate or name in self.generate_operators:
                 kinds[i, NEED_TREE] = True
-            if name in ('act', 'activate', 'apply', 'remember', 'understand'):
+            if name in ('act', 'activate', 'apply', 'remember', 'recall', 'understand'):
                 kinds[i, NEED_END] = True
             if name == 'look' or name in kinds_of_fragments:
                 kinds[i, NEED_WORD] = True
@@ -12335,6 +12336,9 @@ class OperatorControl(nn.Module):
                 declare(i, GENERATE_WRITES)
             if name in arity:
                 declare(i, thought_writes(name) or ())
+            if name == 'recall':
+                writes[i].zero_()
+                declare(i, (STORE_STM, STORE_ACTIVATION))
         self.register_buffer('_operator_writes', writes, persistent=False)
         # Every operator of the grammar is bound to the one place it reads
         # and writes, opened by a round of the loop (``OperatorStores``).

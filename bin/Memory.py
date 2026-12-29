@@ -768,6 +768,29 @@ class STMChunks:
                 (count + new.sum(-1)).clamp_max(columns))
 
     @staticmethod
+    def recall(state, bank, gate):
+        """Read a staged, write-normalized LTM bank and reactivate its best idea.
+
+        Bank membership is fixed for the brick. Only the query is normalized;
+        one matrix product queries every retained idea for all live lanes.
+        """
+        unit, points, rows, orders, truth = bank
+        query_slot = STMChunks.most_active_root(state)
+        query = STMChunks.parse_read(state[STMChunks.BUFFER], query_slot.clamp_min(0))
+        with torch.autocast(query.device.type, enabled=False):
+            q = torch.nn.functional.normalize(query.detach().float(), dim=-1, eps=1.e-6)
+            scores = q @ unit.float().T
+        best_score, best = scores.max(-1)
+        hit = gate & (query_slot >= 0) & (best_score > 0.)
+        row, evidence = rows[best], truth[best]
+        state, slot = STMChunks.deposit(state, points[best], hit,
+            order=orders[best], row=row, truth=evidence, perception=evidence,
+            activation=evidence.amax(-1), replace_lowest_recency=True)
+        hit = hit & (slot >= 0)
+        state = STMChunks.activate(state, slot, hit)
+        return state, hit, row, evidence
+
+    @staticmethod
     def most_active_root(state):
         """``[B]``: each row's held vine root with highest ``RECENCY`` (newest tie-break), or ``-1``."""
         stack = STMChunks.positions(state)
@@ -2888,6 +2911,9 @@ class Memory(MemoryStore, nn.Module):
                 self._import_legacy_orders(state, prefix)
                 self.__dict__.pop('_next_row_name', None)
             super()._load_from_state_dict(state, prefix, *args, **kwargs)
+            # Loading slots is a bulk write. Rebuild the derived unit bank
+            # here, never lazily inside a compiled recall.
+            self._sync_unit_slots(len(self))
 
         def expire(self):
             if len(self):

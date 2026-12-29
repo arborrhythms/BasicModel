@@ -433,7 +433,7 @@ def test_the_loop_holds_no_retain_drop_push_think_or_next(tmp_path, monkeypatch)
         'act', 'activate', 'apply', 'conceptualize', 'visualize',
         'parts', 'wholes', 'cognize', 'extend', 'intend',
         'intersection', 'union', 'nothing', 'everything', 'remember',
-        'imagine', 'noun', 'verb',
+        'imagine', 'noun', 'verb', 'recall',
     )
     assert OperatorControl.ENQUEUE_OPERATOR == 'enqueue'
     from test_item18_expect import lesson

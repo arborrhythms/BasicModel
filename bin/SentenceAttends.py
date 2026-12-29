@@ -1457,6 +1457,22 @@ class Attends:
                           or getattr(self.model, '_fixed_round_schedule', False))
         control = self.model.attention.control
         enabled_tree = control.enabled_tree_operators()
+        # Freeze the read bank at the brick boundary, never in the recurrent
+        # body. Normalization belongs exclusively to LTM's write path.
+        s.recall_bank = None
+        ltm = self.model.symbolSpace.ltm_store
+        n_ltm = len(ltm) if 'recall' in enabled_tree else 0
+        s.ltm_has_entries = self.present.new_tensor(n_ltm > 0)
+        if n_ltm:
+            def concept_row(index):
+                reference = ltm.referent_of(index)
+                seat = s.owner.symbol_seat(reference[1]) if reference is not None and reference[0] == 'sym' else None
+                return -1 if seat is None else seat
+            rows = ltm.referent.new_tensor([concept_row(i) for i in range(n_ltm)])
+            orders = ltm.referent.new_tensor([ltm.order_of_row(i) for i in range(n_ltm)])
+            trust = ltm.trust[:n_ltm]
+            s.recall_bank = (ltm._unit_slots[:n_ltm], ltm.slots[:n_ltm], rows, orders,
+                             torch.stack((trust.clamp_min(0), (-trust).clamp_min(0)), -1))
         # ``syntacticOrder``: the most closing rounds a row takes (0: the
         # budget alone bounds them).
         self._closing_cap = int(closing_cap)
@@ -1545,6 +1561,7 @@ class Attends:
                            open0.new_zeros((B_init, rem_cap))), 1),
                 open0.new_zeros((B_init, rem_cap, witness_width), dtype=witness_dtype()),
                 torch.zeros_like(open0),
+                torch.zeros((B_init,), dtype=torch.long, device=dev0),  # per-sentence writes
             )
         else:
             rem_carry = None
@@ -2120,13 +2137,20 @@ class Attends:
                     if len(stm) > STMChunks.RECENCY:
                         stm = STMChunks.activate(stm, target_slot, activating_stm)
                     stm = STMChunks.dequeue(stm, leaving)
+                if s.recall_bank is not None and (active_trees is None or names.index('recall') in active_trees):
+                    recalling = (tree == names.index('recall')) & rooted
+                    stm, recalled, recall_row, recall_truth = STMChunks.recall(stm, s.recall_bank, recalling)
+                    v_idx = torch.arange(inputs.current.shape[1], device=inputs.current.device)[None, :, None]
+                    selected = recalled[:, None, None] & (recall_row[:, None, None] == v_idx)
+                    illuminated = torch.where(selected, torch.maximum(inputs.current, recall_truth[:, None].to(inputs.current)), inputs.current)
+                    inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(illuminated))
                 surprise_threshold = float(getattr(self.model, 'surprise_remember_threshold', 1.0))
                 need_remember = (rem_carry is not None and (
                     ('remember' in enabled_tree and (active_trees is None or names.index('remember') in active_trees))
                     or surprise_threshold < 1.0
                 ))
                 if need_remember:
-                    rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_birth, rem_cover = rem_carry
+                    rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_birth, rem_cover, rem_sent_count = rem_carry
                     # remember requires a closed root that it has not
                     # recorded as it stands, and room in the records.
                     # Otherwise it does nothing, and is charged as any
@@ -2145,7 +2169,8 @@ class Attends:
                     remembering = ((chose_by_chooser | forced_remember)
                                    & STMChunks.closed(stm, **open_cues(getattr(getattr(self.model, 'attention', None), 'control', None)))
                                    & ~STMChunks.remembered(stm)
-                                   & (rem_count < rem_cap))
+                                   & (rem_count < rem_cap)
+                                   & (rem_sent_count < self.model.memories_per_sentence))
                     clause = STMChunks.clause(stm)
                     if getattr(self.model.attention.control, '_typed_orders', False):
                         remembering &= admissible_clause(clause, stm[STMChunks.BLOCK_ENDS])
@@ -2178,6 +2203,7 @@ class Attends:
                     if local_costs and critic:
                         rem_birth = _keep(rem_birth, scheduled[11][3].detach())
                     rem_count = rem_count + remembering.long()
+                    rem_sent_count = rem_sent_count + remembering.long()
                     # STM keeps the clause: only the root's flag is set,
                     # so later clauses of the WFF can share its parts.
                     stm = STMChunks.mark_remembered(stm, remembering)
@@ -2190,7 +2216,7 @@ class Attends:
                             stm, conjoin_gate, prev_root, clause['root'],
                             op_concept=conj_op, rule=rule_id('conjunction'), order=1)
                         rem_root = torch.where(slot_mask & conjoin_gate[:, None], joined_root[:, None], rem_root)
-                    rem_carry = (rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_birth, rem_cover)
+                    rem_carry = (rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_birth, rem_cover, rem_sent_count)
                     failures = failures + remember_failed.long()
                 grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
             if getattr(self.model, 'round_reverse_rules', False):
@@ -2355,6 +2381,8 @@ class Attends:
                 nap.close(nap_tree, finished_nap, trust_nap)
             if stream_carry is not None:
                 reset = stream_carry[0] != loop_state[-1][0]
+                if rem_carry is not None:
+                    rem_carry = (*rem_carry[:-1], torch.where(reset, 0, rem_carry[-1]))
                 if stream_plan.document_end is not None and pool_carry is not None:
                     hard = document_reset(stream_plan.document_end, stream_carry[0], reset)
                     pool_carry = reset_document_links(pool_carry, hard)
@@ -2495,7 +2523,7 @@ class Attends:
         # The row is charged the loss of its whole WFF once: ``ℓ_K``, and
         # ``ℓ_0`` (the cover is zero) where nothing was remembered.
         self._remember_records = (None if final_rem_carry is None else (
-            *final_rem_carry, cover_loss(final_rem_carry[-1], s.held[:, :int(s.owner.nVectors), :])))
+            *final_rem_carry[:-1], cover_loss(final_rem_carry[-2], s.held[:, :int(s.owner.nVectors), :])))
         self._final_pool_tail = _pool_tail_of(final_pool_carry)
         if not torch.compiler.is_compiling() and isinstance(final_pool_carry, tuple):
             mtm_bl = getattr(s.owner, 'bind_links', None)
@@ -3348,13 +3376,15 @@ class Attends:
             runs = language.tree_runs()
             ready = dict(
                 activate=rooted,
+                recall=rooted & getattr(s, 'ltm_has_entries', False),
                 apply=rooted,
                 act=has_motor_room,
                 conceptualize=(buffer.percepts >= 0).any(-1),
                 remember=((rooted & STMChunks.closed(held_stack,
                             under=(STMChunks.gather(held_stack[STMChunks.REACH], STMChunks.root(held_stack).clamp_min(0))
                                    if len(held_stack) > STMChunks.REACH else None), **open_cues(language)) & ~STMChunks.remembered(held_stack)
-                           & (rem_carry[0] < rem_carry[REM_VALID].shape[1]))
+                           & (rem_carry[0] < rem_carry[REM_VALID].shape[1])
+                           & (rem_carry[-1] < self.model.memories_per_sentence))
                           if rem_carry is not None else torch.zeros_like(rooted)),
             )
             if (rem_carry is not None and getattr(language, '_typed_orders', False)

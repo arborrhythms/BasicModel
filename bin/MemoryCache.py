@@ -215,6 +215,8 @@ class IdeaCache:
             durable._write_count(end)
             durable._has_trees = store._has_trees
             durable.rebuild_after_publication()
+            durable._unit_slots.index_copy_(0, at, store._unit_slots[:len(names)])
+            durable._unit_slots_stamp = durable._slots_stamp() if store._unit_slots_current() else None
         # Resolve events by name only after new seats have durable addresses.
         # Rejected bricks must never copy trial events onto durable rows.
         self._carry_events(store, durable)
@@ -294,6 +296,9 @@ class IdeaCache:
             store.ltm_choose_witness.remap(durable.ltm_choose_witness, torch.arange(len(at), device=at.device), at, reset=True)
         store._write_count(len(at))
         store.rebuild_after_publication()
+        # Residency is a row copy, not a new cosine normalization pass.
+        store._unit_slots[:len(at)].copy_(durable._unit_slots.index_select(0, at))
+        store._unit_slots_stamp = store._slots_stamp() if durable._unit_slots_current() else None
         self._stamp = _version(durable)
 
     def _carry_events(self, source, target):

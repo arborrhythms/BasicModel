@@ -20,13 +20,15 @@ def test_assessed_operators_open_at_their_earned_age(tmp_path, monkeypatch):
             if name in language.rule_names:
                 assert not language.runs(name), f'{name} should stay closed before human cognition (>= 1.50)'
 
-        # One distinct floating-point age per operator, strictly ascending.
+        # Only the paired remember/recall stage shares an age.
         order = operator_order()
         ages = [age for age, _ in order]
         names = [name for _, name in order]
         assert len(order) == 54
         assert ages == sorted(ages)
-        assert len(ages) == len(set(ages))
+        shared = {age: {name for at, name in order if at == age}
+                  for age in ages if ages.count(age) > 1}
+        assert shared == {.58: {'remember', 'recall'}}
         assert len(names) == len(set(names))
 
         held = {name for name in language.rule_names
