@@ -7637,8 +7637,11 @@ class OperationSelectionLayer(nn.Module):
         trees = legal.shape[-1]
         if tree_open is not None and self._tree_menu_columns.numel():
             scores = torch.cat((scores, menu.index_select(-1, self._tree_menu_columns)), -1)
+            disabled = (torch.tensor([name in owner.DISABLED_TREE_OPERATORS for name in owner.TREE_OPERATORS],
+                                     dtype=torch.bool, device=legal.device)
+                        if owner is not None and hasattr(owner, 'DISABLED_TREE_OPERATORS') else None)
             if learned_legality:
-                if owner is not None and getattr(owner, 'soft_open_alpha', 0.0) > 0.0:
+                if self.training and owner is not None and getattr(owner, 'soft_open_alpha', 0.0) > 0.0:
                     tree_legal = row_open[:, None].expand(-1, tree_open.shape[-1])
                 else:
                     tree_runs = (owner.tree_runs().to(legal.device) if owner is not None
@@ -7650,6 +7653,8 @@ class OperationSelectionLayer(nn.Module):
                 # A tree operator the path replays was offered on the path it replays.
                 columns = self._cached_arange(tree_legal.shape[-1], legal.device)
                 tree_legal = tree_legal | (columns[None] == (replay_action - trees)[:, None])
+            if disabled is not None:
+                tree_legal = tree_legal & ~disabled[None]
             legal = torch.cat((legal, tree_legal), -1)
         reverses = legal.shape[-1]
         if reverse_open is not None and getattr(self, '_reverse_menu_columns', None) is not None and self._reverse_menu_columns.numel():
@@ -12139,6 +12144,7 @@ class OperatorControl(nn.Module):
                        'intersection', 'union', 'nothing', 'everything', *LATER_FIELD_OPERATORS)
     TREE_OPERATORS = ('act', 'activate', *FIELD_OPERATORS[:-len(LATER_FIELD_OPERATORS)], 'store',
                       *LATER_FIELD_OPERATORS, 'remember', 'forget', 'recall')
+    DISABLED_TREE_OPERATORS = frozenset(('remember', 'forget'))
     # ``enqueue`` puts the unit a row's last look took, what the percept
     # buffer holds, on its STM tree as a leaf (the grammar's arrival). Every
     # model holds it: a look writes nothing to STM, and nothing reaches the
@@ -12233,7 +12239,8 @@ class OperatorControl(nn.Module):
         # place of the next word, and with ``act`` always on offer a row
         # whose ``done`` does not run never closes.
         self.register_buffer('tree_available', torch.tensor(
-            [name in listed and '-' + name not in listed for name in self.TREE_OPERATORS], dtype=torch.bool))
+            [name in listed and '-' + name not in listed and name not in self.DISABLED_TREE_OPERATORS
+             for name in self.TREE_OPERATORS], dtype=torch.bool))
         for label, rules in zip(('compose_binary', 'compose_unary', 'generate_binary', 'generate_unary'), groups):
             self.register_buffer(f'_{label}_availability', torch.tensor(
                 [names.index(rule.method_name) for rule in rules], dtype=torch.long), persistent=False)
@@ -12275,7 +12282,8 @@ class OperatorControl(nn.Module):
             raise ValueError(f'unknown stage operators: {sorted(unknown)}')
         with torch.no_grad():
             self.rule_available.copy_(self.rule_available.new_tensor([name in names for name in self.rule_names]))
-            self.tree_available.copy_(self.tree_available.new_tensor([name in names for name in self.TREE_OPERATORS]))
+            self.tree_available.copy_(self.tree_available.new_tensor(
+                [name in names and name not in self.DISABLED_TREE_OPERATORS for name in self.TREE_OPERATORS]))
         self.sync_enabled_tree_ops()
 
     def _configure_menu(self, names, fragments, operations):
@@ -12556,6 +12564,8 @@ class OperatorControl(nn.Module):
         """Raise one operator's running flag (the curriculum's step); an
         operator once running stays so."""
         canonical = self._canonical_op(name)
+        if canonical in self.DISABLED_TREE_OPERATORS:
+            return
         self.rule_available[self.rule_names.index(canonical)] = True
         if canonical == 'project':
             self.project_enabled = True

@@ -92,11 +92,15 @@ def settle_recall(ltm, cache, names, initial, final):
         return
     weights, residents = final
     settled = weights.detach().mean(0)[:n]
+    pulled = (residents.any(0) & ~initial)[:n]
     if cache is not None and cache.open:
-        pulled = (residents.any(0) & ~initial)[:n]
         cache.priming.append((names, settled, pulled))
     else:
         ltm.weight[:n].copy_(settled)
+        pulled_rows = pulled.nonzero(as_tuple=False).flatten().tolist()
+        if pulled_rows and hasattr(ltm, 'ltm_settled'):
+            from IdentityCredit import settle_birth
+            settle_birth(ltm, pulled_rows, used=True)
 
 
 class IdeaCache:
@@ -286,7 +290,11 @@ class IdeaCache:
             seats = [durable.index_of_row(name) for name in held]
             valid = [i for i, seat in enumerate(seats) if seat is not None]
             durable.weight[[seats[i] for i in valid]] = weights[valid]
-            wanted = tuple(seats[i] for i, selected in enumerate(pulled.tolist()) if selected and seats[i] is not None) + wanted
+            pulled_seats = [seats[i] for i, selected in enumerate(pulled.tolist()) if selected and seats[i] is not None]
+            if pulled_seats and hasattr(durable, 'ltm_settled'):
+                from IdentityCredit import settle_birth
+                settle_birth(durable, pulled_seats, used=True)
+            wanted = tuple(pulled_seats) + wanted
         changed = bool(self.priming)
         self.priming.clear()
         room = store.slots.shape[0] - len(store)

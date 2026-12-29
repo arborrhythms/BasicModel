@@ -1460,7 +1460,7 @@ class Attends:
         # The immutable bank is shared. Each lane owns its own working set
         # and votes until the cache commits the brick.
         s.recall_bank = memory = None
-        if {'remember', 'forget'} & enabled_tree:
+        if 'recall' in enabled_tree or (getattr(control, 'soft_open_alpha', 0.0) > 0.0 and self.model.training):
             from MemoryCache import stage_recall
             ltm = self.model.ltm
             cache = s.owner.mtm.idea_cache
@@ -2133,16 +2133,13 @@ class Attends:
                     if len(stm) > STMChunks.RECENCY:
                         stm = STMChunks.activate(stm, target_slot, activating_stm)
                     stm = STMChunks.dequeue(stm, leaving)
-                if s.recall_bank is not None and (active_trees is None or
-                        names.index('recall') in active_trees or
-                        names.index('remember') in active_trees or
-                        names.index('forget') in active_trees):
+                if s.recall_bank is not None and (active_trees is None or names.index('recall') in active_trees):
                     ltm_recalling = (tree == names.index('recall')) & rooted
-                    mtm_remembering = (tree == names.index('remember')) & rooted
-                    forgetting = (tree == names.index('forget')) & rooted
+                    zero_gate = torch.zeros_like(ltm_recalling)
                     stm, recalled, recall_row, recall_truth, memory = STMChunks.remember(
-                        stm, s.recall_bank, memory, mtm_remembering, forgetting, recall=ltm_recalling)
+                        stm, s.recall_bank, memory, zero_gate, zero_gate, recall=ltm_recalling)
                     s.mtm_has_entries = memory[1].any(-1)
+                    failures = failures + (ltm_recalling & ~recalled).long()
                     v_idx = torch.arange(inputs.current.shape[1], device=inputs.current.device)[None, :, None]
                     selected = recalled[:, None, None] & (recall_row[:, None, None] == v_idx)
                     illuminated = torch.where(selected, torch.maximum(inputs.current, recall_truth[:, None].to(inputs.current)), inputs.current)
@@ -3402,8 +3399,8 @@ class Attends:
             ready = dict(
                 activate=rooted,
                 recall=rooted & getattr(s, 'ltm_has_entries', False),
-                remember=rooted & getattr(s, 'ltm_has_entries', False),
-                forget=rooted & getattr(s, 'mtm_has_entries', False),
+                remember=torch.zeros_like(rooted),
+                forget=torch.zeros_like(rooted),
                 apply=rooted,
                 act=has_motor_room,
                 conceptualize=(buffer.percepts >= 0).any(-1),
@@ -3422,10 +3419,13 @@ class Attends:
                 ready['store'] = ready['store'] & admissible_clause(
                     STMChunks.clause(held_stack), held_stack[STMChunks.BLOCK_ENDS])
             tree_open = torch.stack([ready.get(name, open_rows) for name in language.TREE_OPERATORS], -1)
-            if getattr(language, 'soft_open_alpha', 0.0) > 0.0:
-                tree_open = tree_open & open_rows[:, None]
+            disabled = torch.tensor(
+                [name in getattr(language, 'DISABLED_TREE_OPERATORS', ()) for name in language.TREE_OPERATORS],
+                dtype=torch.bool, device=rooted.device)
+            if getattr(language, 'soft_open_alpha', 0.0) > 0.0 and self.model.training:
+                tree_open = tree_open & open_rows[:, None] & ~disabled[None]
             else:
-                tree_open = tree_open & open_rows[:, None] & runs.to(rooted.device)[None]
+                tree_open = tree_open & open_rows[:, None] & runs.to(rooted.device)[None] & ~disabled[None]
         reverse_open = None
         if (held_stack is not None and language is not None
                 and getattr(self.model, 'round_reverse_rules', False)

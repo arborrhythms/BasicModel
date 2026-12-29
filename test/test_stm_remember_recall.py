@@ -9,7 +9,7 @@ from Memory import STMChunks as C
 def test_remember_operator_retrieves_stored_idea_into_stm_and_logs_csv(tmp_path, monkeypatch):
     from test_item18_expect import lesson, read
     from test_item14_tree_operators import supplied
-    model = lesson(tmp_path, monkeypatch, 'look done act activate store recall remember forget',
+    model = lesson(tmp_path, monkeypatch, 'look done act activate store recall',
                    {'attentionBudget': 8, 'debugRoundCsv': str(tmp_path/'rounds.csv')})
     try:
         trees = supplied(model, monkeypatch, ['store'])
@@ -34,11 +34,11 @@ def test_remember_operator_retrieves_stored_idea_into_stm_and_logs_csv(tmp_path,
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(C, 'remember', staticmethod(lambda state, bank, memory, gate, forget, recall=None: observed(state, bank, memory, gate, forget, recall)))
             patch.setattr(type(store), '_sync_slot_sq_norm', lambda *a: pytest.fail('recall renormalized LTM'))
-            supplied(model, patch, ['recall', 'remember', 'forget'])
+            supplied(model, patch, ['recall'])
             with torch.no_grad():
                 read(model, 'alpha')
         hits = [(before, result) for before, result in transitions if result[1].any()]
-        assert len(hits) == 2
+        assert len(hits) == 1
         before, (after, hit, row, truth) = hits[0]
         slot = C.most_active_root(after)
         torch.testing.assert_close(C.parse_read(after[C.BUFFER], slot), remembered)
@@ -47,8 +47,8 @@ def test_remember_operator_retrieves_stored_idea_into_stm_and_logs_csv(tmp_path,
         torch.testing.assert_close(after[C.RECENCY][old], (before[C.RECENCY][old]-.125).clamp_min(0))
         DebugTrace.flush_round_csv()
         used = DebugTrace.operators_used(tmp_path/'rounds.csv')
-        assert used['recall'] == used['remember'] == used['forget'] == 1
-        assert len(store) and store.weight[0] < 1.
+        assert used['recall'] == 1
+        assert used.get('remember', 0) == used.get('forget', 0) == 0
     finally:
         model.End()
         DebugTrace.close_round_csv()
@@ -58,14 +58,14 @@ def test_remember_operator_retrieves_stored_idea_into_stm_and_logs_csv(tmp_path,
 def test_remember_not_offered_when_ltm_empty(tmp_path, monkeypatch, sensory_field):
     from test_item18_expect import lesson, read
     from Attention import ComposeRounds
-    model = lesson(tmp_path, monkeypatch, 'look done act remember forget',
+    model = lesson(tmp_path, monkeypatch, 'look done act recall',
                    {'attentionBudget': 3, 'sensoryField': sensory_field,
                     'debugRoundCsv': str(tmp_path/'rounds.csv')})
     offered = []
     choose = ComposeRounds.choose
     def observe(self, chooser, key, can_look, **options):
         if options.get('tree_open') is not None:
-            offered.append(options['tree_open'][:, model.attention.control.TREE_OPERATORS.index('remember')].clone())
+            offered.append(options['tree_open'][:, model.attention.control.TREE_OPERATORS.index('recall')].clone())
         return choose(self, chooser, key, can_look, **options)
     monkeypatch.setattr(ComposeRounds, 'choose', observe)
     try:
@@ -75,10 +75,11 @@ def test_remember_not_offered_when_ltm_empty(tmp_path, monkeypatch, sensory_fiel
         assert offered and not torch.cat(offered).any()
         from Language import NEED_END, STORE_STM, STORE_ACTIVATION
         control = model.attention.control
-        assert control.rule_names.count('remember') == 1
+        assert control.rule_names.count('recall') == 1
         assert control.TREE_OPERATORS[-3:] == ('remember', 'forget', 'recall')
         if sensory_field:
             assert control.TREE_OPERATORS[-4] == 'blink'
+        assert control.DISABLED_TREE_OPERATORS == frozenset(('remember', 'forget'))
         assert control._operator_needs[control.rule_names.index('remember'), NEED_END]
         assert control.writes('remember') == control.writes('forget') == {STORE_STM, STORE_ACTIVATION}
         assert control.writes('store') == {STORE_STM}
@@ -183,7 +184,7 @@ def test_remember_executes_in_native_reference_scan(tmp_path, monkeypatch):
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1,
         data=xml_dataset(tmp_path/'train.xml', [('alpha',)]), ltm_capacity=64,
         architecture_overrides={'attentionBudget': 5, 'debugRoundCsv': str(tmp_path/'rounds.csv')},
-        language_overrides={'rulesAvailable': 'look done remember'})
+        language_overrides={'rulesAvailable': 'look done recall'})
     store = model.symbolSpace.ltm_store
     point = torch.arange(1, store.nDim + 1, device=store.slots.device, dtype=store.slots.dtype)
     for point in (point, -point):
@@ -194,8 +195,8 @@ def test_remember_executes_in_native_reference_scan(tmp_path, monkeypatch):
     def choose_recall(key, can_look, **options):
         push = pushing(chooser, options, can_look)
         base = push_action(chooser, options) + int(bool(chooser._push_menu_column.numel()))
-        recall = options['tree_open'][:, names.index('remember')]
-        action = torch.where(recall, base + names.index('remember'),
+        recall = options['tree_open'][:, names.index('recall')]
+        action = torch.where(recall, base + names.index('recall'),
                  torch.where(push, push_action(chooser, options), torch.where(can_look, 0, 1)))
         return choose(key, can_look, **dict(options, replay_action=action))
     monkeypatch.setattr(chooser, 'choose_look', choose_recall)
@@ -210,7 +211,7 @@ def test_remember_executes_in_native_reference_scan(tmp_path, monkeypatch):
         model.runEpoch(optimizer=model.getOptimizer(), batchSize=1, max_batches=1)
         assert runtimes and runtimes[0].last_call['reference']
         DebugTrace.flush_round_csv()
-        assert DebugTrace.operators_used(tmp_path/'rounds.csv')['remember'] > 0
+        assert DebugTrace.operators_used(tmp_path/'rounds.csv')['recall'] > 0
     finally:
         model.End()
         DebugTrace.close_round_csv()
@@ -464,15 +465,27 @@ def test_soft_open_operators_stay_legal_with_scaled_reward(tmp_path, monkeypatch
         names = control.TREE_OPERATORS
         store_idx = names.index('store')
         act_idx = names.index('activate')
+        rem_idx = names.index('remember')
+        fgt_idx = names.index('forget')
         width = max(int(chooser._look_menu_columns.max().item()),
                     int(chooser._tree_menu_columns.max().item())) + 1
         menu = torch.zeros(1, width)
         tree_open = torch.zeros(1, len(names), dtype=torch.bool)
+        chooser.train()
         out = chooser.choose_look(
             menu, torch.tensor([False]), tree_open=tree_open,
             learned_legality=True, open_rows=torch.tensor([True]))
         tree_offset = out['logits'].shape[-1] - len(names)
         assert bool(torch.isfinite(out['logits'][0, tree_offset + store_idx])) is expect_finite
+        # remember and forget remain disabled even during training with softOpenOperators.
+        assert not bool(torch.isfinite(out['logits'][0, tree_offset + rem_idx]))
+        assert not bool(torch.isfinite(out['logits'][0, tree_offset + fgt_idx]))
+        # At eval time, soft-open never exposes staged operators.
+        chooser.eval()
+        out_eval = chooser.choose_look(
+            menu, torch.tensor([False]), tree_open=tree_open,
+            learned_legality=True, open_rows=torch.tensor([True]))
+        assert not bool(torch.isfinite(out_eval['logits'][0, tree_offset + store_idx]))
         if alpha == 0.5:
             first_tree, _ = operator_slots(model, chooser)
             attends = object.__new__(Attends)
@@ -482,6 +495,52 @@ def test_soft_open_operators_stay_legal_with_scaled_reward(tmp_path, monkeypatch
             values = torch.tensor([[-1.0, 1.0, -1.0]])
             scaled = attends._soft_open_scale(actions, values)
             torch.testing.assert_close(scaled, torch.tensor([[-0.5, 1.0, -1.0]]))
+    finally:
+        model.End()
+        DebugTrace.close_round_csv()
+
+
+def test_store_and_recall_are_credit_linked_via_birth_settlement(tmp_path, monkeypatch):
+    from MemoryCache import stage_recall, settle_recall
+    from test_compiled_word_chunk import _tiny_canonical_model
+    model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, ltm_capacity=64,
+        language_overrides={'rulesAvailable': 'look done store recall'})
+    try:
+        optimizer = model.getOptimizer()
+        critic = model.attention.network.critic
+        store_idx = critic.names.index('store')
+        durable = model.ltm
+        owner = model._concept_owner()
+        assert hasattr(durable, 'ltm_settled')
+        point = torch.zeros(durable.nDim)
+        point[0] = 1.0
+        witness = torch.ones(1, critic.inputs)
+        clause = dict(held=torch.ones(1, dtype=torch.bool), root=0, nodes=point[None],
+                      children=torch.full((1, 2), -1), orders=torch.zeros(1, dtype=torch.long),
+                      truth=torch.tensor([[1.0, 0.0]]))
+        with owner.mtm.resident_ideas(model):
+            working = model.symbolSpace.ltm_store
+            working.write_wff([clause], trust=1.0, owner=owner, witnesses=witness)
+        assert len(durable) == 1
+        assert not bool(durable.ltm_settled[0])
+        before_bias = critic.bias[store_idx].detach().clone()
+        before_pi = critic.cost_pi[store_idx].detach().clone()
+        before_sigma = critic.cost_sigma[store_idx].detach().clone()
+        yes = torch.ones(1, dtype=torch.bool)
+        no = torch.zeros(1, dtype=torch.bool)
+        with owner.mtm.resident_ideas(model):
+            working = model.symbolSpace.ltm_store
+            names, bank, state = stage_recall(durable, working, owner, None, 1)
+            initial = state[1][0]
+            tree, _ = C.deposit(C.empty(1, 2, durable.nDim), point[None], yes)
+            _, hit, _, _, state = C.remember(tree, bank, state, no, no, recall=yes)
+            assert hit.all()
+            settle_recall(durable, owner.mtm.idea_cache, names, initial, state)
+        assert bool(durable.ltm_settled[0])
+        changed = (not torch.equal(critic.bias[store_idx], before_bias)
+                   or not torch.equal(critic.cost_pi[store_idx], before_pi)
+                   or not torch.equal(critic.cost_sigma[store_idx], before_sigma))
+        assert changed
     finally:
         model.End()
         DebugTrace.close_round_csv()

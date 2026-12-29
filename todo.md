@@ -106,6 +106,7 @@ Standing rules:
   - `bin/PrependedSymbols.py:461-494`
   - `bin/Comprehension.py:287, 334`
   - `bin/SentenceField.py:331`
+- **Deferred MTM activity modifiers (`remember` and `forget`, Alec, 2026-12-29).** Disabled across training and evaluation while `store` and `recall` are stabilized and credit-linked; revisit later as an optional MTM-only upweight/downweight dual once `store`/`recall` qualify.
 
 ### Done
 
