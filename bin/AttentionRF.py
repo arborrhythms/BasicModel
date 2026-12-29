@@ -422,10 +422,12 @@ class SummitHeads(Downward):
     def encode(self, idea, order):
         return torch.cat(((idea + 1.) * .5, order[..., None] / max(1, self.orders-1)), -1).flatten(1)
 
-    def read(self, hidden, current, basis, *, previous=None, beta=.1, alpha=0.):
+    def read(self, hidden, current, basis, *, previous=None, beta=.1, alpha=0., separate=False):
         with torch.autocast(hidden.device.type, enabled=False):
             idea, order = self.emit(hidden)
-            focus = self.project(idea, order, basis)
+            focus = self.project_heads(idea, order, basis)
+            if not separate:
+                focus = focus.amax(1)
             if self.heads > 1 and previous is not None:
                 # Contact is local to a head. The next request cannot
                 # condition its own evidence or another head's read.

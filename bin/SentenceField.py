@@ -517,6 +517,10 @@ def select_fields(fields, winners):
     from Understanding import MotorCortex
     retained = {}
     if kind is MotorCortex:
+        if all(field.motor_values is not None for field in fields):
+            retained['motor_values'] = select_streams(
+                [F.pad(f.motor_values[:, :width], (0, 0, 0, max(0, width - f.motor_values.size(1))))
+                 for f in fields], winners)
         rows = max(field.motor_activity.shape[0] for field in fields)
         activities = [F.pad(field.motor_activity.transpose(0, 1)[:, :, :width],
                             (0, width - min(width, field.motor_activity.shape[2]),

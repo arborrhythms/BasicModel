@@ -767,8 +767,8 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
         held = prediction
         value = field.evidence
     elif is_motor:
-        # Dequeue already performed the conceptual inverse. Act supplies the
-        # basic percepts directly to the shared spelling and placement decoder.
+        # The output boundary has resolved the accumulated motor points
+        # against the shared spelling and placement inventory.
         activity = field.motor_activity
         held = F.pad(activity, (0, 0, 0, 0, 0, len(rows) - activity.shape[0]))
         value = field.evidence
@@ -995,6 +995,9 @@ def reverse(model, sub, field, *, _core_fn=None):
     if getattr(field, 'said', None) is not None:
         radix = model.perceptualSpace.percept_store
         radix.activity_decoder.sync(radix.inverse_table)
+    if getattr(field, 'motor_values', None) is not None:
+        from MotorCortex import decode
+        field = field.with_changes(motor_activity=decode(model._concept_owner(), field))
     prediction = getattr(model, '_opening_prediction', None)
     if _core_fn is None:
         return _reverse_core(model, sub, field, prediction=prediction)

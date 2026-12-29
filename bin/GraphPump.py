@@ -179,24 +179,9 @@ def attend(current, focus, selected, b, alpha=0., mode='rational'):
 
 
 def output(canvas, junctions, capacity):
-    """Accept a motor junction write and return only this pump's feedback."""
-    from MotorCortex import sum_stroke
-    from Meaning import require_sentence_tensor
-    ids, activity, where, pressure = junctions
-    # An address with no strength is a stroke of zeros: silence, said.
-    valid = ids >= 0
-    strength = torch.where(valid, activity, 0.).clamp_min(0.)
-    drive = torch.where(valid.any(1), pressure, 0.)
-    write = drive > 0
-    old_ids, _, addresses, count = canvas
-    same = (old_ids >= 0).any(-1) & (addresses == where[:, None]).all(-1)
-    room = same.any(1) | (count < old_ids.size(1))
-    require_sentence_tensor(~write | room, 'motor junction exceeds canvas capacity',
-                            OverflowError, streams=True)
-    accepted = write & room
-    stroke = (torch.where(valid, ids, -1)[:, None], strength[:, None], where[:, None])
-    canvas = sum_stroke(canvas, stroke, torch.where(room, drive, 0.))
-    return canvas, junctions._replace(activity=strength).feedback(accepted, capacity)
+    """Only the motor cortex commits a Summit command."""
+    from MotorCortex import write
+    return write(canvas, junctions)
 
 
 class Ascent(NamedTuple):
@@ -286,6 +271,10 @@ def highlight(tick, emphasis, geometry, issuing, *, heads=None, mtm_tree=None):
 
 
 def summon(field, focus, geometry, issuing, *, tree=None):
+    # Preserve each order-weighted head until the descent boundary. A
+    # positive command cannot cancel another head's negative evidence.
+    if focus.ndim == 4:
+        focus = focus.amax(1)
     request = (geometry.expand_rows(focus.transpose(0, 1).to(field), len(field))
                if tree is None else tree.descend(focus.to(field), geometry, len(field)))
     named = issuing & (request > 0).any((0, 2))
@@ -355,7 +344,6 @@ def act(reader, inputs, tree, buffer, encoded, acting, live, active):
     if buffer.painted is None or not s.has_act:
         return buffer, inputs.current.new_zeros(len(active), WHERE_WIRES + 2), None
     articulation = reader._articulation(inputs, live)
-    capacity = s.owner.basic_percepts.capacity
     from LocalLearning import local
     session = local(s.motor_network)
     witness = session is not None and session.only is None
@@ -366,9 +354,10 @@ def act(reader, inputs, tree, buffer, encoded, acting, live, active):
         last = (inputs.history.occurrences.turn - 1).clamp_min(0).reshape(1)
         acquired = inputs.history.decisions['pushed'].index_select(0, last)[0]
     result = s.motor_network.junctions(encoded, tree, buffer.painted, acting * active,
-                                       articulation, s.motor_text_grid, capacity, witness=witness, summit=summit, acquired=acquired)
+                                       articulation, s.motor_text_grid, witness=witness,
+                                       summit=summit, acquired=acquired)
     junctions = result[0] if witness else result
-    canvas, feedback = output(buffer.painted, junctions, capacity)
+    canvas, feedback = output(buffer.painted, junctions, buffer.painted[0].size(1))
     trace = None
     if witness:
         _, code, query, displacement = result
@@ -379,7 +368,7 @@ def act(reader, inputs, tree, buffer, encoded, acting, live, active):
             trace = stroke_residual(s.motor_network, code, feedback, query, displacement).square().mean(1)
         else:
             motor = s.motor_network
-            target = torch.nn.functional.normalize(code[:, :query.size(1)].float(), dim=1)
+            target = torch.nn.functional.normalize(code.float(), dim=1)
             residual = feedback[:, :-2] - displacement * motor.where_scale - motor.where_bias
             # No per-tick loss. Fold the accepted stroke witnesses into
             # one sufficient statistic for the complete canvas.
@@ -399,6 +388,9 @@ def intent(tick):
     highlight = tick.highlighted
     if highlight is not None:
         source, changed = highlight
+    summit = highlight is not None and getattr(getattr(s, 'attention_network', None), 'cortex', None) is not None
+    if summit:
+        command = torch.where(changed[None, :, None, None], source, 0.)
     if ('visualize' in enabled or 'extend' in enabled) and previous_stm is not None:
         from IntensionProcess import present_stm_root
         root = present_stm_root(owner, previous_stm, before.current,
@@ -413,13 +405,19 @@ def intent(tick):
             empty = source.abs().amax((0, 2, 3)) == 0
             use_root = use_root | (empty & (tree == names.index('extend')))
         rooted = use_root & (STMChunks.root(previous_stm) >= 0)
+        if summit:
+            root = torch.maximum(root, command)
         source = torch.where(rooted[None, :, None, None], root, source)
-        if highlight is not None:
+        if highlight is not None and not summit:
             changed = changed & ~rooted
     if tick.query is not None:
         query = tick.query
-        source = torch.where(query.active[None, :, None, None],
-                             query.source.transpose(0, 1).unsqueeze(2).to(source), source)
+        requested = query.source.transpose(0, 1).unsqueeze(2).to(source)
+        if summit and 'imagine' in enabled:
+            imagining = tree == names.index('imagine')
+            requested = torch.where(imagining[None, :, None, None],
+                                    torch.maximum(requested, command), requested)
+        source = torch.where(query.active[None, :, None, None], requested, source)
     if highlight is not None:
         tick = tick._replace(highlighted=(source, changed))
     return tick._replace(source=torch.where(active[None, :, None, None], source, 0.), seed=source)
@@ -734,8 +732,7 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
 
 
 def blank_segments(canvas, segments):
-    return tuple(x.new_full((len(x), segments, *x.shape[1:]), -1 if i == 0 else 0)
-                 for i, x in enumerate(canvas))
+    return tuple(x.new_zeros((len(x), segments, *x.shape[1:])) for x in canvas)
 
 
 def seal(archive, canvas, segment, finished):
@@ -755,7 +752,7 @@ def collect(archive):
         source = values.flatten(1, 2)
         wide = source.new_full((len(source), source.size(1) + 1, source.size(2)), fill)
         return wide.scatter(1, index[..., None].expand_as(source), source)[:, :-1]
-    return pack(archive[0], -1), pack(archive[1], 0.), pack(archive[2], 0.), counts.sum(1)
+    return pack(archive[0], 0.), pack(archive[1], 0.), pack(archive[2], 0.), counts.sum(1)
 
 
 class Leaf(NamedTuple):

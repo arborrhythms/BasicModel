@@ -156,18 +156,15 @@ def width(operators):
 
 
 class MotorJunctions(NamedTuple):
-    """Bottom motor activity addressed in the native basic percept inventory."""
-    ids: torch.Tensor
-    activity: torch.Tensor
+    """A single opaque post-symbolic command."""
+    value: torch.Tensor
+    gain: torch.Tensor
     where: torch.Tensor
     pressure: torch.Tensor
 
-    def feedback(self, accepted, capacity):
-        """Feed back the place, strongest articulated row and emitted strength."""
-        peak, at = self.activity.max(1, keepdim=True)
-        address = self.ids.gather(1, at)
-        strength = (peak * self.pressure[:, None]).clamp(0., 1.)
-        signal = torch.cat((self.where, (address + 1).to(strength) / max(1, capacity), strength), 1)
+    def feedback(self, accepted):
+        strength = self.gain * self.pressure[:, None]
+        signal = torch.cat((self.where, self.pressure[:, None], strength), 1)
         return torch.where(accepted[:, None], signal, 0.).detach()
 
 

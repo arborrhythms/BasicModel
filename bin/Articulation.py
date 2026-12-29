@@ -53,16 +53,36 @@ class Articulation(NamedTuple):
     live: torch.Tensor
     sensory: torch.Tensor
     seats: torch.Tensor | None = None
+    values: torch.Tensor | None = None
+
+    regions: torch.Tensor | None = None
+
+    def bind(self, points):
+        return self._replace(values=points[self.percepts[..., 0].clamp_min(0)])
 
     def with_reading(self, accepted):
-        return Articulation(self.symbols, self.percepts, self.scores,
-                            self.live & (accepted | self.sensory), self.sensory, self.seats)
+        return self._replace(live=self.live & (accepted | self.sensory))
+
+    def focused(self, tree, code):
+        """Find the admitted motor form of the focused STM occurrence.
+
+        A bound lexical command applies only to its own complete occurrence.
+        Other points, including unlocated concepts, retain their whole code.
+        """
+        from Memory import STMChunks as C
+        slot = C.at(tree)
+        if self.regions is None:
+            match = (self.values == code[:, None]).all(-1)
+        else:
+            region = C.gather(tree[C.REGION], slot.clamp_min(0))
+            match = (self.regions == region[:, None]).all(-1) & (region[:, 1:] > region[:, :1])
+        return match & self.live & (slot >= 0)[:, None]
 
     def pressure(self, painted):
         # A realized stroke spends evidence for its own addresses only.
         # An unrelated stroke cannot exhaust a different candidate.
         addresses, amounts = painted[:2]
-        overlap = addresses[:, None] == self.percepts[..., 0, None, None]
+        overlap = (addresses[:, None] == self.values[:, :, None]).all(-1, keepdim=True)
         used = (overlap * amounts[:, None].detach()).flatten(2).amax(-1)
         score = self.scores.detach().tanh()
         # Compare the stroke with its own drive. A weak but complete
@@ -203,6 +223,12 @@ class Temporal(NamedTuple):
     wanted: torch.Tensor | None = None
     #: ``[capacity]``: the bytes each percept spells.
     widths: torch.Tensor | None = None
+    points: torch.Tensor | None = None
+    values: torch.Tensor | None = None
+
+    def bind(self, points):
+        lexical = None if self.lexical is None else self.lexical.bind(points)
+        return self._replace(points=points, lexical=lexical, values=points[self.percepts.squeeze(-1).clamp_min(0)])
 
     @classmethod
     def project(cls, weights, current, previous, rows, live, containment=None):
@@ -268,41 +294,23 @@ class Temporal(NamedTuple):
         from Memory import STMChunks as C
         slot = C.at(tree)
         at = slot.clamp_min(0)
-        held = C.gather(tree[C.PERCEPTS], at)
-        present = (C.gather(tree[C.PERCEPT_ACTIVITY], at) > 0) & (held >= 0) & (slot >= 0)[:, None]
-        match = ((self.lexical.percepts[..., :1] == held[:, None]) & present[:, None]).any(-1)
+        from MotorCortex import motor_root
+        code = motor_root(tree, at)
+        match = self.lexical.focused(tree, code)
         return (match & declined).any(-1) & ~(match & self.lexical.live & ~declined).any(-1)
-
-    def unsaid(self, tree):
-        """The percept ``[B]`` of the word ``act`` holds and the motor has
-        learned not to say (``-1``: none). An act on it puts out zeros at
-        the word's place: silence is an output, not the lack of one."""
-        from Memory import STMChunks as C
-        slot = C.at(tree)
-        at = slot.clamp_min(0)
-        row = C.gather(tree[C.PERCEPTS], at)[:, 0]
-        power = C.gather(tree[C.PERCEPT_ACTIVITY], at)[:, 0]
-        ready = (slot >= 0) & (row >= 0) & (power > 0)
-        return torch.where(ready & self.live[:, 0] & ~self.current_drive(), row, -1)
 
     def end(self, canvas):
         """The byte after the strokes painted ``[B]``: an answer is written on
         its own canvas, whatever the places of its words in the input."""
-        ids = canvas[0]
-        spelled = torch.where(ids >= 0, self.widths[ids.clamp_min(0)], 0)
-        # A stroke has one address. A weak competing spelling must not
-        # reserve extra bytes beyond the word actually spoken.
-        winner = canvas[1].masked_fill(ids < 0, -1).argmax(-1, keepdim=True)
-        return spelled.gather(-1, winner).squeeze(-1).sum(-1)
+        from MotorCortex import match_points
+        rows = match_points(canvas[0], self.points)
+        occupied = torch.arange(rows.size(1), device=rows.device) < canvas[3][:, None]
+        return torch.where(occupied, self.widths[rows], 0).sum(1)
 
     def from_tree(self, tree):
-        """The last accepted concept supplies the percept of the present."""
+        """Arbitrate the whole accepted STM point and the delayed motor command."""
         from Memory import STMChunks as C
-        slot = C.at(tree)
-        at = slot.clamp_min(0)
-        row = C.gather(tree[C.PERCEPTS], at)[:, 0]
-        power = C.gather(tree[C.PERCEPT_ACTIVITY], at)[:, 0]
-        ready = (slot >= 0) & (row >= 0) & (power > 0)
+        ready = C.at(tree) >= 0
         # Coincident sources must not paint the entire prior stimulus over
         # every current constituent. Arbitrate the two learned drives once.
         current = self.current_drive()
@@ -312,8 +320,7 @@ class Temporal(NamedTuple):
         if self.lexical is not None and self.wanted is not None:
             now = now & ~self.holds_declined(tree, self.declined())
         valid = torch.stack((now, self.live[:, 1] & ~current), -1)
-        ids = torch.stack((row, self.percepts[:, 1, 0]), 1)
-        return self._replace(percepts=ids[..., None], live=valid)
+        return self._replace(live=valid)
 
     def activity(self, broad):
         if self.lexical is not None:
@@ -395,6 +402,11 @@ class Temporal(NamedTuple):
         # canvas so an unissued response can still learn.
         ids, labels, valid = self.percepts.squeeze(-1), positive, self.live
         if painted is not None:
+            if self.points is not None:
+                from MotorCortex import match_points
+                rows = match_points(painted[0], self.points)
+                occupied = torch.arange(rows.size(1), device=rows.device) < painted[3][:, None]
+                painted = (rows.masked_fill(~occupied, -1)[..., None], painted[1])
             written = painted[0].flatten(1)
             occupied = written >= 0
             valid = torch.cat((valid & ~occupied.any(1, keepdim=True), occupied), 1)
@@ -442,6 +454,10 @@ class PackedTemporal(NamedTuple):
     frames: torch.Tensor
     priors: torch.Tensor
 
+    def bind(self, points):
+        lexical = None if self.lexical is None else self.lexical.bind(points)
+        return self._replace(projections=tuple(p.bind(points) for p in self.projections), lexical=lexical)
+
     def keep(self, owner, completed):
         """Publish the last consumed opening, never the concatenated page."""
         lane = torch.arange(len(completed), device=completed.device)
@@ -464,7 +480,8 @@ class PackedTemporal(NamedTuple):
         wanted = (None if lexical is None else
                   (lexical.scores.detach().masked_fill(~lexical.live | lexical.sensory, -1.) > 0).any(-1))
         return Temporal(take('percepts'), take('scores'), take('live'), lexical,
-                        take('context'), wanted, self.projections[0].widths)
+                        take('context'), wanted, self.projections[0].widths, self.projections[0].points,
+                        take('values') if self.projections[0].values is not None else None)
 
 
 def packed_temporal(model, bank, live, own, scope, plan, lexical):

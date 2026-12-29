@@ -664,7 +664,7 @@ class Attention(nn.Module):
                     from Proprioception import SEATS
                     previous = seats[:, SEATS:SEATS + net.field_width]
                 contact, emphasis, heads = net.downward.read(
-                    hidden, field.transpose(0, 1), walk._downward_basis, previous=previous,
+                    hidden, field.transpose(0, 1), walk._downward_basis, previous=previous, separate=True,
                     beta=walk.model.expectation_beta, alpha=float(getattr(walk.model, 'attention_alpha', 0.0)))
                 highlight = (heads, emphasis)
             else:

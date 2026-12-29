@@ -15,7 +15,7 @@ def test_blink_and_rollover_have_distinct_ownership():
     ids = torch.tensor([[2], [1]])
     strength = torch.ones(2, 1)
     unit = torch.tensor([0, 1])
-    painted = (ids, strength, strength, unit)
+    painted = (ids.float(), strength, strength, unit)
     held = AttendBuffer(unit, ids, strength, {'index': unit}, painted, strength, surface)
     mask = torch.tensor([True, False])
     cleared = held.blink(mask)
@@ -24,7 +24,7 @@ def test_blink_and_rollover_have_distinct_ownership():
         assert not new[0].any() and torch.equal(new[1], old[1])
     reset = Attends._reset_lane_buffer(held, mask)
     assert reset.unit.tolist() == [-1, 1]
-    assert reset.painted[0].tolist() == [[-1], [1]]
+    assert reset.painted[0].tolist() == [[0.], [1.]]
     torch.testing.assert_close(reset.surface, cleared.surface, rtol=0, atol=0)
 
 
