@@ -768,6 +768,33 @@ class STMChunks:
                 (count + new.sum(-1)).clamp_max(columns))
 
     @staticmethod
+    def most_active_root(state):
+        """``[B]``: each row's held vine root with highest ``RECENCY`` (newest tie-break), or ``-1``."""
+        stack = STMChunks.positions(state)
+        C = stack.shape[1]
+        on_vine = stack >= 0
+        rec = state[STMChunks.RECENCY].masked_fill(~on_vine, float('-inf'))
+        max_rec = rec.amax(dim=-1, keepdim=True)
+        is_max = on_vine & (state[STMChunks.RECENCY] >= max_rec)
+        # Smaller stack position is newer (position 0 is the end).
+        tie_stack = torch.where(is_max, stack, C + 1)
+        return torch.where(on_vine.any(-1), tie_stack.argmin(dim=-1), -1)
+
+    @staticmethod
+    def activate(state, slot, gate, decay: float = 0.125):
+        """Unified enqueue/activate transition: decay all held activations on
+        gated rows and set ``slot``'s ``RECENCY`` to ``1.0`` without moving slots."""
+        if len(state) <= STMChunks.RECENCY:
+            return state
+        g = gate.reshape(-1).bool() & (slot >= 0)
+        state = STMChunks.tick_decay(state, g, decay=decay)
+        rec = state[STMChunks.RECENCY]
+        result = list(state)
+        result[STMChunks.RECENCY] = STMChunks.write(
+            rec, slot.clamp_min(0), torch.ones_like(rec[:, 0]), g)
+        return tuple(result)
+
+    @staticmethod
     def dequeue(state, gate):
         """Each gated row's root, the oldest entry, is removed with what is
         under it: ``dequeue`` compiles/retires it, ``act`` and ``apply`` remove it

@@ -208,15 +208,15 @@ def test_done_without_act_leaves_motor_output_empty(tmp_path, monkeypatch):
 
 
 def test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing(tmp_path, monkeypatch):
-    trees = read(tmp_path, monkeypatch, ['dequeue'])
+    trees = read(tmp_path, monkeypatch, ['activate'])
     before, after = trees[-2], trees[-1]
     order = leaves(before)
-    # The rounds supplied after the reading are the dequeue and the done.
+    # ``activate`` keeps every STM tree in place and boosts the focused slot to 1.0.
     assert len(order) == kept(trees, 2)
-    assert leaves(after) == order[1:]
-    assert int(C.root(after)[0]) == order[1]
-    # Drop does not use the entry (Alec, 2026-12-08: "Drop will not use
-    # it"): nothing is emitted to MotorCortex.
+    assert leaves(after) == order
+    assert int(C.root(after)[0]) == order[0]
+    assert float(after[C.RECENCY][0, int(C.most_active_root(after)[0])]) == pytest.approx(1.0)
+    # Activation does not emit to MotorCortex.
     assert filled(painted[-1]) == []
     length, _ = answers[-1]
     assert int(length[0]) == 0
@@ -283,7 +283,7 @@ def test_act_is_offered_on_empty_stm_while_motor_cortex_has_room(tmp_path, monke
     # offer). The pump's motor says the leaf the tree holds, and an emptied
     # tree holds none: the act is taken and nothing is painted. The Summit's
     # stroke stands beside the grammar's choice and takes no round of it.
-    trees = read(tmp_path, monkeypatch, ['dequeue*', 'act'])
+    trees = read(tmp_path, monkeypatch, ['apply*', 'act'])
     assert leaves(trees[-1]) == []
     assert max(len(leaves(tree)) for tree in trees) >= UNITS
     assert int(buffers[-1].painted[3][0]) < buffers[-1].painted[0].shape[1]
@@ -308,9 +308,9 @@ def test_act_is_not_offered_when_motor_cortex_canvas_is_full(tmp_path, monkeypat
 
 
 def test_dequeue_is_not_offered_on_an_empty_tree(tmp_path, monkeypatch):
-    # Dequeue while it is offered, then once more.
-    with pytest.raises(AssertionError, match='dequeue'):
-        read(tmp_path, monkeypatch, ['dequeue*', 'dequeue'])
+    # Empty STM with ``apply``, then try ``activate``.
+    with pytest.raises(AssertionError, match='activate'):
+        read(tmp_path, monkeypatch, ['apply*', 'activate'])
     # It was offered down to the last leaf and refused on the empty tree.
     counts = [len(leaves(tree)) for tree in held]
     emptied = counts[len(counts) - 1 - counts[::-1].index(max(counts)):]
@@ -414,7 +414,7 @@ def read_known_roots(tmp_path, monkeypatch, after):
 
 
 def test_dequeue_advances_which_entry_is_visualized(tmp_path, monkeypatch):
-    trees = read_known_roots(tmp_path, monkeypatch, ['visualize', 'dequeue', 'visualize'])
+    trees = read_known_roots(tmp_path, monkeypatch, ['visualize', 'apply', 'visualize'])
     # ``trees[i]`` and ``buffers[i]`` are what round i's choice read; the
     # last four rounds chose visualize, dequeue, visualize and done.
     before, held, advanced, after = trees[-4:]
@@ -430,7 +430,7 @@ def test_dequeue_advances_which_entry_is_visualized(tmp_path, monkeypatch):
 def test_the_loop_holds_no_retain_drop_push_think_or_next(tmp_path, monkeypatch):
     from Language import OperatorControl
     assert OperatorControl.TREE_OPERATORS == (
-        'act', 'dequeue', 'apply', 'conceptualize', 'visualize',
+        'act', 'activate', 'apply', 'conceptualize', 'visualize',
         'parts', 'wholes', 'cognize', 'extend', 'intend',
         'intersection', 'union', 'nothing', 'everything', 'remember',
         'imagine', 'noun', 'verb',

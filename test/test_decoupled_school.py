@@ -484,12 +484,12 @@ def test_school_failed_extension_keeps_certified_student(tmp_path, monkeypatch):
                 for stage, test in suites.items()}
     monkeypatch.setattr(Assessment, 'qualify_suites', qualify)
     report = Teacher.school(config, tmp_path/'school',
-        stages=['s1_dequeue', 's1_remember'], epochs=1, count=8)
+        stages=['s1_activate', 's1_remember'], epochs=1, count=8)
     assert report['achieved_age'] == .54
     assert report['certified_checkpoint'] == report['stages'][0]['checkpoint']
     assert not report['stages'][1]['retention'][0]['qualified']
     menu = ET.parse(report['config']).findtext('SymbolSpace/language/rulesAvailable')
-    assert set(menu.split()) == set(Assessment.stage_operators('s1_dequeue'))
+    assert set(menu.split()) == set(Assessment.stage_operators('s1_activate'))
 
 
 def test_packed_delay_publishes_consumed_frames_and_respects_episode_boundary():
@@ -794,7 +794,7 @@ def test_living_student_applies_xml_menu_and_data_without_replacing_parameters(t
         menu = language.find('rulesAvailable')
         if menu is None:
             menu = ET.SubElement(language, 'rulesAvailable')
-        for stage in ('s1_dequeue', 'one word'):
+        for stage in ('s1_activate', 'one word'):
             datasets = Assessment.emit_stage_xml(stage, tmp_path/stage, count=2)
             path.text = str(datasets['train'])
             menu.text = ' '.join(Assessment.stage_operators(stage))

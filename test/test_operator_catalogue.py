@@ -416,7 +416,7 @@ LINKED_BEHAVIOR = {
     'infer inferBackward': 'test_backward_writes_unknown_question_then_forward_uses_filled_premise',
     'intuit': 'test_intuit_deposits_its_intuited_basic_block_then_closes',
     'look': 'test_8_the_request_is_formed_only_for_the_rows_that_look',
-    'dequeue': 'test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail',
+    'activate': 'test_live_basic_model_loop_dequeue_compile_decay_and_bind_tail',
     'apply': 'test_apply_presents_the_oldest_entry_and_removes_it',
     'conceptualize visualize': 'test_conceptualize_then_visualize_uses_one_sigma_and_preserves_other_rows',
     'parts wholes cognize': 'test_field_directions_and_one_pump_delay',

@@ -1910,7 +1910,44 @@ class Attends:
                     self.model, state.chooser, rule, column, grammar, inputs)
                 pushing = pushing & ~STMChunks.held(grammar[2][0]).all(-1) & (missed == 0)
                 grammar = WffRound.spill(grammar, pushing)
+            # Unified enqueue/activate: when ``activate`` is open, held STM roots
+            # compete on the same attention step as the sensory peak. The winner
+            # gets RECENCY=1.0 while all previously held activations decay; no
+            # slot moves and no tree is dropped.
+            stm_pre = grammar[2][0]
+            prev_depth = stm_pre[STMChunks.DEPTH] if stm_pre is not None else None
+            stm_wins = torch.zeros_like(active)
+            best_stm_slot = torch.full_like(active, -1, dtype=torch.long)
+            if ('activate' in enabled_tree and stm_pre is not None
+                    and len(stm_pre) > STMChunks.RECENCY):
+                activate_idx = self.model.attention.control.TREE_OPERATORS.index('activate')
+                vine_pre = STMChunks.vine(stm_pre)
+                held_root = vine_pre >= 0
+                safe_vine = vine_pre.clamp_min(0)
+                root_vecs = stm_pre[STMChunks.BUFFER].gather(
+                    1, safe_vine[..., None].expand(-1, -1, stm_pre[STMChunks.BUFFER].size(-1)))
+                cue_norm = F.normalize(leaf.codes.detach().float(), dim=-1, eps=1e-6)
+                root_norm = F.normalize(root_vecs.detach().float(), dim=-1, eps=1e-6)
+                stm_scores = (root_norm * cue_norm[:, None, :]).sum(-1).masked_fill(~held_root, -1.0)
+                _, best_stm_pos = stm_scores.max(-1)
+                best_stm_slot = vine_pre.gather(1, best_stm_pos[:, None])[:, 0]
+                stm_wins = active & held_root.any(-1) & (tree == activate_idx)
+                pushing = pushing & ~stm_wins
+            if stm_pre is not None and len(stm_pre) > STMChunks.RECENCY:
+                stm_decayed = STMChunks.tick_decay(stm_pre, pushing)
+                grammar = (*grammar[:2], (stm_decayed, *grammar[2][1:]), *grammar[3:])
             grammar, pushing = GraphPump.enqueue(self, leaf, peak, pushing, grammar, arrive[1])
+            stm_post = grammar[2][0]
+            if stm_post is not None and len(stm_post) > STMChunks.RECENCY and prev_depth is not None:
+                enqueued_depth = stm_post[STMChunks.DEPTH]
+                new_pos = (enqueued_depth - 1).clamp_min(0)[:, None]
+                new_slot = STMChunks.vine(stm_post).gather(1, new_pos)[:, 0]
+                grew = pushing & (enqueued_depth > prev_depth) & (new_slot >= 0)
+                rec_post = STMChunks.write(
+                    stm_post[STMChunks.RECENCY], new_slot.clamp_min(0),
+                    torch.ones_like(stm_post[STMChunks.RECENCY][:, 0]), grew)
+                stm_post = (*stm_post[:STMChunks.RECENCY], rec_post, *stm_post[STMChunks.RECENCY + 1:])
+                grammar = (*grammar[:2], (stm_post, *grammar[2][1:]), *grammar[3:])
             word = torch.where(pushing, peak.place, -1)
             if peak.occurrence is None:
                 from Proprioception import where_after
@@ -2011,10 +2048,12 @@ class Attends:
                 order_cost = order_charge(stm, priced, control.order_pressure)
             if stm is not None:
                 rooted = STMChunks.root(stm) >= 0
-                # ``apply`` uses and pops the STM root; ``dequeue`` transfers the head concept back to cognition.
-                need_apply_deq = ({'apply', 'dequeue'} & enabled_tree) and (
-                    active_trees is None or names.index('apply') in active_trees or names.index('dequeue') in active_trees)
-                leaving = rooted & ((tree == names.index('apply')) | (tree == names.index('dequeue'))) if need_apply_deq else None
+                # ``apply`` uses and pops the STM root; ``activate`` boosts a held
+                # STM slot's activation to 1.0 (decaying others) and projects it to
+                # cognition without dropping any tree or moving slots.
+                need_apply_act = ({'apply', 'activate'} & enabled_tree) and (
+                    active_trees is None or names.index('apply') in active_trees or names.index('activate') in active_trees)
+                leaving = rooted & (tree == names.index('apply')) if need_apply_act else None
                 for name in self.model.attention.control.FIELD_OPERATORS:
                     if name not in enabled_tree:
                         continue
@@ -2032,11 +2071,13 @@ class Attends:
                     inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(merged))
                     if name == 'blink':
                         buffer = buffer.blink(selected)
-                if need_apply_deq:
+                if need_apply_act:
                     applying = (tree == names.index('apply')) & rooted
-                    dequeuing = (tree == names.index('dequeue')) & rooted
-                    activating = applying | dequeuing
-                    root_slot = STMChunks.root(stm).clamp_min(0)
+                    activating_stm = (tree == names.index('activate')) & rooted
+                    activating = applying | activating_stm
+                    fallback_slot = STMChunks.root(stm).clamp_min(0)
+                    target_slot = torch.where(stm_wins & (best_stm_slot >= 0), best_stm_slot, fallback_slot).clamp_min(0)
+                    root_slot = torch.where(activating_stm, target_slot, fallback_slot)
                     root_row = STMChunks.parse_read(stm[STMChunks.ROWS], root_slot)
                     root_vec = STMChunks.parse_read(stm[STMChunks.BUFFER], root_slot)
                     root_order = STMChunks.parse_read(STMChunks.orders(stm), root_slot)
@@ -2053,7 +2094,7 @@ class Attends:
                     ).to(inputs.current)
                     V_cur = inputs.current.shape[1]
                     known_base = (root_row >= 0) & (root_row < V_cur) & ((root_named > 0) | (root_left < 0))
-                    direct_gate = dequeuing & known_base
+                    direct_gate = activating_stm & known_base
                     v_idx = torch.arange(V_cur, device=inputs.current.device)[None, :, None]
                     sym_mask = direct_gate[:, None, None] & (
                         v_idx == root_row.clamp(0, max(0, V_cur - 1))[:, None, None]
@@ -2074,8 +2115,10 @@ class Attends:
                         )
                         pool_carry = (*allocated, *pool_carry[5:])
                     else:
-                        composed_deq = dequeuing & ~known_base
+                        composed_deq = activating_stm & ~known_base
                         inputs, buffer = self._field_step('apply', composed_deq, stm, inputs, buffer)
+                    if len(stm) > STMChunks.RECENCY:
+                        stm = STMChunks.activate(stm, target_slot, activating_stm)
                     stm = STMChunks.dequeue(stm, leaving)
                 surprise_threshold = float(getattr(self.model, 'surprise_remember_threshold', 1.0))
                 need_remember = (rem_carry is not None and (
@@ -3304,7 +3347,7 @@ class Attends:
         if held_stack is not None and language is not None and chooser._tree_menu_columns.numel():
             runs = language.tree_runs()
             ready = dict(
-                dequeue=rooted,
+                activate=rooted,
                 apply=rooted,
                 act=has_motor_room,
                 conceptualize=(buffer.percepts >= 0).any(-1),
@@ -3459,11 +3502,9 @@ class Attends:
                         held_stack[STMChunks.BLOCK_ENDS])
                     rules = torch.cat((rules[:, :chooser.r_reduce] & allowed[:, 0],
                                        rules[:, chooser.r_reduce:]), -1)
-                # Dequeue and legacy apply
-                # must never discard unfinished operands.
+                # Legacy apply must never discard unfinished operands.
                 tree_open = tree_open.clone()
-                for name in ('dequeue', 'apply'):
-                    tree_open[:, language.TREE_OPERATORS.index(name)] = False
+                tree_open[:, language.TREE_OPERATORS.index('apply')] = False
                 learned = False
         if summit is not None:
             # Preserve stable menu addresses for replay. The grammar cannot

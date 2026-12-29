@@ -573,7 +573,7 @@ def grounded_not_examples(split, seed, count):
 
 
 SYSTEM1_STAGES = tuple('s1_' + name for name in (
-    'dequeue', 'remember', 'recall', 'conceptualize', 'visualize', 'imagine',
+    'activate', 'remember', 'recall', 'conceptualize', 'visualize', 'imagine',
     'sign', 'implies', 'act', 'noun', 'nothing', 'everything', 'measure',
     'intersection', 'union', 'complement', 'overlap', 'underlap', 'connected',
     'boundary', 'conjunction'))
@@ -597,9 +597,8 @@ def system1_case(stage, x, y, variant, cast):
     u = (x // 16) * 16 + x % 13
     p, q = {(u, y)}, {(u + 1, y)}
     anchor = turn('', {(x, 4)})
-    if op == 'dequeue':
-        return Example(stage, turn('', p), a,
-                       context=(turn(a, p), turn(b, q)))
+    if op == 'activate':
+        return Example(stage, turn(a, p), a, context=(turn(a, p), turn(b, q)))
     if op == 'remember':
         return Example(stage, turn('', p), a, context=(turn(a, p),))
     if op == 'recall':

@@ -12105,7 +12105,7 @@ class OperatorControl(nn.Module):
     # The compose loop's two operators: ``look`` (one look) and ``done``
     # (the sentence closes). Every model holds both.
     LOOK_OPERATORS = ('look', 'done')
-    OPERATOR_ALIASES = {'close': 'done'}
+    OPERATOR_ALIASES = {'close': 'done', 'dequeue': 'activate'}
 
     @classmethod
     def _canonical_op(cls, name):
@@ -12130,7 +12130,7 @@ class OperatorControl(nn.Module):
     LATER_FIELD_OPERATORS = ('imagine', 'noun', 'verb')
     FIELD_OPERATORS = ('apply', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize', 'extend', 'intend',
                        'intersection', 'union', 'nothing', 'everything', *LATER_FIELD_OPERATORS)
-    TREE_OPERATORS = ('act', 'dequeue', *FIELD_OPERATORS[:-len(LATER_FIELD_OPERATORS)], 'remember',
+    TREE_OPERATORS = ('act', 'activate', *FIELD_OPERATORS[:-len(LATER_FIELD_OPERATORS)], 'remember',
                       *LATER_FIELD_OPERATORS)
     # ``enqueue`` puts the unit a row's last look took, what the percept
     # buffer holds, on its STM tree as a leaf (the grammar's arrival). Every
@@ -12300,7 +12300,7 @@ class OperatorControl(nn.Module):
                 kinds[i, NEED_PAIR if arity[name] >= 2 else NEED_END] = True
             if name in generate or name in self.generate_operators:
                 kinds[i, NEED_TREE] = True
-            if name in ('act', 'dequeue', 'apply', 'remember', 'understand'):
+            if name in ('act', 'activate', 'apply', 'remember', 'understand'):
                 kinds[i, NEED_END] = True
             if name == 'look' or name in kinds_of_fragments:
                 kinds[i, NEED_WORD] = True
@@ -12323,13 +12323,13 @@ class OperatorControl(nn.Module):
                 declare(i, LOOK_WRITES)
             if name == self.ENQUEUE_OPERATOR:
                 declare(i, PUSH_WRITES)
-            if name in ('act', 'apply', 'dequeue', 'remember', 'understand'):
+            if name in ('act', 'apply', 'activate', 'remember', 'understand'):
                 declare(i, TREE_WRITES)
             if name == 'visualize' or (name == 'imagine' and not self.sensory_field_enabled):
                 declare(i, LOOK_WRITES)
             elif name in self.FIELD_OPERATORS:
                 declare(i, (STORE_ACTIVATION,))
-            if name in ('act', 'dequeue', 'apply'):
+            if name in ('act', 'activate', 'apply'):
                 declare(i, (STORE_ACTIVATION,))
             if name in generate or name in self.generate_operators:
                 declare(i, GENERATE_WRITES)

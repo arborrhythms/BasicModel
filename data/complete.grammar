@@ -32,7 +32,7 @@
            Parts and wholes traverse the graph. Intersection and union combine fields.
            memoriesPerSentence defaults to one. Repeated roots and excess writes fail. -->
       <operator system="1">look</operator>
-      <operator system="1">dequeue</operator>
+      <operator system="1">activate</operator>
       <operator system="2">apply</operator>
       <operator system="1">conceptualize</operator>
       <operator system="1">visualize</operator>

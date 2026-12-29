@@ -37,7 +37,7 @@ def test_assessed_operators_open_at_their_earned_age(tmp_path, monkeypatch):
         assert set(names) <= held
 
         by_name = {name: age for age, name in order}
-        for name in ('dequeue', 'remember', 'recall', 'conceptualize', 'cognize',
+        for name in ('activate', 'remember', 'recall', 'conceptualize', 'cognize',
                      'visualize', 'imagine', 'sign', 'implies', 'act', 'noun', 'not'):
             assert by_name[name] < ANIMAL_COGNITION_AGE
         for name in ('interpret', 'symbolize', 'define', 'verb', 'bind', 'pending',
