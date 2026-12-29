@@ -296,7 +296,7 @@ def _training_keeps_a_clause_by_remember(model, monkeypatch, row, closed):
 
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize(('conversation', 'truth_model'),
-    [(conversation, 'look enqueue symbolize interpret conjunction remember') for conversation in (False, True)],
+    [(conversation, 'look symbolize interpret conjunction store') for conversation in (False, True)],
     indirect=['truth_model'], ids=['False', 'True'])
 def test_51_training_and_serving_keep_the_same_open_answer_and_different_authority(truth_model, monkeypatch, conversation):
     """Serving keeps each completed clause without authority. Training keeps

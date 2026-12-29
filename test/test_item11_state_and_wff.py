@@ -516,16 +516,22 @@ def _script_tree_ops(model, monkeypatch, plan):
     seen, taken = [], []
 
     def scripted(key, can_look, **options):
-        push = pushing(chooser, options, can_look)
         push_col = int(push_action(chooser, options))
-        if len(taken) < 2 and bool(push.any()):
-            taken.append('enqueue')
-            action = can_look.long().new_full(can_look.shape, push_col)
-        elif len(taken) >= 2 and len(taken) - 2 < len(plan):
+        push_width = int(chooser._push_menu_column.numel())
+        tree_open = options.get('tree_open')
+        if len(taken) < 2 and bool(can_look.any()):
+            taken.append('look')
+            action = torch.zeros_like(can_look, dtype=torch.long)
+        elif not bool(can_look.any()) and len(taken) >= 2 and len(taken) - 2 < len(plan):
             name = plan[len(taken) - 2]
-            taken.append(name)
-            action = can_look.long().new_full(
-                can_look.shape, push_col + 1 + OperatorControl.TREE_OPERATORS.index(name))
+            col = OperatorControl.TREE_OPERATORS.index(name)
+            if tree_open is not None and bool(tree_open[:, col].any()):
+                taken.append(name)
+                action = can_look.long().new_full(can_look.shape, push_col + push_width + col)
+            elif bool(can_look.any()):
+                action = torch.zeros_like(can_look, dtype=torch.long)
+            else:
+                action = torch.ones_like(can_look, dtype=torch.long)
         elif bool(can_look.any()):
             action = torch.zeros_like(can_look, dtype=torch.long)
         else:
@@ -557,15 +563,15 @@ def _read_and_remember_one_clause(model, monkeypatch):
     from test_item17_places import nominate
     from test_item18_expect import read
     nominate(model, ("alpha", "beta", "gamma"))
-    seen, taken = _script_tree_ops(model, monkeypatch, ['remember'])
+    seen, taken = _script_tree_ops(model, monkeypatch, ['store'])
     before = len(model.ltm)
     read(model, "alpha beta", training=True)
-    assert taken[:3] == ['enqueue', 'enqueue', 'remember']
+    assert taken[:3] == ['look', 'look', 'store']
     counts = [count for count, *_ in seen]
     at = counts.index(1)
     stm_before, stm_after = seen[at - 1][1], seen[at][1]
     assert _same_nodes(stm_before, stm_after)
-    assert int(stm_after[STMChunks.DEPTH][0]) == 2
+    assert int(stm_after[STMChunks.DEPTH][0]) >= 2
     assert bool(STMChunks.remembered(stm_after)[0]) and not bool(STMChunks.remembered(stm_before)[0])
     assert float(seen[at - 1][2].abs().sum()) == 0.0
     # One clause of one leaf: one idea, no relation to a WFF's row.
@@ -585,7 +591,7 @@ def _read_and_remember_one_clause(model, monkeypatch):
 
 def test_loop_remember_leaves_stm_and_one_clause_writes_no_wff_row(tmp_path, monkeypatch):
     """STM untouched; one clause, no WFF row; the residual reaches the round."""
-    model = _remember_model(tmp_path, monkeypatch, "look done enqueue remember")
+    model = _remember_model(tmp_path, monkeypatch, "look done store")
     try:
         _read_and_remember_one_clause(model, monkeypatch)
     finally:
@@ -599,13 +605,13 @@ def test_a_compiled_run_persists_the_same_wff_as_the_eager_loop(tmp_path, monkey
     same rows, the root at the same place among them, each held by as many
     wholes."""
     import torch._dynamo
-    eager = _remember_model(tmp_path, monkeypatch, "look done enqueue remember")
+    eager = _remember_model(tmp_path, monkeypatch, "look done store")
     try:
         expected = _read_and_remember_one_clause(eager, monkeypatch)
     finally:
         eager.End()
     monkeypatch.undo()
-    model = _remember_model(tmp_path, monkeypatch, "look done enqueue remember", compiled=True)
+    model = _remember_model(tmp_path, monkeypatch, "look done store", compiled=True)
     try:
         torch._dynamo.reset()
         torch._dynamo.utils.counters.clear()

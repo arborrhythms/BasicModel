@@ -612,14 +612,16 @@ def take_binary_rules(model, monkeypatch, operation=None):
 
     def round_choice(key, can_look, **options):
         rules = options.get('rules')
-        if options.get('replay_action') is None:
+        given = options.get('replay_action')
+        if given is None or bool((given < 0).any()):
             looks = 2 + len(chooser.fragment_kinds)
             push = pushing(chooser, options, can_look)
             action = torch.where(can_look, 0, 1)
             if rules is not None:
                 for column in reversed(columns):
                     action = torch.where(rules[:, column], looks + column, action)
-            options['replay_action'] = torch.where(push, push_action(chooser, options), action)
+            supplied = torch.where(push, push_action(chooser, options), action)
+            options['replay_action'] = supplied if given is None else torch.where(given < 0, supplied, given)
         return choose_look(key, can_look, **options)
 
     monkeypatch.setattr(chooser, 'choose_look', round_choice)
@@ -660,16 +662,16 @@ def take_offered_rules(model, monkeypatch):
 
 
 def remember_at_close(model, monkeypatch):
-    """Store each sentence by ``remember()``: where a row's supplied round
-    takes ``done`` while ``remember`` is open (STM holds a root it has not
-    recorded), the row takes ``remember`` first. Install it before the
+    """Store each sentence by ``store()``: where a row's supplied round
+    takes ``done`` while ``store`` is open (STM holds a root it has not
+    recorded), the row takes ``store`` first. Install it before the
     fixture that supplies the rest of the rounds, which then runs first.
-    ``remember`` must be in ``rulesAvailable``. Returns the count of
-    remembers taken, one entry a round with any."""
+    ``store`` must be in ``rulesAvailable``. Returns the count of
+    stores taken, one entry a round with any."""
     from Language import OperatorControl
     chooser = model._stm_reducer()
     choose_look = chooser.choose_look
-    column = OperatorControl.TREE_OPERATORS.index('remember')
+    column = OperatorControl.TREE_OPERATORS.index('store')
     taken = []
 
     def round_choice(key, can_look, **options):
@@ -678,8 +680,9 @@ def remember_at_close(model, monkeypatch):
             remember = (given == 1) & open_[:, column].to(given.device)
             if bool(remember.any()):
                 taken.append(int(remember.sum()))
+                push_width = int(chooser._push_menu_column.numel())
                 options['replay_action'] = torch.where(
-                    remember, push_action(chooser, options) + 1 + column, given)
+                    remember, push_action(chooser, options) + push_width + column, given)
         return choose_look(key, can_look, **options)
 
     monkeypatch.setattr(chooser, 'choose_look', round_choice)

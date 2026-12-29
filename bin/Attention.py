@@ -111,6 +111,7 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
     # beside the grammar and no column of its draw.
     spoken = None
     replayed_push = None
+    replayed_bypass = None
 
     def draw(mask, enabled):
         valid = legal & mask & enabled[:, None]
@@ -136,6 +137,9 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
             if replayed_push is not None:
                 # Implicit intake replaces the explicit enqueue command.
                 action = torch.where(replayed_push, width, action)
+            if replayed_bypass is not None:
+                # The grammar rests while a replayed look/fragment/stroke runs.
+                action = torch.where(replayed_bypass, width, action)
             if rising is not None:
                 action = torch.where(rising, width, action)
         def selected(x):
@@ -145,7 +149,8 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
                     if temperature > 0 else torch.zeros_like(prob))
         if replay_action is not None:
             # A supplied choice was not drawn and has no chance to correct for.
-            proposal = torch.where(supplied, 0., proposal)
+            rested = supplied if replayed_bypass is None else (supplied | replayed_bypass)
+            proposal = torch.where(rested, 0., proposal)
         return action, logits, prob, proposal
 
     # Summit pressure is a continuous output, independent of the old
@@ -161,6 +166,7 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
             if can_emit:
                 gain = torch.where(opened & legal[:, act] & replay_action.eq(act), 1., gain)
             bypass = (replay_action == act) | (replay_action == 0) | ((replay_action >= 2) & (replay_action < looks))
+            replayed_bypass = opened & bypass
             replay_action = torch.where(bypass, -1, replay_action)
     else:
         drive = scores[:, act] if can_emit else torch.zeros_like(scores[:, 0])

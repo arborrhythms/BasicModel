@@ -2428,9 +2428,10 @@ class Memory(MemoryStore, nn.Module):
             return value
 
         def _idea_description(self, index, reference):
+            order = self.order_of_row(index, reference=reference) if reference is None else None
             return ConceptualMeaning.from_description(self.slots[int(index)].detach(),
                 role_refs=(reference, None, None), sentence_kind='idea',
-                order=self.order_of_row(index, reference=reference) if reference is None else None)
+                order=order if order is not None and order >= 0 else None)
 
         def meaning_of(self, index):
             value = self.raw_meaning_of(index)
