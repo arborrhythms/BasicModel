@@ -83,6 +83,7 @@ Standing rules:
   - [ ] From a fresh start, demonstrate retained progress through childhood, XOR, Piaget, analogies, kindness and the SSAT/SAT/GRE bands toward age 22.00. Preserve certified checkpoints for [personality development](doc/Personalities.md) once the older Basic mind is established.
 
 - **0. Full Training Session:** FineWeb long run once Items 0.5 and 0.1 exit, including the first run with `minimalWFF > 0` ([DevelopmentHistory](doc/DevelopmentHistory.md#live-items-15-to-0-as-they-stood-in-todomd)).
+  - [ ] **Older-model capacity scaling (Alec, 2026-12-28):** At least **5 conceptual orders** (tapered capacities) and a higher concept width (e.g., **256+** vs. 188 in `MM_early.xml`).
 
 - **-1. [Personas](doc/Personalities.md#where-the-personas-are-going-alecs-journal-2026-12-24)** *(after an intelligent being has been aged, Alec, 2026-12-26; proposal, nothing built)*:
   - [ ] **`bindingPersistence` (p, from -1 to 1): one parameter from Heraclitus to Plato.** It replaces the boolean `stmSentenceReset`.
