@@ -2876,15 +2876,17 @@ class Memory(MemoryStore, nn.Module):
             ``root`` (a slot), ``nodes`` ``[C, D]``, ``children`` ``[C, 2]``,
             ``rows``, ``rule``, ``operator`` and ``truth`` ``[C, 2]``.
 
-            Every node is written as a new idea: no row the store already
-            holds is reused (Alec, 2026-12-11), so what was said twice is
-            held twice, each with its own evidence. Within this one WFF a
-            node two clauses share, the same content over the same operands,
-            is one idea with two wholes. Each operand is one relation from
-            it to its node, with its place, and an idea given as both
-            operands holds both places. The sentence quota defaults to one.
-            Higher limits keep independent roots and introduce no synthetic
-            conjunction.
+            Only unique memories are stored: an existing live row with the same
+            content, referent/order, evidence/trust, syntax/bands (when tracked),
+            and operands is reused and its activation is increased
+            (:func:`MemoryActivity.accessed`) rather than allocating a duplicate
+            row. Distinct content, operands, referent/order, or evidence/trust
+            still allocate a new row. Within this one WFF a node two clauses
+            share, the same content over the same operands, is one idea with
+            two wholes. Each operand is one relation from it to its node, with
+            its place, and an idea given as both operands holds both places. The
+            sentence quota defaults to one. Higher limits keep independent roots
+            and introduce no synthetic conjunction.
 
             A node of two-lane evidence holds two rows, its for row and its
             against row. The against row is a part of the for row, by a
@@ -2892,8 +2894,8 @@ class Memory(MemoryStore, nn.Module):
             forgotten together.
 
             The write is planned before a row is touched. Returns ``roots``
-            (the row of the sentence's root); ``None`` and nothing written where the store has not
-            the room."""
+            (the row of the sentence's root); ``None`` and nothing written where
+            the store has not the room."""
             if self._defer_idea_op('write_wff', clauses, trust=trust, limit=limit, owner=owner, witnesses=witnesses):
                 return None
             from RecalledTrees import describe, validate_admission, CONCEPT, LEFT
@@ -2942,14 +2944,69 @@ class Memory(MemoryStore, nn.Module):
             if len(roots) > limit:
                 raise NotImplementedError('WFF exceeds memoriesPerSentence')
             validate_admission(made, roots, owner)
-            rows_needed = sum(max(1, sum(1 for v in pair if v)) for _, pair, *_ in made)
-            links_needed = sum(len(set(kids)) + int(all(pair)) for _, pair, _, kids, _ in made)
+
+            def _find_existing(point, pair, syntax, kids_rows, bands):
+                n = len(self)
+                if n == 0:
+                    return None
+                if any(pair):
+                    values = ([pair[0]] if pair[0] else []) + ([-pair[1]] if pair[1] else [])
+                else:
+                    clamped = max(-1., min(1., float(trust)))
+                    ev = (max(clamped, 0.), max(-clamped, 0.))
+                    values = ([ev[0]] if ev[0] else []) + ([-ev[1]] if ev[1] else []) or [0.]
+                if len(values) != 1:
+                    return None
+                with torch.no_grad():
+                    point_f = self._fit(point)
+                    mask = (self.row_names[:n] >= 0) & ((self.slots[:n] - point_f[None]).abs().amax(-1) <= 1e-4)
+                    ref = ('sym', syntax[CONCEPT]) if syntax[CONCEPT] > 0 else None
+                    reference = self._reference_value(ref)
+                    mask &= (self.referent[:n, 0] == reference[0]) & (self.referent[:n, 1] == reference[1])
+                    mask &= (self.trust[:n] - values[0]).abs() <= 1e-4
+                    if hasattr(self, 'tree_links') and getattr(self, '_has_trees', False):
+                        links = list(syntax)
+                        for place, kid_row in enumerate(kids_rows):
+                            links[LEFT + place] = self.row_name(kid_row)
+                        expected_links = self.tree_links.new_tensor(links)
+                        mask &= (self.tree_links[:n] == expected_links[None]).all(-1)
+                        mask &= (self.tree_bands[:n] - bands.to(self.tree_bands)[None]).abs().amax(-1) <= 1e-4
+                    hits = mask.nonzero(as_tuple=False).flatten().tolist()
+                expected_ops = tuple(kids_rows) + (None,) * (2 - len(kids_rows))
+                for cand in hits:
+                    if self.operands_of(cand) == expected_ops:
+                        return int(cand)
+                return None
+
+            planned_rows = []
+            for point, pair, syntax, kids, bands in made:
+                kids_rows = [planned_rows[kid] for kid in kids]
+                if any(row is None for row in kids_rows):
+                    planned_rows.append(None)
+                else:
+                    planned_rows.append(_find_existing(point, pair, syntax, kids_rows, bands))
+
+            rows_needed = sum(
+                max(1, sum(1 for v in pair if v))
+                for (_, pair, *_), existing in zip(made, planned_rows)
+                if existing is None
+            )
+            links_needed = sum(
+                len(set(kids)) + int(all(pair))
+                for (_, pair, _, kids, _), existing in zip(made, planned_rows)
+                if existing is None
+            )
             if (len(self) + rows_needed > self.capacity
                     or len(self.parts) + links_needed >= self.parts.capacity):
                 return None
 
+            from MemoryActivity import accessed
             written = []
-            for point, pair, syntax, kids, bands in made:
+            for (point, pair, syntax, kids, bands), existing in zip(made, planned_rows):
+                if existing is not None:
+                    accessed(self, existing)
+                    written.append(existing)
+                    continue
                 before = len(self)
                 ref = ('sym', syntax[CONCEPT]) if syntax[CONCEPT] > 0 else None
                 row = self.append_idea(point, trust=float(trust),

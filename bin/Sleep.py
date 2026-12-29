@@ -99,7 +99,7 @@ def sleep(
     naming_cues=(),
     transition_steps: int = 0,
     verb_steps: int = 0,
-    batch_size: int = 8,
+    batch_size: int = 256,
     optimizer=None,
     conflict_threshold: float = 0.5,
     basis=None,

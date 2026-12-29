@@ -279,9 +279,11 @@ def test_a_sentence_is_written_as_its_own_tree_and_a_second_is_refused():
     with pytest.raises(NotImplementedError):
         ideas.write_wff([clause, other])
     assert len(ideas) == 3
-    # Written again, it is held again: no row is reused.
+    # Written again, the identical memory is reused and its activation increases.
+    before_activity = ideas.activity[:3].clone()
     again = ideas.write_wff([clause])
-    assert again['roots'] != out['roots'] and len(ideas) == 6 and len(ideas.parts) == 4
+    assert again['roots'] == out['roots'] and len(ideas) == 3 and len(ideas.parts) == 2
+    assert (ideas.activity[:3] > before_activity).all()
 
 
 def test_one_idea_given_as_both_operands_holds_both_places():
@@ -305,11 +307,14 @@ def test_what_is_said_twice_is_held_twice_each_with_its_own_evidence():
         return _clause_of(tuple(state))
     ideas = _ideas(8)
     first, = ideas.write_wff([asserted((0.75, 0.))])['roots']
+    leaf_rows = ideas.operands_of(first)
+    before_leaf_activity = ideas.activity[list(leaf_rows)].clone()
     second, = ideas.write_wff([asserted((0., 0.5))])['roots']
-    assert first != second and len(ideas) == 6
+    assert first != second and len(ideas) == 4
     assert float(ideas.trust[first]) == pytest.approx(0.75) and float(ideas.trust[second]) == pytest.approx(-0.5)
     assert None not in ideas.operands_of(first) and None not in ideas.operands_of(second)
-    assert set(ideas.operands_of(first)).isdisjoint(ideas.operands_of(second))
+    assert ideas.operands_of(second) == leaf_rows
+    assert (ideas.activity[list(leaf_rows)] > before_leaf_activity).all()
 
 
 def test_a_write_the_store_has_no_room_for_changes_nothing():
@@ -385,6 +390,15 @@ def test_an_idea_that_carries_a_time_is_found_by_its_content_and_written_anew():
     clause = dict(held=torch.ones(1, dtype=torch.bool), root=0, nodes=point[None],
                   children=torch.full((1, 2), -1), orders=torch.zeros(1, dtype=torch.long), truth=torch.zeros(1, 2))
     assert ltm.write_wff([clause])['roots'] == (row + 1,) and len(ltm) == 2
+    before_activity = float(ltm.activity[row + 1])
+    assert ltm.write_wff([clause])['roots'] == (row + 1,) and len(ltm) == 2
+    assert float(ltm.activity[row + 1]) > before_activity
+
+
+def test_sleep_default_batch_size_is_256():
+    import inspect
+    from Sleep import sleep
+    assert inspect.signature(sleep).parameters['batch_size'].default == 256
 
 
 def test_one_tree_keeps_distinct_operand_times_and_seated_orders():
