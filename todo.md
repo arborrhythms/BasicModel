@@ -96,6 +96,17 @@ Standing rules:
     - **Open.** The fading must act on binds alone: neither Heraclitus nor Plato has trouble remembering (Alec, 2026-12-25), and which rows are binds has not been traced. Heraclitus moves from `stmSentenceReset` (a sentence rule) to a negative p (a mention rule), which changes it slightly. Whether a kind can take tokens of any order today has not been checked.
   - [ ] Also waiting here, from the [rulings on the journal](doc/Personalities.md#rulings-on-the-journal-alec-2026-12-25): Basho thinking concretely after learning high-order thought (differentiated by having **no `Sk` of order > 1** per the [Leśniewskian ordered-grammar spec](doc/plans/2026-12-27-lesniewskian-ordered-grammar-and-terminology.md#4-persona-implication--basho)); what Erasmus does on reading the word `not`.
 
+### OpenIssues
+
+- **Concept-opacity violations (Alec, 2026-12-29).** Audit and remove indexing/slicing into concept vectors via `when_start` / `WHERE_WIRES` (the only permitted exception is `.where` on reconstruction to locate percept content). `prime_memory` and `write_wff` already match on full opaque concept vectors; remaining legacy sites:
+  - `bin/Memory.py:2346` (`when_band`) and `bin/Memory.py:2567-2568` (`recall_intension` optional `where` weighting)
+  - `bin/EntryRead.py:12-14, 100, 191-198`
+  - `bin/ClauseRow.py:279-334`
+  - `bin/Models.py:22254, 24245-24307` (`located_value`)
+  - `bin/PrependedSymbols.py:461-494`
+  - `bin/Comprehension.py:287, 334`
+  - `bin/SentenceField.py:331`
+
 ### Done
 
 - **0.8. [Double-Operation Negation, 4-Place `.state`, Collapse Operators & STM/Graph Separation](doc/plans/2026-12-25-item-08-stm-intensions-graph-extensions.md):**
