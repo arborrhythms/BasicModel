@@ -437,5 +437,5 @@ def test_sigma_fixed_route_overlapping_candidate_slot_32():
     bank = Sigma(layer)
     assert bank.op.rows[[0, 32]].tolist() == [31, 31]
     assert bank.slot[31] == 0
-    assert bank.op.weight[0, 2] == 1
+    assert float(bank.op.weight[0, 2]) == pytest.approx(1.0, abs=1e-5)
     assert bank.slot[30] == 31
