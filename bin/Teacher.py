@@ -307,7 +307,6 @@ class Teacher:
                         data = Data()
                         data.loadXML(training_xml)
                         student, _ = BaseModel.from_config(str(config_path), data=data)
-                        optimizer = student.getOptimizer()
                         if certified is not None:
                             try:
                                 loaded = student.load_weights(str(certified), require_match=True, resume_training=False)
@@ -322,6 +321,7 @@ class Teacher:
                                 fallback_done = True
                                 restart = True
                                 break
+                        optimizer = student.getOptimizer()
                     student.configure_stage(str(config_path))
                     for _ in range(epochs):
                         student.runEpoch(optimizer=optimizer, batchSize=batch_size, split='train')
