@@ -43,6 +43,58 @@ def _version(store):
     return (len(store), *((id(column), column._version) for column in columns))
 
 
+def stage_recall(ltm, working, owner, codes, batch):
+    """Snapshot both tiers by durable name. Only bucket width specializes the scan."""
+    from Memory import order_boundaries
+    names = tuple(ltm._occupied_names()[2])
+    n = len(names)
+    width = min(ltm.capacity, max(256, 1 << (n - 1).bit_length()))
+    seats = working._occupied_names()[3]
+    indices = [seats.get(name, -1) for name in names]
+    device = ltm.slots.device
+    valid = torch.arange(width, device=device) < n
+    resident = torch.tensor([i >= 0 for i in indices] + [False] * (width - n),
+                            device=device, dtype=torch.bool)
+
+    def seat(i):
+        ref = ltm.referent_of(i)
+        row = owner.symbol_seat(ref[1]) if ref and ref[0] == 'sym' else None
+        return -1 if row is None else row
+
+    rows = ltm.referent.new_tensor([seat(i) for i in range(n)] + [-1] * (width - n))
+    parents = torch.nn.functional.pad(ltm.refresh_parents(), (0, width - n), value=-1)
+    points, norms = ltm.slots[:width], ltm._slot_sq_norm[:width]
+    trust, weights = ltm.trust[:width], ltm.weight[:width]
+    if working is not ltm and seats:
+        # Only resident positions use local addresses. Other positions read LTM.
+        local = rows.new_tensor([i if i >= 0 else 0 for i in indices] + [0] * (width - n))
+        points = torch.where(resident[:, None], working.slots[local], points)
+        norms = torch.where(resident, working._slot_sq_norm[local], norms)
+        trust = torch.where(resident, working.trust[local], trust)
+        weights = torch.where(resident, working.weight[local], weights)
+    boundaries = order_boundaries(codes, owner._order_caps()) if codes is not None else trust[:0]
+    truth = torch.stack((trust.clamp_min(0), (-trust).clamp_min(0)), -1)
+    capacity = rows.new_tensor(max(1, len(seats)))
+    bank = (norms, points, rows, parents, truth, boundaries, capacity, valid)
+    memory = (weights.masked_fill(~valid, 0.).expand(batch, -1).clone(),
+              resident.expand(batch, -1).clone())
+    return names, bank, memory
+
+
+def settle_recall(ltm, cache, names, initial, final):
+    """Publish only the rows present at opening, even if the brick wrote more."""
+    n = len(names)
+    if not n:
+        return
+    weights, residents = final
+    settled = weights.detach().mean(0)[:n]
+    if cache is not None and cache.open:
+        pulled = (residents.any(0) & ~initial)[:n]
+        cache.priming.append((names, settled, pulled))
+    else:
+        ltm.weight[:n].copy_(settled)
+
+
 class IdeaCache:
     def __init__(self, model, rows):
         self._model = weakref.ref(model)

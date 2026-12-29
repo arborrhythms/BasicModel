@@ -1460,41 +1460,15 @@ class Attends:
         # The immutable bank is shared. Each lane owns its own working set
         # and votes until the cache commits the brick.
         s.recall_bank = memory = None
-        ltm = self.model.ltm
-        n_ltm = len(ltm) if {'remember', 'forget'} & enabled_tree else 0
-        s.ltm_has_entries = self.present.new_tensor(n_ltm > 0)
-        s.mtm_has_entries = self.present.new_tensor(False)
-        if n_ltm:
-            from Memory import order_boundaries
+        if {'remember', 'forget'} & enabled_tree:
+            from MemoryCache import stage_recall
+            ltm = self.model.ltm
             cache = s.owner.mtm.idea_cache
-            working = self.model.symbolSpace.ltm_store
-            held_names = tuple(ltm._occupied_names()[2])
-            seated = working._occupied_names()[3]
-            resident = self.present.new_tensor([name in seated for name in held_names], dtype=torch.bool)
+            held_names, s.recall_bank, memory = stage_recall(
+                ltm, self.model.symbolSpace.ltm_store, s.owner, s.codebook_w, len(self.present))
+            resident = memory[1][0]
+            s.ltm_has_entries = s.recall_bank[-1].any()
             s.mtm_has_entries = resident.any()
-            def concept_row(index):
-                reference = ltm.referent_of(index)
-                seat = s.owner.symbol_seat(reference[1]) if reference is not None and reference[0] == 'sym' else None
-                return -1 if seat is None else seat
-            rows = ltm.referent.new_tensor([concept_row(i) for i in range(n_ltm)])
-            points, norms = ltm.slots[:n_ltm], ltm._slot_sq_norm[:n_ltm]
-            trust, weights = ltm.trust[:n_ltm], ltm.weight[:n_ltm]
-            if working is not ltm and seated:
-                # Read resident coordinates from MTM in preference to their
-                # durable copies, retaining one column per stable name.
-                local = rows.new_tensor([seated.get(name, 0) for name in held_names])
-                points = torch.where(resident[:, None], working.slots[local], points)
-                norms = torch.where(resident, working._slot_sq_norm[local], norms)
-                trust = torch.where(resident, working.trust[local], trust)
-                weights = torch.where(resident, working.weight[local], weights)
-            boundaries = (order_boundaries(s.codebook_w, s.owner._order_caps())
-                          if s.codebook_w is not None else trust[:0])
-            capacity = max(1, len(seated))
-            s.recall_bank = (norms, points, rows, ltm.refresh_parents(),
-                             torch.stack((trust.clamp_min(0), (-trust).clamp_min(0)), -1),
-                             boundaries, capacity)
-            memory = (weights.expand(len(self.present), -1).clone(),
-                      resident.expand(len(self.present), -1).clone())
         # ``syntacticOrder``: the most closing rounds a row takes (0: the
         # budget alone bounds them).
         self._closing_cap = int(closing_cap)
@@ -2491,13 +2465,8 @@ class Attends:
                 loop_out = _body_step(loop_out, has_stroke=s.has_act, first=located if tick == 0 else None)
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_memory, final_viterbi_carry, final_stream_carry = loop_out
         if final_memory is not None:
-            weights, residents = final_memory
-            settled = weights.detach().mean(0)
-            if cache is not None and cache.open:
-                pulled = residents.any(0) & ~resident
-                cache.priming.append((held_names, settled, pulled))
-            else:
-                ltm.weight[:n_ltm].copy_(settled)
+            from MemoryCache import settle_recall
+            settle_recall(ltm, cache, held_names, resident, final_memory)
         # Each pump took one tick of the clock.
         self.model.set_present(self.model.when_time + scheduled[0].turn.to(self.model.when_time), host=False)
         if local_costs:

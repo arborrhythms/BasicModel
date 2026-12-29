@@ -122,9 +122,11 @@ def infer_order(code, boundaries):
 
 def prime_memory(query, bank, memory, remember, forget):
     """One scan tick. Residency and evidence belong to each lane independently."""
-    norms, points, rows, parent, truth, boundaries, capacity = bank
+    norms, points, rows, parent, truth, boundaries, capacity, valid = bank
     weight, resident = memory
-    scores = memory_scores(query, points, norms)
+    scores = memory_scores(query, points, norms).masked_fill(~valid, -torch.inf)
+    resident = resident & valid
+    weight = weight.masked_fill(~valid, 0.)
     if boundaries.numel():
         same = infer_order(query, boundaries)[:, None] == torch.bucketize(norms, boundaries)[None]
         scores = torch.where(same, scores, scores - 1.)
@@ -133,7 +135,7 @@ def prime_memory(query, bank, memory, remember, forget):
     target = torch.where(parent >= 0, parent, index)
     match = torch.full_like(scores, -torch.inf).scatter_reduce(
         1, target[None].expand_as(scores), scores, reduce='amax')
-    eligible = match > -torch.inf
+    eligible = valid & (match > -torch.inf)
     # Each cue votes most strongly for close matches. Negative scores are
     # valid too (in particular, a zero vector is an exact match for itself).
     distance = (query.float().square().sum(-1, keepdim=True) - match).clamp_min(0)
@@ -835,7 +837,7 @@ class STMChunks:
 
     @staticmethod
     def remember(state, bank, memory, read, forget):
-        _, points, rows, _, truth, _, _ = bank
+        _, points, rows, _, truth, _, _, _ = bank
         query_slot = STMChunks.most_active_root(state)
         query = STMChunks.parse_read(state[STMChunks.BUFFER], query_slot.clamp_min(0))
         memory, best, hit = prime_memory(query.detach(), bank, memory,
@@ -2130,10 +2132,9 @@ class Memory(MemoryStore, nn.Module):
                 return cached
             n = len(self)
             if (not torch.compiler.is_compiling() and not column.is_inference() and cached is not None
-                    and cached[0] is column and cached[1] == column._version and len(cached[2]) >= n):
-                if len(cached[2]) > n:
-                    del cached[2][n:]
+                    and cached[0] is column and cached[1] == column._version and len(cached[2]) == n):
                 return cached
+            # A count-only rollback also invalidates the reverse seats.
             names = column[:n].tolist() if n else []
             index = {}
             for seat, name in enumerate(names):

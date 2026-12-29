@@ -515,7 +515,12 @@ class Sigma:
         fixed = layer._compact_layout(device)['act_out_rows']
         rows = _seats(layer, fixed)
         self.slot = rows.new_full((layer.nOutput,), -1)
-        self.slot[rows] = torch.arange(len(rows), device=device)
+        # An established route can share an output with a reserved seat.
+        # Write the two disjoint *ranges of slots* separately so duplicate
+        # destinations never race and the fixed matrix always owns its rows.
+        positions = torch.arange(len(rows), device=device)
+        self.slot[rows[len(fixed):]] = positions[len(fixed):]
+        self.slot[fixed] = positions[:len(fixed)]
         w = layer.value.new_zeros(len(fixed), layer.nInput)
         if count:
             # Orthogonal projection of legacy route parameters onto the
