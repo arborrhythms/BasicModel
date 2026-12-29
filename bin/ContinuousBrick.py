@@ -317,6 +317,38 @@ class Arrivals(NamedTuple):
     metadata: list
 
 
+def resize_history(state, ticks):
+    """Resize only the clock axes of a packed scan, never its tick count.
+
+    The operator and stream histories also hold the terminal boundary.
+    Prefixes are restored before credit, replay publication or CSV export.
+    """
+    from torch.utils._pytree import tree_map
+
+    def resize(x, size, dim=0):
+        if x.size(dim) >= size:
+            return x.narrow(dim, 0, size).contiguous()
+        shape = list(x.shape)
+        shape[dim] = size - x.size(dim)
+        return torch.cat((x, x.new_zeros(shape)), dim)
+
+    def boundary(x):
+        return resize(x, ticks + 1)
+
+    (rounds, pump), inputs, reading, grammar, receipts, *rest, stream = state
+    rounds = rounds._replace(history=tree_map(boundary, rounds.history),
+                             stages=tree_map(boundary, rounds.stages) if rounds.stages is not None else None)
+    history = inputs.history
+    occ = history.occurrences
+    occ = occ._replace(actions=resize(occ.actions, ticks, 1),
+                       alternatives=resize(occ.alternatives, ticks, 1),
+                       probabilities=resize(occ.probabilities, ticks, 1))
+    history = history._replace(occurrences=occ, decisions=tree_map(lambda x: resize(x, ticks), history.decisions))
+    stream = (*stream[:4], boundary(stream[4]), boundary(stream[5]), stream[6])
+    return ((rounds, pump), inputs._replace(history=history), reading, grammar,
+            tree_map(lambda x: resize(x, ticks), receipts), *rest, stream)
+
+
 def start(present: torch.Tensor, count: torch.Tensor, budget: int,
           current: torch.Tensor, percepts: int, feedback_width: int):
     """Allocate only. Even the very first opening belongs to round()."""

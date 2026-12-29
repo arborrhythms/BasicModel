@@ -1792,7 +1792,7 @@ class Attends:
                         hard = document_reset(stream_plan.document_end, sent_idx, can_advance)
                     inputs = self._reset_lane_inputs(inputs, can_advance, next_cur_own, hard)
                     rounds = rounds._replace(seats=torch.where(can_advance[:, None], 0., rounds.seats))
-                next_turn = rounds.turn.reshape(1).clamp(0, budget)
+                next_turn = rounds.turn.reshape(1).clamp(0, lane_active_hist.size(0) - 1)
                 next_active_row = (self.present & ~lane_stopped)[None]
                 next_seg_row = sent_idx[None]
                 if not fixed_schedule:
@@ -1828,6 +1828,8 @@ class Attends:
                 # descent and credit write as every other lane this tick.
                 opened = (active & (stream_carry[-1] == 0))[None, :, None]
                 expected, focus = GraphPump.opening_signals(self.model, s, inputs, cur_live)
+                if s.bank.image_plan is not None:
+                    expected = expected * s.bank.image_plan.valid[:, None, None]
                 carry = carry._replace(expected=torch.where(opened, expected, carry.expected),
                                        focus=torch.where(opened, focus, carry.focus))
                 if world_attention:
@@ -2426,10 +2428,17 @@ class Attends:
             elif page is not None and budget > 1:
                 # First contact reserves local destinations and lazy table reads.
                 from SigmaPiOperator import counted_scan
-                result = counted_scan(page, sample_ops, advance, advance(result, located),
+                result = advance(result, located)
+                bucket = s.bank.image_plan is not None
+                if bucket:
+                    from ContinuousBrick import resize_history
+                    result = pack(resize_history(unpack(result), 1 << (max(16, budget) - 1).bit_length()))
+                result = counted_scan(page, sample_ops, advance, result,
                                       budget - 1, self.model._inverse_session, shared_tick=True,
                                       standalone=page is not getattr(
                                           self.model.environment.packet, "mlx_page", None))
+                if bucket:
+                    result = pack(resize_history(unpack(result), budget))
             elif capturing and getattr(self, '_hop_safe', True):
                 result = torch.while_loop(condition, body, result)
             else:
@@ -3236,6 +3245,17 @@ class Attends:
             examined = extent_of(bank, looked, bank.where.shape[1]) & self.present[:, None]
             self.surface = surface.observe(bank.row_ids, open_reading[1].values.detach(),
                                            examined, torch.full_like(self.present, -1, dtype=torch.long))
+        if (bank.image_offset is not None and stream_plan is not None and stream_window is None
+                and not torch.is_grad_enabled() and model.no_backprop
+                and getattr(model.environment.packet, 'mlx_scan', None) is not None):
+            from ImagePercepts import prepare_scan
+            prepared = prepare_scan(owner.basic_percepts, bank)
+            if prepared is not bank:
+                extra = prepared.token.size(1) - bank.token.size(1)
+                cur_own = F.pad(cur_own, (0, extra))
+                self._walk_state.base_own = prepared.activity
+                self._walk_state.occ_word_scope = F.pad(occ_word_scope, (0, extra))
+                self._walk_state.bank = prepared
         opened_contrast = primed[0] if primed is not None else held
         self._look_inputs = LookInputs.of(cur_own, memory, None if primed is None else primed[0], held, where,
                                           None if forecasts is None else forecasts.observations, self.opening_before,

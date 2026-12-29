@@ -706,6 +706,8 @@ def rows_read(basic, bank):
         return read if keep_mask is None else read * keep_mask[:, None, None].to(read)
     if not bank.rows:
         return bank.table.new_zeros(0, *bank.token.shape)
+    if getattr(bank, "image_plan", None) is not None:
+        return bank.image_plan.salience
     if bank.read_basis is None:
         part, whole = held_at(bank, bank.table)
         at = basic.place_factor(bank.table, bank.rows)

@@ -800,3 +800,117 @@ def leaves(model, concept_rows, concept_ids, ideas, presences, width):
             ideas[stream, reading, :size] = thing['point'][:size].to(ideas)
             presences[stream, reading] = 1
     return concept_rows, concept_ids, ideas, presences
+
+
+class ImagePlan:
+    """Immutable Pi factors for repeated looks at the same multimodal opening.
+
+    Locations, value comparisons and the shifts of each thing are independent
+    of attention. Only state, activity and the resulting maxima change per tick.
+    """
+    def __init__(self, basic, bank, rows, occurrences):
+        from BasicPercepts import attended, held_at, reading_scope
+        from Salience import rows_read
+
+        text, image, positions = basic.image_banks(bank, None)
+        ot, kt, rt = bank.image_offset
+        device = bank.table.device
+        at = bank.row_ids.new_tensor([positions[r] for r in image.rows])
+        # Image rows can already be among the text rows. As in read_bank,
+        # their image reading supersedes their text reading.
+        keep = torch.ones(len(bank.rows), device=device, dtype=torch.bool).index_fill(0, at, False)
+        look = attended(text)
+        if rt:
+            part, whole = held_at(text, look.table, occurrences=look.index)
+            part = part * keep[:rt, None, None] * look.filled[None]
+            location = basic.place_factor(look.table, text.rows)
+        else:
+            # A purely visual opening has no form rows to compare.
+            part = whole = location = bank.table.new_zeros(0, *text.token.shape)
+        self.part = F.pad(part, (0, occurrences - ot, 0, 0, 0, rows - rt))
+
+        def combine(words, pixels):
+            left = F.pad(words, (0, 0, 0, 0, 0, rows - rt))
+            right = pixels.new_zeros(rows, *pixels.shape[1:]).index_copy(0, at, pixels)
+            return F.pad(torch.cat((left, right), 2), (0, occurrences - bank.token.size(1)))
+
+        self.content = combine(part * whole, basic.value_events(image, unit=True)[..., 0])
+        self.location = combine(location, basic.parthood(image))
+        self.state = basic._state_entries(bank.row_ids, bank.table)
+        self.state = F.pad(self.state, (0, 0, 0, 0, 0, rows - len(bank.rows)))
+        self.valid = torch.arange(rows, device=device) < len(bank.rows)
+        self.salience = F.pad(rows_read(basic, bank),
+                              (0, occurrences - bank.token.size(1), 0, 0, 0, rows - len(bank.rows)))
+        self.codes = F.pad(basic._content_codes(bank), (0, 0, 0, rows - len(bank.rows)))
+        # Build the reading/occurrence incidence table once. A thing owns
+        # its own reading. The image bracket also holds the pixels.
+        scope = torch.zeros(len(bank.token), bank.where.size(1)-1, occurrences,
+                            device=device, dtype=torch.bool)
+        scope[:, :kt, :ot] = reading_scope(text, kt) & look.filled[:, None]
+        tokens = torch.arange(image.where.size(1), device=device)
+        holds, multiple = basic.image_scope(image)
+        scope[:, kt:, ot:bank.token.size(1)] = (
+            (image.token[:, None] == tokens[None, :, None]) | (holds & multiple[None, :, None]))
+        self.text_occurrence = torch.arange(occurrences, device=device) < ot
+        self.scope = scope
+        self.tokens = torch.cat((look.token, bank.token[:, ot:]), 1)
+        self.tokens = F.pad(self.tokens, (0, occurrences - bank.token.size(1)), value=-1)
+        self.wide = None
+        if basic.part_sigma:
+            wide = (image.where[..., 1] - image.where[..., 0]) > basic.span()
+            value = torch.zeros(rows, dtype=torch.bool, device=device)
+            value[at] = value.new_tensor([basic.is_value(r) for r in image.rows])
+            self.wide = value[:, None, None] & F.pad(wide, (kt, 0))[None]
+
+    def read(self, bank, activity):
+        from BasicPercepts import field_factor, state_of, has_state, scoped_max
+        from PerceptField import PerceptField
+        factor = self.location
+        if has_state(bank.table, bank.width):
+            factor = factor * field_factor(state_of(bank.table, bank.width), self.state)
+        at = factor * (bank.activity if activity is None else activity)[None]
+        def lanes(x):
+            return torch.stack((x, torch.zeros_like(x)), -1)
+        events = lanes(self.content * at)
+        scope = self.scope
+        if activity is None:
+            # Without an aperture the text reader pools by token alone.
+            tokens = torch.arange(bank.image_offset[1], device=bank.token.device)
+            scope = torch.cat((self.tokens[:, None] == tokens[None, :, None],
+                               scope[:, bank.image_offset[1]:]), 1)
+        values = scoped_max(events, scope)
+        if self.wide is not None:
+            values = values.masked_fill(self.wide[..., None], 0.)
+        k = bank.image_offset[1]
+        both = bank.when[:, -1, 1] > bank.when[:, -1, 0]
+        joint = values.amax(2, keepdim=True) * both[None, :, None, None]
+        boundaries = torch.stack((scoped_max(lanes(self.part * at), scope[:, :k]), values[:, :, :k]))
+        index = torch.arange(bank.token.size(1), device=bank.token.device)
+        text = self.text_occurrence
+        return PerceptField(bank.row_keys, torch.cat((values, joint), 2), events, bank.span,
+            bank.where, bank.when, when_band=bank.when_band,
+            boundaries=F.pad(boundaries, (0, 0, 0, bank.where.size(1)-k)),
+            reading=self.tokens, index=torch.where(text | (self.tokens >= 0), index, -1),
+            narrowed=activity is not None, row_tensor=bank.row_ids, codes=self.codes)
+
+
+def prepare_scan(basic, bank):
+    """Bucket occurrences and rows without adding a reading or a live address."""
+    from BasicPercepts import has_state
+    if (basic.full or basic.conjunctions or basic.state_entries is None
+            or has_state(bank.table, bank.width) or not bank.image_rows):
+        return bank
+    n, count = len(bank.rows), bank.token.size(1)
+    rows = min(basic.capacity, 1 << (max(n, 128, 8 * len(bank.token)) - 1).bit_length())
+    occurrences = 1 << (max(count, 16) - 1).bit_length()
+    # Use distinct, unallocated physical columns for the zero inputs.
+    # Never alias a real row (including one held only in the delay).
+    if basic.capacity - len(basic.index) < rows - n:
+        return bank
+    plan = ImagePlan(basic, bank, rows, occurrences)
+    extra = occurrences - count
+    empty = tuple(range(basic.capacity - (rows-n), basic.capacity))
+    return replace(bank, rows=bank.rows + empty, codes=F.pad(bank.codes, (0, 0, 0, rows-n)),
+                   span=F.pad(bank.span, (0, 0, 0, extra)), table=F.pad(bank.table, (0, 0, 0, extra)),
+                   activity=F.pad(bank.activity, (0, extra)), token=F.pad(bank.token, (0, extra), value=-1),
+                   time=F.pad(bank.time, (0, extra)), values=F.pad(bank.values, (0, extra)), image_plan=plan)
