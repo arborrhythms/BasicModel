@@ -2134,11 +2134,15 @@ class Attends:
                         stm = STMChunks.activate(stm, target_slot, activating_stm)
                     stm = STMChunks.dequeue(stm, leaving)
                 if s.recall_bank is not None and (active_trees is None or
-                        names.index('remember') in active_trees or names.index('forget') in active_trees):
-                    recalling = (tree == names.index('remember')) & rooted
+                        names.index('recall') in active_trees or
+                        names.index('remember') in active_trees or
+                        names.index('forget') in active_trees):
+                    ltm_recalling = (tree == names.index('recall')) & rooted
+                    mtm_remembering = (tree == names.index('remember')) & rooted
                     forgetting = (tree == names.index('forget')) & rooted
                     stm, recalled, recall_row, recall_truth, memory = STMChunks.remember(
-                        stm, s.recall_bank, memory, recalling, forgetting)
+                        stm, s.recall_bank, memory, mtm_remembering, forgetting, recall=ltm_recalling)
+                    s.mtm_has_entries = memory[1].any(-1)
                     v_idx = torch.arange(inputs.current.shape[1], device=inputs.current.device)[None, :, None]
                     selected = recalled[:, None, None] & (recall_row[:, None, None] == v_idx)
                     illuminated = torch.where(selected, torch.maximum(inputs.current, recall_truth[:, None].to(inputs.current)), inputs.current)
@@ -3378,6 +3382,7 @@ class Attends:
             runs = language.tree_runs()
             ready = dict(
                 activate=rooted,
+                recall=rooted & getattr(s, 'ltm_has_entries', False),
                 remember=rooted & getattr(s, 'ltm_has_entries', False),
                 forget=rooted & getattr(s, 'mtm_has_entries', False),
                 apply=rooted,

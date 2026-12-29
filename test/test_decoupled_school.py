@@ -560,7 +560,7 @@ def test_system1_age_chart_opens_at_most_one_operator_per_step():
     for row in operators:
         if .54 <= row['age'] <= 1.46:
             expected.setdefault(row['age'], set()).add(row['operator'])
-    assert sum(len(v) for v in expected.values()) == 25
+    assert sum(len(v) for v in expected.values()) == 24
     assert len(SYSTEM1_STAGES) == 20
     assert {r['measure'] for r in rows if r['measure'].startswith('s1_')} == set(SYSTEM1_STAGES)
     assert len(rows) == 25  # 23 steps (memory triad at 0.58) plus .75 and 1.00 milestones
@@ -574,7 +574,7 @@ def test_system1_age_chart_opens_at_most_one_operator_per_step():
         ops = expected.get(row['age'], set())
         assert previous <= current
         if row['age'] == .58:
-            assert added == {'store', 'remember', 'forget'}
+            assert added == {'store', 'recall'}
             assert row['measure'] == 's1_store_remember'
         else:
             assert len(added) <= 1

@@ -9,7 +9,7 @@ from Memory import STMChunks as C
 def test_remember_operator_retrieves_stored_idea_into_stm_and_logs_csv(tmp_path, monkeypatch):
     from test_item18_expect import lesson, read
     from test_item14_tree_operators import supplied
-    model = lesson(tmp_path, monkeypatch, 'look done act activate store remember forget',
+    model = lesson(tmp_path, monkeypatch, 'look done act activate store recall remember forget',
                    {'attentionBudget': 8, 'debugRoundCsv': str(tmp_path/'rounds.csv')})
     try:
         trees = supplied(model, monkeypatch, ['store'])
@@ -24,21 +24,21 @@ def test_remember_operator_retrieves_stored_idea_into_stm_and_logs_csv(tmp_path,
         model.dispatch_per_row_reset([True])
         transitions = []
         recall = C.remember
-        def observed(state, bank, memory, gate, forget):
-            result = recall(state, bank, memory, gate, forget)
+        def observed(state, bank, memory, gate, forget, recall_gate=None):
+            result = recall(state, bank, memory, gate, forget, recall=recall_gate)
             transitions.append((tuple(t.clone() for t in state),
                 (tuple(t.clone() for t in result[0]), *(t.clone() for t in result[1:4]))))
             return result
         # A fresh patch scope avoids wrapping the previous scripted chooser.
         monkeypatch.undo()
         with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(C, 'remember', staticmethod(observed))
+            patch.setattr(C, 'remember', staticmethod(lambda state, bank, memory, gate, forget, recall=None: observed(state, bank, memory, gate, forget, recall)))
             patch.setattr(type(store), '_sync_slot_sq_norm', lambda *a: pytest.fail('recall renormalized LTM'))
-            supplied(model, patch, ['remember', 'forget'])
+            supplied(model, patch, ['recall', 'remember', 'forget'])
             with torch.no_grad():
                 read(model, 'alpha')
         hits = [(before, result) for before, result in transitions if result[1].any()]
-        assert len(hits) == 1
+        assert len(hits) == 2
         before, (after, hit, row, truth) = hits[0]
         slot = C.most_active_root(after)
         torch.testing.assert_close(C.parse_read(after[C.BUFFER], slot), remembered)
@@ -47,7 +47,7 @@ def test_remember_operator_retrieves_stored_idea_into_stm_and_logs_csv(tmp_path,
         torch.testing.assert_close(after[C.RECENCY][old], (before[C.RECENCY][old]-.125).clamp_min(0))
         DebugTrace.flush_round_csv()
         used = DebugTrace.operators_used(tmp_path/'rounds.csv')
-        assert used['remember'] == used['forget'] == 1
+        assert used['recall'] == used['remember'] == used['forget'] == 1
         assert len(store) and store.weight[0] < 1.
     finally:
         model.End()
@@ -76,9 +76,9 @@ def test_remember_not_offered_when_ltm_empty(tmp_path, monkeypatch, sensory_fiel
         from Language import NEED_END, STORE_STM, STORE_ACTIVATION
         control = model.attention.control
         assert control.rule_names.count('remember') == 1
-        assert control.TREE_OPERATORS[-2:] == ('remember', 'forget')
+        assert control.TREE_OPERATORS[-3:] == ('remember', 'forget', 'recall')
         if sensory_field:
-            assert control.TREE_OPERATORS[-3] == 'blink'
+            assert control.TREE_OPERATORS[-4] == 'blink'
         assert control._operator_needs[control.rule_names.index('remember'), NEED_END]
         assert control.writes('remember') == control.writes('forget') == {STORE_STM, STORE_ACTIVATION}
         assert control.writes('store') == {STORE_STM}
@@ -161,9 +161,10 @@ def test_remember_uses_one_matmul_and_preserves_eviction_and_inactive_lanes():
     memory = (torch.ones(2, 2), torch.ones(2, 2, dtype=torch.bool))
     from HostReads import accelerator_rules
     with accelerator_rules():
-        graph = make_fx(C.remember)(tree, bank, memory, gate, torch.zeros_like(gate))
+        graph = make_fx(lambda t, b, m, r, f, c: C.remember(t, b, m, r, f, c))(
+            tree, bank, memory, gate, torch.zeros_like(gate), torch.zeros_like(gate))
     assert sum(node.target == torch.ops.aten.mm.default for node in graph.graph.nodes) == 1
-    result, hit, rows, truth, _ = graph(tree, bank, memory, gate, torch.zeros_like(gate))
+    result, hit, rows, truth, _ = graph(tree, bank, memory, gate, torch.zeros_like(gate), torch.zeros_like(gate))
     assert hit.tolist() == [True, False]
     assert rows[0] == 3
     assert C.parse_read(result[C.RECENCY], C.most_active_root(result))[0] == 1.
@@ -290,13 +291,20 @@ def test_remember_returns_containing_relation_r():
 def test_remember_queries_mtm_first_then_pulls_nonresident_ltm():
     points = torch.eye(3)
     bank = working_bank(points, 2)
-    memory = torch.tensor([[1., .5, 1.]]), torch.tensor([[True, True, False]])
-    for cue, expected in [(0, [True, True, False]), (2, [True, False, True])]:
-        state, _ = C.deposit(C.empty(1, 3, 3), points[cue:cue+1], torch.tensor([True]))
-        state, hit, row, _, memory = C.remember(state, bank, memory, torch.tensor([True]), torch.tensor([False]))
-        assert hit.all() and row.tolist() == [cue]
-        assert memory[1].tolist() == [expected]
-        assert C.parse_read(state[C.RECENCY], C.most_active_root(state)).eq(1.).all()
+    memory = torch.tensor([[1., .5, 10.]]), torch.tensor([[True, True, False]])
+    yes, no = torch.tensor([True]), torch.tensor([False])
+    # recall() content-matches only non-resident LTM rows without modifying weight.
+    state, _ = C.deposit(C.empty(1, 3, 3), points[0:1], yes)
+    state, hit, row, _, memory = C.remember(state, bank, memory, no, no, recall=yes)
+    assert hit.all() and row.tolist() == [2]
+    assert memory[1].tolist() == [[True, False, True]]
+    torch.testing.assert_close(memory[0], torch.tensor([[1., .5, 10.]]))
+    assert C.parse_read(state[C.RECENCY], C.most_active_root(state)).eq(1.).all()
+    # Second recall skips already-resident MTM rows (0 and 2), evicts lowest-weight row 0 (1.0 < 10.0), and pulls row 1.
+    state, hit, row, _, memory = C.remember(state, bank, memory, no, no, recall=yes)
+    assert hit.all() and row.tolist() == [1]
+    assert memory[1].tolist() == [[False, True, True]]
+    torch.testing.assert_close(memory[0], torch.tensor([[1., .5, 10.]]))
 
 
 def test_remember_triangulation_and_forget_dual():
@@ -307,7 +315,7 @@ def test_remember_triangulation_and_forget_dual():
     yes, no = torch.tensor([True]), torch.tensor([False])
     for cue in points[:2]:
         memory, best, hit = prime_memory(cue[None], bank, memory, yes, no)
-    assert hit.all() and best.tolist() == [2]
+    assert hit.all() and memory[0][0, 2] > memory[0][0, 0] and memory[0][0, 2] > memory[0][0, 1]
     before = memory[0].clone()
     memory, _, hit = prime_memory(points[2:], bank, memory, no, yes)
     assert not hit.any() and memory[1].all() and memory[0][0, 2] < before[0, 2]
@@ -368,7 +376,7 @@ def test_store_remember_multi_brick_growth_with_priming_commit(tmp_path, monkeyp
     from MemoryCache import stage_recall, settle_recall
     from test_compiled_word_chunk import _tiny_canonical_model
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=48, ltm_capacity=512,
-        language_overrides={'rulesAvailable': 'look done store remember forget'})
+        language_overrides={'rulesAvailable': 'look done store recall remember forget'})
     owner, durable = model._concept_owner(), model.ltm
     yes = torch.ones(48, dtype=torch.bool)
     try:
@@ -382,7 +390,7 @@ def test_store_remember_multi_brick_growth_with_priming_commit(tmp_path, monkeyp
                     cue = 32 if start > 32 else 0
                     tree, _ = C.deposit(C.empty(48, 3, durable.nDim),
                                         durable.slots[cue].expand(48, -1), yes)
-                    tree, hit, _, _, state = C.remember(tree, bank, state, yes, ~yes)
+                    tree, hit, _, _, state = C.remember(tree, bank, state, ~yes, ~yes, recall=yes)
                     assert hit.all()
                     torch.testing.assert_close(C.parse_read(tree[C.BUFFER], C.most_active_root(tree)),
                                                durable.slots[cue].expand(48, -1))

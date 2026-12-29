@@ -11883,7 +11883,7 @@ class OperatorControl(nn.Module):
         if self.sensory_field_enabled:
             self.FIELD_OPERATORS = (*self.FIELD_OPERATORS, 'blink')
             # Preserve blink's existing tree seat when memory controls are appended.
-            self.TREE_OPERATORS = (*self.TREE_OPERATORS[:-2], 'blink', 'remember', 'forget')
+            self.TREE_OPERATORS = (*self.TREE_OPERATORS[:-3], 'blink', 'remember', 'forget', 'recall')
         self.intake_first = bool(TheXMLConfig.get('architecture.intakeFirst', default=False))
         self.learned_legality = bool(TheXMLConfig.get('architecture.learnedLegality', default=True))
         self.illegal_operator_cost = illegal_operator_cost()
@@ -12106,7 +12106,7 @@ class OperatorControl(nn.Module):
     # The compose loop's two operators: ``look`` (one look) and ``done``
     # (the sentence closes). Every model holds both.
     LOOK_OPERATORS = ('look', 'done')
-    OPERATOR_ALIASES = {'recall': 'remember', 'close': 'done', 'dequeue': 'activate'}
+    OPERATOR_ALIASES = {'close': 'done', 'dequeue': 'activate'}
 
     @classmethod
     def _canonical_op(cls, name):
@@ -12132,7 +12132,7 @@ class OperatorControl(nn.Module):
     FIELD_OPERATORS = ('apply', 'conceptualize', 'visualize', 'parts', 'wholes', 'cognize', 'extend', 'intend',
                        'intersection', 'union', 'nothing', 'everything', *LATER_FIELD_OPERATORS)
     TREE_OPERATORS = ('act', 'activate', *FIELD_OPERATORS[:-len(LATER_FIELD_OPERATORS)], 'store',
-                      *LATER_FIELD_OPERATORS, 'remember', 'forget')
+                      *LATER_FIELD_OPERATORS, 'remember', 'forget', 'recall')
     # ``enqueue`` puts the unit a row's last look took, what the percept
     # buffer holds, on its STM tree as a leaf (the grammar's arrival). Every
     # model holds it: a look writes nothing to STM, and nothing reaches the

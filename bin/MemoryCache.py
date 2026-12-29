@@ -76,8 +76,12 @@ def stage_recall(ltm, working, owner, codes, batch):
     truth = torch.stack((trust.clamp_min(0), (-trust).clamp_min(0)), -1)
     capacity = rows.new_tensor(max(1, len(seats)))
     bank = (norms, points, rows, parents, truth, boundaries, capacity, valid)
+    if working is ltm or len(seats) == n:
+        resident_init = torch.zeros((batch, width), device=device, dtype=torch.bool)
+    else:
+        resident_init = resident.expand(batch, -1).clone()
     memory = (weights.masked_fill(~valid, 0.).expand(batch, -1).clone(),
-              resident.expand(batch, -1).clone())
+              resident_init)
     return names, bank, memory
 
 

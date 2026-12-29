@@ -120,10 +120,18 @@ def infer_order(code, boundaries):
     return torch.bucketize(code.float().square().sum(-1), boundaries)
 
 
-def prime_memory(query, bank, memory, remember, forget):
-    """One scan tick. Residency and evidence belong to each lane independently."""
+def prime_memory(query, bank, memory, remember, forget, recall=None):
+    """One scan tick. Residency and evidence belong to each lane independently.
+
+    ``recall`` content-matches only non-resident LTM rows (``~resident``),
+    pulling the best match into MTM without modifying ``weight``.
+    ``remember`` and ``forget`` only adjust activity/weight on already-resident
+    MTM rows.
+    """
     norms, points, rows, parent, truth, boundaries, capacity, valid = bank
     weight, resident = memory
+    if recall is None:
+        recall = torch.zeros_like(remember)
     scores = memory_scores(query, points, norms).masked_fill(~valid, -torch.inf)
     resident = resident & valid
     weight = weight.masked_fill(~valid, 0.)
@@ -136,31 +144,27 @@ def prime_memory(query, bank, memory, remember, forget):
     match = torch.full_like(scores, -torch.inf).scatter_reduce(
         1, target[None].expand_as(scores), scores, reduce='amax')
     eligible = valid & (match > -torch.inf)
-    # Each cue votes most strongly for close matches. Negative scores are
-    # valid too (in particular, a zero vector is an exact match for itself).
-    distance = (query.float().square().sum(-1, keepdim=True) - match).clamp_min(0)
-    gain = torch.exp(-distance)
-    priority = match + weight
-    local = priority.masked_fill(~resident, -torch.inf)
-    remote = priority.masked_fill(resident, -torch.inf)
-    best_local, local_row = local.max(-1)
+    # recall: pure content match over non-resident LTM rows; never mutates weight.
+    remote = match.masked_fill(resident | ~eligible, -torch.inf)
     best_remote, remote_row = remote.max(-1)
-    pull = remember & (best_remote > -torch.inf) & (best_remote > best_local)
+    pull = recall & (best_remote > -torch.inf)
     full = resident.long().sum(-1) >= capacity
     victim = weight.masked_fill(~resident, torch.inf).argmin(-1)
     resident = resident & ~((pull & full)[:, None] & (index == victim[:, None]))
     resident = resident | (pull[:, None] & (index == remote_row[:, None]))
-    # Suppress the winning association most strongly so alternatives can surface.
+    # remember / forget: MTM-only activity/weight modifiers over resident rows.
+    distance = (query.float().square().sum(-1, keepdim=True) - match).clamp_min(0)
+    gain = torch.exp(-distance)
+    local = (match + weight).masked_fill(~(resident & eligible), -torch.inf)
+    best_local, local_row = local.max(-1)
     penalty = gain + (index == local_row[:, None]) * weight
-    weight = (weight + remember[:, None] * gain -
+    weight = (weight + (remember[:, None] & resident) * gain -
               (forget[:, None] & resident) * penalty).clamp_min(0.)
-    # Accumulated evidence decides. Break ties by the current cue, including
-    # when all distant matches have gains below floating-point resolution.
-    votes = weight.masked_fill(~(resident & eligible), -torch.inf)
-    active = match.masked_fill(votes != votes.amax(-1, keepdim=True), -torch.inf)
-    active = active.masked_fill(~resident, -torch.inf)
-    value, best = active.max(-1)
-    return (weight, resident), best, remember & (value > -torch.inf)
+    after_local = (match + weight).masked_fill(~(resident & eligible), -torch.inf)
+    best_after, after_row = after_local.max(-1)
+    best = torch.where(pull, remote_row, after_row)
+    hit = pull | (remember & (best_after > -torch.inf))
+    return (weight, resident), best, hit
 
 
 class STMChunks:
@@ -836,12 +840,14 @@ class STMChunks:
                 (count + new.sum(-1)).clamp_max(columns))
 
     @staticmethod
-    def remember(state, bank, memory, read, forget):
+    def remember(state, bank, memory, read, forget, recall=None):
         _, points, rows, _, truth, _, _, _ = bank
         query_slot = STMChunks.most_active_root(state)
         query = STMChunks.parse_read(state[STMChunks.BUFFER], query_slot.clamp_min(0))
+        recall_gate = torch.zeros_like(read) if recall is None else recall & (query_slot >= 0)
         memory, best, hit = prime_memory(query.detach(), bank, memory,
-                                         read & (query_slot >= 0), forget & (query_slot >= 0))
+                                         read & (query_slot >= 0), forget & (query_slot >= 0),
+                                         recall=recall_gate)
         row, evidence = rows[best], truth[best]
         state, slot = STMChunks.deposit(state, points[best], hit,
             row=row, truth=evidence, perception=evidence,
