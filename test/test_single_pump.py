@@ -8,8 +8,8 @@ def test_silent_junction_cannot_advance_or_replay_a_stroke():
     from GraphPump import output
     from Proprioception import MotorJunctions
     def write(canvas, *args):
-        return output(canvas, MotorJunctions(*args), 4)
-    ids = torch.full((2, 3, 1), -1, dtype=torch.long)
+        return output(canvas, MotorJunctions(args[0].float(), *args[1:]), 4)
+    ids = torch.zeros(2, 3, 1)
     canvas = ids, torch.zeros_like(ids).float(), torch.zeros(2, 3, 2), torch.zeros(2, dtype=torch.long)
     at = torch.tensor([[1., 0.], [1., 0.]])
     power = torch.tensor([[0.4], [0.7]], requires_grad=True)
@@ -21,8 +21,8 @@ def test_silent_junction_cannot_advance_or_replay_a_stroke():
         final, _ = write(repeated, torch.tensor([[2], [1]]), power, at.flip(1), permit)
     census.assert_boundary()
     assert first[3].tolist() == [1, 0] and final[3].tolist() == [2, 0]
-    assert final[0][0, :, 0].tolist() == [1, 2, -1]
-    assert torch.equal(feedback[0], torch.tensor([1., 0., .5, .4])) and not feedback[1].any()
+    assert final[0][0, :, 0].tolist() == [1, 2, 0]
+    assert torch.equal(feedback[0], torch.tensor([1., 0., 1., .4])) and not feedback[1].any()
     assert not quiet.any()
     for a,b in zip(first,paused,strict=True):
         assert torch.equal(a,b)
@@ -278,7 +278,7 @@ def test_look_score_cannot_override_direct_enqueue():
 def test_completed_canvas_survives_rollover_and_omits_partial_lane():
     from GraphPump import blank_segments, seal, collect
 
-    first = torch.tensor([[[1], [-1]], [[2], [-1]]])
+    first = torch.tensor([[[1.], [0.]], [[2.], [0.]]])
     ink = torch.rand(2, 2, 1, requires_grad=True)
     where = torch.ones_like(ink)
     count = torch.tensor([1, 1])
@@ -291,7 +291,7 @@ def test_completed_canvas_survives_rollover_and_omits_partial_lane():
         ids, values, _, counts = collect(archive)
     census.assert_boundary()
     assert counts.tolist() == [2, 1]
-    assert ids[..., 0].tolist() == [[1, 5, -1, -1], [6, -1, -1, -1]]
+    assert ids[..., 0].tolist() == [[1, 5, 0, 0], [6, 0, 0, 0]]
     values.sum().backward()
     assert ink.grad[..., 0].tolist() == [[3., 0.], [2., 0.]]
 
@@ -316,9 +316,9 @@ def test_full_canvas_accepts_reinforcement_and_defers_new_address_error():
     from GraphPump import output
     from Proprioception import MotorJunctions
 
-    canvas = (torch.tensor([[[1]]]), torch.tensor([[[.25]]]),
+    canvas = (torch.tensor([[[1.]]]), torch.tensor([[[.25]]]),
               torch.tensor([[[1., 0.]]]), torch.ones(1, dtype=torch.long))
-    command = MotorJunctions(torch.tensor([[1]]), torch.tensor([[.25]]),
+    command = MotorJunctions(torch.tensor([[1.]]), torch.tensor([[.25]]),
                              torch.tensor([[1., 0.]]), torch.ones(1))
     packet = BreakPacket()
     with pytest.raises(OverflowError, match='motor junction exceeds canvas capacity'):

@@ -82,7 +82,6 @@ from RoundTensors import choose_each
 from torch.nn import functional as F
 
 from BasicPercepts import WHERE_WIRES, attended_capacity, reading_scope
-from MotorCortex import empty_canvas, paint_canvas
 from LookNetwork import at_rows, spread_once
 from ConceptSpread import prepare_ladders, through_ladders
 
@@ -819,10 +818,7 @@ class AttendBuffer(NamedTuple):
     # The fragment the look read with its unit (:func:`FragmentRead.take`,
     # with ``index``), where one runs.
     fragment: dict | None
-    # What ``act`` has painted of the row's one output: the readings of each
-    # entry it took off the tree and generated down to the basic percepts
-    # (:meth:`Attends._generate`), side by side, and how many
-    # (:meth:`Memory.STMChunks.paint`). ``None`` where the path has no tree.
+    # The motor canvas holds whole points, pressure, locations and a cursor.
     painted: tuple | None = None
     # The ``(sought, avoided)`` ``.state`` stamped at the last ``look()``
     # look, ``[B, 2]``, or ``None``. Zero at open attention.
@@ -1375,12 +1371,12 @@ class Attends:
             fragment = next_frag
         painted = buffer.painted
         if painted is not None:
-            ids, act, where, count = painted
+            points, act, where, count = painted
             def _mask_for(t, fill):
                 lane = mask.reshape(B, *([1] * (t.ndim - 1)))
                 return torch.where(lane, t.new_full((), fill), t)
             painted = (
-                _mask_for(ids, -1),
+                _mask_for(points, 0.),
                 _mask_for(act, 0.),
                 _mask_for(where, 0.),
                 _mask_for(count, 0),
@@ -1485,21 +1481,17 @@ class Attends:
         B_init = len(self.present)
         opening_tree = tree = grammar[2][0]
         if tree is not None or s.has_act:
-            from MotorCortex import stroke_width
-            width = s.bank.response_width or max(1, len(s.bank.rows))
+            from MotorCortex import open_canvas
             if tree is not None:
+                width = s.bank.response_width or max(1, len(s.bank.rows))
                 tree = STMChunks.response_layout(tree, width)
                 grammar = (*grammar[:2], (tree, *grammar[2][1:]), *grammar[3:])
-            if self.articulation is not None:
-                width = stroke_width(width, self.articulation)
             # No node has painted yet. Avoid gathering the entire tree to
             # manufacture a blank canvas, especially when its width differs.
             columns = (min(tree[STMChunks.BUFFER].size(1), STMChunks.nodes(STMChunks.entries(tree)))
                        if tree is not None else max(8, s.W))
             like = tree[STMChunks.BUFFER] if tree is not None else inputs.current
-            buffer = buffer._replace(painted=empty_canvas(
-                B_init, columns, width, WHERE_WIRES, device=like.device, dtype=like.dtype,
-                index_dtype=tree[STMChunks.PERCEPTS].dtype if tree is not None else torch.long))
+            buffer = buffer._replace(painted=open_canvas(B_init, columns, s.motor_network.query_width, like))
         bind_links = getattr(s.owner, 'bind_links', None)
         resolver = getattr(getattr(s.owner, 'components', None), 'reference_close', None)
         bind_scorer = getattr(resolver, 'bind_target', None)
@@ -2345,7 +2337,10 @@ class Attends:
             if world_attention:
                 request = carry.request
                 if s.attention_network.downward is not None:
-                    request = torch.where(issuing[:, None, None], scheduled[-1].detach(), 0.)
+                    focus_request = scheduled[-1].detach()
+                    if focus_request.ndim == 4:
+                        focus_request = focus_request.amax(1)
+                    request = torch.where(issuing[:, None, None], focus_request, 0.)
                 outgoing = outgoing._replace(request=request)
             # The chooser, look and act have consumed this round's live
             # encoding. Keep the objective/history and brush-stroke graphs,
@@ -3134,6 +3129,8 @@ class Attends:
         from Articulation import opening
         self.articulation = (opening(model, concepts, live) if has_act and getattr(model, "answers_text", False)
                              and model.outputSpace.motor_network is not None else None)
+        if self.articulation is not None:
+            self.articulation = self.articulation._replace(regions=state.spans)
         word_slots = torch.arange(W, device=own.device)[None]
         self._packed_temporal = None
         raw_stream_plan = getattr(model, '_active_stream_plan', None)
@@ -3245,6 +3242,12 @@ class Attends:
             examined = extent_of(bank, looked, bank.where.shape[1]) & self.present[:, None]
             self.surface = surface.observe(bank.row_ids, open_reading[1].values.detach(),
                                            examined, torch.full_like(self.present, -1, dtype=torch.long))
+        if self.articulation is not None:
+            from MotorCortex import vocabulary
+            points = vocabulary(owner, own)
+            self.articulation = self.articulation.bind(points)
+            if self._packed_temporal is not None:
+                self._packed_temporal = self._packed_temporal.bind(points)
         if (bank.image_offset is not None and stream_plan is not None and stream_window is None
                 and not torch.is_grad_enabled() and model.no_backprop
                 and getattr(model.environment.packet, 'mlx_scan', None) is not None):
@@ -4194,7 +4197,8 @@ class Attends:
             from Understanding import MotorCortex
             if self._painted is None:
                 return MotorCortex.silent(opened)
-            return slot_readings(self.model, *self._painted[:3], motor=True)
+            from MotorCortex import motor_field
+            return motor_field(self.model, self._painted)
         if s is None or self._held is None or not s.bank.token.shape[1]:
             # No bank, or a bank of no occurrence (an image alone): what
             # stands is what the opening read.
@@ -4206,21 +4210,8 @@ class Attends:
         return field
 
     def output_readings(self):
-        """What the row's one output is painted from, as the looks ended
-        (``percepts``, ``activity`` and ``.where`` wires, each a column a
-        reading): what ``act`` painted in the rows that acted, and in a row
-        that never did everything its tree holds, the ``act`` of its close
-        (:meth:`Memory.STMChunks.held_percepts`)."""
-        if self._painted is None:
-            return self._held
-        painted = self._painted[:3]
-        if getattr(self, '_motor_output', False):
-            return painted
-        # A lexical stroke may address more rows than a single native
-        # extent. Align the alternatives only for this mixed readout.
-        ids, activity = select_readings(self._painted[3] > 0, painted, self._held)
-        where = torch.where(self._painted[3][:, None, None] > 0, painted[2], self._held[2])
-        return ids, activity, where
+        """Expose raw commands for motor output and held readings otherwise."""
+        return self._painted[:3] if self._motor_output and self._painted is not None else self._held
 
     def _round_operator_map(self, width):
         """Map compose-round action columns to operator names matching Proprioception.operator_slots."""
@@ -4564,7 +4555,7 @@ def present_band(model, B, like):
     return encoding.encode(tick).to(like)
 
 
-def slot_readings(model, percepts, activity, wires, *, motor=False, retained=False):
+def slot_readings(model, percepts, activity, wires, *, retained=False):
     """The slots STM holds as readings (plan §9.17.5.10, 4), each slot
     ``e`` one reading, made from the slots alone with no read of the bank:
     the rows of the first Pi it holds, ``percepts`` ``[B, C, A]`` (``-1``
@@ -4604,9 +4595,6 @@ def slot_readings(model, percepts, activity, wires, *, motor=False, retained=Fal
         perception = replace(perception, gain=divider.unity(values))
     knowing, binding, _, _, _ = owner.bound_content(perception, opening=True, retained=retained)
     args = binding[2], knowing, where, when, None, wires * filled[..., None]
-    if motor:
-        from Understanding import MotorCortex
-        return MotorCortex(*args, motor_activity=held)
     return HeldField(*args)
 
 

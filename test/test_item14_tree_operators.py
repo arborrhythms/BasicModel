@@ -112,7 +112,7 @@ def speaking(model):
         model.attention.network.motor.forward = lambda hidden: hidden.new_ones(len(hidden))
 
 
-def read(tmp_path, monkeypatch, after, architecture=None, *, speak=False, own_rows=False):
+def read(tmp_path, monkeypatch, after, architecture=None, *, speak=False, own_rows=False, forms=None):
     from taught_cut import install, taught_cut
     from test_item18_expect import lesson, read
     # The taught cut: each word of the sentence is a unit of its own.
@@ -140,6 +140,11 @@ def read(tmp_path, monkeypatch, after, architecture=None, *, speak=False, own_ro
             say_nothing(model)
         with torch.no_grad():
             read(model, 'alpha gamma beta')
+            if forms is not None:
+                from FieldReverse import spelling
+                owner = model._concept_owner()
+                for row, seat in owner._concept_allocator.brought.items():
+                    forms[bytes(spelling(owner.basic_percepts, row))] = owner.similarity_codebook.lookup_rows([seat])
         return trees
     finally:
         model.End()
@@ -190,9 +195,8 @@ def test_nothing_and_everything_darken_and_illuminate_field(tmp_path, monkeypatc
 
 
 def filled(readings):
-    """Row 0's painted readings: the percept rows of each filled column."""
-    percepts = readings[0][0]
-    return [tuple(column.tolist()) for column in percepts if bool((column >= 0).any())]
+    """The whole points at occupied motor locations, in issue order."""
+    return [value for value, gain in zip(readings[0][0], readings[1][0]) if gain.any()]
 
 
 def of(tree, slot):
@@ -222,13 +226,9 @@ def test_dequeue_drops_the_oldest_entry_and_uses_it_for_nothing(tmp_path, monkey
     assert int(length[0]) == 0
 
 
-def said(readings):
-    """Row 0's strokes: the percept rows each painted column holds."""
-    return [tuple(row for row in column if row >= 0) for column in filled(readings)]
-
-
 def test_act_says_each_leaf_the_tree_takes_and_leaves_stm(tmp_path, monkeypatch):
-    trees = read(tmp_path, monkeypatch, [], speak=True)
+    forms = {}
+    trees = read(tmp_path, monkeypatch, [], speak=True, forms=forms)
     # Every round but the rising one and the last takes one leaf, and no
     # stroke pops one: the tree grows by a leaf a round until it is full.
     entries = trees[0][C.ROOTS].shape[1]
@@ -242,7 +242,17 @@ def test_act_says_each_leaf_the_tree_takes_and_leaves_stm(tmp_path, monkeypatch)
     # and not the stroke being made.
     assert [int(buffer.painted[3][0]) for buffer in buffers] == [
         max(0, turn - 1 - RISING) for turn in range(len(trees))]
-    assert said(painted[-1]) == taken
+    from MotorCortex import motor_root
+    expected = []
+    for tree in trees[1 + RISING:]:
+        slot = C.at(tree)
+        start, end = C.gather(tree[C.REGION], slot)[0].tolist()
+        word = b'alpha gamma beta'[start:end]
+        # Whole admitted words have a tied motor form. A separator or
+        # unbound fragment is issued as the root's own opaque point.
+        expected.append(forms.get(word, motor_root(tree, slot)))
+    expected = torch.cat(expected)
+    torch.testing.assert_close(torch.stack(filled(painted[-1])), expected, rtol=0, atol=0)
     length, capacity = answers[-1]
     assert int(length[0]) == len(taken) and capacity == painted[-1][0].shape[1]
 
@@ -372,7 +382,7 @@ def test_visualize_is_the_way_back_from_the_root_to_the_percepts_it_holds(tmp_pa
     viz, calls, inside = Attends._visualize_entry, [], []
 
     def visualizing(self, readings):
-        inside.append(filled((readings[0],)))
+        inside.append([tuple(column.tolist()) for column in readings[0][0] if (column >= 0).any()])
         try:
             return viz(self, readings)
         finally:
@@ -433,7 +443,7 @@ def test_the_loop_holds_no_retain_drop_push_think_or_next(tmp_path, monkeypatch)
         'act', 'activate', 'apply', 'conceptualize', 'visualize',
         'parts', 'wholes', 'cognize', 'extend', 'intend',
         'intersection', 'union', 'nothing', 'everything', 'store',
-        'imagine', 'noun', 'verb', 'remember', 'forget',
+        'imagine', 'noun', 'verb', 'remember', 'forget', 'recall',
     )
     assert OperatorControl.ENQUEUE_OPERATOR == 'enqueue'
     from test_item18_expect import lesson

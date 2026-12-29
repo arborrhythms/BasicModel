@@ -29,13 +29,91 @@ from LookNetwork import (
 )
 
 
-def stroke_width(width, articulation):
-    """Per-lane addresses reachable by a stroke, independent of batch size."""
-    lexical = getattr(articulation, 'lexical', None)
-    direct = articulation.percepts.flatten(1).size(1)
-    if lexical is not None:
-        direct += lexical.percepts.flatten(1).size(1)
-    return max(width, direct)
+def open_canvas(batch, capacity, dim, like):
+    """One opaque point and one pressure at each output location."""
+    return (like.new_zeros(batch, capacity, dim),
+            like.new_zeros(batch, capacity, 1),
+            torch.zeros(batch, capacity, WHERE_WIRES, device=like.device, dtype=torch.float32),
+            torch.zeros(batch, device=like.device, dtype=torch.long))
+
+
+def write(canvas, junctions):
+    """Accumulate pressure and its weighted point, sharing coincident locations."""
+    from Meaning import require_sentence_tensor
+    points, power, places, count = canvas
+    point, gain, where, drive = junctions
+    columns = torch.arange(points.size(1), device=count.device)
+    same = (columns < count[:, None]) & (places == where[:, None]).all(-1)
+    found = same.any(1)
+    at = torch.where(found, same.long().argmax(1), count)
+    accepted = drive > 0
+    require_sentence_tensor(~accepted | (at < points.size(1)), 'motor junction exceeds canvas capacity',
+                            OverflowError, streams=True)
+    accepted = accepted & (at < points.size(1))
+    target = columns == at[:, None]
+    active = target & accepted[:, None]
+    delta = (drive[:, None] * gain).to(power)[:, None]
+    total = power + delta
+    blended = torch.lerp(points, point[:, None].to(points),
+                         (delta.float() / total.float().clamp_min(1.e-12)).to(points))
+    value = torch.where(power > 0, blended, point[:, None].to(points))
+    points = torch.where(active[..., None], value, points)
+    power = torch.where(target[..., None], total.clamp_max(1.), power)
+    places = torch.where(active[..., None], where[:, None].to(places), places)
+    return (points, power, places, count + (accepted & ~found).long()), junctions.feedback(accepted)
+
+
+def vocabulary(owner, like):
+    """Tied motor points for the admitted forms, in the STM coordinate space.
+
+    A named form uses the graph's entire concept. A form with no symbol yet
+    uses its native continuous code, zero extended to the same width.
+    """
+    basic = owner.basic_percepts
+    n = len(basic.index)
+    width = owner.similarity_codebook.W.size(1)
+    if not n:
+        return like.new_empty(0, width)
+    codes = basic.bank_codes(range(n)).detach().to(like)
+    if codes.size(1) > width:
+        raise ValueError('motor point narrower than a native form')
+    points = F.pad(codes, (0, width - codes.size(1)))
+    brought = owner._concept_allocator.brought
+    if brought:
+        rows, seats = torch.tensor(list(brought.items()), device=like.device, dtype=torch.long).T
+        named = owner.similarity_codebook.lookup_rows(seats).detach().to(points)
+        points = points.index_copy(0, rows, torch.where(named.any(-1, keepdim=True), named, points[rows]))
+    return points
+
+
+def match_points(values, bank):
+    """Resolve whole vectors only at the output/credit boundary."""
+    with torch.autocast(values.device.type, enabled=False):
+        scores = 2 * (values.float() @ bank.float().T) - bank.float().square().sum(-1)
+        return scores.masked_fill(~bank.any(-1), -torch.inf).argmax(-1)
+
+
+def motor_field(model, canvas):
+    """Snapshot the post-symbolic values without ascending the perceptual tower."""
+    from Understanding import MotorCortex
+    points, power, where, count = canvas
+    batch, width = points.shape[:2]
+    live = torch.arange(width, device=count.device) < count[:, None]
+    tick = model.when_time.to(count).reshape(-1)[0]
+    when = torch.where(live[..., None], torch.stack((tick, tick + 1)), -1)
+    return MotorCortex(count.new_empty(0), power.new_zeros(0, batch, width, 2),
+                       torch.full_like(when, -1), when, None, where,
+                       motor_activity=power.permute(2, 0, 1), motor_values=points)
+
+
+def decode(owner, field):
+    """Express the finished motor points at the shared reconstruction inventory."""
+    bank = vocabulary(owner, field.motor_values)
+    if not len(bank):
+        return field.motor_activity.new_zeros(0, *field.where.shape[:2])
+    rows = match_points(field.motor_values, bank)
+    return field.motor_activity.new_zeros(len(bank), *rows.shape).scatter(
+        0, rows[None], field.motor_activity)
 
 
 def empty_canvas(batch, capacity, attended_width, where_wires=WHERE_WIRES, *, device, dtype,
@@ -392,95 +470,70 @@ class MotorNetwork(nn.Module):
         score = score[:, None, :, None].expand_as(signal).reshape_as(displacement)
         return torch.where(valid[:, None], moved, where), score
 
-    def junctions(self, encoded, tree, canvas, acting, articulation, grid, capacity, *, witness=False, summit=None, acquired=None):
-        """Read the graph's native addresses at issue time, before imagination."""
+    def junctions(self, encoded, tree, canvas, acting, articulation, grid, *, witness=False, summit=None, acquired=None):
+        """Summit issues a whole motor point, a location and scalar pressure."""
         from Articulation import Temporal
-        from GraphPump import bottom_rows
         from Memory import STMChunks as C
-        from Proprioception import MotorJunctions
-        from SentenceAttends import strongest
+        from Proprioception import MotorJunctions, last_stroke
 
-        direction = None
         query, displacement = self._query(encoded) if summit is None else summit.stroke(encoded)
-        responses = canvas[0].size(-1)
-        temporal = isinstance(articulation, Temporal)
-        cursor = self._cursor(displacement, grid, canvas[3], canvas[0].size(1),
-                              at=articulation.end(canvas) if temporal and articulation.widths is not None else None)
         slot = C.at(tree)
         at = slot.clamp_min(0)
         code = motor_root(tree, at)
-        width = min(query.size(1), code.size(1))
-        alignment = F.cosine_similarity(query[:, :width].float(), code[:, :width].float(), dim=1)
-        pressure = acting * torch.sigmoid(self.select_bias + alignment)
-        if temporal:
-            # The output has a place of its own. Only the reconstruction
-            # keeps the places of the input.
+        alignment = F.cosine_similarity(query.float(), code.float(), dim=1)
+        select = torch.sigmoid(self.select_bias + alignment)
+        ready = slot >= 0
+        cursor = self._cursor(displacement, grid, canvas[3], canvas[0].size(1))
+        where = C.gather(tree[C.WHERE], at)
+        where = torch.where(where.any(1, keepdim=True), where, cursor)
+        direction = None
+        value = code
+        gain = torch.ones_like(select)
+        if isinstance(articulation, Temporal):
+            current = articulation.current_drive()
             if summit is not None:
-                # Advance on a new source occurrence, never on another
-                # tick of pressure at the same source. The delayed source
-                # stays fixed even as the prompt advances.
-                from Proprioception import last_stroke
-                fresh = articulation.current_drive() & acquired
-                cursor = torch.where((fresh | (canvas[3] == 0))[:, None],
-                                     cursor, last_stroke(canvas))
-            unsaid = articulation.unsaid(tree)
-            articulation, where = articulation.from_tree(tree), cursor
-            rows, _, local = bottom_rows(slot[:0], articulation, capacity)
-            activity = local.activity(query.new_zeros(len(rows), len(slot)))
-            ids, power = strongest(rows, activity, responses)
-            response = self.response(ids).clamp(0., 1.)
-            words = articulation.lexical
+                fresh = current & acquired
+                cursor = torch.where((fresh | (canvas[3] == 0))[:, None], cursor, last_stroke(canvas))
+            where = cursor
+            source = articulation.from_tree(tree)
+            prior = source.live[:, 1]
+            # A delayed source can remain available after both drives have
+            # been inhibited. Its availability alone is not an instruction
+            # to speak. Keep the location of a deliberate zero stroke.
+            drive = source.scores.masked_fill(~source.live, -torch.inf).amax(1)
+            ids = torch.where(prior, source.percepts[:, 1, 0], source.percepts[:, 0, 0])
+            value = torch.where(prior[:, None], articulation.values[:, 1].to(code), code)
+            words = source.lexical
             if words is not None:
-                # An address alone cannot learn both silence in isolation
-                # and speech in context. Use the learned lexical decision
-                # for a refused word or a choice among accepted words.
-                match = ((ids[:, :, None] == words.percepts[:, None, :, 0])
-                         & words.live[:, None] & ~words.sensory[:, None])
-                drive = words.scores[:, None].masked_fill(~match, -torch.inf).amax(-1)
-                conditional = (drive < 0) | (words.live.sum(-1, keepdim=True) > 1)
-                use = match.any(-1) & conditional & articulation.current_drive()[:, None]
-                response = torch.where(use, drive.tanh().relu(), response)
-            power = power * response.to(power)
-            # A word the motor declines is still put out, as zeros.
-            silent = (unsaid >= 0) & ~(ids >= 0).any(-1)
-            ids = torch.cat((torch.where(silent, unsaid, ids[:, 0])[:, None], ids[:, 1:]), 1)
+                match = words.focused(tree, code) & source.live[:, :1]
+                chosen = C.gather(words.values, match.long().argmax(1))
+                value = torch.where(match.any(1, keepdim=True), chosen.to(code), value)
+            response = self.response(ids).clamp(0., 1.) * drive.tanh().relu()
+            gain = torch.where(articulation.live.any(1), response, gain)
+            ready = ready | (prior & (drive > 0))
         else:
-            ids = C.gather(tree[C.PERCEPTS], at)
-            power = C.gather(tree[C.PERCEPT_ACTIVITY], at)
-            power = torch.where((slot >= 0)[:, None] & (ids >= 0), power, 0.)
-            ids = ids.masked_fill(power <= 0, -1)
-            where = C.gather(tree[C.WHERE], at)
             if summit is not None and summit.exploring:
                 registry = self._local_session.model.where_registry
                 where, direction = self.spatial_stroke(registry, where, displacement,
                                                        self.training and witness)
             if articulation is not None:
-                rows, _, local = bottom_rows(slot[:0], articulation, capacity)
-                activity = local.activity(power.new_zeros(len(rows), len(slot)))
-                spoken, strength = strongest(rows, activity, responses)
-                extra = responses - ids.size(1)
-                if extra > 0:
-                    ids = F.pad(ids, (0, extra), value=-1)
-                    power = F.pad(power, (0, extra))
-                lexical = strength.gt(0).any(-1, keepdim=True)
-                ids = torch.where(lexical, spoken, ids)
-                power = torch.where(lexical, strength, power)
-                # A single sensory cue has no advancing word cursor. Repeated
-                # pressure belongs to its existing stroke, as for a delayed
-                # temporal source. New text occurrences retain their positions.
-                from Proprioception import last_stroke
+                drive, choice = articulation.scores.masked_fill(~articulation.live, -torch.inf).max(1)
+                lexical = drive > 0
+                selected = articulation.values[torch.arange(len(code), device=code.device), choice]
+                value = torch.where(lexical[:, None], selected.to(code), code)
+                gain = torch.where(lexical, drive.tanh(), gain)
                 same = articulation.sensory.any(-1) & (canvas[3] > 0)
                 cursor = torch.where(same[:, None], last_stroke(canvas), cursor)
-                where = torch.where(lexical, cursor, where)
+                where = torch.where(lexical[:, None], cursor, where)
+                ready = ready | lexical
                 if direction is not None:
-                    direction = direction.masked_fill(lexical, 0.)
+                    direction = direction.masked_fill(lexical[:, None], 0.)
+        pressure = acting * select * ready
         if witness and summit is not None and not torch.compiler.is_compiling():
             trace = getattr(getattr(self, '_local_session', None), 'conditioning', None)
             if trace is not None:
-                available = (slot >= 0) & ((ids >= 0) & (power > 0)).any(1)
-                trace.advance(encoded, available, pressure, torch.sigmoid(self.select_bias + alignment),
-                              direction, displacement)
-        result = MotorJunctions(ids, power, where, pressure)
+                trace.advance(encoded, ready & (gain > 0), pressure, select, direction, displacement)
+        result = MotorJunctions(value, gain[:, None], where, pressure)
         return (result, code, query, displacement) if witness else result
 
     def _native_unit(self, owner, rows):

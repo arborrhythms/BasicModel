@@ -40,7 +40,6 @@ def test_explicit_silence_supplies_credit_but_an_unknown_target_does_not():
 def test_motor_and_lexical_candidates_share_addresses_without_cross_lane_writes():
     from Articulation import Articulation
     from GraphPump import bottom_rows, output
-    from MotorCortex import empty_canvas
     from Proprioception import MotorJunctions
     from SentenceAttends import strongest
 
@@ -53,11 +52,14 @@ def test_motor_and_lexical_candidates_share_addresses_without_cross_lane_writes(
     assert rows[valid].tolist() == [3, 7]
     ids, power = strongest(rows, active.activity(torch.zeros(len(rows), 2)))
     assert ids[:, 0].tolist() == [7, 3]
-    canvas = empty_canvas(2, 2, ids.size(1), device=rows.device, dtype=torch.float32)
-    stroke = MotorJunctions(ids, power, torch.zeros_like(canvas[2][:, 0]), torch.tensor([1., 0.]))
+    from MotorCortex import open_canvas
+    points = torch.rand(8, 4)
+    canvas = open_canvas(2, 2, 4, points)
+    stroke = MotorJunctions(points[ids[:, 0]], power[:, :1], torch.zeros_like(canvas[2][:, 0]),
+                            torch.tensor([1., 0.]))
     result, _ = output(canvas, stroke, 8)
     assert result[3].tolist() == [1, 0]
-    assert result[0][0, 0, 0] == 7
+    torch.testing.assert_close(result[0][0, 0], points[7])
     assert not result[1][1].any()
 
 
@@ -74,16 +76,22 @@ def test_temporal_motor_uses_one_accepted_leaf_or_the_delayed_percept():
                     torch.tensor([[True, True], [True, True], [True, False]]))
     spoken = path.from_tree(tree)
     assert spoken.live.tolist() == [[True, False], [False, True], [False, False]]
-    assert spoken.percepts[spoken.live].flatten().tolist() == [4, 13]
+    # The current command carries the whole STM point. Only the delayed
+    # command uses the prior source from the temporal menu.
+    assert spoken.percepts[1, 1, 0] == 13
+    assert torch.equal(spoken.live, path.from_tree(C.forget_percepts(tree, accepted)).live)
 
 
 def test_an_answer_is_written_after_its_own_strokes_whatever_the_input_places():
-    from MotorCortex import empty_canvas
     path = Temporal(torch.zeros(2, 2, 1, dtype=torch.long), torch.zeros(2, 2), torch.ones(2, 2, dtype=torch.bool),
                     widths=torch.tensor([5, 1, 4]))
-    canvas = empty_canvas(2, 3, 2, device='cpu', dtype=torch.float32)
+    from MotorCortex import open_canvas
+    points = torch.eye(3)
+    path = path.bind(points)
+    canvas = open_canvas(2, 3, 3, points)
     assert path.end(canvas).tolist() == [0, 0]
-    canvas[0][0, 0], canvas[0][0, 1] = torch.tensor([0, 1]), torch.tensor([1, -1])
+    canvas[0][0, :2] = points[:2]
+    canvas[3][0] = 2
     assert path.end(canvas).tolist() == [6, 0]
 
 
@@ -96,12 +104,14 @@ def test_a_word_is_declined_only_where_the_sentence_holds_one_to_say():
                          torch.tensor([[-8., 4.], [-8., 4.]]), live, torch.zeros_like(live))
     path = Temporal(torch.zeros(2, 2, 1, dtype=torch.long), torch.zeros(2, 2), torch.ones(2, 2, dtype=torch.bool),
                     words, wanted=torch.tensor([True, False]))
+    points = torch.rand(8, 4)
+    path = path.bind(points)
     declined = path.declined()
     assert declined.tolist() == [[True, False], [False, False]]
 
     def top(percepts):
         every = torch.ones(2, dtype=torch.bool)
-        tree, at = C.deposit(C.empty(2, 1, 4, percepts=2), torch.ones(2, 4), every)
+        tree, at = C.deposit(C.empty(2, 1, 4, percepts=2), points[next(p for p in percepts if p != 7)].expand(2, -1), every)
         return C.hold(tree, torch.tensor([percepts] * 2), torch.ones(2, 2), every, at)[0]
     assert path.holds_declined(top([7, 2]), declined).tolist() == [True, False]
     # Continuous motor commands bypass the discrete menu. A refused

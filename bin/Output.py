@@ -112,7 +112,7 @@ def concluded_meanings(meaning, *, perception_owner=None, row=0):
 def single_output(model, derivation, field):
     """Render one output field through the perceptual decoder.
 
-    A MotorCortex supplies the strengths and locations painted by act. An
+    A MotorCortex supplies whole points, pressures and output locations. An
     ordinary conceptual field first takes the learned inverse down to basic
     percepts. Both use the same native percept spelling and placement, with
     gradients on the strengths that produced the answer.
@@ -124,29 +124,6 @@ def single_output(model, derivation, field):
     amounts = activity.amounts
     texts = tuple(bytes(row).rstrip(b'\0').decode('utf8', 'replace')
                   for row in surface[:, 0].detach().long().cpu().tolist())
-    from Understanding import MotorCortex
-    if isinstance(field, MotorCortex):
-        owner = model._concept_owner()
-        spoken = field.motor_activity.any(dim=(0, 2)).tolist()
-        sources = getattr(derivation, 'row_sources', ())
-        meanings = getattr(derivation, 'answer_meanings', ())
-        from GroundedSequence import binding
-        from Definitions import form_key
-        updated = list(texts)
-        for row, text in enumerate(updated):
-            if text or row >= len(spoken) or spoken[row]:
-                continue
-            if row >= len(sources) or sources[row] != 'grounded' or row >= len(meanings) or not meanings[row]:
-                continue
-            refs = getattr(meanings[row][0], 'role_refs', ())
-            if not refs or refs[0] is None:
-                continue
-            obj = refs[0][1]
-            word_cid = owner.word_concept_of_object(obj)
-            form = (None if word_cid is None else owner.interpret.lexical_form(word_cid)) or form_key(binding(model, row)[0])
-            if form:
-                updated[row] = form
-        texts = tuple(updated)
     return AnswerConstruction(actual=surface, derivation=derivation, byte_amounts=amounts,
         # No walk names concepts: the one output is the field's own reversal.
         concepts=surface.new_zeros(len(surface), 0, 1, dtype=torch.float32),
@@ -163,6 +140,24 @@ def with_field(model, construction, field):
     return replace(construction, answer_field=field)
 
 
+def _read_values(model, field, owner):
+    """Resolve opaque motor points against the numeric readout's own seats."""
+    if getattr(field, 'motor_values', None) is not None and model.outputSpace.field_readout is not None:
+        from FieldProjection import inventory
+        from MotorCortex import match_points
+        seats = inventory(owner)
+        if seats:
+            points = field.motor_values
+            codes = owner.similarity_codebook.lookup_rows(seats).to(points)
+            rows = match_points(points, codes)
+            ids = rows.new_tensor([owner.concept_id_at_row(seat) for seat in seats])
+            power = field.motor_activity * codes.any(-1)[rows]
+            positive = power.new_zeros(len(ids), *rows.shape).scatter(0, rows[None], power)
+            field = field.with_changes(concept_ids=ids,
+                                       evidence=torch.stack((positive, torch.zeros_like(positive)), -1))
+    return model.outputSpace.read_field(field, owner)
+
+
 def values_only(model, derivation, field, forward):
     """A sentence's answer where no bytes are made
     (``architecture.outputText`` 0): its values alone, the field ``field``
@@ -171,7 +166,7 @@ def values_only(model, derivation, field, forward):
     is read; ``forward``, the forward's own readout, where no field was
     kept. With ``architecture.outputIntensity`` 0 the output has no readout
     and the values read are zeros: the answer holds nothing."""
-    actual = forward if field is None else model.outputSpace.read_field(field, model._concept_owner())
+    actual = forward if field is None else _read_values(model, field, model._concept_owner())
     return with_field(model, AnswerConstruction(actual=actual, derivation=derivation,
         concepts=None, percepts=None, surface=None,
         # Each row says no words.
@@ -212,10 +207,12 @@ def intensity(model, construction):
     if construction.answer_field is None:
         return None
     owner = model._concept_owner()
-    values = model.outputSpace.read_field(construction.answer_field, owner)
+    values = _read_values(model, construction.answer_field, owner)
     from Understanding import MotorCortex
     if isinstance(construction.answer_field, MotorCortex):
-        activity = construction.answer_field.motor_activity
+        field = construction.answer_field
+        from MotorCortex import decode
+        activity = decode(owner, field) if field.motor_values is not None else field.motor_activity
         spoken = activity.any(dim=(0, 2))
         # A motor stroke can paint the native atom of an intensity as
         # well as a word. Its learned centroid is the scalar it emits.

@@ -28,7 +28,7 @@ from test_compiled_word_chunk import _tiny_canonical_model  # noqa: E402
 from test_item18_expect import lesson  # noqa: E402
 
 
-def _small_model(tmp_path, monkeypatch, *, architecture=None, rules="look done act remember dequeue apply"):
+def _small_model(tmp_path, monkeypatch, *, architecture=None, rules="look done act store dequeue apply"):
     tmp_path.mkdir(parents=True, exist_ok=True)
     use_eager_reading(monkeypatch)
     model = _tiny_canonical_model(
@@ -183,9 +183,9 @@ def test_act_accumulates_brush_strokes_across_rounds_and_the_output_earns_credit
     from test_item17_places import nominate
 
     # The pump commits each stroke through GraphPump.act: the motor reads the
-    # tree's native addresses (MotorNetwork.junctions), not live cognition.
+    # tree's opaque points (MotorNetwork.junctions), not live cognition.
     # The scripted sequence requires the serial pump's four rounds per word.
-    model = _small_model(tmp_path, monkeypatch, rules="look done remember act",
+    model = _small_model(tmp_path, monkeypatch, rules="look done store act",
                          architecture={'fourCortices': 'false'})
     try:
         nominate(model, ("alpha", "beta"))
@@ -194,7 +194,7 @@ def test_act_accumulates_brush_strokes_across_rounds_and_the_output_earns_credit
         chooser = model._stm_reducer()
         orig_choose = chooser.choose_look
         names = model.attention.control.TREE_OPERATORS
-        script = ["remember", "act", "act"]
+        script = ["act", "act"]
 
         def scripted_choice(key, can_look, **options):
             push = pushing(chooser, options, can_look)
@@ -202,7 +202,7 @@ def test_act_accumulates_brush_strokes_across_rounds_and_the_output_earns_credit
             if not bool(push.any() | can_look.any()) and script:
                 op = script.pop(0)
                 assert bool(options["tree_open"][:, names.index(op)].all()), op
-                action = torch.full_like(action, push_action(chooser, options) + 1 + names.index(op))
+                action = torch.full_like(action, push_action(chooser, options) + int(bool(chooser._push_menu_column.numel())) + names.index(op))
             options["replay_action"] = action
             return orig_choose(key, can_look, **options)
 
@@ -225,7 +225,7 @@ def test_act_accumulates_brush_strokes_across_rounds_and_the_output_earns_credit
         assert construction.texts[0]
 
         # Output earns credit independently via _output_target_cost even when STM was cleared.
-        script[:] = ["remember", "act"]
+        script[:] = ["act"]
         model.train()
         reading_train = model.understand(model.inputSpace.prepInput(["alpha"]))
         deriv_train = model._resolve_answer(reading_train, What.inference(0))
@@ -234,7 +234,7 @@ def test_act_accumulates_brush_strokes_across_rounds_and_the_output_earns_credit
         assert float(cost[0].detach()) > 0 and cost.requires_grad
 
         # Assessment also routes through the MotorCortex output cleanly.
-        script[:] = ["remember", "act"]
+        script[:] = ["act"]
         score = _text_row(model, [Question("alpha", "alpha")])
         assert "cases" in score
     finally:
@@ -389,7 +389,7 @@ def _spoken(tmp_path, monkeypatch, *, declined, act, architecture=None):
             push = pushing(chooser, options, can_look)
             action = torch.where(push, push_action(chooser, options), torch.where(can_look, 0, 1))
             if act and not made and not bool((can_look | push).any()):
-                action = torch.full_like(action, push_action(chooser, options) + 1 + speak)
+                action = torch.full_like(action, push_action(chooser, options) + int(bool(chooser._push_menu_column.numel())) + speak)
                 made.append(True)
             options['replay_action'] = action
             return choose(key, can_look, **options)

@@ -226,8 +226,8 @@ class TrainingCapture:
         ring = tuple(torch.where(sound, new, old)
                      for old, new in zip(self.previous_ring, self.next_ring, strict=True))
         weights = tuple(torch.where(sound, new, old) for old, new in updates.items())
-        ids, strength, where, count = self.strokes
-        canvas = (torch.where(sound, ids, -1), torch.where(sound, strength, 0.),
+        points, strength, where, count = self.strokes
+        canvas = (torch.where(sound, points, 0.), torch.where(sound, strength, 0.),
                   torch.where(sound, where, 0), torch.where(sound, count, 0))
         raise _AtBarrier((*canvas, payload, *ring, *weights))
 

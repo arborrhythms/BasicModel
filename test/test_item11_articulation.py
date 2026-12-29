@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 import torch
 
 from Articulation import opening
-from MotorCortex import empty_canvas
+from MotorCortex import open_canvas
 
 
 def setup_reader():
@@ -54,8 +54,10 @@ def test_unread_word_has_no_motor_shortcut_and_only_its_own_stroke_spends_it():
     assert not activity[:, 0].any()
     assert activity[0, 1] == activity[3, 1] > 0
     assert not activity[1:3, 1].any()
-    canvas = empty_canvas(2, 2, 1, device=cues.device, dtype=torch.float32)
-    canvas[0][:, 0, 0] = torch.tensor([0, 1])
+    points = torch.rand(4, 8)
+    path = path.bind(points)
+    canvas = open_canvas(2, 2, 8, points)
+    canvas[0][:, 0] = points[:2]
     canvas[1][:, 0, 0] = 1
     pressure = path.pressure(canvas)
     assert pressure[0, 0] < 0 < pressure[1, 0]
