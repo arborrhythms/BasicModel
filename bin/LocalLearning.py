@@ -766,7 +766,49 @@ class LocalTrainingStep:
                     rebate=penalty if penalty is not None else 2 * base + .001,
                     links=getattr(mtm, 'bind_links', None) if answer is not None else None)
 
-    def attention(self, network, state, parts, *, answer=None):
+    @torch.no_grad()
+    def teach_summit(self, network, book, labels):
+        """One labeled close per lane. Earlier packed turns only suppress action."""
+        heads = network.downward
+        bank = book.motor_sum
+        width = network.width
+        hidden = bank[:, :width]
+        target, known, speak = labels
+        batch = len(target)
+        lanes = torch.arange(len(bank), device=bank.device) % batch
+        last = book.pending.terminal(torch.ones(batch, device=bank.device)).bool()
+        active = (bank[:, -1] > 0) & (~last | known[lanes])
+        positive = last & speak[lanes]
+        with torch.autocast(hidden.device.type, enabled=False):
+            from LookNetwork import sigma_pi_read
+            raw = sigma_pi_read(heads, hidden).view(len(hidden), heads.heads, -1)
+            idea, order = raw.split((heads.dim, 1), -1)
+            # Silence withdraws the motor address only. It is never a
+            # negative target for the content of an ordinary sensory look.
+            emitted = heads.activate_point(idea)
+            motor = heads.registry.is_motor(heads.addresses(emitted))
+            desired = idea.clone()
+            heads.addresses(desired).masked_fill_(motor[..., None], -1.)
+            # Credit the closest head, leaving the others available for
+            # simultaneous sensory requests. Resolve an initial tie by seat.
+            goal = target[lanes].float()
+            best = (emitted - goal[:, None]).square().sum(-1).argmin(1)
+            chosen = positive[:, None] & (torch.arange(heads.heads, device=bank.device) == best[:, None])
+            logits = heads.point_target(goal)
+            desired = torch.where(chosen[..., None], logits[:, None], desired)
+            order = torch.where(chosen[..., None], -6., order) if heads.orders > 1 else order
+            goal = torch.cat((desired, order), -1)
+            read = network.cortex.read
+            gathered = bank[:, width:-3].reshape(len(bank), *read.rf_indices.shape)
+            # Exact narrow receptive fields and the strongest observed
+            # physical pole for the wide candidate, without a [B,T,V] tape.
+            source = bank.new_zeros(len(bank), read.inputs).scatter(
+                1, bank[:, -3:-2].long(), bank[:, -2:-1])
+            heads.teach_points(hidden, goal, active & (positive | motor.any(1)),
+                               self.answer, self.lr, cortex=network.cortex,
+                               source=source, gathered=gathered)
+
+    def attention(self, network, state, parts, *, answer=None, motor_labels=None):
         if not getattr(network, 'sigma_pi_critic', False):
             raise ValueError('sigmaPiCostCritic=false is retired. Remove the setting to use the Sigma/Pi cost critic.')
         from Language import round_cost, illegal_operator_cost
@@ -779,11 +821,9 @@ class LocalTrainingStep:
             answer = reservation_error(answer)
         if isinstance(state, OnlineCredit):
             if getattr(network, 'cortex', None) is not None:
-                if state.motor_sum is not None:
-                    src = self._td.cortex_source.get('latest') if self._td is not None and self._td.cortex_source else None
-                    network.motor.teach(state.pending, parts[..., 2], self.answer, state.motor_sum,
-                                        cortex=network.cortex, source=src, lr=self.lr)
-                # Motor loss belongs only to the motor head.
+                if state.motor_sum is not None and motor_labels is not None:
+                    self.teach_summit(network, state, motor_labels)
+                # Answer and operator proposals meet only in resolve().
                 parts = parts[..., :2]
             weight = float(TheXMLConfig.get('architecture.inverseChainWeight', default=0.))
             terminal = parts.float().sum(-1)
@@ -910,56 +950,34 @@ def sigma_updates(inputs, valid, error, live, seat, count, paired):
 
 
 class ConditioningTrace:
-    """Local eligibility at actual Summit drive synapses and motor selection.
+    """Discounted eligibility of the unified head, local to each lane."""
 
-    Each tick accumulates normalized pre-synaptic activity gated by an
-    addressable STM operand. A silent drive can therefore learn from a US.
-    No percept, state replay or unrolled tape is retained.
-    """
-
-    def __init__(self, weight, batch, gamma):
+    def __init__(self, heads, batch, gamma):
         if not .5 <= gamma <= .85:
             raise ValueError('conditioning discount must be in [0.5, 0.85]')
         self.gamma = gamma
-        self.z = weight.new_zeros(batch, weight.size(1))
-        self.selection = weight.new_zeros(batch)
-        from architecture import WHERE_WIRES
-        # Key by physical output and input, so publication cannot redirect
-        # outstanding eligibility to a different synapse.
-        self.direction = weight.new_zeros(batch, WHERE_WIRES, weight.size(1))
+        stage = heads.stages[0]
+        like = stage.pi.candidate_weight
+        self.z = like.new_zeros(batch, stage.pi.inputs)
+        self.direction = like.new_zeros(batch, heads.heads, heads.dim + 1)
+        self.mass = like.new_zeros(batch)
 
     @torch.no_grad()
     def reset(self, ended):
         mask = torch.as_tensor(ended, device=self.z.device, dtype=torch.bool)
         self.z.masked_fill_(mask[:, None], 0.)
-        self.selection.masked_fill_(mask, 0.)
         self.direction.masked_fill_(mask[:, None, None], 0.)
+        self.mass.masked_fill_(mask, 0.)
 
     @torch.no_grad()
-    def advance(self, source, available, pressure, alignment, score=None, displacement=None):
-        local = source / source.square().sum(1, keepdim=True).clamp_min(1.e-6)
-        self.z.mul_(self.gamma).add_(local * available[:, None])
-        self.selection.mul_(self.gamma).add_(pressure * (1-alignment) * available)
-        self.direction.mul_(self.gamma)
-        if score is not None:
-            # Gaussian score at the axis command, through the query tanh.
-            slope = score * (1 - displacement.square())
-            slope = slope * (available & (pressure > 0))[:, None]
-            self.direction.add_(slope[:, :, None] * local[:, None, :])
-
-    def steer(self, query, error, submit):
-        """Project reward-weighted eligibility onto current Ports connectivity."""
-        change = (self.direction * error[:, None, None]).mean(0)
-        first = len(query.rf_indices) - len(change)
-        idx = query.seats - first
-        wide = change.index_select(0, idx.clamp_min(0)) * (idx >= 0)[:, None]
-        submit(query.candidate_weight, wide)
-        inputs = query.rf_indices[first:]
-        local = change.gather(1, inputs.clamp_min(0)).masked_fill(inputs < 0, 0.)
-        sparse = torch.zeros_like(query.rf_weights)
-        sparse[first:] = local
-        sparse.index_fill_(0, query.seats, 0.)
-        submit(query.rf_weights, sparse)
+    def observe(self, heads, source, code, head, pressure, writing):
+        amount = pressure * writing
+        self.mass.mul_(self.gamma).add_(amount)
+        self.z.mul_(self.gamma).add_(source * amount[:, None])
+        target = heads.point_target(code.float())
+        target = torch.cat((target, torch.zeros_like(amount[:, None])), 1)
+        self.direction.mul_(self.gamma).scatter_add_(
+            1, head[:, None, None].expand(-1, 1, target.size(1)), (amount[:, None] * target)[:, None])
 
 
 class LocalLearningSession(LocalTrainingStep):
@@ -983,30 +1001,19 @@ class LocalLearningSession(LocalTrainingStep):
         network = self.model.attention.network
         if not self.model.no_backprop or not network.sigma_pi_critic:
             raise ValueError('conditioning requires local learning and the Sigma/Pi cost critic')
-        self.conditioning = ConditioningTrace(network.motor.drive.candidate_weight, batch, gamma)
-        if explore:
-            network.motor.enable_exploration()
-        else:
-            network.motor.exploring = False
+        self.conditioning = ConditioningTrace(network.downward, batch, gamma)
+        network.downward.exploring = bool(explore)
 
     @torch.no_grad()
     def reinforce(self, error):
-        """Modulate the same motor connections that issued the action.
-
-        The single Summit drive has one wide candidate covering its
-        entire input. Ports.adopt publishes changes to its sparse layout.
-        Sensory, critic and graph proposals run in the ordinary batch commit.
-        """
-        drive = self.model.attention.network.motor.drive
-        motor = self.model.outputSpace.motor_network
+        """Reward the emitted point through its ordinary Sigma/Pi synapses."""
+        heads = self.model.attention.network.downward
         trace = self.conditioning
         error = torch.as_tensor(error, device=trace.z.device, dtype=trace.z.dtype).expand(len(trace.z))
         self.clear()
-        self.q(drive.candidate_weight, (trace.z * error[:, None]).mean(0, keepdim=True))
-        self.q(motor.select_bias, (trace.selection * error).mean().reshape_as(motor.select_bias))
-        summit = self.model.attention.network.motor
-        if summit.exploring:
-            trace.steer(summit.query, error, self.q)
+        mass = trace.mass.clamp_min(1.e-6)
+        heads.teach_points(trace.z / mass[:, None], trace.direction / mass[:, None, None],
+                           trace.mass > 0, self.q, self.lr, reward=error * trace.mass.clamp_max(1.))
         self.commit()
 
     def bind(self, model):

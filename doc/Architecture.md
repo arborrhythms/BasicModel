@@ -38,7 +38,10 @@ An attention head addresses input or action through its `.where` band.
 The `motor` box is disjoint from text, numeric and scene input. A motor
 request follows the same graph descent as other requests. At sentence
 close, `MotorCortex.decode` resolves the returned points against basic percepts.
-Summit issues intent. Only the returned Descent can commit a stroke.
+The same Summit network emits sensory and motor points. One head is
+the default. Its address selects its role each round. Answer, conditioning
+and operator credit update the shared network. Only the returned Descent
+can commit a stroke.
 See the [motor and WFF specification](plans/2026-12-29-descent-motor-cortex-and-wff-unroll.md).
 
 ## The three pieces: Mereology, Attention, Thought
@@ -2206,8 +2209,7 @@ clamped below at one, and reports the logarithm of one plus that mass.
 The reader concatenates the summaries in inventory order. An unlit order
 contributes zeros. A change in one order cannot dilute another order's
 centroid. Attention, look and act receive this same concatenation. Their
-learned weights can combine information from several orders. The request
-and motor heads still score rows with a common query across orders.
+learned weights can combine information from several orders. Each attention head uses a single point across orders.
 
 **Replay teaches over the concept and its symbol.** "M0s are currently
 concepts. If we want to teach is-a and has-a, we will need to teach over the

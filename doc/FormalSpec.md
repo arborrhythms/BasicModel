@@ -216,8 +216,10 @@ Order zero is an **event space**. The shared mux supplies a **common sense** acr
 
 ##### 2.1.4.2 Outputs
 
-Summit supplies intent, including continuous motor pressure
-(`SummitMotor.drive`) and the cursor displacement. `.where` partitions
+One Attention network, `network.downward` over `network.cortex`, emits
+an idea and order per head (one by default). Motor pressure is the peak
+absolute content of the strongest motor-addressed head, clipped to one.
+No valid content or no canvas room gives exactly zero pressure. `.where` partitions
 input modalities (`text`, `scene`, `numeric`) from `'motor'` (a disjoint
 modality in `WhereRegistry`, analogous to `'proprioception'`), so an
 attention head selects either an input place or a motor action, never
@@ -507,7 +509,7 @@ For known delayed inputs $x_H$, subtract their forward contribution in the appro
 
 ## 4. System 2: Attention and Grammar
 
-Summit reads one Attention Cortex and issues three commands in parallel.
+Summit reads one Attention Cortex for the following decisions.
 
 1. **Attention.** $H$ = `architecture.attentionHeads` whole (idea, order)
    points share the graph. Each head projects its own request. Their
@@ -517,9 +519,11 @@ Summit reads one Attention Cortex and issues three commands in parallel.
    operations. In the Summit path, acquisition is implicit and continuous
    motor pressure is independent of the discrete choice. The menu retains
    the `look` and `act` positions for compatibility.
-3. **Motor intent.** Summit supplies the gate, selection, cursor and
-   displacement for [Descent](../bin/MotorDescent.py). Only the returned
-   order-zero response can paint.
+3. **Motor intent.** The address and strength of an attention point
+   determine its action. Only the order-zero response returned by
+   [Descent](../bin/MotorDescent.py) can paint. Local answer and silence
+   credit train the same Σ/Π weights and Cortex as operator TD(0).
+   There is no scheduled alternation between perception and action.
 
 <a id="cognitive-round-summary"></a>
 

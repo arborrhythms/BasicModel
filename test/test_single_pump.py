@@ -77,19 +77,20 @@ def test_live_walk_commits_motor_output_after_one_sensory_descent(tmp_path, monk
             return choose(f, legal, torch.zeros_like(idle), available, opened, push_open,
                           looks, pushes, trees, reverses, act, 0., *options, **named)
         monkeypatch.setattr(Attention, 'stage_choices', forced)
-        # The forced act needs an effector address as well as pressure.
-        # Keep the actual acquired point, changing only its destination.
-        issue = GraphPump.motor_intent
-        def address(reader, inputs, *args, **kwargs):
-            if events.count('choose') == 3:
-                state = inputs.state
-                end = model.symbolSpace.ltm_store.when_start
-                where = model.where_registry.encode('motor', torch.tensor([0]))
-                bank = state.focus_bank.clone()
-                bank.flatten(0, 1)[state._index(0), 0, end-where.size(-1):end] = where
-                inputs = inputs._replace(state=state._replace(focus_bank=bank))
-            return issue(reader, inputs, *args, **kwargs)
-        monkeypatch.setattr(GraphPump, 'motor_intent', address)
+        # Supply a single motor-addressed head for the forced action.
+        heads = model.attention.network.downward
+        emit = heads.emit
+        from MotorCortex import vocabulary
+        from FieldReverse import spelling
+        owner = model._concept_owner()
+        row = next(r for r in owner._concept_allocator.brought if bytes(spelling(owner.basic_percepts, r)) == b'alpha')
+        point = vocabulary(owner, owner.similarity_codebook.W)[[row]].clone()
+        heads.addresses(point).copy_(model.where_registry.encode('motor', torch.tensor([0])))
+        def command(hidden):
+            if events.count('choose') == 2:
+                return point[:, None], point.new_zeros(1, 1)
+            return emit(hidden)
+        monkeypatch.setattr(heads, 'emit', command)
         def wrap(module, name, event):
             original = getattr(module, name)
             def observe(*args, **kwargs):
@@ -117,8 +118,6 @@ def test_live_walk_commits_motor_output_after_one_sensory_descent(tmp_path, monk
         monkeypatch.setattr(model.outputSpace.motor_network, 'express', forbidden)
         with torch.no_grad():
             model.outputSpace.motor_network.temporal_selection[:, 0].fill_(.01)
-        # The Summit's own pressure starts silent (``AttentionRF.SummitMotor``).
-        monkeypatch.setattr(model.attention.network.motor, 'forward', lambda hidden: hidden.new_ones(len(hidden)))
         committed, feedback, received = [], [], []
         register = GraphPump.register
         def registered(reader, rounds, state, inputs, buffer, outgoing, *args, **kwargs):

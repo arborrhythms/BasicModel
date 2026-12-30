@@ -126,26 +126,30 @@ def test_assessment_generates_every_paradigm_in_each_modality_it_has():
 
 @pytest.mark.parametrize('gamma', [.5, .7, .85])
 def test_discount_is_lane_local_static_and_tape_free(gamma):
-    trace = ConditioningTrace(torch.zeros(2, 4), 2, gamma)
+    from AttentionRF import SummitHeads
+    heads = SummitHeads(4, 8, 1, 1)
+    trace = ConditioningTrace(heads, 2, gamma)
     pointer = trace.z.data_ptr()
     inputs = torch.ones(2, 4, requires_grad=True)
     available = torch.ones(2, dtype=torch.bool)
     pressure = torch.ones(2)
-    trace.advance(inputs, available, pressure, pressure/2)
+    code = torch.ones(2, 8)/2
+    head = torch.zeros(2, dtype=torch.long)
+    trace.observe(heads, inputs, code, head, pressure/2, available)
     assert not trace.z.requires_grad and not hasattr(trace, 'previous')
-    assert torch.equal(trace.z, inputs.detach()/4)
+    assert torch.equal(trace.z, inputs.detach()/2)
     trace.direction.fill_(1.)
     trace.reset([True, False])
     assert not trace.direction[0].any() and trace.direction[1].eq(1).all()
-    assert not trace.selection[0] and trace.selection[1] == .5
+    assert not trace.mass[0] and trace.mass[1] == .5
     for i in range(1, 9):
-        trace.advance(inputs, ~available, pressure, pressure/2)
-        assert not trace.z[0].any() and trace.z[1, 0].item() == pytest.approx(gamma**i/4)
-        assert trace.selection[1].item() == pytest.approx(gamma**i/2)
+        trace.observe(heads, inputs, code, head, pressure/2, ~available)
+        assert not trace.z[0].any() and trace.z[1, 0].item() == pytest.approx(gamma**i/2)
+        assert trace.mass[1].item() == pytest.approx(gamma**i/2)
         assert trace.direction[1, 0, 0].item() == pytest.approx(gamma**i)
         assert trace.z.data_ptr() == pointer
     with pytest.raises(ValueError):
-        ConditioningTrace(torch.zeros(2, 4), 2, .86)
+        ConditioningTrace(heads, 2, .86)
 
 
 @torch.no_grad()
@@ -168,17 +172,13 @@ def test_animal_band_and_reward_reach_delayed_motor_weights(tmp_path):
         owner = m._concept_owner()
         assert owner.percept_delay
         sigma = owner.order_zero.candidate_weight
-        drive = m.attention.network.motor.drive.candidate_weight
-        bias = m.outputSpace.motor_network.select_bias
-        from architecture import WHERE_WIRES
-        query = m.attention.network.motor.query
-        first = len(query.rf_indices) - WHERE_WIRES
-        assert query.seats[-1] >= first
-        assert not query.candidate_weight[-1].any()
-        params = (sigma, drive, bias, query.candidate_weight, query.rf_weights)
+        heads = m.attention.network.downward
+        assert not hasattr(m.attention.network, 'motor')
+        stage = heads.stages[0]
+        params = (sigma, stage.sigma.candidate_weight, stage.sigma.rf_weights,
+                  stage.pi.rf_weights, stage.pi.candidate_weight)
         start = [p.clone() for p in params]
-        # No reward or answer target has ever been supplied.
-        assert not drive.any()
+        assert not stage.sigma.rf_weights.any()
         emitted = []
         for _ in range(24):
             a.reset()
@@ -205,16 +205,18 @@ def test_animal_band_and_reward_reach_delayed_motor_weights(tmp_path):
             stroke = a.see(ac.cue(96), learn=True)
             assert m.training and a.session.only is None
             a.reward(stroke, 1.)
-        assert not torch.equal(query.candidate_weight[-1], start[3][-1])
-        assert not torch.equal(query.rf_weights[first:], start[4][first:])
+        from architecture import WHERE_WIRES
+        end = heads.when_start
+        assert not torch.equal(stage.sigma.rf_weights[end-WHERE_WIRES:end],
+                               start[2][end-WHERE_WIRES:end])
         for p, prior in zip(params, start):
             assert not torch.equal(p, prior)
             assert not p.requires_grad and p.grad is None
         trace = a.session.conditioning
         trace.z.fill_(1)
-        trace.selection.fill_(1)
+        trace.mass.fill_(1)
         m.dispatch_per_row_reset([True])
-        assert not trace.z.any() and not trace.selection.any() and not trace.direction.any()
+        assert not trace.z.any() and not trace.mass.any() and not trace.direction.any()
     finally:
         a.model.End()
 
@@ -331,7 +333,7 @@ def test_a_child_can_be_given_the_protocols_it_shares_with_an_animal():
             ('acquisition', 'intensity'), ('acquisition', 'text')]
         assert all(r['training_steps'] >= 3 for r in rows)
         # The child is as it was built: nothing explores and no operator closed.
-        assert not model.attention.network.motor.exploring
+        assert not model.attention.network.downward.exploring
         assert set(model.attention.control.enabled_tree_operators()) == opened
         assert float(model.age.item()) == 0
     finally:

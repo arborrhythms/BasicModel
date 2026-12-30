@@ -1114,7 +1114,7 @@ def test_school_rehearsal_reuses_native_scan_layout(tmp_path, monkeypatch):
     data.loadXML(train)
     model, _ = BaseModel.from_config(str(config), data=data)
     try:
-        model.attention.network.motor.enable_exploration()
+        model.attention.network.downward.enable_exploration()
         batch, nodes = width, model.conceptualSpace.stm._live_buffer.size(1)
         model.configure_stage(str(config))
         assert model.round_reverse_rules

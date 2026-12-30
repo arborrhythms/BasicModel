@@ -101,7 +101,7 @@ class StageHistory(NamedTuple):
 
 
 def stage_choices(scores, legal, idle, available, opened, push_open,
-                  looks, pushes, trees, reverses, act, temperature, cost_critic=False, parallel=False, parallel_close=None, summit_drive=None, *, replay_action=None, balance_intake=False, rising=None):
+                  looks, pushes, trees, reverses, act, temperature, cost_critic=False, parallel=False, parallel_close=None, head_pressure=None, *, replay_action=None, balance_intake=False, rising=None):
     """Draw the round's grammar action. Done cancels work."""
     width = scores.size(-1)
     col = torch.arange(width, device=scores.device)
@@ -157,14 +157,11 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
     # motor column (which remains addressable for legacy checkpoints).
     can_emit = act < width
     rest = idle[:, 2]
-    if summit_drive is not None:
-        drive = summit_drive
+    if head_pressure is not None:
+        drive = head_pressure
         gain = torch.where(opened, drive, 0.)
         if replay_action is not None:
-            # A supplied stroke replays the motor command independently
-            # of the grammar menu. Its content may be an addressed zero.
-            if can_emit:
-                gain = torch.where(opened & legal[:, act] & replay_action.eq(act), 1., gain)
+            # Replay cannot synthesize a motor address or pressure.
             bypass = (replay_action == act) | (replay_action == 0) | ((replay_action >= 2) & (replay_action < looks))
             replayed_bypass = opened & bypass
             replay_action = torch.where(bypass, -1, replay_action)
@@ -184,7 +181,7 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
     if trees > pushes:
         grammar = grammar & (col != pushes)
         legal = legal & (col != pushes)
-    if summit_drive is not None:
+    if head_pressure is not None:
         legal = legal & (col != act)
     if parallel:
         # A forest must still be reduced after intake drains.
@@ -193,7 +190,7 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
         legal = legal & ((col != 1) | ~available[:, None])
     elif push_open is not None:
         legal = legal & ((col != 1) | ~push_open[:, None])
-    required = opened if summit_drive is not None else opened & ~(gain > 0)
+    required = opened if head_pressure is not None else opened & ~(gain > 0)
     if parallel:
         # Independent intake can be the only work this round.
         required = required & ~available & (legal & grammar).any(-1)
@@ -211,10 +208,10 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
     done = action.eq(1) | ~opened
     push = (opened & ~done & push_open) if push_open is not None else torch.zeros_like(done)
     read = torch.zeros_like(done)
-    if summit_drive is None:
+    if head_pressure is None:
         gain = torch.where(done, 0., gain)
     silent = torch.full_like(action, width)
-    motor_action = silent if summit_drive is not None else torch.where(gain > 0, act, silent)
+    motor_action = silent if head_pressure is not None else torch.where(gain > 0, act, silent)
     push_col = pushes if trees > pushes else width
     actions = torch.stack((torch.where(push, push_col, silent), action,
                            torch.where(done, 1, motor_action)), 1)
@@ -229,7 +226,7 @@ def stage_choices(scores, legal, idle, available, opened, push_open,
         DebugTrace.write('choice', action=action, look=read, push=push, legal=legal)
     return dict(stages=stages, action=action, look=read, looks=read, replay=replay_action,
                 fragment=torch.full_like(action, -1), push=push, stroke=gain > 0,
-                motor_gain=gain, continuous_motor=summit_drive is not None, tree=torch.where((action >= trees) & (action < reverses), action-trees, -1),
+                motor_gain=gain, continuous_motor=head_pressure is not None, tree=torch.where((action >= trees) & (action < reverses), action-trees, -1),
                 reverse=torch.where((action >= reverses) & (action < width), action-reverses, -1),
                 rule=torch.where((action >= looks) & (action < pushes), action-looks, -1),
                 eligible=torch.isfinite(logits).sum(-1) > 1, probability=prob, proposal=proposal,
@@ -673,7 +670,7 @@ class Attention(nn.Module):
                 contact, emphasis, heads = net.downward.read(
                     hidden, field.transpose(0, 1), walk._downward_basis, previous=previous, separate=True,
                     beta=walk.model.expectation_beta, alpha=float(getattr(walk.model, 'attention_alpha', 0.0)))
-                highlight = (heads, emphasis)
+                highlight = (source, heads, emphasis)
             else:
                 read = None if torch.compiler.is_compiling() else getattr(net, '_compiled_downward', None)
                 contact, emphasis = (read or type(net).downward_read)(

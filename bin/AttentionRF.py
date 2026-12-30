@@ -308,81 +308,6 @@ class Cortex(nn.Module):
         self.read.learn(source, direction.clamp(-1., 1.), submit, gathered=gathered)
 
 
-class SummitMotor(nn.Module):
-    """Independent continuous pressure. The initial canvas stays exactly silent."""
-    def __init__(self, width, concept_dim):
-        super().__init__()
-        from architecture import WHERE_WIRES
-        self.query = ports(width, concept_dim + WHERE_WIRES)
-        self.exploring = False
-        self.drive = ports(width, 1)
-        self.drive.rf_weights.zero_()
-        self.drive.candidate_weight.zero_()
-
-    def _load_from_state_dict(self, state, prefix, *args):
-        state.pop(prefix + 'content', None)  # retired Summit-only port
-        super()._load_from_state_dict(state, prefix, *args)
-
-    @torch.no_grad()
-    def enable_exploration(self):
-        """Give the displacement band its own existing candidate ring.
-
-        The ordinary equal-width rings may leave all wide candidates on
-        content outputs. Keep a restored displacement candidate intact.
-        """
-        from architecture import WHERE_WIRES
-        q = self.query
-        start = len(q.rf_indices) - WHERE_WIRES
-        if q.start[-1] < start:
-            q.stop[-2] = q.start[-1] = start
-            if q.seats[-1] < start:
-                q.seats[-1] = start
-                # A new motor candidate starts neutral, like the drive.
-                # Otherwise the random content scale sets a shrink floor
-                # above the first reward correlations on unconnected inputs.
-                q.candidate_weight[-1].zero_()
-                q.rf_previous[-1].fill_(-1)
-                q.rf_stability[-1].zero_()
-        self.exploring = True
-
-    def forward(self, hidden):
-        drive = self.drive.project(hidden).squeeze(-1)
-        if self.training and self.exploring:
-            # Rectification gives a silent motor a chance to issue a stroke.
-            # The ordinary room, activity and STM gates still apply.
-            drive = drive + .25 * torch.randn_like(drive)
-        return drive.clamp(0., 1.)
-
-    def stroke(self, hidden):
-        from architecture import WHERE_WIRES
-        result = self.query.project(hidden).tanh()
-        return result[:, :-WHERE_WIRES], result[:, -WHERE_WIRES:]
-
-    def teach(self, pending, answer, submit, total=None, *, cortex=None, source=None, lr=None):
-        hidden = pending.state[:, :self.drive.inputs]
-        if total is not None:
-            # Settle once, from the same final answer error for all writes.
-            mean = total[:, :-1] / total[:, -1:].clamp_min(1.)
-            hidden = mean[:, :self.drive.inputs]
-        charge = pending.terminal(answer).clamp(0., 1.)
-        if total is not None:
-            residual = mean[:, self.drive.inputs:]
-            self.query.learn(hidden, residual * (charge * pending.active)[:, None], submit)
-        gain = self(hidden)
-        # Answer error opens a silent head. Reading alone never supplies a
-        # positive target. Keep this update out of operator TD credit.
-        error = torch.where(charge > 0, charge * (1 - gain), -gain)
-        active_rows = pending.active.float().sum().clamp_min(1.)
-        drive_gain = max(1.0, min(100.0, 0.1 / max(float(lr), 1e-6))) if lr is not None else 1.0
-        scale = (len(hidden) / active_rows) * drive_gain
-        self.drive.learn(hidden, (error * pending.active * scale)[:, None], submit)
-        if cortex is not None and source is not None and len(source) == len(hidden):
-            span = cortex.learned
-            w = self.drive.matrix(span.start, span.stop - span.start)
-            dcortex = error[:, None] * w.squeeze(0)
-            cortex.teach(source, dcortex, submit, active=pending.active)
-
-
 class SummitHeads(Downward):
     """One signed idea and one continuous order per head, in physical code space."""
 
@@ -391,11 +316,104 @@ class SummitHeads(Downward):
             raise ValueError('Summit requires positive attentionHeads, dimension and orders')
         super().__init__(inputs, heads * (dim + 1))
         self.heads, self.dim, self.orders = heads, dim, orders
+        self.exploring = False
+        self.when_start = None
+
+    def enable_exploration(self):
+        self.exploring = True
+
+    def locate(self, registry, when_start):
+        """Start each quadrature pair with the same local receptive field."""
+        from architecture import WHERE_WIRES
+        self.registry, self.when_start = registry, when_start
+        if when_start is not None and when_start >= WHERE_WIRES:
+            indices = self.stages[0].sigma.rf_indices.view(self.heads, self.dim + 1, -1)
+            phase = indices[:, when_start-WHERE_WIRES:when_start]
+            phase[:, 1::2].copy_(phase[:, ::2].clone())
+
+    def addresses(self, ideas):
+        from architecture import WHERE_WIRES
+        end = self.when_start
+        if end is None or end < WHERE_WIRES:
+            return ideas.new_zeros(*ideas.shape[:-1], WHERE_WIRES)
+        return ideas[..., end-WHERE_WIRES:end]
+
+    def activate_point(self, raw):
+        # A common change in gain must not rotate a quadrature pair.
+        # Keep the origin (an untrained command) exactly silent.
+        ideas = raw.tanh()
+        phase = self.addresses(raw)
+        wires = (phase.clamp(-1., 1.) + 1.) * .5
+        self.addresses(ideas).copy_(torch.where(phase.any(-1, keepdim=True), wires, 0.))
+        return ideas
+
+    def point_target(self, goal):
+        logits = goal.clamp(-.999999, .999999).atanh()
+        # Half radius leaves headroom before the linear phase map clips.
+        self.addresses(logits).copy_(self.addresses(goal) - .5)
+        return logits
+
+    def motor_point(self, ideas, orders):
+        """Only a located non-silent point can press. Keep the strongest head."""
+        from Memory import ParseFrontier as C
+        addresses = self.addresses(ideas)
+        located = self.registry.is_motor(addresses)
+        contents = ideas.clone()
+        self.addresses(contents).zero_()
+        strengths = contents.abs().amax(-1).clamp_max(1.) * located
+        strength, head = strengths.max(1)
+        return (C.gather(ideas, head), C.gather(orders, head),
+                C.gather(addresses, head), strength, head)
+
+    def explore(self, ideas):
+        # Sample points on the actual actuator grid. Exploration changes
+        # the emitted point itself, before either cortex sees the request.
+        (x, y, z), (w, h, _) = self.registry.motor_box
+        draw = torch.rand((*ideas.shape[:-1], 4), device=ideas.device)
+        point = torch.stack(((draw[..., 0]*w).long()+x, (draw[..., 1]*h).long()+y,
+                             (draw[..., 2]*self.registry.scene_depth).long()+z), -1)
+        wires = self.registry.encoding.encode_positions(point).flatten(-2)
+        sample = (ideas + .25 * torch.randn_like(ideas)).abs().clamp_max(1.)
+        self.addresses(sample).copy_(torch.cat((wires, wires), -1))
+        return torch.where(draw[..., 3:] < .5, sample, ideas)
+
+    @torch.no_grad()
+    def teach_points(self, hidden, target, active, submit, lr, *, cortex=None, source=None,
+                     gathered=None, reward=None):
+        """Local normalized delta on the same Sigma and Pi used by TD(0)."""
+        from SigmaPi4 import smooth_lanes
+        stage = self.stages[0]
+        x = hidden.float()
+        with torch.autocast(x.device.type, enabled=False):
+            h = stage.hidden(smooth_lanes(x))
+            raw = stage.sigma.project(h)
+            residual = target.reshape_as(raw) - raw
+            if reward is not None:
+                residual = residual * reward[:, None]
+            error = residual * active[:, None]
+            # Normalize over actual examples, including silent attempts.
+            scale = len(x) / active.float().sum().clamp_min(1.)
+            gain = min(1000., .98 / max(float(lr), 1.e-6))
+            stage.sigma.learn(h, error * (gain * scale), submit, floor=1.e-10)
+            # Local inverse through the two sparse maps. The first Sigma
+            # update wakes a silent map, subsequent residuals reach Pi/AC.
+            feedback = error @ stage.sigma.matrix(0, h.size(1))
+            feedback = feedback / error.size(1)
+            delta = feedback * scale
+            stage.pi.learn(x, delta * h.abs(), submit)
+            if cortex is not None and source is not None:
+                span = cortex.learned
+                dx = delta @ stage.pi.matrix(span.start, span.stop-span.start)
+                cortex.teach(source, dx, submit, active=active, gathered=gathered)
+
 
     def emit(self, hidden):
         from LookNetwork import sigma_pi_read
         raw = sigma_pi_read(self, hidden.float()).float().view(len(hidden), self.heads, -1)
-        return raw[..., :-1].tanh(), raw[..., -1].sigmoid() * (self.orders - 1)
+        ideas = self.activate_point(raw[..., :-1])
+        if self.exploring and self.training:
+            ideas = self.explore(ideas)
+        return ideas, raw[..., -1].sigmoid() * (self.orders - 1)
 
     def project_heads(self, idea, order, basis):
         """Keep B and H separate through the interaction with perception."""

@@ -404,10 +404,11 @@ class OnlineCredit(NamedTuple):
 
     def accumulate_motor(self, episode, hidden, witness, issuing):
         # One row per sentence, independent of the number of strokes.
-        sample = torch.cat((hidden, witness, issuing[:, None].float()), 1).detach()
-        sample = torch.where(issuing[:, None], sample, 0.)
         at = self.address(episode)
-        return self._replace(motor_sum=self.motor_sum.index_add(0, at, sample.float()))
+        previous = self.motor_sum.index_select(0, at)
+        sample = torch.cat((hidden, witness, previous[:, -1:] + 1.), 1).detach()
+        updated = torch.where(issuing[:, None], sample.float(), previous)
+        return self._replace(motor_sum=self.motor_sum.index_copy(0, at, updated))
 
     @classmethod
     def empty(cls, like, lanes, width, control, *, critic=None, batch=None):

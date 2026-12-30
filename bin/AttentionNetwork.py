@@ -476,9 +476,8 @@ class AttentionNetwork(nn.Module):
         self.has_stm = bool(encoding.stm_width)
         self.cortex = None
         if self.sigma_pi_critic and TheXMLConfig.get('architecture.fourCortices', default=True):
-            from AttentionRF import Cortex, SummitMotor
+            from AttentionRF import Cortex
             self.cortex = Cortex(encoding)
-            self.motor = SummitMotor(self.cortex.width, encoding.concept_dim)
         if self.use_sigma_pi:
             # Production critic columns directly address SharedEncoding.
             total_in = encoding.fields_width + 8 + encoding.proprio_width + (encoding.stm_width or 0)
@@ -643,6 +642,10 @@ class AttentionNetwork(nn.Module):
         error_msgs,
     ):
         self._drop_percepts(state_dict, prefix)
+        # Discard the retired actuator parameters of older checkpoints.
+        for key in tuple(state_dict):
+            if key.startswith(prefix + 'motor.'):
+                del state_dict[key]
         if self.sigma_pi_critic:
             if any(k.startswith(prefix + 'encoder.') for k in state_dict):
                 raise RuntimeError("Compressed Attention checkpoint requires a fresh full-width critic")
@@ -912,8 +915,7 @@ def install(model):
             net.first.bias.copy_(-2 * (words + pending + stroke + 2))
     model.attention.network = net
     if getattr(net, 'cortex', None) is not None:
-        net.downward.registry = model.where_registry
-        net.downward.when_start = model.symbolSpace.ltm_store.when_start
+        net.downward.locate(model.where_registry, model.symbolSpace.ltm_store.when_start)
     if net.sigma_pi_critic and getattr(model, 'ltm', None) is not None:
         # Install columns before checkpoint import, even for evaluation.
         from IdentityCredit import configure

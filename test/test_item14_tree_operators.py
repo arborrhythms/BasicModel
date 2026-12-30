@@ -101,15 +101,26 @@ def supplied(model, monkeypatch, after):
     return trees
 
 
-def speaking(model):
-    """State a present drive: an untrained temporal selection drives neither
-    source, and the motor then says nothing of the leaf the tree holds. The
-    Summit's own pressure (``AttentionRF.SummitMotor``) starts silent and is
-    supplied whole."""
+def speaking(model, monkeypatch):
+    """Supply a motor destination for the current internal point."""
     with torch.no_grad():
         model.outputSpace.motor_network.temporal_selection[:, 0].fill_(4.)
     if model.attention.network.cortex is not None:
-        model.attention.network.motor.forward = lambda hidden: hidden.new_ones(len(hidden))
+        heads = model.attention.network.downward
+        read = heads.read
+        def addressed(hidden, current, basis, **kw):
+            previous = kw['previous'].view(len(hidden), heads.heads, -1)
+            ideas, orders = previous.split((heads.dim, 1), -1)
+            points = ideas * 2. - 1.
+            where = heads.addresses(points)
+            reg = model.where_registry
+            at = reg.decode(where) - reg.slices['text'][0]
+            where.copy_(reg.encode('motor', at.clamp(0, reg.slices['motor'][1]-reg.slices['motor'][0]-1)))
+            with monkeypatch.context() as command:
+                command.setattr(heads, 'emit', lambda x: (points, orders.squeeze(-1) * max(1, heads.orders-1)))
+                return read(hidden, current, basis, **kw)
+        monkeypatch.setattr(heads, 'read', addressed)
+        return read
 
 
 def read(tmp_path, monkeypatch, after, architecture=None, *, speak=False, own_rows=False, forms=None):
@@ -132,7 +143,7 @@ def read(tmp_path, monkeypatch, after, architecture=None, *, speak=False, own_ro
             brought_at_one(model._concept_owner())
         trees = supplied(model, monkeypatch, after(model) if callable(after) else after)
         if speak:
-            speaking(model)
+            speaking(model, monkeypatch)
         else:
             # The operators are read apart from speech: the motor's own lane
             # is held at indifference, where it says nothing.
@@ -143,8 +154,12 @@ def read(tmp_path, monkeypatch, after, architecture=None, *, speak=False, own_ro
             if forms is not None:
                 from FieldReverse import spelling
                 owner = model._concept_owner()
-                for row, seat in owner._concept_allocator.brought.items():
-                    forms[bytes(spelling(owner.basic_percepts, row))] = owner.similarity_codebook.lookup_rows([seat])
+                from MotorCortex import vocabulary
+                bank = vocabulary(owner, owner.similarity_codebook.W)
+                for row in range(len(bank)):
+                    raw = spelling(owner.basic_percepts, row)
+                    if raw is not None:
+                        forms[bytes(raw)] = bank[[row]]
         return trees
     finally:
         model.End()
@@ -248,8 +263,7 @@ def test_act_says_each_leaf_the_tree_takes_and_leaves_stm(tmp_path, monkeypatch)
         slot = C.at(tree)
         start, end = C.gather(tree[C.REGION], slot)[0].tolist()
         word = b'alpha gamma beta'[start:end]
-        # Whole admitted words have a tied motor form. A separator or
-        # unbound fragment is issued as the root's own opaque point.
+        # Include native separators alongside named forms in the motor inventory.
         expected.append(forms.get(word, motor_root(tree, slot)))
     expected = torch.cat(expected)
     torch.testing.assert_close(torch.stack(filled(painted[-1])), expected, rtol=0, atol=0)
@@ -466,7 +480,7 @@ def test_full_grammar_returns_the_motor_emission_after_another_read(tmp_path, mo
         assert not model.attention.control.answers_once()
         nominate(model, ('alpha',))
         supplied(model, monkeypatch, ['act'])
-        speaking(model)
+        original_read = speaking(model, monkeypatch)
         with torch.no_grad():
             heard = model.understand(model.inputSpace.prepInput(['alpha']))
             question = What.inference(0)
@@ -489,7 +503,7 @@ def test_full_grammar_returns_the_motor_emission_after_another_read(tmp_path, mo
             # This row never acts.
             with torch.no_grad():
                 model.outputSpace.motor_network.temporal_selection.zero_()
-            vars(model.attention.network.motor).pop('forward', None)
+            monkeypatch.setattr(model.attention.network.downward, 'read', original_read)
             quiet = model.understand(model.inputSpace.prepInput(['alpha']))
             silent = model.reverseOutput(quiet, model.resolveAnswer(quiet, question))
             assert silent.texts == ('',)
