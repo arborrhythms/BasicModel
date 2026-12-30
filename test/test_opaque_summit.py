@@ -12,9 +12,8 @@ from Memory import STMChunks as C
 def test_recalled_point_speaks_without_percept_ids(tmp_path, monkeypatch):
     from Memory import LongTermMemory
     from MemoryCache import stage_recall
-    from MotorCortex import open_canvas, motor_field
+    from MotorCortex import motor_field
     from Output import single_output
-    from SentenceAttends import AttendBuffer
     from test_item17_places import nominate
     from test_item18_expect import lesson
 
@@ -31,7 +30,7 @@ def test_recalled_point_speaks_without_percept_ids(tmp_path, monkeypatch):
         durable = LongTermMemory(point.size(1), 4)
         working = LongTermMemory(point.size(1), 4)
         from CognitiveState import CognitiveState
-        state = CognitiveState.from_open(torch.zeros(1, 2, 2)).temporal(point.size(1))
+        state = CognitiveState.from_open(torch.zeros(1, owner.nVectors, 2)).temporal(point.size(1))
         yes = torch.ones(1, dtype=torch.bool)
         state = state.advance(state.symbols, state.point(point, yes.long() - 1)[:, None], yes)
         stored, rank = state.unpack_point(state.focus[:, 0, 0])
@@ -45,16 +44,10 @@ def test_recalled_point_speaks_without_percept_ids(tmp_path, monkeypatch):
         slot = C.at(tree).clamp_min(0)
         assert C.gather(tree[C.PERCEPTS], slot).eq(-1).all()
         assert not C.gather(tree[C.PERCEPT_ACTIVITY], slot).any()
-        net = model.attention.network
-        grid = model.where_registry.band(torch.arange(4))
-        state = NS(owner=owner, motor_network=model.outputSpace.motor_network,
-                   attention_network=net, motor_text_grid=grid, has_act=True)
-        reader = NS(_walk_state=state, _articulation=lambda inputs, live: None)
-        canvas = open_canvas(1, 2, point.size(1), point)
-        buffer = AttendBuffer(None, None, None, None, canvas)
-        hidden = torch.rand(1, net.width)
-        buffer, _, _ = GraphPump.act(reader, NS(current=point, state=cognition), tree, buffer, hidden,
-                                     yes.float(), None, yes)
+        from test_motor_descent import capture, drive
+        events = capture(model, monkeypatch)
+        buffer, _, _ = drive(model, cognition, tree)
+        assert events[:4] == ['syntax', 'graph', 'returned', 'motor']
         assert buffer.painted[3].tolist() == [1]
         torch.testing.assert_close(buffer.painted[0][:, 0], point, rtol=0, atol=0)
         field = motor_field(model, buffer.painted)

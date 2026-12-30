@@ -123,8 +123,7 @@ def operator_slots(model, chooser):
     rules = (chooser.r_reduce + chooser.r_apply
              if getattr(language, '_compose_binary_availability', None) is not None else 0)
     first_tree = 2 + len(chooser.fragment_kinds) + rules + count('_push_menu_column')
-    reverse = count('_reverse_menu_columns') if getattr(model, 'round_reverse_rules', False) else 0
-    return first_tree, first_tree + count('_tree_menu_columns') + reverse
+    return first_tree, first_tree + count('_tree_menu_columns')
 
 
 def rows(operators):

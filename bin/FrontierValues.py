@@ -19,7 +19,7 @@ def with_tree(grammar, tree):
 
 
 class FrontierValues:
-    def __init__(self, model, tree):
+    def __init__(self, model, tree, *, has_opening=None):
         owner = model._concept_owner()
         self.book = owner.similarity_codebook
         self.when_start = model.symbolSpace.ltm_store.when_start
@@ -27,7 +27,7 @@ class FrontierValues:
         self.count = tree[C.ROWS].size(1)
         # A restored frontier is immutable for the brick. Its two poles
         # may be independent and need not have any seated concept.
-        self.has_opening = bool(C.held(tree).any())
+        self.has_opening = bool(C.held(tree).any()) if has_opening is None else has_opening
         self.opening = torch.cat(tree[C.INTENSION].unbind(-1), 1) if self.has_opening else None
         n_rows = 0 if getattr(self.book, 'W', None) is None else min(
             int(getattr(owner, 'nVectors', len(self.book.W))), len(self.book.W))

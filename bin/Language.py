@@ -4623,13 +4623,10 @@ class PartLayer(BinaryOperation):
             return self.compose_blocks(None, left, right)
         return right
 
-    def reverse(self, parent):
-        """Reverse pass; inverse of ``forward``.
-
-        ``part(A, B)`` does not preserve A's identity in the parent
-        vector -- no faithful inverse. 2026-07-04 serial plan Task 1:
-        stub revoked (fail loud).
-        """
+    def reverse(self, parent, *, part=None):
+        """Parthood loses the part. A retained derivation supplies that witness."""
+        if part is not None:
+            return part, parent
         self.raise_no_inverse("part forward returns the encompassing "
                               "parent; A's identity is not preserved")
 
@@ -14617,6 +14614,49 @@ class OperatorControl(nn.Module):
         }
 
 
+class ClauseInverse(nn.Module):
+    """Inverse of an ordered unary/binary attachment, one resident clause at a time."""
+
+    def __init__(self):
+        super().__init__()
+        self.negation = NotLayer()
+        self.part = PartLayer()
+
+    def reverse(self, focus, rule, witnesses, children, links, rooted, operator, weight):
+        from OrderContract import rule_id
+        from Intensions import Intension, collapse_edge
+        from WffFrontier import coefficients
+        left, right = witnesses.unbind(1)
+        # Invert the shared diagonal contraction conditionally on one
+        # witness. Whole is the converse of part, so it retains the right
+        # witness and solves for the left. Pi contributes on like rails.
+        a, b, product, unary = coefficients(operator, weight)
+        converse = (rule == rule_id('whole'))[:, None]
+        known = torch.where(converse, right, left)
+        other = torch.where(converse, left, right)
+        offset = torch.where(converse, b, a) * known
+        slope = torch.where(converse, a, b) + product * torch.where(left * right >= 0, known.abs(), 0.)
+        # A singular port loses identity. A link names a separate
+        # contraction. Both cases require the retained local witness.
+        solve = (slope != 0) & (links < 0).all(1, keepdim=True)
+        recovered = (focus - offset) / torch.where(solve, slope, 1.)
+        part, whole = self.part.reverse(torch.where(solve, recovered, other), part=known)
+        left = torch.where(converse, whole, part)
+        right = torch.where(converse, part, whole)
+        operand = focus / torch.where(unary != 0, unary, 1.)
+        left = torch.where((children[:, 1] < 0)[:, None] & (unary != 0), operand, left)
+        # A signed contraction is the difference of its two rails.
+        restored = self.negation.reverse(Intension(focus.relu(), (-focus).relu()))
+        negate = (rule >= 0) & ((rule == rule_id('not')) | (rule == rule_id('is_not')))
+        first = torch.where(negate[:, None], collapse_edge(restored), left)
+        branch = rooted & (children[:, 0] >= 0)
+        pair = torch.stack((first, right), 1)
+        words = torch.where(branch[:, None, None], pair, focus[:, None])
+        single = torch.stack((focus.ne(0).any(1), torch.zeros_like(branch)), 1)
+        valid = torch.where(branch[:, None], (children >= 0) & (links < 0), single)
+        return words.masked_fill(~valid[..., None], 0.), valid
+
+
 class SymbolSpace(Space):
     """The unified grammar/symbol container (2026-06-21 SymbolSpace refactor,
     Stage 3).
@@ -14666,6 +14706,7 @@ class SymbolSpace(Space):
                  nPercepts, nConcepts, nSymbols, concept_dim, symbol_dim,
                  ltm_store=None, stm=None, attention=None):
         nn.Module.__init__(self)
+        self.clause_inverse = ClauseInverse()
         self._codebook_parameter_version = 0
         self._codebook_structure_versions = {}
         self._codebook_owner_path = None
@@ -14832,7 +14873,11 @@ class SymbolSpace(Space):
         """Resolve pump intent or generate a legacy grammar report."""
         import GraphPump
         if isinstance(snap, GraphPump.Descent):
-            return GraphPump.intent(snap)
+            tick = GraphPump.intent(snap)
+            if tick.motor is None:
+                return tick
+            from MotorDescent import unroll
+            return unroll(tick, self.clause_inverse)
         if snap is None:
             return
         if getattr(self, '_grammar_is_default_only', True):

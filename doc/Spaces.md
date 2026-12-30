@@ -14,6 +14,21 @@ alongside topology. Readers resolve located leaves through the concept
 codebook. The dense parse fields remain the interchange format for saved
 trees and sentence evaluation.
 
+During Descent, `SymbolSpace.reverse` unfolds the focused grammar
+attachment into a masked sequence in left-to-right order. An atom
+uses one position. `ConceptualSpace.reverse` routes those requests
+through the same Σ/Π descent as the sensory prediction. The returned
+order-zero field supplies opaque motor points. After
+`PerceptualSpace.reverse` has returned, Motor Cortex applies pressure
+and location and writes the canvas for OutputSpace. Motor Cortex receives
+neither grammar nodes nor percept IDs.
+
+Before a word has a named concept its native form is already order zero.
+For the duration of the brick the motor basis places those whole points
+in unused bottom rows, leaving keyed rows and the stored codebook intact.
+The request and the response share that basis. A silent response supplies
+no stroke, even for a word with an exact focus match.
+
 > **Parts and wholes.** PartSpace supplies ordered constituents.
 > WholeSpace supplies the upper bound on a percept. With the default
 > `architecture.propertySpace=false`, it reads larger chunks that contain

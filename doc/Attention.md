@@ -1,9 +1,15 @@
 # Attention, `look` and `act`
 
 Sensory Cortex and Attention Cortex are graph computations at opposite ends
-of the stable graph. Motor Cortex receives opaque post-symbolic points,
-locations and pressure from Attention at Summit. CognitiveState is the
-activation history shared across these three cortices.
+of the stable graph. Motor Cortex operates beside Sensory Cortex at
+order zero. CognitiveState holds the history shared across the three cortices.
+
+Summit selects the focus, act gate, cursor displacement and pressure.
+The intent travels with `GraphPump.Descent`. Grammar inversion and the
+Σ/Π reverse pass supply the ordered motor responses. Motor Cortex commits
+them after the reverse pass returns. The current tick registers the last
+accepted stroke and its local credit before the next ascent. A silent
+round leaves the canvas unchanged and returns zero feedback.
 
 A look acquires implicitly. The eight slots of `trace` cache graph evidence
 and the aligned slots of `focus` carry internal ideas and external requests
@@ -25,7 +31,7 @@ snapshot, with distinct trained heads for choice, request and stroke.
 | Cognition | [CognitiveState](../bin/CognitiveState.py) and [graph operations](../bin/SentenceAttends.py) | concepts, delays, STM and confirmed receipts | updated concepts, tree and memory proposals |
 | Attention | [AttentionNetwork](../bin/AttentionNetwork.py) | the cognitive state and the STM state, and nothing else | the scores of the menu `[B, R]` |
 | Sensation (`look`) | [LookNetwork](../bin/LookNetwork.py) | the shared encoding and percept rows | two-lane intension `(ask, ask_against)` `[B, concept_dim, 2]` → concept request `[V, B, 2]` |
-| Action (`act`) | [MotorNetwork](../bin/MotorCortex.py) | the shared encoding, on whose proprioceptive rows the place of its own last stroke lies, and the symbols of the cognitive state, which it weighs | concept activations `[B, V, 2]` and the stroke's `.where` |
+| Action (`act`) | [MotorNetwork](../bin/MotorCortex.py) | Summit intent and the ordered order-zero response from Descent | opaque strokes, pressure, placement and feedback |
 
 The [proposed alternation of Attention and Cognition](plans/2026-12-15-attention-and-cognition.md)
 would separate automatic sensory and motor writes from deliberate focus.
@@ -188,7 +194,14 @@ At the choice boundary, `CognitiveState.for_attention()` clears the base rows of
 
 ## `act`
 
-`act` is the motor network. `GraphPump.act` calls `MotorNetwork.junctions`, which reads the tree's native addresses under the acted root and places them on the motor canvas with the motor cursor. The older dense path (`stroke`, `propose`, `project_concepts`) has no live caller and is kept in [bin/Legacy.py](../bin/Legacy.py) as `motor_stroke`, `motor_propose` and `motor_project_concepts`.
+[MotorDescent](../bin/MotorDescent.py) binds the `act` gate, pressure,
+cursor and focused point at Summit. The symbolic inverse uses the same
+contraction coefficients as the forward grammar and retains a witness
+for a lost operand. A nested clause in another temporal slot waits for
+activation. After the model returns from Descent, `GraphPump.act` sends
+the ordered order-zero responses to `MotorNetwork.junctions`. Both accepted
+strokes contribute local credit. The last accepted stroke supplies the
+next tick’s proprioception.
 
 [Articulation](../bin/Articulation.py) supplies a second source of evidence for seated words. Each word learns a gain for its own response and a gain for other words in its context. The strongest remaining drive changes the log odds of looking, pushing, acting or finishing according to the unread words and pending unit. These adjustments start at zero. The ordinary chooser still selects the action. A text stroke needs a push of the corresponding word to use this projection. A single intensity can supply the same coordinates through an unambiguous reciprocal definition. A stroke spends evidence at the addresses it painted. The output objective grades these gains after rendering, including on trials where the chooser made no stroke.
 

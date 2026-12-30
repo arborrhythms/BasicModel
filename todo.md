@@ -35,8 +35,8 @@ Standing rules:
 
 - **No architectural bypasses (Alec, 2026-12-27).** Never bolt on side-car readouts, parallel sensory modalities/forks (e.g., `ScalarPercepts` beside `ImagePercepts`), external delay/memory buffers duplicating `perceptDelay` or STM/MTM/LTM, or single-case side doors (`len(scene) == 1`) that skip the model's canonical `InputSpace` → `BasicPercepts` → Σ/Π graph → `perceptDelay` → STM/MTM/LTM → `MotorCortex` pipeline, and never freeze the model in `.eval()` to train an external head instead of the model's own Σ/Π weights. If a task cannot be learned through the canonical architecture yet, fix the missing architectural link or report the block — do not work around it with a bypass.
 - **Canonical STM/cognition loop.** Sensory and Attention are the graph cortices. At Summit, Attention reads
-  [paired temporal CognitiveState](doc/plans/2026-12-29-temporal-cognitive-state-stm.md) and writes
-  opaque strokes to Motor Cortex. Each active round shifts `trace[B,8,V,2]` and `focus[B,8,H,D+1]`.
+  [paired temporal CognitiveState](doc/plans/2026-12-29-temporal-cognitive-state-stm.md) and issues
+  motor intent. Motor Cortex paints descended order-zero responses. Each active round shifts `trace[B,8,V,2]` and `focus[B,8,H,D+1]`.
   Only slot zero descends. Acquisition is implicit, `activate(τ)` reuses a cached pair, `store` stages
   the focused idea and `recall` retrieves nonresident content. MTM keeps cross-sentence bindings.
 - **C(O) is charged on the answer's length (Alec, 2026-12-07).** `minimalWFF` = `k` (0 = no length charge);
@@ -112,6 +112,8 @@ Standing rules:
 - **Deferred MTM activity modifiers (`remember` and `forget`, Alec, 2026-12-29).** Disabled across training and evaluation while `store` and `recall` are stabilized and credit-linked; revisit later as an optional MTM-only upweight/downweight dual once `store`/`recall` qualify.
 
 ### Done
+
+- [Descent motor execution and WFF unrolling](doc/plans/2026-12-29-descent-motor-cortex-and-wff-unroll.md) retire the live `split_entry` call and the dense `roundReverseRules` frontier fallback.
 
 - **0.8. [Double-Operation Negation, 4-Place `.state`, Collapse Operators & STM/Graph Separation](doc/plans/2026-12-25-item-08-stm-intensions-graph-extensions.md):**
   - [x] **Part 1 integrated** at `dd557474e9` (see [implementation receipt](doc/plans/2026-12-25-item-08-implementation.md); with `SparseCritic`/`Ports.seed` age fix, `SigmaPi4._published` recording guard, and `NativeScan` IEEE `frexp`/`ldexp`/`div` + `repeat`/`atanh`/`log1p`/`expm1`).

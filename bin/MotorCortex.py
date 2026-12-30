@@ -1,15 +1,9 @@
-"""Motor cortex buffer and ``act``'s own network.
+"""The motor canvas and the network that issues stroke intent.
 
-``act`` reads cognition and STM and forms the stroke: what to write and
-where. Each ``act()`` runs :class:`MotorNetwork` over the round's shared
-encoding (:class:`LookNetwork.Encoded`: the fields' summaries, the binding
-seats, proprioception's rows and the tree readout) and the live symbolic
-activation state (:class:`CognitiveState`), whose symbols it weighs, and
-paints one brush stroke into the accumulating motor-cortex canvas. The
-place of its own last stroke reaches it on proprioception's rows
-(``Proprioception.last_stroke``). At sentence close, that accumulated
-:class:`Understanding.MotorCortex` buffer writes to output and earns credit
-independently via the ``output`` objective.
+Summit selects pressure and displacement. At the end of graph descent
+each accepted order-zero point paints a stroke. The last stroke reaches
+the next ascent through proprioception. The complete canvas is decoded
+and credited at sentence close.
 """
 
 from __future__ import annotations
@@ -470,77 +464,11 @@ class MotorNetwork(nn.Module):
         score = score[:, None, :, None].expand_as(signal).reshape_as(displacement)
         return torch.where(valid[:, None], moved, where), score
 
-    def junctions(self, encoded, tree, canvas, acting, articulation, grid, *, cognition=None, witness=False, summit=None, acquired=None, stroke=None, frontier=None):
-        """Summit issues a whole motor point, a location and scalar pressure."""
-        from Articulation import Temporal
-        from Memory import ParseFrontier as C
-        from Proprioception import MotorJunctions, last_stroke
-
-        if stroke is None:
-            stroke = self._query(encoded) if summit is None else summit.stroke(encoded)
-        query, displacement = stroke
-        slot = C.at(tree)
-        at = slot.clamp_min(0)
-        if cognition is not None and cognition.focus_bank is not None:
-            code, _ = cognition.unpack_point(cognition.points_at()[:, 0])
-            ready = code.ne(0).any(-1)
-        else:
-            code = motor_root(tree, at) if frontier is None else frontier.read(tree, at)[0]
-            ready = slot >= 0
-        alignment = F.cosine_similarity(query.float(), code.float(), dim=1)
-        select = torch.sigmoid(self.select_bias + alignment)
-        cursor = self._cursor(displacement, grid, canvas[3], canvas[0].size(1))
-        where = C.gather(tree[C.WHERE], at)
-        where = torch.where(where.any(1, keepdim=True), where, cursor)
-        direction = None
-        value = code
-        gain = torch.ones_like(select)
-        if isinstance(articulation, Temporal):
-            current = articulation.current_drive()
-            if summit is not None:
-                fresh = current & acquired
-                cursor = torch.where((fresh | (canvas[3] == 0))[:, None], cursor, last_stroke(canvas))
-            where = cursor
-            source = articulation.from_tree(tree)
-            prior = source.live[:, 1]
-            # A delayed source can remain available after both drives have
-            # been inhibited. Its availability alone is not an instruction
-            # to speak. Keep the location of a deliberate zero stroke.
-            drive = source.scores.masked_fill(~source.live, -torch.inf).amax(1)
-            ids = torch.where(prior, source.percepts[:, 1, 0], source.percepts[:, 0, 0])
-            value = torch.where(prior[:, None], articulation.values[:, 1].to(code), code)
-            words = source.lexical
-            if words is not None:
-                match = words.focused(tree, code, frontier) & source.live[:, :1]
-                chosen = C.gather(words.values, match.long().argmax(1))
-                value = torch.where(match.any(1, keepdim=True), chosen.to(code), value)
-            response = self.response(ids).clamp(0., 1.) * drive.tanh().relu()
-            gain = torch.where(articulation.live.any(1), response, gain)
-            ready = ready | (prior & (drive > 0))
-        else:
-            if summit is not None and summit.exploring:
-                registry = self._local_session.model.where_registry
-                where, direction = self.spatial_stroke(registry, where, displacement,
-                                                       self.training and witness)
-            if articulation is not None:
-                drive, choice = articulation.scores.masked_fill(~articulation.live, -torch.inf).max(1)
-                lexical = drive > 0
-                selected = articulation.values[torch.arange(len(code), device=code.device), choice]
-                value = torch.where(lexical[:, None], selected.to(code), code)
-                gain = torch.where(lexical, drive.tanh(), gain)
-                same = articulation.sensory.any(-1) & (canvas[3] > 0)
-                cursor = torch.where(same[:, None], last_stroke(canvas), cursor)
-                where = torch.where(lexical[:, None], cursor, where)
-                ready = ready | lexical
-                if direction is not None:
-                    direction = direction.masked_fill(lexical[:, None], 0.)
-        pressure = acting * select * ready
-        if witness and summit is not None and not torch.compiler.is_compiling():
-            trace = getattr(getattr(self, '_local_session', None), 'conditioning', None)
-            if trace is not None:
-                trace.advance(encoded, ready & (gain > 0), pressure, select, direction, displacement)
-        result = MotorJunctions(value, gain[:, None], where, pressure)
-        return (result, code, query, displacement) if witness else result
+    def junctions(self, strokes, index):
+        """One ordered bottom-level point. No syntax, focus or percept table here."""
+        from Proprioception import MotorJunctions
+        return MotorJunctions(strokes.values[:, index], strokes.gain[:, index, None],
+                              strokes.where[:, index], strokes.pressure * strokes.valid[:, index])
 
     def _native_unit(self, owner, rows):
         """Reuse the unit response while its routes are unchanged.

@@ -32,9 +32,19 @@ boosts the matching idea. The per-sentence allowance resets at rollover.
 The recalled point can drive the same opaque Motor Cortex stroke as a
 perceived idea. `remember` and `forget` remain disabled.
 
-During a fixed forward parse scan `ParseFrontier` keeps syntax and value provenance.
-The optional `roundReverseRules` mode retains dense fields because its learned
-inverses can create arbitrary unseated points without a source leaf.
+Every fixed forward scan keeps compact syntax and value provenance,
+including configurations that still set `roundReverseRules`. The forward
+loop no longer calls `split_entry`. Inverse grammar operations run during
+Descent without rewriting the parse frontier.
+
+Each temporal slot also carries a syntax address. The address follows
+the focus on activation and expires with the same cursor. A focused binary
+attachment can emit two ordered constituents in one descent. When a child
+is itself a relation with a live slot, that child waits for Summit to
+select it with `activate(τ)`. Its cached extension and focus then drive
+the next descent. A recalled point without a syntax address uses the
+single-constituent path.
+
 Each node carries two source addresses and two scalar gains. A positive
 address names a located leaf in that tree, a negative address names an
 immutable pole from the opening history, and zero denotes no contribution.
@@ -102,35 +112,10 @@ The following descriptions refer to grammar provenance and the earlier
 tree-based implementation. The paired state above defines live STM, motor
 output and delay addressing.
 
-**A reverse rule splits the root.** `ParseFrontier.split(state, gate, left, right,
-binary)` (`bin/Memory.py:486`) removes each gated row's root with what is under
-it and leaves its parts in its place: `left` becomes the root and, where
-`binary`, `right` stands after it; every later entry keeps its order after them.
-A later `act` therefore speaks the first part first. The parts are leaves that
-hold a value alone, with no percepts, no operator and no children. A row with no
-root is unchanged, as is a row without room for the parts: a binary split on a
-full vine, or too few free places once the root is gone. The parts come from
-the learned inverse, even where the tree composed the root itself. Alec,
-2026-12-08, on what a reverse rule gives on such an entry: "The learned
-inverse". He also said: "all of those operators are just sigmas/pis and their
-inverses within the tree; see the work on applying and currying in 1.3".
-
-**The parts are the graph's reverse.** Alec, 2026-12-08: "We might be able to
-do inversion by relying only on reverse() within the network", and "the
-currying work entails apply() and process(), where process is just calling
-.forward() on the graph. so we need to call .reverse() on the graph."
-`split_entry(language, stm, gate, choice)` (`bin/SentenceAttends.py:2180`) is the
-call a round operator makes. `choice` `[B]` indexes the generate faces, binary
-first and then unary; each generate face is the same module that the compose
-face runs in the rounds. The root's value goes through that module's own
-`.reverse()` (`reversed_parts`, `bin/SentenceAttends.py:2217`), on the content
-its forward composes (`content_operand`). There is no bank, no search and no
-call into `bin/Generative.py`. A module with no `.reverse()`, or whose
-`.reverse()` raises without a bank (`GrammarLayer.raise_no_inverse`,
-`bin/Layers.py:3134`), does not split: its rows are unchanged, so a round that
-chooses it changes nothing in the tree. The parts keep their gradient to the
-root's value and to the module's weights. Nothing in `bin/` calls
-`split_entry` yet; the reverse rules are not on the round menu.
+**Offline tree inversion.** `ParseFrontier.split` and `split_entry` remain
+available to offline grammar tests. The historical table below describes
+their operand contracts. The live [Descent](plans/2026-12-29-descent-motor-cortex-and-wff-unroll.md)
+reads witnesses without modifying the vine.
 
 In the rounds, a binary compose rule runs its module's forward in
 `OperationSelectionLayer._stacked_reduced` (`bin/Language.py:8288`-`8297` at

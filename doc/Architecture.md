@@ -18,6 +18,25 @@ rule across representation, prediction, thinking and output are in
 > checkpoints, reconstruction, and proposed consolidation boundaries—see
 > [Runtime Architecture and Componentization](Componentization.md).
 
+## One cortical cycle
+
+```text
+                   Attention Cortex at Summit
+                  /     CognitiveState       \
+             Ascent                         Descent
+       forward parse, Σ/Π             unroll one WFF, reverse Σ/Π
+                ↑                               ↓
+         Sensory Cortex                    Motor Cortex
+                ↑                               ↓
+         PerceptualSpace                    OutputSpace
+```
+
+Sensory Cortex and Motor Cortex meet the graph at order zero.
+Attention Cortex reads the graph at Summit. The paired temporal
+`CognitiveState` holds the live activations shared across the three cortices.
+Summit issues intent. Only the returned Descent can commit a stroke.
+See the [motor and WFF specification](plans/2026-12-29-descent-motor-cortex-and-wff-unroll.md).
+
 ## The three pieces: Mereology, Attention, Thought
 
 ![Three pieces: LLM vs BasicModel](diagrams/three_pieces.svg)

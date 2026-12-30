@@ -17735,10 +17735,14 @@ class ConceptualSpace(Space):
             if tick.query is not None:
                 valid = valid & ~tick.query.active
             higher = WorldReceipts(learning, valid, altered_rows(tick))
+        if tick.motor is not None:
+            from MotorDescent import route, descend
+            source, rows, valid = route(tick)
         down, = Salience.imagine(self, (source,),
                                  previous=(None if prior is None else prior.transpose(0, 1),),
                                  replay=True, learning=higher, held=tick.held, original=before.current)
-        return tick._replace(down=down, learning=learning)
+        motor = None if tick.motor is None else descend(tick, down, rows, valid)
+        return tick._replace(down=down, learning=learning, motor=motor)
 
 
     def bound_content(self, percepts, previous=None, field_caps=None, *, opening=False, row_filter=None,

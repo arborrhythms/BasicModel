@@ -244,6 +244,7 @@ class Descent(NamedTuple):
     located: tuple | None = None
     query: object = None
     temporal: torch.Tensor | None = None
+    motor: object = None
 
 
 def highlight(tick, emphasis, geometry, issuing, *, heads=None, mtm_tree=None):
@@ -327,53 +328,71 @@ def apply(tick: Descent, request, compilation, pool=None, scorer=None, *, write_
 
 def imagine(model, tick):
     """SS -> CS -> PS uses the post-apply field and the original ascent receipts."""
-    if not getattr(model, 'world_model_inversion', True):
-        # Preserve the clock and grammar writes without issuing a prediction.
+    world = getattr(model, 'world_model_inversion', True)
+    if world or tick.motor is not None:
+        intent = model.symbolSpace.reverse(tick)
+        concepts = model._concept_owner().reverse(intent)
+    if world:
+        result = model.perceptualSpace.reverse(concepts)
+    else:
         expected = tick.inputs.current.new_ones(len(tick.reader._walk_state.bank.row_ids),
                                                 len(tick.active), 2)
-        return advance(tick, tick.inputs, tick.buffer, expected,
-                       torch.ones_like(tick.inputs.current.transpose(0, 1)), None)
-    intent = model.symbolSpace.reverse(tick)
-    concepts = model._concept_owner().reverse(intent)
-    return model.perceptualSpace.reverse(concepts)
+        result = advance(tick, tick.inputs, tick.buffer, expected,
+                         torch.ones_like(tick.inputs.current.transpose(0, 1)), None)
+    if tick.motor is None:
+        return result
+    return (*result, concepts.motor)
 
 
-def act(reader, inputs, tree, buffer, encoded, acting, live, active, *, stroke=None, frontier=None):
-    """Commit the issued command. Only the accepted stroke supplies feedback."""
+def motor_intent(reader, inputs, tree, buffer, encoded, acting, live, active, *, stroke=None, frontier=None):
+    from MotorDescent import issue
+    if buffer.painted is None or not reader._walk_state.has_act:
+        return None
+    return issue(reader, inputs, tree, buffer.painted, encoded, acting, live, active, stroke, frontier)
+
+
+def act(reader, buffer, encoded, strokes):
+    """Execute only the order-zero response, after the model has returned from reverse."""
     from architecture import WHERE_WIRES
-    s = reader._walk_state
-    if buffer.painted is None or not s.has_act:
-        return buffer, inputs.current.new_zeros(len(active), WHERE_WIRES + 2), None
-    articulation = reader._articulation(inputs, live)
     from LocalLearning import local
-    session = local(s.motor_network)
+    s = reader._walk_state
+    if strokes is None:
+        return buffer, s.live.new_zeros(len(s.live), WHERE_WIRES + 2, dtype=torch.float32), None
+    motor = s.motor_network
+    session = local(motor)
     witness = session is not None and session.only is None
-    summit = (s.attention_network.motor if getattr(s.attention_network, 'cortex', None) is not None
-              else None)
-    acquired = None
-    if summit is not None and articulation is not None:
-        last = (inputs.history.occurrences.turn - 1).clamp_min(0).reshape(1)
-        acquired = inputs.history.decisions['pushed'].index_select(0, last)[0]
-    result = s.motor_network.junctions(encoded, tree, buffer.painted, acting * active,
-                                       articulation, s.motor_text_grid, cognition=getattr(inputs, "state", None), witness=witness,
-                                       summit=summit, acquired=acquired, stroke=stroke, frontier=frontier)
-    junctions = result[0] if witness else result
-    canvas, feedback = output(buffer.painted, junctions, buffer.painted[0].size(1))
-    trace = None
-    if witness:
-        _, code, query, displacement = result
-        if summit is None:
-            session.record_stroke(s.motor_network, encoded, code, feedback, query, displacement)
-            # Reuse the issued query, not a second motor decision.
-            from LocalLearning import stroke_residual
-            trace = stroke_residual(s.motor_network, code, feedback, query, displacement).square().mean(1)
-        else:
-            motor = s.motor_network
-            target = torch.nn.functional.normalize(code.float(), dim=1)
-            residual = feedback[:, :-2] - displacement * motor.where_scale - motor.where_bias
-            # No per-tick loss. Fold the accepted stroke witnesses into
-            # one sufficient statistic for the complete canvas.
-            trace = torch.cat((target - query, residual), 1) * (feedback[:, -1:] > 0)
+    summit = getattr(s.attention_network, 'cortex', None)
+    canvas = buffer.painted
+    capacity = canvas[0].size(1)
+    query, displacement = strokes.query, strokes.displacement
+
+    def paint(canvas, index):
+        stroke = motor.junctions(strokes, index)
+        # A full canvas can still reinforce an existing location.
+        if index:
+            coincident = (canvas[2] == stroke.where[:, None]).all(-1).any(-1)
+            stroke = stroke._replace(pressure=stroke.pressure * ((canvas[3] < capacity) | coincident))
+        canvas, feedback = output(canvas, stroke, capacity)
+        trace = None
+        if witness:
+            if summit is None:
+                from LocalLearning import stroke_residual
+                session.record_stroke(motor, encoded, stroke.value, feedback, query, displacement)
+                trace = stroke_residual(motor, stroke.value, feedback, query, displacement).square().mean(1)
+            else:
+                target = torch.nn.functional.normalize(stroke.value.float(), dim=1)
+                residual = feedback[:, :-2] - displacement * motor.where_scale - motor.where_bias
+                trace = torch.cat((target - query, residual), 1) * (feedback[:, -1:] > 0)
+        return canvas, feedback, trace
+
+    canvas, feedback, trace = paint(canvas, 0)
+    if strokes.valid.size(1) > 1:
+        canvas, last, additional = paint(canvas, 1)
+        # Proprioception observes the last accepted stroke. The local
+        # statistic includes both strokes under the same Summit decision.
+        feedback = torch.where(last[:, -2:-1] > 0, last, feedback)
+        if witness:
+            trace = trace + additional
     return buffer._replace(painted=canvas), feedback, trace
 
 
@@ -413,9 +432,11 @@ def concentrate(tick, before, syntax, node, pushing, leaf, refreshing, tau, reca
         op = codes[row.clamp(0, len(codes)-1)].masked_fill((row < 0)[:, None], 0.)
         rule = C.gather(syntax[C.RULE], at)
         negate = (rule == rule_id('not')) | (rule == rule_id('is_not'))
-        pair = C.gather(syntax[C.CHILDREN], at)[:, 1] >= 0
+        children = C.gather(syntax[C.CHILDREN], at)
+        pair = children[:, 1] >= 0
         composer = getattr(getattr(reader.model, 'shared_encoding', None), 'wff_composer', None)
-        result = before.contract(op, pair, negate, None if composer is None else composer.weight)
+        result = before.contract(op, pair, negate, None if composer is None else composer.weight,
+                                 children=children)
         primary = torch.where(built[:, None], result, primary)
     else:
         built = torch.zeros_like(active)
@@ -446,7 +467,13 @@ def concentrate(tick, before, syntax, node, pushing, leaf, refreshing, tau, reca
     command = _request(command)
     cached = command.seed.squeeze(2).transpose(0, 1)
     material = command.inputs.state.with_symbols(cached).symbols
-    following = state.advance(material, points, active)._replace(symbols=extension)
+    address = torch.where(held, before.syntax_at(), -1)
+    address = torch.where(pushing, C.at(syntax), address)
+    address = torch.where(built, node, address)
+    address = torch.where(recalled, -1, address)
+    if 'activate' in tick.enabled:
+        address = torch.where(refreshing, before.syntax_at(tau), address)
+    following = state.advance(material, points, active, syntax=address)._replace(symbols=extension)
     return command._replace(inputs=inputs._replace(state=following), seed=None, source=None)
 
 
@@ -627,7 +654,7 @@ def manifest(tick):
     import Salience
     from SentenceAttends import strongest
     (reader, inputs, before, _, buffer, active, tree, enabled, observed,
-     source, seed, down, learning, _, highlight, sensed, _, located, query, _) = tick
+     source, seed, down, learning, _, highlight, sensed, _, located, query, _, _) = tick
     s = reader._walk_state
     owner = s.owner
     names = reader.model.attention.control.TREE_OPERATORS

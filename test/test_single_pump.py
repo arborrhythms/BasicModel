@@ -42,7 +42,7 @@ def test_encounter_keeps_raw_sources_and_delayed_modality():
     assert raw.values.sum() == 2
 
 
-def test_live_walk_commits_motor_output_before_one_sensory_descent(tmp_path, monkeypatch):
+def test_live_walk_commits_motor_output_after_one_sensory_descent(tmp_path, monkeypatch):
     import Attention
     import Salience
     import SentenceAttends
@@ -148,7 +148,7 @@ def test_live_walk_commits_motor_output_before_one_sensory_descent(tmp_path, mon
         wrap(GraphPump, 'output', 'output')
         from RoundProfile import measure
         _, profile = measure(lambda: model.understand(model.inputSpace.prepInput(['alpha'])))
-        assert events == ['up','choose','output','down'] * 4
+        assert events == ['up','choose','down','output'] * 4
         assert path == ['M', 'PS', 'CS', 'SS', '-M', '-SS', '-CS', '-PS'] * 4
         assert torch.stack(committed).sum() == 1
         offset, stroke = feedback[2]

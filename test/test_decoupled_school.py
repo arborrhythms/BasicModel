@@ -1072,6 +1072,7 @@ def test_school_rehearsal_reuses_native_scan_layout(tmp_path, monkeypatch):
                                    tmp_path/'rehearsal.xml', batch_size=width)
     recipe = ET.parse(Path(__file__).resolve().parents[1]/'data/MM_early.xml')
     for path, value in {
+            'architecture/roundReverseRules': 'true',
             'architecture/trust': 1., 'architecture/napping': 'true',
             'architecture/softOpenOperators': 0.5, 'architecture/debugRoundCsv': tmp_path/'rounds.csv',
             'architecture/training/retainBrickLtm': 'true', 'architecture/training/batchSize': width,
@@ -1116,6 +1117,7 @@ def test_school_rehearsal_reuses_native_scan_layout(tmp_path, monkeypatch):
         model.attention.network.motor.enable_exploration()
         batch, nodes = width, model.conceptualSpace.stm._live_buffer.size(1)
         model.configure_stage(str(config))
+        assert model.round_reverse_rules
         optimizer = model.getOptimizer()
         receipts = []
         epoch1_builds = None

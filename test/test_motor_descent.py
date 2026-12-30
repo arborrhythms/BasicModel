@@ -1,0 +1,187 @@
+"""The same SS -> CS -> PS route carries acquired, restored and composed points."""
+from types import SimpleNamespace as NS
+
+import torch
+import pytest
+
+from CognitiveState import CognitiveState
+from Memory import ParseFrontier as C
+import GraphPump
+from MotorCortex import open_canvas
+from SentenceAttends import LookInputs, AttendBuffer
+from OrderContract import rule_id
+
+
+def drive(model, state, tree, canvas=None, acting=True, *, compact=False):
+    owner = model._concept_owner()
+    net = model.attention.network
+    motor = model.outputSpace.motor_network
+    basis = owner.similarity_codebook.lookup_rows(torch.arange(owner.nVectors), streams=True)
+    s = NS(owner=owner, motor_network=motor, attention_network=net, has_act=True,
+           codebook_w=basis, motor_text_grid=model.where_registry.band(torch.arange(16)),
+           bank=NS(row_ids=torch.arange(len(owner.basic_percepts.index))))
+    from MotorDescent import basis as geometry
+    s.motor_basis, s.motor_norms, s.motor_orders = geometry(owner, basis)
+    reader = NS(model=model, _walk_state=s, _articulation=lambda inputs, live: None)
+    yes = torch.ones(1, dtype=torch.bool)
+    inputs = LookInputs(state, None, None, None)
+    if canvas is None:
+        canvas = open_canvas(1, 4, basis.size(1), basis)
+    buffer = AttendBuffer(None, None, None, None, canvas)
+    hidden = torch.rand(1, net.width)
+    frontier = None
+    if compact:
+        from FrontierValues import FrontierValues
+        frontier = FrontierValues(model, tree)
+        tree = frontier.compact(tree)
+        assert tree[C.SOURCES].shape[-1] == tree[C.GAINS].shape[-1] == 2
+    motor = GraphPump.motor_intent(reader, inputs, tree, buffer, hidden, yes.float() * acting,
+                                   None, yes, frontier=frontier)
+    tick = GraphPump.Descent(reader, inputs, inputs, tree, buffer, yes, -yes.long(),
+                             frozenset(), None, temporal=yes, motor=motor)
+    result = model.reverse(tick, field=None)
+    return GraphPump.act(reader, result[1], hidden, result[5])
+
+
+def capture(model, monkeypatch):
+    events = []
+    def observe(module, method, name):
+        original = getattr(module, method)
+        def run(*args, **kwargs):
+            result = original(*args, **kwargs)
+            events.append(name)
+            return result
+        monkeypatch.setattr(module, method, run)
+    observe(model.symbolSpace, 'reverse', 'syntax')
+    observe(model._concept_owner(), 'reverse', 'graph')
+    observe(model, 'reverse', 'returned')
+    observe(model.outputSpace.motor_network, 'junctions', 'motor')
+    return events
+
+
+@pytest.fixture
+def clause(tmp_path, monkeypatch):
+    from test_item18_expect import lesson
+    from test_item17_places import nominate
+    from FieldReverse import spelling
+    model = lesson(tmp_path, monkeypatch, 'look done act part activate',
+                   {'fourCortices': True, 'attentionBudget': 6})
+    try:
+        nominate(model, ('Felix', 'Aster', 'Beryl'))
+        model.eval()
+        owner = model._concept_owner()
+        seats = {bytes(spelling(owner.basic_percepts, row)): seat
+                 for row, seat in owner._concept_allocator.brought.items()}
+        rows = torch.tensor([seats[word] for word in (b'Felix', b'Aster', b'Beryl')])
+        words = owner.similarity_codebook.lookup_rows(rows)
+        state = CognitiveState.from_open(torch.zeros(1, owner.nVectors, 2)).temporal(words.size(1))
+        tree = C.empty(1, 6, words.size(1))
+        yield model, rows, words, state, tree, capture(model, monkeypatch)
+    finally:
+        model.End()
+
+
+def build(clause, nested):
+    model, rows, words, state, tree, events = clause
+    live = torch.ones(1, dtype=torch.bool)
+    def push(index, tree, state):
+        point = words[index].unsqueeze(0)
+        tree, node = C.deposit(tree, point, live, row=rows[index].reshape(1))
+        focus = state.point(point, live.long()-1)
+        return tree, state.advance(state.symbols, focus[:, None], live, syntax=node), node
+    def join(tree, state, left, right):
+        children = torch.stack((left, right), 1)
+        focus = state.contract(words[:1], live, ~live, children=children)
+        tree, node = C.deposit(tree, state.unpack_point(focus)[0], live)
+        tree = tuple(C.put(tree, node, {C.CHILDREN: children, C.ROWS: rows[:1],
+                                        C.RULE: torch.tensor([rule_id('part')])}, live))
+        return tree, state.advance(state.symbols, focus[:, None], live, syntax=node), node
+    tree, state, first = push(0, tree, state)
+    tree, state, second = push(1, tree, state)
+    if nested:
+        tree, state, third = push(2, tree, state)
+        tree, state, second = join(tree, state, second, third)
+    return join(tree, state, first, second)
+
+
+@torch.no_grad()
+def test_atomic_descent_and_inactive_motor(clause):
+    model, rows, words, state, tree, events = clause
+    yes = torch.ones(1, dtype=torch.bool)
+    tree, node = C.deposit(tree, words[:1], yes, row=rows[:1])
+    state = state.advance(state.symbols, state.point(words[:1], ~yes)[:, None], yes, syntax=node)
+    buffer, feedback, _ = drive(model, state, tree)
+    assert events[:4] == ['syntax', 'graph', 'returned', 'motor']
+    assert buffer.painted[3].tolist() == [1] and feedback[0, -1] > 0
+    assert torch.equal(buffer.painted[0][:, 0], words[:1])
+    quiet, feedback, _ = drive(model, state, tree, buffer.painted, acting=False)
+    assert not feedback.any()
+    for a, b in zip(quiet.painted, buffer.painted, strict=True):
+        assert torch.equal(a, b)
+
+
+@torch.no_grad()
+@pytest.mark.parametrize('compact', [False, True])
+def test_binary_clause_paints_ordered_strokes_in_one_descent(clause, compact):
+    model, _, words, _, _, events = clause
+    tree, state, _ = build(clause, False)
+    buffer, _, _ = drive(model, state, tree, compact=compact)
+    assert events == ['syntax', 'graph', 'returned', 'motor', 'motor']
+    assert buffer.painted[3].tolist() == [2]
+    assert torch.equal(buffer.painted[0][0, :2], words[:2])
+
+
+@torch.no_grad()
+def test_relative_clause_waits_for_linked_activation(clause):
+    from MotorDescent import linked_operands
+    model, _, words, _, _, events = clause
+    tree, state, _ = build(clause, True)
+    buffer, _, _ = drive(model, state, tree)
+    assert buffer.painted[3].tolist() == [1]
+    tau = linked_operands(state, tree)[1][:, 1]
+    assert tau.tolist() == [1]
+    state = state.activate(tau, tau >= 0)
+    buffer, _, _ = drive(model, state, tree, buffer.painted)
+    assert events.count('syntax') == events.count('graph') == 2
+    assert buffer.painted[3].tolist() == [3]
+    assert torch.equal(buffer.painted[0][0, :3], words)
+
+
+@torch.no_grad()
+def test_silent_conceptual_response_cannot_paint_a_focused_clause(clause, monkeypatch):
+    import Salience
+    model, _, _, _, _, events = clause
+    tree, state, _ = build(clause, False)
+    imagine = Salience.imagine
+
+    def silence(*args, **kwargs):
+        down, = imagine(*args, **kwargs)
+        assert down.any()
+        return (torch.zeros_like(down),)
+
+    monkeypatch.setattr(Salience, 'imagine', silence)
+    buffer, feedback, _ = drive(model, state, tree)
+    assert events[:4] == ['syntax', 'graph', 'returned', 'motor']
+    assert not buffer.painted[3].any() and not feedback.any()
+
+
+def test_clause_inverse_uses_shared_contraction_and_preserves_gradients():
+    from Language import ClauseInverse
+    from WffFrontier import compose, initial
+    witnesses = torch.rand(2, 2, 12)
+    left, right = witnesses.unbind(1)
+    operator = torch.rand_like(left)
+    weight = initial(left.size(-1)).requires_grad_()
+    live = torch.ones(2, dtype=torch.bool)
+    def rails(value):
+        return torch.stack((value, torch.zeros_like(value)), -1)
+    parent = compose(rails(left), rails(right), operator, live, ~live, weight)
+    focus = parent.unbind(-1)[0].detach().requires_grad_()
+    children = torch.tensor([[0, 1], [0, 1]])
+    rules = torch.tensor([rule_id('part'), rule_id('whole')])
+    result, valid = ClauseInverse().reverse(focus, rules, witnesses, children,
+                                            torch.full_like(children, -1), live, operator, weight)
+    assert valid.all()
+    torch.testing.assert_close(result, witnesses)
+    result.sum().backward()
+    assert focus.grad.abs().sum() > 0 and weight.grad.abs().sum() > 0

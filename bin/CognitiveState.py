@@ -74,6 +74,9 @@ class CognitiveState(NamedTuple):
     cursor: Optional[torch.Tensor] = None  # writes since reset; next slot modulo depth
     trace_summary: Optional[torch.Tensor] = None  # cached [B, T, 2] amax(2) per slice
 
+    # Syntax addresses only. Each moves with its paired extension and point.
+    syntax_bank: Optional[torch.Tensor] = None
+
     def temporal(self, dim, heads=1):
         """Allocate once, after the opening has attached its occurrence rows."""
         field = self.stored().symbols
@@ -82,6 +85,7 @@ class CognitiveState(NamedTuple):
         summary = field.new_zeros(len(field), TEMPORAL_DEPTH, field.shape[-1], dtype=torch.float32)
         return self._replace(trace_bank=trace, focus_bank=focus,
                              cursor=torch.zeros(len(field), dtype=torch.long, device=field.device),
+                             syntax_bank=torch.full(trace.shape[:2], -1, dtype=torch.long, device=field.device),
                              trace_summary=summary)
 
     @staticmethod
@@ -165,7 +169,17 @@ class CognitiveState(NamedTuple):
         best, tau = ordered.max(1)
         return tau, best > -torch.inf
 
-    def advance(self, extension, points, active):
+    def syntax_at(self, tau=0):
+        node = self.syntax_bank.flatten().index_select(0, self._index(tau))
+        return torch.where(self.cursor > tau, node, -1)
+
+    def linked(self, children):
+        """Newest resident time of each operand. Never read its extension here."""
+        addresses = self._ordered(self.syntax_bank, fill=-1)
+        matches = (children[..., None] == addresses[:, None]) & (children >= 0)[..., None]
+        return torch.where(matches.any(-1), matches.long().argmax(-1), -1)
+
+    def advance(self, extension, points, active, *, syntax=None):
         """Write one paired slot per lane without shifting the other seven."""
         cursor = self.cursor + active.long()
         lanes = torch.arange(len(cursor), device=cursor.device)
@@ -179,12 +193,15 @@ class CognitiveState(NamedTuple):
 
         summary = (None if self.trace_summary is None
                    else write(self.trace_summary, extension.amax(1).float()))
+        if syntax is None:
+            syntax = torch.full_like(cursor, -1)
         return self._replace(cursor=cursor, trace_bank=write(self.trace_bank, extension),
+                             syntax_bank=write(self.syntax_bank, syntax),
                              focus_bank=write(self.focus_bank, points), trace_summary=summary)
 
     def activate(self, tau, active):
         extension, points = self.at_delay(tau)
-        return self.advance(extension, points, active)._replace(
+        return self.advance(extension, points, active, syntax=self.syntax_at(tau))._replace(
             symbols=torch.where(active[:, None, None], extension, self.symbols))
 
     def prepare_recall(self, bank, memory):
@@ -205,11 +222,18 @@ class CognitiveState(NamedTuple):
     def recall(self, bank, memory, selected):
         return self.commit_recall(self.prepare_recall(bank, memory), selected)
 
-    def contract(self, operator, pair, negate, weight=None):
+    def contract(self, operator, pair, negate, weight=None, *, children=None):
         """Use the shared ordered WFF contraction with the newest argument on the right."""
         from WffFrontier import compose
-        right, ro = self.unpack_point(self.points_at()[:, 0])
-        left, lo = self.unpack_point(self.points_at(1)[:, 0])
+        # The left argument can predate an entire nested clause. Resolve
+        # resident operands by provenance before falling back to recency.
+        left_at, right_at = 1, 0
+        if children is not None:
+            first_at, second_at = self.linked(children).unbind(1)
+            left_at = torch.where(first_at >= 0, first_at, 1)
+            right_at = torch.where(pair, second_at, first_at).clamp_min(0)
+        right, ro = self.unpack_point(self.points_at(right_at)[:, 0])
+        left, lo = self.unpack_point(self.points_at(left_at)[:, 0])
         first = torch.where(pair[:, None], left, right)
         def rails(x):
             return torch.stack((x.relu(), (-x).relu()), -1)
@@ -514,6 +538,7 @@ class CognitiveState(NamedTuple):
             trace_bank=None if self.trace_bank is None else self.trace_bank.detach(),
             focus_bank=None if self.focus_bank is None else self.focus_bank.detach(),
             cursor=None if self.cursor is None else self.cursor.detach(),
+            syntax_bank=self.syntax_bank,
             trace_summary=None if self.trace_summary is None else self.trace_summary.detach(),
         )
 

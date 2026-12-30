@@ -229,9 +229,16 @@ class Temporal(NamedTuple):
     points: torch.Tensor | None = None
     values: torch.Tensor | None = None
 
-    def bind(self, points):
+    strengths: torch.Tensor | None = None
+
+    def bind(self, points, response=None):
+        # Bind learned pressure together with each opaque candidate at
+        # opening. No percept addresses travel in the descent command.
         lexical = None if self.lexical is None else self.lexical.bind(points)
-        return self._replace(points=points, lexical=lexical, values=points[self.percepts.squeeze(-1).clamp_min(0)])
+        ids = self.percepts.squeeze(-1)
+        strengths = None if response is None else response(ids).clamp(0., 1.)
+        return self._replace(points=points, lexical=lexical, values=points[ids.clamp_min(0)],
+                             strengths=strengths)
 
     @classmethod
     def project(cls, weights, current, previous, rows, live, containment=None):
@@ -457,9 +464,9 @@ class PackedTemporal(NamedTuple):
     frames: torch.Tensor
     priors: torch.Tensor
 
-    def bind(self, points):
+    def bind(self, points, response=None):
         lexical = None if self.lexical is None else self.lexical.bind(points)
-        return self._replace(projections=tuple(p.bind(points) for p in self.projections), lexical=lexical)
+        return self._replace(projections=tuple(p.bind(points, response) for p in self.projections), lexical=lexical)
 
     def keep(self, owner, completed):
         """Publish the last consumed opening, never the concatenated page."""
@@ -484,7 +491,8 @@ class PackedTemporal(NamedTuple):
                   (lexical.scores.detach().masked_fill(~lexical.live | lexical.sensory, -1.) > 0).any(-1))
         return Temporal(take('percepts'), take('scores'), take('live'), lexical,
                         take('context'), wanted, self.projections[0].widths, self.projections[0].points,
-                        take('values') if self.projections[0].values is not None else None)
+                        take('values') if self.projections[0].values is not None else None,
+                        take('strengths') if self.projections[0].strengths is not None else None)
 
 
 def packed_temporal(model, bank, live, own, scope, plan, lexical):

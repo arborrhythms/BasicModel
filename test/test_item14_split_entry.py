@@ -414,42 +414,16 @@ def test_round_menu_exposes_reverse_rules_and_compiled_act_flag(tmp_path, monkey
         assert torch.all(choice['tree'] == -1)
         assert torch.all(choice['rule'] == -1)
 
-        # Verify Attends executes split_entry in eager mode when round_reverse_rules is enabled
-        # and a reverse column is selected without a tree operator.
+        # Inverse columns remain addressable for saved menus and offline
+        # generation. Forward attention must never split its parse tree.
         import SentenceAttends
-        calls = []
-        orig_split = split_entry
-
-        def tracked_split(lang, stm, gate, choice_idx):
-            calls.append((gate.clone(), choice_idx.clone()))
-            return orig_split(lang, stm, gate, choice_idx)
-
-        monkeypatch.setattr(SentenceAttends, 'split_entry', tracked_split)
+        def forbidden(*args, **kwargs):
+            raise AssertionError("inverse operation in forward attention")
+        monkeypatch.setattr(SentenceAttends, 'split_entry', forbidden)
         model.round_reverse_rules = True
         nominate(model, ('alpha', 'gamma', 'beta', 'delta'))
-        unary_names = [rule.method_name for rule in language._generate_unary_rules]
-        unary_rev = len(language._generate_binary_ops) + unary_names.index('lower_unary')
-        choose_look = layer.choose_look
-        triggered = [False]
-
-        def round_choice(key_in, can_look, **options):
-            push = pushing(layer, options, can_look)
-            action = torch.where(push, push_action(layer, options), torch.where(can_look, 0, 1))
-            if not bool(push.any() | can_look.any()) and not triggered[0]:
-                assert options.get('reverse_open') is not None
-                assert bool(options['reverse_open'][:, unary_rev].all())
-                triggered[0] = True
-                offset = push_action(layer, options) + int(layer._push_menu_column.numel()) + options['tree_open'].shape[-1] + unary_rev
-                action = torch.full_like(action, offset)
-            options['replay_action'] = action
-            return choose_look(key_in, can_look, **options)
-
-        monkeypatch.setattr(layer, 'choose_look', round_choice)
         with torch.no_grad():
             read(model, 'alpha gamma beta delta')
-        assert triggered[0] and calls
-        assert any(bool(g.any()) and int(c[g][0]) == unary_rev for g, c in calls)
-
         model.attention.control.make_available('act')
         monkeypatch.setattr(torch.compiler, 'is_compiling', lambda: True)
         assert bool(language.motor_output_enabled())

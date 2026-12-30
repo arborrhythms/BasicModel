@@ -999,6 +999,11 @@ class Attends:
                 owner = self._walk_state.owner
                 if not torch.compiler.is_compiling():
                     owner._mark_owner_sparse_dynamic(self.present.device)
+                # Decide whether an immutable opening bank is needed while
+                # staging the brick, before entering the read-only scan.
+                opening = stack() if stack is not None else None
+                self._has_opening = opening is not None and (
+                    torch.compiler.is_compiling() or bool(ParseFrontier.held(opening).any()))
                 self._run_compose_loop()
             reading = self.end()
             if DebugTrace.on():
@@ -1481,11 +1486,7 @@ class Attends:
         B_init = len(self.present)
         from FrontierValues import FrontierValues, with_tree
         opening_tree = tree = grammar[2][0]
-        # Learned inverse rules can produce arbitrary unseated vectors
-        # with neither a leaf nor an opening source. Never reinterpret
-        # their coordinates as addresses.
-        inverse = getattr(self.model, 'round_reverse_rules', False)
-        frontier = FrontierValues(self.model, tree) if fixed_schedule and tree is not None and not inverse else None
+        frontier = FrontierValues(self.model, tree, has_opening=self._has_opening) if fixed_schedule and tree is not None else None
         if tree is not None or s.has_act:
             from MotorCortex import open_canvas
             if tree is not None:
@@ -1915,17 +1916,11 @@ class Attends:
             previous_stm = grammar[2][0]
             committed_inputs, committed_buffer = inputs, buffer
             active_trees = None if fixed_schedule else set(tree.tolist())
-            # Act on the same tree Attention read, before simultaneous
-            # enqueue and grammar writes can replace its operands.
             issuing = active & ~rounds.closed
-            # Closing suppresses the next request, not the current motor write.
-            writing = active if getattr(s.attention_network, 'cortex', None) is not None else issuing
-            motor_args = (self, committed_inputs, snapshot_tree, buffer, encoded, acting_now, cur_live, writing)
+            writing = active if cortex is not None else issuing
             stroke = scheduled[-3] if cortex is not None else None
-            buffer, motor_feedback, motor_trace = GraphPump.act(*motor_args, stroke=stroke, frontier=None if projecting else frontier)
-            if local_costs and motor_trace is not None and viterbi_carry.motor_sum is not None:
-                viterbi_carry = viterbi_carry.accumulate_motor(
-                    episode, encoded, motor_trace, writing)
+            motor_intent = GraphPump.motor_intent(self, committed_inputs, snapshot_tree, buffer,
+                encoded, acting_now, cur_live, writing, stroke=stroke, frontier=frontier)
             # The push and rule masks select the writes on each stream.
             pushed = {}
             column = (rounds.turn - 1).expand_as(rule)
@@ -1946,6 +1941,12 @@ class Attends:
             refreshing = torch.zeros_like(active)
             if 'activate' in enabled_tree:
                 tau, available = cognition.nearest(leaf.codes)
+                if control.composition_enabled and previous_stm is not None:
+                    from MotorDescent import linked_operands
+                    links = linked_operands(cognition, previous_stm)[1]
+                    next_slot = torch.where(links[:, 0] >= 0, links[:, 0], links[:, 1])
+                    tau = torch.where(next_slot >= 0, next_slot, tau)
+                    available = available | (next_slot >= 0)
                 refreshing = active & available & (tree == self.model.attention.control.TREE_OPERATORS.index('activate'))
                 pushing = pushing & ~refreshing
             grammar, pushing = GraphPump.enqueue(self, leaf, peak, pushing, grammar, arrive[1])
@@ -2179,34 +2180,11 @@ class Attends:
                     rem_carry = (rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_birth, rem_cover, rem_sent_count)
                     failures = failures + remember_failed.long()
                 grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
-            if getattr(self.model, 'round_reverse_rules', False):
-                stm, lang, feedback = grammar[2]
-                splitting = (reverse >= 0) & (ParseFrontier.root(stm) >= 0)
-                stm = split_entry(self.model.attention.control, stm, splitting, reverse)
-                grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
             failed_ops = failed_ops + failures
-            if local_costs:
-                cost = immediate + failures.float() * self.model.attention.control.illegal_operator_cost
-                if order_cost is not None:
-                    cost = cost + order_cost
-                if mental is not None:
-                    cost = cost + mental
-                options = None
-                if delegated:
-                    missing = torch.full_like(chosen, -1)
-                    memory_cost = remember_option or (missing, cost)
-                    motor = (missing, cost)
-                    if motor_trace is not None and viterbi_carry.motor_sum is None:
-                        motor = (torch.where(motor_feedback[:, -1] > 0, scheduled[11][4], -1), motor_trace)
-                    options = torch.stack((torch.stack(memory_cost, 1), torch.stack(motor, 1)), 1)
-                if not parallel:
-                    viterbi_carry = viterbi_carry.record(cursor, features, chosen, cost, episode,
-                                                        active & legal.any(1), scheduled[11][4],
-                                                        receipt=scheduled[11][5], options=options)
             slots = (word_at, closed + closing.long(), failed_ops)
             command = GraphPump.Descent(self, inputs, committed_inputs, previous_stm, buffer,
                                         issuing, tree, enabled_tree, ascent[5], held=ascent[8] if len(ascent) > 8 else (),
-                                        sensed=carry.sensed, located=first)
+                                        sensed=carry.sensed, located=first, motor=motor_intent)
             if parallel:
                 swapped = (rule >= 0) & state.chooser._pair_rewrite_rules[rule.clamp_min(0)]
                 grammar = WffRound.refresh(grammar)
@@ -2227,11 +2205,6 @@ class Attends:
                     pool_carry if bind_scorer is not None else None, bind_scorer, write_if=write_if)
                 if effects.pool is not None:
                     pool_carry = effects.pool
-                if local_costs and critic:
-                    viterbi_carry = WffRound.credit(self.model.attention.control, state.chooser,
-                        viterbi_carry, cursor, features, chosen, cost, episode, active,
-                        scheduled[11][4], immediate, pushing, edits, grammar, node, rule, write_if=write_if,
-                        receipt=scheduled[11][5], options=options)
             if getattr(s.attention_network, 'downward', None) is not None:
                 net = s.attention_network
                 command = GraphPump.highlight(command, scheduled[-1],
@@ -2253,7 +2226,37 @@ class Attends:
             if stm is not None:
                 command = GraphPump.concentrate(command, cognition, stm, node, pushing, leaf,
                                                 refreshing, tau, recalled, retrieved, active)
-            inputs, buffer, expected, focus, latch = self.model.reverse(command, field=None)
+            result = self.model.reverse(command, field=None)
+            inputs, buffer, expected, focus, latch = result[:5]
+            buffer, motor_feedback, motor_trace = GraphPump.act(
+                self, buffer, encoded, result[5] if motor_intent is not None else None)
+            if local_costs and motor_trace is not None and viterbi_carry.motor_sum is not None:
+                viterbi_carry = viterbi_carry.accumulate_motor(
+                    episode, encoded, motor_trace, writing)
+            if local_costs:
+                cost = immediate + failures.float() * self.model.attention.control.illegal_operator_cost
+                if order_cost is not None:
+                    cost = cost + order_cost
+                if mental is not None:
+                    cost = cost + mental
+                options = None
+                if delegated:
+                    missing = torch.full_like(chosen, -1)
+                    memory_cost = remember_option or (missing, cost)
+                    motor = (missing, cost)
+                    if motor_trace is not None and viterbi_carry.motor_sum is None:
+                        motor = (torch.where(motor_feedback[:, -1] > 0, scheduled[11][4], -1), motor_trace)
+                    options = torch.stack((torch.stack(memory_cost, 1), torch.stack(motor, 1)), 1)
+                if not parallel:
+                    viterbi_carry = viterbi_carry.record(cursor, features, chosen, cost, episode,
+                                                        active & legal.any(1), scheduled[11][4],
+                                                        receipt=scheduled[11][5], options=options)
+            if parallel:
+                if local_costs and critic:
+                    viterbi_carry = WffRound.credit(self.model.attention.control, state.chooser,
+                        viterbi_carry, cursor, features, chosen, cost, episode, active,
+                        scheduled[11][4], immediate, pushing, edits, grammar, node, rule, write_if=write_if,
+                        receipt=scheduled[11][5], options=options)
             if projecting:
                 following, result = IntensionProjection.answer(
                     inventory, query, focus.transpose(0, 1), IntensionProjection.upper_profile(s.owner, query))
@@ -3203,12 +3206,20 @@ class Attends:
             examined = extent_of(bank, looked, bank.where.shape[1]) & self.present[:, None]
             self.surface = surface.observe(bank.row_ids, open_reading[1].values.detach(),
                                            examined, torch.full_like(self.present, -1, dtype=torch.long))
+        points = None
         if self.articulation is not None:
             from MotorCortex import vocabulary
             points = vocabulary(owner, own)
-            self.articulation = self.articulation.bind(points)
+            from Articulation import Temporal
+            response = getattr(model.outputSpace.motor_network, 'response', None)
+            self.articulation = (self.articulation.bind(points, response)
+                                 if isinstance(self.articulation, Temporal) else self.articulation.bind(points))
             if self._packed_temporal is not None:
-                self._packed_temporal = self._packed_temporal.bind(points)
+                self._packed_temporal = self._packed_temporal.bind(points, response)
+        if has_act:
+            from MotorDescent import basis
+            s = self._walk_state
+            s.motor_basis, s.motor_norms, s.motor_orders = basis(owner, codebook_w, points)
         if (bank.image_offset is not None and stream_plan is not None and stream_window is None
                 and not torch.is_grad_enabled() and model.no_backprop
                 and getattr(model.environment.packet, 'mlx_scan', None) is not None):
@@ -3414,18 +3425,6 @@ class Attends:
             else:
                 tree_open = tree_open & open_rows[:, None] & runs.to(rooted.device)[None] & ~disabled[None]
         reverse_open = None
-        if (held_stack is not None and language is not None
-                and getattr(self.model, 'round_reverse_rules', False)
-                and getattr(chooser, '_reverse_menu_columns', None) is not None
-                and chooser._reverse_menu_columns.numel()):
-            rev_avail = torch.cat((
-                language.available_rules('generate_binary'),
-                language.available_rules('generate_unary'),
-            )).to(rooted.device)
-            reverse_open = rooted[:, None] & has_room[:, None] & open_rows[:, None] & rev_avail[None]
-            if getattr(language, '_typed_orders', False):
-                from OrderContract import reverse_menu
-                reverse_open = reverse_open & reverse_menu(held_stack, language._reverse_contracts)
         rules = done_open = rule_exec = None
         if learned or concept_ready is not None:
             depth = None if held_stack is None else held_stack[ParseFrontier.DEPTH]
@@ -4212,16 +4211,6 @@ class Attends:
                     else:
                         names.append(f'tree_{idx}')
             first_rev = len(names)
-            rev_cols = getattr(chooser, '_reverse_menu_columns', None)
-            if getattr(self.model, 'round_reverse_rules', False) and rev_cols is not None and rev_cols.numel():
-                rev_ops = tuple(getattr(control, 'generate_operators', ())) if control is not None else ()
-                for idx, col in enumerate(rev_cols.tolist()):
-                    if idx < len(rev_ops):
-                        names.append(rev_ops[idx])
-                    elif 0 <= col < len(rule_names):
-                        names.append(rule_names[col])
-                    else:
-                        names.append(f'rev_{idx}')
         else:
             first_push = first_tree = first_rev = len(names)
             tree_ops = ()

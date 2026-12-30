@@ -86,11 +86,16 @@ class Composer(torch.nn.Module):
         return compose(left, right, code, pair, negate, self.weight)
 
 
-def compose(left, right, code, pair, negate, weight=None):
+def coefficients(code, weight):
+    """The same two endpoints govern contraction and its conditional inverse."""
     if weight is None:
-        weight = initial(left.size(-2), left.device)
+        weight = initial(code.size(-1), code.device)
     key = code.to(weight).clamp(0, 1)
-    a, b, p, u = torch.lerp(weight[0], weight[1], key.unsqueeze(-2)).unbind(-2)
+    return torch.lerp(weight[0], weight[1], key.unsqueeze(-2)).unbind(-2)
+
+
+def compose(left, right, code, pair, negate, weight=None):
+    a, b, p, u = coefficients(code, weight)
     binary = a[..., None]*left + b[..., None]*right + p[..., None]*(left*right)
     unary = torch.where(negate[..., None, None], left.flip(-1), left * u[..., None])
     return torch.where(pair[..., None, None], binary, unary).to(left)
