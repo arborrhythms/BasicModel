@@ -14,6 +14,10 @@ alongside topology. Readers resolve located leaves through the concept
 codebook. The dense parse fields remain the interchange format for saved
 trees and sentence evaluation.
 
+A Summit head addresses the motor box directly through its `.where`.
+The same Sigma/Pi map learns input and output locations from operator
+and answer credit. No separate drive or displacement is needed.
+
 During Descent, `SymbolSpace.reverse` unfolds the focused grammar
 attachment into a masked sequence in left-to-right order. An atom
 uses one position. `ConceptualSpace.reverse` routes those requests

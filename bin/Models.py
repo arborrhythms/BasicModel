@@ -15278,6 +15278,50 @@ class BasicModel(BaseModel):
         language = getattr(getattr(self, 'attention', None), 'router', None)
         return self.word_brackets and getattr(language, 'operation_layer', None) is not None
 
+    @torch.no_grad()
+    def _summit_labels(self, questions):
+        """Resolve desired points only after descent, against the output inventory."""
+        from FieldReverse import codebook
+        from MotorCortex import vocabulary
+        owner = self._concept_owner()
+        basic = owner.basic_percepts
+        points = vocabulary(owner, owner.similarity_codebook.W)
+        heads = self.attention.network.downward
+        values = [self.inputSpace.data.what(q).what for q in questions]
+        target = points.new_zeros(len(values), heads.dim)
+        known = torch.zeros(len(values), dtype=torch.bool, device=points.device)
+        speak = known.clone()
+        rows, table = codebook(basic)
+        if rows and table.size(1):
+            n = table.size(1)
+            words = [list(v.encode()) if isinstance(v, str) else [] for v in values]
+            wanted = table.new_tensor([w + [-1]*(n-len(w)) if 0 < len(w) <= n else [-2]*n for w in words])
+            match = (table[None] == wanted[:, None]).all(-1)
+            speak = match.any(1)
+            indices = table.new_tensor(rows)[match.long().argmax(1)]
+            target = torch.where(speak[:, None], points[indices], target)
+        atoms = None
+        for lane, value in enumerate(values):
+            if value is None or (isinstance(value, str) and not value):
+                known[lane] = True
+            elif (isinstance(value, (float, int)) or
+                  (torch.is_tensor(value) and value.numel() == 1)):
+                if atoms is None:
+                    # Include the current opening before its observations publish.
+                    atoms = [r for r in sorted(basic.sensory_rows()) if basic.is_value(r)]
+                    levels = basic.felt(atoms).to(points.device)
+                    rows = torch.tensor(atoms, device=points.device, dtype=torch.long)
+                if not atoms:
+                    continue
+                wanted = torch.as_tensor(value, device=points.device).reshape(())
+                nearest = (levels - wanted).abs().argmin()
+                target[lane] = points[rows[nearest]]
+                speak[lane] = True
+        speak &= target.ne(0).any(-1)
+        slots = torch.zeros(len(values), dtype=torch.long, device=points.device)
+        heads.addresses(target).copy_(self.where_registry.encode('motor', slots).to(target))
+        return target, known | speak, speak
+
     def _curriculum_questions(self, step, *, split, batch_size, sentence_index,
                               source_rows=None, training=True):
         """Question family for this training batch under <whatCurriculum>.
@@ -23409,8 +23453,11 @@ class BasicModel(BaseModel):
                             active=getattr(self, '_stream_answer_complete', None)
                                 if getattr(self, '_active_stream_plan', None) is not None else present)
                     if looks._local_decisions is not None and self._inverse_session.active:
+                        questions = getattr(self, '_sentence_answer_questions', ())
+                        labels = (self._summit_labels(questions) if questions and
+                                  getattr(looks._local_decisions, 'motor_sum', None) is not None else None)
                         self._inverse_session.attention(self.attention.network, looks._local_decisions, parts,
-                                                        answer=path.answer_error)
+                                                        answer=path.answer_error, motor_labels=labels)
                 if single:
                     single_costs = path_objectives(path, present,
                         count=None if sources is None else sum(sources))

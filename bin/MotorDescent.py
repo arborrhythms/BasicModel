@@ -44,17 +44,29 @@ def linked_operands(state, tree):
     return children, torch.where(branches[..., 0] >= 0, links, -1)
 
 
-def issue(reader, inputs, tree, canvas, encoded, acting, live, writing, stroke, frontier):
+def issue(reader, inputs, tree, canvas, encoded, acting, live, writing, selected, frontier):
     """Arbitrate drives at Summit. No motor canvas write or output decoding."""
     from Articulation import Temporal
     from Proprioception import last_stroke
     from LocalLearning import local
     s = reader._walk_state
     motor = s.motor_network
-    summit = s.attention_network.motor if getattr(s.attention_network, 'cortex', None) is not None else None
-    query, displacement = stroke if stroke is not None else (
-        summit.stroke(encoded) if summit is not None else motor._query(encoded))
     state = inputs.state
+    if getattr(s.attention_network, 'cortex', None) is not None:
+        heads = s.attention_network.downward
+        if selected is None:
+            selected = heads.motor_point(*state.unpack_point(state.points_at()))
+        code, order, where, strength, head = selected
+        pressure = torch.minimum(strength, acting.float()) * writing * (canvas[3] < canvas[0].size(1))
+        syntax = torch.where(head == 0, state.syntax_at(), -1)
+        session = local(motor)
+        if session is not None and not torch.compiler.is_compiling():
+            trace = getattr(session, 'conditioning', None)
+            if trace is not None:
+                trace.observe(heads, encoded, code, head, pressure, writing)
+        return Intent(code, order, None, None, where, pressure, torch.ones_like(pressure), syntax, frontier)
+
+    query, displacement = motor._query(encoded)
     from architecture import WHERE_WIRES
     registry = reader.model.where_registry
     ideas, orders = state.unpack_point(state.points_at())
@@ -86,15 +98,8 @@ def issue(reader, inputs, tree, canvas, encoded, acting, live, writing, stroke, 
     where = cursor
     articulation = reader._articulation(inputs, live)
     gain = torch.ones_like(acting)
-    direction = None
-    session = local(motor)
-    witness = session is not None and session.only is None
     if isinstance(articulation, Temporal):
         current = articulation.current_drive()
-        if summit is not None:
-            last = (inputs.history.occurrences.turn - 1).clamp_min(0).reshape(1)
-            acquired = inputs.history.decisions['pushed'].index_select(0, last)[0]
-            cursor = torch.where(((current & acquired) | (canvas[3] == 0))[:, None], cursor, last_stroke(canvas))
         where = cursor
         now = current & ready
         words = articulation.lexical
@@ -118,44 +123,23 @@ def issue(reader, inputs, tree, canvas, encoded, acting, live, writing, stroke, 
         syntax = torch.where(prior, -1, syntax)
         order = torch.where(prior, 0., order)
         ready = ready | (prior & (drive > 0))
-    else:
-        if summit is not None and summit.exploring:
-            # Exploration has its own motor query. Never copy the content
-            # of an input-addressed head onto the effector.
-            # Query magnitudes inhabit the positive percept cube. Signed
-            # offsets still control the direction of the spatial stroke.
-            code = torch.where(explicit[:, None], code, query.abs().to(code))
-            syntax = torch.where(explicit, syntax, -1)
-            order = torch.where(explicit, order, 0.)
-            ready = code.ne(0).any(-1)
-            where, direction = motor.spatial_stroke(registry, torch.where(explicit[:, None], destination, cursor),
-                                                    displacement, motor.training and witness)
-        elif articulation is not None:
-            drive, choice = articulation.scores.masked_fill(~articulation.live, -torch.inf).max(1)
-            lexical = drive > 0
-            selected = C.gather(articulation.values, choice)
-            code = torch.where(lexical[:, None], selected.to(code), code)
-            gain = torch.where(lexical, drive.tanh(), gain)
-            order = torch.where(lexical, 0., order)
-            same = articulation.sensory.any(-1) & (canvas[3] > 0)
-            cursor = torch.where(same[:, None], last_stroke(canvas), cursor)
-            where = torch.where(lexical[:, None], cursor, where)
-            ready = ready | lexical
-
-    if direction is None:
-        where = torch.where(explicit[:, None], destination, where)
-        ready = ready & permitted_head
+    elif articulation is not None:
+        drive, choice = articulation.scores.masked_fill(~articulation.live, -torch.inf).max(1)
+        lexical = drive > 0
+        selected = C.gather(articulation.values, choice)
+        code = torch.where(lexical[:, None], selected.to(code), code)
+        gain = torch.where(lexical, drive.tanh(), gain)
+        order = torch.where(lexical, 0., order)
+        same = articulation.sensory.any(-1) & (canvas[3] > 0)
+        cursor = torch.where(same[:, None], last_stroke(canvas), cursor)
+        where = torch.where(lexical[:, None], cursor, where)
+        ready = ready | lexical
+    where = torch.where(explicit[:, None], destination, where)
+    ready = ready & permitted_head
     ready = ready & registry.is_motor(where)
     alignment = torch.nn.functional.cosine_similarity(query.float(), code.float(), dim=1)
     select = torch.sigmoid(motor.select_bias + alignment)
-    if summit is not None and not summit.exploring:
-        pressure = acting * writing * ready
-    else:
-        pressure = acting * writing * select * ready
-    if witness and summit is not None and not torch.compiler.is_compiling():
-        trace = getattr(motor._local_session, 'conditioning', None)
-        if trace is not None:
-            trace.advance(encoded, ready & (gain > 0), pressure, select, direction, displacement)
+    pressure = acting * writing * select * ready
     return Intent(code, order, query, displacement, where, pressure, gain, syntax, frontier)
 
 
@@ -232,8 +216,13 @@ def descend(tick, down, rows, valid):
     where = intent.where[:, None]
     if valid.size(1) > 1:
         canvas = tick.buffer.painted
-        following = s.motor_network._cursor(intent.displacement, s.motor_text_grid,
-                                             canvas[3] + valid[:, 0].long(), canvas[0].size(1))
+        if intent.displacement is None:
+            grid = s.motor_text_grid
+            stride = max(1, min(4, len(grid) // canvas[0].size(1)))
+            following = grid[((canvas[3] + valid[:, 0].long()) * stride).clamp_max(len(grid)-1)]
+        else:
+            following = s.motor_network._cursor(intent.displacement, s.motor_text_grid,
+                                                 canvas[3] + valid[:, 0].long(), canvas[0].size(1))
         where = torch.stack((intent.where, following), 1)
         valid = valid & tick.reader.model.where_registry.is_motor(where)
     return Strokes(values, valid, where, power, intent.pressure, intent.query, intent.displacement)

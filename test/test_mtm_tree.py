@@ -200,7 +200,7 @@ def test_active_links_preserve_summit_operator_prices_and_decisions():
         scores = -q[:, :-1]
         result = stage_choices(scores, torch.ones_like(scores, dtype=torch.bool),
                                -q[:, -1:].expand(-1, 3), live, live, live,
-                               2, 3, 4, 5, 4, 0., summit_drive=torch.ones(n))
+                               2, 3, 4, 5, 4, 0., head_pressure=torch.ones(n))
         return q, result['action']
 
     prices, actions = decide(got)

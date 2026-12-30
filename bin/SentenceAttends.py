@@ -1665,7 +1665,7 @@ class Attends:
                                               net.critic.inputs, net.width if net.downward is not None else 0,
                                               critic=net.critic, batch=B_init)
             if getattr(net, 'cortex', None) is not None and s.has_act:
-                n = net.width + len(net.motor.query.rf_indices) + 1
+                n = net.width + net.cortex.read.rf_indices.numel() + 3
                 viterbi_carry = viterbi_carry._replace(
                     motor_sum=inputs.current.new_zeros(B_init * segments, n, dtype=torch.float32))
             delegated = (getattr(net, 'cortex', None) is None and s.has_act) or rem_carry is not None
@@ -1919,9 +1919,9 @@ class Attends:
             active_trees = None if fixed_schedule else set(tree.tolist())
             issuing = active & ~rounds.closed
             writing = active if cortex is not None else issuing
-            stroke = scheduled[-3] if cortex is not None else None
+            selected = scheduled[-4] if cortex is not None else None
             motor_intent = GraphPump.motor_intent(self, committed_inputs, snapshot_tree, buffer,
-                encoded, acting_now, cur_live, writing, stroke=stroke, frontier=frontier)
+                encoded, acting_now, cur_live, writing, selected=selected, frontier=frontier)
             # The push and rule masks select the writes on each stream.
             pushed = {}
             column = (rounds.turn - 1).expand_as(rule)
@@ -2231,9 +2231,14 @@ class Attends:
             inputs, buffer, expected, focus, latch = result[:5]
             buffer, motor_feedback, motor_trace = GraphPump.act(
                 self, buffer, encoded, result[5] if motor_intent is not None else None)
-            if local_costs and motor_trace is not None and viterbi_carry.motor_sum is not None:
-                viterbi_carry = viterbi_carry.accumulate_motor(
-                    episode, encoded, motor_trace, writing)
+            if local_costs and viterbi_carry.motor_sum is not None:
+                # Keep the source of the actual closing decision, even
+                # when no head reached the motor box. No target enters here.
+                source = scheduled[-3]
+                _, seat = source.abs().max(1, keepdim=True)
+                evidence = torch.cat((cortex.read.gather(source).flatten(1),
+                                      seat.float(), source.gather(1, seat)), 1)
+                viterbi_carry = viterbi_carry.accumulate_motor(episode, encoded, evidence, writing)
             if local_costs:
                 cost = immediate + failures.float() * self.model.attention.control.illegal_operator_cost
                 if order_cost is not None:
@@ -3560,11 +3565,11 @@ class Attends:
         if summit is not None:
             # Preserve stable menu addresses for replay. The grammar cannot
             # request either sensory intake or motor pressure.
-            # Stroke geometry and grammar selection read the same hidden state.
-            # Only pressure and canvas commit depend on the final choice.
-            stroke_plan = net.motor.stroke(hidden) if s.has_act and buffer.painted is not None else None
-            drive = net.motor(hidden)
-            drive = torch.where(has_motor_room, drive, 0.) if s.has_act else torch.zeros_like(drive)
+            # Select from the very same emitted points used for perception.
+            points = highlight[-2].view(len(hidden), net.downward.heads, -1)
+            idea, level = inputs.state.unpack_point(points)
+            selected = net.downward.motor_point(idea * 2. - 1., level * max(1, net.downward.orders - 1))
+            drive = selected[3] * has_motor_room * s.has_act
             if len(options['pipeline']) == 3:
                 options['pipeline'] += (False, None)
             options['pipeline'] += (drive,)
@@ -3591,7 +3596,7 @@ class Attends:
                 extra = (WffRound.plan(self.model, chooser, held_stack, grammar[2][1], scores,
                                        idle, push, rule, availability, open_rows & ~rounds.closed),)
             if summit is not None:
-                extra += (stroke_plan,)
+                extra += (selected,)
             extra += highlight
             if critic and self.model.training:
                 # Read the actual masked draw, including the idle action. Map

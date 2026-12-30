@@ -383,7 +383,7 @@ def test_old_twin_checkpoint_keys_are_dropped_and_named(tmp_path, monkeypatch):
                          ids=('inverse_sigma_pi', 'inverse_sigma_pi-uncut', 'legacy', 'legacy-uncut'))
 def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_path, monkeypatch, summit, cut):
     """A kept stroke teaches the network that issued it. The network is no
-    optimizer's. The Summit's motor head (f05458add0, the default) folds
+    optimizer's. The unified Summit folds
     what it read of cognition at each stroke into its sentence's book
     (``accumulate_motor``) and is taught once, at the sentence's close, by
     the answer's error. Under the legacy reader the session journals the
@@ -402,8 +402,19 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
     model.local_boundary_cut = cut
     try:
         nominate(model, ("alpha", "beta"))
-        # Start with a visible stroke so the supervised step exercises paint
-        # rather than the empty-canvas noise penalty.
+        # The legacy operator replay needs a destination as well as act.
+        if not summit:
+            import GraphPump
+            from architecture import WHERE_WIRES
+            issue = GraphPump.motor_intent
+            def located(reader, inputs, *args, **kwargs):
+                state = inputs.state
+                bank = state.focus_bank.clone()
+                ideas, _ = state.unpack_point(bank)
+                end = model.symbolSpace.ltm_store.when_start
+                ideas[..., end-WHERE_WIRES:end] = model.where_registry.encode('motor', torch.tensor([0]))
+                return issue(reader, inputs._replace(state=state._replace(focus_bank=bank)), *args, **kwargs)
+            monkeypatch.setattr(GraphPump, 'motor_intent', located)
         with torch.no_grad():
             model.outputSpace.motor_network.emit_bias.zero_()
         monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', True)
@@ -430,12 +441,16 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
         def capture_output(*args, **kwargs):
             cost, construction, trace = output(*args, **kwargs)
             assert construction.trace[-1]['operation'] == 'output:single'
-            assert bool(construction.answer_field.motor_activity.any())
+            if summit:
+                # An untrained unified head cannot paint by replaying act.
+                assert not construction.answer_field.motor_activity.any()
+            else:
+                assert construction.answer_field.motor_activity.any()
             outputs.append(True)
             return cost, construction, trace
         monkeypatch.setattr(SentencePath, 'output', capture_output)
         optimizer = model.getOptimizer(lr=.003)
-        issuer = model.attention.network.motor if summit else motor
+        issuer = model.attention.network.downward if summit else motor
         assert not any(p.requires_grad for p in issuer.parameters())
         # What the stroke read of the field, as its credit keeps it.
         journal, record = [], optimizer.record_stroke
@@ -452,10 +467,8 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
             journal.append(encoded.fields.detach().clone())
             return record(network, encoded, code, feedback, query, displacement)
         monkeypatch.setattr(optimizer, 'record_stroke', recorded)
-        # What the stroke's error teaches (``SummitMotor.teach``,
-        # ``stroke_target``). The drive has one row, and it is its wide
-        # seat, so its narrow weights hold nothing to teach.
-        weights = ((issuer.query.rf_weights, issuer.query.candidate_weight, issuer.drive.candidate_weight)
+        # Even an initially silent Sigma receives the answer residual.
+        weights = ((issuer.stages[0].sigma.rf_weights, issuer.stages[0].sigma.candidate_weight)
                    if summit else (motor.sparse.sigma, motor.sparse.pi))
         proposed, commit = [], optimizer.commit
         def published(*args, **kwargs):

@@ -344,11 +344,11 @@ def imagine(model, tick):
     return (*result, concepts.motor)
 
 
-def motor_intent(reader, inputs, tree, buffer, encoded, acting, live, active, *, stroke=None, frontier=None):
+def motor_intent(reader, inputs, tree, buffer, encoded, acting, live, active, *, selected=None, frontier=None):
     from MotorDescent import issue
     if buffer.painted is None or not reader._walk_state.has_act:
         return None
-    return issue(reader, inputs, tree, buffer.painted, encoded, acting, live, active, stroke, frontier)
+    return issue(reader, inputs, tree, buffer.painted, encoded, acting, live, active, selected, frontier)
 
 
 def act(reader, buffer, encoded, strokes):
@@ -374,15 +374,10 @@ def act(reader, buffer, encoded, strokes):
             stroke = stroke._replace(pressure=stroke.pressure * ((canvas[3] < capacity) | coincident))
         canvas, feedback = output(canvas, stroke, capacity)
         trace = None
-        if witness:
-            if summit is None:
-                from LocalLearning import stroke_residual
-                session.record_stroke(motor, encoded, stroke.value, feedback, query, displacement)
-                trace = stroke_residual(motor, stroke.value, feedback, query, displacement).square().mean(1)
-            else:
-                target = torch.nn.functional.normalize(stroke.value.float(), dim=1)
-                residual = feedback[:, :-2] - displacement * motor.where_scale - motor.where_bias
-                trace = torch.cat((target - query, residual), 1) * (feedback[:, -1:] > 0)
+        if witness and summit is None:
+            from LocalLearning import stroke_residual
+            session.record_stroke(motor, encoded, stroke.value, feedback, query, displacement)
+            trace = stroke_residual(motor, stroke.value, feedback, query, displacement).square().mean(1)
         return canvas, feedback, trace
 
     canvas, feedback, trace = paint(canvas, 0)
@@ -391,7 +386,7 @@ def act(reader, buffer, encoded, strokes):
         # Proprioception observes the last accepted stroke. The local
         # statistic includes both strokes under the same Summit decision.
         feedback = torch.where(last[:, -2:-1] > 0, last, feedback)
-        if witness:
+        if trace is not None:
             trace = trace + additional
     return buffer._replace(painted=canvas), feedback, trace
 

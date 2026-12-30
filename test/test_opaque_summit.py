@@ -44,9 +44,9 @@ def test_recalled_point_speaks_without_percept_ids(tmp_path, monkeypatch):
         slot = C.at(tree).clamp_min(0)
         assert C.gather(tree[C.PERCEPTS], slot).eq(-1).all()
         assert not C.gather(tree[C.PERCEPT_ACTIVITY], slot).any()
-        from test_motor_descent import capture, drive
+        from test_motor_descent import capture, drive, addressed_state
         events = capture(model, monkeypatch)
-        buffer, _, _ = drive(model, cognition, tree)
+        buffer, _, _ = drive(model, addressed_state(model, cognition), tree)
         assert events[:4] == ['syntax', 'graph', 'returned', 'motor']
         assert buffer.painted[3].tolist() == [1]
         torch.testing.assert_close(buffer.painted[0][:, 0], point, rtol=0, atol=0)

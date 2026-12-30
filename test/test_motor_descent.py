@@ -12,6 +12,16 @@ from SentenceAttends import LookInputs, AttendBuffer
 from OrderContract import rule_id
 
 
+def addressed_state(model, state, slot=0):
+    """Supply only the destination of a requested motor command."""
+    bank = state.focus_bank.clone()
+    point = bank.flatten(0, 1)[state._index(0), 0]
+    model.attention.network.downward.addresses(point).copy_(
+        model.where_registry.encode('motor', torch.tensor([slot])))
+    bank.flatten(0, 1)[state._index(0), 0] = point
+    return state._replace(focus_bank=bank)
+
+
 def drive(model, state, tree, canvas=None, acting=True, *, compact=False):
     owner = model._concept_owner()
     net = model.attention.network
@@ -111,11 +121,11 @@ def test_atomic_descent_and_inactive_motor(clause):
     yes = torch.ones(1, dtype=torch.bool)
     tree, node = C.deposit(tree, words[:1], yes, row=rows[:1])
     state = state.advance(state.symbols, state.point(words[:1], ~yes)[:, None], yes, syntax=node)
-    buffer, feedback, _ = drive(model, state, tree)
+    buffer, feedback, _ = drive(model, addressed_state(model, state), tree)
     assert events[:4] == ['syntax', 'graph', 'returned', 'motor']
     assert buffer.painted[3].tolist() == [1] and feedback[0, -1] > 0
     assert torch.equal(buffer.painted[0][:, 0], words[:1])
-    quiet, feedback, _ = drive(model, state, tree, buffer.painted, acting=False)
+    quiet, feedback, _ = drive(model, addressed_state(model, state), tree, buffer.painted, acting=False)
     assert not feedback.any()
     for a, b in zip(quiet.painted, buffer.painted, strict=True):
         assert torch.equal(a, b)
@@ -126,7 +136,7 @@ def test_atomic_descent_and_inactive_motor(clause):
 def test_binary_clause_paints_ordered_strokes_in_one_descent(clause, compact):
     model, _, words, _, _, events = clause
     tree, state, _ = build(clause, False)
-    buffer, _, _ = drive(model, state, tree, compact=compact)
+    buffer, _, _ = drive(model, addressed_state(model, state), tree, compact=compact)
     assert events == ['syntax', 'graph', 'returned', 'motor', 'motor']
     assert buffer.painted[3].tolist() == [2]
     assert torch.equal(buffer.painted[0][0, :2], words[:2])
@@ -137,12 +147,12 @@ def test_relative_clause_waits_for_linked_activation(clause):
     from MotorDescent import linked_operands
     model, _, words, _, _, events = clause
     tree, state, _ = build(clause, True)
-    buffer, _, _ = drive(model, state, tree)
+    buffer, _, _ = drive(model, addressed_state(model, state), tree)
     assert buffer.painted[3].tolist() == [1]
     tau = linked_operands(state, tree)[1][:, 1]
     assert tau.tolist() == [1]
     state = state.activate(tau, tau >= 0)
-    buffer, _, _ = drive(model, state, tree, buffer.painted)
+    buffer, _, _ = drive(model, addressed_state(model, state, 4), tree, buffer.painted)
     assert events.count('syntax') == events.count('graph') == 2
     assert buffer.painted[3].tolist() == [3]
     assert torch.equal(buffer.painted[0][0, :3], words)
@@ -161,7 +171,7 @@ def test_silent_conceptual_response_cannot_paint_a_focused_clause(clause, monkey
         return (torch.zeros_like(down),)
 
     monkeypatch.setattr(Salience, 'imagine', silence)
-    buffer, feedback, _ = drive(model, state, tree)
+    buffer, feedback, _ = drive(model, addressed_state(model, state), tree)
     assert events[:4] == ['syntax', 'graph', 'returned', 'motor']
     assert not buffer.painted[3].any() and not feedback.any()
 
@@ -255,40 +265,55 @@ def test_concentrate_preserves_pushed_extension_in_temporal_ring():
 
 
 @torch.no_grad()
-def test_summit_motor_drive_wakes_up_at_small_lr():
-    from AttentionRF import SummitMotor
+def test_unified_summit_learns_motor_point_then_silence(clause, monkeypatch):
     from LocalLearning import LocalTrainingStep
     from ViterbiCredit import OnlineCredit
-
-    mc = SummitMotor(16, 4)
-    x = torch.linspace(0.2, 1.0, 16)[None]
-    trace = torch.zeros(1, len(mc.query.rf_indices))
-    book = OnlineCredit.empty(x, 1, 16, 16)
-    book = book._replace(
-        motor_sum=x.new_zeros(1, 16 + trace.size(1) + 1),
-        pending=book.pending._replace(active=torch.ones(1, dtype=torch.bool),
-                                      episode=torch.zeros(1, dtype=torch.long)),
-    )
-    book = book.accumulate_motor(torch.zeros(1, dtype=torch.long), x, trace, torch.ones(1, dtype=torch.bool))
-    assert mc(x).item() == 0.0
-
-    def step_drive(charge):
-        step = LocalTrainingStep(0.001)
-        mc.teach(book.pending, torch.full((1,), charge), step.answer, book.motor_sum, lr=step.lr)
-        updates = step.resolve()
-        mc.drive.adopt(updates, 0.0)
-        for p, val in updates.items():
-            p.copy_(val)
-
-    for _ in range(10):
-        step_drive(1.0)
-    risen = mc(x).item()
-    assert risen > 0.05
-
-    for _ in range(20):
-        step_drive(0.0)
-    decayed = mc(x).item()
-    assert decayed < risen
+    from MotorCortex import decode, motor_field, vocabulary, match_points
+    model, _, words, state, tree, _ = clause
+    net = model.attention.network
+    heads = net.downward
+    assert heads.heads == 1 and not hasattr(net, 'motor')
+    stage = heads.stages[0]
+    x = torch.rand(1, net.width)
+    read = net.cortex.read
+    source = torch.rand(1, read.inputs)
+    peak, seat = source.max(1, keepdim=True)
+    evidence = torch.cat((read.gather(source).flatten(1), seat.float(), peak), 1)
+    yes = torch.ones(1, dtype=torch.bool)
+    book = OnlineCredit.empty(x, 1, net.width, net.width)
+    book = book._replace(motor_sum=x.new_zeros(1, net.width + evidence.size(1) + 1),
+                         pending=book.pending._replace(active=yes, episode=torch.zeros(1, dtype=torch.long)))
+    book = book.accumulate_motor(torch.zeros(1, dtype=torch.long), x, evidence, yes)
+    params = (stage.sigma.rf_weights, stage.pi.rf_weights, read.rf_weights)
+    before = [p.clone() for p in params]
+    assert not heads.motor_point(*heads.emit(x))[3].any()
+    def train(labels, rounds):
+        for _ in range(rounds):
+            step = LocalTrainingStep(.001)
+            step.teach_summit(net, book, labels)
+            updates = step.resolve()
+            for p, value in updates.items():
+                p.copy_(value)
+    goal = addressed_points(model, words[:1], model.where_registry.encode('motor', torch.tensor([0])))
+    from What import What
+    data = model.inputSpace.data
+    monkeypatch.setattr(data, 'has_supervised_outputs', True)
+    monkeypatch.setattr(data, 'text_answers', {'train': ['Felix', '']})
+    labels = model._summit_labels([What.supervised(0)])
+    torch.testing.assert_close(labels[0], goal)
+    train(labels, 5)
+    idea, order = heads.emit(x)
+    assert heads.motor_point(idea, order)[3].item() > 0
+    owner = model._concept_owner()
+    bank = vocabulary(owner, words)
+    state = state.advance(state.symbols, state.point(idea, order), yes)
+    painted, _, _ = drive(model, state, tree)
+    assert painted.painted[3].item() == 1
+    activity = decode(owner, motor_field(model, painted.painted))
+    assert activity[match_points(words[:1], bank), 0, 0].item() > 0
+    assert all(not torch.equal(p, old) for p, old in zip(params, before))
+    train(model._summit_labels([What.supervised(1)]), 2)
+    assert not heads.motor_point(*heads.emit(x))[3].any()
 
 
 @torch.no_grad()
@@ -331,7 +356,8 @@ def test_input_heads_cannot_paint_and_motor_head_cannot_narrow(clause, monkeypat
     live = torch.ones(1, dtype=torch.bool)
     ports = torch.tensor([reg.slices[name][0] for name in ('text', 'scene', 'motor')])
     values = addressed_points(model, words, reg.band(ports))
-    for point in values[:2]:
+    silent = addressed_points(model, torch.zeros_like(words[:1]), reg.band(ports[-1:]))
+    for point in (*values[:2], silent[0]):
         sensory = state.advance(state.symbols, state.point(point[None], ~live)[:, None], live)
         buffer, feedback, _ = drive(model, sensory, tree)
         assert not buffer.painted[3].any() and not feedback.any()
@@ -363,13 +389,21 @@ def test_input_heads_cannot_paint_and_motor_head_cannot_narrow(clause, monkeypat
 
 
 @torch.no_grad()
-def test_motor_address_descends_to_native_intensity(clause):
+def test_motor_address_descends_to_native_intensity(clause, monkeypatch):
     from ImagePercepts import perceive_level
     from MotorCortex import decode, motor_field, vocabulary
     model, _, words, state, tree, events = clause
     owner = model._concept_owner()
     row = perceive_level(owner, .75)
     point = vocabulary(owner, words)[[row]]
+    from What import What
+    data = model.inputSpace.data
+    monkeypatch.setattr(data, 'has_supervised_outputs', True)
+    monkeypatch.setattr(data, 'text_answers', {'train': [.75]})
+    target, known, speak = model._summit_labels([What.supervised(0)])
+    assert known.all() and speak.all()
+    origin = model.where_registry.encode('motor', torch.tensor([0]))
+    torch.testing.assert_close(target, addressed_points(model, point, origin))
     wires = model.where_registry.encode('motor', torch.tensor([3]))
     point = addressed_points(model, point, wires)
     live = torch.ones(1, dtype=torch.bool)

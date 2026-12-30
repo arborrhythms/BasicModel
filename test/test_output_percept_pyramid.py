@@ -7,9 +7,8 @@ import torch.nn.functional as F
 from test_item17_echo import echo, echo_model
 from test_item17_places import nominate
 
-#: The echo model's operators with the motor output: ``act`` takes the
-#: tree's oldest entry to the motor field and emits it.
-SPOKEN = '* done enqueue act'
+# The reading admits motor output alongside implicit intake.
+SPOKEN = 'look done act'
 
 
 def _variant_answer(template, text):
@@ -30,12 +29,7 @@ def test_returned_words_pay_for_a_transposition_with_the_same_byte_counts(tmp_pa
     from test_item17_echo import answer_text
     texts = ('This That', 'That This')
     model = install(echo_model(tmp_path, monkeypatch, rules=SPOKEN), taught_cut())
-    # The loop forces no enqueue (572b84e38b) and speaks only by an act
-    # (a6802ab33b; Alec, 2026-12-07: "if act() is not voluntary chosen, no
-    # action happens"), so the test supplies the reading in source order,
-    # the delimiter between the words a unit as they are, each unit's
-    # enqueue, and an act after each (once the individual words are
-    # nominated).
+    # Supply the reading in source order, including the delimiter.
     from reading_fixtures import UnitOrder, say_the_present_unit
     monkeypatch.setattr(model, '_attention_supplied_reading', UnitOrder(), raising=False)
     try:
@@ -46,38 +40,24 @@ def test_returned_words_pay_for_a_transposition_with_the_same_byte_counts(tmp_pa
         monkeypatch.setattr(data, 'text_answers', {'train': texts})
         import GraphPump
         output = GraphPump.output
-        chooser = model._stm_reducer()
-        orig_choose = chooser.choose_look
-        from reading_fixtures import push_action, pushing
+        from test_item14_tree_operators import leaves, supplied, speaking
         for index, text in enumerate(texts):
-            # The Summit presses the motor beside the grammar, on every round
-            # (0e27d5d34d), and a stroke says the unit the round before it
-            # acquired. So the reading supplies the enqueue of each unit in
-            # turn, the motor pressure is supplied whole, and each word is
-            # said as the next arrives. The delimiter between the words is a
-            # unit like either.
+            # Address each acquired point to the motor grid on its next round.
             with monkeypatch.context() as reading:
-                pushed, said = [0], [0]
-
-                def push_each_unit(key, can_look, **options):
-                    push = pushing(chooser, options, can_look)
-                    options['replay_action'] = torch.where(push, push_action(chooser, options), 1)
-                    pushed[0] += int(push.any())
-                    return orig_choose(key, can_look, **options)
+                trees = supplied(model, reading, [])
+                said = [0]
 
                 def pressing(canvas, junctions, capacity):
                     painted, feedback = output(canvas, junctions, capacity)
                     said[0] = int(painted[3].max())
                     return painted, feedback
 
-                reading.setattr(chooser, 'choose_look', push_each_unit)
-                reading.setattr(model.attention.network.motor, 'forward',
-                                lambda hidden: hidden.new_ones(len(hidden)))
+                speaking(model, reading)
                 reading.setattr(GraphPump, 'output', pressing)
                 batch = echo(model, index, text, train=False, optimizer=None)
             # The three units were pushed and each was said: the words and
             # the space between them, in the order read.
-            assert pushed[0] == 3 and said[0] == 3
+            assert len(leaves(trees[-1])) == 3 and said[0] == 3
             assert answer_text(batch.outputPred) == text
             answer = model._last_answer_construction
             with torch.no_grad():

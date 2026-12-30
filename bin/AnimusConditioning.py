@@ -113,7 +113,7 @@ class Animal:
 
     def explore(self, on):
         """Motor exploration is of training alone, and of the protocols with a response to find."""
-        self.model.attention.network.motor.exploring = bool(on)
+        self.model.attention.network.downward.exploring = bool(on)
 
     @torch.no_grad()
     def present(self, stimuli, *, learn=False, origin=(16, 16)):
@@ -660,9 +660,8 @@ def plan(tasks=None, modalities=None):
 
 def tracked(model):
     return dict(order_zero=model._concept_owner().order_zero.candidate_weight,
-                drive=model.attention.network.motor.drive.candidate_weight,
-                selection=model.outputSpace.motor_network.select_bias,
-                query=model.attention.network.motor.query.candidate_weight)
+                sigma=model.attention.network.downward.stages[0].sigma.candidate_weight,
+                pi=model.attention.network.downward.stages[0].pi.candidate_weight)
 
 
 @torch.no_grad()

@@ -4,16 +4,16 @@ Sensory Cortex and Attention Cortex are graph computations at opposite ends
 of the stable graph. Motor Cortex operates beside Sensory Cortex at
 order zero. CognitiveState holds the history shared across the three cortices.
 
-Head routing precedes pooling. A `.where` in the `motor` box contributes
-no sensory request. The first motor-addressed head supplies the action
-and destination, even when an earlier head is reading input. An unlocated
-internal thought can use the actuator's motor cursor. A located input
-cannot acquire that cursor through lexical or delayed articulation.
-The world and motor requests occupy separate readings of one
-`Salience.imagine` call. Only the world reading returns to sensory
-selection and prediction learning.
+One `SummitHeads` network reads Attention Cortex every round.
+`architecture.attentionHeads` defaults to one. Each head emits a whole
+idea and order. Its `.where` selects either an input location or a motor
+destination. Motor heads contribute no sensory request. The strongest
+motor point supplies pressure from its peak absolute content, bounded
+by one. An unlocated point, a location alone or a full canvas is silent.
+No turn schedule chooses between reading and acting. The two components
+of each address phase start with the same receptive field. A shared gain
+then changes their amplitude while preserving the decoded location.
 
-Summit selects the focus, act gate, cursor displacement and pressure.
 The intent travels with `GraphPump.Descent`. Grammar inversion and the
 Σ/Π reverse pass supply the ordered motor responses. Motor Cortex commits
 them after the reverse pass returns. The current tick registers the last
@@ -203,8 +203,9 @@ At the choice boundary, `CognitiveState.for_attention()` clears the base rows of
 
 ## `act`
 
-[MotorDescent](../bin/MotorDescent.py) binds the `act` gate, pressure,
-cursor and focused point at Summit. The symbolic inverse uses the same
+[MotorDescent](../bin/MotorDescent.py) uses the emitted point directly.
+World and motor requests occupy separate readings of one graph descent.
+The symbolic inverse uses the same
 contraction coefficients as the forward grammar and retains a witness
 for a lost operand. A nested clause in another temporal slot waits for
 activation. After the model returns from Descent, `GraphPump.act` sends
@@ -212,11 +213,13 @@ the ordered order-zero responses to `MotorNetwork.junctions`. Both accepted
 strokes contribute local credit. The last accepted stroke supplies the
 next tick’s proprioception.
 
-[Articulation](../bin/Articulation.py) supplies a second source of evidence for seated words. Each word learns a gain for its own response and a gain for other words in its context. The strongest remaining drive changes the log odds of looking, pushing, acting or finishing according to the unread words and pending unit. These adjustments start at zero. The ordinary chooser still selects the action. A text stroke needs a push of the corresponding word to use this projection. A single intensity can supply the same coordinates through an unambiguous reciprocal definition. A stroke spends evidence at the addresses it painted. The output objective grades these gains after rendering, including on trials where the chooser made no stroke.
-
-In the single pump `act` is chosen at each round for the word then held. A word whose learned choice is to stay unsaid gets no support for `act` while the sentence holds a word to say, and it leaves nothing pending. Strokes accumulate on the canvas until `done`.
-
-The output and the reconstruction have separate targets and separate places. For `say Felix` the reconstruction is `say Felix` at the places of the input. The output is `Felix`, written from the start of its own canvas: each stroke begins at the byte after the strokes already painted, plus the motor's learned displacement. The cost of the output teaches the motor. The cost of the reconstruction teaches the order-zero Sigma.
+At sentence close, answer credit teaches a word or intensity point and
+its motor address, including when the attempt was silent. Reading turns
+and explicit silence withdraw motor addresses while preserving sensory
+content. Local Sigma and Pi corrections propagate to the learned Cortex
+inputs. `LocalTrainingStep.resolve` combines these proposals with operator
+TD(0) per row. Conditioning discounts the same head's exploratory points
+and their issuing context until reward arrives or the lane resets.
 
 ## Optimizer ownership
 

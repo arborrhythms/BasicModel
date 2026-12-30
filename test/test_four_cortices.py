@@ -22,11 +22,11 @@ def test_publication_without_syntax_archive():
 
 
 def test_graph_only_cortex_and_silent_drive():
-    from AttentionRF import Cortex, SummitMotor
+    from AttentionRF import Cortex, SummitHeads
     from LookNetwork import Encoded
     rows = 4096
     ac = Cortex(SimpleNamespace(rows=rows, order_caps=(rows-64, 64)))
-    mc = SummitMotor(ac.width, 8)
+    mc = SummitHeads(ac.width, 8, 1, 1)
     z = torch.zeros(2, rows, 2)
     x = z.clone()
     x[:, -1, 0] = 1
@@ -39,9 +39,9 @@ def test_graph_only_cortex_and_silent_drive():
     torch.testing.assert_close(h[:, :64].view(2, 16, 4)[:, -1, 0], torch.full((2,), 0.9), atol=1e-6, rtol=1e-6)
     torch.testing.assert_close(h[:, 64:128].view(2, 16, 4)[:, 0, :2], torch.full((2, 2), 0.9), atol=1e-6, rtol=1e-6)
     assert not mc(h).any()
-    pending = SimpleNamespace(state=h, active=torch.ones(2, dtype=torch.bool), terminal=lambda a: a)
-    mc.teach(pending, torch.ones(2), lambda p, d: p.add_(d))
-    assert (mc(h) > 0).all()
+    mc.teach_points(h, torch.ones(2, 9), torch.ones(2, dtype=torch.bool),
+                    lambda p, d: p.add_(.001 * d), .001)
+    assert mc(h).any()
     run = torch.compile(ac, backend='aot_eager', fullgraph=True)
     torch.testing.assert_close(run(x, z, e), h, atol=0, rtol=0)
 
@@ -93,24 +93,25 @@ def test_four_cortex_live_round(tmp_path, monkeypatch):
 
         def publish(*args, **kwargs):
             result = rollover(*args, **kwargs)
-            events.append(('C', result.seats))
+            events.append(('C', (result.seats, args[3].state.points_at())))
             return result
 
         monkeypatch.setattr(GraphPump, 'cognize', ascent)
         monkeypatch.setattr(GraphPump, 'imagine', descent)
         monkeypatch.setattr(GraphPump, 'register', publish)
-        net.motor.register_forward_hook(lambda m, a, y: outputs.append(y))
+        net.downward.register_forward_hook(lambda m, a, y: outputs.append(y))
         model.understand(model.inputSpace.prepInput(['alpha']))
         assert outputs and not torch.stack(outputs).any()
-        assert net.downward.heads == 2
+        assert net.downward.heads == 2 and not hasattr(net, "motor")
         assert ''.join(k for k, _ in events) == 'ASBC' * len(outputs)
         assert len(outputs) > 1
         for i in range(3, len(events)-1, 4):
-            seats = events[i][1]
-            assert torch.equal(seats, events[i+1][1])
-            assert torch.equal(seats[:, Proprioception.SEATS:-4], events[i-1][1])
-            assert seats[:, :Proprioception.focus_seats().start].any()
-        assert not events[3][1][:, -2:].any()
+            seats, points = events[i][1]
+            core = Proprioception.SEATS
+            expected = Proprioception.summit_record(seats[:, :core], points, seats[:, core:])
+            assert torch.equal(expected, events[i+1][1])
+            assert seats[:, :core].any()
+        assert not events[3][1][0][:, -2:].any()
     finally:
         model.End()
 
@@ -122,7 +123,7 @@ def test_summit_pressure_is_independent_of_grammar():
     pressure = torch.tensor([0., .5])
     choice = stage_choices(scores, torch.ones_like(scores, dtype=torch.bool),
                            torch.zeros(2, 3), live, live, live,
-                           2, 3, 4, 5, 4, 0., parallel=True, summit_drive=pressure)
+                           2, 3, 4, 5, 4, 0., parallel=True, head_pressure=pressure)
     assert choice['push'].all() and choice['rule'].eq(0).all()
     assert torch.equal(choice['motor_gain'], pressure)
     assert choice['stages'].actions[:, 2].eq(scores.size(1)).all()
@@ -198,39 +199,45 @@ def test_summit_replay_cannot_select_look_or_act_and_done_can_paint():
     live = torch.ones(2, dtype=torch.bool)
     result = stage_choices(scores, torch.ones_like(scores, dtype=torch.bool),
                            torch.zeros(2, 3), live, live, torch.zeros_like(live),
-                           2, 3, 4, 5, 4, 0., summit_drive=torch.ones(2),
+                           2, 3, 4, 5, 4, 0., head_pressure=torch.ones(2),
                            replay_action=torch.tensor([0, 4]))
-    assert result['action'].tolist() == [2, 1]
+    # Replaying an automatic look or act rests the grammar.
+    assert result['action'].tolist() == [scores.size(1)] * 2
     assert result['motor_gain'].eq(1.).all()
     assert result['stages'].logits[:, 1, [0, 4]].isneginf().all()
 
 
 def test_combined_motor_credit_is_segmented_and_settles_once():
-    from AttentionRF import SummitMotor
+    from AttentionRF import SummitHeads, Cortex
     from ViterbiCredit import OnlineCredit
     from LocalLearning import LocalTrainingStep
-    mc = SummitMotor(8, 4)
-    x = torch.ones(2, 8)
-    trace = torch.ones(2, len(mc.query.rf_indices))
-    book = OnlineCredit.empty(x, 2, 8, 8)
-    book = book._replace(motor_sum=x.new_zeros(2, 8 + trace.size(1) + 1),
+    from WhereRegistry import WhereRegistry
+    ac = Cortex(SimpleNamespace(rows=32, order_caps=(32,)))
+    heads = SummitHeads(ac.width, 36, 1, 1)
+    heads.registry = WhereRegistry([('text', 32), ('motor', 16)])
+    heads.when_start = 32
+    x = torch.ones(2, ac.width)
+    trace = torch.ones(2, ac.read.rf_indices.numel() + 2)
+    book = OnlineCredit.empty(x, 2, ac.width, ac.width)
+    book = book._replace(motor_sum=x.new_zeros(2, ac.width + trace.size(1) + 1),
                          pending=book.pending._replace(active=torch.ones(2, dtype=torch.bool),
                                                        episode=torch.zeros(2, dtype=torch.long)))
     for issued in (torch.tensor([True, False]), torch.tensor([True, True])):
         book = book.accumulate_motor(torch.zeros(2, dtype=torch.long), x, trace, issued)
     assert book.motor_sum[:, -1].tolist() == [2, 1]
-    assert not mc(x).any()
+    assert not heads(x).any()
     calls = []
-    step = LocalTrainingStep(.01)
+    step = LocalTrainingStep(.001)
     step.answer = lambda p, delta: calls.append((id(p), delta))
-    net = SimpleNamespace(cortex=True, motor=mc, sigma_pi_critic=True)
+    net = SimpleNamespace(cortex=ac, downward=heads, width=ac.width, sigma_pi_critic=True)
     class Receipt(OnlineCredit):
         def close(self, session, network, terminal, inverse_weight):
             return terminal
     parts = torch.tensor([[.5, .25, 1.], [.5, .25, 0.]])
-    charge = step.attention(net, Receipt(*book), parts)
+    labels = (torch.rand(2, 36), torch.ones(2, dtype=torch.bool), torch.tensor([True, False]))
+    charge = step.attention(net, Receipt(*book), parts, motor_labels=labels)
     assert charge.eq(.75).all()
-    assert len(calls) == len(set(p for p, _ in calls)) == 4
+    assert len(calls) == len(set(p for p, _ in calls)) == 6
     assert any(d.ne(0).any() for _, d in calls)
 
 
@@ -240,7 +247,8 @@ def test_summit_credits_single_operand_from_stm_without_phase_bits():
     from LocalLearning import LocalTrainingStep
     # Two STM roots followed by this tick's proposed leaf and a spare.
     ac = Cortex(SimpleNamespace(rows=32, order_caps=(16, 16), stack=(2, 4), node_width=8))
-    nodes = torch.zeros(3, 4, 8)
+    # Use a legacy root page distinct from the 32-wire temporal summary.
+    nodes = torch.zeros(3, 5, 8)
     nodes[:, 0, 4] = 1
     nodes[1, 1, 4] = 1
     nodes[2, 2, 4] = 1
@@ -358,7 +366,7 @@ def test_first_contact_is_local_to_the_rising_lane():
     waiting = torch.tensor([True, False])
     choice = stage_choices(scores, torch.ones_like(scores, dtype=torch.bool),
                            torch.zeros(2, 3), live, live, ~waiting,
-                           2, 3, 4, 5, 4, 0., summit_drive=torch.zeros(2),
+                           2, 3, 4, 5, 4, 0., head_pressure=torch.zeros(2),
                            rising=waiting)
     assert choice['action'].tolist() == [scores.size(1), 2]
     assert choice['push'].tolist() == [False, True]
