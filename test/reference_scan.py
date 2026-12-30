@@ -12,21 +12,27 @@ class CPUScan(NativeScan.NativeRuntime):
                        tracing_mode='fake', _allow_non_fake_inputs=True)(*args)
 
         NativeScan._prune_overwrites(body)
-        body.recompile()
         NativeScan.audit_lowering(body)
-        return body
+        return NativeScan.ScanPorts(body), body
 
     def _run(self, key, build, args, live, width, count, start):
         if any(x.device.type != 'cpu' for x in args):
             raise ValueError('CPU reference requires CPU ports')
-        method, rebuilt = self._method(key, build, args)
-        self.last_call = dict(rebuilt=rebuilt, ticks=count)
+        (ports, method), rebuilt = self._method(key, build, args)
+        originals, args = args, ports.select(args)
+        width = ports.width
+        self.last_call = dict(rebuilt=rebuilt, ticks=count, input_ports=len(args), carry_ports=width,
+                              shared_index_ops=ports.shared,
+                              bypassed_outputs=sum(i not in ports.positions for i in live))
         begin = time.perf_counter()
-        carry = args[:width]
+        self.last_call['prepare_s'] = begin - start
+        carry, fixed = args[:width], args[width:]
+        # The functional graph was traced against contiguous input ports.
+        # A returned transpose must satisfy the same ABI on the next tick.
         for _ in range(count):
-            carry = method(*carry, *args[width:])
+            carry = tuple(x.contiguous() for x in method(*(carry + fixed)))
         self.last_call['execute_s'] = time.perf_counter() - begin
-        return [carry[j] for j in live]
+        return ports.publish(originals, live, (carry[ports.positions[j]] for j in live if j in ports.positions))
 
 
 def staged_page(graph, inputs, **kwargs):

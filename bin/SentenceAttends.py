@@ -1742,8 +1742,9 @@ class Attends:
                                    (s.owner.order_zero, *store.orders, *store.field_pi)
                                    if hasattr(layer, '_graph_matrix') and layer._graph_matrix.op.samples is not None)
 
-            def body(*tensors, write_if=None, pending=None, first=None):
-                step = unpack(tensors)
+            def body(*tensors, write_if=None, pending=None, first=None, step=None):
+                if step is None:
+                    step = unpack(tensors)
                 if sample_ops:
                     live_tick = _pending_mask(step).any() if pending is None else pending
                     for op in sample_ops:
@@ -2374,8 +2375,9 @@ class Attends:
             page = getattr(self.model.environment.packet, 'mlx_scan', None) if not capturing else None
             # The ring owns turnover and drain. Only one engine repeats the tick.
             def advance(carry, first=None):
-                active = condition(*carry)
-                return choose_each(active, body(*carry, pending=active, first=first), carry)
+                step = unpack(carry)
+                active = _pending_mask(step).any()
+                return choose_each(active, body(step=step, pending=active, first=first), carry)
 
             if programs and page is None:
                 import ContinuousBrick
@@ -2431,7 +2433,9 @@ class Attends:
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_memory, final_viterbi_carry, final_stream_carry = loop_out
         if frontier is not None:
             grammar = with_tree(grammar, frontier.dense(grammar[2][0]))
-            if final_rem_carry is not None:
+            # A discarded brick still owes clause credit, but neither
+            # commit path publishes its trees. Keep their provenance compact.
+            if final_rem_carry is not None and not getattr(self.model, '_drop_brick_ltm', False):
                 final_rem_carry = frontier.records(final_rem_carry, REM_TREE)
         if final_memory is not None:
             from MemoryCache import settle_recall

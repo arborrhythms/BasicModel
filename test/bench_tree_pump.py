@@ -55,6 +55,14 @@ def host_shares(trace, outside):
     """Inclusive caller wall times. Nested rows overlap and must not be summed."""
     import pstats
     sections = {
+        'attends_begin': ('SentenceAttends.py', ('begin',)),
+        'attends_close': ('SentenceAttends.py', ('end',)),
+        'contact_and_record': ('SentenceAttends.py', ('advance',)),
+        'record_dispatch': ('MLXTraining.py', ('__torch_dispatch__',)),
+        'frontier_dense': ('FrontierValues.py', ('dense',)),
+        'frontier_records': ('FrontierValues.py', ('records',)),
+        'settle': ('LocalLearning.py', ('commit',)),
+        'optimizer': ('Optimizer.py', ('step',)),
         'symbols': ('Models.py', ('_word_symbol_rows', '_word_symbol_concept_ids')),
         'pos': ('PartsOfSpeech.py', ('prepare_values',)),
         'present': ('Models.py', ('present',)),
@@ -755,6 +763,22 @@ def run(args, parser, native, warming):
                         return counted
                     patch.setattr(module, name, count(getattr(module, name)))
             calls = Counter()
+            stages = Counter()
+            if args.host_profile:
+                # The dispatcher can suspend cProfile around a nested
+                # capture. Time the enclosing boundary without a GPU fence.
+                def track_stage(owner, name, key):
+                    fn = getattr(owner, name)
+                    def measure(*a, **kw):
+                        begin = time.perf_counter()
+                        try:
+                            return fn(*a, **kw)
+                        finally:
+                            stages[key] += time.perf_counter() - begin
+                    patch.setattr(owner, name, measure)
+                track_stage(Attends, '_run_compose_loop', 'compose')
+                if hasattr(opt, 'step'):
+                    track_stage(opt, 'step', 'optimizer')
             def batch(owner, *a, **kw):
                 nonlocal previous, last_event, gap
                 entered = time.perf_counter()
@@ -773,6 +797,7 @@ def run(args, parser, native, warming):
                         ops = torch.ops.basicmodel
                         patch.setattr(ops, name, timed(getattr(ops, name), rounds_only=True))
                 counters.clear()
+                stages.clear()
                 calls.clear()
                 occupancy.clear()
                 drain_errors.clear()
@@ -854,8 +879,12 @@ def run(args, parser, native, warming):
                     report[kind] = runtime.last_call
                     if 'execute_s' in runtime.last_call:
                         report['outside_execute_s'] = wall - runtime.last_call['execute_s']
+                        report['out_noprep'] = report['outside_execute_s'] - runtime.last_call.get('prepare_s', 0.)
                 if args.host_profile:
-                    report['host_inclusive'] = host_shares(profile, report.get('outside_execute_s', wall))
+                    outside = report.get('out_noprep', wall)
+                    report['host_inclusive'] = host_shares(profile, outside)
+                    report['compose_outside_scan_s'] = stages['compose'] - (wall - outside)
+                    report['optimizer_step_s'] = stages['optimizer']
                 if args.profile_submit:
                     report['exclusive_thread_ms'] = report.pop('exclusive_ms')
                 if stream and (owner._active_stream_plan.refill_until or args.continuous_refill):

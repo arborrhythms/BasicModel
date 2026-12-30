@@ -723,7 +723,7 @@ def test_native_clock_shaped_reductions_keep_logical_width():
 def test_native_ten_distinct_geometry_specializations_stay_warm(monkeypatch):
     from NativeScan import NativeRuntime
     engine = NativeRuntime()
-    monkeypatch.setattr('NativeScan.compile_step', lambda body, args: body)
+    monkeypatch.setattr('NativeScan.compile_step', lambda body, args, *, compact: body)
     for warm in (False, True):
         for n in range(41, 51):
             geometry = (n, 8100 + n, (4, n, 128))
@@ -1093,6 +1093,24 @@ def test_native_superstep_matches_single_tick_and_catches_interior_failure(monke
     with pytest.raises(ValueError, match='MLX scan assertion'):
         with BreakPacket().brick(1, torch.device('cpu')):
             rt._execute(fake_mx, False, 'k', None, (torch.tensor(0), torch.tensor(2)), [0], 1, 4, 0.0)
+
+    # The speed gate's 119 ticks still have a three-tick tail. One
+    # pass-through is read by every step, the other never enters MLX.
+    def mixed(value, increment, untouched):
+        return value + increment, increment, untouched
+
+    monkeypatch.setenv('BASICMODEL_MLX_EVAL_EVERY', '16')
+    barriers = []
+    fake_mx.async_eval = lambda *xs: barriers.append('async')
+    fake_mx.eval = lambda *xs: barriers.append('final')
+    inputs = (torch.tensor(0), torch.tensor(2), torch.tensor(7))
+    rt.methods['mixed'] = NativeScan.compile_step(mixed, inputs, compact=True)
+    with BreakPacket().brick(1, torch.device('cpu')):
+        out = rt._execute(fake_mx, False, 'mixed', None, inputs, [2, 0, 1], 3, 119, 0.)
+    assert out[0] is inputs[2] and out[2] is inputs[1]
+    assert out[1] == 238
+    assert barriers == ['async'] * 7 + ['final']
+    assert rt.last_call['input_ports'] == 2 and rt.last_call['output_ports'] == 1
 
 
 def test_silence_append_caches_empty_referent():
@@ -1518,3 +1536,59 @@ def test_recording_collects_only_what_it_made():
         assert not gc.isenabled()
     finally:
         gc.enable() if was else gc.disable()
+
+
+def test_native_identity_ports_are_read_only_or_bypass_dispatch():
+    from reference_scan import CPUScan
+    from MLXTraining import Page
+    engine = CPUScan()
+    for ticks in (3, 7):
+        left, bias, unused, right = torch.rand(4, 8)
+        def step(state):
+            a, b, c, d = state
+            return a + b, b, c, d - b
+
+        carry = (left, bias, unused, right)
+        expected = carry
+        for _ in range(ticks):
+            expected = step(expected)
+        got = Page(engine).repeat(step, carry, ticks, None, standalone=True)
+        assert all(torch.equal(x, y) for x, y in zip(got, expected, strict=True))
+        assert engine.last_call['carry_ports'] == 2
+        assert engine.last_call['input_ports'] == 3
+        assert engine.last_call['bypassed_outputs'] == 2
+    assert len(engine.methods) == 1
+
+
+def test_native_shared_index_work_is_exact():
+    from torch.fx.experimental.proxy_tensor import make_fx
+    from NativeScan import ScanPorts
+
+    def step(total, ids):
+        a = ids.clamp_min(0)
+        b = ids.clamp_min(0)
+        return total + a + b, ids
+
+    args = torch.arange(8), torch.arange(-4, 4)
+    graph = make_fx(step)(*args)
+    plan = ScanPorts(graph)
+    assert plan.shared == 1
+    assert torch.equal(graph(*plan.select(args))[0], step(*args)[0])
+
+
+def test_native_recording_restores_gc_and_drops_directory_on_error():
+    import gc
+    from types import SimpleNamespace
+    from MLXTraining import _record_native
+    prior = gc.isenabled()
+    try:
+        for enabled in (True, False):
+            (gc.enable if enabled else gc.disable)()
+            page = SimpleNamespace(graph=object())
+            with pytest.raises(RuntimeError, match="launch"):
+                with _record_native(page):
+                    assert not gc.isenabled()
+                    raise RuntimeError("launch")
+            assert gc.isenabled() == enabled and page.graph is None
+    finally:
+        (gc.enable if prior else gc.disable)()

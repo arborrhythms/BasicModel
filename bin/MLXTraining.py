@@ -352,7 +352,10 @@ class Page(TorchDispatchMode):
                 low, = low
                 args = tuple(self.__torch_dispatch__(torch.ops.aten._to_copy.default, types, (x,), {'dtype': low})
                              if torch.is_tensor(x) and x.dtype == torch.float32 else x for x in args)
-        a = tuple(self.node(x) if isinstance(x, torch.Tensor) else _map(self.node, x) for x in args)
+        # Most instructions have one or two tensor arguments. Leave
+        # scalar literals alone and recurse only into actual containers.
+        a = tuple(self.node(x) if isinstance(x, torch.Tensor) else
+                  _map(self.node, x) if isinstance(x, (list, tuple, dict)) else x for x in args)
         k = _map(self.node, kwargs) if kwargs else kwargs
         n = self.graph.call_function(op, a, k)
         if inplace_view:
@@ -593,7 +596,8 @@ class Page(TorchDispatchMode):
         # need isolation before the native runtime can donate its inputs.
         writable = {id(x) for x in (ports[width:] if direct else ports) if x is not private}
         inputs = tuple(x.detach().clone(memory_format=torch.contiguous_format)
-                       if id(x) in writable else x.detach().contiguous()
+                       if id(x) in writable else
+                       (x.detach() if x.requires_grad else x).contiguous()
                        for x in originals)
         with torch.autocast(inputs[0].device.type, enabled=False):
             if direct:
@@ -736,6 +740,29 @@ def recording_only():
             gc.enable()
 
 
+@contextmanager
+def _record_native(page):
+    """Keep the short-lived native directory out of older GC generations.
+
+    A warm brick builds thousands of instructions which become unreachable
+    together. Collect the nursery only after releasing the directory. Leave
+    older generations and any caller-frozen objects to their normal policy.
+    """
+    import gc
+    enabled = gc.isenabled()
+    if enabled:
+        gc.disable()
+    try:
+        yield
+    finally:
+        page.graph = None
+        if enabled:
+            try:
+                gc.collect(0)
+            finally:
+                gc.enable()
+
+
 def run(model, call):
     packet = model.environment.packet
     if not (model.no_backprop
@@ -805,7 +832,11 @@ def run(model, call):
         packet.mlx_page = page
     packet.mlx_scan = page
     try:
-        with accelerator_rules(), recording_only() if whole else nullcontext(), page if whole else nullcontext():
+        # A warm native brick still records a fresh directory. Isolate
+        # its short-lived objects from the model and the cached FX graphs.
+        native_warm = getattr(runtime, 'backend', None) == 'mlx-native' and bool(runtime.methods)
+        collect = recording_only() if whole else _record_native(page) if native_warm else nullcontext()
+        with accelerator_rules(), collect, page if whole else nullcontext():
             result = model._run_batch_once(**call)
             if not page.modules and getattr(page.execute, 'backend', None) == 'inductor-round':
                 raise RuntimeError('training did not reach the compiled round')
