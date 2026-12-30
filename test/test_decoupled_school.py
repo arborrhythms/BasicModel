@@ -935,6 +935,99 @@ def test_progressive_delay_curriculum_spans_stm_horizon(tmp_path):
         assert ep[-1]['text'] == '' and ep[-1].get('scene')
 
 
+def test_multi_turn_multi_output_xml_loads_and_scores_each_turn_independently(tmp_path, monkeypatch):
+    import SyntheticMath
+    from Models import BaseModel
+
+    train_case = SimpleNamespace(
+        context=(dict(text='t0', target='a'), dict(text='t1', target='b')),
+        text=dict(text='t2'),
+        prompt=None,
+        answer='c',
+    )
+    collision_case = SimpleNamespace(
+        context=(dict(text='t0', target='x'), dict(text='t1', target='y')),
+        text=dict(text='t2', target='z'),
+        prompt=None,
+        answer='z',
+    )
+    test_case = SimpleNamespace(
+        context=(dict(text='step 1', target='1'), dict(text='step 2', target='2')),
+        text=dict(text='step 3', target='3'),
+        prompt=None,
+        answer=None,
+    )
+
+    def fake_examples(stage, split, seed, count):
+        assert stage == 's1_activate'
+        return [train_case] if split == 'train' else [collision_case, test_case]
+
+    monkeypatch.setattr(SyntheticMath, 'system1_examples', fake_examples)
+    paths = Assessment.emit_stage_xml('s1_activate', tmp_path/'multi', count=4, seed=1)
+
+    train_eps = read_conversations(paths['train'])
+    test_eps = read_conversations(paths['test'])
+    assert len(train_eps) == 1
+    assert [turn['target'] for turn in train_eps[0]] == ['a', 'b', 'c']
+    assert len(test_eps) == 1
+    assert [turn['target'] for turn in test_eps[0]] == ['1', '2', '3']
+
+    supervised = Data()
+    supervised.loadXML(paths['test'], targets=True)
+    assert [(a['document'], a['sentence']) for a in supervised.source_addresses['train']] == [
+        (0, 0), (0, 1), (0, 2)
+    ]
+    assert supervised.text_answers['train'] == ['1', '2', '3']
+    assert supervised.has_supervised_outputs is True
+
+    blind = Data()
+    blind.loadXML(paths['test'], targets=False)
+    assert blind.text_answers['train'] == [None, None, None]
+    assert blind.has_supervised_outputs is False
+
+    config = tmp_path/'config.xml'
+    ops = ' '.join(Assessment.stage_operators('s1_activate'))
+    config.write_text(
+        f'<model><architecture><data><path>{paths["train"]}</path></data></architecture>'
+        f'<SymbolSpace><language><rulesAvailable>{ops}</rulesAvailable></language></SymbolSpace></model>'
+    )
+
+    def score_with(replies):
+        class Student:
+            def load_weights(self, path, **kwargs):
+                return True
+            def eval(self):
+                pass
+            def conversations(self, episodes, *, batch_size):
+                assert all('target' not in turn for ep in episodes for turn in ep)
+                assert [[turn['text'] for turn in ep] for ep in episodes] == [
+                    ['step 1', 'step 2', 'step 3']
+                ]
+                DebugTrace.buffer_round_rows([
+                    (0, 0, 0, 'look', 1, 0, -1, -1, -1, 0),
+                    (0, 0, 1, 'activate', 0, 0, -1, -1, -1, 0),
+                ])
+                return replies
+            def End(self):
+                pass
+
+        monkeypatch.setattr(BaseModel, 'from_config', lambda *a, **k: (Student(), {}))
+        return Assessment.qualify_suites(config, tmp_path/'stub.ckpt', {'multi': paths['test']}, batch_size=2)['multi']
+
+    exact = score_with([['1', '2', '3']])
+    assert exact['passed'] == 3
+    assert exact['total'] == 3
+    assert exact['score'] == 1.0
+    assert exact['qualified'] is True
+
+    at_once = score_with([['1 2 3', '', '']])
+    assert at_once['passed'] == 0
+    assert at_once['total'] == 3
+    assert at_once['score'] == 0.0
+    assert at_once['qualified'] is False
+    assert [r['returned'] for r in at_once['records']] == ['1 2 3', '', '']
+
+
 
 def test_school_rehearsal_reuses_native_scan_layout(tmp_path, monkeypatch):
     import ImagePercepts

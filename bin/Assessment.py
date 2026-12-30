@@ -1625,7 +1625,9 @@ def emit_stage_xml(stage, out_dir, *, seed=None, count=16):
         return items
 
     def fingerprint(case):
-        return json.dumps(turns(case), sort_keys=True, separators=(',', ':'))
+        stripped = [{k: v for k, v in item.items() if k != 'target'}
+                    for item in turns(case)]
+        return json.dumps(stripped, sort_keys=True, separators=(',', ':'))
 
     # Deduplicate on input alone. Filter collisions from the held-out set,
     # never reclassify a training input as a test example.
@@ -1644,13 +1646,16 @@ def emit_stage_xml(stage, out_dir, *, seed=None, count=16):
                 ET.SubElement(turn, 'text').text = item['text']
                 if item.get('scene') is not None:
                     ET.SubElement(turn, 'scene', shape='32 32 1').text = json.dumps(item['scene'])
-                if at == len(items)-1:
+                turn_target = item.get('target')
+                if turn_target is None and at == len(items) - 1:
+                    turn_target = case.answer
+                if turn_target is not None:
                     answer = ET.SubElement(turn, 'target')
-                    if hasattr(case.answer, 'place'):
-                        answer.set('place', str(case.answer.place))
-                    if isinstance(case.answer, (int, float)):
+                    if hasattr(turn_target, 'place'):
+                        answer.set('place', str(turn_target.place))
+                    if isinstance(turn_target, (int, float)):
                         answer.set('type', 'number')
-                    answer.text = str(case.answer)
+                    answer.text = str(turn_target)
         ET.indent(root)
         paths[split] = directory / (split + '.xml')
         ET.ElementTree(root).write(paths[split], encoding='utf-8', xml_declaration=True)
