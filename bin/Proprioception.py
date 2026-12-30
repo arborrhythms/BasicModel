@@ -21,7 +21,7 @@ after them keep their places in a saved model's readers.
 
 The last seats are kept for two things no sensor writes:
 
-- the eight rounds of opaque focus in :func:`summit_record`, outside the core seats;
+- the newest opaque focus slice in :func:`summit_record`, outside the core seats; the 8-round focus ring lives on ``CognitiveState``;
 - the model's own rows (:func:`latch_seats`), :data:`LATCH_ROWS` of them
   with a for and an against lane each. The descent writes what it asks of
   them and the next ascent reads them at order zero with the rest, so a
@@ -64,12 +64,12 @@ SPARE = 2
 LATCH_ROWS = 16
 
 def summit_width(dim, heads):
-    from CognitiveState import TEMPORAL_DEPTH
-    return TEMPORAL_DEPTH * (dim + 1) * heads + 4
+    """Mental, world, luminosity and reconstruction scalars follow all heads."""
+    return (dim + 1) * heads + 4
 
 
 def summit_record(core, focus, errors):
-    """Expose the ring on ascent without carrying a duplicate in the round record."""
+    """Expose the newest focus slice on ascent without duplicating the ring."""
     return torch.cat((core, focus.detach().flatten(1).to(core), errors.detach().to(core)), -1)
 
 

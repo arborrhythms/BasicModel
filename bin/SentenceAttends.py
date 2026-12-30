@@ -3760,7 +3760,7 @@ class Attends:
         seats = rounds.seats if getattr(state.chooser, 'use_proprioception', False) else None
         if seats is not None and s.attention_network.cortex is not None:
             from Proprioception import SEATS, summit_record
-            seats = summit_record(seats[:, :SEATS], inputs.state.focus, seats[:, SEATS:])
+            seats = summit_record(seats[:, :SEATS], inputs.state.points_at(), seats[:, SEATS:])
         # The shared descent supplies the next encounter.
         modality = carry.focus.detach()
         # With local predictor boundaries and Viterbi, the focused ascent

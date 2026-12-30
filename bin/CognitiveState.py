@@ -72,14 +72,17 @@ class CognitiveState(NamedTuple):
     trace_bank: Optional[torch.Tensor] = None
     focus_bank: Optional[torch.Tensor] = None
     cursor: Optional[torch.Tensor] = None  # writes since reset; next slot modulo depth
+    trace_summary: Optional[torch.Tensor] = None  # cached [B, T, 2] amax(2) per slice
 
     def temporal(self, dim, heads=1):
         """Allocate once, after the opening has attached its occurrence rows."""
         field = self.stored().symbols
         trace = field.new_zeros(len(field), TEMPORAL_DEPTH, *field.shape[1:])
         focus = field.new_zeros(len(field), TEMPORAL_DEPTH, heads, dim + 1, dtype=torch.float32)
+        summary = field.new_zeros(len(field), TEMPORAL_DEPTH, field.shape[-1], dtype=torch.float32)
         return self._replace(trace_bank=trace, focus_bank=focus,
-                             cursor=torch.zeros(len(field), dtype=torch.long, device=field.device))
+                             cursor=torch.zeros(len(field), dtype=torch.long, device=field.device),
+                             trace_summary=summary)
 
     @staticmethod
     def point(idea, order):
@@ -134,7 +137,9 @@ class CognitiveState(NamedTuple):
         ideas, orders = self.unpack_point(self.focus_bank)
         strength = ideas.abs().amax(-1)
         level = torch.where(strength > 0, orders, 0.).amax(-1)
-        signals = torch.cat((self.trace_bank.amax(2).float(), strength.amax(-1, keepdim=True),
+        trace_max = (self.trace_bank.amax(2).float() if self.trace_summary is None
+                     else self.trace_summary)
+        signals = torch.cat((trace_max, strength.amax(-1, keepdim=True),
                              level.unsqueeze(-1)), -1)
         return (self._ordered(signals) * self.recency()[None, :, None]).flatten(1)
 
@@ -168,11 +173,14 @@ class CognitiveState(NamedTuple):
 
         def write(bank, entry):
             flat = bank.flatten(0, 1)
-            value = torch.where(active[:, None, None], entry.to(bank), flat.index_select(0, index))
+            mask = active.reshape(-1, *([1] * (entry.ndim - 1)))
+            value = torch.where(mask, entry.to(bank), flat.index_select(0, index))
             return flat.index_copy(0, index, value).view_as(bank)
 
+        summary = (None if self.trace_summary is None
+                   else write(self.trace_summary, extension.amax(1).float()))
         return self._replace(cursor=cursor, trace_bank=write(self.trace_bank, extension),
-                             focus_bank=write(self.focus_bank, points))
+                             focus_bank=write(self.focus_bank, points), trace_summary=summary)
 
     def activate(self, tau, active):
         extension, points = self.at_delay(tau)
@@ -506,6 +514,7 @@ class CognitiveState(NamedTuple):
             trace_bank=None if self.trace_bank is None else self.trace_bank.detach(),
             focus_bank=None if self.focus_bank is None else self.focus_bank.detach(),
             cursor=None if self.cursor is None else self.cursor.detach(),
+            trace_summary=None if self.trace_summary is None else self.trace_summary.detach(),
         )
 
     def lit_symbols(self, owner) -> torch.Tensor:

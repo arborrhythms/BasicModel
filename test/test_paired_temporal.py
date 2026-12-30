@@ -38,10 +38,11 @@ def test_uniform_shift_and_cached_activation():
     assert torch.equal(source[:, 0, 0], state.trace[0, 6])
     assert not source[:, 1].any()
     core = torch.rand(2, SEATS)
-    record = summit_record(core, state.focus, torch.rand(2, 4))
+    latest = state.points_at()
+    record = summit_record(core, latest, torch.rand(2, 4))
     assert record.size(1) == SEATS + summit_width(5, 3)
     assert torch.equal(record[:, latch_seats()], core[:, latch_seats()])
-    assert torch.equal(record[:, SEATS:-4].reshape_as(state.focus), state.focus)
+    assert torch.equal(record[:, SEATS:-4].reshape_as(latest), latest)
 
 
 def test_nested_ordered_contraction_before_any_relation_is_seated():
