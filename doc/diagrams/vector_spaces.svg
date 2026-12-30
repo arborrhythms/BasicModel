@@ -1,48 +1,51 @@
-<svg width='960' height='824' xmlns='http://www.w3.org/2000/svg' font-family='Georgia, serif' viewBox='0 0 960 824'>
-  <rect width='960' height='824' fill='#fafafa'/>
+<svg width='1040' height='928' xmlns='http://www.w3.org/2000/svg' font-family='Georgia, serif' viewBox='0 0 1040 928'>
+  <rect width='1040' height='928' fill='#fafafa'/>
 <defs><marker id='arrd' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#2c3e50'/></marker><marker id='arrb' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#2980b9'/></marker><marker id='arrg' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#27ae60'/></marker><marker id='arro' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#ca6f1e'/></marker><marker id='arrp' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#8e44ad'/></marker><marker id='arrr' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#c0392b'/></marker><marker id='arrt' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#16a085'/></marker></defs>
-<rect x='0' y='0' width='960' height='54' fill='#2c3e50' fill-opacity='1.0' rx='0'/>
-<text x='480.0' y='37' text-anchor='middle' font-size='26' fill='white' font-weight='bold'>Spaces of the Basic Model</text>
-<text x='480.0' y='80' text-anchor='middle' font-size='19' fill='#626567' font-style='italic'>Two views of the same percept supply the conceptual graph.</text>
-<rect x='165' y='103' width='630' height='96' fill='#d6eaf8' fill-opacity='1.0' rx='12' stroke='#2980b9' stroke-width='2'/>
-<text x='480.0' y='138' text-anchor='middle' font-size='25' fill='#2c3e50' font-weight='bold'>InputSpace</text>
-<text x='480.0' y='173' text-anchor='middle' font-size='21' fill='#2c3e50'>Each occurrence has a place and an onset.</text>
-<path d='M 245 199 L 245 240' fill='none' stroke='#2980b9' stroke-width='2.5' marker-end='url(#arrb)'/>
-<path d='M 245 396 L 245 453' fill='none' stroke='#2980b9' stroke-width='2.5' marker-end='url(#arrb)'/>
-<path d='M 715 199 L 715 240' fill='none' stroke='#1a7a38' stroke-width='2.5' marker-end='url(#arrg)'/>
-<path d='M 715 396 L 715 453' fill='none' stroke='#1a7a38' stroke-width='2.5' marker-end='url(#arrg)'/>
-<rect x='22' y='240' width='446' height='156' fill='#d6eaf8' fill-opacity='1.0' rx='12' stroke='#2980b9' stroke-width='2'/>
-<text x='245.0' y='275' text-anchor='middle' font-size='25' fill='#2c3e50' font-weight='bold'>PartSpace</text>
-<text x='245.0' y='310' text-anchor='middle' font-size='21' fill='#2c3e50'>Chunk bytes into larger forms.</text>
-<text x='245.0' y='340' text-anchor='middle' font-size='21' fill='#2c3e50'>Keep the constituents, their order</text>
-<text x='245.0' y='370' text-anchor='middle' font-size='21' fill='#2c3e50'>and their start and end positions.</text>
-<rect x='492' y='240' width='446' height='156' fill='#d5f5e3' fill-opacity='1.0' rx='12' stroke='#1a7a38' stroke-width='2'/>
-<text x='715.0' y='275' text-anchor='middle' font-size='25' fill='#2c3e50' font-weight='bold'>WholeSpace</text>
-<text x='715.0' y='310' text-anchor='middle' font-size='21' fill='#2c3e50'>Read enclosing chunks by default.</text>
-<text x='715.0' y='340' text-anchor='middle' font-size='21' fill='#2c3e50'>Enable PropertySpace to use</text>
-<text x='715.0' y='370' text-anchor='middle' font-size='21' fill='#2c3e50'>property regions instead.</text>
-<text x='480' y='432' text-anchor='middle' font-size='21' fill='#2c3e50' font-weight='bold'>Sensory Cortex</text>
-<path d='M 200 453 L 200 396' fill='none' stroke='#8e44ad' stroke-width='2.5' stroke-dasharray='6 4' marker-end='url(#arrp)'/>
-<text x='128' y='432' text-anchor='middle' font-size='20' fill='#8e44ad' font-style='italic'>attention</text>
-<path d='M 760 453 L 760 396' fill='none' stroke='#8e44ad' stroke-width='2.5' stroke-dasharray='6 4' marker-end='url(#arrp)'/>
-<text x='842' y='432' text-anchor='middle' font-size='20' fill='#8e44ad' font-style='italic'>expectation</text>
-<rect x='22' y='453' width='916' height='156' fill='#e8daef' fill-opacity='1.0' rx='12' stroke='#8e44ad' stroke-width='2'/>
-<text x='480.0' y='488' text-anchor='middle' font-size='25' fill='#2c3e50' font-weight='bold'>ConceptualSpace</text>
-<text x='480.0' y='523' text-anchor='middle' font-size='21' fill='#2c3e50'>Order zero binds content, location and time into events.</text>
-<text x='480.0' y='553' text-anchor='middle' font-size='21' fill='#2c3e50'>Each higher order gathers symbols into concepts.</text>
-<text x='480.0' y='583' text-anchor='middle' font-size='21' fill='#2c3e50'>Support and opposition remain independent.</text>
-<path d='M 190 609 L 190 676' fill='none' stroke='#2c3e50' stroke-width='2.5' marker-end='url(#arrd)'/>
-<path d='M 365 676 L 365 609' fill='none' stroke='#2c3e50' stroke-width='2.5' marker-end='url(#arrd)'/>
-<path d='M 715 609 L 715 676' fill='none' stroke='#2c3e50' stroke-width='2.5' marker-end='url(#arrd)'/>
-<text x='130' y='648' text-anchor='middle' font-size='20' fill='#2c3e50' font-style='italic'>read</text>
-<text x='428' y='648' text-anchor='middle' font-size='20' fill='#2c3e50' font-style='italic'>intent</text>
-<text x='792' y='648' text-anchor='middle' font-size='20' fill='#2c3e50' font-style='italic'>stroke</text>
-<rect x='22' y='676' width='508' height='126' fill='#fdebd0' fill-opacity='1.0' rx='12' stroke='#ca6f1e' stroke-width='2'/>
-<text x='276.0' y='711' text-anchor='middle' font-size='25' fill='#2c3e50' font-weight='bold'>SymbolicSpace</text>
-<text x='276.0' y='746' text-anchor='middle' font-size='21' fill='#2c3e50'>Read concepts and STM roots.</text>
-<text x='276.0' y='776' text-anchor='middle' font-size='21' fill='#2c3e50'>Bind and compose ordered arguments.</text>
-<rect x='554' y='676' width='384' height='126' fill='#f2f3f4' fill-opacity='1.0' rx='12' stroke='#2c3e50' stroke-width='2'/>
-<text x='746.0' y='711' text-anchor='middle' font-size='25' fill='#2c3e50' font-weight='bold'>OutputSpace</text>
-<text x='746.0' y='746' text-anchor='middle' font-size='21' fill='#2c3e50'>Motor Cortex accumulates</text>
-<text x='746.0' y='776' text-anchor='middle' font-size='21' fill='#2c3e50'>strokes into an answer.</text>
+<rect x='0' y='0' width='1040' height='54' fill='#2c3e50' fill-opacity='1.0' rx='0'/>
+<text x='520.0' y='37' text-anchor='middle' font-size='26' fill='white' font-weight='bold'>Spaces of the Basic Model</text>
+<text x='520.0' y='80' text-anchor='middle' font-size='19' fill='#626567' font-style='italic'>Read upward on the left for Ascent and downward on the right for Descent.</text>
+<rect x='24' y='106' width='992' height='118' fill='#e8daef' fill-opacity='1.0' rx='12' stroke='#8e44ad' stroke-width='2'/>
+<text x='520.0' y='140' text-anchor='middle' font-size='23' fill='#8e44ad' font-weight='bold'>Attention Cortex  ·  Summit</text>
+<text x='520.0' y='174' text-anchor='middle' font-size='19' fill='#2c3e50'>H heads share one graph. Summit selects an operation and issues motor intent.</text>
+<text x='520.0' y='201' text-anchor='middle' font-size='19' fill='#2c3e50'>CognitiveState pairs each extension with its focus for eight rounds.</text>
+<rect x='24' y='276' width='992' height='118' fill='#fdebd0' fill-opacity='1.0' rx='12' stroke='#ca6f1e' stroke-width='2'/>
+<text x='520.0' y='310' text-anchor='middle' font-size='23' fill='#ca6f1e' font-weight='bold'>SymbolSpace</text>
+<text x='520.0' y='344' text-anchor='middle' font-size='19' fill='#2c3e50'>Ascent binds ordered operands. Descent unrolls one resident clause.</text>
+<text x='520.0' y='371' text-anchor='middle' font-size='19' fill='#2c3e50'>A link to another slot waits for activation.</text>
+<rect x='24' y='446' width='992' height='118' fill='#d6eaf8' fill-opacity='1.0' rx='12' stroke='#2980b9' stroke-width='2'/>
+<text x='520.0' y='480' text-anchor='middle' font-size='23' fill='#2980b9' font-weight='bold'>ConceptualSpace</text>
+<text x='520.0' y='514' text-anchor='middle' font-size='19' fill='#2c3e50'>The graph carries support and opposition through Σ and Π.</text>
+<text x='520.0' y='541' text-anchor='middle' font-size='19' fill='#2c3e50'>At order zero, sensory evidence enters and the reverse projection emits raw actions.</text>
+<rect x='24' y='616' width='480' height='118' fill='#d5f5e3' fill-opacity='1.0' rx='12' stroke='#1a7a38' stroke-width='2'/>
+<text x='264.0' y='650' text-anchor='middle' font-size='23' fill='#1a7a38' font-weight='bold'>Sensory Cortex</text>
+<text x='264.0' y='684' text-anchor='middle' font-size='19' fill='#2c3e50'>PartSpace and WholeSpace supply content.</text>
+<text x='264.0' y='711' text-anchor='middle' font-size='19' fill='#2c3e50'>Sensation meets the preceding request.</text>
+<rect x='536' y='616' width='480' height='118' fill='#fbeae8' fill-opacity='1.0' rx='12' stroke='#922b21' stroke-width='2'/>
+<text x='776.0' y='650' text-anchor='middle' font-size='23' fill='#922b21' font-weight='bold'>Motor Cortex</text>
+<text x='776.0' y='684' text-anchor='middle' font-size='19' fill='#2c3e50'>32 text values + text placement</text>
+<text x='776.0' y='711' text-anchor='middle' font-size='19' fill='#2c3e50'>1 intensity value + scene placement</text>
+<rect x='24' y='786' width='480' height='118' fill='#f2f3f4' fill-opacity='1.0' rx='12' stroke='#2c3e50' stroke-width='2'/>
+<text x='264.0' y='820' text-anchor='middle' font-size='23' fill='#2c3e50' font-weight='bold'>InputSpace</text>
+<text x='264.0' y='854' text-anchor='middle' font-size='19' fill='#2c3e50'>Text and intensity arrive at a place and time.</text>
+<text x='264.0' y='881' text-anchor='middle' font-size='19' fill='#2c3e50'>Proprioception returns at order zero.</text>
+<rect x='536' y='786' width='480' height='118' fill='#f2f3f4' fill-opacity='1.0' rx='12' stroke='#2c3e50' stroke-width='2'/>
+<text x='776.0' y='820' text-anchor='middle' font-size='23' fill='#2c3e50' font-weight='bold'>OutputSpace</text>
+<text x='776.0' y='854' text-anchor='middle' font-size='19' fill='#2c3e50'>Pressure gates ordered stamps.</text>
+<text x='776.0' y='881' text-anchor='middle' font-size='19' fill='#2c3e50'>Render bytes and scalar samples directly.</text>
+<path d='M 264 276 L 264 224' fill='none' stroke='#1a7a38' stroke-width='2.6' marker-end='url(#arrg)'/>
+<path d='M 776 224 L 776 276' fill='none' stroke='#922b21' stroke-width='2.6' marker-end='url(#arrr)'/>
+<text x='244' y='256' text-anchor='end' font-size='18' fill='#1a7a38' font-style='italic'>attended field</text>
+<text x='796' y='256' text-anchor='start' font-size='18' fill='#922b21' font-style='italic'>heads and intent</text>
+<path d='M 264 446 L 264 394' fill='none' stroke='#1a7a38' stroke-width='2.6' marker-end='url(#arrg)'/>
+<path d='M 776 394 L 776 446' fill='none' stroke='#922b21' stroke-width='2.6' marker-end='url(#arrr)'/>
+<text x='244' y='426' text-anchor='end' font-size='18' fill='#1a7a38' font-style='italic'>symbolization</text>
+<text x='796' y='426' text-anchor='start' font-size='18' fill='#922b21' font-style='italic'>ordered terminals</text>
+<path d='M 264 616 L 264 564' fill='none' stroke='#1a7a38' stroke-width='2.6' marker-end='url(#arrg)'/>
+<path d='M 776 564 L 776 616' fill='none' stroke='#922b21' stroke-width='2.6' marker-end='url(#arrr)'/>
+<text x='244' y='596' text-anchor='end' font-size='18' fill='#1a7a38' font-style='italic'>sensory evidence</text>
+<text x='796' y='596' text-anchor='start' font-size='18' fill='#922b21' font-style='italic'>raw action pairs</text>
+<path d='M 264 786 L 264 734' fill='none' stroke='#1a7a38' stroke-width='2.6' marker-end='url(#arrg)'/>
+<path d='M 776 734 L 776 786' fill='none' stroke='#922b21' stroke-width='2.6' marker-end='url(#arrr)'/>
+<text x='244' y='766' text-anchor='end' font-size='18' fill='#1a7a38' font-style='italic'>observation</text>
+<text x='796' y='766' text-anchor='start' font-size='18' fill='#922b21' font-style='italic'>accepted strokes</text>
 </svg>

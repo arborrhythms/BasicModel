@@ -376,43 +376,42 @@ def make_vector_spaces():
     body = []
 
     def panel(x, y, w, title, lines, fill, stroke):
-        body.append(rect(x, y, w, 66 + 30 * len(lines), fill, stroke=stroke, sw=2, rx=12))
-        body.append(txt(x + w/2, y + 35, title, fs=25, bold=True))
+        body.append(rect(x, y, w, 118, fill, stroke=stroke, sw=2, rx=12))
+        body.append(txt(x + w/2, y + 34, title, fs=23, bold=True, fill=stroke))
         for i, label in enumerate(lines):
-            body.append(txt(x + w/2, y + 70 + i*30, label, fs=21))
+            body.append(txt(x + w/2, y + 68 + i*27, label, fs=19))
 
-    panel(165, 103, 630, "InputSpace", ["Each occurrence has a place and an onset."], BLUE_L, BLUE)
-    for x, color, marker in [(245, BLUE, "arrb"), (715, GRN_DK, "arrg")]:
-        body.append(ortho([(x, 199), (x, 240)], color, marker, sw=2.5))
-        body.append(ortho([(x, 396), (x, 453)], color, marker, sw=2.5))
-    panel(22, 240, 446, "PartSpace", [
-        "Chunk bytes into larger forms.",
-        "Keep the constituents, their order",
-        "and their start and end positions."], BLUE_L, BLUE)
-    panel(492, 240, 446, "WholeSpace", [
-        "Read enclosing chunks by default.",
-        "Enable PropertySpace to use",
-        "property regions instead."], GRN_L, GRN_DK)
-    body.append(txt(480, 432, "Sensory Cortex", fs=21, bold=True))
-    for x, label, offset in [(200, "attention", -72), (760, "expectation", 82)]:
-        body.append(ortho([(x, 453), (x, 396)], PURP, "arrp", sw=2.5, dash="6 4"))
-        body.append(txt(x + offset, 432, label, fs=20, italic=True, fill=PURP))
-    panel(22, 453, 916, "ConceptualSpace", [
-        "Order zero binds content, location and time into events.",
-        "Each higher order gathers symbols into concepts.",
-        "Support and opposition remain independent."], PURP_L, PURP)
-    for x, y, end in [(190, 609, 676), (365, 676, 609), (715, 609, 676)]:
-        body.append(ortho([(x, y), (x, end)], BLUE_DK, "arrd", sw=2.5))
-    for x, label in [(130, "read"), (428, "intent"), (792, "stroke")]:
-        body.append(txt(x, 648, label, fs=20, italic=True))
-    panel(22, 676, 508, "SymbolicSpace", [
-        "Read concepts and STM roots.",
-        "Bind and compose ordered arguments."], ORG_L, ORG)
-    panel(554, 676, 384, "OutputSpace", [
-        "Motor Cortex accumulates",
-        "strokes into an answer."], GRY_L, BLUE_DK)
-    return spec_figure(960, 824, "Spaces of the Basic Model",
-                       "Two views of the same percept supply the conceptual graph.", body)
+    panel(24, 106, 992, "Attention Cortex  ·  Summit", [
+        "H heads share one graph. Summit selects an operation and issues motor intent.",
+        "CognitiveState pairs each extension with its focus for eight rounds."], PURP_L, PURP)
+    panel(24, 276, 992, "SymbolSpace", [
+        "Ascent binds ordered operands. Descent unrolls one resident clause.",
+        "A link to another slot waits for activation."], ORG_L, ORG)
+    panel(24, 446, 992, "ConceptualSpace", [
+        "The graph carries support and opposition through Σ and Π.",
+        "At order zero, sensory evidence enters and the reverse projection emits raw actions."], BLUE_L, BLUE)
+    panel(24, 616, 480, "Sensory Cortex", [
+        "PartSpace and WholeSpace supply content.",
+        "Sensation meets the preceding request."], GRN_L, GRN_DK)
+    panel(536, 616, 480, "Motor Cortex", [
+        "32 text values + text placement",
+        "1 intensity value + scene placement"], "#fbeae8", RED_DK)
+    panel(24, 786, 480, "InputSpace", [
+        "Text and intensity arrive at a place and time.",
+        "Proprioception returns at order zero."], GRY_L, BLUE_DK)
+    panel(536, 786, 480, "OutputSpace", [
+        "Pressure gates ordered stamps.",
+        "Render bytes and scalar samples directly."], GRY_L, BLUE_DK)
+    for i, (up, down) in enumerate([
+            ("attended field", "heads and intent"), ("symbolization", "ordered terminals"),
+            ("sensory evidence", "raw action pairs"), ("observation", "accepted strokes")]):
+        y = 224 + 170*i
+        body.append(ortho([(264, y+52), (264, y)], GRN_DK, "arrg", sw=2.6))
+        body.append(ortho([(776, y), (776, y+52)], RED_DK, "arrr", sw=2.6))
+        body.append(txt(244, y+32, up, anchor="end", fs=18, fill=GRN_DK, italic=True))
+        body.append(txt(796, y+32, down, anchor="start", fs=18, fill=RED_DK, italic=True))
+    return spec_figure(1040, 928, "Spaces of the Basic Model",
+                       "Read upward on the left for Ascent and downward on the right for Descent.", body)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
