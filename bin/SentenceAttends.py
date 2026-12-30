@@ -1215,9 +1215,9 @@ class Attends:
         elif name == 'intend':
             field = IntensionProcess.intend(owner, field)
         elif name in ('intersection', 'union'):
-            if inputs.state.trace is not None:
-                field = inputs.state.base(inputs.state.trace[:, 0]).transpose(0, 1).unsqueeze(2)
-                rhs = inputs.state.base(inputs.state.trace[:, 1]).transpose(0, 1).unsqueeze(2)
+            if inputs.state.trace_bank is not None:
+                field = inputs.state.base(inputs.state.extension_at()).transpose(0, 1).unsqueeze(2)
+                rhs = inputs.state.base(inputs.state.extension_at(1)).transpose(0, 1).unsqueeze(2)
             else:
                 rhs = (inputs.previous.transpose(0, 1).unsqueeze(2).to(field)
                        if inputs.previous is not None else torch.zeros_like(field))
@@ -1384,8 +1384,9 @@ class Attends:
         """Branchlessly reset per-lane cognitive activations and refresh percept ``own``."""
         B = len(mask)
         st = inputs.state
+        # Resetting the write count invalidates every old slot without copying either bank.
         updates = {}
-        for name in ('symbols', 'primed', 'observed', 'previous', 'trace', 'focus'):
+        for name in ('symbols', 'primed', 'observed', 'previous', 'cursor'):
             val = getattr(st, name)
             if torch.is_tensor(val):
                 reset = hard if name == 'primed' and hard is not None else mask
@@ -1814,6 +1815,10 @@ class Attends:
             state.taken = state.history.turn
             incoming, carry = scheduled
             active = pump_lanes(self.present, incoming.closed, stream_carry)
+            # Recall depends only on the incoming pair and residency. Leave
+            # ascent, grammar and policy independent in the compiled graph.
+            candidate = (None if s.recall_bank is None else
+                         inputs.state.prepare_recall(s.recall_bank, memory))
             if programs:
                 # A fresh lane performs exactly the same ascent, choice,
                 # descent and credit write as every other lane this tick.
@@ -1898,7 +1903,8 @@ class Attends:
             # Closing suppresses the next request, not the current motor write.
             writing = active if getattr(s.attention_network, 'cortex', None) is not None else issuing
             motor_args = (self, committed_inputs, snapshot_tree, buffer, encoded, acting_now, cur_live, writing)
-            buffer, motor_feedback, motor_trace = GraphPump.act(*motor_args)
+            stroke = scheduled[-3] if cortex is not None else None
+            buffer, motor_feedback, motor_trace = GraphPump.act(*motor_args, stroke=stroke)
             if local_costs and motor_trace is not None and viterbi_carry.motor_sum is not None:
                 viterbi_carry = viterbi_carry.accumulate_motor(
                     episode, encoded, motor_trace, writing)
@@ -2057,17 +2063,17 @@ class Attends:
                         refused = novel & pool_carry[4].all(-1)
                         leaving = leaving & ~refused
                         failures = failures + refused.long()
-                        value, order = cognition.unpack_point(cognition.focus[:, 0, 0])
+                        value, order = cognition.unpack_point(cognition.points_at()[:, 0])
                         truth = ParseFrontier.parse_read(stm[ParseFrontier.TRUTH], root_slot)
                         allocated = BindSymbolLinks.allocate_in_carry(
                             pool_carry[:5], novel, intension=value, order=order.long(), evidence=truth)
                         pool_carry = (*allocated, *pool_carry[5:])
                     stm = ParseFrontier.dequeue(stm, leaving)
                 recalled = torch.zeros_like(active)
-                retrieved = cognition.focus[:, 0, 0]
+                retrieved = cognition.points_at()[:, 0]
                 if s.recall_bank is not None:
                     reading_ltm = (tree == names.index('recall')) & active
-                    retrieved, recalled, memory = cognition.recall(s.recall_bank, memory, reading_ltm)
+                    retrieved, recalled, memory = cognition.commit_recall(candidate, reading_ltm)
                     failures = failures + (reading_ltm & ~recalled).long()
                 surprise_threshold = float(getattr(self.model, 'surprise_remember_threshold', 1.0))
                 need_remember = (rem_carry is not None and (
@@ -2102,7 +2108,7 @@ class Attends:
                     if getattr(self.model.attention.control, '_typed_orders', False):
                         remembering &= admissible_clause(clause, stm[ParseFrontier.BLOCK_ENDS])
                     remember_failed = chose_by_chooser & ~remembering
-                    root_vec, _ = cognition.unpack_point(cognition.focus[:, 0, 0])
+                    root_vec, _ = cognition.unpack_point(cognition.points_at()[:, 0])
                     clause['nodes'] = ParseFrontier.write(clause['nodes'], clause['root'].clamp_min(0),
                                                       root_vec.to(clause['nodes']), remembering)
                     joined = remember_clause(
@@ -3347,8 +3353,8 @@ class Attends:
             runs = language.tree_runs()
             store_at = ParseFrontier.at(held_stack)
             ready = dict(
-                activate=inputs.state.unpack_point(inputs.state.focus.select(2, 0))[0].ne(0).any((1, 2)) if inputs.state.focus is not None else rooted,
-                recall=(inputs.state.unpack_point(inputs.state.focus[:, 0, 0])[0].ne(0).any(1) if inputs.state.focus is not None else rooted)
+                activate=inputs.state.has_focus() if inputs.state.focus_bank is not None else rooted,
+                recall=(inputs.state.unpack_point(inputs.state.points_at()[:, 0])[0].ne(0).any(1) if inputs.state.focus_bank is not None else rooted)
                        & getattr(s, 'ltm_has_entries', False),
                 remember=torch.zeros_like(rooted),
                 forget=torch.zeros_like(rooted),
@@ -3521,6 +3527,9 @@ class Attends:
         if summit is not None:
             # Preserve stable menu addresses for replay. The grammar cannot
             # request either sensory intake or motor pressure.
+            # Stroke geometry and grammar selection read the same hidden state.
+            # Only pressure and canvas commit depend on the final choice.
+            stroke_plan = net.motor.stroke(hidden) if s.has_act and buffer.painted is not None else None
             drive = net.motor(hidden)
             drive = torch.where(has_motor_room, drive, 0.) if s.has_act else torch.zeros_like(drive)
             if len(options['pipeline']) == 3:
@@ -3548,6 +3557,8 @@ class Attends:
                 import WffRound
                 extra = (WffRound.plan(self.model, chooser, held_stack, grammar[2][1], scores,
                                        idle, push, rule, availability, open_rows & ~rounds.closed),)
+            if summit is not None:
+                extra += (stroke_plan,)
             extra += highlight
             if critic and self.model.training:
                 # Read the actual masked draw, including the idle action. Map

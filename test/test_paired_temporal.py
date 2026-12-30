@@ -102,3 +102,70 @@ def test_activate_and_outward_request_share_one_descent():
     assert torch.equal(result.trace[1, 0], proposing[:, 1, 0])
     assert torch.equal(intent(updated).source.squeeze(2).transpose(0, 1), result.trace[:, 0])
     assert torch.equal(result.trace[:, 1:], state.trace[:, :-1])
+
+
+def test_circular_writes_match_shift_for_mixed_lanes_and_rollover():
+    from SentenceAttends import Attends, LookInputs
+
+    inputs = LookInputs.of(None, None, None, torch.zeros(3, 7, 2), None, None, None, None)
+    state = inputs.state.temporal(5, 2)
+    trace, focus = state.trace, state.focus
+    for step in range(23):
+        active = torch.tensor([True, step % 2 == 0, step % 3 == 0])
+        if step == 11:
+            mask = torch.tensor([True, False, True])
+            reset = Attends._reset_lane_inputs(inputs._replace(state=state), mask, None).state
+            assert reset.trace_bank is state.trace_bank and reset.focus_bank is state.focus_bank
+            state = reset
+            trace[mask] = 0
+            focus[mask] = 0
+            assert state.has_focus().tolist() == [False, True, False]
+            assert not state.attention_features()[mask].any()
+            assert not state.nearest(torch.ones(3, 5))[1][mask].any()
+        extension = torch.rand_like(trace[:, 0])
+        points = torch.rand_like(focus[:, 0])
+        old = state
+        state = state.advance(extension, points, active)
+        # Compare with the original physical shift and check the write set.
+        for bank, prior in ((state.trace_bank, old.trace_bank), (state.focus_bank, old.focus_bank)):
+            changed = (bank != prior).flatten(2).any(-1)
+            assert torch.equal(changed.sum(-1), active.long())
+        trace[active] = torch.cat((extension[active, None], trace[active, :-1]), 1)
+        focus[active] = torch.cat((points[active, None], focus[active, :-1]), 1)
+        assert torch.equal(state.trace, trace) and torch.equal(state.focus, focus)
+        delays = torch.tensor([7, 2, 0])
+        actual = state.at_delay(delays)
+        for got, reference in zip(actual, (trace, focus)):
+            assert torch.equal(got, reference[torch.arange(3), delays])
+    # Equal cues must choose the most recent delay even across slot zero.
+    shared = torch.rand_like(focus[:, 0])
+    for _ in range(9):
+        state = state.advance(extension, shared, torch.ones_like(active))
+    cue, _ = state.unpack_point(shared[:, 0])
+    assert state.nearest(cue)[0].eq(0).all()
+
+
+def test_recall_candidate_is_independent_of_selection_and_commit_is_lane_local():
+    from test_stm_remember_recall import working_bank
+    from Memory import prime_memory
+
+    points = torch.eye(3)
+    bank = working_bank(points, 2)
+    weight = torch.tensor([[.5, 2., 1.]]).repeat(3, 1)
+    resident = torch.tensor([[True, True, False], [True, True, False], [False, False, True]])
+    memory = weight.clone(), resident.clone()
+    state = CognitiveState.from_open(torch.zeros(3, 4, 2)).temporal(3)
+    cue = points[[2, 2, 1]]
+    state = state.advance(state.symbols, state.point(cue, torch.zeros(3))[:, None],
+                          torch.ones(3, dtype=torch.bool))
+    candidate = state.prepare_recall(bank, memory)
+    selected = torch.tensor([True, False, True])
+    for gate in (selected, ~selected):
+        point, hit, after = state.commit_recall(candidate, gate)
+        off = torch.zeros_like(gate)
+        reference, rows, expected = prime_memory(cue, bank, memory, off, off, gate)
+        assert torch.equal(hit, expected)
+        assert torch.equal(state.unpack_point(point)[0][hit], points[rows[hit]])
+        assert torch.equal(after[0], reference[0]) and torch.equal(after[1], reference[1])
+        assert torch.equal(after[1][~gate], resident[~gate])
+    assert torch.equal(memory[0], weight) and torch.equal(memory[1], resident)

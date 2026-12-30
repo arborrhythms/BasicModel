@@ -338,7 +338,7 @@ def imagine(model, tick):
     return model.perceptualSpace.reverse(concepts)
 
 
-def act(reader, inputs, tree, buffer, encoded, acting, live, active):
+def act(reader, inputs, tree, buffer, encoded, acting, live, active, *, stroke=None):
     """Commit the issued command. Only the accepted stroke supplies feedback."""
     from architecture import WHERE_WIRES
     s = reader._walk_state
@@ -356,7 +356,7 @@ def act(reader, inputs, tree, buffer, encoded, acting, live, active):
         acquired = inputs.history.decisions['pushed'].index_select(0, last)[0]
     result = s.motor_network.junctions(encoded, tree, buffer.painted, acting * active,
                                        articulation, s.motor_text_grid, cognition=getattr(inputs, "state", None), witness=witness,
-                                       summit=summit, acquired=acquired)
+                                       summit=summit, acquired=acquired, stroke=stroke)
     junctions = result[0] if witness else result
     canvas, feedback = output(buffer.painted, junctions, buffer.painted[0].size(1))
     trace = None
@@ -390,7 +390,7 @@ def concentrate(tick, before, syntax, node, pushing, leaf, refreshing, tau, reca
     s = reader._walk_state
     net = s.attention_network
     state = inputs.state
-    points = before.focus[:, 0]
+    points = before.points_at()
     if net.cortex is not None and tick.idea is not None:
         heads = tick.idea.reshape_as(points)
         external, level = before.unpack_point(heads)
@@ -402,7 +402,7 @@ def concentrate(tick, before, syntax, node, pushing, leaf, refreshing, tau, reca
     # parser holds one, preserve its internal focus until another acquisition,
     # contraction, activation or retrieval explicitly replaces it.
     held = syntax[C.DEPTH] > 0
-    primary = torch.where(held[:, None], before.focus[:, 0, 0], points[:, 0])
+    primary = torch.where(held[:, None], before.points_at()[:, 0], points[:, 0])
     primary = torch.where(pushing[:, None], before.point(leaf.codes, order), primary)
     built = node >= 0
     extension = state.symbols
@@ -430,7 +430,7 @@ def concentrate(tick, before, syntax, node, pushing, leaf, refreshing, tau, reca
         extension = state.with_symbols(torch.where((built | recalled)[:, None, None],
                                         material.to(inputs.current), inputs.current)).symbols
         if reader.model.attention.control.composition_enabled:
-            extension = torch.where((built & negate)[:, None, None], before.trace[:, 0].flip(-1), extension)
+            extension = torch.where((built & negate)[:, None, None], before.extension_at().flip(-1), extension)
     if 'activate' in tick.enabled:
         cached, kept = before.at_delay(tau)
         points = torch.where(refreshing[:, None, None], kept, points)
@@ -455,7 +455,7 @@ def intent(tick):
     if tick.temporal is None:
         return _request(tick)
     state = tick.inputs.state
-    source = state.base(state.trace[:, 0]).transpose(0, 1).unsqueeze(2)
+    source = state.base(state.extension_at()).transpose(0, 1).unsqueeze(2)
     return tick._replace(source=torch.where(tick.active[None, :, None, None], source, 0.), seed=source)
 
 
@@ -477,8 +477,8 @@ def _request(tick):
     if ('visualize' in enabled or 'extend' in enabled) and previous_stm is not None:
         if tick.temporal is not None:
             state = before.state
-            root = state.base(state.trace[:, 0]).transpose(0, 1).unsqueeze(2)
-            live = state.unpack_point(state.focus[:, 0, 0])[0].ne(0).any(-1)
+            root = state.base(state.extension_at()).transpose(0, 1).unsqueeze(2)
+            live = state.unpack_point(state.points_at()[:, 0])[0].ne(0).any(-1)
         else:
             from IntensionProcess import present_stm_root
             root = present_stm_root(owner, previous_stm, before.current,

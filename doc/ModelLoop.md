@@ -46,6 +46,15 @@ Executed once per sentence at admission (`open_look`, `SensoryCortex.index_input
 
 ### Multiple Focussed Attention Rounds
 
+The compiled round exposes independent work from the same incoming state.
+`prepare_recall` searches the frozen bank and proposes a residency change
+while the sensory and grammar paths compute their inputs to the chooser.
+Only selected lanes with a hit commit the change. Summit prepares the motor
+query and displacement from its hidden state independently of the grammar
+choice. The canvas still waits for pressure and lane permission. These
+dependencies allow the backend to schedule work within a tick. The next
+tick always consumes the committed state.
+
 Default single-pump transition on tick `t` (device-resident, `0/0/0` host producer reads inside the brick):
 
 1. **Ascent (`_pump_up`):** select `≤ 64` live occurrences (`SensoryCortex.select`, gated by `expected` from tick `t-1`); evaluate `concept[k] → Pi[k] → symbol[k] → Sigma[k] → concept[k+1]` with `K=8` established fan-in + order-boundary normalization; restore page; publish `symbols`. Optional: `PumpPlacement.observe(symbols, active)`.
@@ -53,7 +62,7 @@ Default single-pump transition on tick `t` (device-resident, `0/0/0` host produc
 3. **Action & Edits:**
    - `GraphPump.act`: commits stroke to `MotorCortex` from pre-edit snapshot `committed_inputs`.
    - `GraphTree.attach` updates grammar provenance.
-   - `GraphPump.concentrate` shifts both histories once and caches the new extension. Only slot zero descends. Earlier slots keep their materialized activations.
+   - `GraphPump.concentrate` writes one pair at the lane’s circular cursor and caches the new extension. Only slot zero descends. Earlier slots keep their materialized activations.
    - Optional (`parallelWff`): `GraphPump.apply` runs cached `understand(node)` projection.
 4. **Attention Emphasis (`attentionDownward=true`):** inject compact projected top-down highlight via `GraphPump.highlight` / `GraphPump.attend` before descent ([spec](plans/2026-12-19-attention-downward-pass.md)). Explicit `visualize`/`extend` roots take priority.
 5. **Single Descent (`model.reverse`):** `GraphPump.intent` (`SS → CS → PS`; yields to the cached `visualize`/`extend` field) → `Salience.above` → `GraphPump.manifest` emits `(expected, focus)` for tick `t+1` and appends one `order_zero` local-learning receipt anchored to observed input.

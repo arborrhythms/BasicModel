@@ -470,17 +470,19 @@ class MotorNetwork(nn.Module):
         score = score[:, None, :, None].expand_as(signal).reshape_as(displacement)
         return torch.where(valid[:, None], moved, where), score
 
-    def junctions(self, encoded, tree, canvas, acting, articulation, grid, *, cognition=None, witness=False, summit=None, acquired=None):
+    def junctions(self, encoded, tree, canvas, acting, articulation, grid, *, cognition=None, witness=False, summit=None, acquired=None, stroke=None):
         """Summit issues a whole motor point, a location and scalar pressure."""
         from Articulation import Temporal
         from Memory import ParseFrontier as C
         from Proprioception import MotorJunctions, last_stroke
 
-        query, displacement = self._query(encoded) if summit is None else summit.stroke(encoded)
+        if stroke is None:
+            stroke = self._query(encoded) if summit is None else summit.stroke(encoded)
+        query, displacement = stroke
         slot = C.at(tree)
         at = slot.clamp_min(0)
-        if cognition is not None and cognition.focus is not None:
-            code, _ = cognition.unpack_point(cognition.focus[:, 0, 0])
+        if cognition is not None and cognition.focus_bank is not None:
+            code, _ = cognition.unpack_point(cognition.points_at()[:, 0])
             ready = code.ne(0).any(-1)
         else:
             code = motor_root(tree, at)

@@ -120,18 +120,10 @@ def infer_order(code, boundaries):
     return torch.bucketize(code.float().square().sum(-1), boundaries)
 
 
-def prime_memory(query, bank, memory, remember, forget, recall=None):
-    """One scan tick. Residency and evidence belong to each lane independently.
-
-    ``recall`` content-matches only non-resident LTM rows (``~resident``),
-    pulling the best match into MTM without modifying ``weight``.
-    ``remember`` and ``forget`` only adjust activity/weight on already-resident
-    MTM rows.
-    """
+def memory_candidates(query, bank, memory):
+    """Read the incoming bank without depending on a policy decision."""
     norms, points, rows, parent, truth, boundaries, capacity, valid = bank
     weight, resident = memory
-    if recall is None:
-        recall = torch.zeros_like(remember)
     scores = memory_scores(query, points, norms).masked_fill(~valid, -torch.inf)
     resident = resident & valid
     weight = weight.masked_fill(~valid, 0.)
@@ -147,11 +139,32 @@ def prime_memory(query, bank, memory, remember, forget, recall=None):
     # recall: pure content match over non-resident LTM rows; never mutates weight.
     remote = match.masked_fill(resident | ~eligible, -torch.inf)
     best_remote, remote_row = remote.max(-1)
-    pull = recall & (best_remote > -torch.inf)
+    available = best_remote > -torch.inf
     full = resident.long().sum(-1) >= capacity
     victim = weight.masked_fill(~resident, torch.inf).argmin(-1)
-    resident = resident & ~((pull & full)[:, None] & (index == victim[:, None]))
-    resident = resident | (pull[:, None] & (index == remote_row[:, None]))
+    proposed = resident & ~(full[:, None] & (index == victim[:, None]))
+    proposed = proposed | (index == remote_row[:, None])
+    return match, eligible, index, weight, resident, proposed, remote_row, available
+
+
+def commit_recall(resident, proposed, available, selected):
+    pull = selected & available
+    return torch.where(pull[:, None], proposed, resident), pull
+
+
+def prime_memory(query, bank, memory, remember, forget, recall=None):
+    """One scan tick. Residency and evidence belong to each lane independently.
+
+    ``recall`` content-matches only non-resident LTM rows (``~resident``),
+    pulling the best match into MTM without modifying ``weight``.
+    ``remember`` and ``forget`` only adjust activity/weight on already-resident
+    MTM rows.
+    """
+    match, eligible, index, weight, resident, proposed, remote_row, available = memory_candidates(
+        query, bank, memory)
+    if recall is None:
+        recall = torch.zeros_like(remember)
+    resident, pull = commit_recall(resident, proposed, available, recall)
     # remember / forget: MTM-only activity/weight modifiers over resident rows.
     distance = (query.float().square().sum(-1, keepdim=True) - match).clamp_min(0)
     gain = torch.exp(-distance)
