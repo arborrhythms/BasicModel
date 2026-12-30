@@ -598,7 +598,25 @@ SYSTEM1_STAGES = tuple('s1_' + name for name in (
     'boundary', 'conjunction'))
 
 
-def system1_case(stage, x, y, variant, cast):
+ACTIVATE_DELAYS = (0, 1, 2, 3, 4)
+STORE_RECALL_TRAIN_DELAYS = (5, 6, 7, 8, 9)
+STORE_RECALL_TEST_DELAYS = (8, 9)
+
+
+def _distractor_turns(a, x, u, y, variant, delay):
+    """Render ``delay`` silent distractor turns inside the episode's field half."""
+    others = sorted(name for name in world_entities() if name != a)
+    half = (x // 16) * 16
+    turns = []
+    for k in range(delay):
+        other = others[(variant + k) % len(others)]
+        ox = half + ((u - half + 1 + 2 * k) % 12)
+        oy = 6 + ((y - 6 + 2 * (k + 1)) % 20)
+        turns.append(dict(text='', scene=entity_scene(other, (ox, oy))))
+    return tuple(turns)
+
+
+def system1_case(stage, x, y, variant, cast, *, delay=None):
     """Render a sensory fact; compute its target from the observed support.
 
     The anchor identifies an episode even when its task field is empty or
@@ -620,13 +638,15 @@ def system1_case(stage, x, y, variant, cast):
     p, q = {(u, y)}, {(u + 1, y)}
     anchor = turn('', {(x, 4)})
     if op == 'activate':
-        return Example(stage, eturn(a, entity_scene(a, (u, y))), a,
-                       context=(eturn(a, entity_scene(a, (u, y))),
-                                eturn(b, entity_scene(b, (u + 1, y + 2)))))
-    if op == 'store_remember':
+        d = (variant % len(ACTIVATE_DELAYS)) if delay is None else int(delay)
         return Example(stage, eturn('', entity_scene(a, (u, y))), a,
                        context=(eturn(a, entity_scene(a, (u, y))),
-                                eturn('', entity_scene(b, (u + 1, y + 2)))))
+                                *_distractor_turns(a, x, u, y, variant, d)))
+    if op == 'store_remember':
+        d = STORE_RECALL_TEST_DELAYS[variant % len(STORE_RECALL_TEST_DELAYS)] if delay is None else int(delay)
+        return Example(stage, eturn('', entity_scene(a, (u, y))), a,
+                       context=(eturn(a, entity_scene(a, (u, y))),
+                                *_distractor_turns(a, x, u, y, variant, d)))
     if op == 'conceptualize':
         label = a if variant % 2 == 0 else b
         form = entity_scene(label, (u, y))
@@ -711,5 +731,15 @@ def system1_examples(stage, split, seed, count):
     start = 0 if split == 'train' else 16
     locations = [(x, y) for x in range(start, start + 16) for y in range(6, 28)]
     rng.shuffle(locations)
-    return [system1_case(stage, x, y, i, WORLD_PAIRS[i % len(WORLD_PAIRS)])
+    def _delay_for(i):
+        if stage == 's1_activate':
+            if split == 'train':
+                return ACTIVATE_DELAYS[(i * len(ACTIVATE_DELAYS)) // count]
+            return ACTIVATE_DELAYS[i % len(ACTIVATE_DELAYS)]
+        if stage == 's1_store_remember':
+            if split == 'train':
+                return STORE_RECALL_TRAIN_DELAYS[(i * len(STORE_RECALL_TRAIN_DELAYS)) // count]
+            return STORE_RECALL_TEST_DELAYS[i % len(STORE_RECALL_TEST_DELAYS)]
+        return None
+    return [system1_case(stage, x, y, i, WORLD_PAIRS[i % len(WORLD_PAIRS)], delay=_delay_for(i))
             for i, (x, y) in enumerate(locations[:count])]

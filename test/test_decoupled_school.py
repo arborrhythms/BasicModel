@@ -911,6 +911,30 @@ def test_world_entities_persist_across_splits_and_stages(tmp_path):
         assert len(seen[name]) == 1, (name, seen[name])
 
 
+def test_progressive_delay_curriculum_spans_stm_horizon(tmp_path):
+    from data import read_conversations
+    activate = Assessment.emit_stage_xml('s1_activate', tmp_path/'activate', count=20)
+    act_train = read_conversations(activate['train'])
+    act_test = read_conversations(activate['test'])
+    act_train_lens = [len(ep) for ep in act_train]
+    assert act_train_lens == sorted(act_train_lens)
+    assert set(act_train_lens) == {2, 3, 4, 5, 6}
+    assert set(len(ep) for ep in act_test) == {2, 3, 4, 5, 6}
+    for ep in (*act_train, *act_test):
+        assert ep[-1]['text'] == '' and ep[-1].get('scene')
+
+    store_recall = Assessment.emit_stage_xml('s1_store_remember', tmp_path/'store_recall', count=20)
+    sr_train = read_conversations(store_recall['train'])
+    sr_test = read_conversations(store_recall['test'])
+    sr_train_lens = [len(ep) for ep in sr_train]
+    assert sr_train_lens == sorted(sr_train_lens)
+    assert set(sr_train_lens) == {7, 8, 9, 10, 11}
+    assert all(len(ep) >= 10 for ep in sr_test)
+    assert set(len(ep) for ep in sr_test) == {10, 11}
+    for ep in (*sr_train, *sr_test):
+        assert ep[-1]['text'] == '' and ep[-1].get('scene')
+
+
 
 def test_school_rehearsal_reuses_native_scan_layout(tmp_path, monkeypatch):
     import ImagePercepts
@@ -984,13 +1008,21 @@ def test_school_rehearsal_reuses_native_scan_layout(tmp_path, monkeypatch):
         model.configure_stage(str(config))
         optimizer = model.getOptimizer()
         receipts = []
-        for _ in range(2):
+        epoch1_builds = None
+        epoch1_hashes = None
+        for epoch in range(2):
             previous = len(receipts)
             model.runEpoch(optimizer=optimizer, batchSize=width, split='train')
             receipts = sorted(layouts.glob('*.json'))
             assert len(receipts) >= previous + 2
-            assert len(builds) == 1
-            assert len({p.stem.split('-')[1] for p in receipts}) == 1
+            hashes = {p.stem.split('-')[1] for p in receipts}
+            if epoch == 0:
+                assert 1 <= len(builds) < len(receipts)
+                epoch1_builds = len(builds)
+                epoch1_hashes = hashes
+            else:
+                assert len(builds) == epoch1_builds
+                assert hashes == epoch1_hashes
         assert len(shapes) > 1
     finally:
         model.End()
