@@ -17737,11 +17737,17 @@ class ConceptualSpace(Space):
             higher = WorldReceipts(learning, valid, altered_rows(tick))
         if tick.motor is not None:
             from MotorDescent import route, descend
-            source, rows, valid = route(tick)
+            # Two readings of one graph. A motor request must never become
+            # the next look's sensory prediction (or vice versa).
+            command, rows, valid = route(tick)
+            source = torch.cat((source, command), 2)
         down, = Salience.imagine(self, (source,),
                                  previous=(None if prior is None else prior.transpose(0, 1),),
                                  replay=True, learning=higher, held=tick.held, original=before.current)
-        motor = None if tick.motor is None else descend(tick, down, rows, valid)
+        motor = None
+        if tick.motor is not None:
+            down, response = down.split(1, 2)
+            motor = descend(tick, response, rows, valid)
         return tick._replace(down=down, learning=learning, motor=motor)
 
 

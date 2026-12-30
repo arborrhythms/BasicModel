@@ -24191,9 +24191,7 @@ class BasicModel(BaseModel):
             # A concept is dated by the pump that attended it.
             when = band(leaf_when, ParseFrontier.WHEN) if now is None else now
             codes = self._concept_owner().similarity_codebook.lookup_rows(peak.row.clamp_min(0), streams=True)
-            from GraphPump import located_value
-            value = located_value(codes, where, when, self.symbolSpace.ltm_store.when_start, concept_dim)
-            return value, where[:, :WHERE_WIRES], when
+            return codes, where[:, :WHERE_WIRES], when, self.symbolSpace.ltm_store.when_start, concept_dim
 
         def direct_leaf(leaf, rows, current_stm, lang):
             from Memory import ParseFrontier

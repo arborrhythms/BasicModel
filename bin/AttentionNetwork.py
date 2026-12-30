@@ -911,6 +911,9 @@ def install(model):
             projection[:, layout['stroke']] = stroke[:, None]
             net.first.bias.copy_(-2 * (words + pending + stroke + 2))
     model.attention.network = net
+    if getattr(net, 'cortex', None) is not None:
+        net.downward.registry = model.where_registry
+        net.downward.when_start = model.symbolSpace.ltm_store.when_start
     if net.sigma_pi_critic and getattr(model, 'ltm', None) is not None:
         # Install columns before checkpoint import, even for evaluation.
         from IdentityCredit import configure

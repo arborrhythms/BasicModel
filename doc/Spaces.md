@@ -627,6 +627,12 @@ for dim 3."
   y and z of one or more, one after another along y ("If intensities are
   situated in 3-space, percepts and concepts based on that will happen
   without need for management").
+- **Motor locations** follow `proprioception` in `WhereRegistry`. The box
+  shares stroke positions between text and intensity output. It reserves
+  four byte positions per canvas column and enough planes for the scene.
+  The operation addresses follow the last motor plane. Earlier intervals,
+  box origins and encoding periods stay fixed. Conditioning translates a
+  stroke to its scene coordinate only when the environment reads it.
 - **The blind spot.** No intensity lies on either axis, so a feeling is
   never at the place of a letter or of the model's own ("The human mind
   solves this by creating a blind spot of feeling in the brain, so that

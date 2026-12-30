@@ -58,6 +58,8 @@ class WhereRegistry:
                     raise ValueError(f'where ranges {a!r} and {b!r} share a place')
         self.slices = MappingProxyType(slices)
         self.boxes = MappingProxyType(boxes)
+        self.motor_box = boxes.get('motor')
+        self.scene_depth = boxes['scene'][1][2] if 'scene' in boxes else 1
         self.capacity = end
         from architecture import POINT_WIRES
         from Spaces import WhereEncoding
@@ -231,6 +233,17 @@ class WhereRegistry:
         shifted = torch.stack((start.to(torch.int64) + lo, stop.to(torch.int64) + lo), -1)
         return self.span_band(torch.where(valid[..., None], shifted, -1))
 
+    def is_motor(self, wires):
+        """Point containment without a box-table input to the recurrent scan."""
+        from architecture import WHERE_AXES, AXIS_WIRES
+        if self.motor_box is None:
+            return torch.zeros_like(wires[..., 0], dtype=torch.bool)
+        (x0, y0, z0), (w, h, d) = self.motor_box
+        axes = wires[..., :WHERE_AXES * AXIS_WIRES].unflatten(-1, (WHERE_AXES, AXIS_WIRES))
+        x, y, z = self.encoding.decode_index(axes.float()).unbind(-1)
+        return ((x >= x0) & (x < x0+w) & (y >= y0) & (y < y0+h)
+                & (z >= z0) & (z < z0+d))
+
     def decode(self, wires):
         """The start address of each row of ``POINT_WIRES`` or 2-place
         ``WHERE_WIRES`` wires (``-1`` for a place in no range)."""
@@ -275,7 +288,7 @@ class WhereRegistry:
         """Return ``[count, axes]`` subjective ``+z`` coordinates for operations.
 
         Operations sit along ``(0, 0, z_ops + i)`` on the subjective ``+z``
-        axis beyond ``'proprioception'``, the last of the model's own ranges,
+        axis beyond ``'motor'``, the last of the model's own ranges,
         so every operation gets a unique ``.where`` code.
         """
         n = max(0, int(count))
@@ -379,14 +392,21 @@ def install_where_registry(model):
     from Proprioception import SEATS
     shape, origin = line_on_z(max(SEATS, getattr(model._concept_owner(), 'proprioceptive_rows', 0)), origin[2] + count)
     ranges.append(('proprioception', shape, origin))
+    # One action page, shared by words and intensity strokes. Reserve four
+    # byte starts per canvas column and enough planes for the spatial effector.
+    slots = max(32, 4 * conceptual, prod(numeric))
+    width, height, depth = declared + (1,) * (3 - len(declared)) if declared else (slots, 1, 1)
+    area = width * height
+    planes = max(depth, (slots + area - 1) // area)
+    ranges.append(('motor', (width, height, planes), (0, 0, origin[2] + shape[2])))
     registry = WhereRegistry(ranges)
     # Old episodes also carry encoded places. Keep the original periods even
     # though MTM and LTM no longer consume rows in the spatial grid.
     owner = model._concept_owner()
     durable = model.symbolSpace.ltm_store
-    registry.encoding.set_capacity(registry.capacity + owner.mtm.capacity +
+    registry.encoding.set_capacity(registry.slices['motor'][0] + owner.mtm.capacity +
                                    (durable.capacity if durable is not None else 0))
-    own_origin, own_shape = registry.boxes['proprioception']
+    own_origin, own_shape = registry.boxes['motor']
     registry.operations_origin = (0, 0, int(own_origin[2]) + int(own_shape[2]))
     registry.grid  # Built here, so a captured reader meets a plain attribute.
     parts.where_offset = registry.slices['parts'][0]

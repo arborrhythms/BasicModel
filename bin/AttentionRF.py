@@ -404,6 +404,12 @@ class SummitHeads(Downward):
         bank = torch.cat(basis, 0)
         scale = torch.cat([m.expand(*order.shape, len(codes))
                            for m, codes in zip(mix.split(1, -1), basis, strict=True)], -1)
+        # Route before reducing H so a motor head cannot narrow the world.
+        from architecture import WHERE_WIRES
+        end = getattr(self, 'when_start', None)
+        if end is not None and end >= WHERE_WIRES:
+            motor = self.registry.is_motor(idea[..., end-WHERE_WIRES:end])
+            scale = scale.masked_fill(motor[..., None], 0.)
         scores = (idea @ bank.T) * scale
         return torch.stack((scores.relu(), (-scores).relu()), -1).clamp_max(1.)
 

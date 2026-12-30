@@ -3071,8 +3071,8 @@ class Attends:
         self.look_credit = None
         reg = getattr(bank, 'registry', None)
         ranges = getattr(reg, '_ranges', None)
-        if reg is not None and ranges is not None and 'text' in ranges:
-            t0, t1 = ranges['text']
+        if reg is not None and ranges is not None and 'motor' in ranges:
+            t0, t1 = ranges['motor']
             motor_text_grid = reg.band(torch.arange(t0, t1, device=reg.grid.device)).detach().to(device=own.device)
         else:
             motor_text_grid = None

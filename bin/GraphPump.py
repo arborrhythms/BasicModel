@@ -589,6 +589,17 @@ class WorldReceipts:
 
     def append(self, receipt):
         space, order, (rows, error, ids, inputs, cols, logs, saved, pools) = receipt
+        # Only the world reading owns prediction credit. The motor reading
+        # already settles through the accepted junctions.
+        if error.size(2) > 1:
+            error, logs = error.narrow(2, 0, 1), logs.narrow(2, 0, 1)
+            inputs = (tuple(x.narrow(2, 0, 1) for x in inputs) if isinstance(inputs, tuple)
+                      else inputs.narrow(2, 0, 1))
+            saved = ((saved[0], saved[1].narrow(2, 0, 1)) if isinstance(saved, tuple)
+                     else saved.narrow(2, 0, 1))
+            pools = tuple(None if field is None else
+                          tuple(x.narrow(1, 0, 1) for x in field) if isinstance(field, tuple)
+                          else field.narrow(1, 0, 1) for field in pools)
         keep = self.valid[None, :, None, None]
         sigma_keep = keep
         if self.altered is not None:
@@ -950,17 +961,21 @@ def propose(reader, ascent, peak, tree, coordinates, now=None):
             stamp = torch.nn.functional.pad(torch.where(scoped[..., None], stamps, 0.), (0, 0, 1, 0)).amax(1)
         else:
             stamp = stamps[s.stream, place].clamp_min(0)
-    codes, where, when = coordinates(peak, tree) if now is None else coordinates(peak, tree, now)
+    # Test the whole point before adding occurrence coordinates. A valid
+    # location on its own must not hide an empty codebook lookup.
+    codes, where, when, when_start, width = (coordinates(peak, tree) if now is None
+                                            else coordinates(peak, tree, now))
     bank_codes = getattr(s.bank, 'codes', None)
     if bank_codes is not None and bank_codes.size(0) > 0 and bank_codes.size(-1) <= codes.size(-1):
-        w_native = bank_codes.size(-1)
-        missing = ~codes[:, :w_native].ne(0).any(-1, keepdim=True)
+        missing = ~codes.ne(0).any(-1, keepdim=True)
         strength = sensory[..., 0] if sensory.ndim == 3 else sensory
         best_val, best_idx = strength.max(0)
         best_idx = best_idx.clamp(0, bank_codes.size(0) - 1)
         fill = missing & (best_val > 0)[:, None]
         native = bank_codes.index_select(0, best_idx).to(codes)
-        codes = torch.cat((torch.where(fill, native, codes[:, :w_native]), codes[:, w_native:]), -1)
+        native = torch.nn.functional.pad(native, (0, codes.size(-1) - native.size(-1)))
+        codes = torch.where(fill, native, codes)
+    codes = located_value(codes, where, when, when_start, width)
     return Leaf(peak, codes, where, when, ids, activity, stamp)
 
 
