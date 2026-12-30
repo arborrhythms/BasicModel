@@ -118,7 +118,7 @@ class Animal:
     @torch.no_grad()
     def present(self, stimuli, *, learn=False, origin=(16, 16)):
         """Present one stimulus to every lane, or a stimulus to each, and
-        return each lane's strongest actual stroke: its strength, its native
+        return each lane's strongest actual stroke: its strength, its scene
         address, and the unit move it is from ``origin`` (the animal's own
         place, one or a lane each): up, down, left, right, or none.
         """
@@ -150,7 +150,10 @@ class Animal:
         registry = model.where_registry
         address = registry.decode(motor.wires[torch.arange(B, device=slot.device), slot])
         lo, hi = registry.slices['scene']
-        inside = issued & (address >= lo) & (address < hi)
+        # Only the environment converts effector coordinates to scene addresses.
+        offset = address - registry.slices['motor'][0]
+        inside = issued & (offset >= 0) & (offset < hi - lo)
+        address = torch.where(inside, offset + lo, -1)
         place = registry.place(address.clamp(lo, hi-1))
         x0, y0, _ = registry.boxes['scene'][0]
         origin = torch.as_tensor(origin, device=place.device).expand(B, 2)

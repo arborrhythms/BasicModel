@@ -820,7 +820,7 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     # Finish the address reduction before allocating the occurrence x byte
     # page. Keep the two draws in their original order.
     # The .where wires against the grid; a reading with no wires has no place.
-    t0, t1 = registry._ranges['text']
+    t0, t1 = registry._ranges['motor' if is_motor else 'text']
     grid = registry.grid.detach().to(value.device).float()
     wires = field.wires.to(device=value.device, dtype=torch.float32, non_blocking=True)
     tiled = bool(getattr(model, 'rounds_per_commit', 0) or getattr(model, 'no_backprop', False))
@@ -945,7 +945,9 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     where_indices = ps._radix_where_indices
     if where_indices and where_indices[0] >= radix.dim:
         # A byte pasted at a place is at that place: the grid's row there.
-        pt = grid[t0:t0 + span]
+        # The paste page includes spelling overflow and a sentinel. They
+        # have no addresses in this box, even if another box follows it.
+        pt = F.pad(grid[t0:t0 + min(span, A)], (0, 0, 0, max(0, span - A)))
         where_band = torch.cat((pt, pt), -1) if len(where_indices) == 2 * pt.shape[-1] else pt
         code[..., where_indices] = (where_band * amounts.sum(-1)[..., None]).to(code)
     if when is not None:
@@ -1022,7 +1024,7 @@ def reverse(model, sub, field, *, _core_fn=None):
     spelled_t = row_table(basic, 'spell_rows', spelled_raw, dev)
     table = table.to(dev)
     P = len(spelled_raw)
-    t0, t1 = registry._ranges['text']
+    t0, t1 = registry._ranges['motor' if is_motor else 'text']
     rand_what = torch.rand((B, E, P), device=dev) if P else None
     rand_where = torch.rand((B, E, t1 - t0), device=dev)
     motor_activity = getattr(field, 'motor_activity', None) if is_motor else None

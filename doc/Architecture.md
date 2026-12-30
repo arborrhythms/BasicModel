@@ -34,6 +34,10 @@ rule across representation, prediction, thinking and output are in
 Sensory Cortex and Motor Cortex meet the graph at order zero.
 Attention Cortex reads the graph at Summit. The paired temporal
 `CognitiveState` holds the live activations shared across the three cortices.
+An attention head addresses input or action through its `.where` band.
+The `motor` box is disjoint from text, numeric and scene input. A motor
+request follows the same graph descent as other requests. At sentence
+close, `MotorCortex.decode` resolves the returned points against basic percepts.
 Summit issues intent. Only the returned Descent can commit a stroke.
 See the [motor and WFF specification](plans/2026-12-29-descent-motor-cortex-and-wff-unroll.md).
 

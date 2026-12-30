@@ -452,13 +452,16 @@ class MotorNetwork(nn.Module):
         boxes = registry._box_table(address.device)
         index = (address[:, None] >= boxes[:, 0]).sum(1).sub(1).clamp_min(0)
         origin, shape = boxes[index, 1:].chunk(2, -1)
-        extent = shape - 1
+        # Extra text cursor planes are outside the spatial effector.
+        width, height, depth = shape.unbind(-1)
+        extent = torch.stack((width, height, depth.clamp_max(registry.scene_depth)), -1) - 1
         signal = displacement.reshape(-1, 2, WHERE_AXES, AXIS_WIRES)
         command = signal.mean((1, 3))
         noise = torch.randn_like(command) if explore else torch.zeros_like(command)
         delta = ((command + noise).tanh() * extent).round().long()
         target = (registry.place(address) + delta).maximum(origin).minimum(origin + extent)
-        valid = (address >= 0) & where.ne(0).any(-1)
+        lo, hi = registry._ranges['motor']
+        valid = (address >= lo) & (address < hi)
         moved = registry.band(registry.address(target)).to(where)
         score = noise * (extent > 0) * valid[:, None] / (2 * AXIS_WIRES)
         score = score[:, None, :, None].expand_as(signal).reshape_as(displacement)

@@ -77,11 +77,25 @@ def test_live_walk_commits_motor_output_after_one_sensory_descent(tmp_path, monk
             return choose(f, legal, torch.zeros_like(idle), available, opened, push_open,
                           looks, pushes, trees, reverses, act, 0., *options, **named)
         monkeypatch.setattr(Attention, 'stage_choices', forced)
+        # The forced act needs an effector address as well as pressure.
+        # Keep the actual acquired point, changing only its destination.
+        issue = GraphPump.motor_intent
+        def address(reader, inputs, *args, **kwargs):
+            if events.count('choose') == 3:
+                state = inputs.state
+                end = model.symbolSpace.ltm_store.when_start
+                where = model.where_registry.encode('motor', torch.tensor([0]))
+                bank = state.focus_bank.clone()
+                bank.flatten(0, 1)[state._index(0), 0, end-where.size(-1):end] = where
+                inputs = inputs._replace(state=state._replace(focus_bank=bank))
+            return issue(reader, inputs, *args, **kwargs)
+        monkeypatch.setattr(GraphPump, 'motor_intent', address)
         def wrap(module, name, event):
             original = getattr(module, name)
             def observe(*args, **kwargs):
                 if event == 'down':
-                    assert len(args[1]) == 1 and args[1][0].size(2) == 1
+                    # One traversal with isolated world and motor readings.
+                    assert len(args[1]) == 1 and args[1][0].size(2) == 2
                 events.append(event)
                 return original(*args, **kwargs)
             monkeypatch.setattr(module, name, observe)

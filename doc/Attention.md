@@ -4,6 +4,15 @@ Sensory Cortex and Attention Cortex are graph computations at opposite ends
 of the stable graph. Motor Cortex operates beside Sensory Cortex at
 order zero. CognitiveState holds the history shared across the three cortices.
 
+Head routing precedes pooling. A `.where` in the `motor` box contributes
+no sensory request. The first motor-addressed head supplies the action
+and destination, even when an earlier head is reading input. An unlocated
+internal thought can use the actuator's motor cursor. A located input
+cannot acquire that cursor through lexical or delayed articulation.
+The world and motor requests occupy separate readings of one
+`Salience.imagine` call. Only the world reading returns to sensory
+selection and prediction learning.
+
 Summit selects the focus, act gate, cursor displacement and pressure.
 The intent travels with `GraphPump.Descent`. Grammar inversion and the
 Σ/Π reverse pass supply the ordered motor responses. Motor Cortex commits

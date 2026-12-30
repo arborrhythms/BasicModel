@@ -18,10 +18,11 @@ def drive(model, state, tree, canvas=None, acting=True, *, compact=False):
     motor = model.outputSpace.motor_network
     basis = owner.similarity_codebook.lookup_rows(torch.arange(owner.nVectors), streams=True)
     s = NS(owner=owner, motor_network=motor, attention_network=net, has_act=True,
-           codebook_w=basis, motor_text_grid=model.where_registry.band(torch.arange(16)),
+           codebook_w=basis, motor_text_grid=model.where_registry.encode('motor', torch.arange(16)),
            bank=NS(row_ids=torch.arange(len(owner.basic_percepts.index))))
     from MotorDescent import basis as geometry
-    s.motor_basis, s.motor_norms, s.motor_orders = geometry(owner, basis)
+    from MotorCortex import vocabulary
+    s.motor_basis, s.motor_norms, s.motor_orders = geometry(owner, basis, vocabulary(owner, basis))
     reader = NS(model=model, _walk_state=s, _articulation=lambda inputs, live: None)
     yes = torch.ones(1, dtype=torch.bool)
     inputs = LookInputs(state, None, None, None)
@@ -288,3 +289,94 @@ def test_summit_motor_drive_wakes_up_at_small_lr():
         step_drive(0.0)
     decayed = mc(x).item()
     assert decayed < risen
+
+
+@torch.no_grad()
+def test_motor_registry_appends_without_moving_input_or_subjective_boxes(clause):
+    model, *_ = clause
+    reg = model.where_registry
+    # The legacy layout leaves the old STM and concept intervals vacant.
+    symbols = 4609 + max(int(space.stm.nodes) for space in model.conceptualSpaces) + model._concept_owner().nVectors
+    own = symbols + model._concept_owner().nVectors
+    from Proprioception import SEATS
+    count = max(SEATS, getattr(model._concept_owner(), 'proprioceptive_rows', 0))
+    assert dict(list(reg.slices.items())[:-1]) == {
+        'text': (0, 4096), 'numeric': (4096, 4096), 'scene': (4096, 4097),
+        'parts': (4097, 4353), 'wholes': (4353, 4609),
+        'symbols': (symbols, own), 'proprioception': (own, own + count)}
+    lo, hi = reg.slices['motor']
+    assert lo == reg.slices['proprioception'][1] and hi == reg.capacity
+    origin, shape = reg.boxes['motor']
+    assert origin[2] + shape[2] <= reg.operations_origin[2]
+    ids = torch.arange(lo, hi)
+    assert torch.equal(reg.address(reg.place(ids)), ids)
+    assert torch.equal(reg.decode(reg.band(ids)), ids)
+    assert reg.is_motor(reg.band(ids)).all()
+    assert not reg.is_motor(reg.band(torch.arange(lo))).any()
+
+
+def addressed_points(model, values, wires):
+    end = model.symbolSpace.ltm_store.when_start
+    points = values.clone()
+    points[..., end-wires.size(-1):end] = wires
+    return points
+
+
+@torch.no_grad()
+def test_input_heads_cannot_paint_and_motor_head_cannot_narrow(clause, monkeypatch):
+    from MotorCortex import motor_field
+    from Output import single_output
+    model, _, words, state, tree, events = clause
+    reg = model.where_registry
+    live = torch.ones(1, dtype=torch.bool)
+    ports = torch.tensor([reg.slices[name][0] for name in ('text', 'scene', 'motor')])
+    values = addressed_points(model, words, reg.band(ports))
+    for point in values[:2]:
+        sensory = state.advance(state.symbols, state.point(point[None], ~live)[:, None], live)
+        buffer, feedback, _ = drive(model, sensory, tree)
+        assert not buffer.painted[3].any() and not feedback.any()
+    heads = model.attention.network.downward
+    basis = (words,) * heads.orders
+    requests = heads.project_heads(values[None], torch.zeros(1, 3), basis)
+    assert requests[0, :2].any() and not requests[0, 2].any()
+    state = state.temporal(words.size(-1), heads=3)
+    mixed = state.advance(state.symbols, state.point(values[None], torch.zeros(1, 3)), live)
+    import Salience
+    imagine = Salience.imagine
+    readings = []
+    def observe(owner, requests, **options):
+        (down,) = imagine(owner, requests, **options)
+        readings.append(down.clone())
+        return (down,)
+    monkeypatch.setattr(Salience, 'imagine', observe)
+    drive(model, mixed, tree, acting=False)
+    events.clear()
+    buffer, _, _ = drive(model, mixed, tree)
+    quiet, active = readings
+    assert active.size(2) == 2 and active.select(2, 1).any()
+    assert torch.equal(quiet.select(2, 0), active.select(2, 0))
+    assert events[:4] == ['syntax', 'graph', 'returned', 'motor']
+    assert buffer.painted[3].tolist() == [1]
+    assert reg.decode(buffer.painted[2][:, 0]).tolist() == [ports[-1]]
+    field = motor_field(model, buffer.painted)
+    assert single_output(model, NS(grammar_trace=()), field).texts == ('Beryl',)
+
+
+@torch.no_grad()
+def test_motor_address_descends_to_native_intensity(clause):
+    from ImagePercepts import perceive_level
+    from MotorCortex import decode, motor_field, vocabulary
+    model, _, words, state, tree, events = clause
+    owner = model._concept_owner()
+    row = perceive_level(owner, .75)
+    point = vocabulary(owner, words)[[row]]
+    wires = model.where_registry.encode('motor', torch.tensor([3]))
+    point = addressed_points(model, point, wires)
+    live = torch.ones(1, dtype=torch.bool)
+    state = state.advance(state.symbols, state.point(point, ~live)[:, None], live)
+    buffer, _, _ = drive(model, state, tree)
+    assert events[:4] == ['syntax', 'graph', 'returned', 'motor']
+    assert buffer.painted[3].tolist() == [1]
+    torch.testing.assert_close(buffer.painted[2][:, 0], wires)
+    activity = decode(owner, motor_field(model, buffer.painted))
+    assert owner.basic_percepts.is_value(row) and activity[row, 0, 0] > 0
