@@ -23553,7 +23553,8 @@ class BasicModel(BaseModel):
                         mask=present & r_valid.any(-1),
                         category='reconstruction',
                     )
-                    if not torch.compiler.is_compiling() and (observation.get('_tensor_only') or bool(r_valid.any())):
+                    if (not torch.compiler.is_compiling() and not getattr(self, '_drop_brick_ltm', False)
+                            and (observation.get('_tensor_only') or bool(r_valid.any()))):
                         self._pending_direct_remembers = tuple(
                             t.detach() for t in remembered[:REM_VALID + 1])
                         if self.training and getattr(self.attention.network, 'sigma_pi_critic', False):

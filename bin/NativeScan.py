@@ -18,7 +18,10 @@ def _torch_port(x):
 
 def _from_mlx(mx, x):
     """Share packed arrays. A contiguous view can still start inside a buffer."""
-    packed = mx.contiguous(x)
+    return _export_packed(mx, mx.contiguous(x))
+
+
+def _export_packed(mx, packed):
     try:
         return torch.from_dlpack(packed)
     except ValueError as exc:
@@ -467,12 +470,13 @@ def _run_steps(mx, fn, state, fixed, count, valid, trace=None, prepare=None):
         raise ValueError("BASICMODEL_MLX_EVAL_EVERY must be >= 0")
     step_k = getattr(fn, "superstep_fn", None)
     k = getattr(fn, "superstep", 1)
+    state, fixed = tuple(state), tuple(fixed)
     i = 0
     next_eval = eval_every if eval_every else count + 1
     if step_k is not None and k > 1:
         while i + k <= count:
-            result = step_k(*state, *fixed)
-            state = result[:-1]
+            result = step_k(*(state + fixed))
+            state = tuple(result[:-1])
             valid = valid & result[-1]
             i += k
             if i >= next_eval and i < count:
@@ -484,8 +488,8 @@ def _run_steps(mx, fn, state, fixed, count, valid, trace=None, prepare=None):
                     prepare = None
                 next_eval += eval_every
     while i < count:
-        result = fn(*state, *fixed)
-        state = result[:-1]
+        result = fn(*(state + fixed))
+        state = tuple(result[:-1])
         valid = valid & result[-1]
         i += 1
         if i >= next_eval and i < count:
@@ -608,7 +612,86 @@ def _check_lowering(node, args, kwargs, result, convert, drift=None):
                                f"shapes={[tuple(t.shape) for t in tree_leaves(operands) if torch.is_tensor(t)]}")
 
 
-def compile_step(step, inputs, *, loop=None, round_methods=None, allow_superstep=True):
+def _share_index_work(graph):
+    """Share repeated, pure index and mask expressions in a functional tick.
+
+    Never coalesce floating arithmetic or output allocations. Bound the
+    reuse window so small shared indices don't extend large tensor lifetimes
+    across the scan. A write always ends a window.
+    """
+    pure = {'arange', 'eq', 'ne', 'lt', 'le', 'gt', 'ge', 'bitwise_and',
+            'bitwise_or', 'bitwise_not', 'clamp', 'clamp_min', 'clamp_max',
+            'remainder', 'add', 'sub', 'mul', 'where', 'index_select',
+            'gather', 'index', 'any', 'all', 'argmax', '_to_copy'}
+    seen = {}
+    removed = 0
+    for i, node in enumerate(list(graph.nodes)):
+        if i % 256 == 0:
+            seen.clear()
+        if node.op != 'call_function':
+            continue
+        schema = getattr(node.target, '_schema', None)
+        if schema is None or schema.is_mutable:
+            seen.clear()
+            continue
+        if schema.name.removeprefix('aten::') not in pure:
+            continue
+        value = node.meta.get('val')
+        if (not torch.is_tensor(value) or value.dtype not in (torch.bool, torch.int32, torch.int64)
+                or value.numel() > 1024 or graph.output_node() in node.users):
+            continue
+        # FX node names are unique, and repr distinguishes typed scalar
+        # literals (including signed zeros) in nested ATen arguments.
+        key = node.target, repr(node.args), repr(node.kwargs), value.dtype
+        prior = seen.setdefault(key, node)
+        if prior is not node:
+            node.replace_all_uses_with(prior)
+            graph.erase_node(node)
+            removed += 1
+    return removed
+
+
+class ScanPorts:
+    """Static map from the public carry to a functional step's changing ports.
+
+    A pass-through output needs no device publication. If the body reads
+    it, keep it as a fixed input. Only exact FX identity qualifies, never
+    a view, an equal-valued expression or an updated accumulator.
+    """
+    def __init__(self, body):
+        graph = body.graph
+        output = graph.output_node()
+        self.shared = _share_index_work(graph)
+        results, = output.args
+        ports = [node for node in graph.nodes if node.op == 'placeholder']
+        dynamic = tuple(i for i, result in enumerate(results) if result is not ports[i])
+        self.positions = {original: i for i, original in enumerate(dynamic)}
+        self.width = len(dynamic)
+        output.args = (tuple(results[i] for i in dynamic),)
+        fixed = []
+        for i, node in enumerate(ports):
+            if i in self.positions:
+                continue
+            if node.users:
+                fixed.append(i)
+            else:
+                graph.erase_node(node)
+        self.inputs = dynamic + tuple(fixed)
+        # Restore the carry-first calling convention without reordering ops.
+        first = next(n for n in graph.nodes if n.op != 'placeholder')
+        for i in self.inputs:
+            first.prepend(ports[i])
+        body.recompile()
+
+    def select(self, args):
+        return tuple(args[i] for i in self.inputs)
+
+    def publish(self, args, live, results):
+        outputs = iter(results)
+        return [next(outputs) if i in self.positions else args[i] for i in live]
+
+
+def compile_step(step, inputs, *, loop=None, round_methods=None, allow_superstep=True, compact=False):
     import mlx.core as mx
     from torch.fx.experimental.proxy_tensor import make_fx
 
@@ -771,6 +854,9 @@ def compile_step(step, inputs, *, loop=None, round_methods=None, allow_superstep
         return _CompiledStep(step_1, k, step_k)
 
     if loop is None:
+        if compact and not audit:
+            ports = ScanPorts(body)
+            return ports, compile_region(body, allow_superstep=allow_superstep)
         return compile_region(body, allow_superstep=allow_superstep)
     return ResidentStages(body, marker, compile_region, advance, loop.width)
 
@@ -1246,7 +1332,7 @@ class NativeRuntime:
         return [x[:sizes[i]] if i in sizes else x for i, x in zip(live, results, strict=True)]
 
     def _compile(self, body, args):
-        return compile_step(body, args)
+        return compile_step(body, args, compact=True)
 
     def _method(self, key, build, args):
         rebuild = key not in self.methods
@@ -1267,6 +1353,13 @@ class NativeRuntime:
         from BreakPacket import current
         device = args[0].device
         fn, rebuild = self._method(key, build, args)
+        ports = None
+        if isinstance(fn, tuple):
+            ports, fn = fn
+            original, requested = args, live
+            args = ports.select(args)
+            live = tuple(ports.positions[j] for j in requested if j in ports.positions)
+            width = ports.width
         args = tuple(_torch_port(x) for x in args)
         # MPS and MLX submit to distinct command queues. DLPack shares
         # storage, not command order. Synchronize once at the handoff.
@@ -1285,6 +1378,8 @@ class NativeRuntime:
             for x in args
         )
         state, fixed = arrays[:width], arrays[width:]
+        wrapped = time.perf_counter()
+        dispatch_cpu = time.thread_time()
         valid = mx.array(True)
         import DebugTrace
         trace = DebugTrace.timing
@@ -1295,11 +1390,17 @@ class NativeRuntime:
         if prepare is not None:
             packet.prepare_next = None
         state, valid = _run_steps(mx, fn, state, fixed, count, valid, trace, prepare)
-        live_arrays = tuple(state[j] for j in live)
+        submitted = time.perf_counter()
+        submit_cpu = time.thread_time() - dispatch_cpu
+        # Schedule packing with the final graph. Exporting a strided result
+        # after eval would otherwise submit a separate copy per port.
+        live_arrays = tuple(mx.contiguous(state[j]) for j in live)
+        del state, fixed, arrays
         if trace is not None:
             trace.sample(count)
             trace.mark("eval_begin")
         mx.eval(*live_arrays, valid)
+        evaluated = time.perf_counter()
         if trace is not None:
             trace.mark("eval_end")
         valid_t = _from_mlx(mx, valid)
@@ -1308,23 +1409,33 @@ class NativeRuntime:
         current().require(valid_t, "MLX scan assertion or index overflow")
         outputs = []
         for a in live_arrays:
-            t = _from_mlx(mx, a)
+            t = _export_packed(mx, a)
             outputs.append(t if t.device == device else t.to(device, non_blocking=True))
-        elapsed = time.perf_counter() - bound
+        if ports is not None:
+            outputs = ports.publish(original, requested, outputs)
+        exported = time.perf_counter()
+        elapsed = exported - bound
         self.last_call = {
             "rebuilt": rebuild,
             "prepare_s": bound - start,
             "execute_s": elapsed,
             "caller_execute_s": time.thread_time() - caller,
+            "wrap_s": wrapped - bound, "dispatch_s": submitted - wrapped,
+            "caller_submit_s": submit_cpu, "pack_eval_s": evaluated - submitted,
+            "export_s": exported - evaluated, "input_ports": len(args),
+            "output_ports": len(live), "carry_ports": width,
+            "shared_index_ops": ports.shared if ports is not None else 0,
+            "bypassed_outputs": 0 if ports is None else len(requested) - len(live),
             "ticks": count,
             "scan_ms": 1000 * elapsed / count,
             "mlx_peak_mib": mx.get_peak_memory() / 2**20,
         }
         # The allocators share the same physical pool, but cannot reuse
         # one another's cached buffers during publication.
-        del arrays, state, fixed
+        del live_arrays
         if not _keep_cache('MLX', keep):
             mx.clear_cache()
+        self.last_call["release_s"] = time.perf_counter() - exported
         return outputs
 
 
