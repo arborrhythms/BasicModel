@@ -160,11 +160,15 @@ def route(tick):
     bank = s.motor_basis
     with torch.autocast(bank.device.type, enabled=False):
         scores = 2 * (sequence.codes.float() @ bank.float().T) - s.motor_norms
-    same_order = (sequence.orders + 0.5).long()[..., None] == s.motor_orders
+    req_order = (sequence.orders + 0.5).long()[..., None]
+    same_order = req_order == s.motor_orders
+    occupied = s.motor_norms > 0
+    has_same = (same_order & occupied).any(-1, keepdim=True)
+    order_match = torch.where(has_same, same_order, s.motor_orders <= req_order)
     # An exact whole-code witness determines its own order even when
     # the attention head supplied a higher, estimated order.
-    exact = scores >= sequence.codes.float().square().sum(-1, keepdim=True)
-    allowed = (same_order | exact) & (s.motor_norms > 0)
+    exact = scores >= sequence.codes.float().square().sum(-1, keepdim=True) - 1.e-4
+    allowed = (order_match | exact) & occupied
     rows = scores.masked_fill(~allowed, -torch.inf).argmax(-1)
     valid = sequence.valid & allowed.gather(2, rows[..., None]).squeeze(-1)
     strength = torch.nn.functional.cosine_similarity(sequence.codes.float(), bank[rows].float(), dim=-1)

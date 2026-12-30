@@ -185,3 +185,37 @@ def test_clause_inverse_uses_shared_contraction_and_preserves_gradients():
     torch.testing.assert_close(result, witnesses)
     result.sum().backward()
     assert focus.grad.abs().sum() > 0 and weight.grad.abs().sum() > 0
+
+
+@torch.no_grad()
+def test_basis_populates_order_zero_forms_and_routes_when_higher_order_empty():
+    from types import SimpleNamespace
+    import MotorDescent
+
+    n_o0, n_o1, dim = 4, 2, 8
+    store = SimpleNamespace(_tensor_row_keys={})
+    owner = SimpleNamespace(
+        _concept_allocator=SimpleNamespace(layer=lambda _i: store, brought={}),
+        order_zero=SimpleNamespace(nOutput=n_o0),
+        _order_caps=lambda: (n_o0, n_o1),
+    )
+    zero_bank = torch.zeros(n_o0 + n_o1, dim)
+    forms = torch.tensor([[1., 0., 0., 0., 0., 0., 0., 0.],
+                          [0., 1., 0., 0., 0., 0., 0., 0.]])
+    bank, norms, orders = MotorDescent.basis(owner, zero_bank, forms)
+    assert int(((orders == 0) & (norms > 0)).sum()) == 2
+    assert int(((orders == 1) & (norms > 0)).sum()) == 0
+
+    # Continuous focus vector with order=1.0 falls back to occupied order-0 seat.
+    focus = torch.tensor([[[0.95, 0.05, 0., 0., 0., 0., 0., 0.]]])
+    seq = MotorDescent.Sequence(None, focus, torch.tensor([[True]]), torch.tensor([[1.0]]))
+    tick = SimpleNamespace(
+        motor=seq,
+        reader=SimpleNamespace(_walk_state=SimpleNamespace(
+            motor_basis=bank, motor_norms=norms, motor_orders=orders)),
+        source=torch.zeros(n_o0 + n_o1, 1, 1, 2),
+    )
+    routed, rows, valid = MotorDescent.route(tick)
+    assert bool(valid.all())
+    assert int(rows[0, 0]) == 0
+    assert float(routed[0, 0, 0, 0]) > 0.9

@@ -3207,9 +3207,10 @@ class Attends:
             self.surface = surface.observe(bank.row_ids, open_reading[1].values.detach(),
                                            examined, torch.full_like(self.present, -1, dtype=torch.long))
         points = None
-        if self.articulation is not None:
+        if self.articulation is not None or has_act:
             from MotorCortex import vocabulary
             points = vocabulary(owner, own)
+        if self.articulation is not None:
             from Articulation import Temporal
             response = getattr(model.outputSpace.motor_network, 'response', None)
             self.articulation = (self.articulation.bind(points, response)
