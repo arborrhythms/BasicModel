@@ -32,6 +32,7 @@ class Reverse(nn.Module):
     def __init__(self, dim):
         super().__init__()
         self.register_buffer('initial', torch.zeros(dim, WIDTH), persistent=False)
+        self.projection = nn.Parameter(torch.zeros(dim, WIDTH))
         self.calibration = nn.Parameter(torch.eye(WIDTH))
         self.context = nn.Parameter(torch.zeros(2, WIDTH))
         self.bias = nn.Parameter(torch.zeros(WIDTH))
@@ -68,12 +69,13 @@ class Reverse(nn.Module):
         # independent inputs of the bottom inverse. No order-occupancy test.
         evidence = bottom.squeeze(2).mean(0)
         with torch.autocast(codes.device.type, enabled=False):
-            latent = codes.float() @ self.initial.float() + (evidence.float() @ self.context.float())[:, None]
+            weights = self.initial.float() + self.projection.float()
+            latent = codes.float() @ weights + (evidence.float() @ self.context.float())[:, None]
             return latent @ self.calibration.float().T + self.bias.float()
 
     @torch.no_grad()
-    def teach(self, session, canvas, answers, active, registry):
-        """Local normalized delta rule on emitted strokes only, after scoring."""
+    def teach(self, session, canvas, answers, active, registry, *, codes=None, evidence=None):
+        """Local normalized delta rule from desired outputs on strokes and focus."""
         raw, power, _, count = canvas
         action = unpack(raw)
         text = [isinstance(a, str) for a in answers]
@@ -82,9 +84,11 @@ class Reverse(nn.Module):
         targets = [list(a.ljust(width, b'\0')) for a in encoded]
         scalar = [isinstance(a, (float, int)) for a in answers]
         values = [a if s else 0. for s, a in zip(scalar, answers)]
+        text_mask = count.new_tensor(text, dtype=torch.bool)
+        scalar_mask = count.new_tensor(scalar, dtype=torch.bool)
         fired = (power[..., 0] > 0) & active[:, None]
-        words = fired & count.new_tensor(text, dtype=torch.bool)[:, None]
-        numbers = fired & count.new_tensor(scalar, dtype=torch.bool)[:, None]
+        words = fired & text_mask[:, None]
+        numbers = fired & scalar_mask[:, None]
         error = torch.zeros_like(raw)
         delta = unpack(error)
         # Content credit follows the stamp's own byte interval. Only the
@@ -111,7 +115,35 @@ class Reverse(nn.Module):
         # not retune every other spelling in proportion to that distance.
         error = error.float().clamp(-1., 1.) / (words | numbers).float().sum().clamp_min(1.)
         signal = raw.float() / raw.float().square().sum(-1, keepdim=True).clamp_min(1.)
-        session.answer(self.bias, error.sum((0, 1)))
+        bias_err = error.sum((0, 1))
+        unfired = active & ~fired.any(1) & (text_mask | scalar_mask)
+        if codes is not None or evidence is not None:
+            lane_err = error.sum(1)
+            if bool(unfired.any()):
+                unfired_err = raw.new_zeros(len(raw), WIDTH, dtype=torch.float32)
+                ud = unpack(unfired_err)
+                u_text = unfired & text_mask
+                u_num = unfired & scalar_mask
+                t0 = raw.new_tensor(targets, dtype=torch.float32)[:, :WORD]
+                ud.text_raw.copy_((t0 - action.text_raw[:, 0].float()) * u_text[:, None])
+                origin_text = registry.band(torch.full((len(raw),), lo, dtype=torch.long, device=raw.device)).float()
+                ud.text_where.copy_((origin_text - action.text_where[:, 0].float()) * u_text[:, None])
+                ud.intensity_raw.copy_((raw.new_tensor(values, dtype=torch.float32)[:, None]
+                                        - action.intensity_raw[:, 0].float()) * u_num[:, None])
+                if scene is not None:
+                    origin_scene = registry.band(torch.full((len(raw),), scene[0], dtype=torch.long, device=raw.device)).float()
+                    ud.intensity_where.copy_((origin_scene - action.intensity_where[:, 0].float()) * u_num[:, None])
+                denom = ((words | numbers).any(1) | unfired).float().sum().clamp_min(1.)
+                unfired_err = unfired_err.clamp(-1., 1.) / denom
+                lane_err = lane_err + unfired_err
+                bias_err = bias_err + unfired_err.sum(0)
+            if codes is not None:
+                norm_codes = codes.float() / codes.float().square().sum(-1, keepdim=True).clamp_min(1.)
+                session.answer(self.projection, norm_codes.T @ lane_err)
+            if evidence is not None:
+                norm_ev = evidence.float() / evidence.float().square().sum(-1, keepdim=True).clamp_min(1.)
+                session.answer(self.context, norm_ev.T @ lane_err)
+        session.answer(self.bias, bias_err)
         session.answer(self.calibration, error.flatten(0, 1).float().T @ signal.flatten(0, 1))
 
 

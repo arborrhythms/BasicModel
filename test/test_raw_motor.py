@@ -128,3 +128,35 @@ def test_local_credit_updates_only_issued_actions(clause, monkeypatch):
     session.clear()
     reverse.teach(session, buffer.painted, [.75], yes, model.where_registry)
     assert unpack(session.changes[reverse.bias]['A']).intensity_raw.item() > 0
+
+
+@torch.no_grad()
+def test_raw_motor_learns_desired_output_for_untranscribed_focus():
+    from LocalLearning import LocalTrainingStep
+    from RawMotor import Reverse, WIDTH
+    from WhereRegistry import WhereRegistry
+
+    dim = 16
+    reverse = Reverse(dim)
+    registry = WhereRegistry([('text', 16, (1, 0, 0)), ('scene', (4, 4), (1, 1, 1))])
+    codes = torch.rand(1, dim) + 0.1
+    evidence = torch.tensor([[0.8, 0.2]])
+    bottom = evidence[None, :, None, :].expand(4, 1, 1, 2)
+    before = unpack(reverse(codes[:, None], bottom)).text_raw[0, 0]
+
+    # Silent canvas (power == 0) with zero initial transcription buffer.
+    canvas = (torch.zeros(1, 2, WIDTH), torch.zeros(1, 2, 1),
+              torch.zeros(1, 2, 24), torch.zeros(1, dtype=torch.long))
+    yes = torch.ones(1, dtype=torch.bool)
+    session = LocalTrainingStep(0.05)
+    reverse.teach(session, canvas, ['Felix'], yes, registry, codes=codes, evidence=evidence)
+    resolved = session.resolve()
+    assert reverse.projection in resolved and reverse.context in resolved
+    assert not torch.equal(resolved[reverse.projection], reverse.projection)
+    assert not torch.equal(resolved[reverse.context], reverse.context)
+
+    reverse.projection.copy_(resolved[reverse.projection])
+    reverse.context.copy_(resolved[reverse.context])
+    reverse.bias.copy_(resolved[reverse.bias])
+    after = unpack(reverse(codes[:, None], bottom)).text_raw[0, 0]
+    assert (after[:5] > before[:5]).all()
