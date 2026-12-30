@@ -8,11 +8,17 @@ points of concentration in `focus[B,8,H,D+1]`. Each point pairs one complete
 idea with its order. Repeated ideas occupy distinct times. The value of a
 cached extension stays unchanged as its recency falls from 1 to 1/8.
 
-A live round writes slot zero and moves both histories one slot towards
-expiry. An inactive stream retains its history. Descent receives a single
+Each stream has one write count shared by the two banks. A live round
+writes the pair at `cursor % 8` and increments the count. An inactive
+stream keeps its count and contents. Logical delay τ maps to
+`(cursor - 1 - τ) % 8`. Delays at or beyond the count read as zero, so
+sentence rollover invalidates old history by resetting only the count.
+`trace` and `focus` expose newest-first views for callers. The pump gathers
+individual slots with `extension_at` and `points_at`, and orders the
+small attention summaries after reduction. Descent receives a single
 `[B,V,2]` field. Frozen graph weights make the seven earlier extensions
 reusable inside the brick. `activate(τ)` selects the saved pair before
-the shift, so it can refresh even the oldest slot without another projection.
+the write, so it can refresh even the oldest slot without another projection.
 
 Implicit acquisition supplies a point. Ordered WFF contraction combines
 left and right ideas before projection, so an unseated relation needs no

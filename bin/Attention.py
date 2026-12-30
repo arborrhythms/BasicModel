@@ -640,7 +640,7 @@ class Attention(nn.Module):
         # The pump has already read its active percept window. Only the
         # separate look network consumes the padded percept projection.
         encoded = net.encoding(cognitive, held_stack, include_percepts=False, leaf=leaf,
-                               temporal=summit is not None and cognitive.focus is not None)
+                               temporal=summit is not None and cognitive.focus_bank is not None)
         prepared = ()
         hidden = None
         if getattr(net, 'downward', None) is not None:
@@ -667,8 +667,8 @@ class Attention(nn.Module):
             if summit is not None:
                 field = net.encoding._geometry.take(inputs.current.transpose(0, 1))
                 previous = None
-                if inputs.state.focus is not None:
-                    ideas, orders = inputs.state.unpack_point(inputs.state.focus[:, 0])
+                if inputs.state.focus_bank is not None:
+                    ideas, orders = inputs.state.unpack_point(inputs.state.points_at())
                     previous = net.downward.encode(ideas, orders)
                 contact, emphasis, heads = net.downward.read(
                     hidden, field.transpose(0, 1), walk._downward_basis, previous=previous, separate=True,

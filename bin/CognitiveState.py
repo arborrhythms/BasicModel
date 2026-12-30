@@ -69,15 +69,17 @@ class CognitiveState(NamedTuple):
     # Round-local graph view. The sentence owns its storage.
     tree: Optional[TreeSymbols] = None
     # B,T,V,2 and B,T,H,D+1. Binding and proprioception rows are transient.
-    trace: Optional[torch.Tensor] = None
-    focus: Optional[torch.Tensor] = None
+    trace_bank: Optional[torch.Tensor] = None
+    focus_bank: Optional[torch.Tensor] = None
+    cursor: Optional[torch.Tensor] = None  # writes since reset; next slot modulo depth
 
     def temporal(self, dim, heads=1):
         """Allocate once, after the opening has attached its occurrence rows."""
         field = self.stored().symbols
         trace = field.new_zeros(len(field), TEMPORAL_DEPTH, *field.shape[1:])
         focus = field.new_zeros(len(field), TEMPORAL_DEPTH, heads, dim + 1, dtype=torch.float32)
-        return self._replace(trace=trace, focus=focus)
+        return self._replace(trace_bank=trace, focus_bank=focus,
+                             cursor=torch.zeros(len(field), dtype=torch.long, device=field.device))
 
     @staticmethod
     def point(idea, order):
@@ -88,66 +90,118 @@ class CognitiveState(NamedTuple):
         idea, order = point.split((point.size(-1) - 1, 1), -1)
         return idea, order.squeeze(-1)
 
+    def _index(self, tau):
+        lanes = torch.arange(len(self.cursor), device=self.cursor.device)
+        slot = (self.cursor + TEMPORAL_DEPTH - 1 - tau) % TEMPORAL_DEPTH
+        return lanes * TEMPORAL_DEPTH + slot
+
+    def _ordered(self, bank, fill=0.):
+        """Gather in logical order only for exports and small summaries."""
+        delays = torch.arange(TEMPORAL_DEPTH, device=self.cursor.device)
+        slots = (self.cursor[:, None] + TEMPORAL_DEPTH - 1 - delays) % TEMPORAL_DEPTH
+        lanes = torch.arange(len(self.cursor), device=self.cursor.device)
+        live = (self.cursor[:, None] > delays).reshape(*bank.shape[:2], *([1] * (bank.ndim - 2)))
+        return torch.where(live, bank[lanes[:, None], slots], fill)
+
+    @property
+    def trace(self):
+        return None if self.trace_bank is None else self._ordered(self.trace_bank)
+
+    @property
+    def focus(self):
+        return None if self.focus_bank is None else self._ordered(self.focus_bank)
+
+    def _read(self, bank, tau):
+        value = bank.flatten(0, 1).index_select(0, self._index(tau))
+        return torch.where((self.cursor > tau)[:, None, None], value, 0.)
+
+    def extension_at(self, tau=0):
+        return self._read(self.trace_bank, tau)
+
+    def points_at(self, tau=0):
+        return self._read(self.focus_bank, tau)
+
     def at_delay(self, tau):
-        """Gather a complete cached pair, with one address per stream."""
-        if isinstance(tau, int):
-            return self.trace[:, tau], self.focus[:, tau]
-        lanes = torch.arange(len(tau), device=tau.device)
-        return self.trace[lanes, tau], self.focus[lanes, tau]
+        """Gather one complete pair per stream, even across wraparound."""
+        return self.extension_at(tau), self.points_at(tau)
 
     def recency(self):
-        return 1. - torch.arange(TEMPORAL_DEPTH, device=self.trace.device,
-                                 dtype=self.trace.dtype) / TEMPORAL_DEPTH
+        return 1. - torch.arange(TEMPORAL_DEPTH, device=self.trace_bank.device,
+                                 dtype=self.trace_bank.dtype) / TEMPORAL_DEPTH
 
     def attention_features(self):
         """Four signals per delay for the 32 existing Summit inputs."""
-        ideas, orders = self.unpack_point(self.focus)
+        ideas, orders = self.unpack_point(self.focus_bank)
         strength = ideas.abs().amax(-1)
         level = torch.where(strength > 0, orders, 0.).amax(-1)
-        signals = torch.cat((self.trace.amax(2).float(), strength.amax(-1, keepdim=True),
+        signals = torch.cat((self.trace_bank.amax(2).float(), strength.amax(-1, keepdim=True),
                              level.unsqueeze(-1)), -1)
-        return (signals * self.recency()[None, :, None]).flatten(1)
+        return (self._ordered(signals) * self.recency()[None, :, None]).flatten(1)
 
     def storable(self, native):
         """A signed outward request cannot serve as a native identity role."""
-        idea, _ = self.unpack_point(self.focus[:, 0, 0])
+        idea, _ = self.unpack_point(self.points_at()[:, 0])
         live = idea.ne(0).any(-1)
         if native:
             return live & (idea.amin(-1) >= 0) & (idea.amax(-1) <= 1)
         return live
 
+    def has_focus(self):
+        ideas, _ = self.unpack_point(self.focus_bank.select(2, 0))
+        slots = torch.arange(TEMPORAL_DEPTH, device=self.cursor.device)
+        return (ideas.ne(0).any(-1) & (slots < self.cursor[:, None])).any(1)
+
     def nearest(self, cue):
-        ideas, _ = self.unpack_point(self.focus.select(2, 0))
+        ideas, _ = self.unpack_point(self.focus_bank.select(2, 0))
         live = ideas.ne(0).any(-1)
         score = (ideas * (2 * cue[:, None] - ideas)).sum(-1)
-        return score.masked_fill(~live, -torch.inf).argmax(1), live.any(1)
+        # Resolve equal matches newest first, regardless of physical position.
+        ordered = self._ordered(score.masked_fill(~live, -torch.inf), -torch.inf)
+        best, tau = ordered.max(1)
+        return tau, best > -torch.inf
 
     def advance(self, extension, points, active):
-        """One functional shift. No computation on descending history."""
-        def shift(old, entry):
-            moved = torch.cat((entry.to(old).unsqueeze(1), old[:, :-1]), 1)
-            return torch.where(active[:, None, None, None], moved, old)
-        return self._replace(trace=shift(self.trace, extension), focus=shift(self.focus, points))
+        """Write one paired slot per lane without shifting the other seven."""
+        cursor = self.cursor + active.long()
+        lanes = torch.arange(len(cursor), device=cursor.device)
+        index = lanes * TEMPORAL_DEPTH + self.cursor % TEMPORAL_DEPTH
+
+        def write(bank, entry):
+            flat = bank.flatten(0, 1)
+            value = torch.where(active[:, None, None], entry.to(bank), flat.index_select(0, index))
+            return flat.index_copy(0, index, value).view_as(bank)
+
+        return self._replace(cursor=cursor, trace_bank=write(self.trace_bank, extension),
+                             focus_bank=write(self.focus_bank, points))
 
     def activate(self, tau, active):
         extension, points = self.at_delay(tau)
         return self.advance(extension, points, active)._replace(
             symbols=torch.where(active[:, None, None], extension, self.symbols))
 
-    def recall(self, bank, memory, selected):
-        """Query one whole focus against nonresident LTM. Return a fresh point."""
-        from Memory import prime_memory, infer_order
-        cue, _ = self.unpack_point(self.focus[:, 0, 0])
-        off = torch.zeros_like(selected)
-        memory, row, hit = prime_memory(cue.detach(), bank, memory, off, off, recall=selected)
+    def prepare_recall(self, bank, memory):
+        """Compute the nonresident candidate from the same state as the chooser."""
+        from Memory import memory_candidates, infer_order
+        cue, _ = self.unpack_point(self.points_at()[:, 0])
+        _, _, _, weight, resident, proposed, row, available = memory_candidates(cue.detach(), bank, memory)
         value = bank[1][row]
-        return self.point(value, infer_order(value, bank[5])), hit, memory
+        return self.point(value, infer_order(value, bank[5])), weight, resident, proposed, available
+
+    @staticmethod
+    def commit_recall(candidate, selected):
+        from Memory import commit_recall
+        point, weight, resident, proposed, available = candidate
+        following, hit = commit_recall(resident, proposed, available, selected)
+        return point, hit, (weight, following)
+
+    def recall(self, bank, memory, selected):
+        return self.commit_recall(self.prepare_recall(bank, memory), selected)
 
     def contract(self, operator, pair, negate, weight=None):
         """Use the shared ordered WFF contraction with the newest argument on the right."""
         from WffFrontier import compose
-        right, ro = self.unpack_point(self.focus[:, 0, 0])
-        left, lo = self.unpack_point(self.focus[:, 1, 0])
+        right, ro = self.unpack_point(self.points_at()[:, 0])
+        left, lo = self.unpack_point(self.points_at(1)[:, 0])
         first = torch.where(pair[:, None], left, right)
         def rails(x):
             return torch.stack((x.relu(), (-x).relu()), -1)
@@ -449,8 +503,9 @@ class CognitiveState(NamedTuple):
             proprio_slots=self.proprio_slots,
             percept_slots=self.percept_slots,
             tree=None if self.tree is None else self.tree.detached(),
-            trace=None if self.trace is None else self.trace.detach(),
-            focus=None if self.focus is None else self.focus.detach(),
+            trace_bank=None if self.trace_bank is None else self.trace_bank.detach(),
+            focus_bank=None if self.focus_bank is None else self.focus_bank.detach(),
+            cursor=None if self.cursor is None else self.cursor.detach(),
         )
 
     def lit_symbols(self, owner) -> torch.Tensor:
