@@ -9,6 +9,15 @@ from architecture import WHERE_WIRES
 WORD = 32
 WIDTHS = (WORD, WHERE_WIRES, 1, WHERE_WIRES)
 WIDTH = sum(WIDTHS)
+BYTE_SCALE = 255.0
+
+
+def decode_bytes(text_raw):
+    return (text_raw * BYTE_SCALE).round().clamp(0, 255).long()
+
+
+def text_active(text_raw):
+    return text_raw.gt(0.5 / BYTE_SCALE)
 
 
 class Action(NamedTuple):
@@ -52,7 +61,7 @@ class Reverse(nn.Module):
             # Solve the small native transcription problem once, in double
             # precision on the host (MPS has no fp64 least-squares kernel).
             x = points.detach()[list(rows) + atoms].cpu().double()
-            y = table[:, :WORD].clamp_min(0).cpu().double()
+            y = table[:, :WORD].clamp_min(0).cpu().double() / BYTE_SCALE
             targets = x.new_zeros(len(x), WORD + 1)
             targets[:len(rows), :y.size(1)] = y
             if atoms:
@@ -94,13 +103,13 @@ class Reverse(nn.Module):
         # Content credit follows the stamp's own byte interval. Only the
         # final word may extend into an as-yet unwritten suffix.
         lo = registry._ranges['text'][0]
-        lengths = action.text_raw.gt(.5).sum(-1)
+        lengths = text_active(action.text_raw).sum(-1)
         start = lengths.cumsum(1) - lengths
         byte = torch.arange(WORD, device=raw.device)
         at = start[..., None] + byte
         last = torch.arange(raw.size(1), device=raw.device) == count[:, None] - 1
         used = (byte < lengths[..., None]) | last[..., None]
-        target = raw.new_tensor(targets)[:, None].expand(-1, raw.size(1), -1)
+        target = raw.new_tensor(targets)[:, None].expand(-1, raw.size(1), -1) / BYTE_SCALE
         target = torch.where((at < width) & used, target.gather(2, at.clamp_max(width-1)), 0.)
         delta.text_raw.copy_((target - action.text_raw) * words[..., None])
         delta.text_where.copy_((registry.band(start + lo) - action.text_where) * words[..., None])
@@ -124,7 +133,7 @@ class Reverse(nn.Module):
                 ud = unpack(unfired_err)
                 u_text = unfired & text_mask
                 u_num = unfired & scalar_mask
-                t0 = raw.new_tensor(targets, dtype=torch.float32)[:, :WORD]
+                t0 = raw.new_tensor(targets, dtype=torch.float32)[:, :WORD] / BYTE_SCALE
                 ud.text_raw.copy_((t0 - action.text_raw[:, 0].float()) * u_text[:, None])
                 origin_text = registry.band(torch.full((len(raw),), lo, dtype=torch.long, device=raw.device)).float()
                 ud.text_where.copy_((origin_text - action.text_where[:, 0].float()) * u_text[:, None])
@@ -153,7 +162,7 @@ def text_canvas(registry, field):
     power = field.motor_activity.transpose(0, 1).squeeze(1)
     lo, hi = registry._ranges['text']
     start = registry.decode(action.text_where) - lo
-    raw = action.text_raw.round().clamp(0, 255).long()
+    raw = decode_bytes(action.text_raw)
     batch = len(raw)
     at = start[..., None] + torch.arange(WORD, device=raw.device)
     valid = (raw != 0) & (start[..., None] >= 0) & (at < hi-lo)

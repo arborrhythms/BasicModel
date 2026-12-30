@@ -3226,9 +3226,9 @@ class Attends:
             reverse = owner.order_zero.raw_motor
             reverse.initialize(owner, points)
             if self.articulation is not None and not isinstance(self.articulation, Temporal):
-                from RawMotor import unpack
-                raw = unpack(self.articulation.values.float() @ reverse.initial.float()).text_raw
-                self.articulation = self.articulation._replace(raw=raw.round())
+                from RawMotor import decode_bytes, unpack
+                raw = decode_bytes(unpack(self.articulation.values.float() @ reverse.initial.float()).text_raw).to(self.articulation.values)
+                self.articulation = self.articulation._replace(raw=raw)
         if (bank.image_offset is not None and stream_plan is not None and stream_window is None
                 and not torch.is_grad_enabled() and model.no_backprop
                 and getattr(model.environment.packet, 'mlx_scan', None) is not None):

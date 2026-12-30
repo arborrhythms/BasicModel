@@ -63,6 +63,31 @@ SPARE = 2
 #: How many rows the model keeps for itself, a for and an against lane each.
 LATCH_ROWS = 16
 
+#: Persisted raw motor neuron state (text_raw[32] + intensity_raw[1]),
+#: cleared only on reset/rollover, standing directly before the latches.
+MOTOR_STATE_ROWS = 33
+
+
+def motor_state_seats():
+    """The seats holding the last emitted raw motor activations in ``[0, 1]``."""
+    end = latch_seats().start
+    return slice(end - MOTOR_STATE_ROWS, end)
+
+
+def last_motor_state(canvas, *, like):
+    """Last emitted raw motor activations ``[B, MOTOR_STATE_ROWS]`` in ``[0, 1]``,
+    persisted across rounds and zero when the canvas is reset."""
+    from RawMotor import WIDTH, unpack
+    batch = like.shape[0]
+    if canvas is None or canvas[0].size(-1) != WIDTH:
+        return like.new_zeros(batch, MOTOR_STATE_ROWS)
+    values, _, _, count = canvas
+    index = (count - 1).clamp_min(0)[:, None, None].expand(-1, 1, WIDTH)
+    latest = values.gather(1, index)[:, 0]
+    action = unpack(latest)
+    state = torch.cat((action.text_raw, action.intensity_raw), -1).clamp(0., 1.)
+    return (state * (count > 0)[:, None].to(state)).to(like).detach()
+
 def summit_width(dim, heads):
     """Mental, world, luminosity and reconstruction scalars follow all heads."""
     return (dim + 1) * heads + 4

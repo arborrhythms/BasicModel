@@ -88,12 +88,12 @@ def test_an_answer_is_written_after_its_own_strokes_whatever_the_input_places():
     from MotorCortex import open_canvas
     points = torch.eye(3)
     path = path.bind(points)
-    from RawMotor import WIDTH, unpack
+    from RawMotor import BYTE_SCALE, WIDTH, unpack
     canvas = open_canvas(2, 3, WIDTH, points)
     assert path.end(canvas).tolist() == [0, 0]
     raw = unpack(canvas[0]).text_raw
-    raw[0, 0, :5] = torch.tensor(list(b'Felix'))
-    raw[0, 1, 0] = ord('!')
+    raw[0, 0, :5] = torch.tensor(list(b'Felix'), dtype=raw.dtype) / BYTE_SCALE
+    raw[0, 1, 0] = ord('!') / BYTE_SCALE
     canvas[3][0] = 2
     assert path.end(canvas).tolist() == [6, 0]
 

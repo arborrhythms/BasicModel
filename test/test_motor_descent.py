@@ -13,8 +13,8 @@ from OrderContract import rule_id
 
 
 def stamped(canvas):
-    from RawMotor import unpack
-    return [bytes(row).rstrip(b'\0') for row in unpack(canvas[0]).text_raw[0, :canvas[3][0]].round().long().tolist()]
+    from RawMotor import decode_bytes, unpack
+    return [bytes(row).rstrip(b'\0') for row in decode_bytes(unpack(canvas[0]).text_raw[0, :canvas[3][0]]).tolist()]
 
 
 def drive(model, state, tree, canvas=None, acting=True, *, compact=False):

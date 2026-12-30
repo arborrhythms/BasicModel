@@ -59,8 +59,8 @@ def issue(reader, inputs, tree, canvas, encoded, acting, live, writing, stroke, 
     code, order = state.unpack_point(state.points_at()[:, 0])
     syntax = state.syntax_at()
     ready = code.ne(0).any(-1)
-    from RawMotor import unpack
-    end = unpack(canvas[0]).text_raw.gt(.5).sum((1, 2))
+    from RawMotor import text_active, unpack
+    end = text_active(unpack(canvas[0]).text_raw).sum((1, 2))
     cursor = motor._cursor(displacement, s.motor_text_grid, canvas[3], canvas[0].size(1), at=end)
     where = cursor
     if tree is not None:
@@ -166,20 +166,20 @@ def unroll(tick, inverse):
 
 def descend(tick, raw):
     """Place the two independent Sigma outputs at the commanded cursors."""
-    from RawMotor import unpack
+    from RawMotor import text_active, unpack
     sequence = tick.motor
     intent = sequence.intent
     s = tick.reader._walk_state
     action = unpack(raw)
     # A sub-byte residual has no text payload. In particular a location
     # alone must never reserve a column or dilute a subsequent word.
-    text_live = action.text_raw.gt(.5).any(-1)
+    text_live = text_active(action.text_raw).any(-1)
     valid = sequence.valid & (text_live | action.intensity_raw.squeeze(-1).ne(0))
     where = intent.where[:, None]
     if valid.size(1) > 1:
         canvas = tick.buffer.painted
-        end = unpack(canvas[0]).text_raw.gt(.5).sum((1, 2))
-        end = end + action.text_raw[:, 0].gt(.5).sum(1) * valid[:, 0]
+        end = text_active(unpack(canvas[0]).text_raw).sum((1, 2))
+        end = end + text_active(action.text_raw[:, 0]).sum(1) * valid[:, 0]
         following = s.motor_network._cursor(intent.displacement, s.motor_text_grid,
                                              canvas[3], canvas[0].size(1), at=end)
         where = torch.stack((intent.where, following), 1)

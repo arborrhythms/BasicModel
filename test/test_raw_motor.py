@@ -160,3 +160,30 @@ def test_raw_motor_learns_desired_output_for_untranscribed_focus():
     reverse.bias.copy_(resolved[reverse.bias])
     after = unpack(reverse(codes[:, None], bottom)).text_raw[0, 0]
     assert (after[:5] > before[:5]).all()
+
+
+@torch.no_grad()
+def test_motor_state_persists_in_proprioception_until_canvas_reset():
+    from Proprioception import MOTOR_STATE_ROWS, last_motor_state, motor_state_seats
+    from RawMotor import BYTE_SCALE, WIDTH, WORD, unpack
+
+    like = torch.zeros(2, 256)
+    canvas = MotorCortex.open_canvas(2, 3, WIDTH, like)
+    assert motor_state_seats().stop - motor_state_seats().start == MOTOR_STATE_ROWS
+    assert not last_motor_state(canvas, like=like).any()
+
+    action = unpack(canvas[0])
+    word = torch.tensor(list(b'Felix'), dtype=like.dtype) / BYTE_SCALE
+    action.text_raw[0, 0, :5] = word
+    action.intensity_raw[0, 0, 0] = 0.75
+    canvas[3][0] = 1
+
+    persisted = last_motor_state(canvas, like=like)
+    torch.testing.assert_close(persisted[0, :5], word)
+    assert not persisted[0, 5:WORD].any()
+    assert persisted[0, WORD].item() == 0.75
+    assert not persisted[1].any()
+
+    # Resetting the canvas clears the persisted motor state completely.
+    reset_canvas = MotorCortex.open_canvas(2, 3, WIDTH, like)
+    assert not last_motor_state(reset_canvas, like=like).any()

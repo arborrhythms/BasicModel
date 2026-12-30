@@ -87,8 +87,8 @@ class Articulation(NamedTuple):
         # An unrelated stroke cannot exhaust a different candidate.
         addresses, amounts = painted[:2]
         if self.raw is not None:
-            from RawMotor import unpack
-            addresses = unpack(addresses).text_raw.round()
+            from RawMotor import decode_bytes, unpack
+            addresses = decode_bytes(unpack(addresses).text_raw).to(addresses)
             values = self.raw
         else:
             values = self.values
@@ -319,8 +319,8 @@ class Temporal(NamedTuple):
     def end(self, canvas):
         """The byte after the strokes painted ``[B]``: an answer is written on
         its own canvas, whatever the places of its words in the input."""
-        from RawMotor import unpack
-        return unpack(canvas[0]).text_raw.round().gt(0).sum((1, 2))
+        from RawMotor import decode_bytes, unpack
+        return decode_bytes(unpack(canvas[0]).text_raw).gt(0).sum((1, 2))
 
     def from_tree(self, tree):
         """Arbitrate the whole accepted STM point and the delayed motor command."""
@@ -388,13 +388,13 @@ class Temporal(NamedTuple):
         answers = [model.inputSpace.data.what(q) for q in model._sentence_answer_questions]
         words = [a.what if a.available and isinstance(a.what, str) else None for a in answers]
         if self.values is not None:
-            from RawMotor import WORD, unpack
+            from RawMotor import WORD, decode_bytes, unpack
             projection = model._concept_owner().order_zero.raw_motor
             with torch.autocast(self.values.device.type, enabled=False):
-                predicted = unpack(self.values.float() @ projection.initial.float()).text_raw
+                predicted = decode_bytes(unpack(self.values.float() @ projection.initial.float()).text_raw)
             targets = [list(w.encode().ljust(WORD, b'\0')) if w and len(w.encode()) <= WORD
                        else [-1] * WORD for w in words]
-            positive = (predicted.round() == predicted.new_tensor(targets)[:, None]).all(-1)
+            positive = (predicted == predicted.new_tensor(targets)[:, None]).all(-1)
         else:
             # Legacy address-only fixtures have no bound continuous command.
             from FieldReverse import codebook

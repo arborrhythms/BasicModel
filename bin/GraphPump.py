@@ -803,7 +803,7 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
     """Publish prior command, motor feedback and cognitive time together,
     with the focus idea of this pump (``idea``) and proprioception's own
     rows as the descent leaves them (``latch``, what it asked of them)."""
-    from Proprioception import carried, last_round, latch_seats, seated
+    from Proprioception import carried, last_motor_state, last_round, latch_seats, motor_state_seats, seated
     if not getattr(state.chooser, 'use_proprioception', False):
         return rounds
     model = reader.model
@@ -828,17 +828,19 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
         phase = control_phase(live, state.accepted, (live & ~state.accepted).any(-1),
                               buffer.unit >= 0, canvas)
         record = torch.cat((record, phase[:, :1].to(record)), 1)
-    if record.shape[-1] > latch_seats().start:
+    motor_slice = motor_state_seats()
+    if record.shape[-1] > motor_slice.start:
         raise ValueError(f'the round\'s record needs {record.shape[-1]} rows of proprioception; '
-                         f'{latch_seats().start} stand before the latches')
+                         f'{motor_slice.start} stand before motor state')
     new = seated(record)[..., 0].to(rounds.seats)
+    motor_state = last_motor_state(canvas, like=new)
     kept = rounds.seats[:, latch_seats()]
     decay = float(getattr(reader._walk_state.owner, '_priming_decay', .9))
     own = carried(kept, latch, decay)
-    new = torch.cat((new[:, :latch_seats().start], own), 1)
+    new = torch.cat((new[:, :motor_slice.start], motor_state, own), 1)
     # A stream that sits a pump out keeps what it holds. A new sentence
     # starts with nothing held.
-    idle = torch.cat((torch.zeros_like(new[:, :latch_seats().start]), kept), 1)
+    idle = torch.cat((torch.zeros_like(new[:, :motor_slice.start]), rounds.seats[:, motor_slice], kept), 1)
     if errors is not None:
         new = torch.cat((new, errors.detach().to(new)), -1)
         idle = torch.nn.functional.pad(idle, (0, new.size(1) - idle.size(1)))
