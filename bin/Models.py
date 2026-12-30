@@ -24191,8 +24191,7 @@ class BasicModel(BaseModel):
             when = band(leaf_when, ParseFrontier.WHEN) if now is None else now
             codes = self._concept_owner().similarity_codebook.lookup_rows(peak.row.clamp_min(0), streams=True)
             from GraphPump import located_value
-            value = located_value(codes, where, when, self.symbolSpace.ltm_store.when_start,
-                                  current_stm[ParseFrontier.BUFFER].size(-1))
+            value = located_value(codes, where, when, self.symbolSpace.ltm_store.when_start, concept_dim)
             return value, where[:, :WHERE_WIRES], when
 
         def direct_leaf(leaf, rows, current_stm, lang):

@@ -54,7 +54,7 @@ def inject(field, inventory, seed, place):
                                             values[:, :, None].to(field), 0.))
 
 
-def attach(model, chooser, rule, column, grammar, inputs):
+def attach(model, chooser, rule, column, grammar, inputs, values=None):
     """The choice already came from Attention. Only install its syntax here."""
     sub, sym, (before, lang, feedback), latches, percept, field, lanes = grammar
     owner = model._concept_owner()
@@ -75,7 +75,7 @@ def attach(model, chooser, rule, column, grammar, inputs):
             if torch.is_tensor(item) and item.ndim > 1 and item.size(1) in widths:
                 torch._dynamo.maybe_mark_dynamic(item, 1)
     tree, columns, node, pair, swap, applied, modifier, source, restricted, missed = kernel(
-        model, chooser, rule, column, before, lang, contracts)
+        model, chooser, rule, column, before, lang, contracts, values)
     # A rejected or absent attachment writes no stored node, including FA.
     columns_tree = list(tree)
     columns_tree[C.STATE] = torch.where(applied[:, None, None], tree[C.STATE], prior_state)
@@ -149,7 +149,7 @@ def observed(model, chooser, rule, round_, missed):
                                                       applied=took & (missed == 0), arrivals=arrivals)
 
 
-def _attach_tree(model, chooser, rule, column, before, lang, contracts):
+def _attach_tree(model, chooser, rule, column, before, lang, contracts, values=None):
     """Update STM and its grammar journal without capturing the sensory carry."""
     language = model.attention.control
     owner = model._concept_owner()
@@ -166,8 +166,15 @@ def _attach_tree(model, chooser, rule, column, before, lang, contracts):
     op = language.operator_concept(kind, local)
     row = owner._concept_allocator.layer(0).concept_rows(op)
     top = C.at(before)
-    top_value = C.gather(before[C.BUFFER], top.clamp_min(0))
-    target = C.swap_node(before, top_value)
+    may_swap = (getattr(language, 'swap_enabled', True)
+                or (model.training and getattr(language, 'soft_open_alpha', 0.) > 0.))
+    if values is not None and not (may_swap and any(chooser.pair_rewrites)):
+        readable = None
+        target = torch.full_like(top, -1)
+    else:
+        readable = before if values is None else values.dense(before)
+        top_value = C.gather(readable[C.BUFFER], top.clamp_min(0))
+        target = C.swap_node(readable, top_value)
     attempted = rule >= 0
     ready = attempted & torch.where(swap, target >= 0, before[C.DEPTH] >= arity)
     # The parser can only replay symbolize -> interpret -> sign in that
@@ -193,8 +200,18 @@ def _attach_tree(model, chooser, rule, column, before, lang, contracts):
     head = torch.where(binary, lookup(journal.binary[:, 0]), lookup(journal.unary[:, 0]))
     # Carry the grammatical head until the next ascent reads this node.
     source = torch.where(binary & ~bind & (head != 2), C.at(before, 1), top)
-    value = C.gather(before[C.BUFFER], source.clamp_min(0))
-    rails = C.gather(before[C.INTENSION], source.clamp_min(0))
+    if values is not None:
+        sources = C.gather(before[C.SOURCES], source.clamp_min(0))
+        gains = C.gather(before[C.GAINS], source.clamp_min(0))
+    if readable is None:
+        operands = torch.stack((source, top), 1).clamp_min(0)
+        points, pairs = values.read(before, operands)
+        value, _ = points.unbind(1)
+        rails, test_rails = pairs.unbind(1)
+    else:
+        value = C.gather(readable[C.BUFFER], source.clamp_min(0))
+        rails = C.gather(readable[C.INTENSION], source.clamp_min(0))
+        test_rails = C.gather(readable[C.INTENSION], top.clamp_min(0))
     # A modifier conditions the head. Its occurrence can be a noun or
     # an event phase. No extra case table or grammar network is needed.
     from Language import ModifierLayer
@@ -202,10 +219,15 @@ def _attach_tree(model, chooser, rule, column, before, lang, contracts):
     from Intensions import Intension, collapse_edge
     restricted = value
     if not getattr(model, 'parallel_wff', False):
-        test_rails = C.gather(before[C.INTENSION], top.clamp_min(0))
-        restricted_rails = ModifierLayer.restrict(
-            rails.transpose(-1, -2), test_rails.transpose(-1, -2)
-        ).transpose(-1, -2)
+        universal, factor = ModifierLayer.restriction(
+            rails.transpose(-1, -2), test_rails.transpose(-1, -2))
+        restricted_rails = torch.where(universal.transpose(-1, -2), test_rails,
+                                       rails * factor.transpose(-1, -2))
+        if values is not None:
+            use_test = modifier[:, None] & universal.squeeze(-1)
+            sources = torch.where(use_test, C.gather(before[C.SOURCES], top.clamp_min(0)), sources)
+            gains = torch.where(use_test, C.gather(before[C.GAINS], top.clamp_min(0)),
+                                torch.where(modifier[:, None], gains * factor.squeeze(-1), gains))
         restricted = collapse_edge(Intension.from_packed(restricted_rails))
         rails = torch.where(modifier[:, None, None], restricted_rails, rails)
     from FieldLogic import TRUTH_ACTION
@@ -225,7 +247,11 @@ def _attach_tree(model, chooser, rule, column, before, lang, contracts):
     if not getattr(model, 'parallel_wff', False):
         choice = choice._replace(identity=C.gather(before[C.IDENTITY], top.clamp_min(0)))
     choice = language.clause_scope.check_sentence(scope, choice)
-    tree = C.apply_choice(before, choice, contracts=contracts)
+    edit = choice
+    if values is not None:
+        edit = choice._replace(candidate=torch.where(negate[:, None], sources.flip(-1), sources),
+                               candidate_intension=torch.where(negate[:, None], gains.flip(-1), gains))
+    tree = C.apply_choice(before, edit, contracts=contracts)
     root = C.at(tree)
     applied = choice.applied & (swap | (root != top))
     node = torch.where(applied, torch.where(swap, target, root), -1)
@@ -274,6 +300,20 @@ def finish(model, grammar, node, place, ascent, seed):
         return grammar
     owner = model._concept_owner()
     peak = result_peak(ascent[0], ascent[6], seed, place)
+    from OrderContract import state_action
+    readout = state_action(C.gather(tree[C.RULE], node.clamp_min(0))) != 0
+    old_truth = C.gather(tree[C.TRUTH], node.clamp_min(0))
+    old_state = C.gather(tree[C.STATE], node.clamp_min(0))
+    truth = torch.where(readout[:, None], old_truth, peak.evidence)
+    evidence_state = torch.cat((torch.where(readout[:, None], old_state[..., :2], peak.evidence),
+                                old_state[..., 2:]), -1)
+    # Attachments inherit the grammatical head's poles. A responding
+    # seat changes only the name and evidence of a composite.
+    if tree[C.INTENSION].ndim == 3:
+        tree = C.put(tree, node, {C.ROWS: peak.row, C.TRUTH: truth,
+                                  C.STATE: evidence_state, C.ACTIVATIONS: peak.evidence.sum(-1)},
+                     (node >= 0) & (peak.row >= 0))
+        return (*grammar[:2], (tuple(tree), lang, feedback), *grammar[3:])
     codes = owner.similarity_codebook.lookup_rows(peak.row.clamp_min(0), streams=True)
     old = C.gather(tree[C.BUFFER], node.clamp_min(0))
     value = torch.cat((codes.to(old), old[:, codes.size(1):]), 1)
@@ -282,13 +322,6 @@ def finish(model, grammar, node, place, ascent, seed):
     # content answers; otherwise every later join, and the sentence object
     # a bind reserves, reads an empty operand.
     value = torch.where(codes.ne(0).any(-1, keepdim=True), value, old)
-    from OrderContract import state_action
-    readout = state_action(C.gather(tree[C.RULE], node.clamp_min(0))) != 0
-    old_truth = C.gather(tree[C.TRUTH], node.clamp_min(0))
-    old_state = C.gather(tree[C.STATE], node.clamp_min(0))
-    truth = torch.where(readout[:, None], old_truth, peak.evidence)
-    evidence_state = torch.cat((torch.where(readout[:, None], old_state[..., :2], peak.evidence),
-                                old_state[..., 2:]), -1)
     old_rails = C.gather(tree[C.INTENSION], node.clamp_min(0))
     old_buf = C.gather(tree[C.BUFFER], node.clamp_min(0))
     composed = C.gather(tree[C.CHILDREN], node.clamp_min(0))[..., 0] >= 0

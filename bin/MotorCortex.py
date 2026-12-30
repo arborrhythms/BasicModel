@@ -470,7 +470,7 @@ class MotorNetwork(nn.Module):
         score = score[:, None, :, None].expand_as(signal).reshape_as(displacement)
         return torch.where(valid[:, None], moved, where), score
 
-    def junctions(self, encoded, tree, canvas, acting, articulation, grid, *, cognition=None, witness=False, summit=None, acquired=None, stroke=None):
+    def junctions(self, encoded, tree, canvas, acting, articulation, grid, *, cognition=None, witness=False, summit=None, acquired=None, stroke=None, frontier=None):
         """Summit issues a whole motor point, a location and scalar pressure."""
         from Articulation import Temporal
         from Memory import ParseFrontier as C
@@ -485,7 +485,7 @@ class MotorNetwork(nn.Module):
             code, _ = cognition.unpack_point(cognition.points_at()[:, 0])
             ready = code.ne(0).any(-1)
         else:
-            code = motor_root(tree, at)
+            code = motor_root(tree, at) if frontier is None else frontier.read(tree, at)[0]
             ready = slot >= 0
         alignment = F.cosine_similarity(query.float(), code.float(), dim=1)
         select = torch.sigmoid(self.select_bias + alignment)
@@ -511,7 +511,7 @@ class MotorNetwork(nn.Module):
             value = torch.where(prior[:, None], articulation.values[:, 1].to(code), code)
             words = source.lexical
             if words is not None:
-                match = words.focused(tree, code) & source.live[:, :1]
+                match = words.focused(tree, code, frontier) & source.live[:, :1]
                 chosen = C.gather(words.values, match.long().argmax(1))
                 value = torch.where(match.any(1, keepdim=True), chosen.to(code), value)
             response = self.response(ids).clamp(0., 1.) * drive.tanh().relu()

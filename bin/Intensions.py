@@ -2,7 +2,7 @@
 
 The trailing axis of a packed intension is POS, NEG. Use Intension at
 Python interfaces so a two-coordinate graph vector cannot be mistaken for
-rails. Tensor loops carry ``packed()`` in their own dedicated column.
+rails. Dense views use ``packed()``. The parse scan carries source and gain per pole.
 """
 from typing import NamedTuple
 import torch

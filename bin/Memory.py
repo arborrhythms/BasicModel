@@ -217,6 +217,9 @@ class ParseFrontier:
     NEGATED = 26  # Cached syntax orientation for Boolean tie bias.
     # Optional read-only columns in a WFF round. Not checkpoint fields.
     INTENSION = 27  # [B, nodes, D, 2], POS/NEG independent of TRUTH.
+    # The fixed-schedule tuple uses these two positions exclusively for
+    # provenance. Dense FIELDS remain the checkpoint/interchange contract.
+    SOURCES, GAINS = BUFFER, INTENSION
     TYPES, REACH, IDEA, READY = 28, 29, 30, 31
     OCCURRENCE, SYMBOL, RELATION = OCCURRENCE, SYMBOL, RELATION
     IDENTITY_REF, ACTION = 4, 5
@@ -1268,6 +1271,11 @@ class ParseFrontier:
                     ParseFrontier.TIMELINE:timeline, ParseFrontier.WHERE:where, ParseFrontier.WHEN:when, ParseFrontier.TRUTH:perception if truth is None else truth,
                     ParseFrontier.STATE:node_state, ParseFrontier.REGION:region,
                     ParseFrontier.PERCEPTS:percepts, ParseFrontier.PERCEPT_ACTIVITY:percept_activity}
+        if state[ParseFrontier.INTENSION].ndim == 3:
+            # A new leaf is its own positive source. Zero is the null pole.
+            source = torch.stack((index + 1, torch.zeros_like(index)), -1)
+            defaults[ParseFrontier.BUFFER] = source
+            defaults[ParseFrontier.INTENSION] = (source > 0).to(value)
         members = {field: (member.to(state[field]) if torch.is_tensor(member) else
                            torch.as_tensor(member, device=state[field].device, dtype=state[field].dtype)
                            ).expand(b, *state[field].shape[2:])
@@ -1606,7 +1614,7 @@ class ParseFrontier:
             ParseFrontier.CHILDREN: children, ParseFrontier.REMEMBERED: torch.zeros_like(node),
             ParseFrontier.BUFFER: choice.candidate, ParseFrontier.OPERATOR: none if operator is None else operator,
             ParseFrontier.RULE: none if contract is None else contract, ParseFrontier.ROWS: seat,
-            ParseFrontier.ACTIVATIONS: choice.candidate.new_zeros(len(newest))}, valid)
+            ParseFrontier.ACTIVATIONS: state[ParseFrontier.ACTIVATIONS].new_zeros(len(newest))}, valid)
         # SYMBOL/IDENTITY and reference-free compressed values are resolved.
         # ACTION records remain only until both operands can be compressed.
         unresolved = (state[ParseFrontier.REFS][..., 0] == ParseFrontier.ACTION).any(-1)

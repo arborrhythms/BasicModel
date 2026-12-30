@@ -901,7 +901,9 @@ def prepare_scan(basic, bank):
             or has_state(bank.table, bank.width) or not bank.image_rows):
         return bank
     n, count = len(bank.rows), bank.token.size(1)
-    rows = min(basic.capacity, 1 << (max(n, 128, 8 * len(bank.token)) - 1).bit_length())
+    # Delayed image readings can cross 128 rows on the second traversal
+    # of a small rehearsal. Reserve one layout for both traversals.
+    rows = min(basic.capacity, 1 << (max(n, 256, 8 * len(bank.token)) - 1).bit_length())
     occurrences = 1 << (max(count, 16) - 1).bit_length()
     # Use distinct, unallocated physical columns for the zero inputs.
     # Never alias a real row (including one held only in the delay).

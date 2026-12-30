@@ -1043,6 +1043,22 @@ def test_school_rehearsal_reuses_native_scan_layout(tmp_path, monkeypatch):
     builds = []
 
     class AuditedScan(CPUScan):
+        def _run(self, key, build, args, live, width, count, start):
+            # Inspect recurrent ports only. The immutable opening history
+            # and the codebook are allowed as read-only scan inputs.
+            from Memory import ParseFrontier as C
+            # Response widths can coincide with D. Locate the tree by
+            # its reference and clause scope columns, not by width alone.
+            starts = [i for i in range(width - len(C.FIELDS) + 1)
+                      if args[i+C.REFS].shape == (batch, nodes, 2, 2)
+                      and args[i+C.SCOPE].shape == (batch, nodes, C.SCOPE_WIDTH)]
+            assert len(starts) == 1
+            base = starts[0]
+            assert args[base+C.BUFFER].shape == (batch, nodes, 2)
+            assert args[base+C.BUFFER].dtype == torch.long
+            assert args[base+C.INTENSION].shape == (batch, nodes, 2)
+            return super()._run(key, build, args, live, width, count, start)
+
         def _compile(self, body, args):
             builds.append(self._sequence)
             return super()._compile(body, args)
@@ -1098,6 +1114,7 @@ def test_school_rehearsal_reuses_native_scan_layout(tmp_path, monkeypatch):
     model, _ = BaseModel.from_config(str(config), data=data)
     try:
         model.attention.network.motor.enable_exploration()
+        batch, nodes = width, model.conceptualSpace.stm._live_buffer.size(1)
         model.configure_stage(str(config))
         optimizer = model.getOptimizer()
         receipts = []

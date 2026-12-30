@@ -32,6 +32,21 @@ boosts the matching idea. The per-sentence allowance resets at rollover.
 The recalled point can drive the same opaque Motor Cortex stroke as a
 perceived idea. `remember` and `forget` remain disabled.
 
+During a fixed forward parse scan `ParseFrontier` keeps syntax and value provenance.
+The optional `roundReverseRules` mode retains dense fields because its learned
+inverses can create arbitrary unseated points without a source leaf.
+Each node carries two source addresses and two scalar gains. A positive
+address names a located leaf in that tree, a negative address names an
+immutable pole from the opening history, and zero denotes no contribution.
+Negation exchanges both sources and gains. Each modifier restricts each
+pole independently. A selected read resolves whole codes and collapses
+opposing mass only at the graph boundary.
+
+The [frontier reader](../bin/FrontierValues.py) restores the dense
+`BUFFER` and `INTENSION` fields at close for evaluation and checkpoints.
+A stored clause freezes its own addresses, gains, rows, place and time
+alongside the focused root. Reusing a lane cannot redirect those addresses.
+
 See the [ring tests](../test/test_paired_temporal.py).
 
 ## Relation to LLMs, Formal Concept Analysis, and DisCoCat
