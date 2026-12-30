@@ -439,7 +439,7 @@ def test_round_menu_exposes_reverse_rules_and_compiled_act_flag(tmp_path, monkey
                 assert options.get('reverse_open') is not None
                 assert bool(options['reverse_open'][:, unary_rev].all())
                 triggered[0] = True
-                offset = push_action(layer, options) + 1 + options['tree_open'].shape[-1] + unary_rev
+                offset = push_action(layer, options) + int(layer._push_menu_column.numel()) + options['tree_open'].shape[-1] + unary_rev
                 action = torch.full_like(action, offset)
             options['replay_action'] = action
             return choose_look(key_in, can_look, **options)

@@ -166,15 +166,28 @@ def _attach_tree(model, chooser, rule, column, before, lang, contracts, values=N
     op = language.operator_concept(kind, local)
     row = owner._concept_allocator.layer(0).concept_rows(op)
     top = C.at(before)
+    journal = language.chunk_journal
+    head = torch.where(binary, lookup(journal.binary[:, 0]), lookup(journal.unary[:, 0]))
+    # Carry the grammatical head until the next ascent reads this node.
+    source = torch.where(binary & ~bind & (head != 2), C.at(before, 1), top)
     may_swap = (getattr(language, 'swap_enabled', True)
                 or (model.training and getattr(language, 'soft_open_alpha', 0.) > 0.))
-    if values is not None and not (may_swap and any(chooser.pair_rewrites)):
-        readable = None
-        target = torch.full_like(top, -1)
+    if values is None:
+        top_value = C.gather(before[C.BUFFER], top.clamp_min(0))
+        target = C.swap_node(before, top_value)
+        value = C.gather(before[C.BUFFER], source.clamp_min(0))
+        rails = C.gather(before[C.INTENSION], source.clamp_min(0))
+        test_rails = C.gather(before[C.INTENSION], top.clamp_min(0))
     else:
-        readable = before if values is None else values.dense(before)
-        top_value = C.gather(readable[C.BUFFER], top.clamp_min(0))
-        target = C.swap_node(readable, top_value)
+        sources = C.gather(before[C.SOURCES], source.clamp_min(0))
+        gains = C.gather(before[C.GAINS], source.clamp_min(0))
+        operands = torch.stack((source, top), 1).clamp_min(0)
+        points, pairs = values.read(before, operands)
+        value, top_value = points.unbind(1)
+        rails, test_rails = pairs.unbind(1)
+        target = (values.swap_node(before, top_value)
+                  if (may_swap and any(chooser.pair_rewrites))
+                  else torch.full_like(top, -1))
     attempted = rule >= 0
     ready = attempted & torch.where(swap, target >= 0, before[C.DEPTH] >= arity)
     # The parser can only replay symbolize -> interpret -> sign in that
@@ -196,22 +209,6 @@ def _attach_tree(model, chooser, rule, column, before, lang, contracts, values=N
         projection = C.gather(before[C.RULE], top.clamp_min(0)) == rule_id('project')
         allowed = allowed | ((reading == 2) & projection)
     ready &= binary | torch.where(local == sign, (leaf & forced) | interpreted, allowed)
-    journal = language.chunk_journal
-    head = torch.where(binary, lookup(journal.binary[:, 0]), lookup(journal.unary[:, 0]))
-    # Carry the grammatical head until the next ascent reads this node.
-    source = torch.where(binary & ~bind & (head != 2), C.at(before, 1), top)
-    if values is not None:
-        sources = C.gather(before[C.SOURCES], source.clamp_min(0))
-        gains = C.gather(before[C.GAINS], source.clamp_min(0))
-    if readable is None:
-        operands = torch.stack((source, top), 1).clamp_min(0)
-        points, pairs = values.read(before, operands)
-        value, _ = points.unbind(1)
-        rails, test_rails = pairs.unbind(1)
-    else:
-        value = C.gather(readable[C.BUFFER], source.clamp_min(0))
-        rails = C.gather(readable[C.INTENSION], source.clamp_min(0))
-        test_rails = C.gather(readable[C.INTENSION], top.clamp_min(0))
     # A modifier conditions the head. Its occurrence can be a noun or
     # an event phase. No extra case table or grammar network is needed.
     from Language import ModifierLayer

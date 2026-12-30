@@ -84,3 +84,49 @@ def test_store_resolves_each_clause_before_reused_slots_can_alias():
     for index, point in enumerate(expected):
         assert torch.equal(C.gather(records[1][:, index], child), point)
         assert torch.equal(C.gather(records[1][:, index], root), roots[:, index])
+
+
+def test_swap_node_matches_dense_swap_node():
+    active = torch.ones(2, dtype=torch.bool)
+    # Empty opening: exercises the factorized table-matmul fast path.
+    empty = C.empty(2, 6, 24, percepts=1)
+    values = codec(empty)
+    assert not values.has_opening and values.opening is None
+    compact = values.compact(empty)
+    for row_ids in ([1, 2], [3, 4], [5, 6]):
+        rows = torch.tensor(row_ids)
+        where = torch.rand_like(empty[C.WHERE][:, 0])
+        when = torch.rand_like(empty[C.WHEN][:, 0])
+        point = located_value(values.book.lookup_rows(rows, streams=True), where, when, 12, 24)
+        compact, node = C.deposit(compact, point, active, row=rows, where=where, when=when)
+        children = torch.stack((node, node), 1)
+        compact = C.put(compact, node, {C.CHILDREN: children}, active)
+        if row_ids == [3, 4]:
+            # Negate row 0's middle binary root.
+            refs = C.gather(compact[C.SOURCES], node).flip(-1)
+            gains = C.gather(compact[C.GAINS], node).flip(-1)
+            compact = C.put(compact, node, {C.SOURCES: refs, C.GAINS: gains}, torch.tensor([True, False]))
+        elif row_ids == [5, 6]:
+            # Scale gains on the last binary root.
+            refs = C.gather(compact[C.SOURCES], node)
+            gains = C.gather(compact[C.GAINS], node) * torch.tensor([[0.25], [2.0]])
+            compact = C.put(compact, node, {C.SOURCES: refs, C.GAINS: gains}, active)
+    query = torch.rand(2, 24)
+    assert torch.equal(values.swap_node(compact, query), C.swap_node(values.dense(compact), query))
+
+    # Non-empty opening: falls back to dense comparison and matches exactly.
+    opened = C.empty(2, 6, 24, percepts=1)
+    idea = Intension(torch.rand(2, 24), torch.rand(2, 24))
+    opened, first = C.deposit(opened, idea, active)
+    opened = C.put(opened, first, {C.CHILDREN: torch.stack((first, first), 1)}, active)
+    open_values = codec(opened)
+    assert open_values.has_opening and open_values.opening is not None
+    open_compact = open_values.compact(opened)
+    rows = torch.tensor([2, 6])
+    where = torch.rand_like(opened[C.WHERE][:, 0])
+    when = torch.rand_like(opened[C.WHEN][:, 0])
+    point = located_value(open_values.book.lookup_rows(rows, streams=True), where, when, 12, 24)
+    open_compact, second = C.deposit(open_compact, point, active, row=rows, where=where, when=when)
+    open_compact = C.put(open_compact, second, {C.CHILDREN: torch.stack((first, second), 1)}, active)
+    assert torch.equal(open_values.swap_node(open_compact, query),
+                       C.swap_node(open_values.dense(open_compact), query))
