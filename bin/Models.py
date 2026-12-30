@@ -23403,11 +23403,17 @@ class BasicModel(BaseModel):
                 if looks is not None:
                     looks.keep()
                 if self._sentence_training and self.training and looks is not None:
-                    if (path.construction is not None and getattr(self, '_sentence_answer_questions', None)
-                            and getattr(looks, 'articulation', None) is not None):
-                        looks.articulation.loss(self, painted=looks._painted,
-                            active=getattr(self, '_stream_answer_complete', None)
-                                if getattr(self, '_active_stream_plan', None) is not None else present)
+                    if path.construction is not None and getattr(self, '_sentence_answer_questions', None):
+                        motor_active = (getattr(self, '_stream_answer_complete', None)
+                                        if getattr(self, '_active_stream_plan', None) is not None else present)
+                        if self._inverse_session.active and getattr(looks, '_painted', None) is not None:
+                            answers = [self.inputSpace.data.what(q) for q in self._sentence_answer_questions]
+                            self._concept_owner().order_zero.raw_motor.teach(
+                                self._inverse_session, looks._painted,
+                                [a.what if a.available else None for a in answers],
+                                present if motor_active is None else motor_active, self.where_registry)
+                        if getattr(looks, 'articulation', None) is not None:
+                            looks.articulation.loss(self, painted=looks._painted, active=motor_active)
                     if looks._local_decisions is not None and self._inverse_session.active:
                         self._inverse_session.attention(self.attention.network, looks._local_decisions, parts,
                                                         answer=path.answer_error)

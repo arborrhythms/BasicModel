@@ -370,17 +370,18 @@ def act(reader, buffer, encoded, strokes):
         stroke = motor.junctions(strokes, index)
         # A full canvas can still reinforce an existing location.
         if index:
-            coincident = (canvas[2] == stroke.where[:, None]).all(-1).any(-1)
-            stroke = stroke._replace(pressure=stroke.pressure * ((canvas[3] < capacity) | coincident))
+            from MotorCortex import coincident
+            reinforcement = coincident(canvas, stroke).any(-1)
+            stroke = stroke._replace(pressure=stroke.pressure * ((canvas[3] < capacity) | reinforcement))
         canvas, feedback = output(canvas, stroke, capacity)
         trace = None
         if witness:
             if summit is None:
                 from LocalLearning import stroke_residual
-                session.record_stroke(motor, encoded, stroke.value, feedback, query, displacement)
-                trace = stroke_residual(motor, stroke.value, feedback, query, displacement).square().mean(1)
+                session.record_stroke(motor, encoded, strokes.witnesses[:, index], feedback, query, displacement)
+                trace = stroke_residual(motor, strokes.witnesses[:, index], feedback, query, displacement).square().mean(1)
             else:
-                target = torch.nn.functional.normalize(stroke.value.float(), dim=1)
+                target = torch.nn.functional.normalize(strokes.witnesses[:, index].float(), dim=1)
                 residual = feedback[:, :-2] - displacement * motor.where_scale - motor.where_bias
                 trace = torch.cat((target - query, residual), 1) * (feedback[:, -1:] > 0)
         return canvas, feedback, trace

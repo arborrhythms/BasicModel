@@ -17,17 +17,17 @@ trees and sentence evaluation.
 During Descent, `SymbolSpace.reverse` unfolds the focused grammar
 attachment into a masked sequence in left-to-right order. An atom
 uses one position. `ConceptualSpace.reverse` routes those requests
-through the same Σ/Π descent as the sensory prediction. The returned
-order-zero field supplies opaque motor points. After
-`PerceptualSpace.reverse` has returned, Motor Cortex applies pressure
-and location and writes the canvas for OutputSpace. Motor Cortex receives
-neither grammar nodes nor percept IDs.
+through the same Σ/Π descent as the sensory prediction. The order-zero Σ
+[reverse projection](../bin/RawMotor.py) emits a 32-byte word action
+and one scalar intensity action, each with its own `WHERE_WIRES` band.
+Admission can initialize the transcription weights from sensory forms.
+Local answer credit updates the output projection after scoring.
 
-Before a word has a named concept its native form is already order zero.
-For the duration of the brick the motor basis places those whole points
-in unused bottom rows, leaving keyed rows and the stored codebook intact.
-The request and the response share that basis. A silent response supplies
-no stroke, even for a word with an exact focus match.
+After Descent, Motor Cortex stamps these actions under Summit pressure.
+OutputSpace places bytes at their text offsets and accumulates scalar
+samples at their scene addresses. The number of actions and the extent
+of the rendered canvas are independent of the width of a stroke.
+Rendering reads raw channels directly, including for unnamed ideas.
 
 > **Parts and wholes.** PartSpace supplies ordered constituents.
 > WholeSpace supplies the upper bound on a percept. With the default

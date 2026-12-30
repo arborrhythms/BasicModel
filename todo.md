@@ -113,6 +113,8 @@ Standing rules:
 
 ### Done
 
+- [Raw dual Motor Cortex](doc/plans/2026-12-30-raw-dual-motor-cortex.md) closes the `s1_activate` zero-basis issue. Order-zero Σ projects unnamed and recalled ideas directly onto raw text and intensity actions.
+
 - [Descent motor execution and WFF unrolling](doc/plans/2026-12-29-descent-motor-cortex-and-wff-unroll.md) retire the live `split_entry` call and the dense `roundReverseRules` frontier fallback.
 
 - **0.8. [Double-Operation Negation, 4-Place `.state`, Collapse Operators & STM/Graph Separation](doc/plans/2026-12-25-item-08-stm-intensions-graph-extensions.md):**

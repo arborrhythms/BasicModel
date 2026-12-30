@@ -530,7 +530,7 @@ def rows_asked_lanes(sigma, rows, concepts, *, charted=False, known=None, gate=F
 
 
 def imagine(owner, requests, *, previous=None, present_only=None, charted=True, transpose=False,
-            geometry=None, replay=False, learning=None, held=(), original=None):
+            geometry=None, replay=False, learning=None, held=(), original=None, motor=None):
     """One upper descent for independent queries with a common reading axis.
 
     Concatenate streams, never occurrences. A motor query may exclude
@@ -588,6 +588,9 @@ def imagine(owner, requests, *, previous=None, present_only=None, charted=True, 
                      held=held, original=original)
     if geometry is not None:
         down = geometry.expand_rows(down, owner.nVectors)
+    if motor is not None:
+        sigma = owner.order_zero
+        return down, sigma.raw_motor(motor.codes, down[:sigma.nOutput])
     return down.chunk(count, dim=1)
 
 
