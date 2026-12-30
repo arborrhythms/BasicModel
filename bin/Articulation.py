@@ -56,6 +56,7 @@ class Articulation(NamedTuple):
     values: torch.Tensor | None = None
 
     regions: torch.Tensor | None = None
+    raw: torch.Tensor | None = None
 
     def bind(self, points):
         return self._replace(values=points[self.percepts[..., 0].clamp_min(0)])
@@ -85,7 +86,13 @@ class Articulation(NamedTuple):
         # A realized stroke spends evidence for its own addresses only.
         # An unrelated stroke cannot exhaust a different candidate.
         addresses, amounts = painted[:2]
-        overlap = (addresses[:, None] == self.values[:, :, None]).all(-1, keepdim=True)
+        if self.raw is not None:
+            from RawMotor import unpack
+            addresses = unpack(addresses).text_raw.round()
+            values = self.raw
+        else:
+            values = self.values
+        overlap = (addresses[:, None] == values[:, :, None]).all(-1, keepdim=True)
         used = (overlap * amounts[:, None].detach()).flatten(2).amax(-1)
         score = self.scores.detach().tanh()
         # Compare the stroke with its own drive. A weak but complete
@@ -312,10 +319,8 @@ class Temporal(NamedTuple):
     def end(self, canvas):
         """The byte after the strokes painted ``[B]``: an answer is written on
         its own canvas, whatever the places of its words in the input."""
-        from MotorCortex import match_points
-        rows = match_points(canvas[0], self.points)
-        occupied = torch.arange(rows.size(1), device=rows.device) < canvas[3][:, None]
-        return torch.where(occupied, self.widths[rows], 0).sum(1)
+        from RawMotor import unpack
+        return unpack(canvas[0]).text_raw.round().gt(0).sum((1, 2))
 
     def from_tree(self, tree):
         """Arbitrate the whole accepted STM point and the delayed motor command."""
@@ -379,20 +384,30 @@ class Temporal(NamedTuple):
     def loss(self, model, *, painted=None, active=None):
         if active is not None:
             self = self._replace(live=self.live & active[:, None])
-        # Compare native addresses only after the policy has committed.
-        from FieldReverse import codebook
-        basic = model._concept_owner().basic_percepts
-        rows, table = codebook(basic)
+        # Grade both temporal candidates only after committing the canvas.
         answers = [model.inputSpace.data.what(q) for q in model._sentence_answer_questions]
         words = [a.what if a.available and isinstance(a.what, str) else None for a in answers]
-        width = table.size(1)
-        targets = [list(w.encode('utf-8')) if w else [] for w in words]
-        wanted = table.new_tensor([t + [-1] * (width - len(t)) if 0 < len(t) <= width
-                                   else [-2] * width for t in targets])
-        index = table.new_full((basic.capacity,), -1)
-        index[table.new_tensor(rows)] = torch.arange(len(rows), device=table.device)
-        slots = index[self.percepts.squeeze(-1).clamp_min(0)]
-        positive = (slots >= 0) & (table[slots.clamp_min(0)] == wanted[:, None]).all(-1)
+        if self.values is not None:
+            from RawMotor import WORD, unpack
+            projection = model._concept_owner().order_zero.raw_motor
+            with torch.autocast(self.values.device.type, enabled=False):
+                predicted = unpack(self.values.float() @ projection.initial.float()).text_raw
+            targets = [list(w.encode().ljust(WORD, b'\0')) if w and len(w.encode()) <= WORD
+                       else [-1] * WORD for w in words]
+            positive = (predicted.round() == predicted.new_tensor(targets)[:, None]).all(-1)
+        else:
+            # Legacy address-only fixtures have no bound continuous command.
+            from FieldReverse import codebook
+            basic = model._concept_owner().basic_percepts
+            rows, table = codebook(basic)
+            width = table.size(1)
+            targets = [list(w.encode('utf-8')) if w else [] for w in words]
+            wanted = table.new_tensor([t + [-1] * (width - len(t)) if 0 < len(t) <= width
+                                       else [-2] * width for t in targets])
+            index = table.new_full((basic.capacity,), -1)
+            index[table.new_tensor(rows)] = torch.arange(len(rows), device=table.device)
+            slots = index[self.percepts.squeeze(-1).clamp_min(0)]
+            positive = (slots >= 0) & (table[slots.clamp_min(0)] == wanted[:, None]).all(-1)
         silence = self.live.new_tensor([w == '' for w in words])
         motor = model.outputSpace.motor_network
         local = getattr(model, 'no_backprop', False) and model.training
@@ -411,12 +426,7 @@ class Temporal(NamedTuple):
         # even when their activity is zero. Keep opening credit on an empty
         # canvas so an unissued response can still learn.
         ids, labels, valid = self.percepts.squeeze(-1), positive, self.live
-        if painted is not None:
-            if self.points is not None:
-                from MotorCortex import match_points
-                rows = match_points(painted[0], self.points)
-                occupied = torch.arange(rows.size(1), device=rows.device) < painted[3][:, None]
-                painted = (rows.masked_fill(~occupied, -1)[..., None], painted[1])
+        if painted is not None and self.values is None:
             written = painted[0].flatten(1)
             occupied = written >= 0
             valid = torch.cat((valid & ~occupied.any(1, keepdim=True), occupied), 1)

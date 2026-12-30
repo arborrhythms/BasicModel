@@ -34,7 +34,11 @@ rule across representation, prediction, thinking and output are in
 Sensory Cortex and Motor Cortex meet the graph at order zero.
 Attention Cortex reads the graph at Summit. The paired temporal
 `CognitiveState` holds the live activations shared across the three cortices.
-Summit issues intent. Only the returned Descent can commit a stroke.
+Summit issues intent. At the bottom of Descent, order-zero Σ projects
+each ordered constituent onto two [raw motor channels](plans/2026-12-30-raw-dual-motor-cortex.md).
+The text channel carries `(text_raw, text_where)` and the intensity channel
+carries `(intensity_raw, intensity_where)`. Motor Cortex sits beside Sensory
+Cortex, directly above OutputSpace. Only the returned Descent commits strokes.
 See the [motor and WFF specification](plans/2026-12-29-descent-motor-cortex-and-wff-unroll.md).
 
 ## The three pieces: Mereology, Attention, Thought

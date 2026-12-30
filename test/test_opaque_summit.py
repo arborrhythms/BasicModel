@@ -49,7 +49,8 @@ def test_recalled_point_speaks_without_percept_ids(tmp_path, monkeypatch):
         buffer, _, _ = drive(model, cognition, tree)
         assert events[:4] == ['syntax', 'graph', 'returned', 'motor']
         assert buffer.painted[3].tolist() == [1]
-        torch.testing.assert_close(buffer.painted[0][:, 0], point, rtol=0, atol=0)
+        from test_motor_descent import stamped
+        assert stamped(buffer.painted) == [b'Felix']
         field = motor_field(model, buffer.painted)
         result = single_output(model, NS(grammar_trace=()), field)
         assert result.texts == ('Felix',)

@@ -1489,6 +1489,7 @@ class Attends:
         frontier = FrontierValues(self.model, tree, has_opening=self._has_opening) if fixed_schedule and tree is not None else None
         if tree is not None or s.has_act:
             from MotorCortex import open_canvas
+            from RawMotor import WIDTH as action_width
             if tree is not None:
                 width = s.bank.response_width or max(1, len(s.bank.rows))
                 tree = ParseFrontier.response_layout(tree, width)
@@ -1498,7 +1499,7 @@ class Attends:
             columns = (min(tree[ParseFrontier.BUFFER].size(1), ParseFrontier.nodes(ParseFrontier.entries(tree)))
                        if tree is not None else max(8, s.W))
             like = tree[ParseFrontier.BUFFER] if tree is not None else inputs.current
-            buffer = buffer._replace(painted=open_canvas(B_init, columns, s.motor_network.query_width, like))
+            buffer = buffer._replace(painted=open_canvas(B_init, columns, action_width, like))
         bind_links = getattr(s.owner, 'bind_links', None)
         resolver = getattr(getattr(s.owner, 'components', None), 'reference_close', None)
         bind_scorer = getattr(resolver, 'bind_target', None)
@@ -3218,9 +3219,12 @@ class Attends:
             if self._packed_temporal is not None:
                 self._packed_temporal = self._packed_temporal.bind(points, response)
         if has_act:
-            from MotorDescent import basis
-            s = self._walk_state
-            s.motor_basis, s.motor_norms, s.motor_orders = basis(owner, codebook_w, points)
+            reverse = owner.order_zero.raw_motor
+            reverse.initialize(owner, points)
+            if self.articulation is not None and not isinstance(self.articulation, Temporal):
+                from RawMotor import unpack
+                raw = unpack(self.articulation.values.float() @ reverse.initial.float()).text_raw
+                self.articulation = self.articulation._replace(raw=raw.round())
         if (bank.image_offset is not None and stream_plan is not None and stream_window is None
                 and not torch.is_grad_enabled() and model.no_backprop
                 and getattr(model.environment.packet, 'mlx_scan', None) is not None):

@@ -12501,7 +12501,9 @@ class PartSpace(Space):
             return GraphPump.manifest(subspace)
         activity = getattr(subspace, '_radix_activity', None)
         if activity is not None:
-            event = self.percept_store.decode_activity(activity)[:, None]
+            event = getattr(subspace, '_raw_event', None)
+            if event is None:
+                event = self.percept_store.decode_activity(activity)[:, None]
             # A conceptual carrier may own a quantized event basis. Native
             # bytes require a plain event carrier, never another code lookup.
             native = SubSpace.from_tensor(event, inputShape=event.shape[1:], outputShape=event.shape[1:])
@@ -15381,6 +15383,8 @@ class ConceptualSpace(Space):
                 sigma.candidate_weight[:, first_proprio:].zero_()
                 if getattr(sigma, 'candidate_against', None) is not None:
                     sigma.candidate_against[:, first_proprio:].zero_()
+        from RawMotor import Reverse
+        sigma.raw_motor = Reverse(self.similarity_codebook.W.size(1))
         sigma.to(self.similarity_codebook.W.device)
         self.order_zero = sigma
         # A frozen concept is read as a reference and never by perception.
@@ -17735,13 +17739,14 @@ class ConceptualSpace(Space):
             if tick.query is not None:
                 valid = valid & ~tick.query.active
             higher = WorldReceipts(learning, valid, altered_rows(tick))
-        if tick.motor is not None:
-            from MotorDescent import route, descend
-            source, rows, valid = route(tick)
-        down, = Salience.imagine(self, (source,),
+        result = Salience.imagine(self, (source,), motor=tick.motor,
                                  previous=(None if prior is None else prior.transpose(0, 1),),
                                  replay=True, learning=higher, held=tick.held, original=before.current)
-        motor = None if tick.motor is None else descend(tick, down, rows, valid)
+        down = result[0]
+        motor = None
+        if tick.motor is not None:
+            from MotorDescent import descend
+            motor = descend(tick, result[1])
         return tick._replace(down=down, learning=learning, motor=motor)
 
 

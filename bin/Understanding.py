@@ -475,11 +475,16 @@ class HeldField(ConceptualField):
 class MotorCortex(HeldField):
     """Brush-stroke buffer accumulated by ``act()`` across rounds until close.
 
-    Holds opaque motor points ``[stream, reading, dim]``, scalar pressure and
-    their ``.where`` locations; expressed at sentence close as output.
+    Holds ordered raw text and intensity actions, each with its own place.
+    The shared scalar pressure gates both output canvases.
     """
     motor_activity: Any = None
     motor_values: Any = None
+
+    @property
+    def actions(self):
+        from RawMotor import unpack
+        return unpack(self.motor_values)
 
     def scaled_at_locations(self, weights):
         scaled = super().scaled_at_locations(weights)

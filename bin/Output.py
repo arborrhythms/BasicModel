@@ -110,13 +110,7 @@ def concluded_meanings(meaning, *, perception_owner=None, row=0):
 
 
 def single_output(model, derivation, field):
-    """Render one output field through the perceptual decoder.
-
-    A MotorCortex supplies whole points, pressures and output locations. An
-    ordinary conceptual field first takes the learned inverse down to basic
-    percepts. Both use the same native percept spelling and placement, with
-    gradients on the strengths that produced the answer.
-    """
+    """Render raw motor stamps or reconstruct an ordinary conceptual field."""
     with model.attention.control.generation_scope(), model._synthesis_guard():
         realized = model.reverse(model.conceptualSpace.subspace.carrier_like(), field=field)
     surface = realized.materialize()
@@ -141,20 +135,9 @@ def with_field(model, construction, field):
 
 
 def _read_values(model, field, owner):
-    """Resolve opaque motor points against the numeric readout's own seats."""
-    if getattr(field, 'motor_values', None) is not None and model.outputSpace.field_readout is not None:
-        from FieldProjection import inventory
-        from MotorCortex import match_points
-        seats = inventory(owner)
-        if seats:
-            points = field.motor_values
-            codes = owner.similarity_codebook.lookup_rows(seats).to(points)
-            rows = match_points(points, codes)
-            ids = rows.new_tensor([owner.concept_id_at_row(seat) for seat in seats])
-            power = field.motor_activity * codes.any(-1)[rows]
-            positive = power.new_zeros(len(ids), *rows.shape).scatter(0, rows[None], power)
-            field = field.with_changes(concept_ids=ids,
-                                       evidence=torch.stack((positive, torch.zeros_like(positive)), -1))
+    if getattr(field, 'motor_values', None) is not None:
+        from RawMotor import intensity_canvas
+        return intensity_canvas(model.where_registry, field, model.outputSpace.outputShape)
     return model.outputSpace.read_field(field, owner)
 
 
@@ -210,43 +193,9 @@ def intensity(model, construction):
     values = _read_values(model, construction.answer_field, owner)
     from Understanding import MotorCortex
     if isinstance(construction.answer_field, MotorCortex):
-        field = construction.answer_field
-        from MotorCortex import decode
-        activity = decode(owner, field) if field.motor_values is not None else field.motor_activity
-        spoken = activity.any(dim=(0, 2))
-        # A motor stroke can paint the native atom of an intensity as
-        # well as a word. Its learned centroid is the scalar it emits.
-        basic = owner.basic_percepts
-        grounded = [source == 'grounded' for source in getattr(construction.derivation, 'row_sources', ())]
-        if (getattr(model, 'answers_intensity', False) and len(grounded) == len(values) and any(grounded)
-                and values[0].numel() == 1 and len(activity)):
-            atoms = [r for r in basic.promoted_rows if r < len(activity) and basic.is_value(r)]
-            if atoms and activity.shape[2]:
-                strength = activity[atoms].amax(2).to(torch.float32)
-                peak = strength.amax(0)
-                from util import TheXMLConfig
-                sharpness = float(TheXMLConfig.get('architecture.reconstructionWhatSharpness'))
-                # Decode competing native values with the spelling decoder's
-                # graded selectivity, so numeric error reaches the stroke.
-                weights = (strength / peak.clamp_min(torch.finfo(strength.dtype).tiny)).pow(sharpness)
-                felt = (weights * basic.felt(atoms).to(weights)[:, None]).sum(0) / weights.sum(0).clamp_min(1.)
-                live = values.new_tensor(grounded, dtype=torch.bool) & (peak > 0)
-                values = torch.where(live.reshape_as(values), felt.to(values).reshape_as(values), values)
-        spoken_list = spoken.tolist()
-        for row, is_grounded in enumerate(grounded):
-            if not is_grounded or (row < len(spoken_list) and spoken_list[row]):
-                continue
-            meanings = getattr(construction.derivation, 'answer_meanings', ())
-            if row >= len(meanings) or not meanings[row]:
-                continue
-            concept = meanings[row][0].role_refs[0][1]
-            from PerceptCollections import members
-            percepts = members(owner, concept) or owner.percepts_of_concept(concept)
-            if len(percepts) == 1 and basic.is_value(percepts[0]):
-                val = basic.felt(percepts).to(values)
-                values = values.index_copy(0, torch.tensor([row], device=values.device), val.reshape_as(values[row:row+1]))
-                spoken = spoken | (torch.arange(len(spoken), device=spoken.device) == row)
-        return torch.where(spoken.reshape(-1, *([1] * (values.ndim - 1))), values, 0.)
+        # An unopened canvas is silent. Never substitute a grounded
+        # meaning or a sensory centroid for a missing motor action.
+        return values if construction.answer_field.motor_values is not None else torch.zeros_like(values)
     if not getattr(model, 'answers_intensity', False) or not len(values) or values[0].numel() != 1:
         return values
     # An explicitly resolved atomic intensity already owns a learned inverse

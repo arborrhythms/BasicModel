@@ -1,7 +1,7 @@
 """The motor canvas and the network that issues stroke intent.
 
 Summit selects pressure and displacement. At the end of graph descent
-each accepted order-zero point paints a stroke. The last stroke reaches
+each accepted raw action paints its text and intensity channels. The last stroke reaches
 the next ascent through proprioception. The complete canvas is decoded
 and credited at sentence close.
 """
@@ -24,11 +24,25 @@ from LookNetwork import (
 
 
 def open_canvas(batch, capacity, dim, like):
-    """One opaque point and one pressure at each output location."""
+    """Packed raw text and intensity stamps, pressure and feedback addresses."""
     return (like.new_zeros(batch, capacity, dim),
             like.new_zeros(batch, capacity, 1),
             torch.zeros(batch, capacity, WHERE_WIRES, device=like.device, dtype=torch.float32),
             torch.zeros(batch, device=like.device, dtype=torch.long))
+
+
+def coincident(canvas, junctions):
+    """Two raw stamps can share pressure only if both destinations agree."""
+    from RawMotor import WIDTH, unpack
+    values, _, places, count = canvas
+    columns = torch.arange(values.size(1), device=count.device)
+    same = (columns < count[:, None]) & (places == junctions.where[:, None]).all(-1)
+    if values.size(-1) == WIDTH:
+        old = unpack(values)
+        new = unpack(junctions.value)
+        same = (same & (old.text_where == new.text_where[:, None]).all(-1)
+                & (old.intensity_where == new.intensity_where[:, None]).all(-1))
+    return same
 
 
 def write(canvas, junctions):
@@ -37,7 +51,7 @@ def write(canvas, junctions):
     points, power, places, count = canvas
     point, gain, where, drive = junctions
     columns = torch.arange(points.size(1), device=count.device)
-    same = (columns < count[:, None]) & (places == where[:, None]).all(-1)
+    same = coincident(canvas, junctions)
     found = same.any(1)
     at = torch.where(found, same.long().argmax(1), count)
     accepted = drive > 0
@@ -58,7 +72,7 @@ def write(canvas, junctions):
 
 
 def vocabulary(owner, like):
-    """Tied motor points for the admitted forms, in the STM coordinate space.
+    """Whole inputs for temporal arbitration and reverse weight initialization.
 
     A named form uses the graph's entire concept. A form with no symbol yet
     uses its native continuous code, zero extended to the same width.
@@ -80,15 +94,8 @@ def vocabulary(owner, like):
     return points
 
 
-def match_points(values, bank):
-    """Resolve whole vectors only at the output/credit boundary."""
-    with torch.autocast(values.device.type, enabled=False):
-        scores = 2 * (values.float() @ bank.float().T) - bank.float().square().sum(-1)
-        return scores.masked_fill(~bank.any(-1), -torch.inf).argmax(-1)
-
-
 def motor_field(model, canvas):
-    """Snapshot the post-symbolic values without ascending the perceptual tower."""
+    """Expose the raw stamps without a perceptual decode."""
     from Understanding import MotorCortex
     points, power, where, count = canvas
     batch, width = points.shape[:2]
@@ -98,16 +105,6 @@ def motor_field(model, canvas):
     return MotorCortex(count.new_empty(0), power.new_zeros(0, batch, width, 2),
                        torch.full_like(when, -1), when, None, where,
                        motor_activity=power.permute(2, 0, 1), motor_values=points)
-
-
-def decode(owner, field):
-    """Express the finished motor points at the shared reconstruction inventory."""
-    bank = vocabulary(owner, field.motor_values)
-    if not len(bank):
-        return field.motor_activity.new_zeros(0, *field.where.shape[:2])
-    rows = match_points(field.motor_values, bank)
-    return field.motor_activity.new_zeros(len(bank), *rows.shape).scatter(
-        0, rows[None], field.motor_activity)
 
 
 def empty_canvas(batch, capacity, attended_width, where_wires=WHERE_WIRES, *, device, dtype,
