@@ -29,15 +29,15 @@ def make():
     stage(448, "03", "Descent", BLUE_L, BLUE, (
         "Unroll one resident clause into ordered terminals in SymbolSpace.",
         "Reverse Σ and Π once for the current field. Cache older extensions.",
-        "Order-zero Σ projects each terminal onto both raw action pairs."))
+        "Route motor-addressed terminals onto the order-zero percept basis."))
     stage(618, "04", "Motor commit", "#fbeae8", RED_DK, (
-        "Pressure gates the returned text and intensity stamps.",
-        "Each channel has its own placement. OutputSpace accumulates both.",
+        "Continuous pressure gates the returned concept/percept points.",
+        "Disjoint .where boxes keep input looks separate from motor strokes.",
         "A quiet round leaves the canvas intact and emits zero feedback."))
     stage(788, "05", "Feedback", GRY_L, BLUE_DK, (
         "Return the last stroke location, fill and round record at order zero.",
-        "The last 32 text values and one intensity persist across idle rounds.",
-        "Rollover seals the answer and clears only the completed lanes."))
+        "Proprioception retains the stroke record ahead of the 16 latches.",
+        "Decode accumulated percept points and reset only completed lanes."))
     for y in (240, 410, 580, 750):
         body.append(ortho([(580, y), (580, y+38)], BLUE_DK, "arrd", sw=2.6))
     body.append(ortho([(88, 854), (38, 854), (38, 174), (88, 174)], BLUE, "arrb", sw=2.8))

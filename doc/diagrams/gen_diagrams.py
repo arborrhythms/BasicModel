@@ -389,22 +389,22 @@ def make_vector_spaces():
         "A link to another slot waits for activation."], ORG_L, ORG)
     panel(24, 446, 992, "ConceptualSpace", [
         "The graph carries support and opposition through Σ and Π.",
-        "At order zero, sensory evidence enters and the reverse projection emits raw actions."], BLUE_L, BLUE)
+        "Order zero binds sensory evidence and returns percept-aligned motor points."], BLUE_L, BLUE)
     panel(24, 616, 480, "Sensory Cortex", [
         "PartSpace and WholeSpace supply content.",
         "Sensation meets the preceding request."], GRN_L, GRN_DK)
     panel(536, 616, 480, "Motor Cortex", [
-        "32 text values + text placement",
-        "1 intensity value + scene placement"], "#fbeae8", RED_DK)
+        "Concept/percept points on motor .where",
+        "Projected onto basic_percepts (text & intensity)"], "#fbeae8", RED_DK)
     panel(24, 786, 480, "InputSpace", [
         "Text and intensity arrive at a place and time.",
         "Proprioception returns at order zero."], GRY_L, BLUE_DK)
     panel(536, 786, 480, "OutputSpace", [
-        "Pressure gates ordered stamps.",
-        "Render bytes and scalar samples directly."], GRY_L, BLUE_DK)
+        "Continuous pressure gates motor strokes.",
+        "Decode accumulated percept points."], GRY_L, BLUE_DK)
     for i, (up, down) in enumerate([
             ("attended field", "heads and intent"), ("symbolization", "ordered terminals"),
-            ("sensory evidence", "raw action pairs"), ("observation", "accepted strokes")]):
+            ("sensory evidence", "motor concept points"), ("observation", "accepted strokes")]):
         y = 224 + 170*i
         body.append(ortho([(264, y+52), (264, y)], GRN_DK, "arrg", sw=2.6))
         body.append(ortho([(776, y), (776, y+52)], RED_DK, "arrr", sw=2.6))

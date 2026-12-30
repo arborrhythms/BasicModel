@@ -86,13 +86,15 @@ keeps that comparison separate from the answer the model chooses to give.
 | WholeSpace | Shares the percept’s location and time in structural mode | Extensional | Enclosing chunks by default, or primitive properties through PropertySpace |
 | Conceptual Space | One basis per order | Truth space | Holds concept codes and paired activations |
 | Symbol Space | References into conceptual orders | Symbolic host | Reads symbols and supports grammatical operations on located arguments |
-| Output Space | Separate text and intensity addresses | Terminal | Render accumulated raw strokes |
+| Output Space | Motor `.where` range (disjoint from input modalities) | Terminal | Decode accumulated motor percept points |
 
 Sensory Cortex and Motor Cortex sit at the same height, immediately below
 order-zero Σ. Sensory Cortex combines bottom-up sensation with the prior
 top-down request. Attention Cortex narrows the graph’s paired activations,
-surprise and residual mass for Summit. Motor Cortex stamps the returned
-actions onto the two output canvases.
+surprise and residual mass for Summit. Motor Cortex holds concept/percept
+points returned by the single regular graph descent (`Salience.imagine`)
+and projects them onto `basic_percepts` for both text and non-uniform
+intensity modalities.
 
 **CognitiveState** holds the shared state of the round. Its [short-term
 memory](STM.md) pairs an extension and its points of concentration at each
@@ -208,54 +210,37 @@ Order zero is an **event space**. The shared mux supplies a **common sense** acr
 - **Proprioception** supplies the next Ascent through order-zero inputs.
   The Summit record uses $H(D+1)+4$ wires for the current heads and four
   scalars. The round record includes the operation, clock, progress,
-  last stroke location, pressure, strength and fill. Immediately before
-  the 16 latch rows, [33 motor rows](../bin/Proprioception.py) retain the
-  last canvas slot’s 32 text values and one intensity, clamped to $[0,1]$.
-  They survive idle rounds and clear on reset or sentence rollover.
+  last stroke location, pressure, strength and fill immediately before
+  the 16 latch rows ([`Proprioception.py`](../bin/Proprioception.py)).
+  It survives idle rounds and clears on reset or sentence rollover.
 
 ##### 2.1.4.2 Outputs
 
-Summit supplies intent, including pressure and the cursor displacement.
-At the bottom of the shared descent, [order-zero Σ](../bin/RawMotor.py)
-projects each valid terminal onto two independent pairs.
+Summit supplies intent, including continuous motor pressure
+(`SummitMotor.drive`) and the cursor displacement. `.where` partitions
+input modalities (`text`, `scene`, `numeric`) from `'motor'` (a disjoint
+modality in `WhereRegistry`, analogous to `'proprioception'`), so an
+attention head selects either an input place or a motor action, never
+both.
 
-| Channel | Payload per action | Placement |
-| --- | --- | --- |
-| Text | 32 normalized byte values, zero padded | `text_where` on the text canvas |
-| Intensity | One scalar | `intensity_where` on the scene canvas |
+At the foot of the single regular graph descent (`Salience.imagine`),
+[`MotorDescent`](../bin/MotorDescent.py) routes each valid terminal
+through the conceptual graph onto the same concept/percept type
+processed by Σ/Π and deposits its point and pressure into
+[`MotorCortex`](../bin/MotorCortex.py). At sentence close,
+`MotorCortex.decode` projects the accumulated points onto
+`basic_percepts` (matching both text forms and non-uniform intensity
+modalities through the shared perceptual inventory).
 
-Each placement adds its own projected offset to the commanded cursor.
-With three axes, each band uses 24 wires, giving $32+24+1+24=81$ values
-per action regardless of document length or image dimensions.
+Positive pressure and a valid concept point commit a stroke. Coincident
+strokes share pressure and combine by pressure-weighted average. A quiet
+round leaves the canvas intact and returns zero immediate feedback.
+Answer credit evaluates the decoded canvas at sentence close, after
+rendering.
 
-For a terminal row vector $x$ and the mean order-zero evidence pair $e$
-shared by its lane, the reverse projection is
-
-$$
-u=x(W_{\mathrm{init}}+W_{\mathrm{projection}})+eW_{\mathrm{context}},
-\qquad a=uW_{\mathrm{calibration}}^{\mathsf T}+b.
-$$
-
-Admission can initialize the transcription weights from sensory forms.
-Live output uses the whole idea directly, including a recalled idea with
-no percept ID. Text targets use UTF-8 bytes divided by 255. A text value
-above $0.5/255$ counts as active. Rendering rounds $255a_{\mathrm{text}}$
-and clips to byte range. A nonzero intensity can issue independently.
-
-Positive pressure and a valid payload commit a stroke. Coincident stamps
-share pressure only when both placements agree. OutputSpace selects the
-strongest byte at each text position and computes the pressure-weighted
-mean at each intensity position. A quiet round leaves the canvases intact
-and returns zero immediate feedback. The persisted motor rows still
-describe the last occupied slot.
-
-At sentence close, answer credit compares the accumulated actions with
-the requested output. The [local update](../bin/Models.py) uses the final
-primary focus and mean order-zero evidence to teach projection and context.
-Emitted strokes also teach calibration and bias. An active supervised lane
-that emitted nothing can still teach projection, context and bias from the
-first target action. This update occurs after rendering. See the
-[raw dual motor contract](plans/2026-12-30-raw-dual-motor-cortex.md).
+The earlier raw byte/intensity experiment
+([`2026-12-30-raw-dual-motor-cortex.md`](plans/2026-12-30-raw-dual-motor-cortex.md))
+is superseded by this percept-projected design.
 
 ### 2.2 ConceptualSpace
 
@@ -609,7 +594,7 @@ With parallel expression evaluation, constructing a well-formed formula (WFF) an
 
 ### 5.1 Spaces of the Basic Model
 
-![Sensory ascent and dual raw motor descent share one graph at Summit](diagrams/vector_spaces.svg)
+![Sensory ascent and percept-projected motor descent share one graph at Summit](diagrams/vector_spaces.svg)
 
 ### 5.2 Ramified Orders of Concepts
 

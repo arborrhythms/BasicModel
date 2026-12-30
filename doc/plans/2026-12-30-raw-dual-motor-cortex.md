@@ -1,6 +1,6 @@
 # Raw Dual Motor Cortex: `(text, where)` and `(intensity, where)` from Σ/Π Descent
 
-**Status** — Implemented on `main` through `c85723ce94`. See the [formal specification](../FormalSpec.md) and [round diagram](../diagrams/single_pump_round.svg).
+**Status: Superseded** — Raw byte/intensity stamps (`bin/RawMotor.py`) were retired and replaced on `main` by percept-projected `MotorCortex` (matching the Σ/Π concept/percept type for both text and non-uniform intensity modalities) with `'motor'` planned as a disjoint `.where` modality in `WhereRegistry`. See the [formal specification](../FormalSpec.md) and [round diagram](../diagrams/single_pump_round.svg).
 
 **Date:** 2026-12-30  
 **Supersedes (motor projection/decoding):** [`2026-12-29-descent-motor-cortex-and-wff-unroll.md`](2026-12-29-descent-motor-cortex-and-wff-unroll.md) (`MotorDescent.route` / `basis` / `match_points` path; retains end-of-Descent `MotorCortex` height, single-descent WFF unrolling, multi-slot relative truths, and retired `roundReverseRules` dense fallback)  

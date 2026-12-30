@@ -15,23 +15,23 @@
 <rect x='24' y='446' width='992' height='118' fill='#d6eaf8' fill-opacity='1.0' rx='12' stroke='#2980b9' stroke-width='2'/>
 <text x='520.0' y='480' text-anchor='middle' font-size='23' fill='#2980b9' font-weight='bold'>ConceptualSpace</text>
 <text x='520.0' y='514' text-anchor='middle' font-size='19' fill='#2c3e50'>The graph carries support and opposition through Σ and Π.</text>
-<text x='520.0' y='541' text-anchor='middle' font-size='19' fill='#2c3e50'>At order zero, sensory evidence enters and the reverse projection emits raw actions.</text>
+<text x='520.0' y='541' text-anchor='middle' font-size='19' fill='#2c3e50'>Order zero binds sensory evidence and returns percept-aligned motor points.</text>
 <rect x='24' y='616' width='480' height='118' fill='#d5f5e3' fill-opacity='1.0' rx='12' stroke='#1a7a38' stroke-width='2'/>
 <text x='264.0' y='650' text-anchor='middle' font-size='23' fill='#1a7a38' font-weight='bold'>Sensory Cortex</text>
 <text x='264.0' y='684' text-anchor='middle' font-size='19' fill='#2c3e50'>PartSpace and WholeSpace supply content.</text>
 <text x='264.0' y='711' text-anchor='middle' font-size='19' fill='#2c3e50'>Sensation meets the preceding request.</text>
 <rect x='536' y='616' width='480' height='118' fill='#fbeae8' fill-opacity='1.0' rx='12' stroke='#922b21' stroke-width='2'/>
 <text x='776.0' y='650' text-anchor='middle' font-size='23' fill='#922b21' font-weight='bold'>Motor Cortex</text>
-<text x='776.0' y='684' text-anchor='middle' font-size='19' fill='#2c3e50'>32 text values + text placement</text>
-<text x='776.0' y='711' text-anchor='middle' font-size='19' fill='#2c3e50'>1 intensity value + scene placement</text>
+<text x='776.0' y='684' text-anchor='middle' font-size='19' fill='#2c3e50'>Concept/percept points on motor .where</text>
+<text x='776.0' y='711' text-anchor='middle' font-size='19' fill='#2c3e50'>Projected onto basic_percepts (text & intensity)</text>
 <rect x='24' y='786' width='480' height='118' fill='#f2f3f4' fill-opacity='1.0' rx='12' stroke='#2c3e50' stroke-width='2'/>
 <text x='264.0' y='820' text-anchor='middle' font-size='23' fill='#2c3e50' font-weight='bold'>InputSpace</text>
 <text x='264.0' y='854' text-anchor='middle' font-size='19' fill='#2c3e50'>Text and intensity arrive at a place and time.</text>
 <text x='264.0' y='881' text-anchor='middle' font-size='19' fill='#2c3e50'>Proprioception returns at order zero.</text>
 <rect x='536' y='786' width='480' height='118' fill='#f2f3f4' fill-opacity='1.0' rx='12' stroke='#2c3e50' stroke-width='2'/>
 <text x='776.0' y='820' text-anchor='middle' font-size='23' fill='#2c3e50' font-weight='bold'>OutputSpace</text>
-<text x='776.0' y='854' text-anchor='middle' font-size='19' fill='#2c3e50'>Pressure gates ordered stamps.</text>
-<text x='776.0' y='881' text-anchor='middle' font-size='19' fill='#2c3e50'>Render bytes and scalar samples directly.</text>
+<text x='776.0' y='854' text-anchor='middle' font-size='19' fill='#2c3e50'>Continuous pressure gates motor strokes.</text>
+<text x='776.0' y='881' text-anchor='middle' font-size='19' fill='#2c3e50'>Decode accumulated percept points.</text>
 <path d='M 264 276 L 264 224' fill='none' stroke='#1a7a38' stroke-width='2.6' marker-end='url(#arrg)'/>
 <path d='M 776 224 L 776 276' fill='none' stroke='#922b21' stroke-width='2.6' marker-end='url(#arrr)'/>
 <text x='244' y='256' text-anchor='end' font-size='18' fill='#1a7a38' font-style='italic'>attended field</text>
@@ -43,7 +43,7 @@
 <path d='M 264 616 L 264 564' fill='none' stroke='#1a7a38' stroke-width='2.6' marker-end='url(#arrg)'/>
 <path d='M 776 564 L 776 616' fill='none' stroke='#922b21' stroke-width='2.6' marker-end='url(#arrr)'/>
 <text x='244' y='596' text-anchor='end' font-size='18' fill='#1a7a38' font-style='italic'>sensory evidence</text>
-<text x='796' y='596' text-anchor='start' font-size='18' fill='#922b21' font-style='italic'>raw action pairs</text>
+<text x='796' y='596' text-anchor='start' font-size='18' fill='#922b21' font-style='italic'>motor concept points</text>
 <path d='M 264 786 L 264 734' fill='none' stroke='#1a7a38' stroke-width='2.6' marker-end='url(#arrg)'/>
 <path d='M 776 734 L 776 786' fill='none' stroke='#922b21' stroke-width='2.6' marker-end='url(#arrr)'/>
 <text x='244' y='766' text-anchor='end' font-size='18' fill='#1a7a38' font-style='italic'>observation</text>
