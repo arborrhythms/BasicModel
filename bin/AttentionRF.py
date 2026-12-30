@@ -358,7 +358,7 @@ class SummitMotor(nn.Module):
         result = self.query.project(hidden).tanh()
         return result[:, :-WHERE_WIRES], result[:, -WHERE_WIRES:]
 
-    def teach(self, pending, answer, submit, total=None, *, cortex=None, source=None):
+    def teach(self, pending, answer, submit, total=None, *, cortex=None, source=None, lr=None):
         hidden = pending.state[:, :self.drive.inputs]
         if total is not None:
             # Settle once, from the same final answer error for all writes.
@@ -372,7 +372,10 @@ class SummitMotor(nn.Module):
         # Answer error opens a silent head. Reading alone never supplies a
         # positive target. Keep this update out of operator TD credit.
         error = torch.where(charge > 0, charge * (1 - gain), -gain)
-        self.drive.learn(hidden, (error * pending.active)[:, None], submit)
+        active_rows = pending.active.float().sum().clamp_min(1.)
+        drive_gain = max(1.0, min(100.0, 0.1 / max(float(lr), 1e-6))) if lr is not None else 1.0
+        scale = (len(hidden) / active_rows) * drive_gain
+        self.drive.learn(hidden, (error * pending.active * scale)[:, None], submit)
         if cortex is not None and source is not None and len(source) == len(hidden):
             span = cortex.learned
             w = self.drive.matrix(span.start, span.stop - span.start)

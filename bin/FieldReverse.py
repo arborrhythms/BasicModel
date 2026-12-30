@@ -996,12 +996,8 @@ def reverse(model, sub, field, *, _core_fn=None):
         radix = model.perceptualSpace.percept_store
         radix.activity_decoder.sync(radix.inverse_table)
     if getattr(field, 'motor_values', None) is not None:
-        from RawMotor import text_canvas
-        recovered = sub.carrier_like()
-        event, amounts = text_canvas(model.where_registry, field)
-        recovered._raw_event = event
-        recovered._radix_activity = NativeActivity(event[:, 0], amounts.amax(-1), field.motor_values, amounts)
-        return recovered
+        from MotorCortex import decode
+        field = field.with_changes(motor_activity=decode(model._concept_owner(), field))
     prediction = getattr(model, '_opening_prediction', None)
     if _core_fn is None:
         return _reverse_core(model, sub, field, prediction=prediction)

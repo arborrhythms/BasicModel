@@ -23403,27 +23403,11 @@ class BasicModel(BaseModel):
                 if looks is not None:
                     looks.keep()
                 if self._sentence_training and self.training and looks is not None:
-                    if path.construction is not None and getattr(self, '_sentence_answer_questions', None):
-                        motor_active = (getattr(self, '_stream_answer_complete', None)
-                                        if getattr(self, '_active_stream_plan', None) is not None else present)
-                        if self._inverse_session.active and getattr(looks, '_painted', None) is not None:
-                            answers = [self.inputSpace.data.what(q) for q in self._sentence_answer_questions]
-                            look_in = getattr(looks, '_look_inputs', None)
-                            motor_codes = motor_evidence = None
-                            if look_in is not None and getattr(look_in, 'state', None) is not None:
-                                st = look_in.state
-                                if getattr(st, 'focus_bank', None) is not None:
-                                    motor_codes, _ = st.unpack_point(st.points_at()[:, 0])
-                                n_o0 = int(self._concept_owner().order_zero.nOutput)
-                                if getattr(look_in, 'current', None) is not None:
-                                    motor_evidence = look_in.current[:, :n_o0].mean(1)
-                            self._concept_owner().order_zero.raw_motor.teach(
-                                self._inverse_session, looks._painted,
-                                [a.what if a.available else None for a in answers],
-                                present if motor_active is None else motor_active, self.where_registry,
-                                codes=motor_codes, evidence=motor_evidence)
-                        if getattr(looks, 'articulation', None) is not None:
-                            looks.articulation.loss(self, painted=looks._painted, active=motor_active)
+                    if (path.construction is not None and getattr(self, '_sentence_answer_questions', None)
+                            and getattr(looks, 'articulation', None) is not None):
+                        looks.articulation.loss(self, painted=looks._painted,
+                            active=getattr(self, '_stream_answer_complete', None)
+                                if getattr(self, '_active_stream_plan', None) is not None else present)
                     if looks._local_decisions is not None and self._inverse_session.active:
                         self._inverse_session.attention(self.attention.network, looks._local_decisions, parts,
                                                         answer=path.answer_error)

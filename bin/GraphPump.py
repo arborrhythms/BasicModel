@@ -370,18 +370,17 @@ def act(reader, buffer, encoded, strokes):
         stroke = motor.junctions(strokes, index)
         # A full canvas can still reinforce an existing location.
         if index:
-            from MotorCortex import coincident
-            reinforcement = coincident(canvas, stroke).any(-1)
-            stroke = stroke._replace(pressure=stroke.pressure * ((canvas[3] < capacity) | reinforcement))
+            coincident = (canvas[2] == stroke.where[:, None]).all(-1).any(-1)
+            stroke = stroke._replace(pressure=stroke.pressure * ((canvas[3] < capacity) | coincident))
         canvas, feedback = output(canvas, stroke, capacity)
         trace = None
         if witness:
             if summit is None:
                 from LocalLearning import stroke_residual
-                session.record_stroke(motor, encoded, strokes.witnesses[:, index], feedback, query, displacement)
-                trace = stroke_residual(motor, strokes.witnesses[:, index], feedback, query, displacement).square().mean(1)
+                session.record_stroke(motor, encoded, stroke.value, feedback, query, displacement)
+                trace = stroke_residual(motor, stroke.value, feedback, query, displacement).square().mean(1)
             else:
-                target = torch.nn.functional.normalize(strokes.witnesses[:, index].float(), dim=1)
+                target = torch.nn.functional.normalize(stroke.value.float(), dim=1)
                 residual = feedback[:, :-2] - displacement * motor.where_scale - motor.where_bias
                 trace = torch.cat((target - query, residual), 1) * (feedback[:, -1:] > 0)
         return canvas, feedback, trace
@@ -459,7 +458,7 @@ def concentrate(tick, before, syntax, node, pushing, leaf, refreshing, tau, reca
         extension = torch.where(refreshing[:, None, None], cached, extension)
     # Resolve all requests before shifting. The cache holds the exact input
     # to descent, while an outward request never fabricates an observation.
-    internal = refreshing | recalled | built
+    internal = pushing | refreshing | recalled | built
     if 'intersection' in tick.enabled or 'union' in tick.enabled:
         names = reader.model.attention.control.TREE_OPERATORS
         internal = internal | (tick.tree == names.index('intersection')) | (tick.tree == names.index('union'))
@@ -803,7 +802,7 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
     """Publish prior command, motor feedback and cognitive time together,
     with the focus idea of this pump (``idea``) and proprioception's own
     rows as the descent leaves them (``latch``, what it asked of them)."""
-    from Proprioception import carried, last_motor_state, last_round, latch_seats, motor_state_seats, seated
+    from Proprioception import carried, last_round, latch_seats, seated
     if not getattr(state.chooser, 'use_proprioception', False):
         return rounds
     model = reader.model
@@ -828,19 +827,17 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
         phase = control_phase(live, state.accepted, (live & ~state.accepted).any(-1),
                               buffer.unit >= 0, canvas)
         record = torch.cat((record, phase[:, :1].to(record)), 1)
-    motor_slice = motor_state_seats()
-    if record.shape[-1] > motor_slice.start:
+    if record.shape[-1] > latch_seats().start:
         raise ValueError(f'the round\'s record needs {record.shape[-1]} rows of proprioception; '
-                         f'{motor_slice.start} stand before motor state')
+                         f'{latch_seats().start} stand before the latches')
     new = seated(record)[..., 0].to(rounds.seats)
-    motor_state = last_motor_state(canvas, like=new)
     kept = rounds.seats[:, latch_seats()]
     decay = float(getattr(reader._walk_state.owner, '_priming_decay', .9))
     own = carried(kept, latch, decay)
-    new = torch.cat((new[:, :motor_slice.start], motor_state, own), 1)
+    new = torch.cat((new[:, :latch_seats().start], own), 1)
     # A stream that sits a pump out keeps what it holds. A new sentence
     # starts with nothing held.
-    idle = torch.cat((torch.zeros_like(new[:, :motor_slice.start]), rounds.seats[:, motor_slice], kept), 1)
+    idle = torch.cat((torch.zeros_like(new[:, :latch_seats().start]), kept), 1)
     if errors is not None:
         new = torch.cat((new, errors.detach().to(new)), -1)
         idle = torch.nn.functional.pad(idle, (0, new.size(1) - idle.size(1)))
@@ -954,6 +951,16 @@ def propose(reader, ascent, peak, tree, coordinates, now=None):
         else:
             stamp = stamps[s.stream, place].clamp_min(0)
     codes, where, when = coordinates(peak, tree) if now is None else coordinates(peak, tree, now)
+    bank_codes = getattr(s.bank, 'codes', None)
+    if bank_codes is not None and bank_codes.size(0) > 0 and bank_codes.size(-1) <= codes.size(-1):
+        w_native = bank_codes.size(-1)
+        missing = ~codes[:, :w_native].ne(0).any(-1, keepdim=True)
+        strength = sensory[..., 0] if sensory.ndim == 3 else sensory
+        best_val, best_idx = strength.max(0)
+        best_idx = best_idx.clamp(0, bank_codes.size(0) - 1)
+        fill = missing & (best_val > 0)[:, None]
+        native = bank_codes.index_select(0, best_idx).to(codes)
+        codes = torch.cat((torch.where(fill, native, codes[:, :w_native]), codes[:, w_native:]), -1)
     return Leaf(peak, codes, where, when, ids, activity, stamp)
 
 

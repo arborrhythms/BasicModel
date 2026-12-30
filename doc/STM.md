@@ -29,12 +29,8 @@ indices are not temporal addresses.
 `store` stages the focused point with the closed clause. A repeated write
 boosts the matching idea. The per-sentence allowance resets at rollover.
 `recall` reads a nonresident idea by content, without a weight update.
-Perceived and recalled points take the same Σ/Π descent even when no
-percept ID accompanies the point. The symbolic inverse orders a resident
-clause’s terminal intensions. A link to another slot waits for `activate(τ)`
-and a subsequent descent. Order-zero Σ projects each whole intension onto
-[raw text and intensity actions](plans/2026-12-30-raw-dual-motor-cortex.md)
-with independent placement wires. `remember` and `forget` remain disabled.
+The recalled point can drive the same opaque Motor Cortex stroke as a
+perceived idea. `remember` and `forget` remain disabled.
 
 Every fixed forward scan keeps compact syntax and value provenance,
 including configurations that still set `roundReverseRules`. The forward

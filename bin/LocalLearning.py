@@ -782,7 +782,7 @@ class LocalTrainingStep:
                 if state.motor_sum is not None:
                     src = self._td.cortex_source.get('latest') if self._td is not None and self._td.cortex_source else None
                     network.motor.teach(state.pending, parts[..., 2], self.answer, state.motor_sum,
-                                        cortex=network.cortex, source=src)
+                                        cortex=network.cortex, source=src, lr=self.lr)
                 # Motor loss belongs only to the motor head.
                 parts = parts[..., :2]
             weight = float(TheXMLConfig.get('architecture.inverseChainWeight', default=0.))

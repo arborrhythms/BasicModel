@@ -26,7 +26,6 @@ class Sequence(NamedTuple):
 
 
 class Strokes(NamedTuple):
-    witnesses: torch.Tensor
     values: torch.Tensor
     valid: torch.Tensor
     where: torch.Tensor
@@ -59,9 +58,7 @@ def issue(reader, inputs, tree, canvas, encoded, acting, live, writing, stroke, 
     code, order = state.unpack_point(state.points_at()[:, 0])
     syntax = state.syntax_at()
     ready = code.ne(0).any(-1)
-    from RawMotor import text_active, unpack
-    end = text_active(unpack(canvas[0]).text_raw).sum((1, 2))
-    cursor = motor._cursor(displacement, s.motor_text_grid, canvas[3], canvas[0].size(1), at=end)
+    cursor = motor._cursor(displacement, s.motor_text_grid, canvas[3], canvas[0].size(1))
     where = cursor
     if tree is not None:
         location = C.gather(tree[C.WHERE], syntax.clamp_min(0))
@@ -89,14 +86,6 @@ def issue(reader, inputs, tree, canvas, encoded, acting, live, writing, stroke, 
             lexical = match.any(1) & now
             code = torch.where(lexical[:, None], selected.to(code), code)
             order = torch.where(lexical, 0., order)
-        elif tree is not None:
-            # An unnamed sensory occurrence has a location in the parser
-            # before it has a lexical binding. Use the current temporal
-            # command for that leaf just as for the delayed source.
-            leaf = C.gather(tree[C.CHILDREN], syntax.clamp_min(0))[:, 0] < 0
-            present = now & (syntax >= 0) & leaf & location.any(-1)
-            code = torch.where(present[:, None], articulation.values[:, 0].to(code), code)
-            order = torch.where(present, 0., order)
         prior = articulation.live[:, 1] & ~current
         permitted = torch.stack((now, prior), 1)
         drive = articulation.scores.masked_fill(~permitted, -torch.inf).amax(1)
@@ -127,7 +116,10 @@ def issue(reader, inputs, tree, canvas, encoded, acting, live, writing, stroke, 
                 direction = direction.masked_fill(lexical[:, None], 0.)
     alignment = torch.nn.functional.cosine_similarity(query.float(), code.float(), dim=1)
     select = torch.sigmoid(motor.select_bias + alignment)
-    pressure = acting * writing * select * ready
+    if summit is not None and not summit.exploring:
+        pressure = acting * writing * ready
+    else:
+        pressure = acting * writing * select * ready
     if witness and summit is not None and not torch.compiler.is_compiling():
         trace = getattr(motor._local_session, 'conditioning', None)
         if trace is not None:
@@ -164,28 +156,72 @@ def unroll(tick, inverse):
     return tick._replace(motor=Sequence(motor, codes, valid & (motor.pressure > 0)[:, None], orders))
 
 
-def descend(tick, raw):
-    """Place the two independent Sigma outputs at the commanded cursors."""
-    from RawMotor import text_active, unpack
+def route(tick):
+    """Seat ordered requests in the same physical field as the world prediction."""
     sequence = tick.motor
-    intent = sequence.intent
     s = tick.reader._walk_state
-    action = unpack(raw)
-    # A sub-byte residual has no text payload. In particular a location
-    # alone must never reserve a column or dilute a subsequent word.
-    text_live = text_active(action.text_raw).any(-1)
-    valid = sequence.valid & (text_live | action.intensity_raw.squeeze(-1).ne(0))
+    bank = s.motor_basis
+    with torch.autocast(bank.device.type, enabled=False):
+        scores = 2 * (sequence.codes.float() @ bank.float().T) - s.motor_norms
+    req_order = (sequence.orders + 0.5).long()[..., None]
+    same_order = req_order == s.motor_orders
+    occupied = s.motor_norms > 0
+    has_same = (same_order & occupied).any(-1, keepdim=True)
+    order_match = torch.where(has_same, same_order, s.motor_orders <= req_order)
+    # An exact whole-code witness determines its own order even when
+    # the attention head supplied a higher, estimated order.
+    exact = scores >= sequence.codes.float().square().sum(-1, keepdim=True) - 1.e-4
+    allowed = (order_match | exact) & occupied
+    rows = scores.masked_fill(~allowed, -torch.inf).argmax(-1)
+    valid = sequence.valid & allowed.gather(2, rows[..., None]).squeeze(-1)
+    strength = torch.nn.functional.cosine_similarity(sequence.codes.float(), bank[rows].float(), dim=-1)
+    drive = torch.where(valid, strength.relu(), 0.)
+    requests = torch.stack((drive, torch.zeros_like(drive)), -1).unsqueeze(2)
+    source = tick.source.transpose(0, 1)
+    routed = source.scatter_reduce(1, rows[..., None, None].expand_as(requests), requests.to(source), 'amax')
+    return routed.transpose(0, 1), rows, valid
+
+
+def descend(tick, down, rows, valid):
+    """Resolve motor points strictly from the returned order-zero activation field."""
+    intent = tick.motor.intent
+    s = tick.reader._walk_state
+    n = min(s.owner.order_zero.nOutput, len(s.motor_basis))
+    bottom = down[:n].squeeze(2).transpose(0, 1)
+    # A terminal addresses its own seat. A higher order asks its lower
+    # constituents to respond through the graph's Sigma/Pi inverse.
+    seats = torch.arange(n, device=rows.device)
+    support = (rows[..., None] == seats) | (rows >= n)[..., None]
+    evidence = bottom[..., 0].clamp(0., 1.)
+    power, response = torch.where(support, evidence[:, None], 0.).max(2)
+    valid = valid & (power > 0)
+    values = s.motor_basis[response].masked_fill(~valid[..., None], 0.)
+    power = power * intent.gain[:, None]
     where = intent.where[:, None]
     if valid.size(1) > 1:
         canvas = tick.buffer.painted
-        end = text_active(unpack(canvas[0]).text_raw).sum((1, 2))
-        end = end + text_active(action.text_raw[:, 0]).sum(1) * valid[:, 0]
         following = s.motor_network._cursor(intent.displacement, s.motor_text_grid,
-                                             canvas[3], canvas[0].size(1), at=end)
+                                             canvas[3] + valid[:, 0].long(), canvas[0].size(1))
         where = torch.stack((intent.where, following), 1)
-    text_where = where + action.text_where
-    intensity_where = where + action.intensity_where
-    values = torch.cat((action.text_raw, text_where, action.intensity_raw, intensity_where), -1)
-    position = torch.where(text_live[..., None], text_where, intensity_where)
-    return Strokes(sequence.codes, values, valid, position, intent.gain[:, None].expand_as(valid),
-                   intent.pressure, intent.query, intent.displacement)
+    return Strokes(values, valid, where, power, intent.pressure, intent.query, intent.displacement)
+
+
+def basis(owner, bank, forms=None):
+    """Stage the tied read-only concept geometry once per brick."""
+    if forms is not None:
+        # Before a form has a name its native point is already order zero.
+        # Give these points a temporary coordinate in the *unused* part
+        # of the physical bottom field. Never shadow a keyed graph row or
+        # publish a concept, and use the same basis on the return trip.
+        store = owner._concept_allocator.layer(0)
+        occupied = set(store._tensor_row_keys)
+        free = (row for row in range(owner.order_zero.nOutput) if row not in occupied)
+        unnamed = (row for row in range(len(forms)) if row not in owner._concept_allocator.brought)
+        pairs = list(zip(free, unnamed))
+        if pairs:
+            seats, native = torch.tensor(pairs, device=bank.device).T
+            bank = bank.index_copy(0, seats, forms[native].to(bank))
+    norms = bank.float().square().sum(-1)
+    ends = torch.tensor(owner._order_caps(), device=bank.device).cumsum(0)
+    orders = (torch.arange(len(bank), device=bank.device)[:, None] >= ends).sum(1)
+    return bank, norms, orders

@@ -31,7 +31,7 @@ snapshot, with distinct trained heads for choice, request and stroke.
 | Cognition | [CognitiveState](../bin/CognitiveState.py) and [graph operations](../bin/SentenceAttends.py) | concepts, delays, STM and confirmed receipts | updated concepts, tree and memory proposals |
 | Attention | [AttentionNetwork](../bin/AttentionNetwork.py) | the cognitive state and the STM state, and nothing else | the scores of the menu `[B, R]` |
 | Sensation (`look`) | [LookNetwork](../bin/LookNetwork.py) | the shared encoding and percept rows | two-lane intension `(ask, ask_against)` `[B, concept_dim, 2]` → concept request `[V, B, 2]` |
-| Action (`act`) | [MotorNetwork](../bin/MotorCortex.py) | Summit intent and the ordered order-zero response from Descent | raw text and intensity strokes, pressure, placement and feedback |
+| Action (`act`) | [MotorNetwork](../bin/MotorCortex.py) | Summit intent and the ordered order-zero response from Descent | opaque strokes, pressure, placement and feedback |
 
 The [proposed alternation of Attention and Cognition](plans/2026-12-15-attention-and-cognition.md)
 would separate automatic sensory and motor writes from deliberate focus.
@@ -199,11 +199,9 @@ cursor and focused point at Summit. The symbolic inverse uses the same
 contraction coefficients as the forward grammar and retains a witness
 for a lost operand. A nested clause in another temporal slot waits for
 activation. After the model returns from Descent, `GraphPump.act` sends
-the ordered order-zero responses to `MotorNetwork.junctions`. The shared
-pressure gates separate text and intensity stamps and their own placement
-wires. An idle round leaves both canvases intact and emits zero feedback.
-Each accepted stroke contributes local credit. `Proprioception.last_stroke`
-and the fill fraction report the resulting canvas on the next Ascent.
+the ordered order-zero responses to `MotorNetwork.junctions`. Both accepted
+strokes contribute local credit. The last accepted stroke supplies the
+next tick’s proprioception.
 
 [Articulation](../bin/Articulation.py) supplies a second source of evidence for seated words. Each word learns a gain for its own response and a gain for other words in its context. The strongest remaining drive changes the log odds of looking, pushing, acting or finishing according to the unread words and pending unit. These adjustments start at zero. The ordinary chooser still selects the action. A text stroke needs a push of the corresponding word to use this projection. A single intensity can supply the same coordinates through an unambiguous reciprocal definition. A stroke spends evidence at the addresses it painted. The output objective grades these gains after rendering, including on trials where the chooser made no stroke.
 

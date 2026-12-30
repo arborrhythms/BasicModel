@@ -12,11 +12,6 @@ from SentenceAttends import LookInputs, AttendBuffer
 from OrderContract import rule_id
 
 
-def stamped(canvas):
-    from RawMotor import decode_bytes, unpack
-    return [bytes(row).rstrip(b'\0') for row in decode_bytes(unpack(canvas[0]).text_raw[0, :canvas[3][0]]).tolist()]
-
-
 def drive(model, state, tree, canvas=None, acting=True, *, compact=False):
     owner = model._concept_owner()
     net = model.attention.network
@@ -25,14 +20,13 @@ def drive(model, state, tree, canvas=None, acting=True, *, compact=False):
     s = NS(owner=owner, motor_network=motor, attention_network=net, has_act=True,
            codebook_w=basis, motor_text_grid=model.where_registry.band(torch.arange(16)),
            bank=NS(row_ids=torch.arange(len(owner.basic_percepts.index))))
-    from MotorCortex import vocabulary
-    owner.order_zero.raw_motor.initialize(owner, vocabulary(owner, basis))
+    from MotorDescent import basis as geometry
+    s.motor_basis, s.motor_norms, s.motor_orders = geometry(owner, basis)
     reader = NS(model=model, _walk_state=s, _articulation=lambda inputs, live: None)
     yes = torch.ones(1, dtype=torch.bool)
     inputs = LookInputs(state, None, None, None)
     if canvas is None:
-        from RawMotor import WIDTH
-        canvas = open_canvas(1, 4, WIDTH, basis)
+        canvas = open_canvas(1, 4, basis.size(1), basis)
     buffer = AttendBuffer(None, None, None, None, canvas)
     hidden = torch.rand(1, net.width)
     frontier = None
@@ -119,7 +113,7 @@ def test_atomic_descent_and_inactive_motor(clause):
     buffer, feedback, _ = drive(model, state, tree)
     assert events[:4] == ['syntax', 'graph', 'returned', 'motor']
     assert buffer.painted[3].tolist() == [1] and feedback[0, -1] > 0
-    assert stamped(buffer.painted) == [b'Felix']
+    assert torch.equal(buffer.painted[0][:, 0], words[:1])
     quiet, feedback, _ = drive(model, state, tree, buffer.painted, acting=False)
     assert not feedback.any()
     for a, b in zip(quiet.painted, buffer.painted, strict=True):
@@ -134,7 +128,7 @@ def test_binary_clause_paints_ordered_strokes_in_one_descent(clause, compact):
     buffer, _, _ = drive(model, state, tree, compact=compact)
     assert events == ['syntax', 'graph', 'returned', 'motor', 'motor']
     assert buffer.painted[3].tolist() == [2]
-    assert stamped(buffer.painted) == [b'Felix', b'Aster']
+    assert torch.equal(buffer.painted[0][0, :2], words[:2])
 
 
 @torch.no_grad()
@@ -150,7 +144,7 @@ def test_relative_clause_waits_for_linked_activation(clause):
     buffer, _, _ = drive(model, state, tree, buffer.painted)
     assert events.count('syntax') == events.count('graph') == 2
     assert buffer.painted[3].tolist() == [3]
-    assert stamped(buffer.painted) == [b'Felix', b'Aster', b'Beryl']
+    assert torch.equal(buffer.painted[0][0, :3], words)
 
 
 @torch.no_grad()
@@ -161,9 +155,9 @@ def test_silent_conceptual_response_cannot_paint_a_focused_clause(clause, monkey
     imagine = Salience.imagine
 
     def silence(*args, **kwargs):
-        down, raw = imagine(*args, **kwargs)
-        assert raw.any()
-        return torch.zeros_like(down), torch.zeros_like(raw)
+        down, = imagine(*args, **kwargs)
+        assert down.any()
+        return (torch.zeros_like(down),)
 
     monkeypatch.setattr(Salience, 'imagine', silence)
     buffer, feedback, _ = drive(model, state, tree)
@@ -191,3 +185,106 @@ def test_clause_inverse_uses_shared_contraction_and_preserves_gradients():
     torch.testing.assert_close(result, witnesses)
     result.sum().backward()
     assert focus.grad.abs().sum() > 0 and weight.grad.abs().sum() > 0
+
+
+@torch.no_grad()
+def test_basis_populates_order_zero_forms_and_routes_when_higher_order_empty():
+    from types import SimpleNamespace
+    import MotorDescent
+
+    n_o0, n_o1, dim = 4, 2, 8
+    store = SimpleNamespace(_tensor_row_keys={})
+    owner = SimpleNamespace(
+        _concept_allocator=SimpleNamespace(layer=lambda _i: store, brought={}),
+        order_zero=SimpleNamespace(nOutput=n_o0),
+        _order_caps=lambda: (n_o0, n_o1),
+    )
+    zero_bank = torch.zeros(n_o0 + n_o1, dim)
+    forms = torch.tensor([[1., 0., 0., 0., 0., 0., 0., 0.],
+                          [0., 1., 0., 0., 0., 0., 0., 0.]])
+    bank, norms, orders = MotorDescent.basis(owner, zero_bank, forms)
+    assert int(((orders == 0) & (norms > 0)).sum()) == 2
+    assert int(((orders == 1) & (norms > 0)).sum()) == 0
+
+    # Continuous focus vector with order=1.0 falls back to occupied order-0 seat.
+    focus = torch.tensor([[[0.95, 0.05, 0., 0., 0., 0., 0., 0.]]])
+    seq = MotorDescent.Sequence(None, focus, torch.tensor([[True]]), torch.tensor([[1.0]]))
+    tick = SimpleNamespace(
+        motor=seq,
+        reader=SimpleNamespace(_walk_state=SimpleNamespace(
+            motor_basis=bank, motor_norms=norms, motor_orders=orders)),
+        source=torch.zeros(n_o0 + n_o1, 1, 1, 2),
+    )
+    routed, rows, valid = MotorDescent.route(tick)
+    assert bool(valid.all())
+    assert int(rows[0, 0]) == 0
+    assert float(routed[0, 0, 0, 0]) > 0.9
+
+
+@torch.no_grad()
+def test_concentrate_preserves_pushed_extension_in_temporal_ring():
+    from types import SimpleNamespace as NS
+    from GraphPump import Descent, concentrate, intent
+    from Memory import ParseFrontier
+    from SentenceAttends import LookInputs
+
+    active = torch.ones(2, dtype=torch.bool)
+    no = ~active
+    current = torch.rand(2, 5, 2) + 0.1
+    inputs = LookInputs.of(None, None, None, current, None, None, None, None)
+    state = inputs.state.temporal(4, 2)
+    syntax = ParseFrontier.empty(2, 4, 4)
+    control = NS(composition_enabled=False, TREE_OPERATORS=('activate',))
+    reader = NS(model=NS(attention=NS(control=control)),
+                _walk_state=NS(attention_network=NS(cortex=True), owner=None, recall_bank=None))
+    higher_only = torch.zeros(5, 2, 1, 2)
+    higher_only[4, :, 0, 0] = 0.25
+    tick = Descent(reader, inputs._replace(state=state), inputs, syntax, None, active,
+                   torch.tensor([-1, -1]), ('activate',), None, highlighted=(higher_only, active))
+    missing = torch.full((2,), -1)
+    leaf = NS(peak=NS(row=missing), codes=torch.rand(2, 4))
+    updated = concentrate(tick, state, syntax, missing, torch.tensor([True, False]), leaf,
+                          no, torch.tensor([0, 0]), no, state.focus[:, 0, 0], active)
+    result = updated.inputs.state
+    torch.testing.assert_close(result.trace[0, 0], current[0])
+    torch.testing.assert_close(result.trace[1, 0], higher_only[:, 1, 0])
+    src = intent(updated).source.squeeze(2).transpose(0, 1)
+    torch.testing.assert_close(src[0], current[0])
+    torch.testing.assert_close(src[1], higher_only[:, 1, 0])
+
+
+@torch.no_grad()
+def test_summit_motor_drive_wakes_up_at_small_lr():
+    from AttentionRF import SummitMotor
+    from LocalLearning import LocalTrainingStep
+    from ViterbiCredit import OnlineCredit
+
+    mc = SummitMotor(16, 4)
+    x = torch.linspace(0.2, 1.0, 16)[None]
+    trace = torch.zeros(1, len(mc.query.rf_indices))
+    book = OnlineCredit.empty(x, 1, 16, 16)
+    book = book._replace(
+        motor_sum=x.new_zeros(1, 16 + trace.size(1) + 1),
+        pending=book.pending._replace(active=torch.ones(1, dtype=torch.bool),
+                                      episode=torch.zeros(1, dtype=torch.long)),
+    )
+    book = book.accumulate_motor(torch.zeros(1, dtype=torch.long), x, trace, torch.ones(1, dtype=torch.bool))
+    assert mc(x).item() == 0.0
+
+    def step_drive(charge):
+        step = LocalTrainingStep(0.001)
+        mc.teach(book.pending, torch.full((1,), charge), step.answer, book.motor_sum, lr=step.lr)
+        updates = step.resolve()
+        mc.drive.adopt(updates, 0.0)
+        for p, val in updates.items():
+            p.copy_(val)
+
+    for _ in range(10):
+        step_drive(1.0)
+    risen = mc(x).item()
+    assert risen > 0.05
+
+    for _ in range(20):
+        step_drive(0.0)
+    decayed = mc(x).item()
+    assert decayed < risen
