@@ -8,6 +8,12 @@
 > SymbolSpace and the grammar host provide the DisCoCat-like composition path
 > from typed syntax to vector meaning.
 
+The [paired temporal state](STM.md) holds focused ideas and their extensions.
+Inside a scan the parser carries the source and gain of each intension pole
+alongside topology. Readers resolve located leaves through the concept
+codebook. The dense parse fields remain the interchange format for saved
+trees and sentence evaluation.
+
 > **Parts and wholes.** PartSpace supplies ordered constituents.
 > WholeSpace supplies the upper bound on a percept. With the default
 > `architecture.propertySpace=false`, it reads larger chunks that contain

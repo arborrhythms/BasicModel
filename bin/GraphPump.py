@@ -338,7 +338,7 @@ def imagine(model, tick):
     return model.perceptualSpace.reverse(concepts)
 
 
-def act(reader, inputs, tree, buffer, encoded, acting, live, active, *, stroke=None):
+def act(reader, inputs, tree, buffer, encoded, acting, live, active, *, stroke=None, frontier=None):
     """Commit the issued command. Only the accepted stroke supplies feedback."""
     from architecture import WHERE_WIRES
     s = reader._walk_state
@@ -356,7 +356,7 @@ def act(reader, inputs, tree, buffer, encoded, acting, live, active, *, stroke=N
         acquired = inputs.history.decisions['pushed'].index_select(0, last)[0]
     result = s.motor_network.junctions(encoded, tree, buffer.painted, acting * active,
                                        articulation, s.motor_text_grid, cognition=getattr(inputs, "state", None), witness=witness,
-                                       summit=summit, acquired=acquired, stroke=stroke)
+                                       summit=summit, acquired=acquired, stroke=stroke, frontier=frontier)
     junctions = result[0] if witness else result
     canvas, feedback = output(buffer.painted, junctions, buffer.painted[0].size(1))
     trace = None
@@ -874,7 +874,8 @@ def deposit(tree, peak, rows, codes, where, when, when_start, percepts, activity
     from Memory import ParseFrontier
     from architecture import WHERE_WIRES
     where = where[..., :WHERE_WIRES]
-    value = located_value(codes, where, when, when_start, tree[ParseFrontier.BUFFER].size(-1))
+    width = codes.size(-1) if tree[ParseFrontier.INTENSION].ndim == 3 else tree[ParseFrontier.BUFFER].size(-1)
+    value = located_value(codes, where, when, when_start, width)
     return ParseFrontier.deposit(
         tree, value, rows & (peak.row >= 0), row=peak.row,
         activation=peak.evidence.sum(-1), perception=peak.evidence,

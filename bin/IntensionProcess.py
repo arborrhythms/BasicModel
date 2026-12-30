@@ -34,7 +34,7 @@ def _as_previous(previous, like):
     return previous.to(like)
 
 
-def present_stm_root(owner, stm, current, *, quantize_unidentified=True):
+def present_stm_root(owner, stm, current, *, quantize_unidentified=True, frontier=None):
     """Read the oldest STM entry as a concept-field increment ``[V, B, 1, 2]``.
 
     When ``quantize_unidentified=False``, unidentified/novel STM entries receive no
@@ -49,7 +49,7 @@ def present_stm_root(owner, stm, current, *, quantize_unidentified=True):
     head = ParseFrontier.root(stm)
     root = head.clamp_min(0)
     batch = torch.arange(len(root), device=root.device)
-    point = stm[ParseFrontier.BUFFER][batch, root]
+    point = stm[ParseFrontier.BUFFER][batch, root] if frontier is None else frontier.read(stm, root)[0]
     # STM keeps no order: an unseated root's is unknown, and its point is
     # matched among the base concepts.
     order = ParseFrontier.orders(stm)[batch, root].clamp_min(0)

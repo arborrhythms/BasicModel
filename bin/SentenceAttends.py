@@ -1196,7 +1196,7 @@ class Attends:
         rows, values = self._way_back(readings)
         return strongest(rows, values.amax(-1))
 
-    def _field_step(self, name, selected, stm, inputs, buffer, *, descended=None):
+    def _field_step(self, name, selected, stm, inputs, buffer, *, descended=None, frontier=None):
         """One selected projection on the physical concept seats, shared by subsequent rounds."""
         if name == 'blink':
             return inputs, buffer.blink(selected)
@@ -1208,7 +1208,7 @@ class Attends:
         rows = torch.arange(field.shape[0], device=field.device)
         quantize = bool(getattr(self._walk_state, 'quantize_unidentified', True))
         if name == 'apply':
-            presented = IntensionProcess.present_stm_root(owner, stm, current, quantize_unidentified=quantize)
+            presented = IntensionProcess.present_stm_root(owner, stm, current, quantize_unidentified=quantize, frontier=frontier)
             field = IntensionProcess.apply(owner, field, presented, combine='add')
         elif name == 'extend':
             field = IntensionProcess.extend(owner, field, stm=stm, quantize_unidentified=quantize)
@@ -1479,7 +1479,13 @@ class Attends:
         slots = (count - 1, count, count)
         buffer = self._open_buffer()
         B_init = len(self.present)
+        from FrontierValues import FrontierValues, with_tree
         opening_tree = tree = grammar[2][0]
+        # Learned inverse rules can produce arbitrary unseated vectors
+        # with neither a leaf nor an opening source. Never reinterpret
+        # their coordinates as addresses.
+        inverse = getattr(self.model, 'round_reverse_rules', False)
+        frontier = FrontierValues(self.model, tree) if fixed_schedule and tree is not None and not inverse else None
         if tree is not None or s.has_act:
             from MotorCortex import open_canvas
             if tree is not None:
@@ -1531,9 +1537,16 @@ class Attends:
                 like = stm0[field]
                 return torch.full((B_init, rem_cap, *like.shape[1:]), fill, dtype=like.dtype, device=like.device)
             witness_width = getattr(getattr(s.attention_network, 'critic', None), 'inputs', 0)
+            if frontier is None:
+                record_values = _record(ParseFrontier.BUFFER)
+            else:
+                shape = (B_init, rem_cap, frontier.count, 2)
+                record_values = (stm0[ParseFrontier.ROWS].new_zeros(shape),
+                                 stm0[ParseFrontier.INTENSION].new_zeros(shape),
+                                 stm0[ParseFrontier.BUFFER].new_zeros(B_init, rem_cap, frontier.width))
             rem_carry = (
                 torch.zeros((B_init,), dtype=torch.long, device=dev0),
-                _record(ParseFrontier.BUFFER), _record(ParseFrontier.CHILDREN, -1),
+                record_values, _record(ParseFrontier.CHILDREN, -1),
                 _record(ParseFrontier.OPERATOR, -1), _record(ParseFrontier.ROWS, -1),
                 _record(ParseFrontier.RULE, -1), _record(ParseFrontier.REFS),
                 _record(ParseFrontier.IDENTITY, -1), _record(ParseFrontier.HEADS),
@@ -1690,6 +1703,8 @@ class Attends:
             if nap_trust is None:
                 nap_trust = inputs.current.new_full((B_init, 1), s.owner._incoming_trust_multiplier())
         receipts = tree_map(lambda t: t.new_zeros((budget, *t.shape)), report)
+        if frontier is not None:
+            grammar = with_tree(grammar, frontier.compact(grammar[2][0]))
         initial = (rounds, inputs, (walk.accepted, walk.descended, walk.values), grammar, receipts,
                    None if s.forecasts is None else inputs.memory.new_zeros(
                        len(self.present), len(s.forecasts.inventory_rows()), 2),
@@ -1862,8 +1877,11 @@ class Attends:
                     from SensoryCortex import local_position
                     place = local_position(ascent[5], place)
                 grammar = GraphTree.finish(self.model, grammar, carry.node, place, ascent, carry.seed)
+            summit_grammar = grammar
+            if frontier is not None and projecting:
+                summit_grammar = with_tree(grammar, frontier.dense(grammar[2][0]))
             eligible, peak, snapshot_tree, step, leaf, scheduled = self.model.Summit(
-                self, ascent, state, incoming, inputs, slots, grammar, buffer, carry,
+                self, ascent, state, incoming, inputs, slots, summit_grammar, buffer, carry,
                 parallel, stream_carry, arrive, active, cur_live, pool_carry, rem_carry, ac, summit_inputs)
             rounds, left, kind, rows, rule, pushing, tree, step_failed, reverse, encoded, acting_now = scheduled[:11]
             turn = state.taken.reshape(1)
@@ -1904,7 +1922,7 @@ class Attends:
             writing = active if getattr(s.attention_network, 'cortex', None) is not None else issuing
             motor_args = (self, committed_inputs, snapshot_tree, buffer, encoded, acting_now, cur_live, writing)
             stroke = scheduled[-3] if cortex is not None else None
-            buffer, motor_feedback, motor_trace = GraphPump.act(*motor_args, stroke=stroke)
+            buffer, motor_feedback, motor_trace = GraphPump.act(*motor_args, stroke=stroke, frontier=None if projecting else frontier)
             if local_costs and motor_trace is not None and viterbi_carry.motor_sum is not None:
                 viterbi_carry = viterbi_carry.accumulate_motor(
                     episode, encoded, motor_trace, writing)
@@ -1919,7 +1937,7 @@ class Attends:
                 if state.chooser.r_apply:
                     grammar = WffRound.wrap(self.model, grammar, edits)
                 grammar, inputs, node, seed, missed = GraphTree.attach(
-                    self.model, state.chooser, rule, column, grammar, inputs)
+                    self.model, state.chooser, rule, column, grammar, inputs, frontier)
                 pushing = pushing & ~ParseFrontier.held(grammar[2][0]).all(-1) & (missed == 0)
                 grammar = WffRound.spill(grammar, pushing)
             # Choose the delay before advancing the paired histories.
@@ -1973,7 +1991,7 @@ class Attends:
                 lesson = GraphTree.observe(self.model, state.chooser, rule, column, grammar,
                                            rounds_left=state.limit - column, closing=closing)
                 grammar, inputs, node, seed, missed = GraphTree.attach(
-                    self.model, state.chooser, rule, column, grammar, inputs)
+                    self.model, state.chooser, rule, column, grammar, inputs, frontier)
                 GraphTree.observed(self.model, state.chooser, rule, lesson, missed)
             if not parallel and bind_scorer is not None and pool_carry is not None and state.chooser.r_reduce:
                 from IdentityCredit import bind_round
@@ -1990,7 +2008,7 @@ class Attends:
                 from ChunkJournal import bind_source
                 identity = ParseFrontier.gather(tree_state[ParseFrontier.IDENTITY], at)
                 reserved = pool_carry[4]
-                content = operand(ParseFrontier.BUFFER)
+                content = operand(ParseFrontier.BUFFER) if frontier is None else frontier.read(tree_state, child)[0]
                 pool_carry = bind_round(pool_carry, bind_scorer, binding & (identity > 0), content,
                                         operand(ParseFrontier.WHERE), operand(ParseFrontier.TRUTH), order,
                                         superposition=s.owner.mtm.superposition,
@@ -2046,7 +2064,7 @@ class Attends:
                     if name == 'cognize':
                         continue
                     operand, changed = self._field_step(name, selected, previous_stm,
-                                                        committed_inputs, committed_buffer)
+                                                        committed_inputs, committed_buffer, frontier=frontier)
                     merged = torch.where(selected[:, None, None], operand.current, inputs.current)
                     inputs = inputs.with_cognitive(inputs.cognitive_state().with_symbols(merged))
                     if name == 'blink':
@@ -2109,8 +2127,9 @@ class Attends:
                         remembering &= admissible_clause(clause, stm[ParseFrontier.BLOCK_ENDS])
                     remember_failed = chose_by_chooser & ~remembering
                     root_vec, _ = cognition.unpack_point(cognition.points_at()[:, 0])
-                    clause['nodes'] = ParseFrontier.write(clause['nodes'], clause['root'].clamp_min(0),
-                                                      root_vec.to(clause['nodes']), remembering)
+                    if frontier is None:
+                        clause['nodes'] = ParseFrontier.write(clause['nodes'], clause['root'].clamp_min(0),
+                                                          root_vec.to(clause['nodes']), remembering)
                     joined = remember_clause(
                         rem_cover, root_vec, s.held[:, :int(s.owner.nVectors), :],
                         symbol_decoder=s.codebook_w, gate=remembering,
@@ -2122,8 +2141,14 @@ class Attends:
                     def _keep(old, new):
                         mask = slot_mask.reshape(*slot_mask.shape, *([1] * (old.ndim - 2)))
                         return torch.where(mask, new[:, None].to(old.dtype), old)
-                    rem_tree = [_keep(old, clause[name]) for old, name in zip(
-                        rem_tree, REM_TREE[:-2])]
+                    if frontier is None:
+                        nodes = _keep(rem_tree[0], clause['nodes'])
+                    else:
+                        refs, gains, roots = rem_tree[0]
+                        nodes = (_keep(refs, clause['nodes']), _keep(gains, stm[ParseFrontier.INTENSION]),
+                                 _keep(roots, root_vec))
+                    rem_tree = [nodes] + [_keep(old, clause[name]) for old, name in zip(
+                        rem_tree[1:], REM_TREE[1:-2])]
                     rem_held = _keep(rem_held, clause['held'])
                     rem_root = _keep(rem_root, clause['root'])
                     rem_valid = rem_valid | slot_mask
@@ -2186,7 +2211,7 @@ class Attends:
                 swapped = (rule >= 0) & state.chooser._pair_rewrite_rules[rule.clamp_min(0)]
                 grammar = WffRound.refresh(grammar)
                 generation = carry.compilation.cache.generation
-                syntax = WffRound.snapshot(grammar[2][0], ParseFrontier.scope(grammar[2][0]), generation,
+                syntax = WffRound.snapshot(grammar[2][0] if frontier is None else frontier.dense(grammar[2][0]), ParseFrontier.scope(grammar[2][0]), generation,
                                            s.owner.interpret.mandatory, open_cues(self.model.attention.control))
                 # Turnover also closes an exhausted lane, even when
                 # its final legal edit wasn't a separate done command.
@@ -2215,10 +2240,10 @@ class Attends:
             compiled = effects.state if parallel else None
             if projecting:
                 import IntensionProjection
-                edited = grammar[2][0]
+                edited = grammar[2][0] if frontier is None else frontier.dense(grammar[2][0])
                 if not parallel:
                     composer = getattr(getattr(self.model, 'shared_encoding', None), 'wff_composer', None)
-                    compiled = WffCompiler.serial(previous_stm, edited, carry.compilation,
+                    compiled = WffCompiler.serial(summit_grammar[2][0], edited, carry.compilation,
                                                   node, s.codebook_w, composer)
                 view = WffCompiler.view(edited, compiled.cache)
                 addressed = torch.where(effects.publish, ParseFrontier.at(view), edits.understand) if parallel else node
@@ -2307,7 +2332,7 @@ class Attends:
                 else:
                     finished_nap = active & rounds.closed
                     trust_nap = nap_trust[:, 0]
-                nap.close(nap_tree, finished_nap, trust_nap)
+                nap.close(nap_tree, finished_nap, trust_nap, frontier)
             if stream_carry is not None:
                 reset = stream_carry[0] != loop_state[-1][0]
                 if rem_carry is not None:
@@ -2401,6 +2426,10 @@ class Attends:
                     break
                 loop_out = _body_step(loop_out, has_stroke=s.has_act, first=located if tick == 0 else None)
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_memory, final_viterbi_carry, final_stream_carry = loop_out
+        if frontier is not None:
+            grammar = with_tree(grammar, frontier.dense(grammar[2][0]))
+            if final_rem_carry is not None:
+                final_rem_carry = frontier.records(final_rem_carry, REM_TREE)
         if final_memory is not None:
             from MemoryCache import settle_recall
             settle_recall(ltm, cache, held_names, resident, final_memory)

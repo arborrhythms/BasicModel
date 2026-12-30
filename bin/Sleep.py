@@ -264,7 +264,7 @@ class WithinBrickNap:
                 break
             self.layers.append((sigma, pi))
 
-    def close(self, tree, finished, trust):
+    def close(self, tree, finished, trust, frontier=None):
         from Memory import ParseFrontier
         from Consolidation import Consolidation
         self.receipt.add_(torch.stack((finished.to(trust), finished * trust), -1))
@@ -283,7 +283,7 @@ class WithinBrickNap:
         for child in children.unbind(-1):
             valid_parts.append(held & (child >= 0) & ParseFrontier.gather(held, child.clamp_min(0)))
         valid = torch.stack(valid_parts, 1)
-        weight_all = (valid * finished[:, None, None] * trust[:, None, None]).reshape(-1).to(points)
+        weight_all = (valid * finished[:, None, None] * trust[:, None, None]).reshape(-1).to(tree[ParseFrontier.INTENSION])
         K = min(weight_all.numel(), self.MAX_PRESENTATIONS)
         weight, flat = weight_all.topk(K, sorted=False)
         slot = flat % S
@@ -291,12 +291,15 @@ class WithinBrickNap:
         kind = rem % (1 + C)
         lane = rem // (1 + C)
         dest_flat = lane * S + slot
-        points_flat = points.reshape(B * S, D)
-        y = points_flat.index_select(0, dest_flat).detach()
         child_row = children.reshape(B * S, C).index_select(0, dest_flat)
         child_idx = child_row.gather(1, (kind - 1).clamp_min(0)[:, None])[:, 0].clamp_min(0)
         src_slot = torch.where(kind == 0, slot, child_idx)
-        x = points_flat.index_select(0, lane * S + src_slot).detach()
+        if frontier is None:
+            points_flat = points.reshape(B * S, D)
+            y = points_flat.index_select(0, dest_flat).detach()
+            x = points_flat.index_select(0, lane * S + src_slot).detach()
+        else:
+            x, y = frontier.presentations(tree, lane, torch.stack((src_slot, slot), 1))
         pole_s1 = poles.reshape(B * S, 2).index_select(0, dest_flat)
         pole_s0 = torch.stack((torch.ones_like(pole_s1[..., 0]), torch.zeros_like(pole_s1[..., 0])), -1)
         target = torch.where((kind == 0)[:, None], pole_s0, pole_s1).detach()

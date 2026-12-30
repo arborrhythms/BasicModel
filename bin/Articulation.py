@@ -63,7 +63,7 @@ class Articulation(NamedTuple):
     def with_reading(self, accepted):
         return self._replace(live=self.live & (accepted | self.sensory))
 
-    def focused(self, tree, code):
+    def focused(self, tree, code, frontier=None):
         """Find the admitted motor form of the focused STM occurrence.
 
         A bound lexical command applies only to its own complete occurrence.
@@ -75,7 +75,9 @@ class Articulation(NamedTuple):
             match = (self.values == code[:, None]).all(-1)
         else:
             region = C.gather(tree[C.REGION], slot.clamp_min(0))
-            bound = (C.gather(tree[C.BUFFER], slot.clamp_min(0)) == code).all(-1)
+            point = (C.gather(tree[C.BUFFER], slot.clamp_min(0)) if frontier is None
+                     else frontier.read(tree, slot.clamp_min(0))[0])
+            bound = (point == code).all(-1)
             match = bound[:, None] & (self.regions == region[:, None]).all(-1) & (region[:, 1:] > region[:, :1])
         return match & self.live & (slot >= 0)[:, None]
 

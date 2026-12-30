@@ -3777,12 +3777,16 @@ class ModifierLayer(ChangeLayer):
                 torch.where(mass > 0, mass, 1.)).flatten(-2)
 
     @staticmethod
-    def restrict(head, test):
+    def restriction(head, test):
         """Project the test onto the head ray, preserving both null and universal fields."""
         overlap = (head * test).sum(-1, keepdim=True)
         mass = head.sum(-1, keepdim=True)
-        projected = head * (overlap / mass.clamp_min(1.e-12))
-        return torch.where((head == 1).all(-1, keepdim=True), test, projected)
+        return (head == 1).all(-1, keepdim=True), overlap / mass.clamp_min(1.e-12)
+
+    @staticmethod
+    def restrict(head, test):
+        universal, gain = ModifierLayer.restriction(head, test)
+        return torch.where(universal, test, head * gain)
 
     inverse_kind = 'gain'
     witness_inverse = 'unapply_modifier'
@@ -12567,6 +12571,8 @@ class OperatorControl(nn.Module):
         if canonical in self.DISABLED_TREE_OPERATORS:
             return
         self.rule_available[self.rule_names.index(canonical)] = True
+        if canonical == 'swap':
+            self.swap_enabled = True
         if canonical == 'project':
             self.project_enabled = True
         if canonical in self._ordered_compositions:
@@ -12583,6 +12589,7 @@ class OperatorControl(nn.Module):
         # Specialize local credit at the same curriculum boundary as projection.
         # No tensor reads or order resolution on a reading-only round schedule.
         enabled = {name for name, flag in zip(self.rule_names, self.rule_available.tolist()) if flag}
+        self.swap_enabled = 'swap' in enabled
         self.project_enabled = 'project' in enabled
         self.composition_enabled = not self._ordered_compositions.isdisjoint(enabled)
         flags = ta.tolist()
