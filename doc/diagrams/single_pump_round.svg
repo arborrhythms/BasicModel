@@ -1,93 +1,46 @@
-<svg width='1180' height='1020' xmlns='http://www.w3.org/2000/svg' font-family='Georgia, serif' viewBox='0 0 1180 1020'>
-  <rect width='1180' height='1020' fill='#fafafa'/>
+<svg width='1100' height='1072' xmlns='http://www.w3.org/2000/svg' font-family='Georgia, serif' viewBox='0 0 1100 1072'>
+  <rect width='1100' height='1072' fill='#fafafa'/>
 <defs><marker id='arrd' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#2c3e50'/></marker><marker id='arrb' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#2980b9'/></marker><marker id='arrg' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#27ae60'/></marker><marker id='arro' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#ca6f1e'/></marker><marker id='arrp' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#8e44ad'/></marker><marker id='arrr' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#c0392b'/></marker><marker id='arrt' markerWidth='8' markerHeight='5.6' refX='7' refY='2.8' orient='auto'><polygon points='0 0, 8 2.8, 0 5.6' fill='#16a085'/></marker></defs>
-<rect x='0' y='0' width='1180' height='54' fill='#2c3e50' fill-opacity='1.0' rx='0'/>
-<text x='590.0' y='37' text-anchor='middle' font-size='26' fill='white' font-weight='bold'>Single-pump cognitive round</text>
-<text x='590.0' y='80' text-anchor='middle' font-size='19' fill='#626567' font-style='italic'>A/B/C twoWayPump: Ascent, Summit (unconditional Attention), Descent, and Rollover</text>
-<rect x='24' y='110' width='1132' height='64' fill='#d6eaf8' fill-opacity='1.0' rx='9' stroke='#2980b9' stroke-width='1.5'/>
-<text x='40' y='150' text-anchor='start' font-size='20' fill='#2c3e50' font-weight='bold'>Opening</text>
-<text x='208' y='149' text-anchor='start' font-size='19' fill='#2c3e50'>Initial Ascent runs with open-awareness Descent (O = (1, 1)), avoiding over-constraint.</text>
-<text x='40' y='218' text-anchor='start' font-size='19' fill='#626567' font-weight='bold'>Stage</text>
-<text x='232' y='218' text-anchor='middle' font-size='16' fill='#626567' font-weight='bold'>Sensory</text>
-<text x='326' y='218' text-anchor='middle' font-size='16' fill='#626567' font-weight='bold'>Concepts</text>
-<text x='432' y='218' text-anchor='middle' font-size='16' fill='#626567' font-weight='bold'>Attn Cortex</text>
-<text x='536' y='218' text-anchor='middle' font-size='16' fill='#626567' font-weight='bold'>Attention</text>
-<text x='636' y='218' text-anchor='middle' font-size='16' fill='#626567' font-weight='bold'>STM / MTM</text>
-<text x='728' y='218' text-anchor='middle' font-size='16' fill='#626567' font-weight='bold'>Motor</text>
-<text x='774' y='218' text-anchor='start' font-size='19' fill='#626567' font-weight='bold'>Effect on the lane</text>
-<rect x='24' y='238' width='1132' height='132' fill='#d1f2eb' fill-opacity='1.0' rx='9' stroke='#12695d' stroke-width='1.5'/>
-<text x='40' y='290.0' text-anchor='start' font-size='20' fill='#12695d' font-weight='bold'>1   Ascent</text>
-<text x='40' y='310.0' text-anchor='start' font-size='13' fill='#12695d'>Perception / Conception</text>
-<text x='40' y='328.0' text-anchor='start' font-size='13' fill='#12695d'>Symbolization</text>
-<line x1='232' y1='238' x2='232' y2='370' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='326' y1='238' x2='326' y2='370' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='432' y1='238' x2='432' y2='370' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='536' y1='238' x2='536' y2='370' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='636' y1='238' x2='636' y2='370' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='728' y1='238' x2='728' y2='370' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<text x='774' y='283.0' text-anchor='start' font-size='15.5' fill='#2c3e50'>Phase A: bottom-up world → mind (cognition).</text>
-<text x='774' y='309.0' text-anchor='start' font-size='15.5' fill='#2c3e50'>Percepts + proprio lift via Π and Σ.</text>
-<text x='774' y='335.0' text-anchor='start' font-size='15.5' fill='#2c3e50'>Writes co-emergent state to Attention Cortex.</text>
-<path d='M 232 292 L 326 292' fill='none' stroke='#12695d' stroke-width='2.3' marker-end='url(#arrt)'/>
-<text x='279.0' y='284' text-anchor='middle' font-size='13.5' fill='#12695d' font-weight='bold'>percepts + proprio</text>
-<path d='M 326 340 L 432 340' fill='none' stroke='#12695d' stroke-width='2.3' marker-end='url(#arrt)'/>
-<text x='379.0' y='332' text-anchor='middle' font-size='13.5' fill='#12695d' font-weight='bold'>CS (TD/BU) + surprise</text>
-<rect x='24' y='384' width='1132' height='224' fill='#e8daef' fill-opacity='1.0' rx='9' stroke='#8e44ad' stroke-width='1.5'/>
-<text x='40' y='482.0' text-anchor='start' font-size='20' fill='#8e44ad' font-weight='bold'>2   Summit</text>
-<text x='40' y='502.0' text-anchor='start' font-size='13' fill='#8e44ad'>World + Mind Update:</text>
-<text x='40' y='520.0' text-anchor='start' font-size='13' fill='#8e44ad'>Heads, Op, Act</text>
-<line x1='232' y1='384' x2='232' y2='608' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='326' y1='384' x2='326' y2='608' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='432' y1='384' x2='432' y2='608' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='536' y1='384' x2='536' y2='608' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='636' y1='384' x2='636' y2='608' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='728' y1='384' x2='728' y2='608' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<text x='774' y='462.0' text-anchor='start' font-size='15.5' fill='#2c3e50'>Phase B: world update cached per sentence.</text>
-<text x='774' y='488.0' text-anchor='start' font-size='15.5' fill='#2c3e50'>Single unconditional Attention network.</text>
-<text x='774' y='514.0' text-anchor='start' font-size='15.5' fill='#2c3e50'>Emits H heads → CS, Language op, Motor act.</text>
-<text x='774' y='540.0' text-anchor='start' font-size='15.5' fill='#2c3e50'>look &amp; act retired from discrete menu.</text>
-<path d='M 432 432 L 536 432' fill='none' stroke='#8e44ad' stroke-width='2.3' marker-end='url(#arrp)'/>
-<text x='484.0' y='424' text-anchor='middle' font-size='13.5' fill='#8e44ad' font-weight='bold'>cortex</text>
-<path d='M 636 432 L 536 432' fill='none' stroke='#8e44ad' stroke-width='2.3' marker-end='url(#arrp)'/>
-<text x='586.0' y='424' text-anchor='middle' font-size='13.5' fill='#8e44ad' font-weight='bold'>STM / MTM</text>
-<path d='M 536 480 L 326 480' fill='none' stroke='#8e44ad' stroke-width='2.3' marker-end='url(#arrp)'/>
-<text x='431.0' y='472' text-anchor='middle' font-size='12.5' fill='#8e44ad' font-weight='bold'>H heads (idea, order) [0 = open]</text>
-<path d='M 536 528 L 636 528' fill='none' stroke='#ca6f1e' stroke-width='2.3' marker-end='url(#arro)'/>
-<text x='586.0' y='520' text-anchor='middle' font-size='12.5' fill='#ca6f1e' font-weight='bold'>Language op (Operator*)</text>
-<path d='M 536 576 L 728 576' fill='none' stroke='#922b21' stroke-width='2.3' marker-end='url(#arrr)'/>
-<text x='632.0' y='568' text-anchor='middle' font-size='12' fill='#922b21' font-weight='bold'>Motor write (non-blocking, 0 = silence)</text>
-<rect x='24' y='622' width='1132' height='132' fill='#d1f2eb' fill-opacity='1.0' rx='9' stroke='#12695d' stroke-width='1.5'/>
-<text x='40' y='674.0' text-anchor='start' font-size='20' fill='#12695d' font-weight='bold'>3   Descent</text>
-<text x='40' y='694.0' text-anchor='start' font-size='13' fill='#12695d'>Apply Ops &amp; extend()</text>
-<text x='40' y='712.0' text-anchor='start' font-size='13' fill='#12695d'>Error Tie-In</text>
-<line x1='232' y1='622' x2='232' y2='754' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='326' y1='622' x2='326' y2='754' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='432' y1='622' x2='432' y2='754' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='536' y1='622' x2='536' y2='754' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='636' y1='622' x2='636' y2='754' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='728' y1='622' x2='728' y2='754' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<text x='774' y='667.0' text-anchor='start' font-size='15.5' fill='#2c3e50'>Phase C: top-down mind → world (imagination).</text>
-<text x='774' y='693.0' text-anchor='start' font-size='15.5' fill='#2c3e50'>Applies ops and extend()s active heads.</text>
-<text x='774' y='719.0' text-anchor='start' font-size='15.5' fill='#2c3e50'>Reconstructs A; ties in mind &amp; world error.</text>
-<path d='M 636 676 L 326 676' fill='none' stroke='#12695d' stroke-width='2.3' marker-end='url(#arrt)'/>
-<text x='481.0' y='668' text-anchor='middle' font-size='13' fill='#12695d' font-weight='bold'>apply operators</text>
-<path d='M 326 724 L 232 724' fill='none' stroke='#12695d' stroke-width='2.3' marker-end='url(#arrt)'/>
-<text x='279.0' y='716' text-anchor='middle' font-size='12' fill='#12695d' font-weight='bold'>extend() / expectation (reconstructs A)</text>
-<rect x='24' y='768' width='1132' height='108' fill='#f2f3f4' fill-opacity='1.0' rx='9' stroke='#2980b9' stroke-width='1.5'/>
-<text x='40' y='817.0' text-anchor='start' font-size='20' fill='#2980b9' font-weight='bold'>4   Rollover</text>
-<text x='40' y='837.0' text-anchor='start' font-size='13' fill='#2980b9'>Proprioception &amp; reset</text>
-<line x1='232' y1='768' x2='232' y2='876' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='326' y1='768' x2='326' y2='876' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='432' y1='768' x2='432' y2='876' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='536' y1='768' x2='536' y2='876' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='636' y1='768' x2='636' y2='876' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<line x1='728' y1='768' x2='728' y2='876' stroke='#aab7b8' stroke-width='1.3' stroke-dasharray='5 5'/>
-<text x='774' y='814.0' text-anchor='start' font-size='15.5' fill='#2c3e50'>Summit outputs enter proprioception.</text>
-<text x='774' y='840.0' text-anchor='start' font-size='15.5' fill='#2c3e50'>Seal output; reset only finished lanes.</text>
-<path d='M 728 830 L 232 830' fill='none' stroke='#2980b9' stroke-width='2.3' marker-end='url(#arrb)'/>
-<text x='480.0' y='822' text-anchor='middle' font-size='14.5' fill='#2980b9' font-weight='bold'>proprioception (heads, op choice, stroke) for t + 1</text>
-<rect x='24' y='898' width='1132' height='64' fill='#d5f5e3' fill-opacity='1.0' rx='9' stroke='#1a7a38' stroke-width='1.5'/>
-<text x='40' y='938' text-anchor='start' font-size='20' fill='#1a7a38' font-weight='bold'>Brick boundary</text>
-<text x='246' y='937' text-anchor='start' font-size='19' fill='#2c3e50'>Check the transaction before updating weights and memory.</text>
-<text x='590.0' y='996' text-anchor='middle' font-size='15.5' fill='#626567'>twoWayPump: A (Ascent ∥ Descent, Tick 0 open) → B (Summit: world + mind) → C (Descent ∥ Ascent, error tie-in; C(t) = A(t+1))</text>
+<rect x='0' y='0' width='1100' height='54' fill='#2c3e50' fill-opacity='1.0' rx='0'/>
+<text x='550.0' y='37' text-anchor='middle' font-size='26' fill='white' font-weight='bold'>Single-pump cognitive round</text>
+<text x='550.0' y='80' text-anchor='middle' font-size='19' fill='#626567' font-style='italic'>One Ascent and one Descent per active lane. Motor commit follows Descent.</text>
+<rect x='88' y='108' width='984' height='132' fill='#d1f2eb' fill-opacity='1.0' rx='12' stroke='#12695d' stroke-width='1.8'/>
+<text x='117' y='156' text-anchor='start' font-size='20' fill='#12695d' font-weight='bold'>01</text>
+<text x='117' y='196' text-anchor='start' font-size='24' fill='#12695d' font-weight='bold'>Ascent</text>
+<text x='315' y='150' text-anchor='start' font-size='19' fill='#2c3e50'>Start a fresh lane with an open request.</text>
+<text x='315' y='180' text-anchor='start' font-size='19' fill='#2c3e50'>Combine sensation with the preceding expectation and proprioception.</text>
+<text x='315' y='210' text-anchor='start' font-size='19' fill='#2c3e50'>Lift evidence through Π and Σ to Attention Cortex.</text>
+<rect x='88' y='278' width='984' height='132' fill='#e8daef' fill-opacity='1.0' rx='12' stroke='#8e44ad' stroke-width='1.8'/>
+<text x='117' y='326' text-anchor='start' font-size='20' fill='#8e44ad' font-weight='bold'>02</text>
+<text x='117' y='366' text-anchor='start' font-size='24' fill='#8e44ad' font-weight='bold'>Summit</text>
+<text x='315' y='320' text-anchor='start' font-size='19' fill='#2c3e50'>Select H points of concentration and a legal grammar operation.</text>
+<text x='315' y='350' text-anchor='start' font-size='19' fill='#2c3e50'>Pair the active extension with its focus in the eight-round ring.</text>
+<text x='315' y='380' text-anchor='start' font-size='19' fill='#2c3e50'>Issue motor intent with pressure and cursor displacement.</text>
+<rect x='88' y='448' width='984' height='132' fill='#d6eaf8' fill-opacity='1.0' rx='12' stroke='#2980b9' stroke-width='1.8'/>
+<text x='117' y='496' text-anchor='start' font-size='20' fill='#2980b9' font-weight='bold'>03</text>
+<text x='117' y='536' text-anchor='start' font-size='24' fill='#2980b9' font-weight='bold'>Descent</text>
+<text x='315' y='490' text-anchor='start' font-size='19' fill='#2c3e50'>Unroll one resident clause into ordered terminals in SymbolSpace.</text>
+<text x='315' y='520' text-anchor='start' font-size='19' fill='#2c3e50'>Reverse Σ and Π once for the current field. Cache older extensions.</text>
+<text x='315' y='550' text-anchor='start' font-size='19' fill='#2c3e50'>Route motor-addressed terminals onto the order-zero percept basis.</text>
+<rect x='88' y='618' width='984' height='132' fill='#fbeae8' fill-opacity='1.0' rx='12' stroke='#922b21' stroke-width='1.8'/>
+<text x='117' y='666' text-anchor='start' font-size='20' fill='#922b21' font-weight='bold'>04</text>
+<text x='117' y='706' text-anchor='start' font-size='24' fill='#922b21' font-weight='bold'>Motor commit</text>
+<text x='315' y='660' text-anchor='start' font-size='19' fill='#2c3e50'>Continuous pressure gates the returned concept/percept points.</text>
+<text x='315' y='690' text-anchor='start' font-size='19' fill='#2c3e50'>Disjoint .where boxes keep input looks separate from motor strokes.</text>
+<text x='315' y='720' text-anchor='start' font-size='19' fill='#2c3e50'>A quiet round leaves the canvas intact and emits zero feedback.</text>
+<rect x='88' y='788' width='984' height='132' fill='#f2f3f4' fill-opacity='1.0' rx='12' stroke='#2c3e50' stroke-width='1.8'/>
+<text x='117' y='836' text-anchor='start' font-size='20' fill='#2c3e50' font-weight='bold'>05</text>
+<text x='117' y='876' text-anchor='start' font-size='24' fill='#2c3e50' font-weight='bold'>Feedback</text>
+<text x='315' y='830' text-anchor='start' font-size='19' fill='#2c3e50'>Return the last stroke location, fill and round record at order zero.</text>
+<text x='315' y='860' text-anchor='start' font-size='19' fill='#2c3e50'>Proprioception retains the stroke record ahead of the 16 latches.</text>
+<text x='315' y='890' text-anchor='start' font-size='19' fill='#2c3e50'>Decode accumulated percept points and reset only completed lanes.</text>
+<path d='M 580 240 L 580 278' fill='none' stroke='#2c3e50' stroke-width='2.6' marker-end='url(#arrd)'/>
+<path d='M 580 410 L 580 448' fill='none' stroke='#2c3e50' stroke-width='2.6' marker-end='url(#arrd)'/>
+<path d='M 580 580 L 580 618' fill='none' stroke='#2c3e50' stroke-width='2.6' marker-end='url(#arrd)'/>
+<path d='M 580 750 L 580 788' fill='none' stroke='#2c3e50' stroke-width='2.6' marker-end='url(#arrd)'/>
+<path d='M 88 854 L 38 854 L 38 174 L 88 174' fill='none' stroke='#2980b9' stroke-width='2.8' marker-end='url(#arrb)'/>
+<text x='580' y='952' text-anchor='middle' font-size='19' fill='#2980b9' font-style='italic'>Continuing lanes return to Ascent at t + 1.</text>
+<rect x='88' y='976' width='984' height='72' fill='#d5f5e3' fill-opacity='1.0' rx='12' stroke='#1a7a38' stroke-width='1.8'/>
+<text x='117' y='1019' text-anchor='start' font-size='21' fill='#1a7a38' font-weight='bold'>Brick boundary</text>
+<text x='315' y='1019' text-anchor='start' font-size='19' fill='#2c3e50'>Validate the transaction before publishing weight and memory updates.</text>
 </svg>
