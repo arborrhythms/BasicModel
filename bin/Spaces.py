@@ -15357,6 +15357,11 @@ class ConceptualSpace(Space):
                              nonlinear=self.nonlinear,
                              naive=bool(TheXMLConfig.get('architecture.naive', default=False)),
                              n_candidates=n_cand)
+        from architecture import require_what_where
+        self.require_what_where = sigma.require_what_where = require_what_where()
+        if self.require_what_where:
+            # Borrow the existing first Pi without registering a second module.
+            object.__setattr__(sigma, '_binding_percepts', self.basic_percepts)
         sigma.enable_stated()
         if not sigma.negation.scale:
             sigma.enable_four_route()

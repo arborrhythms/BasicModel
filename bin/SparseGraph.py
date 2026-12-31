@@ -822,8 +822,29 @@ def narrow_pool(layer, weights, active, shrink):
     tail = (magnitude.sum(1, keepdim=True) - top.sum(1, keepdim=True)).clamp_min(0)
     floor = tail / max(1, weights.size(1) - width)
     threshold = floor + shrink * top[:, :1]
+    ready = active
+    if getattr(layer, 'require_what_where', False):
+        # Only order zero has this policy. Delayed copies, empty seats and
+        # proprioception can fill other slots but cannot witness a binding.
+        basic = layer._binding_percepts
+        places = basic.place_mask.to(weights.device)
+        what = torch.arange(basic.capacity, device=weights.device) < len(basic.index)
+        what = what & ~places
+        if basic.conjunctions:
+            dorsal = [row for row in basic.conjunctions if basic.dorsal(row)]
+            if dorsal:
+                what[torch.tensor(dorsal, device=weights.device)] = False
+        native = magnitude[:, :basic.capacity]
+        content, word = native.masked_fill(~what, -torch.inf).max(1)
+        location, place = native.masked_fill(~places, -torch.inf).max(1)
+        ready = active & (content > threshold[:, 0]) & (location > threshold[:, 0])
+        # Ranking only. Keep original edge signs and the original tail floor.
+        anchors = torch.stack((word, place), 1)
+        ranked = magnitude.scatter(1, anchors, torch.inf)
+        keep = torch.where(ready[:, None], ranked.topk(width, 1).indices, keep)
+        top = magnitude.gather(1, keep)
     values = weights.gather(1, keep).masked_fill(top <= threshold, 0.)
-    ready = active & values.ne(0).any(1)
+    ready = ready & values.ne(0).any(1)
     projected = torch.zeros_like(weights).scatter_(1, keep, values)
     shrunk = torch.where(ready[:, None], projected, weights)
     indices = keep.masked_fill(values == 0, -1)

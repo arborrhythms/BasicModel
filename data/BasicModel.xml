@@ -51,6 +51,7 @@
     It is a language-acquisition gate, not a compute-optimal pretraining run.
   -->
   <architecture>
+    <requireWhatWhere>false</requireWhatWhere>
     <!-- Keep traversal separate from the symbolic iteration budget. -->
 
     <bindingDepth>4</bindingDepth>

@@ -752,7 +752,53 @@ def asked_rows(owner, rows, request, field=None, previous=None):
     return reverse(owner, _at_concepts(owner, request), rows, previous=previous)[:, :, 0]
 
 
-def event_band_asked(owner, down, *, intension=None):
+def dorsal_places(owner, fallback):
+    """Resolve the same order-zero place edges for either side of the sulcus.
+
+    A positive edge requests its physical place. Negative edges suppress
+    evidence and cannot supply an address. Never scale the phase by weight.
+    """
+    from architecture import WHERE_WIRES
+    sigma = getattr(owner, 'order_zero', None)
+    if not getattr(sigma, 'rf_capacity', 0):
+        return fallback
+    basic = owner.basic_percepts
+    start = sigma.rf_start
+    count = min(len(fallback) - start, sigma.rf_capacity)
+    if count <= 0:
+        return fallback
+    ids = sigma.rf_indices[:count]
+    native = ids.clamp(0, basic.capacity - 1)
+    allowed = (ids >= 0) & (ids < basic.capacity) & basic.place_mask[native]
+    strength, edge = sigma.rf_weights[:count].masked_fill(~allowed, 0.).max(1)
+    source = native.gather(1, edge[:, None]).squeeze(1)
+    wires = basic.place_code(source, WHERE_WIRES)
+    use = sigma.rf_live[:count] & (strength > 0)
+    seats = slice(start, start + count)
+    places = fallback.clone()
+    places[seats] = torch.where(use[:, None], wires.to(places), fallback[seats])
+    return places
+
+
+def event_codes(owner, places=None):
+    """Stage the order-zero receiving bands once, including sensory-only scans."""
+    from architecture import WHERE_WIRES, WHEN_WIRES
+    cb = getattr(owner, 'similarity_codebook', None)
+    geometry = getattr(cb, 'mereology', None)
+    if geometry is None or getattr(cb, 'W', None) is None:
+        return None
+    start = geometry.percept_width
+    stop = start + WHERE_WIRES + WHEN_WIRES
+    if geometry.percept_event_width < stop:
+        return None
+    count = owner._order_caps()[0] if hasattr(owner, '_order_caps') else len(cb.W)
+    band = cb.W[:count, start:stop].detach()
+    if places is None:
+        places = dorsal_places(owner, band[:, :WHERE_WIRES])
+    return torch.cat((places[:len(band)].to(band), band[:, WHERE_WIRES:]), 1)
+
+
+def event_band_asked(owner, down, *, intension=None, codes=None):
     """Two-lane ``[.where | .when]`` band ``[B, WHERE_WIRES + WHEN_WIRES, 2]``
     illuminated by inverting the concept ask ``down`` ``[V, B, 2]`` through
     cognition (order-0 form bands + OrderFieldPi event exponents) together with
@@ -767,18 +813,15 @@ def event_band_asked(owner, down, *, intension=None):
     pew = pw + band_w
     B = down.shape[1]
     band = down.new_zeros((B, band_w, 2))
-    # 1. Order-0 concept forms carry learned [.where | .when] wires.
-    if cb is not None and getattr(cb, 'W', None) is not None and down.shape[0]:
-        v0 = min(down.shape[0], owner._order_caps()[0] if hasattr(owner, '_order_caps') else down.shape[0],
-                 cb.W.shape[0])
-        if v0 > 0:
-            # Later looks can publish derived codes before backward.
-            # Snapshot only the event band needed by the request gradient.
-            w_band = cb.W[:v0, pw:pew].detach().to(
-                down, copy=torch.is_grad_enabled() and down.requires_grad)
+    # 1. Each place is resolved before the scan, alongside the motor chart.
+    if codes is None:
+        codes = event_codes(owner)
+    if codes is not None:
+        v0 = min(len(down), len(codes))
+        if v0:
             d0 = down[:v0].clamp_min(0.)
             mass = d0.sum(0, keepdim=True).clamp_min(1.)
-            band = band + torch.einsum('vbl,vw->bwl', d0 / mass, w_band)
+            band = band + torch.einsum('vbl,vw->bwl', d0 / mass, codes[:v0].to(down))
     # 2. Order-0 FieldPi exponents read muxed [.where | .when] coordinates.
     alloc = getattr(owner, '_concept_allocator', None)
     store = alloc.layer(0) if alloc is not None and hasattr(alloc, 'layer') else None
@@ -831,7 +874,7 @@ def asked_rows_lanes(owner, rows, request, field=None, previous=None):
     return _asked_concepts_and_rows(owner, rows, request, field, previous)[0]
 
 
-def salience(owner, bank, request, *, field=None, previous=None, intension=None, activity=None, modality=False, projected=None):
+def salience(owner, bank, request, *, field=None, previous=None, intension=None, activity=None, modality=False, projected=None, codes=None):
     """The salience map of ``request`` ``[V, B, 2]`` (and optional conceptual
     ``intension`` ``[B, concept_dim, 2]``) inverted through cognition over every
     occurrence of ``bank``, illuminating ``.what``, ``.where``, ``.when``, and
@@ -852,7 +895,7 @@ def salience(owner, bank, request, *, field=None, previous=None, intension=None,
     occ_lanes = (row_lanes[:, :, None, :] * read[..., None]).clamp_min(0.)
     occ_state = (occ_lanes.amax(0) if occ_lanes.shape[0] else
                  row_lanes.new_zeros(read.shape[1], read.shape[2], 2)).clamp(0., 1.)
-    band = event_band_asked(owner, down, intension=intension)
+    band = event_band_asked(owner, down, intension=intension, codes=codes)
     if not modality and band is not None and read.shape[2] > 0:
         from LookNetwork import spatial_match
         for_loc = spatial_match(bank, band[..., 0], activity=activity)

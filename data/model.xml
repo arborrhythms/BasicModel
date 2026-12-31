@@ -15,6 +15,7 @@
 <model xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
        xsi:noNamespaceSchemaLocation="model.xsd">
   <architecture>
+    <requireWhatWhere>false</requireWhatWhere>
     <parallelWff>false</parallelWff>
     <wffAssignments>8</wffAssignments>
     <!-- At each local commit, the soft threshold (a share of each row's peak)

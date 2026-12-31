@@ -938,3 +938,53 @@ def test_background_and_changed_candidates_need_two_matching_active_reads():
     assert not observe(~active) and state.rf_stability.item() == 1
     weight[0, 1] = .75
     assert observe(active) and state.rf_stability.item() == 2
+
+
+def _promote_modalities(tmp_path, monkeypatch, required):
+    from test_item18_expect import lesson
+    from ImagePercepts import perceive_level
+    from SparseGraph import K, adopt
+    model = lesson(tmp_path, monkeypatch, 'look done act',
+                   dict(candidateNodes=4, requireWhatWhere=required))
+    try:
+        owner = model._concept_owner()
+        basic, layer = owner.basic_percepts, owner.order_zero
+        assert owner.require_what_where is layer.require_what_where is required
+        assert not any(getattr(s, 'require_what_where', False)
+                       for s in owner._concept_allocator.layer(0).orders)
+        what = [perceive_level(owner, i / K) for i in range(K)]
+        assert len(set(what)) == K
+        stamps = model.where_registry.encode('motor', torch.arange(2))
+        places = [basic.reserve_place(w, 1-w) for w in stamps]
+        layer.train()
+        with torch.no_grad():
+            layer.candidate_weight.zero_()
+            layer.candidate_against.zero_()
+            layer.candidate_weight[0, what[0]] = 1.
+            layer.candidate_weight[1, places[0]] = 1.
+            layer.candidate_weight[2, what] = torch.linspace(1., .6, K)
+            # The best dorsal edge is separated but below the unconstrained top K.
+            layer.candidate_weight[2, places] = torch.tensor([.4, .3])
+            layer.candidate_weight[3, what[0]] = 1.
+            layer.candidate_weight[3, places[1]] = .5
+        for _ in range(2):
+            bank = Sigma(layer)
+            y = torch.zeros(len(bank.op.weight), 1)
+            y[-4:] = 1.
+            bank.op.record_sample(torch.zeros(layer.nInput, 1), y)
+            with accelerator_rules(), HostReads() as census:
+                adopt([bank], .1)
+            census.assert_boundary()
+        return [set(row[row >= 0].tolist()) for row in layer.rf_indices[layer.rf_live]], what, places
+    finally:
+        model.End()
+
+
+def test_order_zero_allows_independent_or_bound_modalities(tmp_path, monkeypatch):
+    rows, what, places = _promote_modalities(tmp_path, monkeypatch, False)
+    assert rows == [{what[0]}, {places[0]}, set(what), {what[0], places[1]}]
+
+
+def test_order_zero_requires_both_and_reserves_best_place_outside_top_k(tmp_path, monkeypatch):
+    rows, what, places = _promote_modalities(tmp_path, monkeypatch, True)
+    assert rows == [set(what[:-1]) | {places[0]}, {what[0], places[1]}]

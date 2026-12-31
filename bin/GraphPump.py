@@ -431,7 +431,10 @@ def issue(reader, inputs, tree, canvas, encoded, acting, live, writing, selected
     from Articulation import Temporal
     query, displacement = motor._query(encoded)
     code, order = state.unpack_point(state.points_at()[:, 0])
-    cursor = motor._cursor(displacement, s.motor_text_grid, canvas[3], canvas[0].size(1))
+    # Advance over the actual stamped canvas, including spatial slots.
+    # Document stride and the text-only grid end are not canvas addresses.
+    cursor = motor._cursor(displacement, canvas[2][0], canvas[3], canvas[0].size(1),
+                           at=canvas[3])
     where = cursor
     ready = code.ne(0).any(-1)
     articulation = reader._articulation(inputs, live)
