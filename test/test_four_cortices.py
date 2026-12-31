@@ -187,7 +187,7 @@ def test_summit_head_outputs_and_independent_credit():
     torch.testing.assert_close(compiled(x, current, basis), result, atol=0, rtol=0)
     delta = torch.zeros_like(result[0])
     delta[:, 0] = 1
-    bank.teach(x, delta, torch.zeros(3, 32), lambda p, d: p.add_(d))
+    bank.teach(x, delta, torch.zeros(3, bank.stages[0].sigma.inputs), lambda p, d: p.add_(d))
     idea, order = bank.emit(x)
     assert idea[:, 0].abs().sum() > 0 and not idea[:, 1].any()
     assert ((order >= 0) & (order <= 2)).all()

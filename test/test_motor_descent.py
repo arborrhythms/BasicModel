@@ -414,3 +414,36 @@ def test_motor_address_descends_to_native_intensity(clause, monkeypatch):
     torch.testing.assert_close(buffer.painted[2][:, 0], wires)
     activity = decode(owner, motor_field(model, buffer.painted))
     assert owner.basic_percepts.is_value(row) and activity[row, 0, 0] > 0
+
+
+@torch.no_grad()
+def test_summit_heads_point_target_roundtrip_and_bounded_weights(clause):
+    from LocalLearning import LocalTrainingStep
+    model, _, words, _, _, _ = clause
+    heads = model.attention.network.downward
+    reg = model.where_registry
+    slot = torch.tensor([reg.slices['motor'][0]])
+    goal = addressed_points(model, words[:1].clamp(0., 1.), reg.band(slot))
+    logits = heads.point_target(goal)
+    assert logits.abs().max().item() <= 1.0 + 1e-6
+    roundtrip = heads.activate_point(logits)
+    torch.testing.assert_close(roundtrip, goal, atol=1e-5, rtol=1e-5)
+    assert bool(reg.is_motor(heads.addresses(roundtrip)).all())
+    assert reg.decode(heads.addresses(roundtrip)).tolist() == slot.tolist()
+
+    hidden = torch.linspace(0.2, 0.9, heads.stages[0].pi.inputs)[None]
+    target = torch.cat((logits, torch.zeros(1, 1)), -1)
+    active = torch.ones(1, dtype=torch.bool)
+    for _ in range(20):
+        step = LocalTrainingStep(0.001)
+        heads.teach_points(hidden, target, active, step.answer, step.lr)
+        updates = step.resolve()
+        heads.stages[0].sigma.adopt(updates, 0.0)
+        for p, val in updates.items():
+            p.copy_(val)
+    sigma = heads.stages[0].sigma
+    assert sigma.rf_weights.isfinite().all()
+    assert sigma.rf_weights.float().norm(dim=-1).max().item() < 15.0
+    emitted, _ = heads.emit(hidden)
+    assert emitted.min().item() >= -1.0 and emitted.max().item() <= 1.0
+    assert bool(reg.is_motor(heads.addresses(emitted)).all())

@@ -4,14 +4,14 @@ from types import SimpleNamespace as NS
 import torch
 
 from AttentionNetwork import SparseCritic
-from AttentionRF import Downward
+from AttentionRF import Downward, ports
 from LocalLearning import LocalTrainingStep
 from ViterbiCredit import OnlineCredit
 
 
 def test_nursery_discovers_an_unwired_literal_and_publishes_only_at_break():
-    head = Downward(4096, 32)
-    bank = head.stages[0].pi
+    assert Downward(200, 32).stages[0].pi.rf_weights.shape == (200, 8)
+    bank = ports(4096, 32)
     assert bank.rf_weights.shape == (32, 8)
     x = torch.zeros(2, 4096)
     x[:, -1] = 1
@@ -172,13 +172,13 @@ def test_downward_neutral_products_do_not_amplify_roundoff():
     with torch.no_grad():
         sigma.rf_weights.fill_(2.**-14)
         sigma.candidate_weight.fill_(2.**-14)
-    w = sigma.matrix(0, 32)
+    w = sigma.matrix(0, sigma.inputs)
     inv = net.prepare(torch.eye(8))
-    expected = torch.linalg.solve(torch.eye(32) + w.T @ w, w.T)
+    expected = torch.linalg.solve(torch.eye(sigma.inputs) + w.T @ w, w.T)
     torch.testing.assert_close(inv, expected)
     assert 0 < inv.norm() <= w.norm()
     updates = {}
-    sigma.learn(torch.full((2, 32), 2.**-15), torch.ones(2, 8),
+    sigma.learn(torch.full((2, sigma.inputs), 2.**-15), torch.ones(2, 8),
                 updates.__setitem__, floor=1.)
     for update in updates.values():
         assert update.abs().max() == 2.**-15

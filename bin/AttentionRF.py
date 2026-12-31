@@ -112,8 +112,8 @@ def ports(inputs, rows):
 class Stage(nn.Module):
     def __init__(self, inputs, outputs):
         super().__init__()
-        self.pi = ports(inputs, 32)
-        self.sigma = ports(32, outputs)
+        self.pi = ports(inputs, inputs)
+        self.sigma = ports(inputs, outputs)
         # A fresh Attention reads all addresses without writing emphasis.
         self.sigma.rf_weights.zero_()
         self.sigma.candidate_weight.zero_()
@@ -136,7 +136,7 @@ class Downward(nn.Module):
     def prepare(self, control):
         from SigmaPiOperator import cost_pi_inverse
         stage = self.stages[0]
-        w = stage.sigma.matrix(0, 32)
+        w = stage.sigma.matrix(0, stage.sigma.inputs)
         # Invert the augmented map [W; I]. Its ridge bounds inverse
         # gain by 1/2 even just after the zero-initialized map wakes up.
         unit = torch.eye(w.size(1), device=w.device, dtype=w.dtype)
@@ -341,16 +341,16 @@ class SummitHeads(Downward):
     def activate_point(self, raw):
         # A common change in gain must not rotate a quadrature pair.
         # Keep the origin (an untrained command) exactly silent.
-        ideas = raw.tanh()
+        ideas = raw.clamp(-1., 1.)
         phase = self.addresses(raw)
         wires = (phase.clamp(-1., 1.) + 1.) * .5
         self.addresses(ideas).copy_(torch.where(phase.any(-1, keepdim=True), wires, 0.))
         return ideas
 
     def point_target(self, goal):
-        logits = goal.clamp(-.999999, .999999).atanh()
-        # Half radius leaves headroom before the linear phase map clips.
-        self.addresses(logits).copy_(self.addresses(goal) - .5)
+        logits = goal.clamp(-1., 1.).clone()
+        # Exact inverse of (phase + 1) * 0.5, keeping all targets bounded.
+        self.addresses(logits).copy_(2. * self.addresses(goal).clamp(0., 1.) - 1.)
         return logits
 
     def motor_point(self, ideas, orders):
@@ -387,14 +387,14 @@ class SummitHeads(Downward):
         with torch.autocast(x.device.type, enabled=False):
             h = stage.hidden(smooth_lanes(x))
             raw = stage.sigma.project(h)
-            residual = target.reshape_as(raw) - raw
+            residual = (target.reshape_as(raw) - raw).clamp(-2., 2.)
             if reward is not None:
                 residual = residual * reward[:, None]
             error = residual * active[:, None]
             # Normalize over actual examples, including silent attempts.
             scale = len(x) / active.float().sum().clamp_min(1.)
-            gain = min(1000., .98 / max(float(lr), 1.e-6))
-            stage.sigma.learn(h, error * (gain * scale), submit, floor=1.e-10)
+            gain = min(500., 0.5 / max(float(lr), 1.e-6))
+            stage.sigma.learn(h, error * (gain * scale), submit, floor=0.02)
             # Local inverse through the two sparse maps. The first Sigma
             # update wakes a silent map, subsequent residuals reach Pi/AC.
             feedback = error @ stage.sigma.matrix(0, h.size(1))
