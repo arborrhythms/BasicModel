@@ -629,6 +629,25 @@ class Sigma:
         total = _WindowRead.apply(current, suffix, self)
         return self.layer.negation.from_sums(self.select(total, rows, True), nonlinear=self.layer.nonlinear)
 
+    def columns(self, ids, presence, rows):
+        """Sparse two-input case of forward, without a full [Pi,B,C] canvas."""
+        op = self.op
+        # Same signed paired product. Each column has one what and one
+        # where pole, both positive. No other inputs have mass.
+        weights = op.weight[:, ids]
+        positive = (weights.relu() * presence).sum(1)
+        negative = ((-weights).relu() * presence).sum(1)
+        total = torch.stack((positive, negative), -1)
+        if not torch.compiler.is_compiling() and op.observing:
+            sample = presence.new_zeros(op.weight.size(1)).scatter_add(
+                0, ids.flatten(), presence.detach().flatten()) / presence[0].numel()
+            # One observation per pump tick. Add the effector poles to the
+            # sensory sample without advancing the shared Oja clock twice.
+            op.extend_sample(torch.stack((sample, torch.zeros_like(sample)), -1),
+                             total.detach().mean((1, 2)))
+        sums = self.select(total, rows, rows.ndim == 2)
+        return self.layer.negation.from_sums(sums, nonlinear=self.layer.nonlinear)
+
     def forward(self, values, inputs, rows, stream_rows, *, filtered=False):
         from RoundTensors import index_range
         layer = self.layer

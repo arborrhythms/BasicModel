@@ -144,14 +144,18 @@ def _read_values(model, field, owner):
     """Resolve opaque motor points against the numeric readout's own seats."""
     if getattr(field, 'motor_values', None) is not None and model.outputSpace.field_readout is not None:
         from FieldProjection import inventory
-        from MotorCortex import match_points
-        seats = inventory(owner)
+        from MotorCortex import match_points, content, address_start
+        excluded = {seat for row, seat in owner._concept_allocator.brought.items()
+                    if owner.basic_percepts.dorsal(row)}
+        seats = [seat for seat in inventory(owner) if seat not in excluded]
         if seats:
             points = field.motor_values
             codes = owner.similarity_codebook.lookup_rows(seats).to(points)
-            rows = match_points(points, codes)
+            start = address_start(owner)
+            codes = content(codes, start)
+            rows = match_points(points, codes, when_start=start)
             ids = rows.new_tensor([owner.concept_id_at_row(seat) for seat in seats])
-            power = field.motor_activity * codes.any(-1)[rows]
+            power = field.motor_activity.clamp(0., 1.) * codes.any(-1)[rows]
             positive = power.new_zeros(len(ids), *rows.shape).scatter(0, rows[None], power)
             field = field.with_changes(concept_ids=ids,
                                        evidence=torch.stack((positive, torch.zeros_like(positive)), -1))

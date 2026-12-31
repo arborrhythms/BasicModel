@@ -15834,6 +15834,20 @@ class ConceptualSpace(Space):
         stream_rows = torch.is_tensor(rows) and rows.ndim == 2
         return sigma(lanes, inputs, rows, stream_rows=stream_rows, paired=True, presence=True)
 
+    def motor_columns(self, ids, strength, rows):
+        """Read the two first-Pi inputs at each effector location through order zero."""
+        sigma = self.order_zero
+        matrix = getattr(sigma, '_graph_matrix', None)
+        valid = (ids >= 0) & (ids < sigma.nInput)
+        inputs = torch.where(valid, ids, 0)
+        presence = strength.masked_fill(~valid, 0.)
+        if matrix is not None:
+            return matrix.columns(inputs, presence, rows)
+        # Uncompiled SelectedSigma takes ordinary occurrence lanes.
+        values = strength.new_zeros(sigma.nInput, *strength.shape[1:]).scatter_add(0, inputs, presence)
+        lanes = torch.stack((values, torch.zeros_like(values)), -1)
+        return self.order_zero_field(lanes, torch.arange(sigma.nInput, device=ids.device), rows)
+
     def add_concept_feature(self, row, tower, feature, *, negated=False):
         """A declared member of an order-zero concept. A literal on a basic
         percept is stated in the order-zero Sigma
@@ -16275,14 +16289,14 @@ class ConceptualSpace(Space):
         object.__setattr__(self, '_cached_oz_keyed_rows', (keyed, dev_key, t))
         return t
 
-    def _active_order_zero_rows(self, perception):
+    def _active_order_zero_rows(self, perception, motor=None):
         """The named rows reading any basic percept present on this page, on either lane."""
         values = perception.values
         sigma = getattr(self, 'order_zero', None)
         width = int(sigma.nInput) if sigma is not None else len(self.basic_percepts.index)
         rows = self._oz_keyed_rows(values.device)
         batch = values.shape[1]
-        if sigma is None or not width or not values.shape[2]:
+        if sigma is None or not width or (not values.shape[2] and motor is None):
             return rows, values.new_zeros((rows.shape[0], batch), dtype=torch.bool)
         if not torch.compiler.is_compiling() and not rows.shape[0]:
             return rows, values.new_zeros((0, batch), dtype=torch.bool)
@@ -16303,6 +16317,12 @@ class ConceptualSpace(Space):
                 percepts = rows.new_tensor(tuple(sources))
                 places = rows.new_tensor(tuple(sources.values()))
                 live = live.index_copy(0, percepts, values.index_select(0, places).amax((2, 3)) > 0)
+        if motor is not None:
+            ids, strength = motor
+            at = torch.where((ids >= 0) & (ids < width), ids, width)
+            active = (strength > 0) & (at < width)
+            live = live.scatter_reduce(0, at.transpose(1, 2).flatten(0, 1),
+                                       active.transpose(1, 2).flatten(0, 1), 'amax')
         inputs = sigma.owner_table().to(rows.device).index_select(0, rows)
         seats = torch.where((inputs >= 0) & (inputs < width), inputs, width)
         return rows, live[seats].any(1)
@@ -17741,11 +17761,11 @@ class ConceptualSpace(Space):
 
     def bound_content(self, percepts, previous=None, field_caps=None, *, opening=False, row_filter=None,
                       proprio=None, attachment=None, held=None, sensed=None, prediction=None, alpha=0., beta=.1,
-                      retained=False):
+                      retained=False, motor=None):
         """Read the conceptual field from the percepts at this look's inventory rows.
         ``proprio`` ``[B, SEATS]``: proprioception's rows, which the order-zero
         Sigma reads beside the percepts' (``ConceptualSpace.proprioceptive_input``)."""
-        rows, active = self._active_order_zero_rows(percepts)
+        rows, active = self._active_order_zero_rows(percepts, motor)
         if attachment is not None:
             seed, place = attachment
             rows = torch.cat((rows, torch.arange(seed.size(1), device=rows.device)))
@@ -17755,6 +17775,12 @@ class ConceptualSpace(Space):
         zero = self._read_percept_rows(percepts, inventory[:caps[0]], publish=False, keep=False,
                                         present_only=opening, row_filter=row_filter, proprio=proprio,
                                         sensed=sensed)
+        if motor is not None:
+            # Read the effector independently through the very same Sigma.
+            # World events, delayed sensory poles and reconstruction receipts
+            # remain the actual sensory observations.
+            effector = self.motor_columns(*motor, inventory[:caps[0]])
+            zero = torch.maximum(zero, effector.amax(2, keepdim=True))
         if opening and self.percept_delay:
             previous = zero.new_zeros(self.nVectors, zero.shape[1], 2)
         knowing, acts, selected = self._compose_at_rows(zero, caps, inventory, packed=True, previous=previous, reading=percepts, held=held,
@@ -20851,7 +20877,8 @@ class ConceptualSpace(Space):
                 enabled=getattr(self, 'normalize_percepts', False), bias=getattr(self, 'normalization_bias', False)))
             result = self.bound_content(subspace.percepts, subspace.previous, subspace.caps,
                                         proprio=subspace.proprio, attachment=subspace.attachment, held=held,
-                                        sensed=subspace.sensed, prediction=subspace.prediction, beta=subspace.beta)
+                                        sensed=subspace.sensed, prediction=subspace.prediction, beta=subspace.beta,
+                                        motor=subspace.motor)
             # A partial window cannot be indexed as a complete order bank.
             cache = tuple(held) if held and len(held) == len(result[1][0]) - 1 else ()
             return subspace._replace(composition=result, held=cache)

@@ -35,12 +35,14 @@ def open_canvas(batch, capacity, dim, like, registry=None, *, intensity=False):
             torch.zeros(batch, device=like.device, dtype=torch.long))
 
 
-def write(canvas, junctions):
+def write(canvas, junctions, reading=None):
     """Snap an admitted request to the closest stamped band and accumulate there."""
     points, power, places, count = canvas
+    if reading is not None:
+        power, previous = power.split(1, -1)
     point, gain, where, drive = junctions
-    distance = (places - where[:, None]).square().sum(-1)
-    nearest, at = distance.min(1)
+    from Salience import illuminate_motor
+    nearest, at = illuminate_motor(places, where)
     target = torch.arange(points.size(1), device=count.device) == at[:, None]
     amount = (drive[:, None] * gain).to(power)
     accepted = amount.squeeze(-1) > 0
@@ -59,14 +61,36 @@ def write(canvas, junctions):
     points = torch.where(active[..., None], value, points)
     power = torch.where((target & room[:, None])[..., None], total.clamp_max(1.), power)
     exact = places.gather(1, at[:, None, None].expand(-1, 1, places.size(2))).squeeze(1)
+    if reading is not None:
+        # The Pi response changes only at the addressed column. Cache its
+        # seat beside power, never as a substitute for the actual canvas.
+        changed = points.gather(1, at[:, None, None].expand(-1, 1, points.size(2)))
+        seat = read_columns(changed, places.size(1), *reading)
+        power = torch.cat((power, torch.where(active[..., None], seat[..., None].to(previous), previous)), -1)
     feedback = junctions._replace(where=exact).feedback(accepted)
     return (points, power, places, count + (accepted & ~found).long()), feedback
+
+
+def content(points, when_start):
+    """Erase the two address bands at the M1 boundary, retaining signed content."""
+    if when_start is None or when_start < WHERE_WIRES:
+        return points
+    from architecture import WHEN_WIRES
+    result = points.clone()
+    result[..., when_start-WHERE_WIRES:when_start+WHEN_WIRES] = 0.
+    return result
+
+
+def address_start(owner):
+    model = getattr(owner, '_address_model', None)
+    model = model() if model is not None else None
+    return model.symbolSpace.ltm_store.when_start if model is not None else None
 
 
 def vocabulary(owner, like):
     """Tied motor points for the admitted forms, in the STM coordinate space.
 
-    A named form uses the graph's entire concept. A form with no symbol yet
+    A named form uses the content of its graph concept. An unnamed form
     uses its native continuous code, zero extended to the same width.
     """
     basic = owner.basic_percepts
@@ -83,14 +107,63 @@ def vocabulary(owner, like):
         rows, seats = torch.tensor(list(brought.items()), device=like.device, dtype=torch.long).T
         named = owner.similarity_codebook.lookup_rows(seats).detach().to(points)
         points = points.index_copy(0, rows, torch.where(named.any(-1, keepdim=True), named, points[rows]))
+    # Keep native row numbering for scatter and supervised labels. A
+    # zero row is ineligible, including place-only conjunctions.
+    dorsal = [r for r in range(n) if basic.dorsal(r)]
+    points = content(points, address_start(owner))
+    if dorsal:
+        points.index_fill_(0, torch.tensor(dorsal, device=points.device), 0.)
     return points
 
 
-def match_points(values, bank):
+def match_points(values, bank, *, when_start=None):
     """Resolve whole vectors only at the output/credit boundary."""
+    values, bank = content(values, when_start), content(bank, when_start)
     with torch.autocast(values.device.type, enabled=False):
         scores = 2 * (values.float() @ bank.float().T) - bank.float().square().sum(-1)
         return scores.masked_fill(~bank.any(-1), -torch.inf).argmax(-1)
+
+
+def receptors(owner, stamps, native, registry, *, intensity=False):
+    """A fixed physical row map for what and the dorsal Pi at each column."""
+    from Places import motor_rows
+    places, gain = motor_rows(owner.basic_percepts, stamps, registry, intensity=intensity)
+    rows = torch.tensor([native.get(i, -1) for i in range(owner.order_zero.nOutput)],
+                        device=stamps.device, dtype=torch.long)
+    inputs = torch.cat((rows, places))
+    strength = torch.cat(((rows >= 0).to(gain), gain))
+    return torch.stack((inputs.to(gain), strength), 1)
+
+
+def read_columns(points, columns, basis, chart, receptors):
+    """Nearest eligible native content of a newly blended column."""
+    n = len(receptors) - columns
+    norms = chart[:n, 0]
+    eligible = (receptors[:n, 1] > 0) & (norms > 0)
+    with torch.autocast(points.device.type, enabled=False):
+        scores = 2 * (points.float() @ basis[:n].float().T) - norms
+        return scores.masked_fill(~eligible, -torch.inf).argmax(-1)
+
+
+def perceive(canvas, receptors):
+    """Distinct what and where poles of powered columns for order-zero Sigma."""
+    _, reading, places, _ = canvas
+    n = receptors.size(0) - places.size(1)
+    ids, gain = receptors.unbind(1)
+    power, seat = reading.unbind(-1)
+    power = power.float().clamp(0., 1.)
+    seat = seat.long()
+    # Keep occurrences separate until Sigma has bound each pair. Otherwise
+    # a word at one stamp could acquire the address of a different word.
+    rows = torch.stack((ids[seat], ids[n:].expand_as(power))).long()
+    strengths = torch.stack((power * gain[seat], power * gain[n:]))
+    return rows, strengths
+
+
+def visible(canvas):
+    """Only actual points, powers and addresses leave the recurrent pump."""
+    points, reading, places, count = canvas
+    return points, reading[..., :1], places, count
 
 
 def motor_field(model, canvas):
@@ -111,9 +184,9 @@ def decode(owner, field):
     bank = vocabulary(owner, field.motor_values)
     if not len(bank):
         return field.motor_activity.new_zeros(0, *field.where.shape[:2])
-    rows = match_points(field.motor_values, bank)
-    return field.motor_activity.new_zeros(len(bank), *rows.shape).scatter(
-        0, rows[None], field.motor_activity)
+    rows = match_points(field.motor_values, bank, when_start=address_start(owner))
+    power = field.motor_activity.clamp(0., 1.) * bank.any(-1)[rows]
+    return power.new_zeros(len(bank), *rows.shape).scatter(0, rows[None], power)
 
 
 def empty_canvas(batch, capacity, attended_width, where_wires=WHERE_WIRES, *, device, dtype,

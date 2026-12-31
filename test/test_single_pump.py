@@ -144,6 +144,7 @@ def test_live_walk_commits_motor_output_after_one_sensory_descent(tmp_path, monk
         # Count only typed pump traversals, excluding sentence staging.
         from GraphPump import Ascent, Descent
         path = []
+        ascending = []
         def trace(space, method, kind, label):
             original = getattr(space, method)
             def call(x, *args, **kw):
@@ -151,6 +152,15 @@ def test_live_walk_commits_motor_output_after_one_sensory_descent(tmp_path, monk
                     path.append(label)
                     if label == 'M':
                         received.append(x.proprio.detach().clone())
+                    if label == 'PS':
+                        result = original(x, *args, **kw)
+                        ascending.append((result.percepts.values.clone(), None))
+                        return result
+                    if label == 'CS':
+                        sensory, _ = ascending[-1]
+                        assert torch.equal(sensory, x.percepts.values)
+                        ids, strength = x.motor
+                        ascending[-1] = sensory, ids[strength > 0].tolist()
                 return original(x, *args, **kw)
             monkeypatch.setattr(space, method, call)
         for space, label in ((model, 'M'), (model.perceptualSpace, 'PS'),
@@ -165,6 +175,12 @@ def test_live_walk_commits_motor_output_after_one_sensory_descent(tmp_path, monk
         assert events == ['up','choose','down','output'] * 4
         assert path == ['M', 'PS', 'CS', 'SS', '-M', '-SS', '-CS', '-PS'] * 4
         assert torch.stack(committed).sum() == 1
+        assert all(not ids for _, ids in ascending[:3])
+        # The next ascent carries both the written word and its reflected
+        # place without replacing any of the original sensory observations.
+        sensory, written = ascending[3]
+        assert written[0] == row and written[1] in owner.basic_percepts.place_rows
+        assert any(values.any() for values, _ in ascending)
         offset, stroke = feedback[2]
         assert stroke[0, -1] > 0
         assert not received[2][:, offset:offset+2].any()

@@ -269,6 +269,7 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
                                        None if getattr(model, 'parallel_wff', False) else projected[2:4] or None,
                                        prediction=projected[1] if (getattr(model, 'two_way_pump', False)
                                                                   and getattr(model, 'world_model_inversion', True)) else None,
+                                       motor=projected[6] if len(projected) > 6 else None,
                                        location=sal.where_when, region=projected[4] if len(projected) > 4 else None,
                                        sensed=projected[5] if len(projected) > 5 else None))
     else:
@@ -1501,6 +1502,15 @@ class Attends:
             spatial = bool(self.model.inputSpace.scene_shape or self.model.answers_intensity)
             buffer = buffer._replace(painted=open_canvas(
                 B_init, columns, s.motor_network.query_width, like, self.model.where_registry, intensity=spatial))
+        motor_read = motor_geometry = None
+        if s.has_act and buffer.painted is not None:
+            from MotorCortex import receptors
+            points, power, stamps, cursor = buffer.painted
+            motor_read = receptors(s.owner, stamps[0], s.motor_native, self.model.where_registry,
+                                   intensity=spatial)
+            motor_geometry = (s.motor_basis, s.motor_chart, motor_read)
+            # Power and its memoized Pi seat share the existing canvas port.
+            buffer = buffer._replace(painted=(points, F.pad(power.float(), (0, 1)), stamps, cursor))
         bind_links = getattr(s.owner, 'bind_links', None)
         resolver = getattr(getattr(s.owner, 'components', None), 'reference_close', None)
         bind_scorer = getattr(resolver, 'bind_target', None)
@@ -1858,7 +1868,8 @@ class Attends:
                 place = torch.where(match.any(1), match.long().argmax(1), -1)
             inputs, ascent = self._pump_up(state, incoming, inputs, carry, grammar[2][0], cur_live,
                 None if stream_carry is None else stream_carry[0], active,
-                (carry.seed, place))
+                (carry.seed, place), motor=None if motor_read is None else
+                (buffer.painted, motor_read))
             ac = mtm_tree = summit_inputs = None
             if cortex is not None and (cortex.incremental or cortex.mtm_tree):
                 summit_inputs = self.model.attention.examine(self, inputs, carry)
@@ -2232,7 +2243,7 @@ class Attends:
             result = self.model.reverse(command, field=None)
             inputs, buffer, expected, focus, latch = result[:5]
             buffer, motor_feedback, motor_trace = GraphPump.act(
-                self, buffer, encoded, result[5] if motor_intent is not None else None)
+                self, buffer, encoded, result[5] if motor_intent is not None else None, motor_geometry)
             if local_costs and viterbi_carry.motor_sum is not None:
                 # Keep the source of the actual closing decision, even
                 # when no head reached the motor box. No target enters here.
@@ -2519,8 +2530,16 @@ class Attends:
                                   None if bind_scorer is resolver else local(resolver))
         self._compose_rounds = scheduled[0]
         self._failed_ops = final_slots[2]
-        self._painted = (GraphPump.collect(scheduled[1].completed)
-                         if scheduled[1].completed is not None else buffer.painted)
+        archive = scheduled[1].completed
+        canvas = archive if archive is not None else buffer.painted
+        if motor_read is not None:
+            from MotorCortex import visible
+            canvas = visible(canvas)
+            if self.model.training:
+                from Places import observe_motor
+                columns = canvas[1].size(-2)
+                observe_motor(s.owner.basic_percepts, motor_read[-columns:, 0].long(), canvas[1])
+        self._painted = GraphPump.collect(canvas) if archive is not None else canvas
         capture = getattr(self.model, '_pump_capture', None)
         if capture is not None:
             capture.strokes = self._painted
@@ -3231,7 +3250,11 @@ class Attends:
         if has_act:
             from MotorDescent import basis
             s = self._walk_state
-            s.motor_basis, s.motor_norms, s.motor_orders = basis(owner, codebook_w, points)
+            native = {}
+            s.motor_basis, norms, orders = basis(owner, codebook_w, points, native_rows=native)
+            s.motor_chart = torch.stack((norms, orders.to(norms)), 1)
+            s.motor_native = native
+            s.motor_when_start = model.symbolSpace.ltm_store.when_start
         if (bank.image_offset is not None and stream_plan is not None and stream_window is None
                 and not torch.is_grad_enabled() and model.no_backprop
                 and getattr(model.environment.packet, 'mlx_scan', None) is not None):
@@ -3516,13 +3539,15 @@ class Attends:
                     scores, unseen & (buffer.unit < 0), ~unseen & (buffer.unit < 0), buffer.painted[3] > 0)
         if summit is None and self.articulation is not None and buffer.painted is not None:
             from Articulation import Temporal
+            from MotorCortex import visible
+            canvas = visible(buffer.painted)
             if isinstance(self.articulation, Temporal):
                 scores = self.articulation.menu(
-                    chooser, scores, buffer.painted, left, pending_unit,
+                    chooser, scores, canvas, left, pending_unit,
                     pushes=inputs.history.decisions['pushed'].long().sum(0), available=concept_ready,
                     tree=held_stack, independent=getattr(self.model, 'parallel_wff', False))
             else:
-                scores = self.articulation.menu(chooser, scores, buffer.painted, left, pending_unit)
+                scores = self.articulation.menu(chooser, scores, canvas, left, pending_unit)
         options = {}
         if rounds.stages is not None:
             idle = attention.idle
@@ -3794,7 +3819,7 @@ class Attends:
         result = look_field, extent, words, looked, lit, perceived, inventory_rows, look_state
         return (*result, held) if held else result
 
-    def _pump_up(self, state, rounds, inputs, carry, tree, live, sent_idx, active, attachment=()):
+    def _pump_up(self, state, rounds, inputs, carry, tree, live, sent_idx, active, attachment=(), motor=None):
         """Sensory and proprioceptive ascent precedes the current decision."""
         s = self._walk_state
         seats = rounds.seats if getattr(state.chooser, 'use_proprioception', False) else None
@@ -3826,7 +3851,7 @@ class Attends:
                                   live & ~state.accepted & active[:, None],
                                   inputs.current.transpose(0, 1).unsqueeze(2),
                                   None if inputs.observed is None else inputs.observed.transpose(0, 1),
-                                  seats, None, (carry.expected.detach(), modality, *attachment, carry.region, carry.sensed), sent_idx, modality)
+                                  seats, None, (carry.expected.detach(), modality, *attachment, carry.region, carry.sensed, motor), sent_idx, modality)
         evidence = ascent[0].evidence[:, :len(active)]
         if s.attention_network.viterbi_credit:
             evidence = evidence.detach()

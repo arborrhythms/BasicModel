@@ -1570,9 +1570,16 @@ class BasicPercepts(nn.Module):
     def bind(self, whole):
         object.__setattr__(self, 'whole', whole)
 
+    def dorsal(self, row):
+        """A first-Pi conjunction inherits its members' single modality."""
+        row = int(row)
+        while row in self.conjunctions:
+            row = self.conjunctions[row][0]
+        return row in self.place_rows
+
     def one_modality(self, members):
         """Whether the rows ``members`` are all places' or all whats'."""
-        return len({int(m) in self.place_rows for m in members}) <= 1
+        return len({self.dorsal(m) for m in members}) <= 1
 
     def _where_seat(self, row):
         """A seat in the where field for the where row ``row``
@@ -1620,7 +1627,7 @@ class BasicPercepts(nn.Module):
             row = len(self.index)
             if row >= self.capacity:
                 raise OverflowError('BasicPercepts capacity exhausted')
-            where = members is not None and members[0] in self.place_rows
+            where = members is not None and self.dorsal(members[0])
             if where:
                 self._where_room()
             self.index[key] = row

@@ -259,3 +259,52 @@ def register_percepts(basic, percepts):
     for row, count in zip(rows.tolist(), counts.tolist(), strict=True):
         if row >= 0:
             basic.observe(row, count=count)
+
+
+def motor_rows(basic, stamps, registry, *, intensity=False):
+    """Reserve the same first-Pi definitions as meet, without claiming a visit.
+
+    Compute their learned dorsal responses at the fixed stamps once per
+    opening. Only a powered column can supply evidence or publish a visit.
+    """
+    from BasicPercepts import place_factor_by_axis
+    plus = stamps.detach().float()
+    minus = 1. - plus
+    # Recreate structural keys on the host from the same integer grid.
+    # No device read or accelerator synchronization at brick opening.
+    addresses = registry.motor_addresses(len(stamps), intensity=intensity)
+    table = torch.tensor(registry._box_rows, device='cpu')
+    corner = registry.encoding.encode_place(registry.place(addresses, table=table)).float()
+    wires = torch.cat((corner, corner), -1)
+    keys = definition_keys(wires, 1. - wires, None)
+    rows = []
+    for i, key in enumerate(keys):
+        try:
+            row = basic.reserve_place(plus[i], minus[i], key=key)
+            # A motor place cannot be a bracket of the delivered text.
+            basic.place_rows.brackets.setdefault(row, set())
+            rows.append(row)
+        except OverflowError:
+            rows.append(-1)
+    ids = torch.tensor(rows, device=plus.device, dtype=torch.long)
+    entries, _ = basic._entries(ids.clamp_min(0), plus)
+    lanes = torch.stack((plus, minus), -1)
+    # Each stamp reads its own place row, not a sensory occurrence.
+    response = place_factor_by_axis(lanes[None], entries).squeeze(1).diagonal()
+    return ids, response.masked_fill(ids < 0, 0.).clamp(0., 1.)
+
+
+def observe_motor(basic, rows, power):
+    """Publish only actual visits at the same break as the sensory cones."""
+    from BreakPacket import current
+    def publish(data):
+        for row, count in zip(data[::2], data[1::2]):
+            if row >= 0 and count:
+                basic.observe(row, count=count)
+    counts = (power.reshape(-1, len(rows)) > 0).long().sum(0)
+    report = torch.stack((rows, counts), 1)
+    packet = current()
+    if packet is None:
+        publish(report.flatten().tolist())
+    else:
+        packet.report_place_keys(report, publish)

@@ -322,9 +322,10 @@ class Teacher:
                                 restart = True
                                 break
                         optimizer = student.getOptimizer()
-                        motor = getattr(getattr(getattr(student, 'attention', None), 'network', None), 'motor', None)
-                        if motor is not None and callable(getattr(motor, 'enable_exploration', None)):
-                            motor.enable_exploration()
+                        net = getattr(getattr(student, 'attention', None), 'network', None)
+                        for target in (getattr(net, 'downward', None), getattr(net, 'motor', None)):
+                            if target is not None and callable(getattr(target, 'enable_exploration', None)):
+                                target.enable_exploration()
                     student.configure_stage(str(config_path))
                     for _ in range(epochs):
                         student.runEpoch(optimizer=optimizer, batchSize=batch_size, split='train')

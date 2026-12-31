@@ -77,6 +77,7 @@ class WhereRegistry:
         self.axes = tuple((a * AXIS_WIRES, (a + 1) * AXIS_WIRES) for a in range(WHERE_AXES))
         rows = [(lo, *self.boxes[name][0], *self.boxes[name][1])
                 for name, (lo, hi) in self.slices.items() if hi > lo]
+        self._box_rows = rows
         box_table = torch.tensor(rows, dtype=torch.long, device="cpu").reshape(len(rows), 1 + 2 * WHERE_AXES)
         self._box_table_cpu = box_table
         self.encoding.register_buffer('box_table', box_table.clone(), persistent=False)
@@ -100,11 +101,12 @@ class WhereRegistry:
         table = self.encoding.box_table
         return table if table.device == device else table.to(device)
 
-    def place(self, addresses):
+    def place(self, addresses, *, table=None):
         """The place ``[..., axes]`` of each address; an address below zero
         or beyond the registry has none (``-1`` on every axis)."""
         addresses = torch.as_tensor(addresses, dtype=torch.long)
-        table = self._box_table(addresses.device)
+        if table is None:
+            table = self._box_table(addresses.device)
         A = len(self.axes)
         if not len(table):
             return addresses.new_full((*addresses.shape, A), -1)
@@ -254,12 +256,15 @@ class WhereRegistry:
         A spatial effector shares the canvas with text. Sample its reflected
         grid across the whole scene, always reserving the scalar origin.
         """
+        return self.band(self.motor_addresses(capacity, intensity=intensity, device=self.grid.device))
+
+    def motor_addresses(self, capacity, *, intensity=False, device='cpu'):
+        """Fixed stamp addresses, also usable for host-side Pi definitions."""
         lo, hi = self.motor_text
-        device = self.grid.device
         def offsets(n):
             return torch.arange(n, device=device)
         if not intensity:
-            return self.band(lo + offsets(min(capacity, hi-lo)))
+            return lo + offsets(min(capacity, hi-lo))
         scalar, _ = self.motor_intensity
         _, last = self.motor_scene
         available = last - scalar
@@ -268,7 +273,7 @@ class WhereRegistry:
         # Start at the scalar origin and spread the other addresses across
         # both spatial ranges. Integer arithmetic preserves large addresses.
         pixels = scalar + offsets(spatial) * (available-1) // max(1, spatial-1)
-        return self.band(torch.cat((lo + offsets(text), pixels)))
+        return torch.cat((lo + offsets(text), pixels))
 
     def is_motor(self, wires):
         """The signed first axis partitions action from sensory and bodily places."""

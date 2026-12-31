@@ -177,20 +177,24 @@ def route(tick):
     sequence = tick.motor
     s = tick.reader._walk_state
     bank = s.motor_basis
+    from MotorCortex import content
+    codes = content(sequence.codes, getattr(s, 'motor_when_start', None))
+    norms, orders = (s.motor_chart.unbind(1) if hasattr(s, 'motor_chart')
+                     else (s.motor_norms, s.motor_orders))
     with torch.autocast(bank.device.type, enabled=False):
-        scores = 2 * (sequence.codes.float() @ bank.float().T) - s.motor_norms
+        scores = 2 * (codes.float() @ bank.float().T) - norms
     req_order = (sequence.orders + 0.5).long()[..., None]
-    same_order = req_order == s.motor_orders
-    occupied = s.motor_norms > 0
+    same_order = req_order == orders
+    occupied = norms > 0
     has_same = (same_order & occupied).any(-1, keepdim=True)
-    order_match = torch.where(has_same, same_order, s.motor_orders <= req_order)
+    order_match = torch.where(has_same, same_order, orders <= req_order)
     # An exact whole-code witness determines its own order even when
     # the attention head supplied a higher, estimated order.
-    exact = scores >= sequence.codes.float().square().sum(-1, keepdim=True) - 1.e-4
+    exact = scores >= codes.float().square().sum(-1, keepdim=True) - 1.e-4
     allowed = (order_match | exact) & occupied
     rows = scores.masked_fill(~allowed, -torch.inf).argmax(-1)
     valid = sequence.valid & allowed.gather(2, rows[..., None]).squeeze(-1)
-    strength = torch.nn.functional.cosine_similarity(sequence.codes.float(), bank[rows].float(), dim=-1)
+    strength = torch.nn.functional.cosine_similarity(codes.float(), bank[rows].float(), dim=-1)
     drive = torch.where(valid, strength.relu(), 0.)
     requests = torch.stack((drive, torch.zeros_like(drive)), -1).unsqueeze(2)
     source = torch.zeros_like(tick.source.transpose(0, 1))
@@ -220,7 +224,8 @@ def descend(tick, down, rows, valid):
             # The second terminal follows the addressed first one, even
             # on a sparsely painted canvas. Both use existing stamped rows.
             grid = canvas[2]
-            start = (grid - intent.where[:, None]).square().sum(-1).argmin(1)
+            from Salience import illuminate_motor
+            _, start = illuminate_motor(grid, intent.where)
             position = start + valid[:, 0].long()
             following = C.gather(grid, position.clamp_max(grid.size(1)-1))
         else:
@@ -231,8 +236,10 @@ def descend(tick, down, rows, valid):
     return Strokes(values, valid, where, power, intent.pressure, intent.query, intent.displacement)
 
 
-def basis(owner, bank, forms=None):
+def basis(owner, bank, forms=None, *, native_rows=None):
     """Stage the tied read-only concept geometry once per brick."""
+    from MotorCortex import content, address_start
+    bank = content(bank, address_start(owner))
     if forms is not None:
         # Before a form has a name its native point is already order zero.
         # Give these points a temporary coordinate in the *unused* part
@@ -241,8 +248,19 @@ def basis(owner, bank, forms=None):
         store = owner._concept_allocator.layer(0)
         occupied = set(store._tensor_row_keys)
         free = (row for row in range(owner.order_zero.nOutput) if row not in occupied)
-        unnamed = (row for row in range(len(forms)) if row not in owner._concept_allocator.brought)
+        basic = getattr(owner, 'basic_percepts', None)
+        brought = owner._concept_allocator.brought
+        if basic is not None:
+            blocked = [seat for row, seat in brought.items() if basic.dorsal(row)]
+            if blocked:
+                bank = bank.index_fill(0, torch.tensor(blocked, device=bank.device), 0.)
+        unnamed = (row for row in range(len(forms)) if row not in brought
+                   and (basic is None or not basic.dorsal(row)))
         pairs = list(zip(free, unnamed))
+        if native_rows is not None:
+            native_rows.update((seat, row) for row, seat in brought.items()
+                               if seat < owner.order_zero.nOutput and not basic.dorsal(row))
+            native_rows.update(pairs)
         if pairs:
             seats, native = torch.tensor(pairs, device=bank.device).T
             bank = bank.index_copy(0, seats, forms[native].to(bank))

@@ -229,6 +229,15 @@ point reflection of its input location. The `motor` text range runs
 outward from `(-1, 0, 0)`, `motor_intensity` starts at `(-1, -1, -1)`,
 and a separate scene box reflects the actual scene origin and extent.
 
+The central sulcus at `x = 0` separates the Sensory Cortex (`x > 0`)
+from the Motor Cortex (`x < 0`). Both use the same dorsal `.where`
+pathway. On ascent each powered motor column contributes its content
+and stamped place beside the sensory observations. The first Π keeps
+`.what` and `.where` in separate rows. Order-zero Σ binds them at the
+same column before pooling across columns. Motor evidence never replaces
+the sensory observations or their delayed readings.
+
+Top-down illumination uses the same partition before combining heads.
 A non-silent head with decoded `x < 0` requests motor action. A positive
 x requests sensory attention. The body and subjective stores at `x = 0`
 cannot paint. The bounded canvas opens with fixed motor addresses and
@@ -245,7 +254,10 @@ processed by Σ/Π and deposits its point and pressure into
 [`MotorCortex`](../bin/MotorCortex.py). At sentence close,
 `MotorCortex.decode` projects the accumulated points onto
 `basic_percepts` (matching both text forms and non-uniform intensity
-modalities through the shared perceptual inventory).
+modalities through the shared perceptual inventory). This M1 read is
+strictly `.what`-only. Place rows and conjunctions of places are
+ineligible. Matching ignores `.where` and `.when` on both sides, since
+the column already owns its placement and the stroke owns its timing.
 
 Positive pressure and a valid concept point commit a stroke. Coincident
 strokes share pressure and combine by pressure-weighted average. A quiet

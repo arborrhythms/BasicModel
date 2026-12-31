@@ -22,7 +22,7 @@ def addressed_state(model, state, slot=0):
     return state._replace(focus_bank=bank)
 
 
-def drive(model, state, tree, canvas=None, acting=True, *, compact=False):
+def drive(model, state, tree, canvas=None, acting=True, *, compact=False, reading=None):
     owner = model._concept_owner()
     net = model.attention.network
     motor = model.outputSpace.motor_network
@@ -32,6 +32,7 @@ def drive(model, state, tree, canvas=None, acting=True, *, compact=False):
            bank=NS(row_ids=torch.arange(len(owner.basic_percepts.index))))
     from MotorDescent import basis as geometry
     from MotorCortex import vocabulary
+    s.motor_when_start = model.symbolSpace.ltm_store.when_start
     s.motor_basis, s.motor_norms, s.motor_orders = geometry(owner, basis, vocabulary(owner, basis))
     reader = NS(model=model, _walk_state=s, _articulation=lambda inputs, live: None)
     yes = torch.ones(1, dtype=torch.bool)
@@ -51,7 +52,7 @@ def drive(model, state, tree, canvas=None, acting=True, *, compact=False):
     tick = GraphPump.Descent(reader, inputs, inputs, tree, buffer, yes, -yes.long(),
                              frozenset(), None, temporal=yes, motor=motor)
     result = model.reverse(tick, field=None)
-    return GraphPump.act(reader, result[1], hidden, result[5])
+    return GraphPump.act(reader, result[1], hidden, result[5], reading)
 
 
 def capture(model, monkeypatch):
@@ -475,3 +476,86 @@ def test_noisy_motor_request_snaps_before_output_and_pyramid(clause):
     answer = single_output(model, NS(grammar_trace=()), motor_field(model, buffer.painted))
     assert answer.texts == ('Felix',)
     assert model._output_target_cost(answer, ['Felix']) < model._output_target_cost(answer, ['Aster'])
+
+
+@torch.no_grad()
+def test_motor_decodes_content_without_address_or_place_conjunctions(clause):
+    from MotorCortex import decode, motor_field, vocabulary
+    from ImagePercepts import perceive_level
+    from Output import single_output
+    model, seats, words, *_ = clause
+    owner = model._concept_owner()
+    basic = owner.basic_percepts
+    word = next(r for r, seat in owner._concept_allocator.brought.items() if seat == seats[0])
+    level = perceive_level(owner, .75)
+    canvas = open_canvas(1, 4, words.size(-1), words, model.where_registry, intensity=True)
+    points, power, places, count = canvas
+    dorsal = [basic.reserve_place(w, 1-w) for w in places[0]]
+    pair = basic.reserve_conjunction(dorsal[:2])
+    nested = basic.reserve_conjunction([pair, dorsal[2]])
+    assert not basic.one_modality([nested, word])
+    bank = vocabulary(owner, words)
+    assert not bank[dorsal + [pair, nested]].any()
+    for row, slot in ((word, 0), (level, 2)):
+        power.zero_()
+        points[0, slot] = addressed_points(model, bank[row], 100 * places[0, slot])
+        from architecture import WHEN_WIRES
+        start = model.symbolSpace.ltm_store.when_start
+        points[0, slot, start:start + WHEN_WIRES] = -100.
+        power[0, slot] = 1.
+        count.fill_(1)
+        field = motor_field(model, canvas)
+        decoded = decode(owner, field)
+        assert decoded[row, 0, slot] == 1 and decoded.sum() == 1
+        if row == word:
+            assert single_output(model, NS(grammar_trace=()), field).texts == ('Felix',)
+
+
+@torch.no_grad()
+def test_written_columns_ascend_through_shared_sigma_and_reset(clause):
+    from MotorCortex import perceive, receptors, vocabulary
+    from MotorDescent import basis
+    from SentenceAttends import Attends
+    model, seats, words, state, tree, events = clause
+    owner = model._concept_owner()
+    basic = owner.basic_percepts
+    live = torch.ones(1, dtype=torch.bool)
+    point = addressed_points(model, words[:1], model.where_registry.encode('motor', torch.tensor([0])))
+    state = state.advance(state.symbols, state.point(point, ~live)[:, None], live)
+    canvas = open_canvas(1, 16, words.size(-1), words, model.where_registry, intensity=True)
+    native = {}
+    bank, norms, orders = basis(owner, owner.similarity_codebook.lookup_rows(
+        torch.arange(owner.nVectors), streams=True), vocabulary(owner, words), native_rows=native)
+    table = receptors(owner, canvas[2][0], native, model.where_registry, intensity=True)
+    reading = bank, torch.stack((norms, orders), 1), table
+    canvas = canvas[0], torch.nn.functional.pad(canvas[1], (0, 1)), *canvas[2:]
+    buffer, _, _ = drive(model, state, tree, canvas, reading=reading)
+    canvas = buffer.painted
+    ids, poles = perceive(canvas, table)
+    active = ids[poles > 0].tolist()
+    assert len(active) == 2 and active[0] == native[int(seats[0])]
+    assert active[1] in basic.place_rows and not basic.one_modality(active)
+    assert model.where_registry.is_motor(canvas[2][0, 0])
+    assert owner.motor_columns(ids, poles, seats[:1]).any()
+    buffer = buffer._replace(unit=live.long(), percepts=live.long()[:, None], activity=live.float()[:, None])
+    cleared = Attends._reset_lane_buffer(buffer, live).painted
+    assert torch.equal(cleared[2], canvas[2])
+    assert not perceive(cleared, table)[1].any()
+
+
+def test_native_min_dimension_returns_values_and_first_indices():
+    import numpy as np
+    from NativeScan import _lower
+    distance = torch.tensor([[1., .25, .25], [0., 1., 2.]])
+    expected = torch.ops.aten.min.dim(distance, 1)
+    try:
+        import mlx.core as mx
+    except ImportError:
+        # Exercise the same reduction on hosts without the Apple runtime.
+        values, indices = _lower(np, 'min', (distance.numpy(), 1), {}, None, None)
+    else:
+        with mx.stream(mx.cpu):
+            values, indices = _lower(mx, 'min', (mx.array(distance.numpy()), 1), {}, None, None)
+            values, indices = np.array(values), np.array(indices)
+    torch.testing.assert_close(torch.from_numpy(values), expected[0], rtol=0, atol=0)
+    torch.testing.assert_close(torch.from_numpy(indices), expected[1], rtol=0, atol=0)

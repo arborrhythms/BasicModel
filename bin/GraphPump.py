@@ -178,10 +178,10 @@ def attend(current, focus, selected, b, alpha=0., mode='rational'):
     return torch.where(spoke[None, :, None, None], combine_top_down(current, focus, b, alpha, mode), current)
 
 
-def output(canvas, junctions, capacity):
+def output(canvas, junctions, capacity, reading=None):
     """Only the motor cortex commits a Summit command."""
     from MotorCortex import write
-    return write(canvas, junctions)
+    return write(canvas, junctions, reading)
 
 
 class Ascent(NamedTuple):
@@ -204,11 +204,15 @@ class Ascent(NamedTuple):
     region: torch.Tensor | None = None
     sensed: torch.Tensor | None = None
     prediction: torch.Tensor | None = None
+    motor: object = None
 
 
 def cognize(model, tick):
     """PS -> CS -> SS. Leave the apex open for Attention's edit and read."""
     perception = model.perceptualSpace(tick)
+    if tick.motor is not None:
+        from MotorCortex import perceive
+        perception = perception._replace(motor=perceive(*tick.motor))
     concepts = tick.owner(perception)
     return model.symbolSpace(concepts)
 
@@ -351,7 +355,7 @@ def motor_intent(reader, inputs, tree, buffer, encoded, acting, live, active, *,
     return issue(reader, inputs, tree, buffer.painted, encoded, acting, live, active, selected, frontier)
 
 
-def act(reader, buffer, encoded, strokes):
+def act(reader, buffer, encoded, strokes, reading=None):
     """Execute only the order-zero response, after the model has returned from reverse."""
     from architecture import WHERE_WIRES
     from LocalLearning import local
@@ -372,7 +376,7 @@ def act(reader, buffer, encoded, strokes):
         if index:
             coincident = (canvas[2] == stroke.where[:, None]).all(-1).any(-1)
             stroke = stroke._replace(pressure=stroke.pressure * ((canvas[3] < capacity) | coincident))
-        canvas, feedback = output(canvas, stroke, capacity)
+        canvas, feedback = output(canvas, stroke, capacity, reading)
         trace = None
         if witness and summit is None:
             from LocalLearning import stroke_residual

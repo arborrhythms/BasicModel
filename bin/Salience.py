@@ -529,6 +529,11 @@ def rows_asked_lanes(sigma, rows, concepts, *, charted=False, known=None, gate=F
     return lanes.clamp(0., 1.)
 
 
+def illuminate_motor(stamps, where):
+    """Illuminate the nearest stamped column of an admitted motor request."""
+    return (stamps - where[:, None]).square().sum(-1).min(1)
+
+
 def imagine(owner, requests, *, previous=None, present_only=None, charted=True, transpose=False,
             geometry=None, replay=False, learning=None, held=(), original=None):
     """One upper descent for independent queries with a common reading axis.

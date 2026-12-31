@@ -287,6 +287,8 @@ def _lower(mx, op, args, kw, dtype, shape):
         ]
     if op == "max":
         return mx.max(x, *a), mx.argmax(x, *a).astype(mx.int64)
+    if op == "min":
+        return (mx.min(x, *a), mx.argmin(x, *a).astype(mx.int64)) if a else mx.min(x)
     if op in ("sum", "mean", "any", "all", "amax", "amin", "argmax", "argmin"):
         if a and a[0] == []:
             a[0] = None

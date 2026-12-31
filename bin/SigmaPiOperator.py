@@ -820,6 +820,16 @@ class Operator:
             dtype = self.weight.dtype
             self.samples = [(x.to(dtype).clone(), y.to(dtype).clone())]
 
+    def extend_sample(self, x, y):
+        """Additional inputs to the same encounter, with no second clock tick."""
+        live = getattr(self, 'sample_live', None)
+        if live is not None:
+            x = torch.where(live, x, 0.)
+            y = torch.where(live, y, 0.)
+        u, v = self.samples[-1]
+        u.add_(x)
+        v.add_(y)
+
     def sample_matrices(self):
         if getattr(self, 'sample_mass', None) is not None:
             u, v = self.samples[0]
