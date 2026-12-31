@@ -82,6 +82,7 @@ for the full design, [Params](doc/Params.md) for XML knobs, and [Testing](doc/Te
 | Document | Description |
 |---|---|
 | [Philosophy](doc/Philosophy.md) | Kant's analysis/synthesis, Ramsey's theoretical roles, Buddhist epistemology (pramana, tetralemma) |
+| [Emotions](doc/Emotions.md) | A hypothesis about people: limiting beliefs as limiting logics, and mood as the collapse of four values |
 | [Buddhism](doc/Buddhism.md) | Intention, opening look, and Buddhist epistemology connections |
 | [Personalities](doc/Personalities.md) | Structural personas and cognitive faculty variations |
 | [MachineMinds](doc/MachineMinds.md) | What machine minds are, feel, and know |

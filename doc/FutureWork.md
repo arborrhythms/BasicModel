@@ -2435,6 +2435,49 @@ sentence is what tells which individual a word or pronoun denotes.
 Moved onto the path as part of item 1.3 of [todo](../todo.md) (Alec, 2026-11-30). The design is
 in [Personalities](Personalities.md).
 
+## Boole and Kleene: minds that always collapse and always measure (Alec, 2026-12-31)
+
+Create two [personas](Personalities.md#personas-boole-and-kleene),
+"personalities that always collapse() and always measure() within cognition".
+They test whether a limited logic behaves like a limiting belief
+([Emotions](Emotions.md)). The operations exist
+(`FieldLogic.collapse`, `FieldLogic.measure`); applying one of them always does
+not. The proposals below are the editor's.
+
+- **Where it applies.** To every pair that cognition reads, and never to the
+  evidence stored. The record keeps its four corners, so what each mind lost
+  can be measured against what it held, and the same memory can be read by
+  another persona.
+- **How it is set.** One architecture setting with the values `none`,
+  `measure` and `collapse`, `none` by default, in `data/Boole.xml` and
+  `data/Kleene.xml`. All else should equal one common baseline with
+  `collapseEveryOrder` at `no`, so that the reduction is the only difference.
+- **The ladder.** That baseline, Kleene and Boole then hold four, three and two
+  values over one corpus and one memory.
+
+**Test.** Put four kinds of question whose evidence is known: for alone, against
+alone, both and neither. The logic predicts, before any training, that all three
+agree on the first two; that Kleene answers *both* and *neither* alike; and that
+Boole answers both kinds with a definite and unwarranted *yes* or *no*. That
+much only checks the construction. The open question is what follows in
+training: whether Boole's certainty grows with thin evidence, whether his looks
+narrow, and whether evidence against a held answer changes it more slowly.
+
+**To settle.**
+
+- *Kleene and Basis.* Basis already nets its lanes at every order, which is
+  near to what Kleene would do. The difference proposed is that Basis reduces
+  the evidence as concepts are composed, and Kleene only as cognition reads it.
+  If the two cannot be told apart in behaviour, one is redundant.
+- *Boole's ties.* `collapse` takes a tie for *true* at its default `beta`, so
+  Boole would believe whatever he knows nothing of. A negative `beta` makes him
+  doubt it instead. These are two characters, credulous and dismissive, and one
+  should be chosen or both tried. A denial must reverse `beta`.
+- *A third reduction.* `measure_lp` keeps *both* and gives up *neither*: a mind
+  that finds every unknown a paradox.
+- *Gradient.* `collapse` is a step and passes none, so Boole may have to learn
+  as the baseline does and collapse only when he reads.
+
 ## A record of the places attention has examined, and both or neither as its cue to zoom (Alec, 2026-11-18; future work)
 
 Whether `interpret` is called at a look is decided with a probability,

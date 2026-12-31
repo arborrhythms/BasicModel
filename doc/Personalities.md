@@ -5,7 +5,9 @@ Item 1.25 specifies three additional personas: Heraclitus, Cloud and Shankar. Th
 uses the same held-out questions for each model. The comparisons are part of item 1.3 of
 [todo](../todo.md). The ethical reading is in
 [Ethics](../../doc/Ethics.md#three-kinds-of-unkindness-and-two-experiments-alec-2026-11-30), and
-the philosophy in [Philosophy](Philosophy.md#silence-and-speech-without-negation-alec-2026-11-30).*
+the philosophy in [Philosophy](Philosophy.md#silence-and-speech-without-negation-alec-2026-11-30).
+How a mind's logic may bear on its mood is in [Emotions](Emotions.md).
+Boole and Kleene are proposed as [future work](FutureWork.md#boole-and-kleene-minds-that-always-collapse-and-always-measure-alec-2026-12-31).*
 
 ## Personalities and their construction
 
@@ -410,6 +412,28 @@ spectrum. Hopefully such a tool will be helpful to them, insofar as it will spea
 are comfortable with, and helpful to others who wish to understand them. It may also be
 helpful to people who are unhealthy because of negative self-image: it will help them to
 embrace acceptance of what is, rather than obsessing about what could be or isn't.
+
+### Personas: Boole and Kleene
+
+*(Alec, 2026-12-31. Proposed; no model file exists.)* Two "personalities that
+always collapse() and always measure() within cognition".
+
+- **Boole** always collapses. Whatever the evidence, his cognition reads yes
+  or no. He is never undecided and never torn, and he cannot say which of his
+  answers rested on nothing.
+- **Kleene** always measures. She can say that she does not know. But where
+  the evidence is on both sides she also says that she does not know, and so
+  mistakes a conflict for an absence.
+
+They are controls for the hypothesis that limiting beliefs are like limiting
+logics ([Emotions](Emotions.md)). Their two reductions are the steps from four
+values to three and to two
+([Logic](Logic.md#restriction-and-collapse-two-three-and-four-values)). Asked
+whether a soccer ball is black, a four-valued mind can answer *both*, Kleene
+*I cannot say*, and Boole *yes*.
+
+The names are for the logics and not portraits of the men. The design is in
+[FutureWork](FutureWork.md#boole-and-kleene-minds-that-always-collapse-and-always-measure-alec-2026-12-31).
 
 ### Personality traits
 

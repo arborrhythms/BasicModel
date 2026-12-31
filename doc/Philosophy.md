@@ -1513,6 +1513,9 @@ what it can predict, or stop looking. So residual credit may train how an
 estimate is *formed* and never what is *observed or conceived*: not the gain,
 not the object of observation, not reading attention.
 
+Mood, as distinct from feeling-tone and from desire, is treated in
+[Emotions](Emotions.md).
+
 ### Correspondences, and where they strain
 
 The mechanisms of expectation and attention have close precedents:

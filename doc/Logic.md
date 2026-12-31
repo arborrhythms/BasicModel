@@ -677,6 +677,246 @@ report it, naming each row by its time and its generated words.
 
 ---
 
+## Restriction and Collapse: Two, Three and Four Values
+
+*(Alec, 2026-12-31. The thesis is his; the proofs are cited or are checked by
+enumeration, and the reading of the tables is the editor's where marked.)*
+
+The evidence for and against a statement has four corners
+([Evidence lanes](#evidence-lanes)). This section states what is lost when
+they are reduced to three or to two, and why no larger number is needed. "A
+4-logic in Nagarjuna's or Belnaps's terms, that is reduced to a Kleene or
+Boolean logic, becomes less intelligent."
+
+### Whose four values
+
+The four corners, *is*, *is not*, *both* and *neither*, are the *catuṣkoṭi*
+of the early Buddhist discourses. **Nāgārjuna** (*Mūlamadhyamakakārikā*, c.
+2nd century) made them an instrument against every final position. He uses
+them affirmatively, as graded teaching (MMK 18.8), and he denies all four, of
+the Tathāgata (22.11) and of nirvāṇa (chapter 25), putting nothing in their
+place. Two ideas here are his before they are anyone's in modern logic: that
+a statement and its denial do not exhaust what may be said, and that no
+corner, *neither* included, is to be held as the last word.
+
+Belnap (1977) and Dunn (1976) supplied the algebra by which compounds take
+their corner. The identification of the two is a modern reconstruction
+(Priest 2010, 2018) and is disputed among Nāgārjuna's interpreters. The model
+takes the corners from the tetralemma, the connectives from Belnap, and `non`
+from Nāgārjuna
+([Philosophy](Philosophy.md#quaternary-truth-and-the-catuskoti)).
+
+### The name of the algebra
+
+The four values with *and*, *or* and *not* form a **De Morgan algebra**, also
+called a quasi-Boolean algebra; its logic is First Degree Entailment. It
+keeps the Boolean laws except two: that $A \lor \lnot A$ is always true and
+that $A \land \lnot A$ is always false. Boolean algebra is the special case in
+which nothing is both and nothing is neither.
+
+Four elements do not by themselves make an algebra non-Boolean. The
+four-element Boolean algebra has the same *and* and *or*; its *not* sends
+*both* to *neither*. Here `not` exchanges the lanes, so *both* and *neither*
+are each their own denial: conflict denied is still conflict, and ignorance
+denied is still ignorance.
+
+### Four is the last rung
+
+Where *and* and *or* distribute over each other, and *not* is its own inverse
+and exchanges them, the irreducible algebras are exactly three, of two, three
+and four elements (Kalman 1958). Every larger algebra under those laws is
+assembled from these. The ladder of Boole, Kleene and Belnap therefore has no
+fourth rung.
+
+Taking sets of values as values gives sixteen, then 65,536. For the truth
+order, and equally for the falsity order, the logic at every step is First
+Degree Entailment again (Shramko and Wansing 2005, 2006). More values can
+carry more information, such as who reported what, without changing the logic.
+The graded lanes in $[0, 1]^2$ are of this kind: finer values under the same
+laws.
+
+This is a limit on the record of evidence for and against, and not on the
+world. A richer logic is reached by giving up a law, not by adding a value:
+quantum logic gives up distributivity (Birkhoff and von Neumann 1936), and
+Priest's fifth value, the ineffable, gives up absorption, since it spreads to
+every compound that contains it.
+
+### Restriction is faithful, collapse is not
+
+Two relations between the logics are easily confused.
+
+- **Restriction.** $\{T, F\}$, $\{T, N, F\}$ and $\{T, B, F\}$ are each closed
+  under *and*, *or* and *not*. Reasoning inside one of them is sound. It
+  fails only when something arrives that it has no value for.
+- **Collapse.** All four values are sent onto fewer. The map is a retraction:
+  it fixes the values it keeps and preserves the order from false to true.
+  It does not preserve the operations.
+
+| Step | Example | Preserves | Breaks |
+| --- | --- | --- | --- |
+| $4 \to 3$ | *both* and *neither* are merged | *not* | *and*, *or* |
+| $3 \to 2$ | the unknown is taken for the false | *and*, *or* | *not* |
+
+The first step fails exactly where conflict meets ignorance: $B \land N = F$
+and $B \lor N = T$, but a merged value combined with itself returns itself.
+The second fails because the denial of the unknown is unknown, while the
+denial of the false is true: a mind that files the unknown under *false*
+becomes certain of its opposite with no evidence at all.
+
+No other choice does better. Of all the ways to merge the four values, only
+the one that merges everything into a single value respects *and*, *or* and
+*not*; the same is true of the three. Every partial collapse is a categorical
+error, and not a faithful simplification.
+
+### Where the model collapses
+
+The four values are what is stored. The reductions are operations upon them
+(`bin/FieldLogic.py`), and those that are readouts leave the evidence as it
+was, so the collapse is of the reading and not of the record.
+
+| In the model | *both* becomes | *neither* becomes | Logic |
+| --- | --- | --- | --- |
+| `measure` | *neither* | *neither* | Kleene's, with *neither* kept |
+| `measure_lp` | *both* | *both* | Priest's Logic of Paradox, with *both* kept |
+| `collapse`, `beta` at zero or above | *true* | *true* | Boole's |
+| `collapse`, `beta` below zero | *false* | *false* | Boole's |
+
+`collapse` at its default takes a tie, and so the unknown, for *true* where
+the example above takes it for *false*. The error is the same with the pole
+exchanged, and it is why a denial must reverse `beta` as well as exchange the
+lanes: Boole's step does not otherwise respect *not*.
+
+Two settings reduce standing evidence and not only a reading of it.
+`hetTolerance` at zero removes shared evidence as it arrives in attention; its
+default, one, changes nothing. `collapseEveryOrder` nets the lanes at every
+conceptual order; it is set for Basis and not for Erasmus
+([Personalities](Personalities.md#personalities-and-their-construction)).
+A mind that always measured, and one that always collapsed, are proposed as
+[Kleene and Boole](Personalities.md#personas-boole-and-kleene).
+
+### Error and coarseness
+
+"Any incorrect logic will collapse the world, but a correct 2-logic will also
+do so." A logic can fail the known world in two ways: by **error**, saying
+what is not so, or by **coarseness**, having no room for what is. A
+two-valued logic may be free of the first and not of the second. Where the
+evidence is both or neither, a single yes or no loses something however
+carefully it is given. Four values leave room for what is known. They do not
+ensure that it is known truly.
+
+The comparison with the two truths is the editor's: a conventional truth
+(*saṃvṛti-satya*) may be correct, and Candrakīrti still glosses *saṃvṛti* as
+what conceals.
+
+What collapses is one verdict for each question, not the use of yes and no.
+Two yes-or-no questions, *is there evidence for?* and *is there evidence
+against?*, recover all four values. So does indexing: "pretty from here" and
+"ugly from there" may both be plainly true, which is what `.state` provides
+([FormalSpec](FormalSpec.md#the-removal-of-obscurations)).
+
+**Local and global collapse.** "Multiple WFF formed by different attention
+and causing different collapse can be held side by side, as long as the
+system does not collapse from 4-logic to 3 or 2 logic." Each formula is one
+look and may give one answer. What holds the formulas keeps four values.
+Collapse is harmless in the formula and obscuring in the system.
+
+### Openness is not luminosity
+
+Collapse can raise [luminosity](#luminosity), which measures coherence. What
+falls is the total evidence held, $c^+ + c^-$, Belnap's knowledge order:
+
+| Corner | Coverage $(T - F) - \min(T, F)$ | Total evidence |
+| --- | --- | --- |
+| True | $1$ | $1$ |
+| False | $-1$ | $1$ |
+| Both | $-1$ | $2$ |
+| Neither | $0$ | $0$ |
+
+Sending *both* to *true* takes coverage from $-1$ to $1$ and evidence from 2
+to 1. The mind becomes brighter by its own measure while it knows less.
+Luminosity should therefore not be read alone as a measure of openness.
+`field_luminosity` scores *false* as it does *true*, by the size of the
+difference and not its sign, and rises in the same way when *both* is
+collapsed to either. It already reports *contradiction* and *neither* beside
+the luminosity, and the two masses whose sum is the total evidence. **Not
+built:** any use of these to detect a collapse.
+
+The knowledge order has two operations of its own (Belnap 1977; Fitting
+1991), by which reports are combined. To **gather** is to accept every
+report, the maximum on each lane; to **agree** is to keep what reports share,
+the minimum on each lane. Of *true* and *false*, gathering gives *both* and
+agreement gives *neither*. So *neither* may be the silence of nothing having
+come, or of two things having cancelled, and the value alone does not say
+which. A stored relation already gathers, since later evidence merges into its
+pair by the maximum on each lane. **Not built:** the two as operators, and a
+mark on a cancelled lane that tells it from ignorance (`non` keeps its operand
+as a witness, `measure` does not mark what it cancelled).
+
+### The physical world, and the Kochen--Specker theorem
+
+**Position.** The four values serve both a propositional calculus and the
+physical world, and the difference is one of constraint: the logics are the
+same, "one applied to a propositional calculus and one applied to a
+constrained physical system" (Alec, 2026-12-31). In propositions the values
+are free, and any may be held of any question. In a quantum system the
+answers are coupled: the more settled one question is, the less settled
+certain others can be. The coupling, and not the values, is what physics
+adds. This is a position taken here and not an established equivalence.
+
+**What supports it.** The Kochen--Specker theorem (1967) shows that for a
+quantum system of three or more dimensions, *true* and *false* cannot be
+assigned to every yes-or-no question at once, so that exactly one question of
+each complete set of exclusive alternatives is true, and each question has
+the same value whichever set it is asked in. Two values, held of everything
+independently of how it is asked, will not do. The theorem does not forbid an
+assignment with gaps: *true* where the answer is certain, *false* where its
+denial is, and *neither* elsewhere. Read instead by what is possible, with
+*for* meaning that yes could be found and *against* that no could be, the
+unsettled questions are *both*. The two corners are one unsettled state, seen
+through certainty and through possibility.
+
+**What it does not show.** Four limits:
+
+- The theorem tells against two values. It does not single out four, since
+  the reading by certainty uses three.
+- It can also be escaped by letting a value depend on the context in which it
+  is asked. Bohm's theory keeps definite positions in that way.
+- Belnap's connectives do not carry over. Of a spin prepared pointing right,
+  *up* is neither and *down* is neither, so Belnap gives *up or down* the
+  value neither, while quantum mechanics makes it true. A compound must be
+  taken as a further question, coupled to its parts by the physics and not
+  computed from them. Anyone who counts the connectives as the logic will
+  say that the logics differ.
+- One pair of lanes does not hold phase. Spins pointing right and left give
+  the same evidence on *up*. They are told apart by a further question, *is
+  it right?*, so phase is nothing over and above the answers to enough
+  questions, but it is over and above any one of them.
+
+What the state is before it is asked, no asking can show. Of the state itself
+all four corners are withheld, which is `non` and is Nāgārjuna's move: not
+because it is known to be none of them, but because nothing said of it could
+be checked. He makes the same defence of his own method, that he advances no
+thesis (*Vigrahavyāvartanī* 29).
+
+The bearing of all this on mood and belief is in [Emotions](Emotions.md).
+
+References: Belnap, N. D. (1977), "A useful four-valued logic", in Dunn and
+Epstein (eds.), *Modern Uses of Multiple-Valued Logic*. Birkhoff, G. and von
+Neumann, J. (1936), "The logic of quantum mechanics", *Annals of Mathematics*
+37. Dunn, J. M. (1976), "Intuitive semantics for first-degree entailments and
+'coupled trees'", *Philosophical Studies* 29. Fitting, M. (1991), "Bilattices
+and the semantics of logic programming", *Journal of Logic Programming* 11.
+Kalman, J. A. (1958), "Lattices with involution", *Transactions of the AMS*
+87. Kochen, S. and Specker, E. (1967), "The problem of hidden variables in
+quantum mechanics", *Journal of Mathematics and Mechanics* 17. Nāgārjuna,
+*Mūlamadhyamakakārikā*, tr. Garfield, J. L. (1995), *The Fundamental Wisdom
+of the Middle Way*, Oxford. Priest, G. (2010), "The logic of the
+catuskoti", *Comparative Philosophy* 1(2); (2018), *The Fifth Corner of Four*,
+Oxford. Shramko, Y. and Wansing, H. (2005), "Some useful 16-valued logics",
+*Journal of Philosophical Logic* 34; (2006), "Hyper-contradictions,
+generalized truth values and logics of truth and falsehood", *Journal of
+Logic, Language and Information* 15.
+
 ## Semantic Summary
 
 | Operator | Type | Role | Behavior on Contradiction |
