@@ -174,10 +174,10 @@ is wrong.
 - **Not built.** A report that compares the evidence held before and after a
   reduction, and a mark that tells a cancelled lane from ignorance. With both,
   a collapse of the *model's* logic could be detected.
-- **Proposed.** Two minds in which the collapse is constant:
-  [Boole and Kleene](Personalities.md#personas-boole-and-kleene). They hold
-  the hypothesis still enough to look at, since they differ from a four-valued
-  mind in their logic and in nothing else.
+- **Proposed.** [Boole and Kleene](Personalities.md#personas-boole-and-kleene),
+  who may each reduce the evidence in one way only. The reduction is optional,
+  so what can be observed is how often a mind reaches for it, and whether it
+  reopens the answer afterwards.
 - **Not claimed.** That such a collapse would be a mood.
 
 ## The personas as limiting logics
@@ -187,14 +187,18 @@ limit its logic. The reading is the editor's.
 
 | Persona | Logic of its cognition | What it tends to miss |
 | --- | --- | --- |
-| [Boole](Personalities.md#personas-boole-and-kleene) (proposed) | two values, `collapse` always | conflict and ignorance, both |
-| [Kleene](Personalities.md#personas-boole-and-kleene) (proposed) | three values, `measure` always | conflict, which it reads as ignorance |
-| [Basis](Personalities.md#personas-basis) | the lanes netted at every order | that a thing may be both |
-| [Erasmus](Personalities.md#personas-erasmus) | both lanes kept, without `not` | denial and the counterfactual |
+| [Boole](Personalities.md#personas-boole-and-kleene) (proposed) | may `collapse` to two values | when he does, conflict and ignorance both, which he takes for *yes* |
+| [Kleene](Personalities.md#personas-boole-and-kleene) (proposed) | may `measure` to three values | when she does, conflict, which she takes for ignorance |
+| [Basis](Personalities.md#personas-basis) | may do either; at present the lanes are also netted at every order | that a thing may be both |
+| [Erasmus](Personalities.md#personas-erasmus) | to do neither, and is without `not` | denial and the counterfactual |
 
 Alec's account of Basis is the hypothesis in a person's shape: a mind for whom
 "superposition is impossible", which grows "very myopic, very focussed" in
 search of a thing simple enough to be only one way.
+
+To have a reduction is not to be limited by it. A mind that can settle a
+question and open it again has made a decision; the limiting belief is the
+reduction that is never reopened.
 
 ## References
 

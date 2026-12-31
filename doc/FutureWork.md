@@ -2435,48 +2435,59 @@ sentence is what tells which individual a word or pronoun denotes.
 Moved onto the path as part of item 1.3 of [todo](../todo.md) (Alec, 2026-11-30). The design is
 in [Personalities](Personalities.md).
 
-## Boole and Kleene: minds that always collapse and always measure (Alec, 2026-12-31)
+## Boole and Kleene: minds that may collapse and minds that may measure (Alec, 2026-12-31)
 
-Create two [personas](Personalities.md#personas-boole-and-kleene),
-"personalities that always collapse() and always measure() within cognition".
-They test whether a limited logic behaves like a limiting belief
-([Emotions](Emotions.md)). The operations exist
-(`FieldLogic.collapse`, `FieldLogic.measure`); applying one of them always does
-not. The proposals below are the editor's.
+Create two [personas](Personalities.md#personas-boole-and-kleene) that test
+whether a limited logic behaves like a limiting belief
+([Emotions](Emotions.md)). Alec's ruling is that each reduction is optional: a
+persona is given an operation and is not made to use it.
 
-- **Where it applies.** To every pair that cognition reads, and never to the
-  evidence stored. The record keeps its four corners, so what each mind lost
-  can be measured against what it held, and the same memory can be read by
-  another persona.
-- **How it is set.** One architecture setting with the values `none`,
-  `measure` and `collapse`, `none` by default, in `data/Boole.xml` and
-  `data/Kleene.xml`. All else should equal one common baseline with
-  `collapseEveryOrder` at `no`, so that the reduction is the only difference.
-- **The ladder.** That baseline, Kleene and Boole then hold four, three and two
-  values over one corpus and one memory.
+| Persona | `measure` | `collapse` | Grammar | State |
+| --- | --- | --- | --- | --- |
+| Basis | optional | optional | `complete.grammar` | has both; `collapseEveryOrder` still reduces unasked |
+| Kleene | optional | no | to create | not built |
+| Boole | no | optional | to create | not built |
+| Erasmus | no | no | `erasmus.grammar` | still has both; the rules are to be removed |
+
+**To build** (the steps are the editor's).
+
+- `data/Boole.xml` and `data/Kleene.xml`, each with a grammar that is the
+  complete grammar without the reduction it lacks. This is how Erasmus is
+  already made to lack `not`.
+- Remove `measure`, `measure_rel`, `measure_lp` and `collapse` from
+  `erasmus.grammar`. `test_item13_personalities.py` requires that grammar to be
+  the complete one without `not`, and changes with it.
+- `collapseEveryOrder` is `yes` for Basis, so its lanes are netted at every
+  order whether or not it chooses to. An optional reduction needs that forced
+  one gone. The present value `optional` lets the caller choose, and not the
+  mind. Turning it off changes what Basis has learned to rely on, so it should
+  be measured and not only switched.
+- **Credulity as a model parameter.** `collapse` takes a tie for *true* when
+  `beta` is zero or above, which is the default and is the character wanted:
+  "psychologically, we are prone to believe, so credulous. Future work would
+  make this a model parameter." `beta` is now only an argument of the layer.
+  As a parameter it would run from credulous to dismissive, and a denial must
+  reverse it.
 
 **Test.** Put four kinds of question whose evidence is known: for alone, against
-alone, both and neither. The logic predicts, before any training, that all three
-agree on the first two; that Kleene answers *both* and *neither* alike; and that
-Boole answers both kinds with a definite and unwarranted *yes* or *no*. That
-much only checks the construction. The open question is what follows in
-training: whether Boole's certainty grows with thin evidence, whether his looks
-narrow, and whether evidence against a held answer changes it more slowly.
+alone, both and neither. When a reduction is called, the logic already says what
+follows: Kleene answers *both* and *neither* alike, and Boole answers each with
+an unwarranted *yes*. That much only checks the construction. Because the
+reductions are optional, the finding is **how often each mind calls one, and
+when**: whether the calls grow more frequent under conflict, whether looks
+narrow after them, and whether an answer once reduced is reopened when contrary
+evidence comes. A reduction that is called and later reopened is a decision. One
+that is never reopened is the model's nearest thing to a limiting belief.
 
 **To settle.**
 
-- *Kleene and Basis.* Basis already nets its lanes at every order, which is
-  near to what Kleene would do. The difference proposed is that Basis reduces
-  the evidence as concepts are composed, and Kleene only as cognition reads it.
-  If the two cannot be told apart in behaviour, one is redundant.
-- *Boole's ties.* `collapse` takes a tie for *true* at its default `beta`, so
-  Boole would believe whatever he knows nothing of. A negative `beta` makes him
-  doubt it instead. These are two characters, credulous and dismissive, and one
-  should be chosen or both tried. A denial must reverse `beta`.
-- *A third reduction.* `measure_lp` keeps *both* and gives up *neither*: a mind
-  that finds every unknown a paradox.
-- *Gradient.* `collapse` is a step and passes none, so Boole may have to learn
-  as the baseline does and collapse only when he reads.
+- *`measure_lp`* keeps *both* and gives up *neither*. Whether Kleene has it, or
+  only the reading that keeps *neither*, is not decided.
+- *Holding the rest equal.* The four can be compared only if `not`, the corpus
+  and the conceptual orders are the same. Erasmus also lacks `not`, so he is not
+  a clean control for the other three.
+- *Gradient.* `collapse` is a step and passes none, so the choice to call it has
+  to be credited by its outcome and not through its value.
 
 ## A record of the places attention has examined, and both or neither as its cue to zoom (Alec, 2026-11-18; future work)
 

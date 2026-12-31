@@ -7,7 +7,7 @@ uses the same held-out questions for each model. The comparisons are part of ite
 [Ethics](../../doc/Ethics.md#three-kinds-of-unkindness-and-two-experiments-alec-2026-11-30), and
 the philosophy in [Philosophy](Philosophy.md#silence-and-speech-without-negation-alec-2026-11-30).
 How a mind's logic may bear on its mood is in [Emotions](Emotions.md).
-Boole and Kleene are proposed as [future work](FutureWork.md#boole-and-kleene-minds-that-always-collapse-and-always-measure-alec-2026-12-31).*
+Boole and Kleene are proposed as [future work](FutureWork.md#boole-and-kleene-minds-that-may-collapse-and-minds-that-may-measure-alec-2026-12-31).*
 
 ## Personalities and their construction
 
@@ -415,25 +415,37 @@ embrace acceptance of what is, rather than obsessing about what could be or isn'
 
 ### Personas: Boole and Kleene
 
-*(Alec, 2026-12-31. Proposed; no model file exists.)* Two "personalities that
-always collapse() and always measure() within cognition".
+*(Alec, 2026-12-31. Proposed; no model file exists.)* Four personas differ in
+which reductions of the evidence their cognition may call. None is made to:
+"Basis, by the way, should call measure and collapse optionally. Erasmus
+should call neither. Boole will call collapse optionally. Kleene will call
+measure optionally." This is the later word where he first said that Boole and
+Kleene would always do so.
 
-- **Boole** always collapses. Whatever the evidence, his cognition reads yes
-  or no. He is never undecided and never torn, and he cannot say which of his
-  answers rested on nothing.
-- **Kleene** always measures. She can say that she does not know. But where
-  the evidence is on both sides she also says that she does not know, and so
-  mistakes a conflict for an absence.
+| | may not `collapse` | may `collapse` |
+| --- | --- | --- |
+| **may not `measure`** | Erasmus | Boole |
+| **may `measure`** | Kleene | Basis |
+
+- **Boole** can hold a question open, but has one way of settling it: yes or
+  no. Where the evidence is even or absent he believes: "psychologically, we
+  are prone to believe, so credulous."
+- **Kleene** settles a question by cancelling what the two sides share. She
+  can say that she does not know, but where the evidence was on both sides
+  she then says so too, and mistakes a conflict for an absence.
+- **Basis** has both ways, and **Erasmus** neither: whatever Erasmus meets on
+  both sides stays on both sides.
 
 They are controls for the hypothesis that limiting beliefs are like limiting
-logics ([Emotions](Emotions.md)). Their two reductions are the steps from four
+logics ([Emotions](Emotions.md)). The two reductions are the steps from four
 values to three and to two
-([Logic](Logic.md#restriction-and-collapse-two-three-and-four-values)). Asked
-whether a soccer ball is black, a four-valued mind can answer *both*, Kleene
-*I cannot say*, and Boole *yes*.
+([Logic](Logic.md#restriction-and-collapse-two-three-and-four-values)). If
+each reduces its answer when asked whether a soccer ball is black, Kleene says
+*I cannot say* and Boole *yes*; Erasmus can only answer *both*.
 
-The names are for the logics and not portraits of the men. The design is in
-[FutureWork](FutureWork.md#boole-and-kleene-minds-that-always-collapse-and-always-measure-alec-2026-12-31).
+The names are for the logics and not portraits of the men. The design, and
+what Basis and Erasmus still need, are in
+[FutureWork](FutureWork.md#boole-and-kleene-minds-that-may-collapse-and-minds-that-may-measure-alec-2026-12-31).
 
 ### Personality traits
 
