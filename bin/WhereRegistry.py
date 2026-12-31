@@ -104,7 +104,8 @@ class WhereRegistry:
     def place(self, addresses, *, table=None):
         """The place ``[..., axes]`` of each address; an address below zero
         or beyond the registry has none (``-1`` on every axis)."""
-        addresses = torch.as_tensor(addresses, dtype=torch.long)
+        addresses = (addresses.to(dtype=torch.long) if torch.is_tensor(addresses)
+                     else torch.as_tensor(addresses, dtype=torch.long))
         if table is None:
             table = self._box_table(addresses.device)
         A = len(self.axes)
@@ -130,7 +131,8 @@ class WhereRegistry:
     def address(self, places):
         """The address of each place ``[..., axes]``; a place in no range
         has none (``-1``)."""
-        places = torch.as_tensor(places, dtype=torch.long)
+        places = (places.to(dtype=torch.long) if torch.is_tensor(places)
+                  else torch.as_tensor(places, dtype=torch.long))
         table = self._box_table(places.device)
         A = len(self.axes)
         if not len(table):

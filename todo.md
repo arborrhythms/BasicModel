@@ -101,14 +101,24 @@ Standing rules:
   retains ordered grammar links and clause provenance. MTM retains cross-sentence
   identity and timeline links. `STMChunks` remains an import alias for old clients.
   Measure GPU throughput and warm builds on integration.
-- **Concept-opacity violations (Alec, 2026-12-29).** Audit and remove indexing/slicing into concept vectors via `when_start` / `WHERE_WIRES` (the only permitted exception is `.where` on reconstruction to locate percept content). `prime_memory` and `write_wff` already match on full opaque concept vectors; remaining legacy sites:
-  - `bin/Memory.py:2346` (`when_band`) and `bin/Memory.py:2567-2568` (`recall_intension` optional `where` weighting)
-  - `bin/EntryRead.py:12-14, 100, 191-198`
-  - `bin/ClauseRow.py:279-334`
-  - `bin/Models.py:22254, 24245-24307` (`located_value`)
-  - `bin/PrependedSymbols.py:461-494`
-  - `bin/Comprehension.py:287, 334`
-  - `bin/SentenceField.py:331`
+- **Concept-opacity violations (Alec, 2026-12-29; updated 2026-12-31).** Breaking opacity is permissible **only** where it is the exact inverse of creating that opacity (muxing `.what`/`.where`/`.when` at perceptual entry and demuxing at the perceptual/effector reconstruction boundary). Everywhere else must treat concept vectors as undivided wholes — audit and remove all internal indexing/slicing via `when_start` / `WHERE_WIRES` / `WHEN_WIRES`:
+  - **Summit & local answer teaching (recent):**
+    - `bin/AttentionRF.py:325-379, 429-433` (`SummitHeads.locate`, `addresses`, `activate_point`, `point_target`, `motor_point`, `explore`, and `project_heads` slicing `when_start - WHERE_WIRES : when_start` / `is_motor` inside Summit)
+    - `bin/LocalLearning.py:789-795` (`teach_summit` slicing `heads.addresses(...)` to mask/overwrite `.where` sub-bands at Summit)
+  - **Top-of-descent motor routing (`MotorDescent` obsolete under general descent):**
+    - `bin/MotorDescent.py:74-90, 181` (`issue` slicing `ideas[..., end - WHERE_WIRES : end]` and `route` calling `content(sequence.codes, motor_when_start)` before graph reversal — retire `bin/MotorDescent.py` so motor illumination runs through general top-down graph descent and demuxes only at the bottom sensorimotor boundary)
+  - **Internal STM / LTM memory & parse sites:**
+    - `bin/FrontierValues.py:84-102` (`swap_node` splitting `query` by `when_start` / `WHERE_WIRES`)
+    - `bin/Memory.py:2293` (`when_band`) and `bin/Memory.py:2515-2526` (`recall_intension` optional `.where` band slicing)
+    - `bin/EpisodicMemory.py:94-95` (`.where` band slicing via `store.when_start`)
+    - `bin/ClauseRow.py:279-334` and `bin/Queries.py:1282-1283` (`.where` / `.when` slicing on stored LTM rows)
+  - **Boundary mux/demux sites to verify strictly obey the exact-inverse rule:**
+    - `bin/EntryRead.py:12-14, 100, 191-198`
+    - `bin/Models.py:22301, 24244-24355` (`located_value`)
+    - `bin/PrependedSymbols.py:461-494`
+    - `bin/Comprehension.py:287, 334, 384`
+    - `bin/SentenceField.py:331`, `bin/SentenceStrata.py:247`, `bin/Language.py:13173`
+- **Retire `MotorDescent.py` into general descent & move motor feedback out of `Proprioception.py` (Alec, 2026-12-31).** Fold motor unrolling/illumination into general top-down descent (retiring `bin/MotorDescent.py`), and remove redundant motor-canvas feedback rows (`stroke` `WHERE_WIRES`, `motor_fill`, `motor_room`) from `bin/Proprioception.py` now that `MotorCortex` ascends directly alongside `SensoryCortex`.
 - **Deferred MTM activity modifiers (`remember` and `forget`, Alec, 2026-12-29).** Disabled across training and evaluation while `store` and `recall` are stabilized and credit-linked; revisit later as an optional MTM-only upweight/downweight dual once `store`/`recall` qualify.
 
 ### Done
