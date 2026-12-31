@@ -108,21 +108,8 @@ def receivers(owner, bank):
     sigma = owner.order_zero
     points = bank[:sigma.nOutput]
     forms = content(points, address_start(owner))
-    places = address(owner, points).clone()
-    basic = owner.basic_percepts
-    if getattr(sigma, 'rf_capacity', 0) and len(basic.place_rows):
-        ids = sigma.rf_indices
-        native = ids.remainder(basic.capacity)
-        dorsal = torch.tensor(list(basic.place_rows), dtype=torch.long, device=ids.device)
-        is_place = torch.zeros(basic.capacity, dtype=torch.bool, device=ids.device)
-        is_place.index_fill_(0, dorsal, True)
-        allowed = (ids >= 0) & (ids < basic.capacity) & is_place[native]
-        strength, edge = sigma.rf_weights.masked_fill(~allowed, 0.).max(1)
-        source = native.gather(1, edge[:, None]).squeeze(1)
-        wires = basic.place_code(source.masked_fill(strength <= 0, 0), WHERE_WIRES)
-        seats = slice(sigma.rf_start, sigma.rf_start + sigma.rf_capacity)
-        use = sigma.rf_live & (strength > 0)
-        places[seats] = torch.where(use[:, None], wires.to(places), places[seats])
+    from Salience import dorsal_places
+    places = dorsal_places(owner, address(owner, points))
     return forms, places, forms.any(-1), places.any(-1)
 
 
@@ -144,7 +131,6 @@ def reconstruct(tick, world, down, rows, valid):
     forms, places, named, placed = receivers(owner, s.motor_basis) if chart is None else chart
     power, response = (bottom * named).max(-1)
     location, dorsal = (bottom * placed).max(-1)
-    valid = valid & (power > 0)
     heads = intent.focus
     paired = rows.size(1) > heads.size(1)
     if paired:
@@ -160,13 +146,13 @@ def reconstruct(tick, world, down, rows, valid):
     from architecture import AXIS_WIRES
     x = registry.encoding.decode_index(wires[..., :AXIS_WIRES].float())
     motor = (x < 0) & wires.any(-1)
-    sensory = valid & located & (x > 0)
+    sensory = valid & located & (x > 0) & ((power > 0) | (location > 0))
     request = torch.where(sensory[None, ..., None], down, 0.).amax(2, keepdim=True)
     world = torch.where(sensory.any(1)[None, :, None, None], request, world)
     values = forms[response]
     strength = torch.where(terminal, content(heads, address_start(owner)).abs().amax(-1),
                            values.abs().amax(-1)).clamp_max(1.)
-    valid = valid & motor & (strength > 0)
+    valid = valid & motor & (power > 0) & (strength > 0)
     # Select one issuing head after reconstruction. Keep both terminals
     # together when the primary head unfolded a resident clause.
     if rows.size(1) == 1:

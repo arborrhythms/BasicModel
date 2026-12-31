@@ -78,6 +78,11 @@ _CANONICAL_SHAPE = {
 MANDATORY_CODEBOOK_SPACE_ROLES = set()
 
 
+def require_what_where():
+    """Read per model, since a process can load several architecture XMLs."""
+    return bool(TheXMLConfig.get('architecture.requireWhatWhere', default=False))
+
+
 def canonical_shape(section):
     """(nWhere, nWhen) for a space section. Raises on an unknown section so a
     new space_role cannot silently default to a wrong shape."""

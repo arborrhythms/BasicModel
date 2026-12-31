@@ -315,6 +315,12 @@ class SummitHeads(Downward):
         self.heads, self.dim, self.orders = heads, dim, orders
         self.exploring = False
         self.register_buffer("exploration_points", None, persistent=False)
+        self.register_buffer("exploration_count", None, persistent=False)
+
+    def stage_exploration(self, points, capacity):
+        """Keep vocabulary growth out of the scan key and padding out of the draw."""
+        self.exploration_points = torch.nn.functional.pad(points, (0, 0, 0, capacity - len(points)))
+        self.exploration_count = points.new_full((), len(points), dtype=torch.float32)
 
     def enable_exploration(self):
         self.exploring = True
@@ -331,8 +337,9 @@ class SummitHeads(Downward):
         if bank is None or not len(bank):
             return ideas
         draw = torch.rand((*ideas.shape[:-1], 2), device=ideas.device)
-        sample = bank[(draw[..., 0] * len(bank)).long()]
-        return torch.where(draw[..., 1:] < .5, sample.to(ideas), ideas)
+        count = self.exploration_count
+        sample = bank[(draw[..., 0] * count).long()]
+        return torch.where((draw[..., 1:] < .5) & (count > 0), sample.to(ideas), ideas)
 
     @torch.no_grad()
     def teach_points(self, hidden, target, active, submit, lr, *, cortex=None, source=None,

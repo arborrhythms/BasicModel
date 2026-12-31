@@ -632,3 +632,42 @@ def test_upper_request_resolves_separate_dorsal_and_content_rows(clause):
     sensory, strokes = receive()
     assert not strokes.valid.any()
     torch.testing.assert_close(sensory, down)
+
+
+@torch.no_grad()
+def test_both_cortices_resolve_promoted_dorsal_edges(clause):
+    from MotorCortex import receivers, reconstruct
+    from Salience import event_band_asked, event_codes
+    from architecture import WHERE_WIRES
+    model, _, words, *_ = clause
+    owner = model._concept_owner()
+    sigma, basic = owner.order_zero, owner.basic_percepts
+    reg = model.where_registry
+    grid = torch.cat([reg.encode(name, torch.tensor([1])) for name in ('text', 'motor')])
+    ids = [basic.reserve_place(w, 1 - w) for w in grid]
+    # Identical content in both concepts, with location supplied only by
+    # the first Pi. The competing negative edge must not choose a place.
+    bank = words.new_zeros(owner.nVectors, words.size(1))
+    seats = torch.arange(sigma.rf_start, sigma.rf_start + 2)
+    bank[seats] = words[0]
+    address(owner, bank).zero_()
+    sigma.rf_live[:2] = True
+    sigma.rf_indices[:2, :2] = torch.tensor([ids, ids[::-1]])
+    sigma.rf_weights[:2, :2] = torch.tensor([[.6, -.9], [.6, -.9]])
+    chart = receivers(owner, bank)
+    torch.testing.assert_close(chart[1][seats], grid)
+    down = words.new_zeros(owner.nVectors, 2, 2)
+    down[seats, torch.arange(2), 0] = 1.
+    for codes in (None, event_codes(owner, chart[1])):
+        band = event_band_asked(owner, down, codes=codes)
+        torch.testing.assert_close(band[:, :WHERE_WIRES, 0], grid)
+    walk = NS(owner=owner, motor_basis=bank, receivers=chart)
+    intent = NS(focus=words[:2, None], where=None, pressure=torch.ones(2),
+                gain=torch.ones(2), query=None, displacement=None)
+    tick = NS(reader=NS(model=model, _walk_state=walk), motor=NS(intent=intent),
+              buffer=NS(painted=open_canvas(2, 4, words.size(1), words, reg)))
+    world, strokes = reconstruct(tick, torch.zeros_like(down[:, :, None]), down[:, :, None],
+                                 torch.full((2, 1), sigma.nOutput), torch.ones(2, 1, dtype=torch.bool))
+    assert world[:, 0].any() and not world[:, 1].any()
+    assert strokes.valid.tolist() == [[False], [True]]
+    torch.testing.assert_close(strokes.where[:, 0], grid)

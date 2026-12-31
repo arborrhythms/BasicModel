@@ -256,7 +256,8 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
             return reading[0], activity, lit_rows(reading[1]), reading, attended
         return reading[0], activity, lit_rows(reading[1]), reading
     sal = salience(owner, bank, request, field=field, previous=previous,
-                   intension=intension, activity=own, modality=True, projected=None if projected is None else projected[:2])
+                   intension=intension, activity=own, modality=True, projected=None if projected is None else projected[:2],
+                   codes=projected[7] if projected is not None and len(projected) > 7 else None)
     activity = own
     if (basic is not None and getattr(basic, 'state_entries', None) is not None
             and getattr(sal, 'state', None) is not None and getattr(bank, 'table', None) is not None):
@@ -1513,6 +1514,8 @@ class Attends:
             motor_geometry = (forms, forms.float().square().sum(-1, keepdim=True), motor_read)
             # Power and its memoized Pi seat share the existing canvas port.
             buffer = buffer._replace(painted=(points, F.pad(power.float(), (0, 1)), stamps, cursor))
+        from Salience import event_codes
+        s.event_codes = event_codes(s.owner, s.receivers[1] if motor_read is not None else None)
         bind_links = getattr(s.owner, 'bind_links', None)
         resolver = getattr(getattr(s.owner, 'components', None), 'reference_close', None)
         bind_scorer = getattr(resolver, 'bind_target', None)
@@ -3267,8 +3270,9 @@ class Attends:
                 targets = points[vocabulary_rows] if vocabulary_rows else points
                 stamps = model.where_registry.motor_grid(max(1, len(targets)), intensity=bool(
                     model.inputSpace.scene_shape or model.answers_intensity))
-                heads.exploration_points = stamp(owner, targets, stamps[torch.arange(
+                located = stamp(owner, targets, stamps[torch.arange(
                     len(targets), device=points.device) % len(stamps)])
+                heads.stage_exploration(located, basic.capacity)
         if (bank.image_offset is not None and stream_plan is not None and stream_window is None
                 and not torch.is_grad_enabled() and model.no_backprop
                 and getattr(model.environment.packet, 'mlx_scan', None) is not None):
@@ -3756,7 +3760,7 @@ class Attends:
                 capacity = stream_win.O_win if stream_win is not None else bank.token.size(1)
                 if capacity > bank.indexed.capacity:
                     from Salience import event_band_asked
-                    direction = event_band_asked(owner, projected[1])
+                    direction = event_band_asked(owner, projected[1], codes=projected[7] if len(projected) > 7 else None)
                 bank_arg, own_arg, w_idx, w_valid, o_idx, o_valid = slice_stream_bank(
                     stream_win, bank, sent_idx, own, expected=projected[0], location=direction,
                     attachment=projected[3] if len(projected) > 3 else None)
@@ -3865,7 +3869,9 @@ class Attends:
                                   live & ~state.accepted & active[:, None],
                                   inputs.current.transpose(0, 1).unsqueeze(2),
                                   None if inputs.observed is None else inputs.observed.transpose(0, 1),
-                                  seats, None, (carry.expected.detach(), modality, *attachment, carry.region, carry.sensed, motor), sent_idx, modality)
+                                  seats, None, (carry.expected.detach(), modality, *attachment, carry.region,
+                                                carry.sensed, motor, s.event_codes),
+                                  sent_idx, modality)
         evidence = ascent[0].evidence[:, :len(active)]
         if s.attention_network.viterbi_credit:
             evidence = evidence.detach()

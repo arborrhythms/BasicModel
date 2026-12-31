@@ -7,6 +7,7 @@
        A less sharp reconstruction distribution leaves gradients for
        competing readings. This setting also applies to input reversal. -->
   <architecture>
+    <requireWhatWhere>false</requireWhatWhere>
     <candidateNodes>64</candidateNodes>
     <collapseEveryOrder>no</collapseEveryOrder>
     <reconstructionWhatSharpness>4</reconstructionWhatSharpness>

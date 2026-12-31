@@ -234,9 +234,11 @@ The central sulcus at `x = 0` separates the Sensory Cortex (`x > 0`)
 from the Motor Cortex (`x < 0`). Both use the same dorsal `.where`
 pathway (`place_rows`). On Ascent each powered motor column contributes
 its content and stamped place beside the sensory observations. The first Π
-keeps `.what` and `.where` in separate rows. Order-zero Σ binds them at the
-same column before pooling across columns. Motor evidence never replaces
-the sensory observations or their delayed readings.
+keeps `.what` and `.where` in separate rows. Order-zero Σ can read either
+alone or bind the two within a column before pooling across columns. Motor evidence never replaces
+the sensory observations or their delayed readings. On descent both
+cortices recover a promoted row’s location from its strongest positive
+place edge. Its weight selects the address without scaling its phase.
 
 Summit applies the same signed clamp to every coordinate of each idea.
 Local teaching targets a complete located point on a labeled close and
@@ -494,6 +496,14 @@ same nonempty sorted support on the next active observation. Inactive
 observations leave the streak alone. Paired Σ/Π rows graduate together.
 Graph and Attention nurseries publish only at the break. An admitted
 order-zero row contributes its weighted native form to the codebook.
+
+With `architecture.requireWhatWhere` at its default of `false`, order-zero
+Σ can promote a content invariant, a place, or a bound event. When set to
+`true`, admission reserves the strongest above-threshold native content
+edge and place edge, then fills the remaining six slots by magnitude.
+A missing partner blocks promotion. Delayed copies, unused seats and
+proprioception cannot supply either required edge. The policy applies
+only at the learning break and only to order-zero Σ.
 
 ##### 3.2.3.2 Reversible dividing neuron
 
