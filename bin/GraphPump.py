@@ -263,7 +263,11 @@ def highlight(tick, emphasis, geometry, issuing, *, heads=None, mtm_tree=None):
     world = world_weight(float(getattr(getattr(reader, 'model', None), 'expectation_beta', .1)))
     focus = focus_idea(emphasis, geometry) if heads is None else emphasis
     kernel = None if torch.compiler.is_compiling() else getattr(net, '_compiled_highlight', None)
-    if heads is not None:
+    if heads is not None and tick.motor is not None:
+        # Head readings descend separately. Keep the prediction independent
+        # until the receiving perceptual boundary has resolved their places.
+        result = field.unsqueeze(2), torch.zeros_like(issuing)
+    elif heads is not None:
         # A request may name a location even if no object has been read
         # there yet. It enters the inverse only, never the observed field.
         result = summon(field, focus, geometry, issuing, tree=mtm_tree)
@@ -348,8 +352,133 @@ def imagine(model, tick):
     return (*result, concepts.motor)
 
 
+class Intent(NamedTuple):
+    focus: torch.Tensor
+    order: torch.Tensor
+    query: torch.Tensor
+    displacement: torch.Tensor
+    where: torch.Tensor
+    pressure: torch.Tensor
+    gain: torch.Tensor
+    syntax: torch.Tensor
+    frontier: object = None
+
+
+class Sequence(NamedTuple):
+    intent: Intent
+    codes: torch.Tensor
+    valid: torch.Tensor
+    orders: torch.Tensor
+
+
+def linked_operands(state, tree):
+    """Nested clauses that still have a temporal home wait for another activation."""
+    from Memory import ParseFrontier as C
+    root = state.syntax_at()
+    children = C.gather(tree[C.CHILDREN], root.clamp_min(0)).masked_fill((root < 0)[:, None], -1)
+    branches = C.gather(tree[C.CHILDREN], children.clamp_min(0))
+    links = state.linked(children)
+    return children, torch.where(branches[..., 0] >= 0, links, -1)
+
+
+def unroll(tick, inverse):
+    """Route a single clause to ordered physical requests on the shared descent."""
+    from Memory import ParseFrontier as C
+    motor = tick.motor
+    reader = tick.reader
+    tree = tick.previous_stm
+    codes = motor.focus[:, :1]
+    valid = codes.ne(0).any(-1)
+    orders = motor.order[:, :1]
+    if tree is not None and reader.model.attention.control.composition_enabled:
+        children, links = linked_operands(tick.inputs.state, tree)
+        operands = children.clamp_min(0)
+        witnesses = (C.gather(tree[C.BUFFER], operands) if motor.frontier is None
+                     else motor.frontier.read(tree, operands)[0])
+        node = motor.syntax.clamp_min(0)
+        rule = C.gather(tree[C.RULE], node)
+        row = C.gather(tree[C.ROWS], node)
+        bank = reader._walk_state.codebook_w
+        operator = bank[row.clamp(0, len(bank)-1)].masked_fill((row < 0)[:, None], 0.)
+        composer = getattr(reader.model.shared_encoding, 'wff_composer', None)
+        codes, valid = inverse.reverse(motor.focus[:, 0], rule, witnesses, children,
+                                       links, motor.syntax >= 0, operator,
+                                       None if composer is None else composer.weight)
+        # The children of a resident clause are terminal requests.
+        # A nested resident node remains a link until Summit activates it.
+        composed = (motor.syntax >= 0) & (children[:, 0] >= 0)
+        orders = torch.where(composed[:, None], 0., orders).expand_as(valid)
+    if motor.focus.size(1) > 1:
+        codes = torch.cat((codes, motor.focus[:, 1:]), 1)
+        orders = torch.cat((orders, motor.order[:, 1:]), 1)
+        valid = torch.cat((valid, motor.focus[:, 1:].ne(0).any(-1)), 1)
+    return tick._replace(motor=Sequence(motor, codes, valid, orders))
+
+
+def issue(reader, inputs, tree, canvas, encoded, acting, live, writing, selected, frontier):
+    """Carry complete requests. Only the receiving cortex can classify a place."""
+    from Memory import ParseFrontier as C
+    s = reader._walk_state
+    motor = s.motor_network
+    state = inputs.state
+    syntax = state.syntax_at()
+    if getattr(s.attention_network, 'cortex', None) is not None:
+        ideas, orders = state.unpack_point(state.points_at()) if selected is None else selected
+        pressure = acting.float() * writing * (canvas[3] < canvas[0].size(1))
+        return Intent(ideas, orders, None, None, None, pressure, torch.ones_like(pressure), syntax, frontier)
+
+    # The legacy actuator supplies a cursor only for unlocated terminals.
+    from Articulation import Temporal
+    query, displacement = motor._query(encoded)
+    code, order = state.unpack_point(state.points_at()[:, 0])
+    cursor = motor._cursor(displacement, s.motor_text_grid, canvas[3], canvas[0].size(1))
+    where = cursor
+    ready = code.ne(0).any(-1)
+    articulation = reader._articulation(inputs, live)
+    gain = torch.ones_like(acting)
+    if isinstance(articulation, Temporal):
+        current = articulation.current_drive()
+        where = cursor
+        now = current & ready
+        words = articulation.lexical
+        if words is not None:
+            match = words.focused(tree, code, None if tree[C.INTENSION].ndim == 4 else frontier)
+            if articulation.wanted is not None:
+                declined = articulation.declined()
+                now = now & ~((match & declined).any(-1) & ~(match & ~declined).any(-1))
+            selected = C.gather(words.values, match.long().argmax(1))
+            lexical = match.any(1) & now
+            code = torch.where(lexical[:, None], selected.to(code), code)
+            order = torch.where(lexical, 0., order)
+        prior = articulation.live[:, 1] & ~current
+        permitted = torch.stack((now, prior), 1)
+        drive = articulation.scores.masked_fill(~permitted, -torch.inf).amax(1)
+        strength = drive.tanh().relu()
+        if articulation.strengths is not None:
+            strength = strength * torch.where(prior, articulation.strengths[:, 1], articulation.strengths[:, 0])
+        gain = torch.where(articulation.live.any(1), strength, gain)
+        code = torch.where(prior[:, None], articulation.values[:, 1].to(code), code)
+        syntax = torch.where(prior, -1, syntax)
+        order = torch.where(prior, 0., order)
+        ready = ready | (prior & (drive > 0))
+    elif articulation is not None:
+        drive, choice = articulation.scores.masked_fill(~articulation.live, -torch.inf).max(1)
+        lexical = drive > 0
+        selected = C.gather(articulation.values, choice)
+        code = torch.where(lexical[:, None], selected.to(code), code)
+        gain = torch.where(lexical, drive.tanh(), gain)
+        order = torch.where(lexical, 0., order)
+        same = articulation.sensory.any(-1) & (canvas[3] > 0)
+        cursor = torch.where(same[:, None], C.gather(canvas[2], (canvas[3]-1).clamp_min(0)), cursor)
+        where = torch.where(lexical[:, None], cursor, where)
+        ready = ready | lexical
+    alignment = torch.nn.functional.cosine_similarity(query.float(), code.float(), dim=1)
+    select = torch.sigmoid(motor.select_bias + alignment)
+    pressure = acting * writing * select * ready
+    return Intent(code[:, None], order[:, None], query, displacement, where, pressure, gain, syntax, frontier)
+
+
 def motor_intent(reader, inputs, tree, buffer, encoded, acting, live, active, *, selected=None, frontier=None):
-    from MotorDescent import issue
     if buffer.painted is None or not reader._walk_state.has_act:
         return None
     return issue(reader, inputs, tree, buffer.painted, encoded, acting, live, active, selected, frontier)
@@ -365,6 +494,11 @@ def act(reader, buffer, encoded, strokes, reading=None):
     motor = s.motor_network
     session = local(motor)
     witness = session is not None and session.only is None
+    if witness and not torch.compiler.is_compiling():
+        trace = getattr(session, 'conditioning', None)
+        if trace is not None and strokes.head is not None:
+            trace.observe(s.attention_network.downward, encoded, strokes.point, strokes.head,
+                          strokes.pressure, strokes.valid.any(1))
     summit = getattr(s.attention_network, 'cortex', None)
     canvas = buffer.painted
     capacity = canvas[0].size(1)
@@ -387,7 +521,7 @@ def act(reader, buffer, encoded, strokes, reading=None):
     canvas, feedback, trace = paint(canvas, 0)
     if strokes.valid.size(1) > 1:
         canvas, last, additional = paint(canvas, 1)
-        # Proprioception observes the last accepted stroke. The local
+        # Keep the last accepted junction for local credit. The local
         # statistic includes both strokes under the same Summit decision.
         feedback = torch.where(last[:, -2:-1] > 0, last, feedback)
         if trace is not None:
@@ -473,6 +607,21 @@ def concentrate(tick, before, syntax, node, pushing, leaf, refreshing, tau, reca
     if 'activate' in tick.enabled:
         address = torch.where(refreshing, before.syntax_at(tau), address)
     following = state.advance(material, points, active, syntax=address)._replace(symbols=extension)
+    if command.motor is not None and net.cortex is not None:
+        request = command.motor
+        ideas, levels = state.unpack_point(points)
+        # Acquisition already descends on the just-cached extension.
+        # A simultaneous outward head still addresses the preceding leaf.
+        # Explicit recalls, activations and contractions replace that head.
+        redirect = internal & ~pushing
+        canvas = tick.buffer.painted
+        available = active & (canvas[3] < canvas[0].size(1))
+        request = request._replace(
+            focus=torch.where(redirect[:, None, None], ideas, request.focus),
+            order=torch.where(redirect[:, None], levels, request.order),
+            syntax=torch.where(redirect, address, -1),
+            pressure=torch.where(redirect, available.to(request.pressure), request.pressure))
+        command = command._replace(motor=request, previous_stm=syntax)
     return command._replace(inputs=inputs._replace(state=following), seed=None, source=None)
 
 
@@ -809,7 +958,7 @@ def pump_time(model, step):
 
 
 def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent_turn, *, idea=None, latch=None, pending=None, errors=None):
-    """Publish prior command, motor feedback and cognitive time together,
+    """Publish prior command and cognitive time together,
     with the focus idea of this pump (``idea``) and proprioception's own
     rows as the descent leaves them (``latch``, what it asked of them)."""
     from Proprioception import carried, last_round, latch_seats, seated
@@ -823,15 +972,10 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
     if pending is None:
         pending = (buffer.unit >= 0) if critic else torch.zeros_like(active)
     record = last_round(rounds, words_left=(live & ~state.accepted).any(-1),
-        unit_pending=pending,
-        motor_room=torch.ones_like(active) if canvas is None else canvas[3] < canvas[0].size(1),
-        now=now, stroke=outgoing.feedback[:, :-2],
-        motor_fill=None if canvas is None else canvas[3][:, None] / canvas[0].size(1))
+        unit_pending=pending, now=now)
     blink = reader._blink_column
     if blink is not None:
         record = torch.cat((record[:, :blink], record[:, blink+1:], record[:, blink:blink+1]), 1)
-    # Reserve the first two spare rows after the established public record.
-    record = torch.cat((record, outgoing.feedback[:, -2:]), 1)
     if critic and getattr(reader._walk_state.attention_network, 'cortex', None) is None:
         from Proprioception import control_phase
         phase = control_phase(live, state.accepted, (live & ~state.accepted).any(-1),

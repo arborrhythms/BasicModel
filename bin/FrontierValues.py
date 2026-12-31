@@ -72,34 +72,18 @@ class FrontierValues:
         """Score binary roots against ``query`` without materializing ``[B, C, 2, D]``."""
         if self.has_opening or self._code_table is None or self._code_table.size(0) == 0:
             return C.swap_node(self.dense(tree), query)
-        from architecture import WHERE_WIRES
+        from GraphPump import located_value
         refs, gains = tree[C.SOURCES], tree[C.GAINS]
         pos_ref, pos_gain = refs[..., 0], gains[..., 0]
         pos_idx = (pos_ref - 1).clamp_min(0)
-        row_id = C.gather(tree[C.ROWS], pos_idx).clamp_min(0)
-        q = query.detach()
-        width = min(self.width, q.size(-1))
-        q_pad = q[..., :width]
-        code_w = min(self._code_table.size(-1), width)
-        ws = self.when_start
-        q_code = q_pad[..., :code_w].clone()
-        if ws is not None:
-            if ws < code_w:
-                q_code[..., ws:min(ws + 4, code_w)] = 0.
-            if ws >= WHERE_WIRES and ws - WHERE_WIRES < code_w:
-                q_code[..., ws - WHERE_WIRES:min(ws, code_w)] = 0.
-        table = self._code_table[:, :code_w].clamp_min(0.)
-        code_dots = (q_code.to(table) @ table.T).to(gains.dtype)
-        leaf_dot = code_dots.gather(1, row_id.clamp_max(table.size(0) - 1))
-        if ws is not None:
-            if ws < width:
-                q_when = q_pad[..., ws:min(ws + 4, width)].to(gains.dtype)
-                leaf_when = C.gather(tree[C.WHEN], pos_idx)[..., :q_when.size(-1)].clamp_min(0.).to(gains.dtype)
-                leaf_dot = leaf_dot + (leaf_when * q_when[:, None]).sum(-1)
-            if ws >= WHERE_WIRES and ws - WHERE_WIRES < width:
-                q_where = q_pad[..., ws - WHERE_WIRES:min(ws, width)].to(gains.dtype)
-                leaf_where = C.gather(tree[C.WHERE], pos_idx)[..., :q_where.size(-1)].clamp_min(0.).to(gains.dtype)
-                leaf_dot = leaf_dot + (leaf_where * q_where[:, None]).sum(-1)
+        # Recreate each leaf once at entry, then score the entire point.
+        rows = tree[C.ROWS].clamp_min(0)
+        points = located_value(self._code_table[rows.flatten()], tree[C.WHERE].flatten(0, 1),
+                               tree[C.WHEN].flatten(0, 1), self.when_start, self.width)
+        width = min(self.width, query.size(-1))
+        dots = (points.view(*rows.shape, -1)[..., :width].clamp_min(0.) *
+                query.detach()[:, None, :width]).sum(-1)
+        leaf_dot = dots.gather(1, pos_idx).to(gains)
         score = torch.where(pos_ref > 0, leaf_dot * pos_gain.clamp_min(0.), 0.)
         binary = C.binary_roots(tree)
         score = score.detach().masked_fill(~binary, -torch.inf)

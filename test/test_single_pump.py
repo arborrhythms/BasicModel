@@ -86,7 +86,8 @@ def test_live_walk_commits_motor_output_after_one_sensory_descent(tmp_path, monk
         owner = model._concept_owner()
         row = next(r for r in owner._concept_allocator.brought if bytes(spelling(owner.basic_percepts, r)) == b'alpha')
         point = vocabulary(owner, owner.similarity_codebook.W)[[row]].clone()
-        heads.addresses(point).copy_(model.where_registry.encode('motor', torch.tensor([0])))
+        from MotorCortex import stamp
+        point = stamp(owner, point, model.where_registry.encode('motor', torch.tensor([0])))
         def command(hidden):
             if events.count('choose') == 2:
                 return point[:, None], point.new_zeros(1, 1)
@@ -184,7 +185,7 @@ def test_live_walk_commits_motor_output_after_one_sensory_descent(tmp_path, monk
         offset, stroke = feedback[2]
         assert stroke[0, -1] > 0
         assert not received[2][:, offset:offset+2].any()
-        torch.testing.assert_close(received[3][:, offset:offset+2], stroke[:, -2:])
+        assert not received[3][:, offset:offset+2].any()
         for stage in ('Ascent', 'Attention', 'Descent', 'Feedback'):
             assert profile['networks'][stage]['calls'] == 4
     finally:

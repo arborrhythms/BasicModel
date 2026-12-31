@@ -255,6 +255,9 @@ def test_summit_credits_single_operand_from_stm_without_phase_bits():
     graph = torch.zeros(3, 32, 2)
     encoded = Encoded(None, torch.zeros(3, 8), None, None, nodes.flatten(1))
     h = ac(graph, graph, encoded)
+    changed = nodes.clone()
+    changed[:, :, :4] = torch.rand_like(changed[:, :, :4])
+    torch.testing.assert_close(h, ac(graph, graph, encoded._replace(stm=changed.flatten(1))), atol=0, rtol=0)
     assert h[:, ac.frontier][:, :3].tolist() == [[0, 1, 0], [0, 1, 1], [1, 1, 0]]
     model = SimpleNamespace(cortex=ac, critic=SimpleNamespace(names=('bind',)),
                             operation_layer=SimpleNamespace(_bind_rules=torch.tensor([True]),

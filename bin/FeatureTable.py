@@ -131,5 +131,19 @@ class FeatureTable:
             values = codes.index_select(0, col.clamp_max(len(codes) - 1))
             result.index_add_(0, row, values * weights[:, None])
             result = (result / torch.where(wired, total, 1.)[:, None]).clamp(0, 1)
+        if getattr(sigma, 'rf_capacity', 0):
+            # Admitted rows live in the paired sparse bank, outside the
+            # legacy table. Reconstruct the same weighted native form for
+            # current and delayed percepts. Proprioception has no native form.
+            ids = sigma.rf_indices
+            native = ids.remainder(basic.capacity)
+            present = (ids >= 0) & (ids < basic.capacity * (2 if owner.percept_delay else 1))
+            present = present & (native < len(codes)) & sigma.rf_live[:, None]
+            weights = sigma.rf_weights.detach().to(codes).clamp_min(0.) * present
+            total = weights.sum(1, keepdim=True)
+            form = (codes[native.clamp_max(len(codes)-1)] * weights[..., None]).sum(1)
+            seats = slice(sigma.rf_start, sigma.rf_start + sigma.rf_capacity)
+            result[seats] = torch.where(total > 0, form / total.clamp_min(1.e-12), result[seats])
+            wired[seats] |= total[:, 0] > 0
         use = ~wired[rows] & (fallback >= 0)
         return torch.where(use[:, None], codes[torch.where(use, fallback, 0)], result[rows])

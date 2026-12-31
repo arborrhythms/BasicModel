@@ -257,7 +257,12 @@ class _CodebookBank:
         bank_dtype = (raw_W.dtype if bf16
                       and raw_W.numel() > _PROJECTION_TILE_ELEMENTS else dtype)
         if torch.compiler.is_compiling():
-            W = raw_W.to(device=device, dtype=bank_dtype, copy=raw_W.numel() <= 4_000_000)
+            # Tensor.to requires a Python bool. Guard the shape outside
+            # the call when a compiled reading loop has a symbolic width.
+            if raw_W.numel() <= 4_000_000:
+                W = raw_W.to(device=device, dtype=bank_dtype, copy=True)
+            else:
+                W = raw_W.to(device=device, dtype=bank_dtype)
             inv_norm = raw_W.norm(dim=-1).clamp_min(1e-12).reciprocal().to(device=device, dtype=dtype)
             return W, inv_norm
         W = raw_W.to(device=device, dtype=bank_dtype)

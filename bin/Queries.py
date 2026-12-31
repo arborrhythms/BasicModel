@@ -10,7 +10,6 @@ from typing import Callable
 import re
 
 import torch
-from architecture import WHERE_WIRES
 
 from Meaning import ConceptualMeaning, _owned_metadata, require_sentence_tensor
 from AccessibleMind import Subsystem as Mind, check_access
@@ -1275,14 +1274,8 @@ class ThoughtLTMCapability:
                                 before, after = event.before, owner.mtm.event_value(event)
                                 break
                     if before is not None and after is not None:
-                        # Event operands now arrive from stamped chunks.
-                        # The content kernel consumed neither percept band;
-                        # its numerical witness must use that same input.
-                        before,after = before.detach().clone(),after.detach().clone()
-                        if store.when_start is not None:
-                            start,end = store.when_start-WHERE_WIRES,store.when_start+4
-                            before[start:end] = 0
-                            after[start:end] = 0
+                        # Keep the complete occurrence witnesses.
+                        before, after = before.detach().clone(), after.detach().clone()
                         evaluations[reference] = dict(identity=identity,
                             before=before, after=after,
                             native=identity[0] == 'sym')

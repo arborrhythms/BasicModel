@@ -7,7 +7,7 @@ import pytest
 from CognitiveState import CognitiveState
 from Memory import ParseFrontier as C
 import GraphPump
-from MotorCortex import open_canvas
+from MotorCortex import open_canvas, address, stamp
 from SentenceAttends import LookInputs, AttendBuffer
 from OrderContract import rule_id
 
@@ -16,13 +16,12 @@ def addressed_state(model, state, slot=0):
     """Supply only the destination of a requested motor command."""
     bank = state.focus_bank.clone()
     point = bank.flatten(0, 1)[state._index(0), 0]
-    model.attention.network.downward.addresses(point).copy_(
-        model.where_registry.encode('motor', torch.tensor([slot])))
+    point = stamp(model._concept_owner(), point, model.where_registry.encode('motor', torch.tensor([slot])))
     bank.flatten(0, 1)[state._index(0), 0] = point
     return state._replace(focus_bank=bank)
 
 
-def drive(model, state, tree, canvas=None, acting=True, *, compact=False, reading=None):
+def drive(model, state, tree, canvas=None, acting=True, *, compact=False, reading=None, received=None):
     owner = model._concept_owner()
     net = model.attention.network
     motor = model.outputSpace.motor_network
@@ -30,9 +29,8 @@ def drive(model, state, tree, canvas=None, acting=True, *, compact=False, readin
     s = NS(owner=owner, motor_network=motor, attention_network=net, has_act=True,
            codebook_w=basis, motor_text_grid=model.where_registry.encode('motor', torch.arange(16)),
            bank=NS(row_ids=torch.arange(len(owner.basic_percepts.index))))
-    from MotorDescent import basis as geometry
+    from Salience import basis as geometry
     from MotorCortex import vocabulary
-    s.motor_when_start = model.symbolSpace.ltm_store.when_start
     s.motor_basis, s.motor_norms, s.motor_orders = geometry(owner, basis, vocabulary(owner, basis))
     reader = NS(model=model, _walk_state=s, _articulation=lambda inputs, live: None)
     yes = torch.ones(1, dtype=torch.bool)
@@ -52,6 +50,8 @@ def drive(model, state, tree, canvas=None, acting=True, *, compact=False, readin
     tick = GraphPump.Descent(reader, inputs, inputs, tree, buffer, yes, -yes.long(),
                              frozenset(), None, temporal=yes, motor=motor)
     result = model.reverse(tick, field=None)
+    if received is not None:
+        received.append(result[2:4])
     return GraphPump.act(reader, result[1], hidden, result[5], reading)
 
 
@@ -145,7 +145,7 @@ def test_binary_clause_paints_ordered_strokes_in_one_descent(clause, compact):
 
 @torch.no_grad()
 def test_relative_clause_waits_for_linked_activation(clause):
-    from MotorDescent import linked_operands
+    from GraphPump import linked_operands
     model, _, words, _, _, events = clause
     tree, state, _ = build(clause, True)
     buffer, _, _ = drive(model, addressed_state(model, state), tree)
@@ -202,7 +202,7 @@ def test_clause_inverse_uses_shared_contraction_and_preserves_gradients():
 @torch.no_grad()
 def test_basis_populates_order_zero_forms_and_routes_when_higher_order_empty():
     from types import SimpleNamespace
-    import MotorDescent
+    import Salience
 
     n_o0, n_o1, dim = 4, 2, 8
     store = SimpleNamespace(_tensor_row_keys={})
@@ -214,20 +214,20 @@ def test_basis_populates_order_zero_forms_and_routes_when_higher_order_empty():
     zero_bank = torch.zeros(n_o0 + n_o1, dim)
     forms = torch.tensor([[1., 0., 0., 0., 0., 0., 0., 0.],
                           [0., 1., 0., 0., 0., 0., 0., 0.]])
-    bank, norms, orders = MotorDescent.basis(owner, zero_bank, forms)
+    bank, norms, orders = Salience.basis(owner, zero_bank, forms)
     assert int(((orders == 0) & (norms > 0)).sum()) == 2
     assert int(((orders == 1) & (norms > 0)).sum()) == 0
 
     # Continuous focus vector with order=1.0 falls back to occupied order-0 seat.
     focus = torch.tensor([[[0.95, 0.05, 0., 0., 0., 0., 0., 0.]]])
-    seq = MotorDescent.Sequence(None, focus, torch.tensor([[True]]), torch.tensor([[1.0]]))
+    seq = GraphPump.Sequence(None, focus, torch.tensor([[True]]), torch.tensor([[1.0]]))
     tick = SimpleNamespace(
         motor=seq,
         reader=SimpleNamespace(_walk_state=SimpleNamespace(
             motor_basis=bank, motor_norms=norms, motor_orders=orders)),
         source=torch.zeros(n_o0 + n_o1, 1, 1, 2),
     )
-    routed, rows, valid = MotorDescent.route(tick)
+    routed, rows, valid = Salience.route(tick)
     assert bool(valid.all())
     assert int(rows[0, 0]) == 0
     assert float(routed[0, 0, 0, 0]) > 0.9
@@ -287,7 +287,7 @@ def test_unified_summit_learns_motor_point_then_silence(clause, monkeypatch):
     book = book.accumulate_motor(torch.zeros(1, dtype=torch.long), x, evidence, yes)
     params = (stage.sigma.rf_weights, stage.pi.rf_weights, read.rf_weights)
     before = [p.clone() for p in params]
-    assert not heads.motor_point(*heads.emit(x))[3].any()
+    assert not heads.emit(x)[0].any()
     def train(labels, rounds):
         for _ in range(rounds):
             step = LocalTrainingStep(.001)
@@ -304,7 +304,7 @@ def test_unified_summit_learns_motor_point_then_silence(clause, monkeypatch):
     torch.testing.assert_close(labels[0], goal)
     train(labels, 5)
     idea, order = heads.emit(x)
-    assert heads.motor_point(idea, order)[3].item() > 0
+    assert idea.abs().amax() > 0
     owner = model._concept_owner()
     bank = vocabulary(owner, words)
     state = state.advance(state.symbols, state.point(idea, order), yes)
@@ -314,7 +314,7 @@ def test_unified_summit_learns_motor_point_then_silence(clause, monkeypatch):
     assert activity[match_points(words[:1], bank), 0, 0].item() > 0
     assert all(not torch.equal(p, old) for p, old in zip(params, before))
     train(model._summit_labels([What.supervised(1)]), 2)
-    assert not heads.motor_point(*heads.emit(x))[3].any()
+    assert heads.emit(x)[0].abs().amax() < idea.abs().amax()
 
 
 @torch.no_grad()
@@ -361,14 +361,21 @@ def test_input_heads_cannot_paint_and_motor_head_cannot_narrow(clause, monkeypat
     ports = torch.tensor([reg.slices[name][0] for name in ('text', 'scene', 'motor')])
     values = addressed_points(model, words, reg.band(ports))
     silent = addressed_points(model, torch.zeros_like(words[:1]), reg.band(ports[-1:]))
+    received = []
     for point in (*values[:2], silent[0]):
         sensory = state.advance(state.symbols, state.point(point[None], ~live)[:, None], live)
-        buffer, feedback, _ = drive(model, sensory, tree)
+        buffer, feedback, _ = drive(model, sensory, tree, received=received)
         assert not buffer.painted[3].any() and not feedback.any()
+    motor = state.advance(state.symbols, state.point(values[2:], ~live)[:, None], live)
+    drive(model, motor, tree, received=received)
+    text, scene, blank, painted = received
+    for quiet, writing in zip(blank, painted, strict=True):
+        torch.testing.assert_close(quiet, writing, rtol=0, atol=0)
+    assert not torch.equal(text[1], blank[1]) and not torch.equal(scene[1], blank[1])
     heads = model.attention.network.downward
     basis = (words,) * heads.orders
     requests = heads.project_heads(values[None], torch.zeros(1, 3), basis)
-    assert requests[0, :2].any() and not requests[0, 2].any()
+    assert requests.any((-1, -2)).all()
     state = state.temporal(words.size(-1), heads=3)
     mixed = state.advance(state.symbols, state.point(values[None], torch.zeros(1, 3)), live)
     import Salience
@@ -383,8 +390,8 @@ def test_input_heads_cannot_paint_and_motor_head_cannot_narrow(clause, monkeypat
     events.clear()
     buffer, _, _ = drive(model, mixed, tree)
     quiet, active = readings
-    assert active.size(2) == 2 and active.select(2, 1).any()
-    assert torch.equal(quiet.select(2, 0), active.select(2, 0))
+    assert active.size(2) >= 4 and active.select(2, -1).any()
+    assert torch.equal(quiet, active)
     assert events[:4] == ['syntax', 'graph', 'returned', 'motor']
     assert buffer.painted[3].tolist() == [1]
     assert reg.decode(buffer.painted[2][:, 0]).tolist() == [ports[-1]]
@@ -432,8 +439,8 @@ def test_summit_heads_point_target_roundtrip_and_bounded_weights(clause):
     assert logits.abs().max().item() <= 1.0 + 1e-6
     roundtrip = heads.activate_point(logits)
     torch.testing.assert_close(roundtrip, goal, atol=1e-5, rtol=1e-5)
-    assert bool(reg.is_motor(heads.addresses(roundtrip)).all())
-    assert reg.decode(heads.addresses(roundtrip)).tolist() == slot.tolist()
+    assert bool(reg.is_motor(address(model._concept_owner(), roundtrip)).all())
+    assert reg.decode(address(model._concept_owner(), roundtrip)).tolist() == slot.tolist()
 
     hidden = torch.linspace(0.2, 0.9, heads.stages[0].pi.inputs)[None]
     target = torch.cat((logits, torch.zeros(1, 1)), -1)
@@ -450,7 +457,7 @@ def test_summit_heads_point_target_roundtrip_and_bounded_weights(clause):
     assert sigma.rf_weights.float().norm(dim=-1).max().item() < 15.0
     emitted, _ = heads.emit(hidden)
     assert emitted.min().item() >= -1.0 and emitted.max().item() <= 1.0
-    assert bool(reg.is_motor(heads.addresses(emitted)).all())
+    assert bool(reg.is_motor(address(model._concept_owner(), emitted)).all())
 
 
 @torch.no_grad()
@@ -514,7 +521,7 @@ def test_motor_decodes_content_without_address_or_place_conjunctions(clause):
 @torch.no_grad()
 def test_written_columns_ascend_through_shared_sigma_and_reset(clause):
     from MotorCortex import perceive, receptors, vocabulary
-    from MotorDescent import basis
+    from Salience import basis
     from SentenceAttends import Attends
     model, seats, words, state, tree, events = clause
     owner = model._concept_owner()
@@ -559,3 +566,69 @@ def test_native_min_dimension_returns_values_and_first_indices():
             values, indices = np.array(values), np.array(indices)
     torch.testing.assert_close(torch.from_numpy(values), expected[0], rtol=0, atol=0)
     torch.testing.assert_close(torch.from_numpy(indices), expected[1], rtol=0, atol=0)
+
+def test_only_sensorimotor_boundary_demultiplexes():
+    import inspect
+    from pathlib import Path
+    import AttentionRF
+    import LocalLearning
+    import Salience
+    assert not Path(GraphPump.__file__).with_name('MotorDescent.py').exists()
+    for fn in (AttentionRF, LocalLearning.LocalTrainingStep.teach_summit, GraphPump.intent,
+               GraphPump.concentrate, GraphPump.issue, GraphPump.unroll, Salience.route):
+        source = inspect.getsource(fn)
+        assert not any(term in source for term in ('when_start', 'WHERE_WIRES', 'WHEN_WIRES', '.addresses('))
+
+
+@torch.no_grad()
+def test_dimmed_noisy_words_keep_their_identity(clause):
+    from FieldReverse import spelling
+    from MotorCortex import decode, match_points, motor_field, vocabulary
+    from test_item17_places import nominate
+    model, _, words, *_ = clause
+    nominate(model, ('self', 'cat', 'e', 's', 't'))
+    owner = model._concept_owner()
+    bank = vocabulary(owner, words)
+    native = {spelling(owner.basic_percepts, r): r for r in owner._concept_allocator.brought}
+    wanted = torch.tensor([native[key] for key in (b'Felix', b'self', b'cat')])
+    letters = torch.tensor([native[key] for key in (b'e', b's', b't')])
+    partial = .15 * bank[wanted] + .003 * bank[letters]
+    assert torch.equal(match_points(partial, bank), wanted)
+    canvas = open_canvas(1, 3, bank.size(1), bank, model.where_registry)
+    field = motor_field(model, (partial[None], torch.ones_like(canvas[1]), canvas[2], torch.tensor([3])))
+    activity = decode(owner, field)
+    assert torch.equal(activity[:, 0].argmax(0), wanted)
+    assert not activity[letters].any()
+
+
+@torch.no_grad()
+def test_upper_request_resolves_separate_dorsal_and_content_rows(clause):
+    from MotorCortex import reconstruct
+    model, _, words, *_ = clause
+    owner = model._concept_owner()
+    grid = model.where_registry
+    canvas = open_canvas(1, 4, words.size(1), words, grid)
+    # One upper concept has two responding constituents. The louder
+    # place supplies no content and the word has no place of its own.
+    forms = torch.stack((words[0], torch.zeros_like(words[0])))
+    wires = grid.encode('motor', torch.tensor([0, 1]))
+    wires[0].zero_()
+    named = torch.tensor([True, False])
+    walk = NS(owner=owner, motor_basis=forms, receivers=(forms, wires, named, ~named))
+    intent = NS(focus=words[1:2, None], where=None, pressure=torch.ones(1),
+                gain=torch.ones(1), query=None, displacement=None)
+    tick = NS(reader=NS(model=model, _walk_state=walk), motor=NS(intent=intent),
+              buffer=NS(painted=canvas))
+    down = torch.zeros(2, 1, 1, 2)
+    down[:, 0, 0, 0] = torch.tensor([.7, .9])
+    world = torch.zeros_like(down)
+    def receive():
+        return reconstruct(tick, world, down, torch.tensor([[2]]), torch.tensor([[True]]))
+    sensory, strokes = receive()
+    assert not sensory.any() and strokes.valid.all()
+    torch.testing.assert_close(strokes.values[0, 0], words[0])
+    torch.testing.assert_close(strokes.where[0, 0], wires[1])
+    wires[1] = grid.encode('text', torch.tensor([0]))[0]
+    sensory, strokes = receive()
+    assert not strokes.valid.any()
+    torch.testing.assert_close(sensory, down)

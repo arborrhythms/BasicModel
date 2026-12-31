@@ -4,7 +4,7 @@ import torch
 from Legacy import motor_project_concepts
 
 
-def test_stroke_and_fill_receive_menu_credit_through_proprioception():
+def test_words_and_pending_receive_menu_credit_through_proprioception():
     from Proprioception import rows, seated, width
     from test_attention_look_act import _networks, _state, MENU
 
@@ -20,19 +20,19 @@ def test_stroke_and_fill_receive_menu_credit_through_proprioception():
 
     places = rows(MENU)
     record = torch.zeros(2, width(MENU))
-    stroke = places['stroke'].start
-    fill = places['motor_fill']
-    record[1, stroke] = 1.
-    record[1, fill] = .25
+    words = places['words_left']
+    pending = places['unit_pending']
+    record[1, words] = 1.
+    record[1, pending] = .25
     state = _state().with_proprioception(seated(record))
     scores = chooser(state, None).scores
     torch.testing.assert_close(scores[0], scores[1], rtol=0, atol=0)
     loss = torch.nn.functional.cross_entropy(scores, torch.tensor([2, 0]))
     gradient, = torch.autograd.grad(loss, chooser.proprio_proj.weight)
     active = gradient.ne(0).nonzero().tolist()
-    assert active == [[0, stroke], [0, fill]]
-    assert gradient[0, stroke] > 0
-    torch.testing.assert_close(gradient[0, fill], .25 * gradient[0, stroke])
+    assert active == [[0, words], [0, pending]]
+    assert gradient[0, words] > 0
+    torch.testing.assert_close(gradient[0, pending], .25 * gradient[0, words])
     with torch.no_grad():
         chooser.proprio_proj.weight.sub_(gradient)
     after = chooser(state, None).scores

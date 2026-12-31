@@ -408,8 +408,7 @@ def test_proprioception_reads_the_last_round_from_the_loops_own_history():
     keys = torch.randn(2, chooser.d_model)
     rounds = ComposeRounds.empty(keys, 2, 3)
     place = rows(3)
-    state = dict(words_left=torch.tensor([True, False]), unit_pending=torch.tensor([False, True]),
-                 motor_room=torch.tensor([True, True]))
+    state = dict(words_left=torch.tensor([True, False]), unit_pending=torch.tensor([False, True]))
     from Environment import Clock
     from Memory import ModelState
     now = ModelState(Clock()).when_code.cpu()

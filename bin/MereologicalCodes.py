@@ -366,7 +366,9 @@ class MereologicalCodes(nn.Module):
         # A moved edge invalidates the form even if the number of edges
         # is unchanged. Use topology versions without decoding the table.
         reads = None if sigma is None else (
-            id(sigma.value), sigma.value._version, sigma._topology)
+            id(sigma.value), sigma.value._version, sigma._topology,
+            tuple((id(x), x._version) for x in (getattr(sigma, 'rf_indices', None),
+                   getattr(sigma, 'rf_weights', None), getattr(sigma, 'rf_live', None)) if x is not None))
         basic = self.owner.basic_percepts
         # A row's where and when entries are learned in place.
         entries = tuple((id(e), e._version) for e in (basic.where_entries, basic.when_entries,

@@ -3743,6 +3743,7 @@ class BaseModel(Mereology, nn.Module):
             "coordinate_encoding": 1,
             "independent_state_gate": not getattr(self, "_legacy_state_gate", False),
             "candidate_budget": int(getattr(self, "normalize_candidates", False)),
+            "proprioception_layout": 2,
             "state_dict": dict(self.state_dict()),
             "vocab_extras": self._collect_vocab_extras(),
             "structural_extras": self._collect_structural_extras(),
@@ -4414,17 +4415,22 @@ class BaseModel(Mereology, nn.Module):
                 state.setdefault('omission.' + key, value.clone())
         look, motor = look_and_act_networks(self)
         if getattr(getattr(self, 'attention', None), 'network', None) is not None:
-            # Proprioception holds the place of the last stroke, which
-            # ``act`` reads on its rows.
             from AttentionNetwork import saved_percepts
             from Proprioception import adopt_checkpoint, adopt_inputs
-            for key in adopt_checkpoint(state, int(self._stm_reducer()._menu_rows.shape[0])):
-                TheMessage(f"[{self.name}] Moved checkpoint key {key} onto proprioception's rows")
+            from Proprioception import operator_slots
+            chooser = self._stm_reducer()
+            _, operators = operator_slots(self, chooser)
+            operators -= int(getattr(self, 'sensory_field_enabled', False))
+            legacy_record = saved.get('proprioception_layout', 1) < 2
+            for key in adopt_checkpoint(state, operators, legacy=legacy_record):
+                TheMessage(f"[{self.name}] Retired checkpoint key {key}")
             for name, module in self.named_modules(remove_duplicate=False):
                 sigma = module.__dict__.get('_modules', {}).get('order_zero')
                 if sigma is not None and getattr(module, 'proprioceptive_rows', 0):
-                    if adopt_inputs(state, name + '.order_zero.', int(sigma.nInput), saved_percepts(state)):
-                        TheMessage(f"[{self.name}] Widened {name}.order_zero to proprioception's seats")
+                    if adopt_inputs(state, name + '.order_zero.', int(sigma.nInput), saved_percepts(state),
+                                    record_start=module.proprioceptive_input(0) if legacy_record else None,
+                                    operators=operators):
+                        TheMessage(f"[{self.name}] Migrated {name}.order_zero proprioception inputs")
             if motor is not None:
                 for name, module in self.named_modules(remove_duplicate=False):
                     if module is motor:
@@ -15322,7 +15328,8 @@ class BasicModel(BaseModel):
         speak &= target.ne(0).any(-1)
         registry = self.where_registry
         address = torch.where(intensity, registry.motor_intensity[0], registry.motor_text[0])
-        heads.addresses(target).copy_(registry.band(address).to(target))
+        from MotorCortex import stamp
+        target = stamp(owner, target, registry.band(address)).masked_fill(~speak[:, None], 0.)
         return target, known | speak, speak
 
     def _curriculum_questions(self, step, *, split, batch_size, sentence_index,
@@ -22296,13 +22303,6 @@ class BasicModel(BaseModel):
             # over its wires here (Alec, 2026-12-11).
             if clause is not None and clause.point is not None:
                 point[b] = clause.point.detach()
-                # A one-leaf program gives its dictionary code, which has no
-                # place. Only there is the node's own read, from its percept.
-                start = None if store is None else getattr(store, 'when_start', None)
-                if start is not None and start >= WHERE_WIRES:
-                    place = slice(start - WHERE_WIRES, start)
-                    given = point[b, place]
-                    point[b, place] = torch.where(given.any(), given, held(values[0].detach(), point[b])[place])
             else:
                 fallback = (field[-1].detach() if field is not None else
                             store.slots[location].detach().to(point) if isinstance(location, int) else 0)
@@ -24290,11 +24290,6 @@ class BasicModel(BaseModel):
                 word_idea = interpretation.activate(
                     _gather_word(word_atoms, index).reshape(B, concept_dim),
                     activation.reshape(B), evidence=leaf_evidence)
-                when_start = self.symbolSpace.ltm_store.when_start
-                if when_start is not None:
-                    band_start = max(0, when_start - WHERE_WIRES)
-                    word_idea[:, band_start:when_start + 4] = (
-                        symbolic_event[:, 0, band_start:when_start + 4])
             if torch.is_tensor(grammar_leaf_mask) and not sentence_transactions:
                 commit = commit & _gather_word(grammar_leaf_mask, index).reshape_as(commit)
 
@@ -24348,11 +24343,10 @@ class BasicModel(BaseModel):
                 point = ParseFrontier.gather(resolved[0],physical.clamp_min(0)[:,None])[:,0].clone()
                 when_vals = (_word_bands[ParseFrontier.WHEN] if ParseFrontier.WHEN in _word_bands
                              else ParseFrontier.gather(stamped[ParseFrontier.WHEN],physical.clamp_min(0)[:,None])[:,0])
-                point[:,when_start:when_start+4] = when_vals
-                if when_start >= WHERE_WIRES:
-                    where_vals = (_word_bands[ParseFrontier.WHERE] if ParseFrontier.WHERE in _word_bands
-                                  else ParseFrontier.gather(stamped[ParseFrontier.WHERE],physical.clamp_min(0)[:,None])[:,0])
-                    point[:,when_start-WHERE_WIRES:when_start] = where_vals
+                from GraphPump import located_value
+                where_vals = (_word_bands[ParseFrontier.WHERE] if ParseFrontier.WHERE in _word_bands
+                              else ParseFrontier.gather(stamped[ParseFrontier.WHERE],physical.clamp_min(0)[:,None])[:,0])
+                point = located_value(point, where_vals, when_vals, when_start, point.size(-1))
                 stamped[0] = ParseFrontier.write(resolved[0],physical,point,commit.reshape(B))
             resolved = tuple(stamped)
             # The word tree carries lexical identities, not physical rows.

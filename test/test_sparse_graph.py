@@ -182,7 +182,7 @@ def test_exact_binary_net_roundtrip_and_rank_cutoff():
     assert torch.equal(small.M, torch.diag(torch.tensor([.5, 0.])))
 
 
-def test_l1_shrinks_stable_active_candidate_and_recycles_only_its_slot():
+def test_projection_narrows_stable_active_candidate_and_recycles_only_its_slot():
     from SigmaPi4 import SparseSigma4
     from SparseGraph import reserve, adopt, K
     layer = SparseSigma4(32, 4, 2, n_candidates=2)
@@ -196,24 +196,59 @@ def test_l1_shrinks_stable_active_candidate_and_recycles_only_its_slot():
         layer.candidate_weight[0, :K] = 1.
         layer.candidate_weight[0, K:] = .15
     history = []
-    for _ in range(3):
+    for _ in range(2):
         bank = Sigma(layer)
         bank.op.forward(torch.ones(32, 1, 2))
         with accelerator_rules(), HostReads() as census:
             adopt([bank], .1)
         census.assert_boundary()
         history.append((layer.rf_live.clone(), layer.candidate_weight.clone()))
-    assert not history[0][0].any() and not history[1][0].any()
-    assert 0 < history[0][1][0, K] < .15 and history[1][1][0, K] == 0
+    assert not history[0][0].any() and history[1][0].any()
+    assert not history[0][1][0, K:].any()
     assert layer.rf_live.tolist() == [True, False]
     assert torch.equal(layer.rf_indices[0].sort().values, torch.arange(K))
     assert layer.rf_weights[0].gt(0).all()
-    assert not torch.equal(history[1][1][0], history[2][1][0])
+    assert not torch.equal(history[0][1][0], history[1][1][0])
     assert not layer.candidate_weight[1].any()
     promoted = Sigma(layer)
     assert promoted.op.rows[0] == 2
     assert promoted.op.weights.size(1) == K
     assert promoted.op.forward(torch.ones(32, 1, 2))[0].gt(0).all()
+
+
+def test_wide_stable_active_candidate_graduates_on_second_read_only():
+    from SigmaPi4 import SparseSigma4
+    from SparseGraph import reserve, adopt, K
+    width = 8709
+    layer = SparseSigma4(width, 4, 2, n_candidates=2)
+    layer.negation.scale = 0.
+    layer.seat_candidates(0, 0)
+    layer.full_start = 0
+    reserve(layer, 2, 2)
+    with torch.no_grad():
+        layer.candidate_weight.fill_(1.e-5)
+        layer.candidate_against.zero_()
+        layer.candidate_weight[0, :K] = torch.linspace(.02, .1, K)
+    for observation in range(2):
+        bank = Sigma(layer)
+        bank.op.record_sample(torch.zeros(width, 1), torch.tensor([[0.], [0.], [1.], [0.]]))
+        with accelerator_rules(), HostReads() as census:
+            adopt([bank], .01)
+        census.assert_boundary()
+        if not observation:
+            assert not layer.rf_live.any()
+            assert layer.rf_stability.tolist() == [1, 0]
+            assert layer.candidate_weight[0].count_nonzero() == K
+            previous = layer.candidate_weight[0].clone()
+    assert layer.rf_live.tolist() == [True, False]
+    assert torch.equal(layer.rf_indices[0].sort().values, torch.arange(K))
+    assert layer.rf_weights[0].gt(0).all()
+    assert not torch.equal(previous, layer.candidate_weight[0])
+    assert layer.candidate_weight[1].count_nonzero() == width
+    promoted = Sigma(layer)
+    assert promoted.op.rows[0] == 2
+    assert promoted.op.weights.size(1) == K
+    assert promoted.op.forward(torch.ones(width, 1, 2))[0].gt(0).all()
 
 
 def test_window_sigma_matches_full_read_and_inverse_with_shared_delay():
@@ -885,3 +920,21 @@ def test_empty_bank_fast_path_preserves_candidate_support_and_receipts():
     assert fast[0][2, 0].eq(1).all()
     assert not fast[0][2, 1].any() and not fast[0][3].any()
     assert not fast[0][:2].any() and not fast[2][:2].any()
+
+
+def test_background_and_changed_candidates_need_two_matching_active_reads():
+    from types import SimpleNamespace
+    from SparseGraph import K, narrow_pool
+    state = SimpleNamespace(rf_previous=torch.full((1, K), -1), rf_stability=torch.zeros(1, dtype=torch.long))
+    weight = torch.full((1, 200), 1. / (256 * 200))
+    active = torch.ones(1, dtype=torch.bool)
+    def observe(mask):
+        return narrow_pool(state, weight, mask, .01)[-1].item()
+    assert not observe(active) and not state.rf_stability.any()
+    weight[0, :K] = .25
+    assert not observe(active)
+    weight[0, 0], weight[0, K] = 0., .5
+    assert not observe(active)
+    assert not observe(~active) and state.rf_stability.item() == 1
+    weight[0, 1] = .75
+    assert observe(active) and state.rf_stability.item() == 2

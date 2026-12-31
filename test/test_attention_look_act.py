@@ -31,7 +31,7 @@ import Legacy  # noqa: E402
 from Legacy import motor_project_concepts  # noqa: E402
 from MotorCortex import MotorNetwork, empty_canvas  # noqa: E402
 from Proprioception import (  # noqa: E402
-    SEATS, SPARE, adopt_checkpoint, adopt_inputs, last_round, last_stroke, rows as record_rows, seated,
+    SEATS, adopt_checkpoint, adopt_inputs, last_round, rows as record_rows, seated,
     width as record_width)
 from LookNetwork import LookNetwork, SharedEncoding  # noqa: E402
 from architecture import POINT_WIRES, WHERE_WIRES  # noqa: E402
@@ -96,11 +96,11 @@ def _tree(words=1):
     return state
 
 
-def _record(rounds, **carried):
+def _record(rounds):
     """Proprioception's record as the round after ``rounds`` finds it,
-    with what is ``carried`` of the last stroke."""
+    including the clock and loop flags."""
     return last_round(rounds, words_left=torch.tensor([True, False]), unit_pending=torch.tensor([False, True]),
-                      motor_room=torch.ones(B, dtype=torch.bool), now=ModelState(Clock()).when_code.cpu(), **carried)
+                      now=ModelState(Clock()).when_code.cpu())
 
 
 def _places(addresses=16):
@@ -252,7 +252,7 @@ def test_6_attention_decides_on_the_rounds_encoding_alone_and_the_pump_asks_no_l
             # The encoding is of the cognitive state and the tree, without the percepts.
             state, tree = args
             assert isinstance(state, CognitiveState) and tree is not None
-            assert kwargs['include_percepts'] is False and set(kwargs) == {'include_percepts', 'leaf'}
+            assert kwargs['include_percepts'] is False and set(kwargs) == {'include_percepts', 'leaf', 'temporal'}
             assert made is encoded and read is encoded and out.encoded is encoded and hidden is seen
             assert not bool(encoded.percepts.any())
             assert not hasattr(out, 'percepts')
@@ -284,13 +284,7 @@ def test_8_the_request_is_formed_only_for_the_rows_that_look():
     torch.testing.assert_close(again, request, rtol=0, atol=0)
 
 
-def test_10_act_reads_its_last_stroke_only_on_proprioceptions_rows(monkeypatch):
-    """``act`` reads the place of its own last stroke on proprioception's
-    rows and by no other way: equal records give equal strokes; a record
-    that differs on the ``stroke`` rows alone changes the stroke through
-    the products seated on those rows, and cannot once their memberships
-    of the rows are closed. The place the path attended is no row of the
-    record."""
+def test_act_has_no_private_stroke_feedback(monkeypatch):
     from SentenceAttends import Attends, LookInputs
     _settings(monkeypatch)
     net = _networks()
@@ -312,34 +306,8 @@ def test_10_act_reads_its_last_stroke_only_on_proprioceptions_rows(monkeypatch):
     rounds = ComposeRounds.empty(torch.zeros(B, D), 4, MENU)
     registry, place = _places(), record_rows(MENU)
     here, there = torch.tensor([[0, 3], [4, 9]]), torch.tensor([[5, 8], [1, 2]])
-    strokes = torch.rand(B, WHERE_WIRES), torch.rand(B, WHERE_WIRES)
-
-    def handed(**carried):
-        record = _record(rounds, **carried)
-        return record, encoded._replace(proprio=seated(record)[..., 0])
-
-    (at_here, one), (at_there, other) = (handed(stroke=stroke) for stroke in strokes)
-    differs = (at_here != at_there).any(0)
-    assert bool(differs[place['stroke']].any()) and not bool(differs[:place['stroke'].start].any())
-    assert not bool(differs[place['stroke'].stop:].any())
-    canvas = _canvas()
-    # Equal records give equal strokes.
-    for first, again in zip(_stroke(net, state, one, canvas),
-                            _stroke(net, state, handed(stroke=strokes[0])[1], canvas)):
-        assert torch.equal(first, again)
-    # Products are seated on the ``stroke`` rows: the place moves the stroke.
-    on_stroke = (motor.seat >= place['stroke'].start) & (motor.seat < place['stroke'].stop)
-    assert bool(on_stroke.any()) and bool(differs[motor.seat[on_stroke]].any())
-    assert not torch.equal(_stroke(net, state, one, canvas)[0], _stroke(net, state, other, canvas)[0])
-    # With those products' memberships of their rows closed it cannot.
-    held = motor.pi.detach().clone()
-    with torch.no_grad():
-        motor.pi[..., 1].masked_fill_(on_stroke, -torch.inf)
-    for first, second in zip(_stroke(net, state, one, canvas), _stroke(net, state, other, canvas)):
-        assert torch.equal(first, second)
-    with torch.no_grad():
-        motor.pi.copy_(held)
-
+    one = encoded._replace(proprio=seated(_record(rounds))[..., 0])
+    assert 'stroke' not in place
     # The loop's ``act`` hands the network the round's encoding and no
     # place beside it: with one encoding, the place the path carries
     # changes nothing.
@@ -375,44 +343,19 @@ def test_10_act_reads_its_last_stroke_only_on_proprioceptions_rows(monkeypatch):
         assert torch.equal(mine, yours)
     assert seen[0]['encoded'] is one and set(seen[0]) <= {'encoded', 'count', 'capacity', 'text_grid'}
     assert first[3].tolist() == [1, 0]
-    # The stroke's own place is held with it, and the next record gives it
-    # on the ``stroke`` rows, where the next stroke reads it.
-    assert torch.equal(last_stroke(first)[0], first[2][0, 0]) and not bool(last_stroke(first)[1].any())
-    assert last_stroke(first).shape == (B, WHERE_WIRES) and bool(last_stroke(first)[0].any())
-    bare, start = handed()
-    after, next_round = handed(stroke=last_stroke(first))
-    torch.testing.assert_close(after[:, place['stroke']], last_stroke(first).clamp(0, 1))
-    assert not bool((after != bare)[:, :place['stroke'].start].any())
-    # On one canvas, at one cursor, only the recorded stroke differs.
-    second, unrecorded = (painted(here[:, None], first, encoded) for encoded in (next_round, start))
-    assert second[3].tolist() == unrecorded[3].tolist() == [2, 0]
-    assert not torch.equal(second[2][0, 1], unrecorded[2][0, 1])
+    assert first[2][0, 0].any()
 
 
-def test_the_record_holds_the_carried_state_on_rows_of_its_own():
-    """The place of the last stroke and the fill of the canvas are rows of
-    the record after the now, detached and in 0 to 1, and reach all three
-    networks on ``Encoded.proprio``. The rows on either side of the stroke
-    are silent."""
+def test_record_ends_at_clock():
     net = _networks()
     rounds = ComposeRounds.empty(torch.zeros(B, D), 4, MENU)
     place = record_rows(MENU)
-    assert set(place) == {'operators', 'did_not_run', 'words_left', 'unit_pending', 'motor_room',
-                          'now', 'stroke', 'motor_fill'}
-    assert place['stroke'].start == place['now'].stop + WHERE_WIRES
-    assert place['stroke'].stop - place['stroke'].start == WHERE_WIRES
-    assert place['motor_fill'] == place['stroke'].stop + SPARE
-    assert record_width(MENU) == place['motor_fill'] + 1
-    stroke = (2 * torch.rand(B, WHERE_WIRES) - .5).requires_grad_()
-    bare = _record(rounds)
-    assert bare.shape == (B, record_width(MENU)) and not bool(bare[:, place['now'].stop:].any())
-    fill = torch.tensor([[0.], [.25]])
-    record = _record(rounds, stroke=stroke, motor_fill=fill)
-    assert torch.equal(record[:, place['motor_fill']], fill[:, 0])
+    assert set(place) == {'operators', 'did_not_run', 'words_left', 'unit_pending', 'now'}
+    assert record_width(MENU) == place['now'].stop
+    record = _record(rounds)
+    record[:, 0] = 1.  # An observed operator, read by the first sparse product.
+    bare = torch.zeros_like(record)
     assert not record.requires_grad and float(record.min()) >= 0 and float(record.max()) <= 1
-    assert torch.equal(record[:, :place['stroke'].start], bare[:, :place['stroke'].start])
-    assert torch.equal(record[:, place['stroke']], stroke.detach().clamp(0, 1))
-    assert not bool(record[:, place['stroke'].stop:place['motor_fill']].any())
     # Each network reads the rows through its own projection of the shared encoding.
     state, tree = _state(), _tree()
     rows = seated(record)
@@ -536,13 +479,11 @@ def test_a_checkpoint_from_before_the_fold_loads_onto_proprioceptions_rows(monke
         assert torch.equal(new[:, :kept], old[:, :kept]) and not bool(new[:, old_seats - own:].any())
     look = state['inputSpace.look_network.proprio_proj.weight']
     # The weights on the place of the last look go: it is no row any more.
-    assert not bool(look[:, place['now'].stop:place['stroke'].start].any())
+    assert not bool(look[:, place['now'].stop:].any())
     # The now was a column of the record already: the two weights on it add.
     torch.testing.assert_close(
         look[:, place['now']], saved['inputSpace.look_network.proprio_proj.weight'][:, place['now']]
         + saved['inputSpace.look_network.state_weight'][:, WHERE_WIRES:])
-    torch.testing.assert_close(state['outputSpace.motor_network.proprio_proj.weight'][:, place['stroke']],
-                               saved['outputSpace.motor_network.stroke_proj.weight'])
     # Conversion of the old record predates the sparse motor. The old
     # trunk has no equivalent products, so loading must leave those intact.
     first = {name: value.detach().clone() for name, value in net.act.sparse.state_dict().items()}
@@ -648,3 +589,18 @@ def test_a_critic_saved_with_attentions_percepts_drops_their_columns():
     assert torch.equal(state['a.critic.cost_pi'], torch.cat((pi[..., :width], pi[..., width + own:]), -1))
     net._drop_percepts(state, 'a.')
     assert state['a.critic.cost_pi'].shape[-1] == inputs
+
+def test_pre_retirement_checkpoint_moves_clock_and_drops_canvas_columns():
+    now = record_rows(MENU)['now']
+    old = torch.arange(SEATS).float()[None]
+    state = {'attention.network.proprio_proj.weight': old,
+             'z.candidate_weight': old, 'z.rf_weights': torch.ones(1, 3),
+             'z.rf_indices': torch.tensor([[now.start, now.start+1, now.stop+1]])}
+    adopt_checkpoint(state, MENU)
+    assert adopt_inputs(state, 'z.', SEATS, 0, record_start=0, operators=MENU)
+    for key in ('z.candidate_weight', 'attention.network.proprio_proj.weight'):
+        assert torch.equal(state[key][:, now], old[:, now.start+1:now.stop+1])
+        assert not state[key][:, now.stop:now.stop+3].any()
+        assert torch.equal(state[key][:, -32:], old[:, -32:])
+    assert state['z.rf_indices'].tolist() == [[-1, now.start, -1]]
+    assert state['z.rf_weights'].tolist() == [[0., 1., 0.]]

@@ -812,23 +812,29 @@ class Pi:
 
 @torch.no_grad()
 def narrow_pool(layer, weights, active, shrink):
-    """Soft threshold the tail. Require two active observations of the same support."""
+    """Project separated edges onto K slots, then confirm support on a second active read."""
     width = min(K, weights.size(1))
-    keep = weights.abs().topk(width, 1).indices
-    penalty = shrink * weights.abs().amax(1, keepdim=True)
-    shrunk = weights.sign() * (weights.abs() - penalty).relu()
-    shrunk.scatter_(1, keep, weights.gather(1, keep))
-    values = shrunk.gather(1, keep)
+    magnitude = weights.abs()
+    top, keep = magnitude.topk(width, 1)
+    # A wide tail need never reach exact zero under repeated local updates.
+    # Measure contrast against the background outside K, then project only
+    # separated rows. A flat initialization supplies no evidence.
+    tail = (magnitude.sum(1, keepdim=True) - top.sum(1, keepdim=True)).clamp_min(0)
+    floor = tail / max(1, weights.size(1) - width)
+    threshold = floor + shrink * top[:, :1]
+    values = weights.gather(1, keep).masked_fill(top <= threshold, 0.)
+    ready = active & values.ne(0).any(1)
+    projected = torch.zeros_like(weights).scatter_(1, keep, values)
+    shrunk = torch.where(ready[:, None], projected, weights)
     indices = keep.masked_fill(values == 0, -1)
     indices = F.pad(indices, (0, K-width), value=-1)
     values = F.pad(values, (0, K-width))
-    count = shrunk.ne(0).sum(1)
     stable = indices.sort(1).values
     same = (layer.rf_previous == stable).all(1)
-    ready = active & (count > 0) & (count <= K)
-    layer.rf_stability.copy_(torch.where(ready, (1 + layer.rf_stability * same).clamp_max(2), 0))
-    layer.rf_previous.copy_(stable)
-    return shrunk, indices, values, layer.rf_stability >= 2
+    streak = torch.where(ready, (1 + layer.rf_stability * same).clamp_max(2), 0)
+    layer.rf_stability.copy_(torch.where(active, streak, layer.rf_stability))
+    layer.rf_previous.copy_(torch.where(active[:, None], stable, layer.rf_previous))
+    return shrunk, indices, values, ready & (streak >= 2)
 
 
 def _source_mask(layer, w):
@@ -904,6 +910,15 @@ def adopt(banks, shrink, *, updates=None):
                 w = w.clamp_min(0)
             if hasattr(layer, 'source_range'):
                 w = w * _source_mask(layer, w)
+        if updates is not None and hasattr(layer, '_local_s'):
+            # A low-rank update materializes every background coefficient
+            # again. Decay the regenerated tail relative to surviving
+            # edges before comparing the next independently ranked support.
+            held = layer.rf_previous
+            mask = torch.zeros_like(w, dtype=torch.long).scatter_add_(
+                1, held.clamp_min(0), (held >= 0).long()).bool()
+            testing = (layer.rf_stability > 0) & active
+            w = torch.where(testing[:, None] & ~mask, w * shrink, w)
         plans.append(narrow_pool(layer, w, active, shrink))
     eligible = torch.stack([p[-1] for p in plans]).all(0)
     free = promotion_room(first.rf_live, first.n_candidates)

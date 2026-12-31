@@ -405,14 +405,13 @@ def test_kept_verbal_output_trains_the_motor_network_from_live_cognition(tmp_pat
         # The legacy operator replay needs a destination as well as act.
         if not summit:
             import GraphPump
-            from architecture import WHERE_WIRES
+            from MotorCortex import stamp
             issue = GraphPump.motor_intent
             def located(reader, inputs, *args, **kwargs):
                 state = inputs.state
                 bank = state.focus_bank.clone()
                 ideas, _ = state.unpack_point(bank)
-                end = model.symbolSpace.ltm_store.when_start
-                ideas[..., end-WHERE_WIRES:end] = model.where_registry.encode('motor', torch.tensor([0]))
+                ideas.copy_(stamp(model._concept_owner(), ideas, model.where_registry.encode('motor', torch.tensor([0]))))
                 return issue(reader, inputs._replace(state=state._replace(focus_bank=bank)), *args, **kwargs)
             monkeypatch.setattr(GraphPump, 'motor_intent', located)
         with torch.no_grad():

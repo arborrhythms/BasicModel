@@ -1504,11 +1504,13 @@ class Attends:
                 B_init, columns, s.motor_network.query_width, like, self.model.where_registry, intensity=spatial))
         motor_read = motor_geometry = None
         if s.has_act and buffer.painted is not None:
-            from MotorCortex import receptors
+            from MotorCortex import receptors, receivers
             points, power, stamps, cursor = buffer.painted
             motor_read = receptors(s.owner, stamps[0], s.motor_native, self.model.where_registry,
                                    intensity=spatial)
-            motor_geometry = (s.motor_basis, s.motor_chart, motor_read)
+            s.receivers = receivers(s.owner, s.motor_basis)
+            forms = s.receivers[0]
+            motor_geometry = (forms, forms.float().square().sum(-1, keepdim=True), motor_read)
             # Power and its memoized Pi seat share the existing canvas port.
             buffer = buffer._replace(painted=(points, F.pad(power.float(), (0, 1)), stamps, cursor))
         bind_links = getattr(s.owner, 'bind_links', None)
@@ -1956,7 +1958,7 @@ class Attends:
             if 'activate' in enabled_tree:
                 tau, available = cognition.nearest(leaf.codes)
                 if control.composition_enabled and previous_stm is not None:
-                    from MotorDescent import linked_operands
+                    from GraphPump import linked_operands
                     links = linked_operands(cognition, previous_stm)[1]
                     next_slot = torch.where(links[:, 0] >= 0, links[:, 0], links[:, 1])
                     tau = torch.where(next_slot >= 0, next_slot, tau)
@@ -3248,13 +3250,25 @@ class Attends:
             if self._packed_temporal is not None:
                 self._packed_temporal = self._packed_temporal.bind(points, response)
         if has_act:
-            from MotorDescent import basis
+            from Salience import basis
             s = self._walk_state
             native = {}
             s.motor_basis, norms, orders = basis(owner, codebook_w, points, native_rows=native)
             s.motor_chart = torch.stack((norms, orders.to(norms)), 1)
             s.motor_native = native
-            s.motor_when_start = model.symbolSpace.ltm_store.when_start
+            heads = getattr(s.attention_network, 'downward', None)
+            if getattr(heads, 'exploring', False):
+                from MotorCortex import stamp
+                # Sample admitted lexical units and intensity atoms. The
+                # spelling components remain available to the M1 decoder.
+                basic = owner.basic_percepts
+                vocabulary_rows = sorted(set(basic.runs) | set(basic.words.values()) |
+                                         {r for r in basic.sensory_rows() if basic.is_value(r)})
+                targets = points[vocabulary_rows] if vocabulary_rows else points
+                stamps = model.where_registry.motor_grid(max(1, len(targets)), intensity=bool(
+                    model.inputSpace.scene_shape or model.answers_intensity))
+                heads.exploration_points = stamp(owner, targets, stamps[torch.arange(
+                    len(targets), device=points.device) % len(stamps)])
         if (bank.image_offset is not None and stream_plan is not None and stream_window is None
                 and not torch.is_grad_enabled() and model.no_backprop
                 and getattr(model.environment.packet, 'mlx_scan', None) is not None):
@@ -3595,8 +3609,8 @@ class Attends:
             # Select from the very same emitted points used for perception.
             points = highlight[-2].view(len(hidden), net.downward.heads, -1)
             idea, level = inputs.state.unpack_point(points)
-            selected = net.downward.motor_point(idea * 2. - 1., level * max(1, net.downward.orders - 1))
-            drive = selected[3] * has_motor_room * s.has_act
+            selected = (idea * 2. - 1., level * max(1, net.downward.orders - 1))
+            drive = selected[0].abs().amax((1, 2)) * has_motor_room * s.has_act
             if len(options['pipeline']) == 3:
                 options['pipeline'] += (False, None)
             options['pipeline'] += (drive,)

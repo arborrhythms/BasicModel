@@ -5,13 +5,32 @@ from architecture import WHERE_WIRES
 
 
 class EntryRead:
+    @property
+    def time(self):
+        """Reconstruct the source times at the same boundary as entry_time."""
+        return self.slots[:, :0] if self.when_start is None else self.slots[:, self.when_start:self.when_start+4]
+
+    def place_match(self, where, batch):
+        """Encode a perceptual cue once and compare complete stored ideas."""
+        from GraphPump import located_value
+        w = torch.as_tensor(where, device=self.slots.device, dtype=self.slots.dtype)
+        if w.ndim == 1:
+            w = w[None]
+        if w.ndim != 2 or w.size(1) != WHERE_WIRES or len(w) not in (1, batch):
+            raise ValueError(f'query address band requires {WHERE_WIRES} native coordinates')
+        cue = located_value(w.new_zeros(len(w), 0), w, w.new_zeros(len(w), 4),
+                            self.when_start, self.slots.size(1))
+        mass = cue.square().sum(1, keepdim=True)
+        overlap = cue @ self.slots[:len(self)].T
+        return torch.where(mass > 0, (overlap / mass.clamp_min(1.e-12)).clamp(0., 1.), 1.)
+
     def entry_time(self, index):
         """The four time wires of a row as the idea holds them, for a
         seat's own time column in STM. They are no stamp of the write and
         no age is made of them."""
         if isinstance(index, tuple) or self.when_start is None:
             return self.slots.new_zeros(4)
-        return self.slots[int(index), self.when_start:self.when_start+4]
+        return self.time[int(index)]
 
     @torch.no_grad()
     def cued_rows(self, cue, *, references=(), retrieved=(), max_candidates=None,

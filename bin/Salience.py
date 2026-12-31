@@ -870,3 +870,62 @@ def salience(owner, bank, request, *, field=None, previous=None, intension=None,
         )
     events = occ_state.mean(-1)
     return SalienceMap(events, state=occ_state, row_lanes=row_lanes, where_when=band)
+
+
+def basis(owner, bank, forms=None, *, native_rows=None):
+    """Stage the tied read-only concept geometry once per brick."""
+    if forms is not None:
+        # Before a form has a name its native point is already order zero.
+        # Give these points a temporary coordinate in the *unused* part
+        # of the physical bottom field. Never shadow a keyed graph row or
+        # publish a concept, and use the same basis on the return trip.
+        store = owner._concept_allocator.layer(0)
+        occupied = set(store._tensor_row_keys)
+        occupied.update(owner._concept_allocator.brought.values())
+        free = (row for row in range(owner.order_zero.nOutput) if row not in occupied)
+        basic = getattr(owner, 'basic_percepts', None)
+        brought = owner._concept_allocator.brought
+        unnamed = (row for row in range(len(forms)) if row not in brought
+                   and (basic is None or not basic.dorsal(row)))
+        pairs = list(zip(free, unnamed))
+        if native_rows is not None:
+            native_rows.update((seat, row) for row, seat in brought.items()
+                               if seat < owner.order_zero.nOutput and not basic.dorsal(row))
+            native_rows.update(pairs)
+        if pairs:
+            seats, native = torch.tensor(pairs, device=bank.device).T
+            bank = bank.index_copy(0, seats, forms[native].to(bank))
+    norms = bank.float().square().sum(-1)
+    ends = torch.tensor(owner._order_caps(), device=bank.device).cumsum(0)
+    orders = (torch.arange(len(bank), device=bank.device)[:, None] >= ends).sum(1)
+    return bank, norms, orders
+
+
+def route(tick):
+    """Seat ordered requests in the same physical field as the world prediction."""
+    sequence = tick.motor
+    s = tick.reader._walk_state
+    bank = s.motor_basis
+    codes = sequence.codes
+    norms, orders = (s.motor_chart.unbind(1) if hasattr(s, 'motor_chart')
+                     else (s.motor_norms, s.motor_orders))
+    with torch.autocast(bank.device.type, enabled=False):
+        unit = torch.nn.functional.normalize(codes.float(), dim=-1)
+        scores = (unit @ bank.float().T) * norms.clamp_min(1.e-12).rsqrt()
+    req_order = (sequence.orders + 0.5).long()[..., None]
+    same_order = req_order == orders
+    occupied = norms > 0
+    has_same = (same_order & occupied).any(-1, keepdim=True)
+    order_match = torch.where(has_same, same_order, orders <= req_order)
+    # An exact whole-code witness determines its own order even when
+    # the attention head supplied a higher, estimated order.
+    exact = scores >= 1. - 1.e-5
+    allowed = (order_match | exact) & occupied
+    rows = scores.masked_fill(~allowed, -torch.inf).argmax(-1)
+    valid = sequence.valid & allowed.gather(2, rows[..., None]).squeeze(-1)
+    strength = scores.gather(2, rows[..., None]).squeeze(-1)
+    drive = torch.where(valid, strength.clamp(0., 1.), 0.)
+    requests = torch.stack((drive, torch.zeros_like(drive)), -1)
+    source = tick.source.new_zeros(len(bank), *requests.shape)
+    routed = source.scatter(0, rows[None, ..., None].expand_as(requests[None]), requests[None].to(source))
+    return routed, rows, valid

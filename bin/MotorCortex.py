@@ -1,13 +1,13 @@
 """The motor canvas and the network that issues stroke intent.
 
-Summit selects a motor point and pressure. At the end of graph descent
-each accepted order-zero point paints a stroke. The last stroke reaches
-the next ascent through proprioception. The complete canvas is decoded
+The shared descent ends at stamped columns. Their values and power
+ascend through order zero on the next pump. The canvas is decoded
 and credited at sentence close.
 """
 
 from __future__ import annotations
 
+from typing import NamedTuple
 import math
 import weakref
 
@@ -71,6 +71,134 @@ def write(canvas, junctions, reading=None):
     return (points, power, places, count + (accepted & ~found).long()), feedback
 
 
+class Strokes(NamedTuple):
+    values: torch.Tensor
+    valid: torch.Tensor
+    where: torch.Tensor
+    gain: torch.Tensor
+    pressure: torch.Tensor
+    query: torch.Tensor
+    displacement: torch.Tensor
+    head: torch.Tensor | None = None
+    point: torch.Tensor | None = None
+
+
+def address(owner, points):
+    """Inverse of located_value at the receiving boundary."""
+    end = address_start(owner)
+    if end is None or end < WHERE_WIRES:
+        return points.new_zeros(*points.shape[:-1], WHERE_WIRES)
+    return points[..., end-WHERE_WIRES:end]
+
+
+def stamp(owner, points, wires):
+    """Encode supervised and exploration targets at perceptual entry."""
+    target = points.clone()
+    address(owner, target).copy_(wires)
+    return target
+
+
+def receivers(owner, bank):
+    """Stage order-zero content and dorsal responses at the receiving boundary.
+
+    A sparse binding can include a place and several content edges. Recover
+    the strongest positive place independently so content mass cannot scale
+    the phase of the address. The form itself comes from the tied codebook.
+    """
+    sigma = owner.order_zero
+    points = bank[:sigma.nOutput]
+    forms = content(points, address_start(owner))
+    places = address(owner, points).clone()
+    basic = owner.basic_percepts
+    if getattr(sigma, 'rf_capacity', 0) and len(basic.place_rows):
+        ids = sigma.rf_indices
+        native = ids.remainder(basic.capacity)
+        dorsal = torch.tensor(list(basic.place_rows), dtype=torch.long, device=ids.device)
+        is_place = torch.zeros(basic.capacity, dtype=torch.bool, device=ids.device)
+        is_place.index_fill_(0, dorsal, True)
+        allowed = (ids >= 0) & (ids < basic.capacity) & is_place[native]
+        strength, edge = sigma.rf_weights.masked_fill(~allowed, 0.).max(1)
+        source = native.gather(1, edge[:, None]).squeeze(1)
+        wires = basic.place_code(source.masked_fill(strength <= 0, 0), WHERE_WIRES)
+        seats = slice(sigma.rf_start, sigma.rf_start + sigma.rf_capacity)
+        use = sigma.rf_live & (strength > 0)
+        places[seats] = torch.where(use[:, None], wires.to(places), places[seats])
+    return forms, places, forms.any(-1), places.any(-1)
+
+
+def reconstruct(tick, world, down, rows, valid):
+    """Resolve independent readings at the physical sensorimotor boundary."""
+    from Memory import ParseFrontier as C
+    from Salience import illuminate_motor
+    sequence = tick.motor
+    intent = sequence.intent
+    s = tick.reader._walk_state
+    owner = s.owner
+    registry = tick.reader.model.where_registry
+    n = min(owner.order_zero.nOutput, len(s.motor_basis))
+    bottom = down[:n, ..., 0].permute(1, 2, 0).clamp(0., 1.)
+    # One inverse can return the two poles on different order-zero rows.
+    # Preserve the column of a directly located terminal (or resident
+    # clause), otherwise resolve its dorsal constituent from the graph.
+    chart = getattr(s, 'receivers', None)
+    forms, places, named, placed = receivers(owner, s.motor_basis) if chart is None else chart
+    power, response = (bottom * named).max(-1)
+    location, dorsal = (bottom * placed).max(-1)
+    valid = valid & (power > 0)
+    heads = intent.focus
+    paired = rows.size(1) > heads.size(1)
+    if paired:
+        heads = torch.cat((heads[:, :1], heads), 1)
+    terminal = rows < n
+    direct = address(owner, heads)
+    explicit = terminal & direct.any(-1)
+    wires = torch.where(explicit[..., None], direct,
+                        torch.where((location > 0)[..., None], places[dorsal], 0.))
+    located = wires.any(-1)
+    if intent.where is not None:
+        wires = torch.where(located[..., None], wires, intent.where[:, None])
+    from architecture import AXIS_WIRES
+    x = registry.encoding.decode_index(wires[..., :AXIS_WIRES].float())
+    motor = (x < 0) & wires.any(-1)
+    sensory = valid & located & (x > 0)
+    request = torch.where(sensory[None, ..., None], down, 0.).amax(2, keepdim=True)
+    world = torch.where(sensory.any(1)[None, :, None, None], request, world)
+    values = forms[response]
+    strength = torch.where(terminal, content(heads, address_start(owner)).abs().amax(-1),
+                           values.abs().amax(-1)).clamp_max(1.)
+    valid = valid & motor & (strength > 0)
+    # Select one issuing head after reconstruction. Keep both terminals
+    # together when the primary head unfolded a resident clause.
+    if rows.size(1) == 1:
+        return world, Strokes(values, valid, wires, power * strength * intent.gain[:, None],
+                              intent.pressure, intent.query, intent.displacement,
+                              torch.zeros_like(rows[:, 0]), intent.focus[:, 0])
+    drive = power * valid * strength
+    grid = tick.buffer.painted[2]
+    if paired:
+        drive = torch.cat((drive[:, :2].amax(1, keepdim=True), drive[:, 2:]), 1)
+    head = drive.argmax(1)
+    first = head + (head > 0).long() if paired else head
+    where = C.gather(wires, first)
+    at = first[:, None]
+    if paired:
+        _, start = illuminate_motor(grid, where)
+        following = start + valid[:, 0].long()
+        next_place = C.gather(grid, following.clamp_max(grid.size(1)-1))
+        where = torch.stack((where, next_place), 1)
+        at = torch.stack((first, torch.ones_like(first)), 1)
+    else:
+        where = where[:, None]
+    accepted = valid.gather(1, at)
+    if paired:
+        accepted = torch.stack((accepted[:, 0], accepted[:, 1] & (head == 0) &
+                                (following < grid.size(1))), 1)
+    gain = (power * strength).gather(1, at) * intent.gain[:, None]
+    values = values.gather(1, at[..., None].expand(-1, -1, values.size(-1)))
+    return world, Strokes(values, accepted, where, gain, intent.pressure, intent.query,
+                          intent.displacement, head, C.gather(intent.focus, head))
+
+
 def content(points, when_start):
     """Erase the two address bands at the M1 boundary, retaining signed content."""
     if when_start is None or when_start < WHERE_WIRES:
@@ -120,7 +248,7 @@ def match_points(values, bank, *, when_start=None):
     """Resolve whole vectors only at the output/credit boundary."""
     values, bank = content(values, when_start), content(bank, when_start)
     with torch.autocast(values.device.type, enabled=False):
-        scores = 2 * (values.float() @ bank.float().T) - bank.float().square().sum(-1)
+        scores = F.normalize(values.float(), dim=-1) @ F.normalize(bank.float(), dim=-1).T
         return scores.masked_fill(~bank.any(-1), -torch.inf).argmax(-1)
 
 
@@ -141,7 +269,7 @@ def read_columns(points, columns, basis, chart, receptors):
     norms = chart[:n, 0]
     eligible = (receptors[:n, 1] > 0) & (norms > 0)
     with torch.autocast(points.device.type, enabled=False):
-        scores = 2 * (points.float() @ basis[:n].float().T) - norms
+        scores = (points.float() @ basis[:n].float().T) * norms.clamp_min(1.e-12).rsqrt()
         return scores.masked_fill(~eligible, -torch.inf).argmax(-1)
 
 

@@ -213,7 +213,7 @@ Order zero is an **event space**. The shared mux supplies a **common sense** acr
 
 - **Text** arrives as bytes. The learned cut and ordered chunk links supply the units used for perception and orthographic reconstruction (§2.1.1).
 - **Intensity** carries graded magnitudes such as brightness or numeric quantities, strictly in $[0, 1]$.
-- **Proprioception** supplies internal operator and loop state to the next Ascent through order-zero inputs ([`Proprioception.py`](../bin/Proprioception.py)): the drawn operation, loop progress (`did_not_run`, `words_left`, `unit_pending`), clock (`now`), and the 16 latch rows (`LATCH_ROWS`). Motor-canvas feedback (`stroke`, `motor_fill`, `motor_room`) is not duplicated in proprioception; written strokes ascend directly from [`MotorCortex.py`](../bin/MotorCortex.py). Latches survive idle rounds and clear on reset or sentence rollover.
+- **Proprioception** supplies internal operator and loop state to the next Ascent through order-zero inputs ([`Proprioception.py`](../bin/Proprioception.py)): the drawn operation, loop progress (`did_not_run`, `words_left`, `unit_pending`), clock (`now`), and the 16 latch rows (`LATCH_ROWS`). The Summit record uses $H(D+1)+4$ wires for the current heads and four scalars. Motor-canvas feedback (`stroke`, `motor_fill`, `motor_room`) is not duplicated in proprioception; written strokes ascend directly from [`MotorCortex.py`](../bin/MotorCortex.py) through order-zero Σ. Latches survive idle rounds and clear on reset or sentence rollover.
 
 ##### 2.1.4.2 Outputs
 
@@ -238,27 +238,36 @@ keeps `.what` and `.where` in separate rows. Order-zero Σ binds them at the
 same column before pooling across columns. Motor evidence never replaces
 the sensory observations or their delayed readings.
 
-General top-down graph descent (`Salience.imagine`) projects undivided
-conceptual requests down the Σ/Π hierarchy to order zero across both
-cortices, demuxing `.what` and `.where` only at the bottom sensorimotor
-boundary. Order-zero illumination with decoded `x > 0` updates sensory
-expectation for the next encounter; illumination with `x < 0` writes
-Motor Cortex. The body and subjective stores at `x = 0` cannot paint.
+Summit applies the same signed clamp to every coordinate of each idea.
+Local teaching targets a complete located point on a labeled close and
+a silent point on a quiet turn. Exploration samples complete, pre-stamped
+points. Attention Cortex reads the conceptual graph, structural frontier
+occupancy and tail; the focus ring supplies no direct content to Cortex.
+
+Symbolic descent unrolls one resident clause, leaving nested links for
+later activation. Pushed, recalled and activated points survive the ring
+shift. Independent head readings and the world prediction descend together
+through Σ/Π (`Salience.imagine`), demuxing `.what` and `.where` only at
+the bottom sensorimotor boundary ([`MotorCortex.py`](../bin/MotorCortex.py)).
+Only the receiving boundary interprets the sign of `x`: decoded `x > 0`
+updates sensory expectation for the next encounter; decoded `x < 0`
+writes Motor Cortex. The body and subjective stores at `x = 0` cannot
+paint. Only world observations and predictions supply world credit.
 The bounded motor canvas opens with fixed pre-stamped motor addresses and
 zero power and content (`ignoto`). Spatial canvases sample the reflected
 field when it exceeds the available slots. Descent illuminates the nearest
-stamped motor slot; repeated strokes accumulate at that exact address by
-power-weighted average and ascend directly into order-zero Σ on the next
-round. Occupancy is determined by power at each slot. Reset clears
-evidence and keeps the stamps.
+stamped motor slot by squared wire distance; repeated strokes accumulate
+at that exact address by power-weighted average and ascend directly into
+order-zero Σ on the next round. Occupancy is determined by power at each
+slot. Reset clears evidence and keeps the stamps.
 
 At sentence close, [`MotorCortex.decode`](../bin/MotorCortex.py) projects
 the accumulated slot vectors onto `basic_percepts` (matching both text
 forms and non-uniform intensity modalities through the shared perceptual
 inventory, with all percepts and decoded outputs strictly in $[0, 1]$).
-This M1 readout uses **norm-invariant** (unit-normalized) `.what`-only
-matching so denser whole-word codes are not penalized against sparser
-single-letter codes. Dorsal `place_rows` and conjunctions of places are
+This M1 readout is a **cosine** (norm-invariant) match over `.what` only,
+so attenuation and code density cannot favor shorter single-letter forms
+over whole words. Dorsal `place_rows` and conjunctions of places are
 ineligible, and matching ignores `.where` and `.when` on both sides since
 the column already owns its placement and the stroke owns its timing.
 
@@ -476,6 +485,16 @@ $$
 
 An established sparse row has **at most eight** connected inputs. Candidates have a wider search domain until admission. Overlapping receptive fields can share a source. Where outgoing mass is unconstrained, use $u_j=\max(0,1-\sum_i|W_{ij}|)$ for the unused fraction. With optional activation-based placement, higher-order established kinds can each receive full support from the same symbol. Each candidate then has its own unit incoming budget for current symbols.
 
+At a learning break, `SparseGraph.narrow_pool` ranks absolute edge
+weights and estimates the background from the mean outside the first
+eight. A retained edge must exceed that background by more than
+`candidate_shrink` times the peak. The first active observation projects
+the separated support onto at most eight inputs. Admission requires the
+same nonempty sorted support on the next active observation. Inactive
+observations leave the streak alone. Paired Σ/Π rows graduate together.
+Graph and Attention nurseries publish only at the break. An admitted
+order-zero row contributes its weighted native form to the codebook.
+
 ##### 3.2.3.2 Reversible dividing neuron
 
 Each competition spans active rows and both poles for one observation. Let $y_i^p$ denote the nonnegative response before competition. At a percept or symbol boundary, set $m_i^p=y_i^p$. At a concept boundary, masked softmax uses $m_i^p=\exp(y_i^p)$ for $y_i^p>0$ and zero for silent entries. For an incoming reference mass $b_{\text{in}}>0$,
@@ -547,10 +566,11 @@ Summit reads one graph-only Attention Cortex for the following decisions.
    illumination is independent of the discrete choice. The menu retains
    the `look` and `act` positions for compatibility.
 3. **Motor intent.** An attention point descends as an undivided concept
-   through general graph descent (`Salience.imagine`). Only order-zero
-   illumination landing on [`MotorCortex`](../bin/MotorCortex.py) (`x < 0`)
-   at the bottom sensorimotor boundary commits a stroke. Local answer and
-   silence credit train the same Σ/Π weights and Cortex as operator TD(0).
+   through [general graph descent](../bin/GraphPump.py) (`Salience.imagine`).
+   Only order-zero illumination landing on [`MotorCortex`](../bin/MotorCortex.py)
+   (`x < 0`) at the bottom sensorimotor boundary commits a stroke. Local
+   answer and silence credit train the same Σ/Π weights and Cortex as
+   operator TD(0).
    There is no scheduled alternation between perception and action.
 
 <a id="cognitive-round-summary"></a>
@@ -564,12 +584,12 @@ A fresh sentence starts with an open look (`O = (1, 1)`, $\alpha_{\text{mind}} =
 | 1. Ascent | Sensory Cortex, Motor Cortex and proprioception → graph | Combine sensation (`x > 0`) with the prior sensory request, join powered motor slots (`x < 0`) via shared dorsal `.where` plus proprioception, and lift the encounter through Π and Σ into Attention Cortex. |
 | 2. Summit | Attention Cortex and memory → commands | Select $H$ undivided `(idea, order)` points and a legal grammar operation from graph-only Attention Cortex. Update the paired temporal state for active lanes. |
 | 3. Descent | SymbolSpace → ConceptualSpace → Sensory & Motor Cortices | Unroll one resident clause in SymbolSpace and reverse Σ/Π once in general descent to illuminate Sensory Cortex (`x > 0`) and Motor Cortex (`x < 0`), demuxing only at the bottom sensorimotor boundary. |
-| 4. Motor commit | Motor Cortex → OutputSpace | Accumulate illuminated `x < 0` pre-stamped motor slots by power-weighted average; at sentence close decode onto `basic_percepts` via norm-invariant `.what`-only matching. |
+| 4. Motor commit | Motor Cortex → OutputSpace | Accumulate illuminated `x < 0` pre-stamped motor slots by power-weighted average; at sentence close decode onto `basic_percepts` via cosine (norm-invariant) `.what`-only matching. |
 | 5. Feedback | Motor Cortex & round record → next Ascent | Written Motor Cortex columns persist into the next Ascent until lane reset; Proprioception carries operator, progress, clock and 16 latches. Seal completed outputs and reset only lanes that roll over. |
 
 The sensory request from round $t$ meets the observation at $t+1$.
 This one-round delay also applies to the `twoWayPump` schedule. The motor action belongs to
-the round that issued it. Its written Motor Cortex state and internal
+the round that issued it. Its written Motor Cortex columns and internal
 proprioceptive record reach the next Ascent. The separate percept delay can
 carry context between turns of a conversation.
 

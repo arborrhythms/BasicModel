@@ -182,3 +182,23 @@ def test_downward_neutral_products_do_not_amplify_roundoff():
                 updates.__setitem__, floor=1.)
     for update in updates.values():
         assert update.abs().max() == 2.**-15
+
+
+def test_summit_ports_confirm_learned_edges_above_a_dense_tail():
+    from SparseGraph import K
+    layer = ports(200, 16)
+    seats = layer.seats.clone()
+    support = torch.arange(200 - K, 200)
+    for observation in (1, 2):
+        proposed = torch.full_like(layer.candidate_weight, .001)
+        proposed[:, support] = torch.linspace(.1, .2, K) * observation
+        changes = {layer.candidate_weight: proposed}
+        layer.adopt(changes, .01)
+        assert torch.equal(layer.seats, seats)
+        for buffer, new in changes.items():
+            buffer.copy_(new)
+        if observation == 1:
+            assert torch.equal(layer.seats, seats) and layer.rf_stability.eq(1).all()
+            assert layer.candidate_weight.count_nonzero(dim=1).eq(K).all()
+    assert torch.equal(layer.rf_indices[seats].sort(1).values, support.expand(len(seats), -1))
+    assert torch.equal(layer.seats, seats + 1)

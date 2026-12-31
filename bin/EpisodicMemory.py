@@ -76,7 +76,10 @@ def stm_address(stm, row):
     top = int(ParseFrontier.at(state)[row])
     if top < 0:
         return {}
-    return dict(where=state[ParseFrontier.WHERE][row, top])
+    # ThoughtChunks deposits -1 for a thought without a perceptual place.
+    # It must not suppress a content recall with a negative location cue.
+    where = state[ParseFrontier.WHERE][row, top]
+    return dict(where=where) if bool((where > 0).any()) else {}
 
 
 def recall(store, cue, *, stream=0, max_records, work=None, references=(), excluded=(),
@@ -89,15 +92,7 @@ def recall(store, cue, *, stream=0, max_records, work=None, references=(), exclu
         # No store retains an episode: nothing is recalled.
         return dict(value=(),records_scanned=0,incomplete=())
     forest = field_forest(cue,stream) if isinstance(cue,ConceptualField) else cue
-    from architecture import WHERE_WIRES
-    bands = []
-    if store.when_start is not None and where is not None:
-        start, width = store.when_start - WHERE_WIRES, WHERE_WIRES
-        wanted = torch.as_tensor(where, device=store.slots.device, dtype=store.slots.dtype)
-        if wanted.shape != (width,):
-            raise ValueError(f'query address band requires {width} native coordinates')
-        if wanted.any():
-            bands.append((wanted, store.slots[:len(store), start:start + width]))
+    placed = store.when_start is not None and where is not None and bool(torch.as_tensor(where).any())
     if torch.is_tensor(cue) and len(store) and max_records > 0:
         scores, selected_t = store.recall_intension(
             cue, where=where, active_only=False)
@@ -121,7 +116,7 @@ def recall(store, cue, *, stream=0, max_records, work=None, references=(), exclu
             frames.append(dict(store.row(offset), index=offset, match=score_map[offset]))
         return dict(value=tuple(frames), records_scanned=len(frames), incomplete=tuple(incomplete))
     content = (not torch.is_tensor(forest)) and bool(forest) and store.episodic_capacity > 0
-    if not len(store) or not (content or bands) or max_records <= 0:
+    if not len(store) or not (content or placed) or max_records <= 0:
         return dict(value=(),records_scanned=0,incomplete=())
     # The window bounds the sparse product's working set. Every retained
     # row competes before any record is materialized or charged to work.
@@ -130,9 +125,8 @@ def recall(store, cue, *, stream=0, max_records, work=None, references=(), exclu
         for start in range(0, len(store), store.ltm_window):
             stop = min(start + store.ltm_window, len(store))
             scores[start:stop] = extend_matches(store, forest, start=start, stop=stop).values[:, 0]
-    for wanted, stored in bands:
-        distance = (stored - wanted.to(stored)).square().sum(-1)
-        scores = scores * torch.exp(-distance) * stored.ne(0).any(-1)
+    if placed:
+        scores = scores * store.place_match(where, 1)[0]
     if excluded:
         left = torch.tensor([row for row in excluded if 0 <= row < len(store)],
                             dtype=torch.long,device=scores.device)

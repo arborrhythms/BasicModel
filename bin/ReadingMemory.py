@@ -480,7 +480,7 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
         if getattr(chooser, 'use_proprioception', False):
             still = torch.zeros_like(can)
             rows = record(torch.zeros_like(scores, dtype=torch.bool), still, words_left=left.any(-1),
-                          unit_pending=still, motor_room=still, now=now)
+                          unit_pending=still, now=now)
             encoded = encoded._replace(proprio=seated(rows)[..., 0].to(encoded.proprio).contiguous())
         return can & chooser.choose_look(scores, can)['looks'], encoded
 

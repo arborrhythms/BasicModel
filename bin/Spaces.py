@@ -17744,18 +17744,17 @@ class ConceptualSpace(Space):
                 valid = valid & ~tick.query.active
             higher = WorldReceipts(learning, valid, altered_rows(tick))
         if tick.motor is not None:
-            from MotorDescent import route, descend
             # Two readings of one graph. A motor request must never become
             # the next look's sensory prediction (or vice versa).
-            command, rows, valid = route(tick)
+            command, rows, valid = Salience.route(tick)
             source = torch.cat((source, command), 2)
         down, = Salience.imagine(self, (source,),
                                  previous=(None if prior is None else prior.transpose(0, 1),),
                                  replay=True, learning=higher, held=tick.held, original=before.current)
         motor = None
         if tick.motor is not None:
-            down, response = down.split(1, 2)
-            motor = descend(tick, response, rows, valid)
+            from MotorCortex import reconstruct
+            down, motor = reconstruct(tick, down[:, :, :1], down[:, :, 1:], rows, valid)
         return tick._replace(down=down, learning=learning, motor=motor)
 
 
@@ -19667,7 +19666,7 @@ class ConceptualSpace(Space):
 
     @staticmethod
     def _bind_regroup(content, n_vectors):
-        """Regroup a WIDE ``[B, N_wide, D_wide]`` stream into the DEEP
+        """Seat compact streams with silent padding, or regroup a WIDE ``[B, N_wide, D_wide]`` stream into the DEEP
         ``[B, n_vectors, content_out]`` the per-stage combine binds, as a
         PURE RESHAPE of the constant content slab.
 
@@ -19695,6 +19694,11 @@ class ConceptualSpace(Space):
         N_wide = int(content.shape[-2])
         if n_vectors <= 0 or N_wide == n_vectors:
             return content
+        # A compact whole stream can hold fewer occupied events than
+        # the part stream. Keep each event intact and leave empty slots
+        # silent instead of dropping the entire downstream bind.
+        if N_wide < n_vectors:
+            return F.pad(content, (0, 0, 0, n_vectors - N_wide))
         slab = N_wide * int(content.shape[-1])
         if slab % n_vectors != 0:
             return content

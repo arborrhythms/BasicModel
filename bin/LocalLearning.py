@@ -783,16 +783,9 @@ class LocalTrainingStep:
             from LookNetwork import sigma_pi_read
             raw = sigma_pi_read(heads, hidden).view(len(hidden), heads.heads, -1)
             idea, order = raw.split((heads.dim, 1), -1)
-            # Silence withdraws the motor address only. It is never a
-            # negative target for the content of an ordinary sensory look.
             emitted = heads.activate_point(idea)
-            motor = heads.registry.is_motor(heads.addresses(emitted))
-            desired = idea.clone()
-            # Aim back into the sensory half-space. A near-zero unsigned
-            # band would instead decode as a negative phase on every axis.
-            address = heads.addresses(desired)
-            sensory = heads.registry.encode('text', lanes.new_zeros(len(bank))).to(address)
-            address.copy_(torch.where(motor[..., None], 2. * sensory[:, None] - 1., address))
+            # Silent turns withdraw the entire point, including its pressure.
+            desired = torch.where(positive[:, None, None], idea, 0.)
             # Credit the closest head, leaving the others available for
             # simultaneous sensory requests. Resolve an initial tie by seat.
             goal = target[lanes].float()
@@ -808,7 +801,7 @@ class LocalTrainingStep:
             # physical pole for the wide candidate, without a [B,T,V] tape.
             source = bank.new_zeros(len(bank), read.inputs).scatter(
                 1, bank[:, -3:-2].long(), bank[:, -2:-1])
-            heads.teach_points(hidden, goal, active & (positive | motor.any(1)),
+            heads.teach_points(hidden, goal, active,
                                self.answer, self.lr, cortex=network.cortex,
                                source=source, gathered=gathered)
 

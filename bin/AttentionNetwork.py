@@ -121,10 +121,8 @@ class OperatorCritic(nn.Module):
         if len(set(old)) != len(old):
             raise ValueError('ambiguous cost critic checkpoint')
         pi = state[prefix + 'cost_pi']
-        from architecture import WHERE_WIRES
-        if self.inputs == pi.size(-1) + WHERE_WIRES:
-            state[prefix + 'cost_pi'] = torch.cat((pi[..., :-3],
-                pi.new_zeros(*pi.shape[:-1], WHERE_WIRES), pi[..., -3:]), -1)
+        if self.inputs != pi.size(-1):
+            raise ValueError('incompatible cost critic input layout')
         if tuple(old) == self.names:
             return
         positions = {name: i for i, name in enumerate(old)}
@@ -337,6 +335,9 @@ class SparseCritic(OperatorCritic):
             return
         if prefix + 'pi.rf_indices' not in state:
             raise ValueError('Dense chooser checkpoint requires retraining with sparse Attention')
+        candidate = state.get(prefix + 'pi.candidate_weight')
+        if candidate is not None and candidate.size(-1) != self.pi.inputs:
+            raise ValueError('incompatible sparse critic input layout')
         if torch.equal(state[key].cpu(), self.operator_names.cpu()):
             return
         old = bytes(state[key].cpu().tolist()).decode().split('\0')
@@ -439,7 +440,7 @@ class AttentionNetwork(nn.Module):
     ``first``, ``tail_proj``, ``proprio_proj`` and ``stm_proj`` are its first
     layer, and ``op_head`` and ``op_bias`` score the menu. The binding and
     STM projections start at zero.
-    The shared hidden layer starts sensitive to the last stroke through
+    The shared hidden layer starts sensitive to loop progress through
     proprioception. All operators start tied at the zero ``op_head``.
 
     Holds non-owning ``weakref`` handles to the shared encoding and to the
@@ -900,22 +901,15 @@ def install(model):
         _, operators = operator_slots(model, op_layer)
         # Blink feedback follows the previous record, preserving its offsets.
         layout = rows(operators - int(getattr(model, 'sensory_field_enabled', False)))
-        # Start the one ReLU layer with both polarities of each feedback
-        # signal. A zero projection together with a zero menu head would
-        # give the same first update whether a unit was pending or not,
-        # before a stroke and after one. No operator is preferred here.
         with torch.no_grad():
             group = torch.arange(net.width, device=device)
-            words, pending, stroke = ((group // period % 2 * 2 - 1).to(net.first.bias)
-                                      for period in (1, 2, 4))
+            words, pending = ((group // period % 2 * 2 - 1).to(net.first.bias)
+                              for period in (1, 2))
             projection = net.proprio_proj.weight
             projection[:, layout['words_left']] = 4 * words
             projection[:, layout['unit_pending']] = 4 * pending
-            projection[:, layout['stroke']] = stroke[:, None]
-            net.first.bias.copy_(-2 * (words + pending + stroke + 2))
+            net.first.bias.copy_(-2 * (words + pending + 2))
     model.attention.network = net
-    if getattr(net, 'cortex', None) is not None:
-        net.downward.locate(model.where_registry, model.symbolSpace.ltm_store.when_start)
     if net.sigma_pi_critic and getattr(model, 'ltm', None) is not None:
         # Install columns before checkpoint import, even for evaluation.
         from IdentityCredit import configure

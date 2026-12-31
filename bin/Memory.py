@@ -2288,10 +2288,6 @@ class Memory(MemoryStore, nn.Module):
             if not bool(valid.all()):
                 raise ValueError('idea referent names an unavailable occurrence or concept')
 
-        @property
-        def time(self):
-            return self.slots[:,:0] if self.when_start is None else self.slots[:,self.when_start:self.when_start+4]
-
         def owner(self):
             ref = self.__dict__.get('_concept_owner')
             return None if ref is None else ref()
@@ -2513,17 +2509,7 @@ class Memory(MemoryStore, nn.Module):
                 return empty_s, empty_i
             scores = memory_scores(q, self.slots[:n], self._slot_sq_norm[:n])
             if self.when_start is not None and where is not None:
-                start, width = self.when_start - WHERE_WIRES, WHERE_WIRES
-                w = torch.as_tensor(where, device=scores.device, dtype=scores.dtype)
-                if w.ndim == 1:
-                    w = w[None]
-                if w.shape[-1] != width or w.shape[0] not in (1, q.shape[0]):
-                    raise ValueError(f'query address band requires {width} native coordinates')
-                band = self.slots[:n, start:start + width]
-                active_w = w.ne(0).any(-1, keepdim=True)
-                dist = (w[:, None, :] - band[None, :, :]).square().sum(-1)
-                weight = torch.where(active_w, torch.exp(-dist) * band.ne(0).any(-1)[None], 1.)
-                scores = scores * weight
+                scores = scores * self.place_match(where, q.shape[0])
             live = self.row_names[:n] >= 0
             if active_only:
                 live = live & (self.activity[:n] > 0)
