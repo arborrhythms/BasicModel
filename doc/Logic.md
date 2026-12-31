@@ -728,25 +728,34 @@ from Nāgārjuna
 | True | "The grass is green." | evidence for alone |
 | False | "The snow is green." | evidence against alone |
 | Both | "The soccer ball is black and not-black." | some of its parts are black and others are not |
-| Neither | "The idea is neither green nor not-green." | an idea has no color for the evidence to be about |
+| Neither | "The coin in the closed box is heads." | the coin has landed, and we have not looked |
 
-The last two are Alec's (2026-12-31). A logic of two values has to answer each
-with a yes or a no, and is wrong whichever it gives.
+The soccer ball is Alec's (2026-12-31). A logic of two values has to answer the
+last two with a yes or a no. Of the ball either answer leaves something out; of
+the coin either is a guess.
 
 **Both** is no contradiction here. Two true reports about a thing with parts
 are kept, and neither cancels the other
 ([the soccer ball](Philosophy.md#the-soccer-ball-a-predicate-may-partly-pervade-its-subject-alec-2026-12-01)).
 
-**Neither** turns on which denial is meant. *Not-green*, by the affirming `not`,
-suggests some other color, and that is as wrong of an idea as *green* is.
-*Non-green*, by `non`, says nothing about color, and is right
-([the two negations](Philosophy.md#the-two-negations-on-a-modifier-not-heavy-and-non-heavy-alec-2026-10-15)).
+**Neither** is "a collapsed wavefunction that we have not measured ourselves"
+(Alec, 2026-12-31). The matter is settled, and not for us. The corner belongs to
+the evidence we hold and not to the coin, so someone who has looked may rightly
+say *true* where we say *neither*. A superposition is another case: there the
+matter is not settled for anyone. One pair of lanes may read the same for both,
+and a further question tells them apart
+([below](#the-physical-world-and-the-kochen--specker-theorem)).
 
-*Neither* has a second case, which the same value covers: "the coin in the
-closed box is heads", where the question does apply and nobody has looked. More
-evidence would settle the coin, and none would settle the idea. The pair of
-lanes does not tell the two apart (the coin, and this distinction, are the
-editor's).
+**Outside the four.** "The idea is green" is not an example of *neither*. It is
+Chomsky's "colorless green ideas sleep furiously" (1957): "a sentence that is
+grammatical but not a WFF because of the relation of the verb/adjective to the
+noun" (Alec). Color is not said of ideas, so there is no proposition for
+evidence to be for or against, and no corner to assign. This takes *well-formed*
+in the sense of a typed logic, in which a predicate has a range of things it
+applies to; an untyped logic would admit the formula and call it false.
+Well-formedness is thus asked before truth, and a lane pair of $(0, 0)$ should
+not be made to say that nothing could be known. **Not built:** the model's WFF
+is syntactic, and no check of a predicate's range was found in it.
 
 ### The name of the algebra
 
@@ -948,8 +957,8 @@ The bearing of all this on mood and belief is in [Emotions](Emotions.md).
 References: Belnap, N. D. (1977), "A useful four-valued logic", in Dunn and
 Epstein (eds.), *Modern Uses of Multiple-Valued Logic*. Birkhoff, G. and von
 Neumann, J. (1936), "The logic of quantum mechanics", *Annals of Mathematics*
-37. Dunn, J. M. (1976), "Intuitive semantics for first-degree entailments and
-'coupled trees'", *Philosophical Studies* 29. Fitting, M. (1991), "Bilattices
+37. Chomsky, N. (1957), *Syntactic Structures*, The Hague: Mouton. Dunn, J. M.
+(1976), "Intuitive semantics for first-degree entailments and 'coupled trees'", *Philosophical Studies* 29. Fitting, M. (1991), "Bilattices
 and the semantics of logic programming", *Journal of Logic Programming* 11.
 Kalman, J. A. (1958), "Lattices with involution", *Transactions of the AMS*
 87. Kochen, S. and Specker, E. (1967), "The problem of hidden variables in
