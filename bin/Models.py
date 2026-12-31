@@ -7464,6 +7464,17 @@ class BasicModel(BaseModel):
                     self.__dict__[name] = value
         return per_text_rows
 
+    @torch.no_grad()
+    def certify_school_age(self, checkpoint, years):
+        """Record an independently earned age without running save-time sleep again."""
+        bundle = self.environment.read_checkpoint(checkpoint)
+        saved = bundle['state_dict']['age']
+        earned = saved.new_full(saved.shape, years)
+        if not torch.equal(saved, earned):
+            bundle['state_dict']['age'] = earned
+            self.environment.write_checkpoint(bundle, checkpoint)
+        self.age.copy_(earned)
+
     def configure_stage(self, config_xml):
         """Apply a stage's XML data/menu to this living student at a boundary.
 

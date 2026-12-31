@@ -358,6 +358,9 @@ class Teacher:
                         achieved = age
                     accepted = qualification['qualified'] and all(row['qualified'] for row in retained)
                     if accepted:
+                        certify = getattr(student, 'certify_school_age', None)
+                        if certify is not None:
+                            certify(checkpoint, achieved)
                         certified, certified_config, certified_age = checkpoint, stage_config, achieved
                     elif certified_config is not None:
                         # A failed extension remains in the history, but cannot

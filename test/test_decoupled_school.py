@@ -464,11 +464,29 @@ def test_temporal_context_separates_recall_from_a_changed_containing_form():
     assert weights.grad[3, 1] < 0       # recall's previous source
 
 
+def test_school_certification_updates_only_the_examined_age(tmp_path):
+    from Environment import Environment
+    from Models import BasicModel
+
+    checkpoint = tmp_path/'checkpoint.ckpt'
+    student = SimpleNamespace(environment=Environment, age=torch.tensor(0.))
+    weights = torch.arange(4.)
+    Environment.write_checkpoint(dict(state_dict=dict(age=student.age, weights=weights),
+                                      training_state=dict(step=42)), checkpoint)
+    BasicModel.certify_school_age(student, checkpoint, .54)
+    saved = Environment.read_checkpoint(checkpoint)
+    assert student.age.item() == pytest.approx(.54)
+    assert torch.equal(saved['state_dict']['age'], student.age)
+    assert torch.equal(saved['state_dict']['weights'], weights)
+    assert saved['training_state'] == dict(step=42)
+
+
 def test_school_failed_extension_keeps_certified_student(tmp_path, monkeypatch):
     from Models import BaseModel
     from Teacher import Teacher
     config = tmp_path/'base.xml'
     config.write_text('<model><architecture/><SymbolSpace><language/></SymbolSpace></model>')
+    certifications = []
     class Student:
         __slots__ = ()
         def configure_stage(self, path): pass
@@ -476,6 +494,7 @@ def test_school_failed_extension_keeps_certified_student(tmp_path, monkeypatch):
         def runEpoch(self, **kwargs): pass
         def save_weights(self, path): Path(path).write_text('checkpoint')
         def load_weights(self, path, **kwargs): return True
+        def certify_school_age(self, path, age): certifications.append((str(path), age))
         def End(self): pass
     monkeypatch.setattr(BaseModel, 'from_config', lambda *args, **kwargs: (Student(), {}))
     def qualify(config, checkpoint, suites, *, batch_size):
@@ -485,6 +504,7 @@ def test_school_failed_extension_keeps_certified_student(tmp_path, monkeypatch):
     monkeypatch.setattr(Assessment, 'qualify_suites', qualify)
     report = Teacher.school(config, tmp_path/'school',
         stages=['s1_activate', 's1_store_remember'], epochs=1, count=8)
+    assert certifications == [(report['certified_checkpoint'], .54)]
     assert report['achieved_age'] == .54
     assert report['certified_checkpoint'] == report['stages'][0]['checkpoint']
     assert not report['stages'][1]['retention'][0]['qualified']

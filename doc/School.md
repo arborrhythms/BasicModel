@@ -30,7 +30,11 @@ It calls the public `conversations` interface, grouping compatible episodes
 by turn count, modality and trust, with independent lanes and hard resets
 between conversations. Reports use only returned text, public XML and each
 suite's `rounds.csv`. The last certified checkpoint remains authoritative
-when a later stage fails.
+when a later stage fails. After qualification and retention both pass, the
+school records the highest complete prefix of the age chart on the student
+and in the examined checkpoint. This metadata update does not rerun sleep
+or change the examined weights. Passing an isolated later lesson cannot
+supply a missing prerequisite.
 
 With `<architecture><napping>true</napping>`, training records sentence-boundary
 consolidation inside the brick. Finished STM primitives and ordered operand
