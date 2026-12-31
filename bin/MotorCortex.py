@@ -35,14 +35,14 @@ def open_canvas(batch, capacity, dim, like, registry=None, *, intensity=False):
             torch.zeros(batch, device=like.device, dtype=torch.long))
 
 
-def write(canvas, junctions, reading=None):
+def write(canvas, junctions, reading=None, mask=None):
     """Snap an admitted request to the closest stamped band and accumulate there."""
     points, power, places, count = canvas
     if reading is not None:
         power, previous = power.split(1, -1)
     point, gain, where, drive = junctions
     from Salience import illuminate_motor
-    nearest, at = illuminate_motor(places, where)
+    nearest, at = illuminate_motor(places, where, mask=mask)
     target = torch.arange(points.size(1), device=count.device) == at[:, None]
     amount = (drive[:, None] * gain).to(power)
     accepted = amount.squeeze(-1) > 0
@@ -81,6 +81,13 @@ class Strokes(NamedTuple):
     displacement: torch.Tensor
     head: torch.Tensor | None = None
     point: torch.Tensor | None = None
+    spatial: torch.Tensor | None = None
+
+
+def modality_mask(slot_spatial, stroke_spatial):
+    """Restrict illumination to the stroke's own effector modality when present."""
+    mask = slot_spatial[None, :] == stroke_spatial[:, None]
+    return mask | ~mask.any(1, keepdim=True)
 
 
 def address(owner, points):
@@ -98,19 +105,47 @@ def stamp(owner, points, wires):
     return target
 
 
-def receivers(owner, bank):
+def receivers(owner, bank, native=None):
     """Stage order-zero content and dorsal responses at the receiving boundary.
 
     A sparse binding can include a place and several content edges. Recover
     the strongest positive place independently so content mass cannot scale
     the phase of the address. The form itself comes from the tied codebook.
+    Also track each row's effector modality (text vs. spatial/intensity).
     """
     sigma = owner.order_zero
     points = bank[:sigma.nOutput]
     forms = content(points, address_start(owner))
     from Salience import dorsal_places
     places = dorsal_places(owner, address(owner, points))
-    return forms, places, forms.any(-1), places.any(-1)
+    basic = owner.basic_percepts
+    spatial = torch.zeros(sigma.nOutput, dtype=torch.bool, device=points.device)
+
+    def is_spatial(row):
+        row = int(row)
+        return row < len(basic.occurrences) and (basic.is_value(row) or row in basic.things)
+
+    mapping = (native.items() if native is not None
+               else ((seat, row) for row, seat in owner._concept_allocator.brought.items()))
+    for seat, row in mapping:
+        if seat < sigma.nOutput and not basic.dorsal(row) and is_spatial(row):
+            spatial[seat] = True
+    if getattr(sigma, 'rf_capacity', 0):
+        spatial_rows = [r for r in range(len(basic.index)) if not basic.dorsal(r) and is_spatial(r)]
+        if spatial_rows:
+            ids = sigma.rf_indices
+            cap = basic.capacity
+            native_ids = ids.remainder(cap)
+            is_place = basic.place_mask.to(ids.device)
+            allowed = (ids >= 0) & (ids < cap) & ~is_place[native_ids]
+            strength, edge = sigma.rf_weights.masked_fill(~allowed, 0.).max(1)
+            source = native_ids.gather(1, edge[:, None]).squeeze(1)
+            is_spatial_native = torch.zeros(cap, dtype=torch.bool, device=ids.device)
+            is_spatial_native.index_fill_(0, torch.tensor(spatial_rows, dtype=torch.long, device=ids.device), True)
+            seats = slice(sigma.rf_start, sigma.rf_start + sigma.rf_capacity)
+            use = sigma.rf_live & (strength > 0) & is_spatial_native[source]
+            spatial[seats] = spatial[seats] | use
+    return forms, places, forms.any(-1), places.any(-1), spatial
 
 
 def reconstruct(tick, world, down, rows, valid):
@@ -128,9 +163,16 @@ def reconstruct(tick, world, down, rows, valid):
     # Preserve the column of a directly located terminal (or resident
     # clause), otherwise resolve its dorsal constituent from the graph.
     chart = getattr(s, 'receivers', None)
-    forms, places, named, placed = receivers(owner, s.motor_basis) if chart is None else chart
+    if chart is None:
+        chart = receivers(owner, s.motor_basis, native=getattr(s, 'motor_native', None))
+    if len(chart) == 5:
+        forms, places, named, placed, spatial_rows = chart
+    else:
+        forms, places, named, placed = chart
+        spatial_rows = torch.zeros_like(named)
     power, response = (bottom * named).max(-1)
     location, dorsal = (bottom * placed).max(-1)
+    stroke_spatial = spatial_rows[response]
     heads = intent.focus
     paired = rows.size(1) > heads.size(1)
     if paired:
@@ -158,9 +200,10 @@ def reconstruct(tick, world, down, rows, valid):
     if rows.size(1) == 1:
         return world, Strokes(values, valid, wires, power * strength * intent.gain[:, None],
                               intent.pressure, intent.query, intent.displacement,
-                              torch.zeros_like(rows[:, 0]), intent.focus[:, 0])
+                              torch.zeros_like(rows[:, 0]), intent.focus[:, 0], stroke_spatial)
     drive = power * valid * strength
     grid = tick.buffer.painted[2]
+    slot_spatial = getattr(s, 'motor_slot_spatial', None)
     if paired:
         drive = torch.cat((drive[:, :2].amax(1, keepdim=True), drive[:, 2:]), 1)
     head = drive.argmax(1)
@@ -168,9 +211,17 @@ def reconstruct(tick, world, down, rows, valid):
     where = C.gather(wires, first)
     at = first[:, None]
     if paired:
-        _, start = illuminate_motor(grid, where)
+        first_spatial = C.gather(stroke_spatial, first)
+        mask = None if slot_spatial is None else modality_mask(slot_spatial, first_spatial)
+        _, start = illuminate_motor(grid, where, mask=mask)
         following = start + valid[:, 0].long()
-        next_place = C.gather(grid, following.clamp_max(grid.size(1)-1))
+        if slot_spatial is not None:
+            text_limit = (~slot_spatial).long().sum()
+            limit = torch.where(first_spatial, grid.size(1), text_limit)
+            limit = torch.where(limit > 0, limit, grid.size(1))
+        else:
+            limit = torch.full_like(following, grid.size(1))
+        next_place = C.gather(grid, following.minimum(limit - 1))
         where = torch.stack((where, next_place), 1)
         at = torch.stack((first, torch.ones_like(first)), 1)
     else:
@@ -178,11 +229,12 @@ def reconstruct(tick, world, down, rows, valid):
     accepted = valid.gather(1, at)
     if paired:
         accepted = torch.stack((accepted[:, 0], accepted[:, 1] & (head == 0) &
-                                (following < grid.size(1))), 1)
+                                (following < limit)), 1)
     gain = (power * strength).gather(1, at) * intent.gain[:, None]
     values = values.gather(1, at[..., None].expand(-1, -1, values.size(-1)))
     return world, Strokes(values, accepted, where, gain, intent.pressure, intent.query,
-                          intent.displacement, head, C.gather(intent.focus, head))
+                          intent.displacement, head, C.gather(intent.focus, head),
+                          stroke_spatial.gather(1, at))
 
 
 def content(points, when_start):

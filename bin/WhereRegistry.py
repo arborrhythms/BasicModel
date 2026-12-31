@@ -260,18 +260,29 @@ class WhereRegistry:
         """
         return self.band(self.motor_addresses(capacity, intensity=intensity, device=self.grid.device))
 
+    def motor_text_count(self, capacity, *, intensity=False):
+        """Number of leading ``motor`` text slots in ``motor_addresses``."""
+        lo, hi = self.motor_text
+        if not intensity:
+            return min(capacity, hi - lo)
+        scalar, _ = self.motor_intensity
+        _, last = self.motor_scene
+        available = last - scalar
+        spatial = min(max(1, capacity // 2, capacity - (hi - lo)), available)
+        return min(hi - lo, capacity - spatial)
+
     def motor_addresses(self, capacity, *, intensity=False, device='cpu'):
         """Fixed stamp addresses, also usable for host-side Pi definitions."""
         lo, hi = self.motor_text
         def offsets(n):
             return torch.arange(n, device=device)
+        text = self.motor_text_count(capacity, intensity=intensity)
         if not intensity:
-            return lo + offsets(min(capacity, hi-lo))
+            return lo + offsets(text)
         scalar, _ = self.motor_intensity
         _, last = self.motor_scene
         available = last - scalar
-        spatial = min(max(1, capacity // 2, capacity - (hi-lo)), available)
-        text = min(hi-lo, capacity-spatial)
+        spatial = capacity - text
         # Start at the scalar origin and spread the other addresses across
         # both spatial ranges. Integer arithmetic preserves large addresses.
         pixels = scalar + offsets(spatial) * (available-1) // max(1, spatial-1)

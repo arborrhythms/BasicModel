@@ -529,9 +529,12 @@ def rows_asked_lanes(sigma, rows, concepts, *, charted=False, known=None, gate=F
     return lanes.clamp(0., 1.)
 
 
-def illuminate_motor(stamps, where):
+def illuminate_motor(stamps, where, mask=None):
     """Illuminate the nearest stamped column of an admitted motor request."""
-    return (stamps - where[:, None]).square().sum(-1).min(1)
+    distance = (stamps - where[:, None]).square().sum(-1)
+    if mask is not None:
+        distance = distance.masked_fill(~mask, torch.inf)
+    return distance.min(1)
 
 
 def imagine(owner, requests, *, previous=None, present_only=None, charted=True, transpose=False,

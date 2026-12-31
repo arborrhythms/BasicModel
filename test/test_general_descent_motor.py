@@ -671,3 +671,48 @@ def test_both_cortices_resolve_promoted_dorsal_edges(clause):
     assert world[:, 0].any() and not world[:, 1].any()
     assert strokes.valid.tolist() == [[False], [True]]
     torch.testing.assert_close(strokes.where[:, 0], grid)
+
+
+@torch.no_grad()
+def test_motor_modality_partition_isolates_text_and_spatial(clause):
+    from ImagePercepts import perceive_level
+    from MotorCortex import modality_mask, motor_field, vocabulary, write
+    from Output import single_output
+    from Proprioception import MotorJunctions
+    from Salience import illuminate_motor
+    model, seats, words, *_ = clause
+    owner = model._concept_owner()
+    reg = model.where_registry
+    word = next(r for r, seat in owner._concept_allocator.brought.items() if seat == seats[0])
+    level = perceive_level(owner, .75)
+    bank = vocabulary(owner, words)
+    canvas = open_canvas(1, 16, bank.size(1), bank, reg, intensity=True)
+    text_cols = reg.motor_text_count(16, intensity=True)
+    assert 0 < text_cols < 16
+    slot_spatial = torch.arange(16, device=bank.device) >= text_cols
+
+    # Partially-trained motor text request with y,z near zero is closer in raw
+    # Euclidean wire distance to motor_scene than to motor_text.
+    partial_where = canvas[2][0, 0].clone()
+    partial_where[4:12] = 0.05
+    partial_where[16:24] = 0.05
+    _, unmasked_at = illuminate_motor(canvas[2], partial_where[None])
+    assert int(unmasked_at[0]) >= text_cols
+
+    text_mask = modality_mask(slot_spatial, torch.tensor([False], device=bank.device))
+    text_j = MotorJunctions(bank[word][None], torch.ones(1, 1, device=bank.device),
+                            partial_where[None], torch.ones(1, device=bank.device))
+    canvas, _ = write(canvas, text_j, mask=text_mask)
+    assert (canvas[1][0, :text_cols, 0] > 0).any()
+    assert not (canvas[1][0, text_cols:, 0] > 0).any()
+    assert single_output(model, NS(grammar_trace=()), motor_field(model, canvas)).texts == ('Felix',)
+
+    # Intensity stroke writes strictly into the spatial/intensity partition
+    # and never overwrites text slots.
+    before_text = canvas[1][0, :text_cols].clone()
+    spatial_mask = modality_mask(slot_spatial, torch.tensor([True], device=bank.device))
+    spatial_j = MotorJunctions(bank[level][None], torch.ones(1, 1, device=bank.device),
+                               canvas[2][0, text_cols][None], torch.ones(1, device=bank.device))
+    canvas, _ = write(canvas, spatial_j, mask=spatial_mask)
+    torch.testing.assert_close(canvas[1][0, :text_cols], before_text)
+    assert (canvas[1][0, text_cols:, 0] > 0).any()

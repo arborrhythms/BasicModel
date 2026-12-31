@@ -178,10 +178,10 @@ def attend(current, focus, selected, b, alpha=0., mode='rational'):
     return torch.where(spoke[None, :, None, None], combine_top_down(current, focus, b, alpha, mode), current)
 
 
-def output(canvas, junctions, capacity, reading=None):
+def output(canvas, junctions, capacity, reading=None, mask=None):
     """Only the motor cortex commits a Summit command."""
     from MotorCortex import write
-    return write(canvas, junctions, reading)
+    return write(canvas, junctions, reading, mask=mask)
 
 
 class Ascent(NamedTuple):
@@ -506,6 +506,7 @@ def act(reader, buffer, encoded, strokes, reading=None):
     canvas = buffer.painted
     capacity = canvas[0].size(1)
     query, displacement = strokes.query, strokes.displacement
+    slot_spatial = getattr(s, 'motor_slot_spatial', None)
 
     def paint(canvas, index):
         stroke = motor.junctions(strokes, index)
@@ -513,7 +514,11 @@ def act(reader, buffer, encoded, strokes, reading=None):
         if index:
             coincident = (canvas[2] == stroke.where[:, None]).all(-1).any(-1)
             stroke = stroke._replace(pressure=stroke.pressure * ((canvas[3] < capacity) | coincident))
-        canvas, feedback = output(canvas, stroke, capacity, reading)
+        mask = None
+        if summit is not None and slot_spatial is not None and strokes.spatial is not None:
+            from MotorCortex import modality_mask
+            mask = modality_mask(slot_spatial, strokes.spatial[:, index])
+        canvas, feedback = output(canvas, stroke, capacity, reading, mask=mask)
         trace = None
         if witness and summit is None:
             from LocalLearning import stroke_residual
