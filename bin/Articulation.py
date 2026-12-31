@@ -314,7 +314,7 @@ class Temporal(NamedTuple):
         its own canvas, whatever the places of its words in the input."""
         from MotorCortex import match_points
         rows = match_points(canvas[0], self.points)
-        occupied = torch.arange(rows.size(1), device=rows.device) < canvas[3][:, None]
+        occupied = canvas[1].squeeze(-1) > 0
         return torch.where(occupied, self.widths[rows], 0).sum(1)
 
     def from_tree(self, tree):
@@ -415,7 +415,7 @@ class Temporal(NamedTuple):
             if self.points is not None:
                 from MotorCortex import match_points
                 rows = match_points(painted[0], self.points)
-                occupied = torch.arange(rows.size(1), device=rows.device) < painted[3][:, None]
+                occupied = painted[1].squeeze(-1) > 0
                 painted = (rows.masked_fill(~occupied, -1)[..., None], painted[1])
             written = painted[0].flatten(1)
             occupied = written >= 0

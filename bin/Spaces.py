@@ -770,7 +770,7 @@ class WhereEncoding(QuadratureEncoding):
         self.div_term = self.div_lf
 
     def set_capacity(self, capacity):
-        long, short = _ladder_periods(capacity)
+        long, short = _ladder_periods(2 * capacity)
         self.rung_ratio = long // short
         self.set_period(long)
         self.capacity = int(capacity)
@@ -778,10 +778,11 @@ class WhereEncoding(QuadratureEncoding):
 
     def decode_index(self, encoded):
         """The whole number of one axis's code (its first ``axis_wires``)."""
-        if self.axis_wires < 4:
+        if self.axis_wires < 4 or self.maxVal % self.rung_ratio:
             return self.decode(encoded).round().to(torch.int64)
-        return _ladder_index(encoded[..., :self.axis_wires], self.maxVal, self.period_hf,
-                             self.div_lf, self.div_hf, self.where_origin)
+        index = _ladder_index(encoded[..., :self.axis_wires], self.maxVal, self.period_hf,
+                              self.div_lf, self.div_hf, self.where_origin)
+        return torch.where(index >= (self.maxVal + 1) // 2, index - self.maxVal, index)
 
     def encode_place(self, place):
         """The code of each place ``[..., axes]``: each axis's code
@@ -837,15 +838,8 @@ class WhereEncoding(QuadratureEncoding):
 
     @property
     def where_origin(self):
-        """ORIGIN SHIFT: positions are stamped at ``pos + where_origin`` so the
-        valid buffer sub-arc sits clear of the LF angle-0 seam --
-        reverse-transport noise near offset 0 can no longer wrap to ~maxVal
-        (the atan2 % 2pi seam aliasing); decode subtracts it. Sized at 1/64 of
-        the LF period (LF angle ~0.098 rad, ~5x the measured ~0.02 rad
-        transport noise). The HF rung needs no seam clearance of its own: HF
-        wraps are absorbed by the LF branch resolution. Computed LIVE off
-        ``maxVal`` after construction-time capacity selection."""
-        return max(1, int(self.maxVal) // 64) if self.nDim > 0 else 0
+        """Signed phases put the body at angle zero and the seam opposite it."""
+        return 0
 
     def encode_positions(self, positions):
         """Fold integer dataset addresses before converting phases to FP32.
@@ -853,7 +847,7 @@ class WhereEncoding(QuadratureEncoding):
         The short period can be fractional. Reduce the scaled numerator
         modulo the integral long period before dividing by the rung ratio.
         """
-        shifted = (positions + self.where_origin) % self.maxVal
+        shifted = (positions + self.maxVal // 2) % self.maxVal - self.maxVal // 2
         lo = shifted.float() * self.div_lf
         parts = [lo.sin(), lo.cos()]
         if self.axis_wires >= 4:
@@ -864,7 +858,7 @@ class WhereEncoding(QuadratureEncoding):
 
     def encode(self, start):
         """Encode byte position(s) to the two-pair ladder (ONE quantity, the
-        origin-shifted START; the end is content-terminated, not banded).
+        signed START; the end is content-terminated, not banded).
         Each pair folds the position into ITS period before the angle multiply
         so the sin/cos argument stays < 2*pi (float32 keeps byte-level
         precision at any position). ``nWhere=2`` is the degenerate single-rung
@@ -872,7 +866,7 @@ class WhereEncoding(QuadratureEncoding):
         if not isinstance(start, torch.Tensor):
             start = torch.as_tensor(start, device=TheDevice.get())
         start = start + self.where_origin
-        a_lf = _ladder_phase(start, self.maxVal, self.div_lf)
+        a_lf = _ladder_phase(start.abs(), self.maxVal, self.div_lf) * start.sign()
         parts = [torch.sin(a_lf), torch.cos(a_lf)]
         if self.axis_wires >= 4:
             a_hf = _ladder_phase(start, self.period_hf, self.div_hf)
@@ -889,8 +883,7 @@ class WhereEncoding(QuadratureEncoding):
         if not isinstance(encoded, torch.Tensor):
             encoded = torch.as_tensor(encoded, dtype=torch.float32)
         encoded = signed_phase(encoded)
-        two_pi = 2 * math.pi
-        a_lf = torch.atan2(encoded[..., 0], encoded[..., 1]) % two_pi
+        a_lf = torch.atan2(encoded[..., 0], encoded[..., 1])
         divisor = self.div_lf
         if self.axis_wires < 4 and encoded.device.type == 'mps' and a_lf.dtype == torch.float32:
             # Inductor replaces scalar division on MPS with reciprocal
@@ -907,19 +900,14 @@ class WhereEncoding(QuadratureEncoding):
             divisor = cached[1]
         s_lf = a_lf / divisor
         if self.axis_wires >= 4 and encoded.shape[-1] >= 4:
-            a_hf = torch.atan2(encoded[..., 2], encoded[..., 3]) % two_pi
+            a_hf = torch.atan2(encoded[..., 2], encoded[..., 3])
             p_hf = self.period_hf
-            r = a_hf / self.div_hf              # fine position in [0, P_hf)
+            r = a_hf / self.div_hf              # signed fine position
             k = torch.round((s_lf - r) / p_hf)  # branch from the LF estimate
             start = k * p_hf + r
         else:
             start = s_lf                        # single-rung: LF only
-        # Seam fold (mirrors the .when ladder): map [P-0.5, P) -> [-0.5, 0)
-        # so integer positions near the fold round exact.
-        P = float(self.maxVal)
-        start = torch.remainder(start, P)
-        start = torch.where(start >= P - 0.5, start - P, start)
-        return start - self.where_origin
+        return torch.where(start >= self.maxVal / 2, start - self.maxVal, start)
 
     def stamp(self, buf, batch_idx, pos_idx, offset):
         """Scalar ladder stamp at a specific buffer position (coherent with

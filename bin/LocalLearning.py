@@ -788,7 +788,11 @@ class LocalTrainingStep:
             emitted = heads.activate_point(idea)
             motor = heads.registry.is_motor(heads.addresses(emitted))
             desired = idea.clone()
-            heads.addresses(desired).masked_fill_(motor[..., None], -1.)
+            # Aim back into the sensory half-space. A near-zero unsigned
+            # band would instead decode as a negative phase on every axis.
+            address = heads.addresses(desired)
+            sensory = heads.registry.encode('text', lanes.new_zeros(len(bank))).to(address)
+            address.copy_(torch.where(motor[..., None], 2. * sensory[:, None] - 1., address))
             # Credit the closest head, leaving the others available for
             # simultaneous sensory requests. Resolve an initial tie by seat.
             goal = target[lanes].float()

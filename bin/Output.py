@@ -246,9 +246,9 @@ def intensity(model, construction):
                 val = basic.felt(percepts).to(values)
                 values = values.index_copy(0, torch.tensor([row], device=values.device), val.reshape_as(values[row:row+1]))
                 spoken = spoken | (torch.arange(len(spoken), device=spoken.device) == row)
-        return torch.where(spoken.reshape(-1, *([1] * (values.ndim - 1))), values, 0.)
+        return torch.where(spoken.reshape(-1, *([1] * (values.ndim - 1))), values, 0.).clamp(0., 1.)
     if not getattr(model, 'answers_intensity', False) or not len(values) or values[0].numel() != 1:
-        return values
+        return values.clamp(0., 1.)
     # An explicitly resolved atomic intensity already owns a learned inverse
     # in the percept alphabet. Other concepts use the dense field readout.
     for row, source in enumerate(getattr(construction.derivation, 'row_sources', ())):
@@ -261,7 +261,7 @@ def intensity(model, construction):
         if len(percepts) == 1 and owner.basic_percepts.is_value(percepts[0]):
             values = values.index_copy(0, torch.tensor([row], device=values.device),
                 owner.basic_percepts.felt(percepts).to(values).reshape_as(values[row:row+1]))
-    return values
+    return values.clamp(0., 1.)
 
 
 def emitted_meanings(episode):

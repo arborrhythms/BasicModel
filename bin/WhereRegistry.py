@@ -39,8 +39,10 @@ class WhereRegistry:
                 capacity *= n
             origin = (tuple(int(n) for n in entry[2]) if len(entry) > 2
                       else (end,) + (0,) * (WHERE_AXES - 1))
-            if len(origin) != WHERE_AXES or min(origin) < 0:
-                raise ValueError('a box has a place of whole numbers for its origin')
+            if name == 'motor' and len(entry) == 2:
+                origin = (-shape[0], 0, 0)
+            if len(origin) != WHERE_AXES:
+                raise ValueError('a box origin has one signed coordinate per axis')
             # An explicit start preserves previously serialized occurrence intervals.
             if len(entry) > 3:
                 if int(entry[3]) < end:
@@ -59,12 +61,19 @@ class WhereRegistry:
         self.slices = MappingProxyType(slices)
         self.boxes = MappingProxyType(boxes)
         self.motor_box = boxes.get('motor')
+        self.motor_text = slices.get('motor')
+        self.motor_intensity = slices.get('motor_intensity')
+        self.motor_scene = slices.get('motor_scene', self.motor_intensity)
         self.scene_depth = boxes['scene'][1][2] if 'scene' in boxes else 1
         self.capacity = end
         from architecture import POINT_WIRES
         from Spaces import WhereEncoding
         self.encoding = WhereEncoding(nWhere=POINT_WIRES, nWhen=WHEN_WIRES,
                                       axes=WHERE_AXES, places=1).set_capacity(end)
+        radius = max((max(abs(x), abs(x+n-1)) for _, o, sh in live
+                      for x, n in zip(o, sh)), default=0)
+        if radius >= self.encoding.maxVal // 2:
+            self.encoding.set_capacity(radius)
         self.axes = tuple((a * AXIS_WIRES, (a + 1) * AXIS_WIRES) for a in range(WHERE_AXES))
         rows = [(lo, *self.boxes[name][0], *self.boxes[name][1])
                 for name, (lo, hi) in self.slices.items() if hi > lo]
@@ -108,7 +117,10 @@ class WhereRegistry:
         place, stride = [], torch.ones_like(local)
         for a in range(A):
             n = shape[which, a]
-            place.append(origin[which, a] + torch.div(local, stride, rounding_mode='floor') % n)
+            offset = torch.div(local, stride, rounding_mode='floor') % n
+            start = origin[which, a]
+            # Reflected boxes enumerate from the corner nearest the body.
+            place.append(start + torch.where(start + n <= 0, n - 1 - offset, offset))
             stride = stride * n
         place = torch.stack(place, -1)
         return torch.where(inside.any(-1)[..., None], place, -1)
@@ -124,6 +136,7 @@ class WhereRegistry:
         lo, origin, shape = table[:, 0], table[:, 1:1 + A], table[:, 1 + A:]
         local = places[..., None, :] - origin
         inside = ((local >= 0) & (local < shape)).all(-1)
+        local = torch.where(origin + shape <= 0, shape - 1 - local, local)
         stride = torch.cumprod(F.pad(shape[:, :-1], (1, 0), value=1), -1)
         address = lo + (local * stride).sum(-1)
         which = inside.long().argmax(-1)
@@ -141,8 +154,12 @@ class WhereRegistry:
         with torch.inference_mode(False), torch.no_grad():
             addresses = torch.arange(max(1, self.capacity), dtype=torch.long)
             places = self.place(addresses)
-            grid = self.encoding.encode_place(places.clamp_min(0)).float()
-            grid.masked_fill_((places[:, :1] < 0), 0.)
+            assigned = torch.zeros_like(addresses, dtype=torch.bool)
+            for lo, hi in self.slices.values():
+                assigned[lo:hi] = True
+            grid = self.encoding.encode_place(places).float()
+            grid.masked_fill_(~assigned[:, None], 0.)
+            places = torch.where(assigned[:, None], places, -self.encoding.maxVal)
             # Equal coordinates have identical fixed wires on that axis.
             # Include the unassigned-address sentinel (-1) as its own class.
             result = torch.nn.Parameter(grid.to(TheDevice.get()), requires_grad=True)
@@ -204,12 +221,10 @@ class WhereRegistry:
         return self.point_band(torch.stack((lo, hi), -1)).flatten(-2)
 
     def box_band(self, min_place, max_place):
-        """The 2-place ``WHERE_WIRES`` code for axis-aligned 2D/3D corners
-        ``min_place`` and ``max_place`` (``[..., axes]``). Negative corners read zero."""
-        valid = (min_place >= 0).all(-1) & (max_place >= 0).all(-1)
-        corners = torch.stack((min_place.clamp_min(0), max_place.clamp_min(0)), -2)
-        code = self.encoding.encode_region(corners).to(self.grid)
-        return torch.where(valid[..., None], code, code.new_zeros(()))
+        """Both signed corners of a spatial region."""
+        corners = torch.stack((min_place, max_place), -2)
+        valid = (self.address(corners) >= 0).all(-1)
+        return torch.where(valid[..., None], self.encoding.encode_region(corners).to(self.grid), 0.)
 
     def band(self, addresses):
         """The 2-place ``WHERE_WIRES`` rows for point registry ``addresses``
@@ -233,21 +248,37 @@ class WhereRegistry:
         shifted = torch.stack((start.to(torch.int64) + lo, stop.to(torch.int64) + lo), -1)
         return self.span_band(torch.where(valid[..., None], shifted, -1))
 
+    def motor_grid(self, capacity, *, intensity=False):
+        """Stamp a bounded action canvas, independent of the document size.
+
+        A spatial effector shares the canvas with text. Sample its reflected
+        grid across the whole scene, always reserving the scalar origin.
+        """
+        lo, hi = self.motor_text
+        device = self.grid.device
+        def offsets(n):
+            return torch.arange(n, device=device)
+        if not intensity:
+            return self.band(lo + offsets(min(capacity, hi-lo)))
+        scalar, _ = self.motor_intensity
+        _, last = self.motor_scene
+        available = last - scalar
+        spatial = min(max(1, capacity // 2, capacity - (hi-lo)), available)
+        text = min(hi-lo, capacity-spatial)
+        # Start at the scalar origin and spread the other addresses across
+        # both spatial ranges. Integer arithmetic preserves large addresses.
+        pixels = scalar + offsets(spatial) * (available-1) // max(1, spatial-1)
+        return self.band(torch.cat((lo + offsets(text), pixels)))
+
     def is_motor(self, wires):
-        """Point containment without a box-table input to the recurrent scan."""
-        from architecture import WHERE_AXES, AXIS_WIRES
-        if self.motor_box is None:
-            return torch.zeros_like(wires[..., 0], dtype=torch.bool)
-        (x0, y0, z0), (w, h, d) = self.motor_box
-        axes = wires[..., :WHERE_AXES * AXIS_WIRES].unflatten(-1, (WHERE_AXES, AXIS_WIRES))
-        x, y, z = self.encoding.decode_index(axes.float()).unbind(-1)
-        return ((x >= x0) & (x < x0+w) & (y >= y0) & (y < y0+h)
-                & (z >= z0) & (z < z0+d))
+        """The signed first axis partitions action from sensory and bodily places."""
+        from architecture import AXIS_WIRES
+        return self.encoding.decode_index(wires[..., :AXIS_WIRES].float()) < 0
 
     def decode(self, wires):
         """The start address of each row of ``POINT_WIRES`` or 2-place
         ``WHERE_WIRES`` wires (``-1`` for a place in no range)."""
-        return self.address(self.encoding.decode_place(wires))
+        return torch.where(wires.ne(0).any(-1), self.address(self.encoding.decode_place(wires)), -1)
 
     def decode_span(self, wires):
         """Half-open ``[..., 2]`` ``[start, end + 1)`` addresses decoded from
@@ -288,7 +319,7 @@ class WhereRegistry:
         """Return ``[count, axes]`` subjective ``+z`` coordinates for operations.
 
         Operations sit along ``(0, 0, z_ops + i)`` on the subjective ``+z``
-        axis beyond ``'motor'``, the last of the model's own ranges,
+        axis beyond ``'proprioception'``, the last of the model's own ranges,
         so every operation gets a unique ``.where`` code.
         """
         n = max(0, int(count))
@@ -392,22 +423,23 @@ def install_where_registry(model):
     from Proprioception import SEATS
     shape, origin = line_on_z(max(SEATS, getattr(model._concept_owner(), 'proprioceptive_rows', 0)), origin[2] + count)
     ranges.append(('proprioception', shape, origin))
-    # One action page, shared by words and intensity strokes. Reserve four
-    # byte starts per canvas column and enough planes for the spatial effector.
-    slots = max(32, 4 * conceptual, prod(numeric))
-    width, height, depth = declared + (1,) * (3 - len(declared)) if declared else (slots, 1, 1)
-    area = width * height
-    planes = max(depth, (slots + area - 1) // area)
-    ranges.append(('motor', (width, height, planes), (0, 0, origin[2] + shape[2])))
+    # The lower corner bounds each box. Address order starts at its
+    # reflected near corner, so corresponding sensor and effector offsets agree.
+    ranges.append(('motor', input_extent, (-input_extent, 0, 0)))
+    intensity = numeric if prod(numeric) else (1,)
+    dimensions = intensity + (1,) * (3 - len(intensity))
+    ranges.append(('motor_intensity', dimensions, tuple(-n for n in dimensions)))
+    if declared or prod(numeric):
+        _, extent, start, *_ = next(entry for entry in ranges if entry[0] == 'scene')
+        dimensions = extent + (1,) * (3 - len(extent))
+        ranges.append(('motor_scene', dimensions, tuple(1-x-n for x, n in zip(start, dimensions))))
     registry = WhereRegistry(ranges)
-    # Old episodes also carry encoded places. Keep the original periods even
-    # though MTM and LTM no longer consume rows in the spatial grid.
+    # Keep the allocation for stored episode coordinates on the signed ladder.
     owner = model._concept_owner()
     durable = model.symbolSpace.ltm_store
-    registry.encoding.set_capacity(registry.slices['motor'][0] + owner.mtm.capacity +
-                                   (durable.capacity if durable is not None else 0))
-    own_origin, own_shape = registry.boxes['motor']
-    registry.operations_origin = (0, 0, int(own_origin[2]) + int(own_shape[2]))
+    registry.encoding.set_capacity(max(registry.capacity, registry.motor_text[0] + owner.mtm.capacity +
+                                       (durable.capacity if durable is not None else 0)))
+    registry.operations_origin = (0, 0, origin[2] + shape[2])
     registry.grid  # Built here, so a captured reader meets a plain attribute.
     parts.where_offset = registry.slices['parts'][0]
     if whole is not None:

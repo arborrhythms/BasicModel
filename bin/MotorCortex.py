@@ -1,6 +1,6 @@
 """The motor canvas and the network that issues stroke intent.
 
-Summit selects pressure and displacement. At the end of graph descent
+Summit selects a motor point and pressure. At the end of graph descent
 each accepted order-zero point paints a stroke. The last stroke reaches
 the next ascent through proprioception. The complete canvas is decoded
 and credited at sentence close.
@@ -23,38 +23,44 @@ from LookNetwork import (
 )
 
 
-def open_canvas(batch, capacity, dim, like):
-    """One opaque point and one pressure at each output location."""
-    return (like.new_zeros(batch, capacity, dim),
-            like.new_zeros(batch, capacity, 1),
-            torch.zeros(batch, capacity, WHERE_WIRES, device=like.device, dtype=torch.float32),
+def open_canvas(batch, capacity, dim, like, registry=None, *, intensity=False):
+    """Fixed motor locations with no evidence until the first descent."""
+    if registry is None:
+        from WhereRegistry import WhereRegistry
+        registry = WhereRegistry([('motor', capacity)])
+    grid = registry.motor_grid(capacity, intensity=intensity).detach().to(like.device)
+    return (like.new_zeros(batch, len(grid), dim),
+            like.new_zeros(batch, len(grid), 1),
+            grid.unsqueeze(0).expand(batch, -1, -1).contiguous(),
             torch.zeros(batch, device=like.device, dtype=torch.long))
 
 
 def write(canvas, junctions):
-    """Accumulate pressure and its weighted point, sharing coincident locations."""
-    from Meaning import require_sentence_tensor
+    """Snap an admitted request to the closest stamped band and accumulate there."""
     points, power, places, count = canvas
     point, gain, where, drive = junctions
-    columns = torch.arange(points.size(1), device=count.device)
-    same = (columns < count[:, None]) & (places == where[:, None]).all(-1)
-    found = same.any(1)
-    at = torch.where(found, same.long().argmax(1), count)
-    accepted = drive > 0
-    require_sentence_tensor(~accepted | (at < points.size(1)), 'motor junction exceeds canvas capacity',
+    distance = (places - where[:, None]).square().sum(-1)
+    nearest, at = distance.min(1)
+    target = torch.arange(points.size(1), device=count.device) == at[:, None]
+    amount = (drive[:, None] * gain).to(power)
+    accepted = amount.squeeze(-1) > 0
+    from Meaning import require_sentence_tensor
+    room = (count < points.size(1)) | (nearest == 0)
+    require_sentence_tensor(~accepted | room, 'motor junction exceeds canvas capacity',
                             OverflowError, streams=True)
-    accepted = accepted & (at < points.size(1))
-    target = columns == at[:, None]
+    accepted = accepted & room
     active = target & accepted[:, None]
-    delta = (drive[:, None] * gain).to(power)[:, None]
+    found = (target & (power.squeeze(-1) > 0)).any(1)
+    delta = amount.masked_fill(amount < 0, 0.)[:, None]
     total = power + delta
     blended = torch.lerp(points, point[:, None].to(points),
                          (delta.float() / total.float().clamp_min(1.e-12)).to(points))
     value = torch.where(power > 0, blended, point[:, None].to(points))
     points = torch.where(active[..., None], value, points)
-    power = torch.where(target[..., None], total.clamp_max(1.), power)
-    places = torch.where(active[..., None], where[:, None].to(places), places)
-    return (points, power, places, count + (accepted & ~found).long()), junctions.feedback(accepted)
+    power = torch.where((target & room[:, None])[..., None], total.clamp_max(1.), power)
+    exact = places.gather(1, at[:, None, None].expand(-1, 1, places.size(2))).squeeze(1)
+    feedback = junctions._replace(where=exact).feedback(accepted)
+    return (points, power, places, count + (accepted & ~found).long()), feedback
 
 
 def vocabulary(owner, like):
@@ -92,7 +98,7 @@ def motor_field(model, canvas):
     from Understanding import MotorCortex
     points, power, where, count = canvas
     batch, width = points.shape[:2]
-    live = torch.arange(width, device=count.device) < count[:, None]
+    live = power.squeeze(-1) > 0
     tick = model.when_time.to(count).reshape(-1)[0]
     when = torch.where(live[..., None], torch.stack((tick, tick + 1)), -1)
     return MotorCortex(count.new_empty(0), power.new_zeros(0, batch, width, 2),
@@ -460,8 +466,7 @@ class MotorNetwork(nn.Module):
         noise = torch.randn_like(command) if explore else torch.zeros_like(command)
         delta = ((command + noise).tanh() * extent).round().long()
         target = (registry.place(address) + delta).maximum(origin).minimum(origin + extent)
-        lo, hi = registry._ranges['motor']
-        valid = (address >= lo) & (address < hi)
+        valid = (address >= 0) & registry.is_motor(where)
         moved = registry.band(registry.address(target)).to(where)
         score = noise * (extent > 0) * valid[:, None] / (2 * AXIS_WIRES)
         score = score[:, None, :, None].expand_as(signal).reshape_as(displacement)

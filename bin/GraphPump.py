@@ -865,8 +865,8 @@ def seal(archive, canvas, segment, finished):
 def collect(archive):
     """Pack completed strokes in segment order without coalescing equal addresses."""
     counts = archive[3]
-    width = archive[0].size(2)
-    live = (torch.arange(width, device=counts.device) < counts[..., None]).flatten(1)
+    # A stamped location can be occupied even when every earlier slot is empty.
+    live = (archive[1].squeeze(-1) > 0).flatten(1)
     index = torch.where(live, live.long().cumsum(1) - 1, live.size(1))
     def pack(values, fill):
         source = values.flatten(1, 2)

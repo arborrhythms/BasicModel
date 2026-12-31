@@ -10841,7 +10841,7 @@ class BasicModel(BaseModel):
         if understanding.sentence_records and not explicit_motor:
             if field is None:
                 field = self._kept_field_at_done(understanding.sentence_records[-1].sentence)
-            field = MotorCortex.silent(field)
+            field = MotorCortex.silent(field, self.where_registry)
             explicit_motor = field is not None
         if not self.answers_text:
             # No bytes are made: the answer is its values alone, read from
@@ -10968,7 +10968,7 @@ class BasicModel(BaseModel):
         opened = self._sentence_open_fields.get(sid)
         if self.attention.control.motor_output_enabled():
             from Understanding import MotorCortex
-            return MotorCortex.silent(opened)
+            return MotorCortex.silent(opened, self.where_registry)
         return opened
 
     def _kept_field_at_done(self, sentence):
@@ -15300,6 +15300,7 @@ class BasicModel(BaseModel):
             speak = match.any(1)
             indices = table.new_tensor(rows)[match.long().argmax(1)]
             target = torch.where(speak[:, None], points[indices], target)
+        intensity = known.clone()
         atoms = None
         for lane, value in enumerate(values):
             if value is None or (isinstance(value, str) and not value):
@@ -15315,11 +15316,13 @@ class BasicModel(BaseModel):
                     continue
                 wanted = torch.as_tensor(value, device=points.device).reshape(())
                 nearest = (levels - wanted).abs().argmin()
+                intensity[lane] = True
                 target[lane] = points[rows[nearest]]
                 speak[lane] = True
         speak &= target.ne(0).any(-1)
-        slots = torch.zeros(len(values), dtype=torch.long, device=points.device)
-        heads.addresses(target).copy_(self.where_registry.encode('motor', slots).to(target))
+        registry = self.where_registry
+        address = torch.where(intensity, registry.motor_intensity[0], registry.motor_text[0])
+        heads.addresses(target).copy_(registry.band(address).to(target))
         return target, known | speak, speak
 
     def _curriculum_questions(self, step, *, split, batch_size, sentence_index,

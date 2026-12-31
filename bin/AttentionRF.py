@@ -368,14 +368,16 @@ class SummitHeads(Downward):
     def explore(self, ideas):
         # Sample points on the actual actuator grid. Exploration changes
         # the emitted point itself, before either cortex sees the request.
-        (x, y, z), (w, h, _) = self.registry.motor_box
-        draw = torch.rand((*ideas.shape[:-1], 4), device=ideas.device)
-        point = torch.stack(((draw[..., 0]*w).long()+x, (draw[..., 1]*h).long()+y,
-                             (draw[..., 2]*self.registry.scene_depth).long()+z), -1)
-        wires = self.registry.encoding.encode_positions(point).flatten(-2)
+        reg = self.registry
+        draw = torch.rand((*ideas.shape[:-1], 3), device=ideas.device)
+        lo, hi = reg.motor_text
+        first, last = reg.motor_scene
+        text = lo + (draw[..., 0] * (hi-lo)).long()
+        pixel = first + (draw[..., 0] * (last-first)).long()
+        wires = reg.band(torch.where(draw[..., 1] < .5, pixel, text))
         sample = (ideas + .25 * torch.randn_like(ideas)).abs().clamp_max(1.)
-        self.addresses(sample).copy_(torch.cat((wires, wires), -1))
-        return torch.where(draw[..., 3:] < .5, sample, ideas)
+        self.addresses(sample).copy_(wires)
+        return torch.where(draw[..., 2:] < .5, sample, ideas)
 
     @torch.no_grad()
     def teach_points(self, hidden, target, active, submit, lr, *, cortex=None, source=None,

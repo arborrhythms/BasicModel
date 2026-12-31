@@ -10,7 +10,8 @@ def test_silent_junction_cannot_advance_or_replay_a_stroke():
     def write(canvas, *args):
         return output(canvas, MotorJunctions(args[0].float(), *args[1:]), 4)
     ids = torch.zeros(2, 3, 1)
-    canvas = ids, torch.zeros_like(ids).float(), torch.zeros(2, 3, 2), torch.zeros(2, dtype=torch.long)
+    places = torch.tensor([[1., 0.], [0., 1.], [1., 1.]]).expand(2, -1, -1)
+    canvas = ids, torch.zeros_like(ids).float(), places, torch.zeros(2, dtype=torch.long)
     at = torch.tensor([[1., 0.], [1., 0.]])
     power = torch.tensor([[0.4], [0.7]], requires_grad=True)
     permit = torch.tensor([1., 0.], requires_grad=True)
@@ -292,7 +293,7 @@ def test_completed_canvas_survives_rollover_and_omits_partial_lane():
     from GraphPump import blank_segments, seal, collect
 
     first = torch.tensor([[[1.], [0.]], [[2.], [0.]]])
-    ink = torch.rand(2, 2, 1, requires_grad=True)
+    ink = torch.tensor([[[.3], [0.]], [[.4], [0.]]], requires_grad=True)
     where = torch.ones_like(ink)
     count = torch.tensor([1, 1])
     with accelerator_rules(), HostReads() as census:

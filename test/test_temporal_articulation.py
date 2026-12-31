@@ -55,7 +55,7 @@ def test_motor_and_lexical_candidates_share_addresses_without_cross_lane_writes(
     from MotorCortex import open_canvas
     points = torch.rand(8, 4)
     canvas = open_canvas(2, 2, 4, points)
-    stroke = MotorJunctions(points[ids[:, 0]], power[:, :1], torch.zeros_like(canvas[2][:, 0]),
+    stroke = MotorJunctions(points[ids[:, 0]], power[:, :1], canvas[2][:, 0],
                             torch.tensor([1., 0.]))
     result, _ = output(canvas, stroke, 8)
     assert result[3].tolist() == [1, 0]
@@ -91,6 +91,7 @@ def test_an_answer_is_written_after_its_own_strokes_whatever_the_input_places():
     canvas = open_canvas(2, 3, 3, points)
     assert path.end(canvas).tolist() == [0, 0]
     canvas[0][0, :2] = points[:2]
+    canvas[1][0, :2] = 1.
     canvas[3][0] = 2
     assert path.end(canvas).tolist() == [6, 0]
 

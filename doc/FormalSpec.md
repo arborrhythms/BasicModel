@@ -219,11 +219,24 @@ Order zero is an **event space**. The shared mux supplies a **common sense** acr
 One Attention network, `network.downward` over `network.cortex`, emits
 an idea and order per head (one by default). Motor pressure is the peak
 absolute content of the strongest motor-addressed head, clipped to one.
-No valid content or no canvas room gives exactly zero pressure. `.where` partitions
-input modalities (`text`, `scene`, `numeric`) from `'motor'` (a disjoint
-modality in `WhereRegistry`, analogous to `'proprioception'`), so an
-attention head selects either an input place or a motor action, never
-both.
+No valid content or no canvas room gives exactly zero pressure.
+
+The signed three-dimensional `.where` ladder puts the body at the origin.
+Text byte `i` lies at `(i + 1, 0, 0)`. Numeric and scene inputs occupy
+the positive octant. Parts, wholes, symbols, proprioception and then
+operations lie on the positive z axis. Each effector location is the
+point reflection of its input location. The `motor` text range runs
+outward from `(-1, 0, 0)`, `motor_intensity` starts at `(-1, -1, -1)`,
+and a separate scene box reflects the actual scene origin and extent.
+
+A non-silent head with decoded `x < 0` requests motor action. A positive
+x requests sensory attention. The body and subjective stores at `x = 0`
+cannot paint. The bounded canvas opens with fixed motor addresses and
+zero power and content (ignoto). Spatial canvases sample the reflected
+field when it exceeds the available slots. A descent selects the nearest
+stamped band by squared wire distance. Repeated strokes accumulate at that
+exact address, which also supplies proprioceptive feedback. Occupancy is
+determined by power at each slot. Reset clears evidence and keeps the stamps.
 
 At the foot of the single regular graph descent (`Salience.imagine`),
 [`MotorDescent`](../bin/MotorDescent.py) routes each valid terminal

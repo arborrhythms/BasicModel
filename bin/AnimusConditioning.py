@@ -145,15 +145,15 @@ class Animal:
         stay = torch.full((B,), 4)
         if not power.numel() or not power.any():
             return Strokes(stay, torch.zeros(B), torch.full((B,), -1))
-        strength, slot = power.amax(0).max(1)
-        issued = strength > 0
+        # A text action is not a movement in this environment. Select the
+        # strongest physical response before reflecting it into the scene.
         registry = model.where_registry
-        address = registry.decode(motor.wires[torch.arange(B, device=slot.device), slot])
         lo, hi = registry.slices['scene']
-        # Only the environment converts effector coordinates to scene addresses.
-        offset = address - registry.slices['motor'][0]
-        inside = issued & (offset >= 0) & (offset < hi - lo)
-        address = torch.where(inside, offset + lo, -1)
+        offset = registry.decode(motor.wires) - registry.motor_scene[0]
+        spatial = (offset >= 0) & (offset < hi - lo)
+        strength, slot = (power.amax(0) * spatial).max(1)
+        issued = strength > 0
+        address = torch.where(issued, offset.gather(1, slot[:, None]).squeeze(1) + lo, -1)
         place = registry.place(address.clamp(lo, hi-1))
         x0, y0, _ = registry.boxes['scene'][0]
         origin = torch.as_tensor(origin, device=place.device).expand(B, 2)
@@ -162,7 +162,7 @@ class Animal:
         action = torch.where(dx.abs() > dy.abs(), torch.where(dx > 0, 3, 2), vertical)
         self.emitted += int(issued.sum())
         self.training_emitted += int(issued.sum())*int(learn)
-        return Strokes(torch.where(inside, action, 4).cpu(), strength.detach().float().cpu(),
+        return Strokes(torch.where(issued, action, 4).cpu(), strength.detach().float().cpu(),
                        torch.where(issued, address, -1).cpu())
 
     def see(self, scene, *, learn=False, origin=(16, 16)):

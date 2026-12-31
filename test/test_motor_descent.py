@@ -37,7 +37,7 @@ def drive(model, state, tree, canvas=None, acting=True, *, compact=False):
     yes = torch.ones(1, dtype=torch.bool)
     inputs = LookInputs(state, None, None, None)
     if canvas is None:
-        canvas = open_canvas(1, 4, basis.size(1), basis)
+        canvas = open_canvas(1, 16, basis.size(1), basis, model.where_registry, intensity=True)
     buffer = AttendBuffer(None, None, None, None, canvas)
     hidden = torch.rand(1, net.width)
     frontier = None
@@ -155,7 +155,7 @@ def test_relative_clause_waits_for_linked_activation(clause):
     buffer, _, _ = drive(model, addressed_state(model, state, 4), tree, buffer.painted)
     assert events.count('syntax') == events.count('graph') == 2
     assert buffer.painted[3].tolist() == [3]
-    assert torch.equal(buffer.painted[0][0, :3], words)
+    assert torch.equal(buffer.painted[0][0, [0, 4, 5]], words)
 
 
 @torch.no_grad()
@@ -325,14 +325,17 @@ def test_motor_registry_appends_without_moving_input_or_subjective_boxes(clause)
     own = symbols + model._concept_owner().nVectors
     from Proprioception import SEATS
     count = max(SEATS, getattr(model._concept_owner(), 'proprioceptive_rows', 0))
-    assert dict(list(reg.slices.items())[:-1]) == {
+    assert {k: v for k, v in reg.slices.items() if not k.startswith('motor')} == {
         'text': (0, 4096), 'numeric': (4096, 4096), 'scene': (4096, 4097),
         'parts': (4097, 4353), 'wholes': (4353, 4609),
         'symbols': (symbols, own), 'proprioception': (own, own + count)}
     lo, hi = reg.slices['motor']
-    assert lo == reg.slices['proprioception'][1] and hi == reg.capacity
+    assert lo == reg.slices['proprioception'][1] and hi == reg.motor_intensity[0]
     origin, shape = reg.boxes['motor']
-    assert origin[2] + shape[2] <= reg.operations_origin[2]
+    assert origin == (-4096, 0, 0) and shape == (4096, 1, 1)
+    own_origin, own_size = reg.boxes['proprioception']
+    assert reg.operations_origin == (0, 0, own_origin[2] + own_size[2])
+    assert reg.place(torch.tensor([reg.motor_intensity[0]])).tolist() == [[-1, -1, -1]]
     ids = torch.arange(lo, hi)
     assert torch.equal(reg.address(reg.place(ids)), ids)
     assert torch.equal(reg.decode(reg.band(ids)), ids)
@@ -402,18 +405,18 @@ def test_motor_address_descends_to_native_intensity(clause, monkeypatch):
     monkeypatch.setattr(data, 'text_answers', {'train': [.75]})
     target, known, speak = model._summit_labels([What.supervised(0)])
     assert known.all() and speak.all()
-    origin = model.where_registry.encode('motor', torch.tensor([0]))
+    origin = model.where_registry.encode('motor_intensity', torch.tensor([0]))
     torch.testing.assert_close(target, addressed_points(model, point, origin))
-    wires = model.where_registry.encode('motor', torch.tensor([3]))
+    wires = origin
     point = addressed_points(model, point, wires)
     live = torch.ones(1, dtype=torch.bool)
     state = state.advance(state.symbols, state.point(point, ~live)[:, None], live)
     buffer, _, _ = drive(model, state, tree)
     assert events[:4] == ['syntax', 'graph', 'returned', 'motor']
     assert buffer.painted[3].tolist() == [1]
-    torch.testing.assert_close(buffer.painted[2][:, 0], wires)
+    torch.testing.assert_close(buffer.painted[2][:, -1], wires)
     activity = decode(owner, motor_field(model, buffer.painted))
-    assert owner.basic_percepts.is_value(row) and activity[row, 0, 0] > 0
+    assert owner.basic_percepts.is_value(row) and activity[row, 0, -1] > 0
 
 
 @torch.no_grad()
@@ -447,3 +450,28 @@ def test_summit_heads_point_target_roundtrip_and_bounded_weights(clause):
     emitted, _ = heads.emit(hidden)
     assert emitted.min().item() >= -1.0 and emitted.max().item() <= 1.0
     assert bool(reg.is_motor(heads.addresses(emitted)).all())
+
+
+@torch.no_grad()
+def test_noisy_motor_request_snaps_before_output_and_pyramid(clause):
+    from MotorCortex import motor_field
+    from Output import single_output
+    model, _, words, state, tree, _ = clause
+    reg = model.where_registry
+    live = torch.ones(1, dtype=torch.bool)
+    canvas = open_canvas(1, 8, words.size(-1), words, reg)
+    assert not canvas[0].any() and not canvas[1].any()
+    for x in (1.2, -1.2):
+        place = reg.encoding.encode_place(torch.tensor([[x, 1.13, -.17]]))
+        assert reg.decode(place).item() == -1  # Outside every exact box.
+        request = addressed_points(model, words[:1], torch.cat((place, place), -1))
+        pose = state.advance(state.symbols, state.point(request, ~live)[:, None], live)
+        buffer, feedback, _ = drive(model, pose, tree, canvas)
+        if x > 0:
+            assert not feedback.any()
+            assert all(torch.equal(a, b) for a, b in zip(canvas, buffer.painted, strict=True))
+    assert torch.equal(canvas[2], buffer.painted[2])
+    assert torch.equal(feedback[:, :-2], canvas[2][:, 0])
+    answer = single_output(model, NS(grammar_trace=()), motor_field(model, buffer.painted))
+    assert answer.texts == ('Felix',)
+    assert model._output_target_cost(answer, ['Felix']) < model._output_target_cost(answer, ['Aster'])

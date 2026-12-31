@@ -488,13 +488,20 @@ class MotorCortex(HeldField):
         return scaled
 
     @classmethod
-    def silent(cls, opened):
-        """An empty motor cortex on the current batch and output geometry."""
+    def silent(cls, opened, registry=None):
+        """No activity, with valid motor stamps even on unread openings."""
         if opened is None:
             return None
+        batch, width = opened.where.shape[:2]
+        if registry is None:
+            from WhereRegistry import WhereRegistry
+            registry = WhereRegistry([('motor', max(1, width))])
+        lo, hi = registry.motor_text
+        slots = torch.arange(width, device=opened.where.device) % (hi - lo)
+        stamps = registry.band(lo + slots).detach().expand(batch, -1, -1)
         return cls(opened.concept_ids, torch.zeros_like(opened.evidence),
                    torch.full_like(opened.where, -1), torch.full_like(opened.when, -1),
-                   None, None if opened.wires is None else torch.zeros_like(opened.wires),
+                   None, stamps,
                    motor_activity=opened.evidence.new_zeros(0, *opened.where.shape[:2]))
 
 

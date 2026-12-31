@@ -217,9 +217,12 @@ def descend(tick, down, rows, valid):
     if valid.size(1) > 1:
         canvas = tick.buffer.painted
         if intent.displacement is None:
-            grid = s.motor_text_grid
-            stride = max(1, min(4, len(grid) // canvas[0].size(1)))
-            following = grid[((canvas[3] + valid[:, 0].long()) * stride).clamp_max(len(grid)-1)]
+            # The second terminal follows the addressed first one, even
+            # on a sparsely painted canvas. Both use existing stamped rows.
+            grid = canvas[2]
+            start = (grid - intent.where[:, None]).square().sum(-1).argmin(1)
+            position = start + valid[:, 0].long()
+            following = C.gather(grid, position.clamp_max(grid.size(1)-1))
         else:
             following = s.motor_network._cursor(intent.displacement, s.motor_text_grid,
                                                  canvas[3] + valid[:, 0].long(), canvas[0].size(1))

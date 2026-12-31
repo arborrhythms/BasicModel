@@ -1376,7 +1376,7 @@ class Attends:
             painted = (
                 _mask_for(points, 0.),
                 _mask_for(act, 0.),
-                _mask_for(where, 0.),
+                where,
                 _mask_for(count, 0),
             )
         state = buffer.state
@@ -1498,7 +1498,9 @@ class Attends:
             columns = (min(tree[ParseFrontier.BUFFER].size(1), ParseFrontier.nodes(ParseFrontier.entries(tree)))
                        if tree is not None else max(8, s.W))
             like = tree[ParseFrontier.BUFFER] if tree is not None else inputs.current
-            buffer = buffer._replace(painted=open_canvas(B_init, columns, s.motor_network.query_width, like))
+            spatial = bool(self.model.inputSpace.scene_shape or self.model.answers_intensity)
+            buffer = buffer._replace(painted=open_canvas(
+                B_init, columns, s.motor_network.query_width, like, self.model.where_registry, intensity=spatial))
         bind_links = getattr(s.owner, 'bind_links', None)
         resolver = getattr(getattr(s.owner, 'components', None), 'reference_close', None)
         bind_scorer = getattr(resolver, 'bind_target', None)
@@ -4177,7 +4179,7 @@ class Attends:
         if self.model.attention.control.motor_output_enabled():
             from Understanding import MotorCortex
             if self._painted is None:
-                return MotorCortex.silent(opened)
+                return MotorCortex.silent(opened, self.model.where_registry)
             from MotorCortex import motor_field
             return motor_field(self.model, self._painted)
         if s is None or self._held is None or not s.bank.token.shape[1]:
