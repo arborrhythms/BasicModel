@@ -791,9 +791,10 @@ Two settings reduce standing evidence and not only a reading of it.
 default, one, changes nothing. `collapseEveryOrder` nets the lanes at every
 conceptual order; it is set for Basis and not for Erasmus
 ([Personalities](Personalities.md#personalities-and-their-construction)).
-Two minds are proposed that have only one of the readouts each, to call or
-not: [Kleene](Personalities.md#personas-boole-and-kleene), who may measure, and
-Boole, who may collapse. Basis may do either, and Erasmus is to do neither.
+Two minds are proposed that have only one of the two reductions, to call or
+not: [Kleene](Personalities.md#personas-boole-kleene-and-nagarjuna), who may measure, and
+Boole, who may collapse. Basis may do either, and a third proposed mind,
+Nagarjuna, neither.
 
 ### Error and coarseness
 

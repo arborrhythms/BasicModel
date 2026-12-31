@@ -174,8 +174,9 @@ is wrong.
 - **Not built.** A report that compares the evidence held before and after a
   reduction, and a mark that tells a cancelled lane from ignorance. With both,
   a collapse of the *model's* logic could be detected.
-- **Proposed.** [Boole and Kleene](Personalities.md#personas-boole-and-kleene),
-  who may each reduce the evidence in one way only. The reduction is optional,
+- **Proposed.** [Boole, Kleene and Nagarjuna](Personalities.md#personas-boole-kleene-and-nagarjuna).
+  The first two may each reduce the evidence in one way only, and the third in
+  none. The reduction is optional,
   so what can be observed is how often a mind reaches for it, and whether it
   reopens the answer afterwards.
 - **Not claimed.** That such a collapse would be a mood.
@@ -187,10 +188,11 @@ limit its logic. The reading is the editor's.
 
 | Persona | Logic of its cognition | What it tends to miss |
 | --- | --- | --- |
-| [Boole](Personalities.md#personas-boole-and-kleene) (proposed) | may `collapse` to two values | when he does, conflict and ignorance both, which he takes for *yes* |
-| [Kleene](Personalities.md#personas-boole-and-kleene) (proposed) | may `measure` to three values | when she does, conflict, which she takes for ignorance |
+| [Boole](Personalities.md#personas-boole-kleene-and-nagarjuna) (proposed) | may `collapse` to two values | when he does, conflict and ignorance both, which he takes for *yes* |
+| [Kleene](Personalities.md#personas-boole-kleene-and-nagarjuna) (proposed) | may `measure` to three values | when she does, conflict, which she takes for ignorance |
 | [Basis](Personalities.md#personas-basis) | may do either; at present the lanes are also netted at every order | that a thing may be both |
-| [Erasmus](Personalities.md#personas-erasmus) | to do neither, and is without `not` | denial and the counterfactual |
+| [Nagarjuna](Personalities.md#personas-boole-kleene-and-nagarjuna) (proposed) | may do neither: four values, kept | the relief of an answer |
+| [Erasmus](Personalities.md#personas-erasmus) | may do either, and is without `not` | denial and the counterfactual |
 
 Alec's account of Basis is the hypothesis in a person's shape: a mind for whom
 "superposition is impossible", which grows "very myopic, very focussed" in

@@ -7,7 +7,7 @@ uses the same held-out questions for each model. The comparisons are part of ite
 [Ethics](../../doc/Ethics.md#three-kinds-of-unkindness-and-two-experiments-alec-2026-11-30), and
 the philosophy in [Philosophy](Philosophy.md#silence-and-speech-without-negation-alec-2026-11-30).
 How a mind's logic may bear on its mood is in [Emotions](Emotions.md).
-Boole and Kleene are proposed as [future work](FutureWork.md#boole-and-kleene-minds-that-may-collapse-and-minds-that-may-measure-alec-2026-12-31).*
+Boole, Kleene and Nagarjuna are proposed as [future work](FutureWork.md#boole-kleene-and-nagarjuna-which-reductions-a-mind-may-call-alec-2026-12-31).*
 
 ## Personalities and their construction
 
@@ -413,18 +413,17 @@ are comfortable with, and helpful to others who wish to understand them. It may 
 helpful to people who are unhealthy because of negative self-image: it will help them to
 embrace acceptance of what is, rather than obsessing about what could be or isn't.
 
-### Personas: Boole and Kleene
+### Personas: Boole, Kleene and Nagarjuna
 
-*(Alec, 2026-12-31. Proposed; no model file exists.)* Four personas differ in
-which reductions of the evidence their cognition may call. None is made to:
-"Basis, by the way, should call measure and collapse optionally. Erasmus
-should call neither. Boole will call collapse optionally. Kleene will call
-measure optionally." This is the later word where he first said that Boole and
-Kleene would always do so.
+*(Alec, 2026-12-31. Proposed; no model files exist.)* Four personas differ
+only in which reductions of the evidence their cognition may call. None is
+made to: "Basis, by the way, should call measure and collapse optionally",
+"Boole will call collapse optionally. Kleene will call measure optionally",
+and "Nagarjuna may not collapse or measure."
 
 | | may not `collapse` | may `collapse` |
 | --- | --- | --- |
-| **may not `measure`** | Erasmus | Boole |
+| **may not `measure`** | Nagarjuna | Boole |
 | **may `measure`** | Kleene | Basis |
 
 - **Boole** can hold a question open, but has one way of settling it: yes or
@@ -433,19 +432,27 @@ Kleene would always do so.
 - **Kleene** settles a question by cancelling what the two sides share. She
   can say that she does not know, but where the evidence was on both sides
   she then says so too, and mistakes a conflict for an absence.
-- **Basis** has both ways, and **Erasmus** neither: whatever Erasmus meets on
-  both sides stays on both sides.
+- **Basis** has both ways of settling.
+- **Nagarjuna** has neither. What is met on both sides stays on both sides,
+  and what is not known stays unknown. He can still deny, with `not`, and
+  withhold, with `non`.
 
-They are controls for the hypothesis that limiting beliefs are like limiting
-logics ([Emotions](Emotions.md)). The two reductions are the steps from four
-values to three and to two
+**Erasmus stands outside the square**: "Let's reserve Erasmus for a mind
+without negation, who can collapse and measure." He has both reductions and
+lacks `not`, so he tests negation, and the other four test reduction.
+
+The four are controls for the hypothesis that limiting beliefs are like
+limiting logics ([Emotions](Emotions.md)). The two reductions are the steps
+from four values to three and to two
 ([Logic](Logic.md#restriction-and-collapse-two-three-and-four-values)). If
 each reduces its answer when asked whether a soccer ball is black, Kleene says
-*I cannot say* and Boole *yes*; Erasmus can only answer *both*.
+*I cannot say* and Boole *yes*; Nagarjuna can only answer *both*.
 
-The names are for the logics and not portraits of the men. The design, and
-what Basis and Erasmus still need, are in
-[FutureWork](FutureWork.md#boole-and-kleene-minds-that-may-collapse-and-minds-that-may-measure-alec-2026-12-31).
+The names are for the logics and not portraits of the men. The difference is
+greatest for Nāgārjuna, who did not rest in the four corners but denied them
+all; the persona keeps the four open and has `non` with which to withhold
+them, and whether it learns to do so is a question for training. The design is in
+[FutureWork](FutureWork.md#boole-kleene-and-nagarjuna-which-reductions-a-mind-may-call-alec-2026-12-31).
 
 ### Personality traits
 

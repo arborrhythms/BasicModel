@@ -2435,28 +2435,27 @@ sentence is what tells which individual a word or pronoun denotes.
 Moved onto the path as part of item 1.3 of [todo](../todo.md) (Alec, 2026-11-30). The design is
 in [Personalities](Personalities.md).
 
-## Boole and Kleene: minds that may collapse and minds that may measure (Alec, 2026-12-31)
+## Boole, Kleene and Nagarjuna: which reductions a mind may call (Alec, 2026-12-31)
 
-Create two [personas](Personalities.md#personas-boole-and-kleene) that test
+Create three [personas](Personalities.md#personas-boole-kleene-and-nagarjuna) that test
 whether a limited logic behaves like a limiting belief
 ([Emotions](Emotions.md)). Alec's ruling is that each reduction is optional: a
 persona is given an operation and is not made to use it.
 
-| Persona | `measure` | `collapse` | Grammar | State |
-| --- | --- | --- | --- | --- |
-| Basis | optional | optional | `complete.grammar` | has both; `collapseEveryOrder` still reduces unasked |
-| Kleene | optional | no | to create | not built |
-| Boole | no | optional | to create | not built |
-| Erasmus | no | no | `erasmus.grammar` | still has both; the rules are to be removed |
+| Persona | `measure` | `collapse` | `not` | Grammar | State |
+| --- | --- | --- | --- | --- | --- |
+| Basis | optional | optional | yes | `complete.grammar` | has both; `collapseEveryOrder` still reduces unasked |
+| Kleene | optional | no | yes | to create | not built |
+| Boole | no | optional | yes | to create | not built |
+| Nagarjuna | no | no | yes | to create | not built |
+| Erasmus | optional | optional | no | `erasmus.grammar` | as ruled; no change |
 
 **To build** (the steps are the editor's).
 
-- `data/Boole.xml` and `data/Kleene.xml`, each with a grammar that is the
-  complete grammar without the reduction it lacks. This is how Erasmus is
-  already made to lack `not`.
-- Remove `measure`, `measure_rel`, `measure_lp` and `collapse` from
-  `erasmus.grammar`. `test_item13_personalities.py` requires that grammar to be
-  the complete one without `not`, and changes with it.
+- `data/Boole.xml`, `data/Kleene.xml` and `data/Nagarjuna.xml`, each with a
+  grammar that is the complete grammar without the reductions it lacks. This is
+  how Erasmus is already made to lack `not`. All three set `collapseEveryOrder`
+  to `no`, since a forced reduction would undo the difference.
 - `collapseEveryOrder` is `yes` for Basis, so its lanes are netted at every
   order whether or not it chooses to. An optional reduction needs that forced
   one gone. The present value `optional` lets the caller choose, and not the
@@ -2483,9 +2482,12 @@ that is never reopened is the model's nearest thing to a limiting belief.
 
 - *`measure_lp`* keeps *both* and gives up *neither*. Whether Kleene has it, or
   only the reading that keeps *neither*, is not decided.
-- *Holding the rest equal.* The four can be compared only if `not`, the corpus
-  and the conceptual orders are the same. Erasmus also lacks `not`, so he is not
-  a clean control for the other three.
+- *Holding the rest equal.* Basis, Kleene, Boole and Nagarjuna share `not`, the
+  corpus and the conceptual orders, and so differ in reduction alone, once Basis's
+  forced one is gone. Erasmus is then compared with Basis, for negation alone.
+- *How Nagarjuna answers.* Asked for a yes or no, he has no operation that gives
+  one where the evidence is both or neither. What he then says has to be
+  specified: *both*, *not known*, or silence.
 - *Gradient.* `collapse` is a step and passes none, so the choice to call it has
   to be credited by its outcome and not through its value.
 
