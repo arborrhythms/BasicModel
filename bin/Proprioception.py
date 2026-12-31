@@ -10,14 +10,9 @@ second copy of any of them. Its rows, in order (:func:`rows`):
 - one row for each operator on the menu, lit for the one that was drawn;
 - the rows of :data:`LOOP_ROWS`;
 - the now: the present of the clock in the encoder's own code
-  (``Memory.ModelState.when_code``), a row to each of its wires;
-- the place of the last stroke, as motor cortex holds it with the stroke
-  (:func:`last_stroke`), a row to each wire;
-- the fraction of the motor canvas that contains strokes.
+  (Memory.ModelState.when_code), a row to each of its wires.
 
-Each round replaces the last, and no row carries a gradient. The rows on
-either side of the stroke (:data:`SPARE`) are silent, so that the rows
-after them keep their places in a saved model's readers.
+Each round replaces the last. Motor columns ascend independently.
 
 The last seats are kept for two things no sensor writes:
 
@@ -51,13 +46,8 @@ import torch.nn.functional as F
 SEATS = 256
 
 #: The rows after the operators' own: the chosen operator did not run;
-#: words are left unread; a unit was looked at and is not yet enqueued;
-#: there is room for a stroke.
-LOOP_ROWS = ('did_not_run', 'words_left', 'unit_pending', 'motor_room')
-
-#: How many silent rows stand after the stroke, before the motor fill. A
-#: where code's width of them stands before the stroke.
-SPARE = 2
+#: words are left unread; a unit was looked at and is not yet enqueued.
+LOOP_ROWS = ('did_not_run', 'words_left', 'unit_pending')
 
 
 #: How many rows the model keeps for itself, a for and an against lane each.
@@ -128,19 +118,16 @@ def operator_slots(model, chooser):
 
 def rows(operators):
     """Where each row of the record lies, for a menu of ``operators``."""
-    from architecture import WHEN_WIRES, WHERE_WIRES
+    from architecture import WHEN_WIRES
     places = {'operators': slice(0, operators)}
     places.update((name, operators + index) for index, name in enumerate(LOOP_ROWS))
     start = operators + len(LOOP_ROWS)
     places['now'] = slice(start, start + WHEN_WIRES)
-    start = places['now'].stop + WHERE_WIRES
-    places['stroke'] = slice(start, start + WHERE_WIRES)
-    places['motor_fill'] = places['stroke'].stop + SPARE
     return places
 
 
 def width(operators):
-    return rows(operators)['motor_fill'] + 1
+    return rows(operators)['now'].stop
 
 
 class MotorJunctions(NamedTuple):
@@ -156,40 +143,15 @@ class MotorJunctions(NamedTuple):
         return torch.where(accepted[:, None], signal, 0.).detach()
 
 
-def last_stroke(canvas):
-    """The place of the last stroke on the motor canvas ``[B, WHERE_WIRES]``,
-    which motor cortex holds with each stroke (``MotorCortex.paint_canvas``):
-    zero for a row that has painted none."""
-    _, _, where, count = canvas
-    index = (count - 1).clamp_min(0)[:, None, None].expand(-1, 1, where.shape[-1])
-    return where.gather(1, index)[:, 0] * (count > 0)[:, None].to(where)
-
-
-def record(drawn, failed, *, words_left, unit_pending, motor_room, now, stroke=None, motor_fill=None):
-    """The record ``[B, width(operators)]`` from its parts: ``drawn``
-    ``[B, operators]``, the operator each row drew (no row lit before its
-    first round); ``failed`` and the loop's state now, each ``[B]``;
-    ``now``, the clock's code ``[WHEN_WIRES]``, the same for every row;
-    ``stroke`` (:func:`last_stroke`), silent where the path carries none.
-    The last row holds the fraction of the motor canvas written so far.
-    Every row is detached and lies in 0 to 1."""
-    from architecture import WHERE_WIRES
+def record(drawn, failed, *, words_left, unit_pending, now):
+    """Detached operator, loop and clock readings, all in the unit interval."""
+    loop = torch.stack((failed, words_left, unit_pending), -1)
     dtype = now.dtype if now.is_floating_point() else torch.float32
-    like = dict(device=drawn.device, dtype=dtype)
-    batch = len(drawn)
-
-    def held(value, wires):
-        if value is None:
-            return torch.zeros((batch, wires), **like)
-        return value.detach().to(**like).clamp(0, 1)
-    loop = torch.stack((failed, words_left, unit_pending, motor_room), -1)
-    return torch.cat((drawn.detach().to(**like), loop.detach().to(**like),
-                      now.detach().to(**like).clamp(0, 1).expand(batch, -1),
-                      held(None, WHERE_WIRES), held(stroke, WHERE_WIRES), held(None, SPARE),
-                      held(motor_fill, 1)), -1)
+    clock = now.to(device=drawn.device, dtype=dtype).expand(len(drawn), -1)
+    return torch.cat((drawn.to(clock), loop.to(clock), clock), -1).detach().clamp(0, 1)
 
 
-def last_round(rounds, *, words_left, unit_pending, motor_room, now, stroke=None, motor_fill=None):
+def last_round(rounds, *, words_left, unit_pending, now):
     """The record as a round finds it: what the last round drew and whether
     it ran, from ``rounds`` (``ComposeRounds``), and the rest as
     :func:`record` takes it. Before a row's first round no operator's row
@@ -206,8 +168,8 @@ def last_round(rounds, *, words_left, unit_pending, motor_room, now, stroke=None
         actions = stages.actions.index_select(0, last)[0]
         drawn = (torch.arange(operators, device=action.device) == actions[..., None]).any(1) & began
         failed = stages.failed.index_select(0, last)[0].any(-1) & began
-    return record(drawn, failed, words_left=words_left, unit_pending=unit_pending, motor_room=motor_room,
-                  now=now.to(history.probability.dtype), stroke=stroke, motor_fill=motor_fill)
+    return record(drawn, failed, words_left=words_left, unit_pending=unit_pending,
+                  now=now.to(history.probability.dtype))
 
 
 def widened(weight, own):
@@ -225,7 +187,16 @@ def widened(weight, own):
     return wide
 
 
-def adopt_checkpoint(state, operators):
+def _move_clock(weight, start, operators):
+    """Drop the old room flag and canvas record without moving latch seats."""
+    now = rows(operators)['now']
+    result = weight.clone()
+    result[..., start+now.start:start+latch_seats().start] = 0
+    result[..., start+now.start:start+now.stop] = weight[..., start+now.start+1:start+now.stop+1]
+    return result
+
+
+def adopt_checkpoint(state, operators, *, legacy=True):
     """Bring a saved model's readers of proprioception to the present rows,
     in ``state`` (a state dict, changed in place), for a menu of
     ``operators``:
@@ -236,9 +207,7 @@ def adopt_checkpoint(state, operators):
     - ``look``'s weights on the present, the last columns of
       ``inputSpace.look_network.state_weight``, become its projection's
       columns on the ``now`` rows, which hold the same code;
-    - ``act``'s weights on the place of its last stroke
-      (``outputSpace.motor_network.stroke_proj.weight``) become its projection's
-      columns on the ``stroke`` rows.
+    - retired stroke projections are discarded.
 
     Returns the keys it retired."""
     places = rows(operators)
@@ -253,6 +222,8 @@ def adopt_checkpoint(state, operators):
         if torch.is_tensor(saved) and saved.ndim == 2 and saved.shape[1] != SEATS:
             state[key] = widened(saved, own).clone()
             state[key][:, places['now'].stop:] = 0
+        elif legacy and torch.is_tensor(saved) and saved.ndim == 2:
+            state[key] = _move_clock(saved, 0, operators)
     retired = []
 
     def fold(saved, target, columns):
@@ -269,12 +240,13 @@ def adopt_checkpoint(state, operators):
         held[:, columns] += weight[:, -(columns.stop - columns.start):].to(held)
     if torch.is_tensor(state.get('inputSpace.look_network.state_weight')):
         fold('inputSpace.look_network.state_weight', 'inputSpace.look_network.proprio_proj.weight', places['now'])
-    if torch.is_tensor(state.get('outputSpace.motor_network.stroke_proj.weight')):
-        fold('outputSpace.motor_network.stroke_proj.weight', 'outputSpace.motor_network.proprio_proj.weight', places['stroke'])
+    key = 'outputSpace.motor_network.stroke_proj.weight'
+    if state.pop(key, None) is not None:
+        retired.append(key)
     return retired
 
 
-def adopt_inputs(state, prefix, inputs, own):
+def adopt_inputs(state, prefix, inputs, own, *, record_start=None, operators=0):
     """Bring a saved order-zero Sigma (``state``'s keys under ``prefix``,
     changed in place) to ``inputs`` inputs, where it was saved with fewer
     seats of proprioception. The seats are the Sigma's last inputs
@@ -285,9 +257,37 @@ def adopt_inputs(state, prefix, inputs, own):
     stored past the inputs' count (``SelectedSigma``), and moves with it.
     Returns whether anything was changed."""
     weight = state.get(prefix + 'candidate_weight')
-    if not torch.is_tensor(weight) or weight.ndim != 2 or weight.shape[1] >= inputs:
+    if not torch.is_tensor(weight) or weight.ndim != 2:
         return False
     saved = weight.shape[1]
+    if saved > inputs:
+        raise ValueError(f'incompatible {prefix}input width {saved}, expected {inputs}')
+    if saved == inputs:
+        if record_start is None:
+            return False
+        now = rows(operators)['now']
+        for name in ('candidate_weight', 'candidate_against', '_local_v'):
+            key = prefix + name
+            if key in state:
+                old = state[key]
+                if name == '_local_v':
+                    state[key] = _move_clock(old.T, record_start, operators).T.contiguous()
+                else:
+                    state[key] = _move_clock(old, record_start, operators)
+        for name in ('table', 'stated', 'held', 'rf_indices', 'rf_previous'):
+            key = prefix + name
+            if key not in state:
+                continue
+            reads = state[key]
+            seat = reads.remainder(inputs) - record_start
+            affected = (reads >= 0) & (seat >= now.start) & (seat < latch_seats().start)
+            clock = (seat > now.start) & (seat <= now.stop)
+            state[key] = torch.where(affected, torch.where(clock, reads - 1, -1), reads)
+            if name == 'rf_indices' and prefix + 'rf_weights' in state:
+                state[prefix + 'rf_weights'] = state[prefix + 'rf_weights'].masked_fill(state[key] < 0, 0.)
+        if prefix + 'rf_stability' in state:
+            state[prefix + 'rf_stability'] = torch.zeros_like(state[prefix + 'rf_stability'])
+        return True
     grown, first_own = inputs - saved, saved - own
     for wname in ('candidate_weight', 'candidate_against'):
         w = state.get(prefix + wname)

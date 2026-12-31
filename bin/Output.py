@@ -153,7 +153,7 @@ def _read_values(model, field, owner):
             codes = owner.similarity_codebook.lookup_rows(seats).to(points)
             start = address_start(owner)
             codes = content(codes, start)
-            rows = match_points(points, codes, when_start=start)
+            rows = match_points(content(points, start), codes)
             ids = rows.new_tensor([owner.concept_id_at_row(seat) for seat in seats])
             power = field.motor_activity.clamp(0., 1.) * codes.any(-1)[rows]
             positive = power.new_zeros(len(ids), *rows.shape).scatter(0, rows[None], power)

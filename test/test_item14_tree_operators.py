@@ -112,7 +112,8 @@ def speaking(model, monkeypatch):
             previous = kw['previous'].view(len(hidden), heads.heads, -1)
             ideas, orders = previous.split((heads.dim, 1), -1)
             points = ideas * 2. - 1.
-            where = heads.addresses(points)
+            from MotorCortex import address
+            where = address(model._concept_owner(), points)
             reg = model.where_registry
             at = reg.decode(where) - reg.slices['text'][0]
             where.copy_(reg.encode('motor', at.clamp(0, reg.slices['motor'][1]-reg.slices['motor'][0]-1)))

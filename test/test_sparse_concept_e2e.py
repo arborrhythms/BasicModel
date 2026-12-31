@@ -242,19 +242,31 @@ def test_getparameters_byte_identical_when_inactive():
 def test_model_optimizer_picks_up_csw_weights():
     m = _build("MM_20M_xor.xml")
     cs = [c for c in m.conceptualSpaces if c._sparse_active()][-1]
-    # Witness actual native parts, then check every definition matrix,
-    # including the feature weights of the newly fused word parts.
+    # A declared word occupies order zero. Give the next order a real
+    # definition too, so the test covers both kinds of learned entries.
+    from order_fixtures import force_order
+    from symbol_fixtures import store_parameters
+    force_order(cs, 300, 1)
+    target = cs._csw_concept_row(1, 300)
     for word in (b'cat', b'dog'):
         parts = m.perceptualSpace.percept_store.spell_out(word)
-        recurrent_interpretation(cs, parts, WORD, key=word)
-    csw_ptrs = {ly.values.data_ptr()
-                for ly in Spaces._concept_alloc_of(cs).layer().definition_matrices()
-                if ly.values is not None}
-    assert csw_ptrs
-    opt = m.getOptimizer(lr=0.01)
-    opt_ptrs = {p.data_ptr()
-                for g in opt.param_groups for p in g["params"]}
-    assert csw_ptrs <= opt_ptrs                            # all weights optimized
+        cid, _ = recurrent_interpretation(cs, parts, WORD, key=word)
+        weigh(cs, cs.add_concept_edge(target, cs._concept_row_of(cid)), .25)
+    assert len(cs.concept_weights(target)) == 2
+    store = Spaces._concept_alloc_of(cs).layer()
+    weights = [w for w in store_parameters(store) if w.numel()]
+    assert weights
+    weights.append(cs.order_zero.value)
+    # getOptimizer now owns local proposals. Its compatibility param_groups
+    # hold the learning rate only. Verify publication on the model itself.
+    opt = m.getOptimizer(lr=.01)
+    assert {id(w) for w in weights} <= {id(p) for p in m.parameters()}
+    before = [w.detach().clone() for w in weights]
+    for w in weights:
+        opt.reconstruct(w, torch.ones_like(w))
+    opt.commit()
+    for old, w in zip(before, weights, strict=True):
+        assert not torch.equal(old, w)
 
 
 @pytest.mark.slow
@@ -342,11 +354,18 @@ def test_two_phase_forward_cutover_stamps_terminal_activations(monkeypatch):
     # before making this fixture's no-evidence state, then freeze admission
     # so these reads test the cutover rather than minting fresh definitions.
     from configuration_fixtures import freeze_admission
+    from nomination_fixtures import nominated_sentences
+    nominated_sentences(m, items)
     freeze_admission(m, x, monkeypatch)
     reads = cs0.order_zero_reads()
     assert len(reads) > 0
     for row, percept, _ in reads:
         set_order_zero_weight(cs0, row, percept, 0.)
+    # order_zero_reads enumerates established entries only. The nursery
+    # also reads the input, on both poles, even before its first update.
+    with torch.no_grad():
+        cs0.order_zero.candidate_weight.zero_()
+        cs0.order_zero.candidate_against.zero_()
     W = cs0.similarity_codebook.getW()
     start0, end0 = cs0._field_order_slice(0)
     before = W.detach().clone()

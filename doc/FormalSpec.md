@@ -209,9 +209,10 @@ Order zero is an **event space**. The shared mux supplies a **common sense** acr
 - **Intensity** carries graded magnitudes such as brightness or numeric quantities.
 - **Proprioception** supplies the next Ascent through order-zero inputs.
   The Summit record uses $H(D+1)+4$ wires for the current heads and four
-  scalars. The round record includes the operation, clock, progress,
-  last stroke location, pressure, strength and fill immediately before
-  the 16 latch rows ([`Proprioception.py`](../bin/Proprioception.py)).
+  scalars. The round record holds the operation, `did_not_run`,
+  `words_left`, `unit_pending` and the clock. Motor columns ascend
+  independently through the same order-zero Σ. The 16 latches keep
+  their reserved seats ([`Proprioception.py`](../bin/Proprioception.py)).
   It survives idle rounds and clears on reset or sentence rollover.
 
 ##### 2.1.4.2 Outputs
@@ -237,25 +238,34 @@ and stamped place beside the sensory observations. The first Π keeps
 same column before pooling across columns. Motor evidence never replaces
 the sensory observations or their delayed readings.
 
-Top-down illumination uses the same partition before combining heads.
+Summit applies the same signed clamp to every coordinate of each idea.
+Local teaching targets a complete located point on a labeled close and
+a silent point on a quiet turn. Exploration samples complete, pre-stamped
+points. Attention Cortex reads the conceptual graph, structural frontier
+occupancy and tail. The focus ring supplies no direct content to Cortex.
+
+Symbolic descent unrolls one resident clause, leaving nested links for
+later activation. Pushed, recalled and activated points survive the ring
+shift. Independent head readings and the world prediction descend together
+through Σ/Π. Only the receiving boundary interprets the sign of x.
 A non-silent head with decoded `x < 0` requests motor action. A positive
 x requests sensory attention. The body and subjective stores at `x = 0`
 cannot paint. The bounded canvas opens with fixed motor addresses and
 zero power and content (ignoto). Spatial canvases sample the reflected
 field when it exceeds the available slots. A descent selects the nearest
 stamped band by squared wire distance. Repeated strokes accumulate at that
-exact address, which also supplies proprioceptive feedback. Occupancy is
+exact address, whose power accompanies the next ascent. Occupancy is
 determined by power at each slot. Reset clears evidence and keeps the stamps.
 
 At the foot of the single regular graph descent (`Salience.imagine`),
-[`MotorDescent`](../bin/MotorDescent.py) routes each valid terminal
-through the conceptual graph onto the same concept/percept type
-processed by Σ/Π and deposits its point and pressure into
-[`MotorCortex`](../bin/MotorCortex.py). At sentence close,
+the [sensorimotor boundary](../bin/MotorCortex.py) sends sensory
+requests to the sensory prediction and deposits motor content and pressure
+at the illuminated effector column. Only world observations and predictions
+supply world credit. At sentence close,
 `MotorCortex.decode` projects the accumulated points onto
 `basic_percepts` (matching both text forms and non-uniform intensity
 modalities through the shared perceptual inventory). This M1 read is
-strictly `.what`-only. Place rows and conjunctions of places are
+a cosine match over `.what`, so attenuation cannot favor shorter forms. Place rows and conjunctions of places are
 ineligible. Matching ignores `.where` and `.when` on both sides, since
 the column already owns its placement and the stroke owns its timing.
 
@@ -475,6 +485,16 @@ $$
 
 An established sparse row has **at most eight** connected inputs. Candidates have a wider search domain until admission. Overlapping receptive fields can share a source. Where outgoing mass is unconstrained, use $u_j=\max(0,1-\sum_i|W_{ij}|)$ for the unused fraction. With optional activation-based placement, higher-order established kinds can each receive full support from the same symbol. Each candidate then has its own unit incoming budget for current symbols.
 
+At a learning break, `SparseGraph.narrow_pool` ranks absolute edge
+weights and estimates the background from the mean outside the first
+eight. A retained edge must exceed that background by more than
+`candidate_shrink` times the peak. The first active observation projects
+the separated support onto at most eight inputs. Admission requires the
+same nonempty sorted support on the next active observation. Inactive
+observations leave the streak alone. Paired Σ/Π rows graduate together.
+Graph and Attention nurseries publish only at the break. An admitted
+order-zero row contributes its weighted native form to the codebook.
+
 ##### 3.2.3.2 Reversible dividing neuron
 
 Each competition spans active rows and both poles for one observation. Let $y_i^p$ denote the nonnegative response before competition. At a percept or symbol boundary, set $m_i^p=y_i^p$. At a concept boundary, masked softmax uses $m_i^p=\exp(y_i^p)$ for $y_i^p>0$ and zero for silent entries. For an incoming reference mass $b_{\text{in}}>0$,
@@ -546,7 +566,7 @@ Summit reads one Attention Cortex for the following decisions.
    the `look` and `act` positions for compatibility.
 3. **Motor intent.** The address and strength of an attention point
    determine its action. Only the order-zero response returned by
-   [Descent](../bin/MotorDescent.py) can paint. Local answer and silence
+   [general descent](../bin/GraphPump.py) can paint. Local answer and silence
    credit train the same Σ/Π weights and Cortex as operator TD(0).
    There is no scheduled alternation between perception and action.
 
@@ -558,16 +578,15 @@ A fresh sentence starts with an open look (`O = (1, 1)`, $\alpha_{\text{mind}} =
 
 | Stage | Read or write | Operation |
 | --- | --- | --- |
-| 1. Ascent | Sensory Cortex and proprioception → graph | Combine the current observation with the previous request. Lift the encounter through Π and Σ into Attention Cortex. |
+| 1. Ascent | Sensory Cortex, Motor Cortex and proprioception → graph | Combine the current observation with the previous request. Lift the encounter through Π and Σ into Attention Cortex. |
 | 2. Summit | Attention Cortex and memory → commands | Select the heads, grammar operation and motor intent. Update the paired temporal state for active lanes. |
 | 3. Descent | SymbolSpace → ConceptualSpace → sensory expectation and Motor Cortex | Unroll one resident clause, reverse Σ/Π once and project the ordered terminals. |
 | 4. Motor commit | Motor Cortex → OutputSpace | After Descent returns, stamp the valid actions in order under Summit pressure. |
-| 5. Feedback | Round record → next Ascent | Publish head, operation and stroke feedback. Seal completed outputs and reset only lanes that roll over. |
+| 5. Feedback | Round record → next Ascent | Publish the head and operation record. Ascend powered columns directly. Seal completed outputs and reset only lanes that roll over. |
 
 The sensory request from round $t$ meets the observation at $t+1$.
 This one-round delay also applies to the `twoWayPump` schedule. The motor action belongs to
-the round that issued it. Its proprioceptive consequences reach the next
-Ascent. The separate percept delay can carry context between turns of a
+the round that issued it. The written columns reach the next Ascent. The separate percept delay can carry context between turns of a
 conversation.
 
 **MTM as temporary tree structure (experimental).** A lane can attach its active MTM identity chains to the conceptual graph for one round. Each chain is a shared parent with weighted participant edges. The parse frontier keeps the WFF child addresses. Attention owns the links and synchronizes with LTM at brick boundaries. Neither attaching the links nor traversing them asserts permanent identity.

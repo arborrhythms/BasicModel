@@ -98,7 +98,7 @@ class Ports(nn.Module):
         updates[self.rf_indices] = indices
         updates[self.seats] = seats
         updates[self.rf_stability] = state.rf_stability.masked_fill(ready, 0)
-        updates[self.rf_previous] = state.rf_previous
+        updates[self.rf_previous] = state.rf_previous.masked_fill(ready[:, None], -1)
         updates[self.candidate_weight] = torch.where(ready[:, None], fresh,
             torch.where(live[:, None], shrunk, proposed))
 
@@ -160,9 +160,7 @@ class Cortex(nn.Module):
     regions = 16
     width = 2 * regions * 4 + 32 + 32 + 8
 
-    # Preserve the ordered frontier alongside pooled STM content. These
-    # columns are part of root_view itself. Pooling them with arbitrary
-    # code coordinates erases whether an operand actually exists.
+    # The frontier carries occupancy only. Point content enters through the graph.
     learned = slice(128, 160)
     frontier = slice(160, 176)
 
@@ -280,7 +278,7 @@ class Cortex(nn.Module):
         field, canopy, surprise, learned, gathered = prepared
         # Cortex.read learns strictly from cost (Bellman TD and answer/motor
         # error via :meth:`teach`), never from raw surprise/expectation error.
-        # Paired time slices already supply four signals per delay.
+        # Only frontier occupancy crosses this port. Content ascends via the graph.
         stm = encoded.stm
         if stm is None or stm.size(1) == 0:
             roots = field.new_zeros(len(field), 32)
@@ -288,8 +286,7 @@ class Cortex(nn.Module):
             roots = stm.float()
         else:
             width = self.regions
-            roots = torch.nn.functional.pad(stm.float(), (0, (-stm.size(1)) % width))
-            content = roots.unflatten(1, (width, -1)).amax(-1)
+            padding = field.new_zeros(len(field), width)
             count, dim = self.stack
             if self.node_width and count:
                 records = stm[:, :(count + 1)*self.node_width].unflatten(1, (count + 1, self.node_width))
@@ -297,8 +294,8 @@ class Cortex(nn.Module):
                 occupied = torch.cat((live[:, -1:], live[:, :min(count, width - 1)]), 1)
                 occupied = torch.nn.functional.pad(occupied, (0, width - occupied.size(1)))
             else:
-                occupied = torch.zeros_like(content)
-            roots = torch.cat((occupied, content), -1)
+                occupied = padding
+            roots = torch.cat((occupied, padding), -1)
         return torch.cat((canopy, surprise, learned, roots, encoded.tail.detach().float()), 1)
 
     def teach(self, source, direction, submit, *, active=None, gathered=None):
@@ -317,67 +314,25 @@ class SummitHeads(Downward):
         super().__init__(inputs, heads * (dim + 1))
         self.heads, self.dim, self.orders = heads, dim, orders
         self.exploring = False
-        self.when_start = None
+        self.register_buffer("exploration_points", None, persistent=False)
 
     def enable_exploration(self):
         self.exploring = True
 
-    def locate(self, registry, when_start):
-        """Start each quadrature pair with the same local receptive field."""
-        from architecture import WHERE_WIRES
-        self.registry, self.when_start = registry, when_start
-        if when_start is not None and when_start >= WHERE_WIRES:
-            indices = self.stages[0].sigma.rf_indices.view(self.heads, self.dim + 1, -1)
-            phase = indices[:, when_start-WHERE_WIRES:when_start]
-            phase[:, 1::2].copy_(phase[:, ::2].clone())
-
-    def addresses(self, ideas):
-        from architecture import WHERE_WIRES
-        end = self.when_start
-        if end is None or end < WHERE_WIRES:
-            return ideas.new_zeros(*ideas.shape[:-1], WHERE_WIRES)
-        return ideas[..., end-WHERE_WIRES:end]
-
     def activate_point(self, raw):
-        # A common change in gain must not rotate a quadrature pair.
-        # Keep the origin (an untrained command) exactly silent.
-        ideas = raw.clamp(-1., 1.)
-        phase = self.addresses(raw)
-        wires = (phase.clamp(-1., 1.) + 1.) * .5
-        self.addresses(ideas).copy_(torch.where(phase.any(-1, keepdim=True), wires, 0.))
-        return ideas
+        return raw.clamp(-1., 1.)
 
     def point_target(self, goal):
-        logits = goal.clamp(-1., 1.).clone()
-        # Exact inverse of (phase + 1) * 0.5, keeping all targets bounded.
-        self.addresses(logits).copy_(2. * self.addresses(goal).clamp(0., 1.) - 1.)
-        return logits
-
-    def motor_point(self, ideas, orders):
-        """Only a located non-silent point can press. Keep the strongest head."""
-        from Memory import ParseFrontier as C
-        addresses = self.addresses(ideas)
-        located = self.registry.is_motor(addresses)
-        contents = ideas.clone()
-        self.addresses(contents).zero_()
-        strengths = contents.abs().amax(-1).clamp_max(1.) * located
-        strength, head = strengths.max(1)
-        return (C.gather(ideas, head), C.gather(orders, head),
-                C.gather(addresses, head), strength, head)
+        return goal.clamp(-1., 1.)
 
     def explore(self, ideas):
-        # Sample points on the actual actuator grid. Exploration changes
-        # the emitted point itself, before either cortex sees the request.
-        reg = self.registry
-        draw = torch.rand((*ideas.shape[:-1], 3), device=ideas.device)
-        lo, hi = reg.motor_text
-        first, last = reg.motor_scene
-        text = lo + (draw[..., 0] * (hi-lo)).long()
-        pixel = first + (draw[..., 0] * (last-first)).long()
-        wires = reg.band(torch.where(draw[..., 1] < .5, pixel, text))
-        sample = (ideas + .25 * torch.randn_like(ideas)).abs().clamp_max(1.)
-        self.addresses(sample).copy_(wires)
-        return torch.where(draw[..., 2:] < .5, sample, ideas)
+        """Sample complete, already located perceptual targets."""
+        bank = self.exploration_points
+        if bank is None or not len(bank):
+            return ideas
+        draw = torch.rand((*ideas.shape[:-1], 2), device=ideas.device)
+        sample = bank[(draw[..., 0] * len(bank)).long()]
+        return torch.where(draw[..., 1:] < .5, sample.to(ideas), ideas)
 
     @torch.no_grad()
     def teach_points(self, hidden, target, active, submit, lr, *, cortex=None, source=None,
@@ -395,8 +350,8 @@ class SummitHeads(Downward):
             error = residual * active[:, None]
             # Normalize over actual examples, including silent attempts.
             scale = len(x) / active.float().sum().clamp_min(1.)
-            gain = min(500., 0.5 / max(float(lr), 1.e-6))
-            stage.sigma.learn(h, error * (gain * scale), submit, floor=0.02)
+            gain = min(850., .85 / max(float(lr), 1.e-6))
+            stage.sigma.learn(h, error * (gain * scale), submit, floor=0.005)
             # Local inverse through the two sparse maps. The first Sigma
             # update wakes a silent map, subsequent residuals reach Pi/AC.
             feedback = error @ stage.sigma.matrix(0, h.size(1))
@@ -407,7 +362,6 @@ class SummitHeads(Downward):
                 span = cortex.learned
                 dx = delta @ stage.pi.matrix(span.start, span.stop-span.start)
                 cortex.teach(source, dx, submit, active=active, gathered=gathered)
-
 
     def emit(self, hidden):
         from LookNetwork import sigma_pi_read
@@ -424,12 +378,6 @@ class SummitHeads(Downward):
         bank = torch.cat(basis, 0)
         scale = torch.cat([m.expand(*order.shape, len(codes))
                            for m, codes in zip(mix.split(1, -1), basis, strict=True)], -1)
-        # Route before reducing H so a motor head cannot narrow the world.
-        from architecture import WHERE_WIRES
-        end = getattr(self, 'when_start', None)
-        if end is not None and end >= WHERE_WIRES:
-            motor = self.registry.is_motor(idea[..., end-WHERE_WIRES:end])
-            scale = scale.masked_fill(motor[..., None], 0.)
         scores = (idea @ bank.T) * scale
         return torch.stack((scores.relu(), (-scores).relu()), -1).clamp_max(1.)
 

@@ -258,52 +258,27 @@ class ClauseRows:
         if scalar_vals[1] is None:
             dev_checks.append(neg_t.detach().to(self.slots.device, dtype=torch.float32) if torch.is_tensor(neg_t) else self.slots.new_tensor(neg_t, dtype=torch.float32))
             dev_targets.append(('scalar', 1))
-        slots_tensor = self.slots
-        band_state = self.__dict__.get('_part_row_band_cache')
-        band_ver = (id(slots_tensor), getattr(slots_tensor, '_version', None))
-        if band_state is None or band_state[0] != band_ver:
-            band_cache = {}
-            band_state = (band_ver, band_cache)
-            self.__dict__['_part_row_band_cache'] = band_state
-        else:
-            band_cache = band_state[1]
+        # Spatial provenance lives on the parse record. A composed idea
+        # cannot be classified by inspecting coordinates of its point.
+        from ChainRead import head_reference
+        bands = getattr(self, 'tree_bands', None)
         ref_flags = {}
-        new_occ_rows = {}
-        for reference in (left, right):
-            kind, value = reference
-            if kind == OCCURRENCE and reference not in ref_flags:
-                row = self.index_of_row(value)
-                if row is not None:
-                    row_i = int(row)
-                    i_where = None
-                    if self.when_start is not None:
-                        cached = band_cache.get(row_i)
-                        i_where = len(scalar_vals)
-                        if cached is not None:
-                            scalar_vals.append(1.0 if cached else 0.0)
-                        else:
-                            scalar_vals.append(0.0)
-                            dev_checks.append(slots_tensor[row_i, self.when_start - WHERE_WIRES:self.when_start].ne(0).any().to(slots_tensor.device))
-                            dev_targets.append(('scalar', i_where))
-                            new_occ_rows[row_i] = i_where
-                    ref_flags[reference] = (i_where,)
-            elif kind == RELATION and reference not in ref_flags:
-                head = head_idea(self, value)
-                if head is not None and self.when_start is not None:
-                    i_where = len(scalar_vals)
-                    scalar_vals.append(0.0)
-                    dev_checks.append(head[self.when_start - WHERE_WIRES:self.when_start].ne(0).any().to(slots_tensor.device))
-                    dev_targets.append(('scalar', i_where))
-                    ref_flags[reference] = (i_where,)
-                else:
-                    ref_flags[reference] = (None,)
-        # Single device->host transfer for any uncached evidence pair and where flags.
+        for ref in (left, right):
+            head = head_reference(self, ref[1]) if ref[0] == RELATION else ref
+            if head is None or head[0] != OCCURRENCE:
+                continue
+            row = self.index_of_row(head[1])
+            if row is None:
+                continue
+            ref_flags[ref] = len(scalar_vals)
+            scalar_vals.append(0.)
+            if bands is not None:
+                dev_checks.append(bands[row, 2:-4].ne(0).any())
+                dev_targets.append(('scalar', ref_flags[ref]))
         if dev_checks:
-            fetched = torch.stack([c.to(torch.float32) if c.dtype != torch.float32 else c for c in dev_checks]).tolist()
+            fetched = torch.stack([c.float() for c in dev_checks]).tolist()
             for (_, idx), val in zip(dev_targets, fetched):
                 scalar_vals[idx] = float(val)
-            for row_i, i_w in new_occ_rows.items():
-                band_cache[row_i] = bool(scalar_vals[i_w])
         pair = (scalar_vals[0], scalar_vals[1])
 
         def types(reference):
@@ -313,26 +288,10 @@ class ClauseRows:
                 result.add('singleton')
             if kind == SYMBOL and alloc.order_of(value) > 1:
                 result.add('kind')
-            if kind == OCCURRENCE:
-                indices = ref_flags.get(reference)
-                if indices is not None:
-                    # An occurrence the store holds is a situation by being
-                    # one, where the store's ideas keep time at all: the
-                    # time wires of the composed idea are not inspected.
-                    if self.when_start is not None:
-                        result.add('situation')
-                    if indices[0] is not None and scalar_vals[indices[0]]:
-                        result.add('spatial')
-            if kind == RELATION:
+            if kind == RELATION or (reference in ref_flags and self.when_start is not None):
                 result.add('situation')
-                indices = ref_flags.get(reference)
-                if indices is not None:
-                    if indices[0] is not None and scalar_vals[indices[0]]:
-                        result.add('spatial')
-                else:
-                    head = head_idea(self, value)
-                    if head is not None and self.when_start is not None and bool(head[self.when_start-WHERE_WIRES:self.when_start].ne(0).any()):
-                        result.add('spatial')
+            if reference in ref_flags and scalar_vals[ref_flags[reference]]:
+                result.add('spatial')
             return result
         readings = self.parts.readings(symbol, types)
         relation = ('implies' if 'conditional' in readings else

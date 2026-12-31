@@ -224,3 +224,12 @@ def test_content_query_retains_entries_in_requesting_stm_and_preserves_perceptio
         assert (owner._percept_field.when[..., 0] == model._sentence_ticks[0]).all()
     finally:
         model.End()
+
+
+def test_unlocated_thought_does_not_constrain_content_recall():
+    from EpisodicMemory import stm_address
+    from Memory import ParseFrontier as C
+    tree = C.empty(1, 2, 8)
+    tree, _ = C.deposit(tree, torch.ones(1, 8), torch.tensor([True]), where=(-1.,) * WHERE_WIRES)
+    assert C.at(tree).item() >= 0
+    assert stm_address(SimpleNamespace(state=tree), 0) == {}

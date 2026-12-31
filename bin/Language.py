@@ -14876,8 +14876,7 @@ class SymbolSpace(Space):
             tick = GraphPump.intent(snap)
             if tick.motor is None:
                 return tick
-            from MotorDescent import unroll
-            return unroll(tick, self.clause_inverse)
+            return GraphPump.unroll(tick, self.clause_inverse)
         if snap is None:
             return
         if getattr(self, '_grammar_is_default_only', True):

@@ -101,24 +101,15 @@ Standing rules:
   retains ordered grammar links and clause provenance. MTM retains cross-sentence
   identity and timeline links. `STMChunks` remains an import alias for old clients.
   Measure GPU throughput and warm builds on integration.
+- [x] **General descent and graph learning under fourCortices.** Graph and Attention candidates confirm separated top-eight support on two active observations. Admitted order-zero forms enter the similarity codebook. Summit emits and learns whole points. Symbolic descent unrolls resident clauses and the shared graph carries independent requests to the sensorimotor boundary. This retires `MotorDescent.py`. M1 matches content by cosine. Powered and stamped motor columns ascend directly, so proprioception no longer mirrors stroke, fill or room.
 - **Concept-opacity violations (Alec, 2026-12-29; updated 2026-12-31).** Breaking opacity is permissible **only** where it is the exact inverse of creating that opacity (muxing `.what`/`.where`/`.when` at perceptual entry and demuxing at the perceptual/effector reconstruction boundary). Everywhere else must treat concept vectors as undivided wholes — audit and remove all internal indexing/slicing via `when_start` / `WHERE_WIRES` / `WHEN_WIRES`:
-  - **Summit & local answer teaching (recent):**
-    - `bin/AttentionRF.py:325-379, 429-433` (`SummitHeads.locate`, `addresses`, `activate_point`, `point_target`, `motor_point`, `explore`, and `project_heads` slicing `when_start - WHERE_WIRES : when_start` / `is_motor` inside Summit)
-    - `bin/LocalLearning.py:789-795` (`teach_summit` slicing `heads.addresses(...)` to mask/overwrite `.where` sub-bands at Summit)
-  - **Top-of-descent motor routing (`MotorDescent` obsolete under general descent):**
-    - `bin/MotorDescent.py:74-90, 181` (`issue` slicing `ideas[..., end - WHERE_WIRES : end]` and `route` calling `content(sequence.codes, motor_when_start)` before graph reversal — retire `bin/MotorDescent.py` so motor illumination runs through general top-down graph descent and demuxes only at the bottom sensorimotor boundary)
-  - **Internal STM / LTM memory & parse sites:**
-    - `bin/FrontierValues.py:84-102` (`swap_node` splitting `query` by `when_start` / `WHERE_WIRES`)
-    - `bin/Memory.py:2293` (`when_band`) and `bin/Memory.py:2515-2526` (`recall_intension` optional `.where` band slicing)
-    - `bin/EpisodicMemory.py:94-95` (`.where` band slicing via `store.when_start`)
-    - `bin/ClauseRow.py:279-334` and `bin/Queries.py:1282-1283` (`.where` / `.when` slicing on stored LTM rows)
+  - [x] Score complete frontier points and occurrence witnesses. Encode place cues at entry and use parse provenance for spatial roles. Reconstruct entry times in `EntryRead`.
   - **Boundary mux/demux sites to verify strictly obey the exact-inverse rule:**
     - `bin/EntryRead.py:12-14, 100, 191-198`
-    - `bin/Models.py:22301, 24244-24355` (`located_value`)
+    - `bin/Models.py:24244-24355` (`located_value`)
     - `bin/PrependedSymbols.py:461-494`
     - `bin/Comprehension.py:287, 334, 384`
     - `bin/SentenceField.py:331`, `bin/SentenceStrata.py:247`, `bin/Language.py:13173`
-- **Retire `MotorDescent.py` into general descent & move motor feedback out of `Proprioception.py` (Alec, 2026-12-31).** Fold motor unrolling/illumination into general top-down descent (retiring `bin/MotorDescent.py`), and remove redundant motor-canvas feedback rows (`stroke` `WHERE_WIRES`, `motor_fill`, `motor_room`) from `bin/Proprioception.py` now that `MotorCortex` ascends directly alongside `SensoryCortex`.
 - **Deferred MTM activity modifiers (`remember` and `forget`, Alec, 2026-12-29).** Disabled across training and evaluation while `store` and `recall` are stabilized and credit-linked; revisit later as an optional MTM-only upweight/downweight dual once `store`/`recall` qualify.
 
 ### Done

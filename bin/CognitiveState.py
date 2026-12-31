@@ -137,15 +137,9 @@ class CognitiveState(NamedTuple):
                                  dtype=self.trace_bank.dtype) / TEMPORAL_DEPTH
 
     def attention_features(self):
-        """Four signals per delay for the 32 existing Summit inputs."""
-        ideas, orders = self.unpack_point(self.focus_bank)
-        strength = ideas.abs().amax(-1)
-        level = torch.where(strength > 0, orders, 0.).amax(-1)
-        trace_max = (self.trace_bank.amax(2).float() if self.trace_summary is None
-                     else self.trace_summary)
-        signals = torch.cat((trace_max, strength.amax(-1, keepdim=True),
-                             level.unsqueeze(-1)), -1)
-        return (self._ordered(signals) * self.recency()[None, :, None]).flatten(1)
+        """Only structural occupancy crosses the fixed-width frontier port."""
+        live = self._ordered(self.syntax_bank, fill=-1) >= 0
+        return torch.nn.functional.pad(live.float(), (0, 32 - self.syntax_bank.size(1)))
 
     def storable(self, native):
         """A signed outward request cannot serve as a native identity role."""

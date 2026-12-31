@@ -17,21 +17,26 @@ def point(store, reference):
     return None
 
 
-def head_idea(store, row):
+def head_reference(store, row):
+    """Resolve the tagged head without opening its concept."""
     seen = set()
     while store.parts.contains(row) and row not in seen:
         seen.add(row)
         left, right = store.parts.references(row)
-        value = point(store, left)
-        if value is not None:
-            return value
+        if left[0] != RELATION and point(store, left) is not None:
+            return left
         if left[0] == RELATION:
             row = left[1]
         elif right[0] == RELATION:
             row = right[1]
         else:
-            return point(store, right)
+            return right
     return None
+
+
+def head_idea(store, row):
+    ref = head_reference(store, row)
+    return None if ref is None else point(store, ref)
 
 
 def components(store, roots, *, max_records, work, scanned=0):
