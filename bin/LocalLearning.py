@@ -796,11 +796,14 @@ class LocalTrainingStep:
             order = torch.where(chosen[..., None], -6., order) if heads.orders > 1 else order
             goal = torch.cat((desired, order), -1)
             read = network.cortex.read
-            gathered = bank[:, width:-3].reshape(len(bank), *read.rf_indices.shape)
+            n_rf = read.rf_indices.numel()
+            gathered = bank[:, width:width + n_rf].reshape(len(bank), *read.rf_indices.shape)
             # Exact narrow receptive fields and the strongest observed
-            # physical pole for the wide candidate, without a [B,T,V] tape.
+            # physical poles for the wide candidate, without a [B,T,V] tape.
+            tail = bank[:, width + n_rf:-1]
+            k = tail.size(1) // 2
             source = bank.new_zeros(len(bank), read.inputs).scatter(
-                1, bank[:, -3:-2].long(), bank[:, -2:-1])
+                1, tail[:, :k].long(), tail[:, k:])
             heads.teach_points(hidden, goal, active,
                                self.answer, self.lr, cortex=network.cortex,
                                source=source, gathered=gathered)

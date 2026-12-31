@@ -63,7 +63,7 @@ def test_summit_heads_reach_imagination(count):
     from ConceptGeometry import Geometry
     heads = SummitHeads(16, 4, 2, count)
     with torch.no_grad():
-        heads.stages[0].sigma.rf_weights.uniform_(-1, 1)
+        heads.stages[-1].sigma.rf_weights.uniform_(-1, 1)
     basis = (torch.eye(4), torch.eye(4))
     geometry = Geometry(torch.arange(8), torch.ones(8, dtype=torch.bool), torch.arange(8), (4, 4))
     current = torch.zeros(2, 8, 2)

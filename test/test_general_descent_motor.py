@@ -274,7 +274,7 @@ def test_unified_summit_learns_motor_point_then_silence(clause, monkeypatch):
     net = model.attention.network
     heads = net.downward
     assert heads.heads == 1 and not hasattr(net, 'motor')
-    stage = heads.stages[0]
+    stage = heads.stages[-1]
     x = torch.rand(1, net.width)
     read = net.cortex.read
     source = torch.rand(1, read.inputs)
@@ -449,10 +449,10 @@ def test_summit_heads_point_target_roundtrip_and_bounded_weights(clause):
         step = LocalTrainingStep(0.001)
         heads.teach_points(hidden, target, active, step.answer, step.lr)
         updates = step.resolve()
-        heads.stages[0].sigma.adopt(updates, 0.0)
+        heads.stages[-1].sigma.adopt(updates, 0.0)
         for p, val in updates.items():
             p.copy_(val)
-    sigma = heads.stages[0].sigma
+    sigma = heads.stages[-1].sigma
     assert sigma.rf_weights.isfinite().all()
     assert sigma.rf_weights.float().norm(dim=-1).max().item() < 15.0
     emitted, _ = heads.emit(hidden)

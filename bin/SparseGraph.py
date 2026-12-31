@@ -38,6 +38,9 @@ def stage_pool(layer, updates, samples=None):
         x, y = samples
         current = Operator(decoded, frame=frame)
         with torch.autocast(x.device.type, enabled=False):
+            if hasattr(layer, '_binding_percepts'):
+                # Balance rare text words against frequent scene pixels/places on order zero.
+                x = x.float() / x.float().norm(dim=1, keepdim=True).clamp_min(1.)
             frame = current.oja_frame(x, y[-len(frame[0]):], .01)
     triple = advance_frame(frame, F.pad(change, (0, 0, count, 0)))
     stage_frame(layer, triple, updates)

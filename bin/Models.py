@@ -15309,7 +15309,7 @@ class BasicModel(BaseModel):
         intensity = known.clone()
         atoms = None
         for lane, value in enumerate(values):
-            if value is None or (isinstance(value, str) and not value):
+            if isinstance(value, str) and not value:
                 known[lane] = True
             elif (isinstance(value, (float, int)) or
                   (torch.is_tensor(value) and value.numel() == 1)):

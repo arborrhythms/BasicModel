@@ -1,4 +1,5 @@
 """Attention receptive fields. Only the nursery spans the source inventory."""
+import math
 from types import SimpleNamespace
 import torch
 from torch import nn
@@ -109,33 +110,81 @@ def ports(inputs, rows):
     return Ports(inputs, ids, weights)
 
 
+def strided_ports(inputs, rows, stride=23, *, even_slot=False):
+    r = torch.arange(rows)[:, None]
+    if even_slot:
+        D = inputs // 2
+        while math.gcd(stride, D) != 1:
+            stride += 1
+        k = torch.arange(K - 1)[None, :]
+        odd = (r * 7 + k * stride) % D
+        even = D + (r % D)
+        ids = torch.cat((odd, even), 1)
+    else:
+        while math.gcd(stride, inputs) != 1:
+            stride += 1
+        k = torch.arange(K)[None, :]
+        ids = (r * 7 + k * stride) % inputs
+    weights = nn.Parameter(torch.empty(rows, K).uniform_(-1/K, 1/K), requires_grad=False)
+    return Ports(inputs, ids, weights)
+
+
 class Stage(nn.Module):
-    def __init__(self, inputs, outputs):
+    def __init__(self, inputs, outputs, *, orthogonal=False, zero_sigma=True, stride=23):
         super().__init__()
-        self.pi = ports(inputs, inputs)
-        self.sigma = ports(inputs, outputs)
-        # A fresh Attention reads all addresses without writing emphasis.
-        self.sigma.rf_weights.zero_()
-        self.sigma.candidate_weight.zero_()
+        self.orthogonal = bool(orthogonal)
+        self.even_scale = 0.25
+        sigma_in = 2 * inputs if self.orthogonal else inputs
+        if self.orthogonal:
+            self.pi = strided_ports(inputs, inputs, stride=stride)
+            self.sigma = strided_ports(sigma_in, outputs, stride=stride + 6, even_slot=True)
+        else:
+            self.pi = ports(inputs, inputs)
+            self.sigma = ports(inputs, outputs)
+        if zero_sigma:
+            # A fresh Attention reads all addresses without writing emphasis.
+            self.sigma.rf_weights.zero_()
+            self.sigma.candidate_weight.zero_()
 
     def hidden(self, x):
         a, b = self.pi.products(x.float().clamp_min(1.e-12).log())
+        if self.orthogonal:
+            return torch.cat((a - b, (a + b) * self.even_scale), -1)
         return a - b
 
 
 class Downward(nn.Module):
-    def __init__(self, inputs, outputs):
+    def __init__(self, inputs, outputs, *, depth=1, orthogonal=False, input_scale=1.0):
         super().__init__()
-        self.stages = nn.ModuleList([Stage(inputs, outputs)])
+        self.input_scale = float(input_scale)
+        stages = [
+            Stage(inputs, inputs, orthogonal=orthogonal, zero_sigma=False, stride=23 + 8 * i)
+            for i in range(depth - 1)
+        ]
+        stages.append(Stage(inputs, outputs, orthogonal=orthogonal, zero_sigma=True, stride=23 + 8 * (depth - 1)))
+        self.stages = nn.ModuleList(stages)
 
     def forward(self, x):
-        stage = self.stages[0]
         with torch.autocast(x.device.type, enabled=False):
-            return stage.sigma.project(stage.hidden(x))
+            if len(self.stages) == 1:
+                stage = self.stages[0]
+                return stage.sigma.project(stage.hidden(x))
+            from SigmaPi4 import smooth_lanes
+            if x.ndim == 2:
+                base = x.float()
+                lanes = smooth_lanes(base)
+            else:
+                lanes = x.float()
+                base = torch.logit(lanes[:, 0].clamp(1.e-6, 1. - 1.e-6))
+            h = self.stages[0].hidden(lanes)
+            z = base + self.stages[0].sigma.project(h)
+            for stage in self.stages[1:-1]:
+                z = z + stage.sigma.project(stage.hidden(smooth_lanes(z * 2.)))
+            return self.stages[-1].sigma.project(self.stages[-1].hidden(smooth_lanes(z * 2.)))
 
     def prepare(self, control):
         from SigmaPiOperator import cost_pi_inverse
-        stage = self.stages[0]
+        stage = self.stages[-1]
         w = stage.sigma.matrix(0, stage.sigma.inputs)
         # Invert the augmented map [W; I]. Its ridge bounds inverse
         # gain by 1/2 even just after the zero-initialized map wakes up.
@@ -145,14 +194,32 @@ class Downward(nn.Module):
 
     def teach(self, source, dx, moved, submit):
         from SigmaPi4 import smooth_lanes
-        stage = self.stages[0]
         with torch.autocast(source.device.type, enabled=False):
-            h = stage.hidden(smooth_lanes(source.float()))
-            # Opponent products cancel at neutrality. Bound the normalized
-            # update by the unit-energy response instead of amplifying
-            # rounding in a barely active difference by up to 1000x.
-            stage.sigma.learn(h, dx.float(), submit, floor=1.)
-            stage.pi.learn(source.float(), moved.float() * h.abs(), submit)
+            if len(self.stages) == 1:
+                stage = self.stages[0]
+                h = stage.hidden(smooth_lanes(source.float()))
+                # Opponent products cancel at neutrality. Bound the normalized
+                # update by the unit-energy response instead of amplifying
+                # rounding in a barely active difference by up to 1000x.
+                stage.sigma.learn(h, dx.float(), submit, floor=1.)
+                stage.pi.learn(source.float(), moved.float() * h.abs(), submit)
+                return
+            x = source.float() * self.input_scale
+            h0 = self.stages[0].hidden(smooth_lanes(x))
+            z = x + self.stages[0].sigma.project(h0)
+            for stage in self.stages[1:-1]:
+                z = z + stage.sigma.project(stage.hidden(smooth_lanes(z * 2.)))
+            z_in = z * 2.
+            stage = self.stages[-1]
+            h_last = stage.hidden(smooth_lanes(z_in))
+            stage.sigma.learn(h_last, dx.float(), submit, floor=1.)
+            if stage.orthogonal:
+                d_in = z.size(1)
+                h_odd = h_last[:, :d_in]
+                m_pi = moved.float()[:, :d_in] if moved.size(1) == h_last.size(1) else moved.float()
+                stage.pi.learn(z_in, m_pi * h_odd.abs(), submit, floor=1.)
+            else:
+                stage.pi.learn(z_in, moved.float() * h_last.abs(), submit, floor=1.)
 
 
 class Cortex(nn.Module):
@@ -175,10 +242,35 @@ class Cortex(nn.Module):
         self.incremental = os.environ.get('BASICMODEL_INCREMENTAL_AC') == '1'
         self.canopy = encoding.order_caps[-1]
         self.read = ports(2 * self.rows, 32)
-        # Spread the initial narrow routes across orders. The nursery still
-        # sees both poles of every physical address at every update.
+        # Cover leading rows of each order (candidates and promoted seats of
+        # order zero densely) rather than striding blindly into empty tails.
         ids = self.read.rf_indices
-        ids.copy_((ids * (2 * self.rows) // ids.numel()).clamp_max(2 * self.rows - 1))
+        total = ids.numel()
+        cap0 = max(1, int(self.order_caps[0]))
+        if len(self.order_caps) <= 1:
+            flat = torch.arange(total, device=ids.device) % (2 * cap0)
+        else:
+            for_n = min(160, total)
+            against_n = min(32, total - for_n)
+            higher_n = total - for_n - against_n
+            parts = [2 * (torch.arange(for_n, device=ids.device) % cap0)]
+            if against_n:
+                span0 = min(cap0, for_n)
+                parts.append(2 * ((torch.arange(against_n, device=ids.device) * span0 // against_n) % cap0) + 1)
+            if higher_n:
+                higher = [int(c) for c in self.order_caps[1:] if int(c) > 0]
+                if higher:
+                    start = cap0
+                    base, rem = divmod(higher_n, len(higher))
+                    for i, c in enumerate(higher):
+                        share = base + (1 if i < rem else 0)
+                        if share:
+                            parts.append(2 * (start + (torch.arange(share, device=ids.device) % c)))
+                        start += c
+                else:
+                    parts.append(2 * (torch.arange(higher_n, device=ids.device) % cap0) + 1)
+            flat = torch.cat(parts)
+        ids.copy_(flat.view_as(ids).clamp_max(2 * self.rows - 1))
         self.read.candidate_weight.copy_(self.read.seed(self.read.seats, ids, self.read.rf_weights))
 
     def select(self, field, score, start):
@@ -311,7 +403,7 @@ class SummitHeads(Downward):
     def __init__(self, inputs, dim, orders, heads):
         if min(dim, orders, heads) < 1:
             raise ValueError('Summit requires positive attentionHeads, dimension and orders')
-        super().__init__(inputs, heads * (dim + 1))
+        super().__init__(inputs, heads * (dim + 1), depth=2, orthogonal=True, input_scale=4.0)
         self.heads, self.dim, self.orders = heads, dim, orders
         self.exploring = False
         self.register_buffer("exploration_points", None, persistent=False)
@@ -346,33 +438,42 @@ class SummitHeads(Downward):
                      gathered=None, reward=None):
         """Local normalized delta on the same Sigma and Pi used by TD(0)."""
         from SigmaPi4 import smooth_lanes
-        stage = self.stages[0]
-        x = hidden.float()
+        s0_stage = self.stages[0]
+        s1_stage = self.stages[-1]
+        x = hidden.float() * self.input_scale
         with torch.autocast(x.device.type, enabled=False):
-            h = stage.hidden(smooth_lanes(x))
-            raw = stage.sigma.project(h)
+            s0 = smooth_lanes(x)
+            h0 = s0_stage.hidden(s0)
+            z = x + s0_stage.sigma.project(h0)
+            z_in = z * 2.
+            h1 = s1_stage.hidden(smooth_lanes(z_in))
+            raw = s1_stage.sigma.project(h1)
             residual = (target.reshape_as(raw) - raw).clamp(-2., 2.)
             if reward is not None:
                 residual = residual * reward[:, None]
             error = residual * active[:, None]
             # Normalize over actual examples, including silent attempts.
             scale = len(x) / active.float().sum().clamp_min(1.)
-            gain = min(850., .85 / max(float(lr), 1.e-6))
-            stage.sigma.learn(h, error * (gain * scale), submit, floor=0.005)
-            # Local inverse through the two sparse maps. The first Sigma
+            gain = min(200., 0.20 / max(float(lr), 1.e-6))
+            s1_stage.sigma.learn(h1, error * (gain * scale), submit, floor=0.25)
+            # Local inverse through the two sparse stages. The first Sigma
             # update wakes a silent map, subsequent residuals reach Pi/AC.
-            feedback = error @ stage.sigma.matrix(0, h.size(1))
-            feedback = feedback / error.size(1)
-            delta = feedback * scale
-            stage.pi.learn(x, delta * h.abs(), submit)
+            fb1 = (error @ s1_stage.sigma.matrix(0, h1.size(1))) / error.size(1)
+            d_in = z.size(1)
+            fb1_pi = (fb1[:, :d_in] + fb1[:, d_in:] * s1_stage.even_scale) * scale
+            s1_stage.pi.learn(z_in, fb1_pi * h1[:, :d_in].abs(), submit, floor=0.25)
+            dz = fb1_pi @ s1_stage.pi.matrix(0, d_in)
+            s0_stage.sigma.learn(h0, dz * (0.5 * gain), submit, floor=0.25)
+            fb0 = (dz @ s0_stage.sigma.matrix(0, h0.size(1))) / d_in
+            fb0_pi = fb0[:, :d_in] + fb0[:, d_in:] * s0_stage.even_scale
+            s0_stage.pi.learn(x, fb0_pi * h0[:, :d_in].abs(), submit, floor=0.25)
+            dx_full = dz + fb0_pi @ s0_stage.pi.matrix(0, d_in)
             if cortex is not None and source is not None:
                 span = cortex.learned
-                dx = delta @ stage.pi.matrix(span.start, span.stop-span.start)
-                cortex.teach(source, dx, submit, active=active, gathered=gathered)
+                cortex.teach(source, dx_full[:, span], submit, active=active, gathered=gathered)
 
     def emit(self, hidden):
-        from LookNetwork import sigma_pi_read
-        raw = sigma_pi_read(self, hidden.float()).float().view(len(hidden), self.heads, -1)
+        raw = self(hidden.float() * self.input_scale).float().view(len(hidden), self.heads, -1)
         ideas = self.activate_point(raw[..., :-1])
         if self.exploring and self.training:
             ideas = self.explore(ideas)

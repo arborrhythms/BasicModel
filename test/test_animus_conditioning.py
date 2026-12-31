@@ -174,7 +174,7 @@ def test_animal_band_and_reward_reach_delayed_motor_weights(tmp_path):
         sigma = owner.order_zero.candidate_weight
         heads = m.attention.network.downward
         assert not hasattr(m.attention.network, 'motor')
-        stage = heads.stages[0]
+        stage = heads.stages[-1]
         params = (sigma, stage.sigma.candidate_weight, stage.sigma.rf_weights,
                   stage.pi.rf_weights, stage.pi.candidate_weight)
         start = [p.clone() for p in params]
@@ -206,7 +206,7 @@ def test_animal_band_and_reward_reach_delayed_motor_weights(tmp_path):
             assert m.training and a.session.only is None
             a.reward(stroke, 1.)
         from architecture import WHERE_WIRES
-        end = heads.when_start
+        end = m.symbolSpace.ltm_store.when_start
         assert not torch.equal(stage.sigma.rf_weights[end-WHERE_WIRES:end],
                                start[2][end-WHERE_WIRES:end])
         for p, prior in zip(params, start):

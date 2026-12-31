@@ -1684,7 +1684,8 @@ class Attends:
                                               net.critic.inputs, net.width if net.downward is not None else 0,
                                               critic=net.critic, batch=B_init)
             if getattr(net, 'cortex', None) is not None and s.has_act:
-                n = net.width + net.cortex.read.rf_indices.numel() + 3
+                from SparseGraph import K
+                n = net.width + net.cortex.read.rf_indices.numel() + 2 * K + 1
                 viterbi_carry = viterbi_carry._replace(
                     motor_sum=inputs.current.new_zeros(B_init * segments, n, dtype=torch.float32))
             delegated = (getattr(net, 'cortex', None) is None and s.has_act) or rem_carry is not None
@@ -2254,10 +2255,12 @@ class Attends:
             if local_costs and viterbi_carry.motor_sum is not None:
                 # Keep the source of the actual closing decision, even
                 # when no head reached the motor box. No target enters here.
+                from SparseGraph import K
                 source = scheduled[-3]
-                _, seat = source.abs().max(1, keepdim=True)
+                k = min(K, source.size(1))
+                _, seats = source.abs().topk(k, 1)
                 evidence = torch.cat((cortex.read.gather(source).flatten(1),
-                                      seat.float(), source.gather(1, seat)), 1)
+                                      seats.float(), source.gather(1, seats)), 1)
                 viterbi_carry = viterbi_carry.accumulate_motor(episode, encoded, evidence, writing)
             if local_costs:
                 cost = immediate + failures.float() * self.model.attention.control.illegal_operator_cost
@@ -3282,12 +3285,14 @@ class Attends:
                         target_parts.append(points[text_rows])
                         addr_parts.append(text_stamps[torch.arange(len(text_rows), device=points.device) % len(text_stamps)])
                     if spatial_rows:
-                        total = max(2, 2 * len(spatial_rows))
+                        total = max(16, 2 * len(spatial_rows))
                         text_n = registry.motor_text_count(total, intensity=True)
                         sp_addrs = registry.motor_addresses(total, intensity=True, device=points.device)[text_n:]
                         sp_stamps = registry.band(sp_addrs).to(points.device)
-                        target_parts.append(points[spatial_rows])
-                        addr_parts.append(sp_stamps[torch.arange(len(spatial_rows), device=points.device) % len(sp_stamps)])
+                        n_sp = max(len(spatial_rows), len(sp_stamps))
+                        idx = torch.arange(n_sp, device=points.device)
+                        target_parts.append(points[spatial_rows][idx % len(spatial_rows)])
+                        addr_parts.append(sp_stamps[idx % len(sp_stamps)])
                     located = stamp(owner, torch.cat(target_parts, 0), torch.cat(addr_parts, 0))
                 else:
                     stamps = registry.motor_grid(max(1, len(targets)), intensity=bool(

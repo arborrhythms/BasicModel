@@ -121,10 +121,31 @@ def _course(config, directory, target, epochs):
                                           error=done.stderr.strip().splitlines()[-1:] or done.returncode)))
 
 
+def _prune_cache(base, keep=4, *, current=None):
+    """Retain only the ``keep`` most recent cached education keys."""
+    if not base.is_dir():
+        return
+    entries = []
+    for child in base.iterdir():
+        if not child.is_dir() or (current is not None and child.name == current):
+            continue
+        try:
+            entries.append((child.stat().st_mtime, child))
+        except OSError:
+            continue
+    entries.sort(key=lambda item: item[0], reverse=True)
+    for _, child in entries[max(0, keep - 1):]:
+        try:
+            shutil.rmtree(child)
+        except OSError:
+            continue
+
+
 @lru_cache(maxsize=None)
 def _educated_for_key(key, config, target, epochs):
     from filelock import FileLock
     root = Path.home() / '.cache' / 'basicmodel' / 'educated' / key
+    _prune_cache(root.parent, keep=4, current=key)
     root.mkdir(parents=True, exist_ok=True)
     directory = root / f'age-{target:.2f}'
     with FileLock(str(directory) + '.lock'):

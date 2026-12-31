@@ -187,7 +187,7 @@ def test_summit_head_outputs_and_independent_credit():
     torch.testing.assert_close(compiled(x, current, basis), result, atol=0, rtol=0)
     delta = torch.zeros_like(result[0])
     delta[:, 0] = 1
-    bank.teach(x, delta, torch.zeros(3, bank.stages[0].sigma.inputs), lambda p, d: p.add_(d))
+    bank.teach(x, delta, torch.zeros(3, bank.stages[-1].sigma.inputs), lambda p, d: p.add_(d))
     idea, order = bank.emit(x)
     assert idea[:, 0].abs().sum() > 0 and not idea[:, 1].any()
     assert ((order >= 0) & (order <= 2)).all()
@@ -237,7 +237,7 @@ def test_combined_motor_credit_is_segmented_and_settles_once():
     labels = (torch.rand(2, 36), torch.ones(2, dtype=torch.bool), torch.tensor([True, False]))
     charge = step.attention(net, Receipt(*book), parts, motor_labels=labels)
     assert charge.eq(.75).all()
-    assert len(calls) == len(set(p for p, _ in calls)) == 6
+    assert len(calls) == len(set(p for p, _ in calls)) == 10
     assert any(d.ne(0).any() for _, d in calls)
 
 
@@ -493,4 +493,82 @@ def test_cortex_read_learns_from_cost_not_surprise():
     assert any(delta.abs().sum() > 0 for p, delta in
                ((p, step.changes[p]['Q']) for p in (ac.read.candidate_weight, ac.read.rf_weights)
                 if p in step.changes and 'Q' in step.changes[p]))
+
+
+def test_cortex_leading_ports_and_topk_motor_witness():
+    from AttentionRF import Cortex, SummitHeads
+    from LocalLearning import LocalTrainingStep
+    from SparseGraph import K
+    from ViterbiCredit import OnlineCredit
+
+    ac = Cortex(SimpleNamespace(rows=7698, order_caps=(4237, 2272, 1189)))
+    flat = ac.read.rf_indices.flatten()
+    # Leading order-zero candidate and promoted rows (0..159) are directly wired.
+    expected_o0_for = torch.arange(160) * 2
+    assert torch.isin(expected_o0_for, flat).all()
+    # Both higher orders also receive leading for-pole coverage.
+    assert (flat == 2 * 4237).any()
+    assert (flat == 2 * (4237 + 2272)).any()
+
+    # teach_summit must scatter all K top witness poles into Cortex.read.candidate_weight.
+    heads = SummitHeads(ac.width, 8, 1, 1)
+    net = SimpleNamespace(cortex=ac, downward=heads, width=ac.width)
+    hidden = torch.rand(1, ac.width)
+    source = torch.zeros(1, ac.read.inputs)
+    witness_poles = torch.tensor([14, 28, 42, 56, 70, 84, 98, 112])
+    source[0, witness_poles] = torch.linspace(0.2, 0.9, K)
+    _, seats = source.abs().topk(K, 1)
+    evidence = torch.cat((ac.read.gather(source).flatten(1), seats.float(), source.gather(1, seats)), 1)
+    yes = torch.ones(1, dtype=torch.bool)
+    book = OnlineCredit.empty(hidden, 1, ac.width, ac.width)
+    book = book._replace(
+        motor_sum=hidden.new_zeros(1, ac.width + evidence.size(1) + 1),
+        pending=book.pending._replace(active=yes, episode=torch.zeros(1, dtype=torch.long)),
+    )
+    book = book.accumulate_motor(torch.zeros(1, dtype=torch.long), hidden, evidence, yes)
+    labels = (torch.ones(1, 8), yes, yes)
+    for _ in range(2):
+        step = LocalTrainingStep(0.05)
+        step.teach_summit(net, book, labels)
+        updates = step.resolve()
+        if _ == 0:
+            for p, v in updates.items():
+                p.copy_(v)
+    assert ac.read.candidate_weight in updates
+    delta = (updates[ac.read.candidate_weight] - ac.read.candidate_weight).abs()
+    assert (delta[:, witness_poles].amax(0) > 0).all()
+
+
+def test_two_stage_orthogonal_summit_heads_learn_distinct_targets_bounded():
+    from AttentionRF import SummitHeads
+    from LocalLearning import LocalTrainingStep
+
+    heads = SummitHeads(16, 8, 2, 1)
+    assert len(heads.stages) == 2
+    assert all(stage.orthogonal for stage in heads.stages)
+    x = torch.tensor([
+        [0.8, 0.1, 0.2, 0.0, 0.3, 0.7, 0.1, 0.4, 0.2, 0.5, 0.1, 0.3, 0.6, 0.2, 0.0, 0.4],
+        [0.1, 0.9, 0.0, 0.6, 0.2, 0.1, 0.8, 0.0, 0.5, 0.2, 0.7, 0.1, 0.0, 0.4, 0.8, 0.1],
+        [0.3, 0.2, 0.9, 0.5, 0.8, 0.1, 0.2, 0.7, 0.1, 0.6, 0.3, 0.8, 0.4, 0.0, 0.2, 0.9],
+    ])
+    targets = torch.tensor([
+        [0.8, -0.5, 0.6, -0.4, 0.2, 0.7, -0.3, 0.5, -6.0],
+        [-0.7, 0.8, -0.4, 0.6, -0.3, 0.1, 0.8, -0.5, -6.0],
+        [0.2, 0.3, -0.8, 0.7, 0.6, -0.7, 0.4, -0.6, -6.0],
+    ])
+    active = torch.ones(3, dtype=torch.bool)
+    for _ in range(200):
+        step = LocalTrainingStep(0.001)
+        heads.teach_points(x, targets, active, step.answer, step.lr)
+        updates = step.resolve()
+        for p, v in updates.items():
+            p.copy_(v)
+    ideas, orders = heads.emit(x)
+    emitted = ideas[:, 0]
+    goal = targets[:, :-1]
+    assert (emitted - goal).abs().max().item() < 0.35
+    assert orders.max().item() < 0.2
+    sigma = heads.stages[-1].sigma
+    assert sigma.rf_weights.isfinite().all()
+    assert sigma.rf_weights.float().norm(dim=-1).max().item() < 15.0
 
