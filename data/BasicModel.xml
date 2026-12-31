@@ -52,6 +52,7 @@
   -->
   <architecture>
     <requireWhatWhere>false</requireWhatWhere>
+    <promotionPages>8</promotionPages>
     <!-- Keep traversal separate from the symbolic iteration budget. -->
 
     <bindingDepth>4</bindingDepth>

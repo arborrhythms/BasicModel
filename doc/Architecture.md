@@ -25,24 +25,35 @@ rule across representation, prediction, thinking and output are in
                   /     CognitiveState       \
              Ascent                         Descent
        forward parse, Σ/Π             unroll one WFF, reverse Σ/Π
-                ↑                               ↓
-         Sensory Cortex                    Motor Cortex
-                ↑                               ↓
-         PerceptualSpace                    OutputSpace
+             ↑    ↑                      ↓         ↓
+   Sensory (x>0) | Motor (x<0)     Sensory (x>0)  Motor (x<0)
+        ↑            central sulcus (x = 0)            ↓
+    InputSpace                                     OutputSpace
 ```
 
-Sensory Cortex and Motor Cortex meet the graph at order zero.
-Attention Cortex reads the graph at Summit. The paired temporal
-`CognitiveState` holds the live activations shared across the three cortices.
-An attention head addresses input or action through its `.where` band.
-The `motor` box is disjoint from text, numeric and scene input. A motor
-request follows the same graph descent as other requests. At sentence
-close, `MotorCortex.decode` resolves the returned points against basic percepts.
-The same Summit network emits sensory and motor points. One head is
-the default. Its address selects its role each round. Answer, conditioning
-and operator credit update the shared network. Only the returned Descent
-can commit a stroke.
-See the [motor and WFF specification](plans/2026-12-29-descent-motor-cortex-and-wff-unroll.md).
+Sensory Cortex (`x > 0`) and Motor Cortex (`x < 0`) sit at the same height
+across the central sulcus (`x = 0`), immediately below order-zero Σ, and
+share the dorsal `.where` pathway (`place_rows`) on both Ascent and
+Descent. **Sensory Cortex** is written bottom-up by `InputSpace` and gated
+top-down by descending expectation. **Motor Cortex** opens empty (`ignoto`)
+with pre-stamped modality-partitioned columns (`motor` text vs.
+`motor_intensity`/`motor_scene` spatial/intensity), is written top-down on
+general descent (`Salience.imagine`) using scale-invariant (unit-normalized)
+slot matching within the stroke's own modality partition, and ascends its
+powered columns directly into order-zero Σ on the next round (motor
+stroke/fill/room feedback is not duplicated in `Proprioception`).
+
+**Attention Cortex** reads only the conceptual graph at Summit (no direct
+focus side-wire) and emits undivided `(idea, order)` points ($H = 1$ by
+default) alongside the grammar choice. Only the receiving sensorimotor
+boundary interprets the sign of `x` (demuxing `.what` and `.where` as the
+exact inverse of perceptual entry). At sentence close, `MotorCortex.decode`
+resolves the accumulated slot vectors against `basic_percepts` via cosine
+(norm-invariant) `.what`-only matching, keeping all percepts and decoded
+intensities strictly in $[0, 1]$. Answer, conditioning and operator credit
+update the shared network.
+See [FormalSpec.md §2.1.4.2](FormalSpec.md#2142-outputs) and the
+[motor and WFF specification](plans/2026-12-29-descent-motor-cortex-and-wff-unroll.md).
 
 ## The three pieces: Mereology, Attention, Thought
 

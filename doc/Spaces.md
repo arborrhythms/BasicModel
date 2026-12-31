@@ -14,18 +14,35 @@ alongside topology. Readers resolve located leaves through the concept
 codebook. The dense parse fields remain the interchange format for saved
 trees and sentence evaluation.
 
-A Summit head addresses the motor box directly through its `.where`.
-The same Sigma/Pi map learns input and output locations from operator
-and answer credit. No separate drive or displacement is needed.
+A graph-only Summit head emits undivided `(idea, order)` points; concepts
+remain opaque above the bottom sensorimotor boundary. Sensory Cortex
+(`x > 0`) and Motor Cortex (`x < 0`) sit across the central sulcus
+(`x = 0`) below order-zero Σ and share the dorsal `.where` pathway
+(`place_rows`) on both Ascent and Descent. The `motor` ranges are the
+point reflections of their input counterparts (`motor` text outward from
+`(-1, 0, 0)`, `motor_intensity` from `(-1, -1, -1)`, and `motor_scene`
+reflecting the scene box).
 
 During Descent, `SymbolSpace.reverse` unfolds the focused grammar
-attachment into a masked sequence in left-to-right order. An atom
-uses one position. `ConceptualSpace.reverse` routes those requests
-through the same Σ/Π descent as the sensory prediction. The returned
-order-zero field supplies opaque motor points. After
-`PerceptualSpace.reverse` has returned, Motor Cortex applies pressure
-and location and writes the canvas for OutputSpace. Motor Cortex receives
-neither grammar nodes nor percept IDs.
+attachment into a masked sequence in left-to-right order. An atom uses
+one position. `ConceptualSpace.reverse` routes those requests through the
+same Σ/Π descent (`Salience.imagine`) as the sensory prediction. Only at
+the bottom sensorimotor boundary (`MotorCortex.reconstruct`) does the sign
+of `x` partition sensory expectation (`x > 0`) from motor illumination
+(`x < 0`).
+
+Motor Cortex opens empty (`ignoto`) with pre-stamped columns partitioned
+by effector modality (`motor` text vs. `motor_intensity`/`motor_scene`) so
+text and spatial strokes never cross-hijack. `illuminate_motor` snaps each
+stroke to the nearest slot within its own modality partition using
+scale-invariant (unit-normalized) squared wire distance. Repeated strokes
+accumulate by power-weighted average and ascend directly into order-zero Σ
+on the next round (no duplicate stroke/fill/room rows in `Proprioception`).
+At sentence close, `MotorCortex.decode` projects accumulated slot vectors
+onto `basic_percepts` via cosine (norm-invariant) `.what`-only matching,
+ignoring `.where`/`.when` and excluding dorsal `place_rows` and place
+conjunctions. Motor Cortex receives neither grammar nodes nor percept IDs,
+and all percepts and decoded intensities remain strictly in $[0, 1]$.
 
 Before a word has a named concept its native form is already order zero.
 For the duration of the brick the motor basis places those whole points

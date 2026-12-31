@@ -256,12 +256,16 @@ updates sensory expectation for the next encounter; decoded `x < 0`
 writes Motor Cortex. The body and subjective stores at `x = 0` cannot
 paint. Only world observations and predictions supply world credit.
 The bounded motor canvas opens with fixed pre-stamped motor addresses and
-zero power and content (`ignoto`). Spatial canvases sample the reflected
-field when it exceeds the available slots. Descent illuminates the nearest
-stamped motor slot by squared wire distance; repeated strokes accumulate
-at that exact address by power-weighted average and ascend directly into
-order-zero Σ on the next round. Occupancy is determined by power at each
-slot. Reset clears evidence and keeps the stamps.
+zero power and content (`ignoto`), partitioned by effector modality into
+`motor` text slots and `motor_intensity`/`motor_scene` spatial slots so
+text and spatial strokes never cross-hijack. Spatial canvases sample the
+reflected field when it exceeds the available slots. Descent illuminates
+the nearest stamped motor slot within the stroke’s own modality partition
+using **scale-invariant** (unit-normalized) squared wire distance so
+attenuated vectors do not bias toward lower-norm slots; repeated strokes
+accumulate at that exact address by power-weighted average and ascend
+directly into order-zero Σ on the next round. Occupancy is determined by
+power at each slot. Reset clears evidence and keeps the stamps.
 
 At sentence close, [`MotorCortex.decode`](../bin/MotorCortex.py) projects
 the accumulated slot vectors onto `basic_percepts` (matching both text
@@ -488,8 +492,13 @@ $$
 An established sparse row has **at most eight** connected inputs. Candidates have a wider search domain until admission. Overlapping receptive fields can share a source. Where outgoing mass is unconstrained, use $u_j=\max(0,1-\sum_i|W_{ij}|)$ for the unused fraction. With optional activation-based placement, higher-order established kinds can each receive full support from the same symbol. Each candidate then has its own unit incoming budget for current symbols.
 
 At a learning break, `SparseGraph.narrow_pool` ranks absolute edge
-weights and estimates the background from the mean outside the first
-eight. A retained edge must exceed that background by more than
+weights and estimates the background noise floor outside the first eight
+using the universal Donoho–Johnstone `tail_rms` threshold
+($1.25\sqrt{2\ln N}\cdot\mathrm{rms}_{\text{tail}}$), preventing
+unstructured Gaussian initialization noise from exhausting promoted seats.
+Promoted receptive-field seats are allocated in pages of eight controlled
+by `architecture.promotionPages` (unlocked one page at a time via
+`promotion_room`). A retained edge must exceed the noise floor plus
 `candidate_shrink` times the peak. The first active observation projects
 the separated support onto at most eight inputs. Admission requires the
 same nonempty sorted support on the next active observation. Inactive

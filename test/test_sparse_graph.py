@@ -988,3 +988,29 @@ def test_order_zero_allows_independent_or_bound_modalities(tmp_path, monkeypatch
 def test_order_zero_requires_both_and_reserves_best_place_outside_top_k(tmp_path, monkeypatch):
     rows, what, places = _promote_modalities(tmp_path, monkeypatch, True)
     assert rows == [set(what[:-1]) | {places[0]}, {what[0], places[1]}]
+
+
+def test_wide_gaussian_noise_does_not_promote_before_separated_signal():
+    from types import SimpleNamespace
+    from SparseGraph import K, narrow_pool
+    n_rows, n_cols = 16, 8709
+    state = SimpleNamespace(
+        rf_previous=torch.full((n_rows, K), -1),
+        rf_stability=torch.zeros(n_rows, dtype=torch.long),
+    )
+    noise = torch.randn(n_rows, n_cols) * 1.e-4
+    active = torch.ones(n_rows, dtype=torch.bool)
+    for _ in range(2):
+        _, _, _, promoted = narrow_pool(state, noise, active, .01)
+        assert not promoted.any()
+        assert not state.rf_stability.any()
+    signal = noise.clone()
+    signal[0, 17] = 1.e-3 * 1.5
+    _, indices, values, promoted = narrow_pool(state, signal, active, .01)
+    assert not promoted.any() and state.rf_stability[0].item() == 1
+    assert not state.rf_stability[1:].any()
+    _, indices, values, promoted = narrow_pool(state, signal, active, .01)
+    assert promoted[0].item() and not promoted[1:].any()
+    kept = indices[0][indices[0] >= 0].tolist()
+    assert kept == [17]
+    assert values[0][indices[0] == 17].item() > 0.

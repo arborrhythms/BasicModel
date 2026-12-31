@@ -1,5 +1,6 @@
 """Signed, paired receptive fields. All factor and admission work stays on device."""
 from contextlib import contextmanager
+import math
 
 import torch
 from torch.nn import functional as F
@@ -819,8 +820,9 @@ def narrow_pool(layer, weights, active, shrink):
     # A wide tail need never reach exact zero under repeated local updates.
     # Measure contrast against the background outside K, then project only
     # separated rows. A flat initialization supplies no evidence.
-    tail = (magnitude.sum(1, keepdim=True) - top.sum(1, keepdim=True)).clamp_min(0)
-    floor = tail / max(1, weights.size(1) - width)
+    tail_sq = (magnitude.square().sum(1, keepdim=True) - top.square().sum(1, keepdim=True)).clamp_min(0)
+    tail_rms = (tail_sq / max(1, weights.size(1) - width)).sqrt()
+    floor = 1.25 * math.sqrt(2. * math.log(max(2, weights.size(1)))) * tail_rms
     threshold = floor + shrink * top[:, :1]
     ready = active
     if getattr(layer, 'require_what_where', False):

@@ -531,7 +531,9 @@ def rows_asked_lanes(sigma, rows, concepts, *, charted=False, known=None, gate=F
 
 def illuminate_motor(stamps, where, mask=None):
     """Illuminate the nearest stamped column of an admitted motor request."""
-    distance = (stamps - where[:, None]).square().sum(-1)
+    s = torch.nn.functional.normalize(stamps.float(), dim=-1)
+    w = torch.nn.functional.normalize(where.float(), dim=-1)
+    distance = (s - w[:, None]).square().sum(-1)
     if mask is not None:
         distance = distance.masked_fill(~mask, torch.inf)
     return distance.min(1)

@@ -9,6 +9,7 @@
   <architecture>
     <requireWhatWhere>false</requireWhatWhere>
     <candidateNodes>64</candidateNodes>
+    <promotionPages>8</promotionPages>
     <collapseEveryOrder>no</collapseEveryOrder>
     <reconstructionWhatSharpness>4</reconstructionWhatSharpness>
     <inputIntensity>1</inputIntensity><sceneShape>32 32 1</sceneShape>

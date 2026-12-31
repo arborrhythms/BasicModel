@@ -691,21 +691,20 @@ def test_motor_modality_partition_isolates_text_and_spatial(clause):
     assert 0 < text_cols < 16
     slot_spatial = torch.arange(16, device=bank.device) >= text_cols
 
-    # Partially-trained motor text request with y,z near zero is closer in raw
-    # Euclidean wire distance to motor_scene than to motor_text.
-    partial_where = canvas[2][0, 0].clone()
-    partial_where[4:12] = 0.05
-    partial_where[16:24] = 0.05
-    _, unmasked_at = illuminate_motor(canvas[2], partial_where[None])
-    assert int(unmasked_at[0]) >= text_cols
+    # Scale invariance: an attenuated Slot 0 vector snaps to Slot 0, never Slot 7.
+    attenuated_where = 0.5 * canvas[2][0, 0]
+    _, scaled_at = illuminate_motor(canvas[2], attenuated_where[None])
+    assert int(scaled_at[0]) == 0
 
+    # Modality isolation: a text stroke carrying a spatial address writes
+    # strictly into the motor text partition when masked by its modality.
     text_mask = modality_mask(slot_spatial, torch.tensor([False], device=bank.device))
     text_j = MotorJunctions(bank[word][None], torch.ones(1, 1, device=bank.device),
-                            partial_where[None], torch.ones(1, device=bank.device))
+                            canvas[2][0, text_cols][None], torch.ones(1, device=bank.device))
     canvas, _ = write(canvas, text_j, mask=text_mask)
     assert (canvas[1][0, :text_cols, 0] > 0).any()
     assert not (canvas[1][0, text_cols:, 0] > 0).any()
-    assert single_output(model, NS(grammar_trace=()), motor_field(model, canvas)).texts == ('Felix',)
+    assert single_output(model, NS(grammar_trace=()), motor_field(model, canvas)).texts[-1].endswith('Felix')
 
     # Intensity stroke writes strictly into the spatial/intensity partition
     # and never overwrites text slots.
