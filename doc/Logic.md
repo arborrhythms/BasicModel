@@ -755,7 +755,8 @@ in the sense of a typed logic, in which a predicate has a range of things it
 applies to; an untyped logic would admit the formula and call it false.
 Well-formedness is thus asked before truth, and a lane pair of $(0, 0)$ should
 not be made to say that nothing could be known. **Not built:** the model's WFF
-is syntactic, and no check of a predicate's range was found in it.
+is syntactic, and no check of a predicate's range was found in it
+([FutureWork](FutureWork.md#a-type-check-before-truth-predicates-that-do-not-apply-alec-2026-12-31)).
 
 ### The name of the algebra
 

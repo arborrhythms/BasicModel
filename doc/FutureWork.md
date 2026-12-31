@@ -2494,6 +2494,59 @@ that is never reopened is the model's nearest thing to a limiting belief.
 - *Gradient.* `collapse` is a step and passes none, so the choice to call it has
   to be credited by its outcome and not through its value.
 
+## A type check before truth: predicates that do not apply (Alec, 2026-12-31)
+
+"The idea is green" is "grammatical but not a WFF because of the relation of the
+verb/adjective to the noun", and so has none of the four values
+([Logic](Logic.md#an-example-of-each-corner)). The model's WFF is syntactic, and
+no check of this kind was found in it. Alec's proposal: "the mistyped logic will
+end up applying a verb to a noun that is not below it", and there "the transform
+of the verb on the noun leaves an unchanged noun." The refinements are the
+editor's.
+
+**The range rule.** Being below the predicate is already what *true* means
+([pervasion](Logic.md#existence-and-pervasion)), so the test of type is wider
+than the test of truth. A predicate *applies* to a noun that lies below its
+range, and is *true* of a noun that lies below the predicate itself.
+
+| Sentence | Below *green* | Below *colored things* | Result |
+| --- | --- | --- | --- |
+| The grass is green. | yes | yes | true |
+| The snow is green. | no | yes | false |
+| The soccer ball is black. | in part | yes | both |
+| The idea is green. | no | no | not a WFF |
+
+Conceptual order is a second requirement and not enough alone: *sound* and
+*snow* are both perceived, and only one can be green.
+
+**What an unchanged noun means** depends on the predicate
+([selections and verbs](Logic.md#evidence-lanes)).
+
+- For a *selection*, such as an adjective, an unchanged noun means that the
+  predicate is true of all of it: cats are animals if *animal(cat) = cat*. A
+  mistyped selection must therefore not return its noun as an answer. It leaves
+  the evidence unchanged and not the noun, and needs a mark that says it did not
+  apply, beside the mark that `non` leaves.
+- For a *transform*, such as a verb, an unchanged noun is a sign that the verb
+  did not apply, as Alec says. It is not proof, since closing a closed door also
+  changes nothing. The two could be told apart by the event: the door has one,
+  with the same state before and after, and the idea has none.
+
+The intension of a mistyped phrase is still composed. Only its extension is
+undefined, which is not the same as empty.
+
+**Two cautions.**
+
+- A noun not *known* to lie below a range is not known to lie outside it. A new
+  noun gives *neither*, not a mistype.
+- A mistype may be a metaphor: a green idea may be an ecological one. A failed
+  check should first look for another sense of the word.
+
+**Test.** Teach *green* on colored things and *close* on things that open. Ask
+of a colored thing that is not green, a thing of unknown color, an idea, a door
+already closed, and a new noun. The five should give *false*, *neither*, *does
+not apply*, an event without change, and *neither*.
+
 ## A record of the places attention has examined, and both or neither as its cue to zoom (Alec, 2026-11-18; future work)
 
 Whether `interpret` is called at a look is decided with a probability,
