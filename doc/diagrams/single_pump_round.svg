@@ -7,33 +7,33 @@
 <rect x='88' y='108' width='984' height='132' fill='#d1f2eb' fill-opacity='1.0' rx='12' stroke='#12695d' stroke-width='1.8'/>
 <text x='117' y='156' text-anchor='start' font-size='20' fill='#12695d' font-weight='bold'>01</text>
 <text x='117' y='196' text-anchor='start' font-size='24' fill='#12695d' font-weight='bold'>Ascent</text>
-<text x='315' y='150' text-anchor='start' font-size='19' fill='#2c3e50'>Start a fresh lane with an open request.</text>
-<text x='315' y='180' text-anchor='start' font-size='19' fill='#2c3e50'>Combine sensation with the preceding expectation and proprioception.</text>
-<text x='315' y='210' text-anchor='start' font-size='19' fill='#2c3e50'>Lift evidence through Π and Σ to Attention Cortex.</text>
+<text x='315' y='150' text-anchor='start' font-size='19' fill='#2c3e50'>Start a fresh lane with an open request (x = 0 central sulcus).</text>
+<text x='315' y='180' text-anchor='start' font-size='19' fill='#2c3e50'>Join Sensory (x &gt; 0), Motor (x &lt; 0) via dorsal .where, and proprio.</text>
+<text x='315' y='210' text-anchor='start' font-size='19' fill='#2c3e50'>Lift unified evidence through Π and Σ into Attention Cortex.</text>
 <rect x='88' y='278' width='984' height='132' fill='#e8daef' fill-opacity='1.0' rx='12' stroke='#8e44ad' stroke-width='1.8'/>
 <text x='117' y='326' text-anchor='start' font-size='20' fill='#8e44ad' font-weight='bold'>02</text>
 <text x='117' y='366' text-anchor='start' font-size='24' fill='#8e44ad' font-weight='bold'>Summit</text>
-<text x='315' y='320' text-anchor='start' font-size='19' fill='#2c3e50'>Select H points of concentration and a legal grammar operation.</text>
-<text x='315' y='350' text-anchor='start' font-size='19' fill='#2c3e50'>Pair the active extension with its focus in the eight-round ring.</text>
-<text x='315' y='380' text-anchor='start' font-size='19' fill='#2c3e50'>Issue motor intent with pressure and cursor displacement.</text>
+<text x='315' y='320' text-anchor='start' font-size='19' fill='#2c3e50'>Emit H undivided (idea, order) points and a legal grammar operation.</text>
+<text x='315' y='350' text-anchor='start' font-size='19' fill='#2c3e50'>Read Attention Cortex from the graph alone (no direct focus wire).</text>
+<text x='315' y='380' text-anchor='start' font-size='19' fill='#2c3e50'>Pair the active extension with its focus in the eight-round ring.</text>
 <rect x='88' y='448' width='984' height='132' fill='#d6eaf8' fill-opacity='1.0' rx='12' stroke='#2980b9' stroke-width='1.8'/>
 <text x='117' y='496' text-anchor='start' font-size='20' fill='#2980b9' font-weight='bold'>03</text>
 <text x='117' y='536' text-anchor='start' font-size='24' fill='#2980b9' font-weight='bold'>Descent</text>
 <text x='315' y='490' text-anchor='start' font-size='19' fill='#2c3e50'>Unroll one resident clause into ordered terminals in SymbolSpace.</text>
-<text x='315' y='520' text-anchor='start' font-size='19' fill='#2c3e50'>Reverse Σ and Π once for the current field. Cache older extensions.</text>
-<text x='315' y='550' text-anchor='start' font-size='19' fill='#2c3e50'>Route motor-addressed terminals onto the order-zero percept basis.</text>
+<text x='315' y='520' text-anchor='start' font-size='19' fill='#2c3e50'>Reverse Σ and Π once in general descent; keep concepts opaque.</text>
+<text x='315' y='550' text-anchor='start' font-size='19' fill='#2c3e50'>Illuminate Sensory (x &gt; 0) and Motor (x &lt; 0); demux at the boundary.</text>
 <rect x='88' y='618' width='984' height='132' fill='#fbeae8' fill-opacity='1.0' rx='12' stroke='#922b21' stroke-width='1.8'/>
 <text x='117' y='666' text-anchor='start' font-size='20' fill='#922b21' font-weight='bold'>04</text>
 <text x='117' y='706' text-anchor='start' font-size='24' fill='#922b21' font-weight='bold'>Motor commit</text>
-<text x='315' y='660' text-anchor='start' font-size='19' fill='#2c3e50'>Continuous pressure gates the returned concept/percept points.</text>
-<text x='315' y='690' text-anchor='start' font-size='19' fill='#2c3e50'>Disjoint .where boxes keep input looks separate from motor strokes.</text>
-<text x='315' y='720' text-anchor='start' font-size='19' fill='#2c3e50'>A quiet round leaves the canvas intact and emits zero feedback.</text>
+<text x='315' y='660' text-anchor='start' font-size='19' fill='#2c3e50'>Accumulate illuminated x &lt; 0 pre-stamped slots in Motor Cortex.</text>
+<text x='315' y='690' text-anchor='start' font-size='19' fill='#2c3e50'>Decode at close onto basic_percepts by norm-invariant .what match.</text>
+<text x='315' y='720' text-anchor='start' font-size='19' fill='#2c3e50'>A quiet round leaves the canvas intact; outputs stay in [0, 1].</text>
 <rect x='88' y='788' width='984' height='132' fill='#f2f3f4' fill-opacity='1.0' rx='12' stroke='#2c3e50' stroke-width='1.8'/>
 <text x='117' y='836' text-anchor='start' font-size='20' fill='#2c3e50' font-weight='bold'>05</text>
 <text x='117' y='876' text-anchor='start' font-size='24' fill='#2c3e50' font-weight='bold'>Feedback</text>
-<text x='315' y='830' text-anchor='start' font-size='19' fill='#2c3e50'>Return the last stroke location, fill and round record at order zero.</text>
-<text x='315' y='860' text-anchor='start' font-size='19' fill='#2c3e50'>Proprioception retains the stroke record ahead of the 16 latches.</text>
-<text x='315' y='890' text-anchor='start' font-size='19' fill='#2c3e50'>Decode accumulated percept points and reset only completed lanes.</text>
+<text x='315' y='830' text-anchor='start' font-size='19' fill='#2c3e50'>Motor Cortex retains written strokes for the next Ascent.</text>
+<text x='315' y='860' text-anchor='start' font-size='19' fill='#2c3e50'>Proprioception carries operator, progress, clock and 16 latches.</text>
+<text x='315' y='890' text-anchor='start' font-size='19' fill='#2c3e50'>Seal completed outputs and reset only lanes that roll over.</text>
 <path d='M 580 240 L 580 278' fill='none' stroke='#2c3e50' stroke-width='2.6' marker-end='url(#arrd)'/>
 <path d='M 580 410 L 580 448' fill='none' stroke='#2c3e50' stroke-width='2.6' marker-end='url(#arrd)'/>
 <path d='M 580 580 L 580 618' fill='none' stroke='#2c3e50' stroke-width='2.6' marker-end='url(#arrd)'/>

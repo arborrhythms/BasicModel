@@ -19,25 +19,25 @@ def make():
             body.append(txt(315, top+42+30*i, text, anchor="start", fs=19))
 
     stage(108, "01", "Ascent", TEAL_L, "#12695d", (
-        "Start a fresh lane with an open request.",
-        "Combine sensation with the preceding expectation and proprioception.",
-        "Lift evidence through Π and Σ to Attention Cortex."))
+        "Start a fresh lane with an open request (x = 0 central sulcus).",
+        "Join Sensory (x &gt; 0), Motor (x &lt; 0) via dorsal .where, and proprio.",
+        "Lift unified evidence through Π and Σ into Attention Cortex."))
     stage(278, "02", "Summit", PURP_L, PURP, (
-        "Select H points of concentration and a legal grammar operation.",
-        "Pair the active extension with its focus in the eight-round ring.",
-        "Issue motor intent with pressure and cursor displacement."))
+        "Emit H undivided (idea, order) points and a legal grammar operation.",
+        "Read Attention Cortex from the graph alone (no direct focus wire).",
+        "Pair the active extension with its focus in the eight-round ring."))
     stage(448, "03", "Descent", BLUE_L, BLUE, (
         "Unroll one resident clause into ordered terminals in SymbolSpace.",
-        "Reverse Σ and Π once for the current field. Cache older extensions.",
-        "Route motor-addressed terminals onto the order-zero percept basis."))
+        "Reverse Σ and Π once in general descent; keep concepts opaque.",
+        "Illuminate Sensory (x &gt; 0) and Motor (x &lt; 0); demux at the boundary."))
     stage(618, "04", "Motor commit", "#fbeae8", RED_DK, (
-        "Continuous pressure gates the returned concept/percept points.",
-        "Disjoint .where boxes keep input looks separate from motor strokes.",
-        "A quiet round leaves the canvas intact and emits zero feedback."))
+        "Accumulate illuminated x &lt; 0 pre-stamped slots in Motor Cortex.",
+        "Decode at close onto basic_percepts by norm-invariant .what match.",
+        "A quiet round leaves the canvas intact; outputs stay in [0, 1]."))
     stage(788, "05", "Feedback", GRY_L, BLUE_DK, (
-        "Return the last stroke location, fill and round record at order zero.",
-        "Proprioception retains the stroke record ahead of the 16 latches.",
-        "Decode accumulated percept points and reset only completed lanes."))
+        "Motor Cortex retains written strokes for the next Ascent.",
+        "Proprioception carries operator, progress, clock and 16 latches.",
+        "Seal completed outputs and reset only lanes that roll over."))
     for y in (240, 410, 580, 750):
         body.append(ortho([(580, y), (580, y+38)], BLUE_DK, "arrd", sw=2.6))
     body.append(ortho([(88, 854), (38, 854), (38, 174), (88, 174)], BLUE, "arrb", sw=2.8))

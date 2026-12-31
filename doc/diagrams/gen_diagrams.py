@@ -382,36 +382,55 @@ def make_vector_spaces():
             body.append(txt(x + w/2, y + 68 + i*27, label, fs=19))
 
     panel(24, 106, 992, "Attention Cortex  ·  Summit", [
-        "H heads share one graph. Summit selects an operation and issues motor intent.",
+        "Graph-only cortex: H undivided (idea, order) heads and grammar choice.",
         "CognitiveState pairs each extension with its focus for eight rounds."], PURP_L, PURP)
     panel(24, 276, 992, "SymbolSpace", [
-        "Ascent binds ordered operands. Descent unrolls one resident clause.",
-        "A link to another slot waits for activation."], ORG_L, ORG)
+        "Ascent binds ordered operands. General descent unrolls one clause.",
+        "Concepts remain opaque above the bottom sensorimotor boundary."], ORG_L, ORG)
     panel(24, 446, 992, "ConceptualSpace", [
         "The graph carries support and opposition through Σ and Π.",
-        "Order zero binds sensory evidence and returns percept-aligned motor points."], BLUE_L, BLUE)
-    panel(24, 616, 480, "Sensory Cortex", [
-        "PartSpace and WholeSpace supply content.",
+        "Order zero binds Sensory (x &gt; 0), Motor (x &lt; 0) and proprioception."], BLUE_L, BLUE)
+    panel(24, 616, 472, "Sensory Cortex (x &gt; 0)", [
+        "PartSpace &amp; WholeSpace + dorsal .where.",
         "Sensation meets the preceding request."], GRN_L, GRN_DK)
-    panel(536, 616, 480, "Motor Cortex", [
-        "Concept/percept points on motor .where",
-        "Projected onto basic_percepts (text & intensity)"], "#fbeae8", RED_DK)
-    panel(24, 786, 480, "InputSpace", [
-        "Text and intensity arrive at a place and time.",
-        "Proprioception returns at order zero."], GRY_L, BLUE_DK)
-    panel(536, 786, 480, "OutputSpace", [
-        "Continuous pressure gates motor strokes.",
-        "Decode accumulated percept points."], GRY_L, BLUE_DK)
+    panel(544, 616, 472, "Motor Cortex (x &lt; 0)", [
+        "Pre-stamped slots + shared dorsal .where.",
+        "Ascends strokes; illuminated on descent."], "#fbeae8", RED_DK)
+    body.append(line(520, 616, 520, 658, stroke=BLUE_DK, sw=1.8, dash="5,4"))
+    body.append(txt(520, 681, "x = 0", fs=15, fill=BLUE_DK, bold=True))
+    body.append(line(520, 694, 520, 734, stroke=BLUE_DK, sw=1.8, dash="5,4"))
+    panel(24, 786, 472, "InputSpace", [
+        "Text &amp; intensity [0, 1] at place and time.",
+        "Proprioception: op, progress, clock, latches."], GRY_L, BLUE_DK)
+    panel(544, 786, 472, "OutputSpace", [
+        "Norm-invariant .what match on basic_percepts.",
+        "Decoded text and [0, 1] intensity canvas."], GRY_L, BLUE_DK)
     for i, (up, down) in enumerate([
-            ("attended field", "heads and intent"), ("symbolization", "ordered terminals"),
-            ("sensory evidence", "motor concept points"), ("observation", "accepted strokes")]):
+            ("graph-only field", "undivided heads &amp; op"),
+            ("symbolization", "unrolled clause")]):
         y = 224 + 170*i
-        body.append(ortho([(264, y+52), (264, y)], GRN_DK, "arrg", sw=2.6))
-        body.append(ortho([(776, y), (776, y+52)], RED_DK, "arrr", sw=2.6))
-        body.append(txt(244, y+32, up, anchor="end", fs=18, fill=GRN_DK, italic=True))
-        body.append(txt(796, y+32, down, anchor="start", fs=18, fill=RED_DK, italic=True))
+        body.append(ortho([(260, y+52), (260, y)], GRN_DK, "arrg", sw=2.6))
+        body.append(ortho([(780, y), (780, y+52)], RED_DK, "arrr", sw=2.6))
+        body.append(txt(240, y+32, up, anchor="end", fs=18, fill=GRN_DK, italic=True))
+        body.append(txt(800, y+32, down, anchor="start", fs=18, fill=RED_DK, italic=True))
+    # Sensorimotor boundary (y = 564..616): both cortices ascend and receive descent
+    y_sm = 564
+    body.append(ortho([(236, y_sm+52), (236, y_sm)], GRN_DK, "arrg", sw=2.6))
+    body.append(ortho([(284, y_sm), (284, y_sm+52)], BLUE, "arrb", sw=2.6))
+    body.append(txt(222, y_sm+32, "sensation + .where", anchor="end", fs=17, fill=GRN_DK, italic=True))
+    body.append(txt(298, y_sm+32, "expectation (x &gt; 0)", anchor="start", fs=17, fill=BLUE, italic=True))
+    body.append(ortho([(756, y_sm+52), (756, y_sm)], GRN_DK, "arrg", sw=2.6))
+    body.append(ortho([(804, y_sm), (804, y_sm+52)], RED_DK, "arrr", sw=2.6))
+    body.append(txt(742, y_sm+32, "strokes + .where", anchor="end", fs=17, fill=GRN_DK, italic=True))
+    body.append(txt(818, y_sm+32, "illumination (x &lt; 0)", anchor="start", fs=17, fill=RED_DK, italic=True))
+    # Periphery boundary (y = 734..786)
+    y_io = 734
+    body.append(ortho([(260, y_io+52), (260, y_io)], GRN_DK, "arrg", sw=2.6))
+    body.append(ortho([(780, y_io), (780, y_io+52)], RED_DK, "arrr", sw=2.6))
+    body.append(txt(240, y_io+32, "observation &amp; proprio", anchor="end", fs=18, fill=GRN_DK, italic=True))
+    body.append(txt(800, y_io+32, "percept decode", anchor="start", fs=18, fill=RED_DK, italic=True))
     return spec_figure(1040, 928, "Spaces of the Basic Model",
-                       "Read upward on the left for Ascent and downward on the right for Descent.", body)
+                       "Unified sensorimotor ascent and general descent across the central sulcus (x = 0).", body)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
