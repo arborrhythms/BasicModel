@@ -721,6 +721,33 @@ takes the corners from the tetralemma, the connectives from Belnap, and `non`
 from Nāgārjuna
 ([Philosophy](Philosophy.md#quaternary-truth-and-the-catuskoti)).
 
+### An example of each corner
+
+| Corner | Statement | Why |
+| --- | --- | --- |
+| True | "The grass is green." | evidence for alone |
+| False | "The snow is green." | evidence against alone |
+| Both | "The soccer ball is black and not-black." | some of its parts are black and others are not |
+| Neither | "The idea is neither green nor not-green." | an idea has no color for the evidence to be about |
+
+The last two are Alec's (2026-12-31). A logic of two values has to answer each
+with a yes or a no, and is wrong whichever it gives.
+
+**Both** is no contradiction here. Two true reports about a thing with parts
+are kept, and neither cancels the other
+([the soccer ball](Philosophy.md#the-soccer-ball-a-predicate-may-partly-pervade-its-subject-alec-2026-12-01)).
+
+**Neither** turns on which denial is meant. *Not-green*, by the affirming `not`,
+suggests some other color, and that is as wrong of an idea as *green* is.
+*Non-green*, by `non`, says nothing about color, and is right
+([the two negations](Philosophy.md#the-two-negations-on-a-modifier-not-heavy-and-non-heavy-alec-2026-10-15)).
+
+*Neither* has a second case, which the same value covers: "the coin in the
+closed box is heads", where the question does apply and nobody has looked. More
+evidence would settle the coin, and none would settle the idea. The pair of
+lanes does not tell the two apart (the coin, and this distinction, are the
+editor's).
+
 ### The name of the algebra
 
 The four values with *and*, *or* and *not* form a **De Morgan algebra**, also
