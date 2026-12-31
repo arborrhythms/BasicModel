@@ -699,6 +699,21 @@ place. Two ideas here are his before they are anyone's in modern logic: that
 a statement and its denial do not exhaust what may be said, and that no
 corner, *neither* included, is to be held as the last word.
 
+**The four corners are a relative truth.** Alec's reading of how he can both
+use the four and deny them: "Nagarjuna denied any of those because he was at
+the level of worldlines or suchness, which goes beyond categorical reasoning
+entirely. But insofar as he adopts logic to speak to his students, he does
+4-logic: it is a relative truth system that he adopts in order to be
+understood." The verses agree on both sides: suchness is free of conceptual
+elaboration (18.9), and without relying on the conventional the ultimate
+cannot be taught (24.10). So the denial of the four is not a fifth value, and
+not a richer logic. It is a refusal to take any logic for what the logic is
+used to point at. In the model that thing is the token of a pointed-at
+occurrence, which no corner describes
+([Witnessing Suchness](Philosophy.md#witnessing-suchness-the-stand-in-for-a-pointed-at-worldline-alecs-question-2026-10-31)).
+Everything in this section, the claim that four is the last rung included, is
+therefore a claim about relative truth.
+
 Belnap (1977) and Dunn (1976) supplied the algebra by which compounds take
 their corner. The identification of the two is a modern reconstruction
 (Priest 2010, 2018) and is disputed among Nāgārjuna's interpreters. The model
@@ -895,9 +910,10 @@ through certainty and through possibility.
   questions, but it is over and above any one of them.
 
 What the state is before it is asked, no asking can show. Of the state itself
-all four corners are withheld, which is `non` and is Nāgārjuna's move: not
-because it is known to be none of them, but because nothing said of it could
-be checked. He makes the same defence of his own method, that he advances no
+all four corners are withheld: not because it is known to be none of them, but
+because nothing said of it could be checked. This is not the operation `non`,
+which returns *neither* and so still answers with a corner. It is to give no
+corner at all. Nāgārjuna makes a like defence of his own method, that he advances no
 thesis (*Vigrahavyāvartanī* 29).
 
 The bearing of all this on mood and belief is in [Emotions](Emotions.md).

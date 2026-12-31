@@ -448,10 +448,15 @@ from four values to three and to two
 each reduces its answer when asked whether a soccer ball is black, Kleene says
 *I cannot say* and Boole *yes*; Nagarjuna can only answer *both*.
 
-The names are for the logics and not portraits of the men. The difference is
-greatest for Nāgārjuna, who did not rest in the four corners but denied them
-all; the persona keeps the four open and has `non` with which to withhold
-them, and whether it learns to do so is a question for training. The design is in
+The names are for the logics and not portraits of the men. The persona
+Nagarjuna is the teacher speaking: "insofar as he adopts logic to speak to his
+students, he does 4-logic: it is a relative truth system that he adopts in
+order to be understood" (Alec). When Nāgārjuna denies all four corners he
+speaks from suchness, "which goes beyond categorical reasoning entirely", and
+no setting of the logic supplies that. The nearest the model comes is to point
+at an occurrence and not conceptualize it
+([Philosophy](Philosophy.md#witnessing-suchness-the-stand-in-for-a-pointed-at-worldline-alecs-question-2026-10-31)).
+The design is in
 [FutureWork](FutureWork.md#boole-kleene-and-nagarjuna-which-reductions-a-mind-may-call-alec-2026-12-31).
 
 ### Personality traits

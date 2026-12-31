@@ -2486,8 +2486,11 @@ that is never reopened is the model's nearest thing to a limiting belief.
   corpus and the conceptual orders, and so differ in reduction alone, once Basis's
   forced one is gone. Erasmus is then compared with Basis, for negation alone.
 - *How Nagarjuna answers.* Asked for a yes or no, he has no operation that gives
-  one where the evidence is both or neither. What he then says has to be
-  specified: *both*, *not known*, or silence.
+  one where the evidence is both or neither. Alec's ruling that his 4-logic is "a
+  relative truth system that he adopts in order to be understood" suggests that
+  he say which of the two it is. Silence would then be kept for a question about
+  what is only pointed at, a token with no concept applied. Both are the
+  editor's proposals.
 - *Gradient.* `collapse` is a step and passes none, so the choice to call it has
   to be credited by its outcome and not through its value.
 
