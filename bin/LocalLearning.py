@@ -975,18 +975,21 @@ class SummitRehearsal:
 
     def publish(self):
         if not self.samples:
-            return
+            return 0.0
         hidden, goal, known, speak = (torch.cat(xs) for xs in zip(*self.samples))
         heads = self.heads
         sigma = heads.stages[0].sigma
         raw = sigma.project(hidden).view(len(hidden), heads.heads, -1)
         desired = heads.answer_target(raw, goal, speak).flatten(1)
         if not known.any():
-            return
+            return 0.0
         step = LocalTrainingStep(self.model._inverse_session.lr)
         sigma.settle(hidden[known], desired[known], step.answer, step.lr)
+        delta = 0.0
         for parameter, value in step.resolve().items():
+            delta = max(delta, float((value - parameter).abs().max().item()))
             parameter.copy_(value)
+        return delta
 
 
 class ConditioningTrace:

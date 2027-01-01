@@ -288,6 +288,7 @@ def test_rehearse_answers_publishes_once_per_stationary_pass(tmp_path, monkeypat
         def __init__(self, model, episodes):
             self.samples = []
             self.pass_id = 0
+            self.deltas = [1.0, 0.5, 0.001, 0.0]
 
         def begin(self):
             pass
@@ -301,7 +302,9 @@ def test_rehearse_answers_publishes_once_per_stationary_pass(tmp_path, monkeypat
         def publish(self):
             events.append('publish')
             published.append(list(self.samples))
+            delta = self.deltas[self.pass_id]
             self.pass_id += 1
+            return delta
 
     monkeypatch.setattr(LocalLearning, 'SummitRehearsal', FakeRehearsal)
 
@@ -355,9 +358,10 @@ def test_rehearse_answers_publishes_once_per_stationary_pass(tmp_path, monkeypat
 
     stub = StubModel()
     BasicModel.rehearse_answers(stub, xml, batch_size=4)
-    # 2 turns + 3 turns = 5 reads per pass, publish once at the end of each pass.
-    assert events.count('publish') == 2
-    assert events[5] == 'publish' and events[-1] == 'publish'
-    assert len(published[0]) == 5 and all(p == 0 for p, _, _ in published[0])
-    assert len(published[1]) == 5 and all(p == 1 for p, _, _ in published[1])
+    # 2 turns + 3 turns = 5 reads per pass, publish once at the end of each pass,
+    # and stop early once delta < 1e-2 (after pass 3).
+    assert events.count('publish') == 3
+    assert events[5] == 'publish' and events[11] == 'publish' and events[-1] == 'publish'
+    for pid in range(3):
+        assert len(published[pid]) == 5 and all(p == pid for p, _, _ in published[pid])
     assert stub.training is True

@@ -7532,15 +7532,17 @@ class BasicModel(BaseModel):
         rehearsal = SummitRehearsal(self, episodes)
         training = self.training
         try:
-            # Publish once per full pass so every length group is observed
-            # under the same stationary policy, then clear stale pass-1
-            # samples before revisiting under the resulting policy.
-            self._present_episodes(episodes, batch_size, rehearsal)
-            if rehearsal.samples:
-                rehearsal.publish()
+            # Motor strokes alter the graph response on the next ascent.
+            # Repeat full stationary passes until the local readout settles
+            # to a closed-loop fixed point (bounded at 6 passes).
+            for pass_index in range(6):
                 rehearsal.samples.clear()
                 self._present_episodes(episodes, batch_size, rehearsal)
-                rehearsal.publish()
+                if not rehearsal.samples:
+                    break
+                delta = rehearsal.publish()
+                if pass_index > 0 and (delta is None or delta < 1.e-2):
+                    break
         finally:
             self.train(training)
 
