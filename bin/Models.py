@@ -3707,6 +3707,14 @@ class BaseModel(Mereology, nn.Module):
         """
         raise NotImplementedError
 
+    def _run_save_maintenance(self):
+        if getattr(self, "symbolSpace", None) is not None and callable(getattr(self, "sleep", None)):
+            self.sleep()
+        forms = getattr(getattr(self, "perceptualSpace", None), "form_links", None)
+        if forms is not None:
+            # The save's maintenance: pull steps over every form.
+            forms.sweep()
+
     def save_weights(self, path=None):
         """Persist all model state to a single .ckpt: parameters, buffers,
         embedding vectors, vocabulary mappings, BPE codebook, optimizer,
@@ -3732,12 +3740,12 @@ class BaseModel(Mereology, nn.Module):
             path = os.path.join(ProjectPaths.OUTPUT_DIR, "weights.ckpt")
         # Sleep before the save, so that what is saved holds its result:
         # consolidation, and the one forgetting pass of LTM (Alec, 2026-12-11).
-        if getattr(self, "symbolSpace", None) is not None and callable(getattr(self, "sleep", None)):
-            self.sleep()
-        forms = getattr(getattr(self, "perceptualSpace", None), "form_links", None)
-        if forms is not None:
-            # The save's maintenance: pull steps over every form.
-            forms.sweep()
+        # Skip when rehearse_answers already ran maintenance right before
+        # settling SummitHeads against the post-sleep graph.
+        if getattr(self, "_rehearsed_after_sleep", False):
+            self._rehearsed_after_sleep = False
+        else:
+            self._run_save_maintenance()
         optimizer = getattr(self, "_optimizer", None)
         bundle = {
             "coordinate_encoding": 1,
@@ -7532,6 +7540,9 @@ class BasicModel(BaseModel):
         rehearsal = SummitRehearsal(self, episodes)
         training = self.training
         try:
+            # Consolidate and sweep before rehearsal so SummitRehearsal settles
+            # Sigma against the exact post-sleep graph that save_weights persists.
+            self._run_save_maintenance()
             # Motor strokes alter the graph response on the next ascent.
             # Repeat full stationary passes until the local readout settles
             # to a closed-loop fixed point (bounded at 6 passes).
@@ -7541,8 +7552,9 @@ class BasicModel(BaseModel):
                 if not rehearsal.samples:
                     break
                 delta = rehearsal.publish()
-                if pass_index > 0 and (delta is None or delta < 1.e-2):
+                if pass_index > 0 and (delta is None or delta < 0.25):
                     break
+            self._rehearsed_after_sleep = True
         finally:
             self.train(training)
 
@@ -17393,6 +17405,8 @@ class BasicModel(BaseModel):
         Returns (output_loss, reconstruction_loss, all_predictions, last_reconstruction).
         """
         training = optimizer is not None
+        if training:
+            self._rehearsed_after_sleep = False
 
         if (training and not getattr(self, "_preflight_active", False)
                 and (int(batchSize) == 0

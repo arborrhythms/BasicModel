@@ -288,7 +288,7 @@ def test_rehearse_answers_publishes_once_per_stationary_pass(tmp_path, monkeypat
         def __init__(self, model, episodes):
             self.samples = []
             self.pass_id = 0
-            self.deltas = [1.0, 0.5, 0.001, 0.0]
+            self.deltas = [10.0, 1.0, 0.05, 0.0]
 
         def begin(self):
             pass
@@ -313,6 +313,14 @@ def test_rehearse_answers_publishes_once_per_stationary_pass(tmp_path, monkeypat
         attention = NS(network=NS(cortex=object()))
         _inverse_session = NS(lr=0.001)
         inputSpace = NS(prepInput=lambda values: values)
+        symbolSpace = object()
+        perceptualSpace = NS(form_links=NS(sweep=lambda: events.append('sweep')))
+        _rehearsed_after_sleep = False
+
+        def sleep(self):
+            events.append('sleep')
+
+        _run_save_maintenance = BasicModel._run_save_maintenance
 
         def eval(self):
             pass
@@ -358,10 +366,13 @@ def test_rehearse_answers_publishes_once_per_stationary_pass(tmp_path, monkeypat
 
     stub = StubModel()
     BasicModel.rehearse_answers(stub, xml, batch_size=4)
+    # Maintenance (sleep + sweep) runs BEFORE the first stationary pass.
+    assert events[:2] == ['sleep', 'sweep']
     # 2 turns + 3 turns = 5 reads per pass, publish once at the end of each pass,
-    # and stop early once delta < 1e-2 (after pass 3).
+    # and stop early once delta < 0.25 (after pass 3).
     assert events.count('publish') == 3
-    assert events[5] == 'publish' and events[11] == 'publish' and events[-1] == 'publish'
+    assert events[7] == 'publish' and events[13] == 'publish' and events[-1] == 'publish'
     for pid in range(3):
         assert len(published[pid]) == 5 and all(p == pid for p, _, _ in published[pid])
+    assert stub._rehearsed_after_sleep is True
     assert stub.training is True
