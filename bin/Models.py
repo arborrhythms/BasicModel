@@ -7579,10 +7579,12 @@ class BasicModel(BaseModel):
                         values = [{k: v for k, v in turn.items() if k in ('text', 'scene')} for turn in turns]
                         if rehearsal is not None:
                             rehearsal.begin()
+                        self._turn_valence = torch.tensor([[turn.get('valence', 0.)] for turn in turns])
                         try:
                             reading = self.understand(self.inputSpace.prepInput(values),
                                                       incoming_trust=turns[0].get('trust', 1.))
                         finally:
+                            self.__dict__.pop('_turn_valence', None)
                             if rehearsal is not None:
                                 rehearsal.end()
                         if rehearsal is not None:
@@ -17857,6 +17859,12 @@ class BasicModel(BaseModel):
                                     StructuralOpening, lanes, producer.depth, width, masks, trace,
                                     self.__dict__.pop("_opening_index", None))
                             packet.prepare_next = prepare_next
+                    valences = getattr(self.inputSpace.data, 'xml_valence', {}).get(split)
+                    if valences is not None:
+                        self._turn_valence = inputTensor.new_tensor([
+                            [valences[row] if row >= 0 else 0. for row in lane]
+                            + [0.] * (plan.max_packed - len(lane)) for lane in batch_sources],
+                            dtype=torch.float32)
                     if self.napping and training:
                         trusts = getattr(self.inputSpace.data, 'xml_trust', {}).get(split)
                         self._brick_nap_trust = inputTensor.new_tensor([
@@ -17886,6 +17894,7 @@ class BasicModel(BaseModel):
                                 producer.publish(next_cursor, brick, accepted)
                         raise
                     finally:
+                        self.__dict__.pop('_turn_valence', None)
                         if opening_pool is not None:
                             packet.prepare_next = None
                             self.__dict__.pop("_opening_index", None)
@@ -22436,8 +22445,10 @@ class BasicModel(BaseModel):
             # where the store has not the room.
             from SentenceAttends import REM_VALID
             extra = {}
-            if len(pending_rem) > REM_VALID + 1 and hasattr(store, 'ltm_settled'):
+            if len(pending_rem) > REM_VALID + 1 and pending_rem[REM_VALID+1] is not None and hasattr(store, 'ltm_settled'):
                 extra['witnesses'] = pending_rem[REM_VALID+1][b, pending_rem[REM_VALID][b]]
+            if len(pending_rem) > REM_VALID + 2:
+                extra['experience'] = pending_rem[REM_VALID+2][b, pending_rem[REM_VALID][b]]
             written = store.write_wff(clauses, trust=trust, owner=self._concept_owner(), **extra,
                                       limit=limit)
             if written is None:
@@ -23673,8 +23684,10 @@ class BasicModel(BaseModel):
                             and (observation.get('_tensor_only') or bool(r_valid.any()))):
                         self._pending_direct_remembers = tuple(
                             t.detach() for t in remembered[:REM_VALID + 1])
-                        if self.training and getattr(self.attention.network, 'sigma_pi_critic', False):
-                            self._pending_direct_remembers += (remembered[-3].detach(),)
+                        birth, experience = remembered[-3]
+                        witness = (birth.detach() if self.training and
+                                   getattr(self.attention.network, 'sigma_pi_critic', False) else None)
+                        self._pending_direct_remembers += (witness, experience.detach())
                 chosen = self._commit_sentence(chosen, sid, present, observation)
                 opening_cost = self.__dict__.get('_sentence_opening_costs', {}).pop(int(sid), None)
                 if opening_cost is not None:

@@ -69,6 +69,25 @@ def latch_seats():
     return slice(SEATS - 2 * LATCH_ROWS, SEATS)
 
 
+UCS_ROWS = 2
+
+
+def ucs_seats():
+    end = latch_seats().start
+    return slice(end - UCS_ROWS, end)
+
+
+def ucs(valence):
+    """Bodily evidence, in pleasure then pain order."""
+    value = valence.detach().float().clamp(-1., 1.)
+    return torch.stack((value.clamp_min(0.), (-value).clamp_min(0.)), -1)
+
+
+def with_ucs(record, poles):
+    seats = ucs_seats()
+    return torch.cat((record[:, :seats.start], poles.to(record), record[:, seats.stop:]), 1)
+
+
 def latch_inputs(owner, device=None):
     """The order-zero Sigma's inputs ``[LATCH_ROWS]`` for the for lanes of
     the model's own rows: where the descent asks of them."""

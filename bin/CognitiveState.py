@@ -198,13 +198,14 @@ class CognitiveState(NamedTuple):
         return self.advance(extension, points, active, syntax=self.syntax_at(tau))._replace(
             symbols=torch.where(active[:, None, None], extension, self.symbols))
 
-    def prepare_recall(self, bank, memory):
+    def prepare_recall(self, bank, memory, *, with_row=False):
         """Compute the nonresident candidate from the same state as the chooser."""
         from Memory import memory_candidates, infer_order
         cue, _ = self.unpack_point(self.points_at()[:, 0])
         _, _, _, weight, resident, proposed, row, available = memory_candidates(cue.detach(), bank, memory)
         value = bank[1][row]
-        return self.point(value, infer_order(value, bank[5])), weight, resident, proposed, available
+        candidate = self.point(value, infer_order(value, bank[5])), weight, resident, proposed, available
+        return (candidate, row) if with_row else candidate
 
     @staticmethod
     def commit_recall(candidate, selected):

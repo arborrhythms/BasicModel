@@ -72,7 +72,7 @@ def test_recalled_birth_rebate_and_unused_cost_are_once_only():
     store.capacity = 3
     store.slots = torch.zeros(3, 4)
     step = LocalTrainingStep(1.)
-    critic = OperatorCritic(('bind', 'remember'), 8, normalized=False)
+    critic = OperatorCritic(('bind', 'store'), 8, normalized=False)
     configure(store, critic, step)
     store.ltm_settled[:2] = False
     store.ltm_choose_witness.write((0, 1), torch.ones(2, critic.inputs))
@@ -91,6 +91,22 @@ def test_recalled_birth_rebate_and_unused_cost_are_once_only():
     assert torch.equal(critic.bias, first)
     settle(1, False)
     assert critic.bias[1, 0] > first[1, 0] and store.ltm_settled.all()
+
+
+def test_recalled_outcome_prices_the_original_store_in_both_directions():
+    from Memory import LongTermMemory
+    for sign in (-1., 1.):
+        memory = LongTermMemory(64, capacity=4)
+        step = LocalTrainingStep(1.)
+        critic = OperatorCritic(('store',), 8, normalized=True)
+        configure(memory, critic, step)
+        memory.ltm_settled[0] = False
+        memory.ltm_choose_witness.write((0,), torch.ones(1, critic.inputs))
+        memory.episodic_ucs[0, 2] = sign
+        settle_birth(memory, [0], used=True, cost=.05)
+        step.publish_offline()
+        assert memory.ltm_settled[0]
+        assert sign * critic(torch.ones(1, critic.inputs))[0, critic.names.index("store")] > 0
 
 
 def test_head_restriction_and_phase():
@@ -435,14 +451,16 @@ def test_ltm_birth_witness_survives_strict_reload_then_reset():
     from Memory import LongTermMemory
     def store():
         obj = LongTermMemory(32, 16, percept_width=28, relation_capacity=32, episodic_concepts=2)
-        configure(obj, SimpleNamespace(names=('remember',), inputs=64), None)
+        configure(obj, SimpleNamespace(names=('store',), inputs=64), None)
         return obj
     a, b = store(), store()
     a.append_idea(torch.randn(32), trust=.5)
     a.ltm_choose_witness.write((0,), torch.randn(1, 64))
     a.ltm_settled[0] = False
+    a.episodic_ucs[0] = torch.tensor([.75, 0., -.75])
     b.load_state_dict(a.state_dict(), strict=True)
     assert not b.ltm_settled[0]
+    assert torch.equal(b.episodic_ucs, a.episodic_ucs)
     assert torch.equal(b.ltm_choose_witness.values, a.ltm_choose_witness.values)
     b.reset()
     assert b.ltm_settled.all() and len(b.ltm_choose_witness.values) == 1

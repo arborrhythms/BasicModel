@@ -1470,6 +1470,11 @@ class Attends:
             resident = memory[1][0]
             s.ltm_has_entries = s.recall_bank[-1].any()
             s.mtm_has_entries = resident.any()
+            recall_trace = ltm.episodic_ucs[:resident.size(0), 2].detach().clone()
+            memory = (*memory, torch.zeros_like(memory[1]))
+        valences = getattr(self.model, '_turn_valence', None)
+        if valences is not None:
+            valences = valences.to(self.present.device)
         # ``syntacticOrder``: the most closing rounds a row takes (0: the
         # budget alone bounds them).
         self._closing_cap = int(closing_cap)
@@ -1587,6 +1592,7 @@ class Attends:
                 torch.full((B_init, rem_cap), -1, dtype=torch.long, device=dev0),
                 torch.cat((cover_loss(torch.zeros_like(open0), open0)[:, None].detach(),
                            open0.new_zeros((B_init, rem_cap))), 1),
+                open0.new_zeros((B_init, rem_cap, 3)),  # episode UCS, separate from tree evidence
                 open0.new_zeros((B_init, rem_cap, witness_width), dtype=witness_dtype()),
                 torch.zeros_like(open0),
                 torch.zeros((B_init,), dtype=torch.long, device=dev0),  # per-sentence writes
@@ -1861,8 +1867,21 @@ class Attends:
             active = pump_lanes(self.present, incoming.closed, stream_carry)
             # Recall depends only on the incoming pair and residency. Leave
             # ascent, grammar and policy independent in the compiled graph.
-            candidate = (None if s.recall_bank is None else
-                         inputs.state.prepare_recall(s.recall_bank, memory))
+            from Proprioception import ucs, ucs_seats, with_ucs
+            from ViterbiCredit import intrinsic_cost
+            from EpisodicMemory import experience, recall_cost
+            bodily = torch.zeros_like(active, dtype=torch.float32)
+            if valences is not None:
+                bodily = (valences[:, 0] if stream_carry is None else
+                          valences.gather(1, stream_carry[0][:, None]).squeeze(1))
+                bodily = torch.where(active, bodily, 0.)
+            poles = ucs(bodily)
+            recalled_cost = torch.zeros_like(bodily)
+            if s.recall_bank is not None:
+                candidate, recall_row = inputs.state.prepare_recall(s.recall_bank, memory[:2], with_row=True)
+            if incoming.seats is not None and (valences is not None or s.recall_bank is not None):
+                felt = torch.maximum(poles, incoming.seats[:, ucs_seats()])
+                incoming = incoming._replace(seats=with_ucs(incoming.seats, felt))
             if programs:
                 # A fresh lane performs exactly the same ascent, choice,
                 # descent and credit write as every other lane this tick.
@@ -1914,6 +1933,19 @@ class Attends:
                 self, ascent, state, incoming, inputs, slots, summit_grammar, buffer, carry,
                 parallel, stream_carry, arrive, active, cur_live, pool_carry, rem_carry, ac, summit_inputs)
             rounds, left, kind, rows, rule, pushing, tree, step_failed, reverse, encoded, acting_now = scheduled[:11]
+            errors = None
+            relief = torch.zeros_like(bodily)
+            if cortex is not None:
+                obs = ascent[5].values.detach().amax(2)
+                live_err = active & (step > 0)
+                errors = torch.cat((
+                    GraphPump.discrepancies(obs, carry.expected, self.model.expectation_beta, live_err),
+                    GraphPump.truth_discrepancies(obs, carry.expected, live_err),
+                ), -1)
+                if incoming.seats is not None and incoming.seats.size(1) >= 260:
+                    change = errors - incoming.seats[:, -4:]
+                    relief = torch.where(active & (step > 1), intrinsic_cost(
+                        0., change[:, 3], -change[:, 2], alpha_e=.1, alpha_l=.1), 0.)
             turn = state.taken.reshape(1)
             if local_costs:
                 q, legal, chosen, features = scheduled[11][:4]
@@ -2121,7 +2153,9 @@ class Attends:
                 retrieved = cognition.points_at()[:, 0]
                 if s.recall_bank is not None:
                     reading_ltm = (tree == names.index('recall')) & active
-                    retrieved, recalled, memory = cognition.commit_recall(candidate, reading_ltm)
+                    retrieved, recalled, residency = cognition.commit_recall(candidate, reading_ltm)
+                    recalled_cost, spent = recall_cost(recall_trace, recall_row, recalled, memory[2])
+                    memory = (*residency, spent)
                     failures = failures + (reading_ltm & ~recalled).long()
                 surprise_threshold = float(getattr(self.model, 'surprise_remember_threshold', 1.0))
                 need_remember = (rem_carry is not None and (
@@ -2129,11 +2163,9 @@ class Attends:
                     or surprise_threshold < 1.0
                 ))
                 if need_remember:
-                    rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_birth, rem_cover, rem_sent_count = rem_carry
-                    # remember requires a closed root that it has not
-                    # recorded as it stands, and room in the records.
-                    # Otherwise it does nothing, and is charged as any
-                    # operator whose precondition fails.
+                    rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_ucs, rem_birth, rem_cover, rem_sent_count = rem_carry
+                    # With syntax, store requires a closed, unwritten root.
+                    # Without syntax, a focused observation is already atomic.
                     rem_cap = rem_valid.shape[1]
                     chose_by_chooser = ((tree == names.index('store'))
                                         if 'store' in names else torch.zeros_like(active))
@@ -2146,15 +2178,21 @@ class Attends:
                     else:
                         forced_remember = torch.zeros_like(active)
                     store_at = ParseFrontier.at(stm)
-                    remembering = ((chose_by_chooser | forced_remember)
+                    atomic = store_at < 0
+                    remembering = (active & (chose_by_chooser | forced_remember)
                                    & cognition.storable(s.native_roles)
-                                   & ParseFrontier.closed(stm, root=store_at, **open_cues(getattr(getattr(self.model, 'attention', None), 'control', None)))
-                                   & ~ParseFrontier.remembered(stm, root=store_at)
+                                   & (atomic | (ParseFrontier.closed(stm, root=store_at, **open_cues(control))
+                                                & ~ParseFrontier.remembered(stm, root=store_at)))
                                    & (rem_count < rem_cap)
                                    & (rem_sent_count < self.model.memories_per_sentence))
                     clause = ParseFrontier.clause(stm, root=store_at)
                     if getattr(self.model.attention.control, '_typed_orders', False):
-                        remembering &= admissible_clause(clause, stm[ParseFrontier.BLOCK_ENDS])
+                        remembering &= atomic | admissible_clause(clause, stm[ParseFrontier.BLOCK_ENDS])
+                    # With no syntax, the focused point itself is a one-node
+                    # episode. Leave all structural operands empty.
+                    clause['root'] = store_at.clamp_min(0)
+                    clause['held'] = clause['held'] | (atomic[:, None] &
+                        (torch.arange(clause['held'].size(1), device=active.device) == 0))
                     remember_failed = chose_by_chooser & ~remembering
                     root_vec, _ = cognition.unpack_point(cognition.points_at()[:, 0])
                     if frontier is None:
@@ -2181,6 +2219,7 @@ class Attends:
                         rem_tree[1:], REM_TREE[1:-2])]
                     rem_held = _keep(rem_held, clause['held'])
                     rem_root = _keep(rem_root, clause['root'])
+                    rem_ucs = _keep(rem_ucs, experience(poles, relief))
                     rem_valid = rem_valid | slot_mask
                     # ``rounds`` stands after this round's choice.
                     rem_round = torch.where(slot_mask, (rounds.turn - 1).reshape(-1)[:1], rem_round)
@@ -2196,7 +2235,7 @@ class Attends:
                     rem_sent_count = rem_sent_count + remembering.long()
                     # STM keeps the clause: only the root's flag is set,
                     # so later clauses of the WFF can share its parts.
-                    stm = ParseFrontier.mark_remembered(stm, remembering, root=store_at)
+                    stm = ParseFrontier.mark_remembered(stm, remembering & ~atomic, root=store_at.clamp_min(0))
                     if parallel:
                         from OrderContract import rule_id
                         prev_root = rem_root.gather(1, (rem_count - 1).clamp_min(0)[:, None])[:, 0]
@@ -2206,7 +2245,7 @@ class Attends:
                             stm, conjoin_gate, prev_root, clause['root'],
                             op_concept=conj_op, rule=rule_id('conjunction'), order=1)
                         rem_root = torch.where(slot_mask & conjoin_gate[:, None], joined_root[:, None], rem_root)
-                    rem_carry = (rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_birth, rem_cover, rem_sent_count)
+                    rem_carry = (rem_count, *rem_tree, rem_held, rem_root, rem_valid, rem_round, rem_loss, rem_ucs, rem_birth, rem_cover, rem_sent_count)
                     failures = failures + remember_failed.long()
                 grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
             failed_ops = failed_ops + failures
@@ -2270,7 +2309,9 @@ class Attends:
                                       seats.float(), source.gather(1, seats)), 1)
                 viterbi_carry = viterbi_carry.accumulate_motor(episode, encoded, evidence, writing)
             if local_costs:
-                cost = immediate + failures.float() * self.model.attention.control.illegal_operator_cost
+                # External UCS is an event, not a wage for prolonging the turn.
+                affect = torch.where(step == 0, OnlineCredit.bodily_cost(poles), 0.) + .9 * recalled_cost + relief
+                cost = affect + immediate + failures.float() * self.model.attention.control.illegal_operator_cost
                 if order_cost is not None:
                     cost = cost + order_cost
                 if mental is not None:
@@ -2278,7 +2319,8 @@ class Attends:
                 options = None
                 if delegated:
                     missing = torch.full_like(chosen, -1)
-                    memory_cost = remember_option or (missing, cost)
+                    memory_cost = ((remember_option[0], remember_option[1] + affect)
+                                   if remember_option is not None else (missing, cost))
                     motor = (missing, cost)
                     if motor_trace is not None and viterbi_carry.motor_sum is None:
                         motor = (torch.where(motor_feedback[:, -1] > 0, scheduled[11][4], -1), motor_trace)
@@ -2384,23 +2426,22 @@ class Attends:
                     completed = GraphPump.seal(carry.completed, canvas, loop_state[-1][0], finished)
                     outgoing = outgoing._replace(completed=completed)
                 outgoing = outgoing.reset(reset, None if programs else GraphPump.opening(self.model, s, inputs, next_live))
-            pending = errors = None
+            pending = None
             if getattr(s.attention_network, 'cortex', None) is not None:
                 # Graph intake has no buffered word. Report the unclaimed
                 # peak through Order 0, never across an episode boundary.
                 pending = active & (peak.row >= 0) & ~pushing
-                obs = ascent[5].values.detach().amax(2)
-                live_err = active & (step > 0)
-                errors = torch.cat((
-                    GraphPump.discrepancies(obs, carry.expected, self.model.expectation_beta, live_err),
-                    GraphPump.truth_discrepancies(obs, carry.expected, live_err),
-                ), -1)
                 if stream_carry is not None:
                     pending = pending & ~reset
             rounds = GraphPump.register(self, rounds, state, inputs, buffer, outgoing, active,
                               cur_live if next_live is None else next_live,
                               None if stream_carry is None else stream_carry[-1],
                               idea=command.idea, latch=latch, pending=pending, errors=errors)
+            if rounds.seats is not None and s.recall_bank is not None:
+                recalled_poles = ucs(-recalled_cost)
+                if stream_carry is not None:
+                    recalled_poles = torch.where(reset[:, None], 0., recalled_poles)
+                rounds = rounds._replace(seats=with_ucs(rounds.seats, recalled_poles))
             scheduled = (rounds, outgoing)
             return (scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts,
                     prediction, slots, buffer, pool_carry, rem_carry, memory, viterbi_carry, stream_carry)
@@ -2474,7 +2515,7 @@ class Attends:
                 final_rem_carry = frontier.records(final_rem_carry, REM_TREE)
         if final_memory is not None:
             from MemoryCache import settle_recall
-            settle_recall(ltm, cache, held_names, resident, final_memory)
+            settle_recall(ltm, cache, held_names, resident, final_memory[:2], spent=final_memory[2])
         # Each pump took one tick of the clock.
         self.model.set_present(self.model.when_time + scheduled[0].turn.to(self.model.when_time), host=False)
         if local_costs:
@@ -2533,7 +2574,8 @@ class Attends:
         # The row is charged the loss of its whole WFF once: ``ℓ_K``, and
         # ``ℓ_0`` (the cover is zero) where nothing was remembered.
         self._remember_records = (None if final_rem_carry is None else (
-            *final_rem_carry[:-1], cover_loss(final_rem_carry[-2], s.held[:, :int(s.owner.nVectors), :])))
+            *final_rem_carry[:-4], (final_rem_carry[-3], final_rem_carry[-4]),
+            final_rem_carry[-2], cover_loss(final_rem_carry[-2], s.held[:, :int(s.owner.nVectors), :])))
         self._final_pool_tail = _pool_tail_of(final_pool_carry)
         if not torch.compiler.is_compiling() and isinstance(final_pool_carry, tuple):
             mtm_bl = getattr(s.owner, 'bind_links', None)
@@ -3446,6 +3488,17 @@ class Attends:
         if held_stack is not None and language is not None and chooser._tree_menu_columns.numel():
             runs = language.tree_runs()
             store_at = ParseFrontier.at(held_stack)
+            store_open = torch.zeros_like(rooted)
+            if rem_carry is not None:
+                focused = inputs.state.storable(s.native_roles)
+                atomic = (store_at < 0) & focused
+                under = (ParseFrontier.gather(held_stack[ParseFrontier.REACH], store_at.clamp_min(0))
+                         if len(held_stack) > ParseFrontier.REACH else None)
+                closed = ParseFrontier.closed(held_stack, root=store_at, under=under, **open_cues(language))
+                written = ParseFrontier.remembered(held_stack, root=store_at)
+                store_open = ((atomic | (rooted & focused & closed & ~written))
+                              & (rem_carry[0] < rem_carry[REM_VALID].shape[1])
+                              & (rem_carry[-1] < self.model.memories_per_sentence))
             ready = dict(
                 activate=inputs.state.has_focus() if inputs.state.focus_bank is not None else rooted,
                 recall=(inputs.state.unpack_point(inputs.state.points_at()[:, 0])[0].ne(0).any(1) if inputs.state.focus_bank is not None else rooted)
@@ -3455,21 +3508,15 @@ class Attends:
                 apply=rooted,
                 act=has_motor_room,
                 conceptualize=(buffer.percepts >= 0).any(-1),
-                store=((rooted & inputs.state.storable(s.native_roles)
-                           & ParseFrontier.closed(held_stack, root=store_at,
-                            under=(ParseFrontier.gather(held_stack[ParseFrontier.REACH], store_at.clamp_min(0))
-                                   if len(held_stack) > ParseFrontier.REACH else None), **open_cues(language)) & ~ParseFrontier.remembered(held_stack, root=store_at)
-                           & (rem_carry[0] < rem_carry[REM_VALID].shape[1])
-                           & (rem_carry[-1] < self.model.memories_per_sentence))
-                          if rem_carry is not None else torch.zeros_like(rooted)),
+                store=store_open,
             )
             if (rem_carry is not None and getattr(language, '_typed_orders', False)
                     and not getattr(language, 'learned_legality', False)):
                 # A menu that masks offers only what the operator accepts: a
                 # refusal leaves it as it was. Learned legality leaves every
                 # operator open and charges the refusal.
-                ready['store'] = ready['store'] & admissible_clause(
-                    ParseFrontier.clause(held_stack, root=store_at), held_stack[ParseFrontier.BLOCK_ENDS])
+                ready['store'] = ready['store'] & (atomic | admissible_clause(
+                    ParseFrontier.clause(held_stack, root=store_at), held_stack[ParseFrontier.BLOCK_ENDS]))
             tree_open = torch.stack([ready.get(name, open_rows) for name in language.TREE_OPERATORS], -1)
             disabled = torch.tensor(
                 [name in getattr(language, 'DISABLED_TREE_OPERATORS', ()) for name in language.TREE_OPERATORS],

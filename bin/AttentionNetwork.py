@@ -147,7 +147,7 @@ class OperatorCritic(nn.Module):
 
     def read_columns(self, positive, negative):
         signed = self.cost_sigma[:, 0]
-        return (positive * signed.relu() + negative * (-signed).relu()).sum(-1)
+        return (positive * signed.relu() - negative * (-signed).relu()).sum(-1)
 
     @staticmethod
     def _partition(pos, neg):
@@ -243,7 +243,7 @@ class OperatorCritic(nn.Module):
                 if receipt is None:
                     pos, neg = self._partition(pos, neg)
                 # A zero column is free to take mass on its first encounter.
-                features = torch.where(sigma < 0, -neg, pos)
+                features = torch.where(sigma < 0, neg, pos)
                 if receipt is None:
                     z = (sigma * features).sum(-1)
                 desired = target.clamp(-1., 1.) / self.shares  # deferred recall can earn a signed rebate
@@ -262,7 +262,11 @@ class OperatorCritic(nn.Module):
             ds = features * step[:, None]
             db = torch.zeros_like(bias) if self.normalized else torch.stack((error, -error), -1) * .5
             norm = sigma.square().sum(1, keepdim=True)
-            shift = torch.where(norm > 2.**-40, sigma * error[:, None] / norm.clamp_min(2.**-40), 0.)
+            # A normalized negative column bids -|sigma| * neg. Raising
+            # its price requires decreasing neg, the same pole shift as
+            # increasing pos on a positive column.
+            slope = sigma.abs() if self.normalized else sigma
+            shift = torch.where(norm > 2.**-40, slope * error[:, None] / norm.clamp_min(2.**-40), 0.)
             def move(old, delta):
                 change = (old + delta).clamp(1.e-8, 1.).log() - old.clamp_min(1.e-8).log()
                 return torch.where(active[:, None], change, 0.)
@@ -276,7 +280,7 @@ class OperatorCritic(nn.Module):
             if input_role == 'control':
                 # Do not spend a negative rebate by trying to raise it to zero.
                 lower = torch.where(active, -z.clamp_min(0.), 0.)
-                shift = torch.where(norm > 2.**-40, sigma * lower[:, None] / norm.clamp_min(2.**-40), 0.)
+                shift = torch.where(norm > 2.**-40, slope * lower[:, None] / norm.clamp_min(2.**-40), 0.)
                 dp, dn = move(pos, .5 * shift), move(neg, -.5 * shift)
             # log(sigmoid(x)) - log(sigmoid(-x)) == x.
             dx = (inverse.index_select(0, slot) @ (dp - dn).unsqueeze(-1)).squeeze(-1)
@@ -372,7 +376,7 @@ class SparseCritic(OperatorCritic):
             signed = self.columns()[0][:, 0]
             if self.normalized:
                 pos, neg = self._partition(pos, neg)
-                q = (pos * signed.relu() + neg * (-signed).relu()).sum(-1)
+                q = (pos * signed.relu() - neg * (-signed).relu()).sum(-1)
                 return q, logs, pos, neg, q
             z = ((pos-neg) * signed).sum(-1) + self.bias[:, 0] - self.bias[:, 1]
             return z.tanh(), logs, pos, neg, z

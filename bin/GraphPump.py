@@ -969,7 +969,7 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
     """Publish prior command and cognitive time together,
     with the focus idea of this pump (``idea``) and proprioception's own
     rows as the descent leaves them (``latch``, what it asked of them)."""
-    from Proprioception import carried, last_round, latch_seats, seated
+    from Proprioception import carried, last_round, latch_seats, seated, ucs_seats
     if not getattr(state.chooser, 'use_proprioception', False):
         return rounds
     model = reader.model
@@ -989,9 +989,9 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
         phase = control_phase(live, state.accepted, (live & ~state.accepted).any(-1),
                               buffer.unit >= 0, canvas)
         record = torch.cat((record, phase[:, :1].to(record)), 1)
-    if record.shape[-1] > latch_seats().start:
+    if record.shape[-1] > ucs_seats().start:
         raise ValueError(f'the round\'s record needs {record.shape[-1]} rows of proprioception; '
-                         f'{latch_seats().start} stand before the latches')
+                         f'{ucs_seats().start} stand before the UCS seats')
     new = seated(record)[..., 0].to(rounds.seats)
     kept = rounds.seats[:, latch_seats()]
     decay = float(getattr(reader._walk_state.owner, '_priming_decay', .9))

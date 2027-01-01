@@ -105,10 +105,12 @@ class Animal:
         self.batch = int(batch)
         self.session = self.model.getOptimizer()
         self.session.begin_conditioning(gamma, self.batch, explore=explore)
+        self.outcome = torch.zeros(self.batch)
         self.steps = 0
         self.training_steps = self.emitted = self.training_emitted = 0
 
     def reset(self):
+        self.outcome.zero_()
         self.model.dispatch_per_row_reset([True]*self.batch)
 
     def explore(self, on):
@@ -116,7 +118,7 @@ class Animal:
         self.model.attention.network.downward.exploring = bool(on)
 
     @torch.no_grad()
-    def present(self, stimuli, *, learn=False, origin=(16, 16)):
+    def present(self, stimuli, *, learn=False, origin=(16, 16), valence=None):
         """Present one stimulus to every lane, or a stimulus to each, and
         return each lane's strongest actual stroke: its strength, its scene
         address, and the unit move it is from ``origin`` (the animal's own
@@ -132,12 +134,20 @@ class Animal:
         model.train(learn)
         model.begin_presentation()
         source = model.inputSpace.prepInput(stimuli)
-        if learn:
-            model.runBatch(train=True, optimizer=self.session, batchSize=B, split='train',
-                           batch_override=(source, source.new_empty(B, 0)))
-            reading = model._last_understanding
-        else:
-            reading = model.understand(source)
+        # A contingent outcome is felt on the next observation. A paired
+        # UCS can instead arrive with the stimulus itself in either modality.
+        felt = self.outcome if valence is None else torch.as_tensor(valence).expand(B)
+        model._turn_valence = felt.float().reshape(B, 1).clone()
+        self.outcome.zero_()
+        try:
+            if learn:
+                model.runBatch(train=True, optimizer=self.session, batchSize=B, split='train',
+                               batch_override=(source, source.new_empty(B, 0)))
+                reading = model._last_understanding
+            else:
+                reading = model.understand(source)
+        finally:
+            model.__dict__.pop('_turn_valence', None)
         motor = reading.motor_cortex
         if motor is None:
             raise RuntimeError('no motor cortex in scene reading')
@@ -170,14 +180,16 @@ class Animal:
         stimulus = scene if isinstance(scene, dict) else dict(text='', scene=scene)
         return self.present(stimulus, learn=learn, origin=origin).lane()
 
-    def reward(self, decision, value, lanes=None):
+    def reward(self, decision, value, lanes=None, *, delivered=False):
         """Pay each lane ``value`` against what its stroke expected.
         ``lanes`` says which were judged; the rest are left as they are."""
         strength = torch.as_tensor(decision.strength, dtype=torch.float32).expand(self.batch)
-        error = torch.as_tensor(value, dtype=torch.float32).expand(self.batch) - strength
-        if lanes is not None:
-            error = error * torch.as_tensor(lanes, dtype=torch.float32)
-        self.session.reinforce(error)
+        valence = torch.as_tensor(value, dtype=torch.float32).expand(self.batch).clamp(-1., 1.)
+        judged = torch.ones_like(strength) if lanes is None else torch.as_tensor(lanes, dtype=torch.float32)
+        if not delivered:
+            self.outcome.copy_(valence * judged)
+        from Proprioception import ucs
+        self.session.reinforce_outcome(ucs(valence), strength, judged)
 
     def probe(self, stimulus):
         self.reset()
@@ -502,13 +514,13 @@ def pavlov(animal, task, rounds, modality='intensity'):
         animal.reset()
         cs = animal.present(shown(which), learn=True)
         if outcome == 'US':
-            animal.present(stimulus(modality, 250), learn=True)
+            animal.present(stimulus(modality, 250), learn=True, valence=1.)
             reward = 1.
         elif outcome == 'CS':
             reward = animal.present(shown(96), learn=True).strength
         else:
             reward = 0.
-        animal.reward(cs, reward)
+        animal.reward(cs, reward, delivered=True)
 
     compound = task in ('blocking', 'overshadowing', 'second-order')
     probe = 'AB' if task in ('inhibition', 'patterning') else 'B' if compound else 96
