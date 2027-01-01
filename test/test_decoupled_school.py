@@ -503,7 +503,7 @@ def test_school_failed_extension_keeps_certified_student(tmp_path, monkeypatch):
                 for stage, test in suites.items()}
     monkeypatch.setattr(Assessment, 'qualify_suites', qualify)
     report = Teacher.school(config, tmp_path/'school',
-        stages=['s1_activate', 's1_store_remember'], epochs=1, count=8)
+        stages=['s1_activate', 's1_store_recall'], epochs=1, count=8)
     assert certifications == [(report['certified_checkpoint'], .54)]
     assert report['achieved_age'] == .54
     assert report['certified_checkpoint'] == report['stages'][0]['checkpoint']
@@ -539,15 +539,15 @@ def test_school_resumes_from_cached_certified_stage(tmp_path, monkeypatch):
                 for stage, test in suites.items()}
     monkeypatch.setattr(Assessment, 'qualify_suites', qualify)
     first = Teacher.school(config, tmp_path/'school',
-        stages=['s1_activate', 's1_store_remember'], epochs=1, count=8)
+        stages=['s1_activate', 's1_store_recall'], epochs=1, count=8)
     assert first['achieved_age'] == .54
-    assert trained == ['s1_activate', 's1_store_remember']
+    assert trained == ['s1_activate', 's1_store_recall']
     assert loaded == []
     trained.clear()
     allow_second = True
     second = Teacher.school(config, tmp_path/'school',
-        stages=['s1_activate', 's1_store_remember'], epochs=1, count=8)
-    assert trained == ['s1_store_remember']
+        stages=['s1_activate', 's1_store_recall'], epochs=1, count=8)
+    assert trained == ['s1_store_recall']
     expected_ckpt = str(tmp_path/'school/default/stages/s1_activate/checkpoint.ckpt')
     assert loaded == [(expected_ckpt, {'require_match': True, 'resume_training': False})]
     assert second['achieved_age'] >= .58
@@ -595,7 +595,7 @@ def test_system1_age_chart_opens_at_most_one_operator_per_step():
         assert previous <= current
         if row['age'] == .58:
             assert added == {'store', 'recall'}
-            assert row['measure'] == 's1_store_remember'
+            assert row['measure'] == 's1_store_recall'
         else:
             assert len(added) <= 1
             assert added == (ops - {'act'})
@@ -640,7 +640,7 @@ def test_system1_stages_emit_disjoint_multimodal_xml(tmp_path, stage):
     ('s1_visualize', '', 'visualize', True),
     ('s1_visualize', '', 'idle', False),
     ('s1_visualize', ' nothing', 'visualize', False),
-    ('s1_store_remember', '', 'visualize', False),
+    ('s1_store_recall', '', 'visualize', False),
     ('s1_imagine', '', 'visualize', True),  # earlier-stage retention
 ])
 def test_system1_qualification_checks_declarative_menu_and_csv(
@@ -943,7 +943,7 @@ def test_progressive_delay_curriculum_spans_stm_horizon(tmp_path):
     for ep in (*act_train, *act_test):
         assert ep[-1]['text'] == '' and ep[-1].get('scene')
 
-    store_recall = Assessment.emit_stage_xml('s1_store_remember', tmp_path/'store_recall', count=20)
+    store_recall = Assessment.emit_stage_xml('s1_store_recall', tmp_path/'store_recall', count=20)
     sr_train = read_conversations(store_recall['train'])
     sr_test = read_conversations(store_recall['test'])
     sr_train_lens = [len(ep) for ep in sr_train]
@@ -953,6 +953,7 @@ def test_progressive_delay_curriculum_spans_stm_horizon(tmp_path):
     assert set(len(ep) for ep in sr_test) == {10, 11}
     for ep in (*sr_train, *sr_test):
         assert ep[-1]['text'] == '' and ep[-1].get('scene')
+        assert ep[-1]['scene'] != ep[0]['scene']
 
 
 def test_multi_turn_multi_output_xml_loads_and_scores_each_turn_independently(tmp_path, monkeypatch):
@@ -1085,7 +1086,7 @@ def test_school_rehearsal_reuses_native_scan_layout(tmp_path, monkeypatch):
 
     monkeypatch.setattr(NativeScan, 'NativeRuntime', AuditedScan)
     monkeypatch.setattr(util, 'MODEL_AMP', 'off')
-    stages = ('s1_activate', 's1_store_remember')
+    stages = ('s1_activate', 's1_store_recall')
     width = 4
     corpus = Assessment.generate_corpus(tmp_path/'corpus', stages=stages, count=4, batch_size=width)
     train = Assessment.rehearse_xml(corpus[stages[1]]['train'], [corpus[stages[0]]['train']],

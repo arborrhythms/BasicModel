@@ -592,7 +592,7 @@ def entity_scene(name, origin):
 
 
 SYSTEM1_STAGES = tuple('s1_' + name for name in (
-    'activate', 'store_remember', 'conceptualize', 'visualize', 'imagine',
+    'activate', 'store_recall', 'conceptualize', 'visualize', 'imagine',
     'sign', 'implies', 'act', 'noun', 'nothing', 'everything', 'measure',
     'intersection', 'union', 'complement', 'overlap', 'underlap', 'connected',
     'boundary', 'conjunction'))
@@ -642,9 +642,9 @@ def system1_case(stage, x, y, variant, cast, *, delay=None):
         return Example(stage, eturn('', entity_scene(a, (u, y))), a,
                        context=(eturn(a, entity_scene(a, (u, y))),
                                 *_distractor_turns(a, x, u, y, variant, d)))
-    if op == 'store_remember':
+    if op == 'store_recall':
         d = STORE_RECALL_TEST_DELAYS[variant % len(STORE_RECALL_TEST_DELAYS)] if delay is None else int(delay)
-        return Example(stage, eturn('', entity_scene(a, (u, y))), a,
+        return Example(stage, anchor, a,
                        context=(eturn(a, entity_scene(a, (u, y))),
                                 *_distractor_turns(a, x, u, y, variant, d)))
     if op == 'conceptualize':
@@ -736,7 +736,7 @@ def system1_examples(stage, split, seed, count):
             if split == 'train':
                 return ACTIVATE_DELAYS[(i * len(ACTIVATE_DELAYS)) // count]
             return ACTIVATE_DELAYS[i % len(ACTIVATE_DELAYS)]
-        if stage == 's1_store_remember':
+        if stage == 's1_store_recall':
             if split == 'train':
                 return STORE_RECALL_TRAIN_DELAYS[(i * len(STORE_RECALL_TRAIN_DELAYS)) // count]
             return STORE_RECALL_TEST_DELAYS[i % len(STORE_RECALL_TEST_DELAYS)]

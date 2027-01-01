@@ -1817,7 +1817,7 @@ def _qualify_records(recipe, checkpoint, test_xml, log, records):
     needed = {'look'} if required else set()
     if stage == 'not':
         needed.add('not')
-    elif stage == 's1_store_remember':
+    elif stage == 's1_store_recall':
         needed.update(('store', 'recall'))
     elif stage and stage.startswith('s1_') and stage != 's1_act':
         needed.add(stage.removeprefix('s1_'))

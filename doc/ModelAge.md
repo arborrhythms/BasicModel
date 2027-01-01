@@ -249,10 +249,9 @@ order-hierarchy traversal, and recursion. Planned grammar replacements:
 | 4.25 | — | `intuit` |
 | 4.50 | — | `infer` |
 
-At 0.58, `s1_store_remember` requires both `store` and `recall` in the round log.
+At 0.58, `s1_store_recall` requires both `store` and `recall` in the round log.
 `store` records a clause subject to the per-sentence budget. `recall` retrieves
-matching memories. The historical lesson name remains unchanged, and
-`remember` and `forget` stay disabled.
+matching memories. `remember` and `forget` stay disabled.
 
 The initial echo lesson supplies `look`, `done` and `act` (`enqueue` is retired into `<retired>` in [complete.grammar](../data/complete.grammar); salient `look` intake stages implicitly into STM).
 The grammar calls the `lower_unary` implementation `lower`. The registry

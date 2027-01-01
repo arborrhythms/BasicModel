@@ -92,6 +92,9 @@ def _rehearse_temporal_verbs(model, cs, steps: int, optimizer=None) -> int:
     return replayed
 
 
+CONSOLIDATION_MIN_AGE = 1.0
+
+
 def sleep(
     model,
     *,
@@ -104,6 +107,7 @@ def sleep(
     conflict_threshold: float = 0.5,
     basis=None,
     clarify: bool = True,
+    consolidate: Optional[bool] = None,
 ) -> dict:
     """Run offline Sleep consolidation, luminosity truth verification, and rehearsal.
 
@@ -155,23 +159,32 @@ def sleep(
             if hasattr(truth_layer, "assess"):
                 truth_assessment = truth_layer.assess(basis=basis)
 
-        from Consolidation import Consolidation
-        presented = Consolidation.present_ltm(
-            cs, ltm, batch_size, normalize_candidates=getattr(model, 'normalize_candidates', False))
+        if consolidate is None:
+            age = getattr(model, "age", None)
+            if age is None:
+                consolidate = True
+            else:
+                age_val = float(age.item() if torch.is_tensor(age) else age)
+                consolidate = age_val >= CONSOLIDATION_MIN_AGE
+        presented = 0
         cons_stats = {"replayed": 0, "rejected": 0, "admitted": 0, "forgotten": 0}
-        if cs is not None and hasattr(cs, "consolidation"):
-            cons = cs.consolidation
-            cons.conflict_threshold = float(conflict_threshold)
-            cons.set_verification_context(truth_layer=truth_layer, ltm_store=ltm, basis=basis)
-            cons_stats = cons.run_on_space(
-                cs,
-                optimizer=optimizer,
-                max_repeats=max_repeats, truth_layer=truth_layer, ltm_store=ltm, basis=basis,
-                clarify=clarify,
-            )
-            for note in getattr(cons, "last_clarifications", ()):
-                if note not in clarifications:
-                    clarifications.append(note)
+        if consolidate:
+            from Consolidation import Consolidation
+            presented = Consolidation.present_ltm(
+                cs, ltm, batch_size, normalize_candidates=getattr(model, 'normalize_candidates', False))
+            if cs is not None and hasattr(cs, "consolidation"):
+                cons = cs.consolidation
+                cons.conflict_threshold = float(conflict_threshold)
+                cons.set_verification_context(truth_layer=truth_layer, ltm_store=ltm, basis=basis)
+                cons_stats = cons.run_on_space(
+                    cs,
+                    optimizer=optimizer,
+                    max_repeats=max_repeats, truth_layer=truth_layer, ltm_store=ltm, basis=basis,
+                    clarify=clarify,
+                )
+                for note in getattr(cons, "last_clarifications", ()):
+                    if note not in clarifications:
+                        clarifications.append(note)
 
         predictor = None if ss is None else getattr(ss, "expectation", None)
         transitions_replayed = _rehearse_transitions(

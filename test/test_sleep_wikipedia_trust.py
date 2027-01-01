@@ -76,7 +76,7 @@ def test_sleep_wikipedia_trust_set_rejects_contradiction_and_preserves_trust():
         ltm.parts.add(c0, c1, truth_plus=.8)
         ltm.parts.add(c2, c1, truth_minus=.8)
 
-        report1 = model.sleep(max_repeats=8)
+        report1 = model.sleep(max_repeats=8, consolidate=True)
         assert not cs.pending_relations()
         assert report1["consolidation"]["admitted"] >= 1 or report1["consolidation"]["replayed"] >= 1
         assert report1["clarifications"], "contradictory vandalism claim must surface clarification prompts"
@@ -88,7 +88,7 @@ def test_sleep_wikipedia_trust_set_rejects_contradiction_and_preserves_trust():
 
         # Repeated offline sleep must strictly preserve LTM0.trust (no evidential inflation).
         torch.testing.assert_close(ltm.trust[: len(ltm)], trust_after_ingest, atol=0.0, rtol=0.0)
-        report2 = model.sleep(max_repeats=8)
+        report2 = model.sleep(max_repeats=8, consolidate=True)
         torch.testing.assert_close(ltm.trust[: len(ltm)], trust_after_ingest, atol=0.0, rtol=0.0)
         assert report1["clarifications"][0] in report2["clarifications"]
         assert model._last_clarifications == report2["clarifications"]
@@ -137,3 +137,38 @@ def test_sleep_rehearses_explicit_transitions_without_fabricating_missing_endpoi
             model.symbolSpace.truth_layer.attach_ltm(saved_ltm)
     finally:
         model.End()
+
+
+def test_sleep_gates_consolidation_by_developmental_age(monkeypatch):
+    from types import SimpleNamespace
+    import Consolidation as consolidation_mod
+    import Sleep
+
+    calls = []
+    monkeypatch.setattr(
+        consolidation_mod.Consolidation,
+        "present_ltm",
+        staticmethod(lambda *a, **kw: calls.append("present") or 1),
+    )
+
+    class FakeCons:
+        conflict_threshold = 0.5
+        last_clarifications = ()
+
+        def set_verification_context(self, **kw):
+            pass
+
+        def run_on_space(self, *a, **kw):
+            calls.append("run")
+            return {"replayed": 1, "rejected": 0, "admitted": 1, "forgotten": 0}
+
+    cs = SimpleNamespace(consolidation=FakeCons())
+    young = SimpleNamespace(age=torch.tensor(0.54), _concept_owner=lambda: cs)
+    young_report = Sleep.sleep(young)
+    assert calls == []
+    assert young_report["consolidation"]["replayed"] == 0
+
+    mature = SimpleNamespace(age=torch.tensor(1.0), _concept_owner=lambda: cs)
+    mature_report = Sleep.sleep(mature)
+    assert calls == ["present", "run"]
+    assert mature_report["consolidation"]["replayed"] == 1
