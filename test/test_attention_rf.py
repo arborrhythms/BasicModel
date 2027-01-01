@@ -202,3 +202,65 @@ def test_summit_ports_confirm_learned_edges_above_a_dense_tail():
             assert layer.candidate_weight.count_nonzero(dim=1).eq(K).all()
     assert torch.equal(layer.rf_indices[seats].sort(1).values, support.expand(len(seats), -1))
     assert torch.equal(layer.seats, seats + 1)
+
+
+def test_motor_credit_keeps_pre_feedback_observation_per_lane_and_sentence():
+    hidden = torch.tensor([[1., 0.], [0., 1.]])
+    witness = torch.tensor([[.2], [.7]])
+    episode = torch.zeros(2, dtype=torch.long)
+    active = torch.ones(2, dtype=torch.bool)
+    book = OnlineCredit.empty(hidden, 4, 2, 2)
+    book = book._replace(motor_sum=hidden.new_zeros(4, 4))
+    book = book.accumulate_motor(episode, hidden, witness, active)
+    feedback = torch.ones_like(hidden)
+    book = book.accumulate_motor(torch.tensor([0, 1]), feedback, 1 - witness, active)
+    torch.testing.assert_close(book.motor_sum[:2, :-1], torch.cat((hidden, witness), 1))
+    torch.testing.assert_close(book.motor_sum[3, :-1], torch.cat((feedback[1], 1 - witness[1])))
+    assert book.motor_sum[:, -1].tolist() == [2, 1, 0, 1]
+
+
+def test_sparse_answer_correction_separates_weak_contrasts_under_shared_drive():
+    from AttentionRF import SummitHeads
+    bank = SummitHeads(8, 15, 1, 1).stages[-1].sigma
+    # Common drive dwarfs the cue and the output contrasts. Test both
+    # the wide nursery and established rows without changing connectivity.
+    x = torch.eye(8)[:3] * .1
+    x[:, -1] = 1.
+    target = torch.ones(3, 16) * .6
+    target[:, :3] += .2 * torch.eye(3)
+    before = bank.rf_indices.clone()
+    step = LocalTrainingStep(.001)
+    bank.settle(x, target, step.answer, step.lr)
+    for parameter, update in step.resolve().items():
+        parameter.copy_(update)
+    output = bank.project(x)
+    assert torch.cdist(output, target).argmin(1).tolist() == [0, 1, 2]
+    torch.testing.assert_close(output[:, 3:], target[:, 3:])
+    assert torch.equal(bank.rf_indices, before)
+    assert bank.rf_weights.norm(dim=1).max() < 10
+
+
+def test_supervised_backup_uses_emission_error_even_for_a_perfect_answer():
+    class Receipt(OnlineCredit):
+        def close(self, session, network, terminal, inverse_weight):
+            return terminal
+
+    net = NS(cortex=object(), sigma_pi_critic=True)
+    parts = torch.tensor([[3., 2., 0.], [1., 4., 7.], [.5, .25, 0.]])
+    state = Receipt(*OnlineCredit.empty(parts, 3, 3, 3))
+    step = LocalTrainingStep(.001)
+    charge = step.attention(net, state, parts, answer=torch.tensor([0., .3, 0.]),
+                            answer_active=torch.tensor([True, True, False]))
+    torch.testing.assert_close(charge, torch.tensor([0., .3, .75]))
+
+
+def test_affine_summit_backup_inverts_changes_independently_of_offset():
+    from AttentionRF import SummitHeads
+    heads = SummitHeads(8, 7, 1, 1)
+    sigma = heads.stages[-1].sigma
+    sigma.rf_weights.uniform_(.01, .1)
+    control = torch.rand(8, 4)
+    before = heads.prepare(control)
+    sigma.bias.fill_(.4)
+    assert before.abs().max() > 0
+    torch.testing.assert_close(heads.prepare(control), before)

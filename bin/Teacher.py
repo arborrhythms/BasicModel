@@ -322,13 +322,12 @@ class Teacher:
                                 restart = True
                                 break
                         optimizer = student.getOptimizer()
-                        net = getattr(getattr(student, 'attention', None), 'network', None)
-                        for target in (getattr(net, 'downward', None), getattr(net, 'motor', None)):
-                            if target is not None and callable(getattr(target, 'enable_exploration', None)):
-                                target.enable_exploration()
                     student.configure_stage(str(config_path))
                     for _ in range(epochs):
                         student.runEpoch(optimizer=optimizer, batchSize=batch_size, split='train')
+                    rehearse = getattr(student, 'rehearse_answers', None)
+                    if rehearse is not None:
+                        rehearse(training_xml, batch_size=batch_size)
                     checkpoint = stage_dir/'checkpoint.ckpt'
                     student.save_weights(str(checkpoint))
                     suites = {stage: datasets['test']}
@@ -358,6 +357,9 @@ class Teacher:
                         achieved = age
                     accepted = qualification['qualified'] and all(row['qualified'] for row in retained)
                     if accepted:
+                        certify = getattr(student, 'certify_school_age', None)
+                        if certify is not None:
+                            certify(checkpoint, achieved)
                         certified, certified_config, certified_age = checkpoint, stage_config, achieved
                     elif certified_config is not None:
                         # A failed extension remains in the history, but cannot

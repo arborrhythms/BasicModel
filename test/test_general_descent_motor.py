@@ -674,6 +674,22 @@ def test_both_cortices_resolve_promoted_dorsal_edges(clause):
 
 
 @torch.no_grad()
+def test_weak_motor_requests_keep_their_stamped_column(clause):
+    from Salience import illuminate_motor
+    model, _, words, *_ = clause
+    registry = model.where_registry
+    stamps = registry.motor_grid(16, intensity=True).to(words.device)
+    count = registry.motor_text_count(16, intensity=True)
+    grid = stamps.expand(count, -1, -1)
+    mask = (torch.arange(16, device=words.device) < count).expand(count, -1)
+    for strength in (1., .8, .25):
+        distance, column = illuminate_motor(grid, stamps[:count] * strength, mask)
+        assert torch.equal(column, torch.arange(count, device=words.device))
+        if strength == 1.:
+            assert not distance.any()
+
+
+@torch.no_grad()
 def test_motor_modality_partition_isolates_text_and_spatial(clause):
     from ImagePercepts import perceive_level
     from MotorCortex import modality_mask, motor_field, vocabulary, write

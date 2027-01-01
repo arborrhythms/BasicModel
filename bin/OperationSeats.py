@@ -41,7 +41,7 @@ THINKING_OPERATORS = frozenset((
     'noun', 'verb',
     'look', 'activate', 'apply', 'swap',
     'pending',
-    'store', 'remember', 'forget', 'bind',
+    'store', 'recall', 'remember', 'forget', 'bind',
     'act', 'done',
 ))
 

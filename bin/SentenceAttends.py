@@ -1513,6 +1513,11 @@ class Attends:
             forms = s.receivers[0]
             text_cols = self.model.where_registry.motor_text_count(stamps.size(1), intensity=spatial)
             s.motor_slot_spatial = torch.arange(stamps.size(1), device=stamps.device) >= text_cols
+            heads = getattr(s.attention_network, 'downward', None)
+            if getattr(heads, 'exploring', False):
+                from MotorCortex import exploration_bank
+                targets = exploration_bank(s.owner, s.exploration_vocabulary, stamps[0], text_cols)
+                heads.stage_exploration(targets, s.owner.basic_percepts.capacity + stamps.size(1))
             motor_geometry = (forms, forms.float().square().sum(-1, keepdim=True), motor_read)
             # Power and its memoized Pi seat share the existing canvas port.
             buffer = buffer._replace(painted=(points, F.pad(power.float(), (0, 1)), stamps, cursor))
@@ -2253,8 +2258,8 @@ class Attends:
             buffer, motor_feedback, motor_trace = GraphPump.act(
                 self, buffer, encoded, result[5] if motor_intent is not None else None, motor_geometry)
             if local_costs and viterbi_carry.motor_sum is not None:
-                # Keep the source of the actual closing decision, even
-                # when no head reached the motor box. No target enters here.
+                # Keep the pre-feedback graph witness for sentence-close
+                # credit, including attempts which produced no motor stroke.
                 from SparseGraph import K
                 source = scheduled[-3]
                 k = min(K, source.size(1))
@@ -3266,40 +3271,7 @@ class Attends:
             s.motor_native = native
             heads = getattr(s.attention_network, 'downward', None)
             if getattr(heads, 'exploring', False):
-                from MotorCortex import stamp
-                # Sample admitted lexical units and intensity atoms. The
-                # spelling components remain available to the M1 decoder.
-                basic = owner.basic_percepts
-                vocabulary_rows = sorted(set(basic.runs) | set(basic.words.values()) |
-                                         {r for r in basic.sensory_rows() if basic.is_value(r)})
-                targets = points[vocabulary_rows] if vocabulary_rows else points
-                registry = model.where_registry
-                if vocabulary_rows:
-                    is_spatial = [basic.is_value(r) or r in basic.things for r in vocabulary_rows]
-                    text_rows = [r for r, sp in zip(vocabulary_rows, is_spatial) if not sp]
-                    spatial_rows = [r for r, sp in zip(vocabulary_rows, is_spatial) if sp]
-                    text_stamps = registry.motor_grid(max(1, len(text_rows)), intensity=False)
-                    addr_parts = []
-                    target_parts = []
-                    if text_rows:
-                        target_parts.append(points[text_rows])
-                        addr_parts.append(text_stamps[torch.arange(len(text_rows), device=points.device) % len(text_stamps)])
-                    if spatial_rows:
-                        total = max(16, 2 * len(spatial_rows))
-                        text_n = registry.motor_text_count(total, intensity=True)
-                        sp_addrs = registry.motor_addresses(total, intensity=True, device=points.device)[text_n:]
-                        sp_stamps = registry.band(sp_addrs).to(points.device)
-                        n_sp = max(len(spatial_rows), len(sp_stamps))
-                        idx = torch.arange(n_sp, device=points.device)
-                        target_parts.append(points[spatial_rows][idx % len(spatial_rows)])
-                        addr_parts.append(sp_stamps[idx % len(sp_stamps)])
-                    located = stamp(owner, torch.cat(target_parts, 0), torch.cat(addr_parts, 0))
-                else:
-                    stamps = registry.motor_grid(max(1, len(targets)), intensity=bool(
-                        model.inputSpace.scene_shape or model.answers_intensity))
-                    located = stamp(owner, targets, stamps[torch.arange(
-                        len(targets), device=points.device) % len(stamps)])
-                heads.stage_exploration(located, basic.capacity)
+                s.exploration_vocabulary = points
         if (bank.image_offset is not None and stream_plan is not None and stream_window is None
                 and not torch.is_grad_enabled() and model.no_backprop
                 and getattr(model.environment.packet, 'mlx_scan', None) is not None):
