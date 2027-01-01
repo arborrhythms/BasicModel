@@ -2510,6 +2510,13 @@ The steps are the editor's.
   at one place, never between places.
 - **Order.** `negate` and `measure` at order zero only. `collapseEveryOrder` is
   `no`. Higher orders may ask for a look and may not remove evidence.
+- **Speech.** Collapse is not forbidden there, since it comes with speaking: "collapse
+  is implied at that point, since the truth is mostly binarized by putting it
+  into language" (Alec, 2027-01-01). It is of the sentence and not of the field,
+  which is left as it was. What is binarized is the assertion and not always its
+  content: "it is both" is said as plainly true. So an even or absent reading
+  should be put into words as such, and not passed through `collapse`, which
+  would take it for *yes* (editor's note).
 
 **Test**, against the same model with its present attention, on scenes whose
 contents are known:
@@ -2529,7 +2536,6 @@ much more slowly, narrowing was buying something, and the amount is the finding.
   and not to what is taken into thought. Where the line falls has to be fixed.
 - *When to stop looking.* Vagueness does not resolve however closely it is seen.
   He needs to know when another look would add nothing.
-- *Whether he may `collapse`* when asked for one answer. Not ruled.
 
 ## A type check before truth: predicates that do not apply (Alec, 2026-12-31)
 
