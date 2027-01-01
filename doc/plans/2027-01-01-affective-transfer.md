@@ -1,6 +1,6 @@
 # Affective Transfer: Proprioceptive UCS, Remembered Experience, and Signed Cost
 
-**Status:** Design specification (ready for implementation).  
+**Status:** Implemented on `main` (`a746e63b3c`; CPU tests + `scan-cpu` 2-brick parity passing; MPS/MLX `speed_gate` and `age_gate` running on `ArborStudio.local`).  
 **Related:** [LessonPlan.md](../LessonPlan.md), [ModelAge.md](../ModelAge.md),
 [`Proprioception.py`](../../bin/Proprioception.py),
 [`data.py`](../../bin/data.py),

@@ -500,9 +500,9 @@ The authoritative curriculum specification lives in [LessonPlan.md](LessonPlan.m
   3. **Unsupervised World-Model Perfection (`4.50–22.00`)** — self-supervised prediction error and luminosity replace dense external labels; Piagetian (`6.0–12.0`), quantitative, and formal exams (`13.0–22.0`) certify maturity.
   4. **Affective Deconditioning (`~12.0–18.0+`, anchored at `14.5`) & Mahamudra (`> 22.00`)** — extinguish reactive valence bias on attention/recall, then relax top-down accuracy-forcing so open luminosity leads in uncollapsed isomorphism.
 
-### 5.3 Affective Transfer *(Design Specification)*
+### 5.3 Affective Transfer
 
-To solve multi-step delayed stimulus–response chains (such as second-order classical conditioning and `store → recall`) without distorting truth with artificial rewards, [Affective Transfer](plans/2027-01-01-affective-transfer.md) specifies an **orthogonal signed remembered-cost channel** $v(x) \in [-1, 1]$ *(not yet implemented in runtime code)*:
+To solve multi-step delayed stimulus–response chains (such as second-order classical conditioning and `store → recall`) without distorting truth with artificial rewards, [Affective Transfer](plans/2027-01-01-affective-transfer.md) introduces a **proprioceptive UCS channel** (`Proprioception.ucs_seats() == slice(222, 224)` inside `SEATS = 256`, pleasure then pain) paired with `LongTermMemory.episodic_ucs` (`[capacity, 3]`) and signed `ViterbiCredit` cost — keeping **concepts strictly valence-free**:
 
 - **Orthogonality invariant:** `v(x) < 0` denotes benefit/relief and `v(x) > 0` denotes aversion/effort. It never modifies perceptual codes, sparse graph weights, truth poles, luminosity, or `LTM0.trust`.
 - **Local TD(0) backup:** Whenever $A$ precedes or predicts $B$, $v(A) \leftarrow \operatorname{clamp}_{[-1,1]}((1-\eta)v(A) + \eta(c_{\text{imm}}(A \to B) + \gamma v(B)))$, decaying naturally under extinction.
