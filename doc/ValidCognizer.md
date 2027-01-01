@@ -170,6 +170,13 @@ was made stronger than spurious, and one thing stood at each place.*
 - **Ablation.** Train with reconstruction alone, with the norm as a penalty, and
   with the norm under the constraint.
 
+## The persona
+
+[Longchenpa](Personalities.md#personas-longchenpa) is proposed as the mind held to
+this objective: "fully luminous as a constraint", and attending "only in order to
+get more crispness" (Alec, 2027-01-01). The build and its test are in
+[FutureWork](FutureWork.md#longchenpa-a-mind-that-may-not-dim-alec-2027-01-01).
+
 ## Open questions
 
 - **What excludes what.** Denial at a place needs to know what cannot stand

@@ -2494,6 +2494,43 @@ that is never reopened is the model's nearest thing to a limiting belief.
 - *Gradient.* `collapse` is a step and passes none, so the choice to call it has
   to be credited by its outcome and not through its value.
 
+## Longchenpa: a mind that may not dim (Alec, 2027-01-01)
+
+Create the [persona](Personalities.md#personas-longchenpa) that is "fully luminous
+as a constraint, and attends only in order to get more crispness". It is the test
+of the [valid cognizer](ValidCognizer.md). Alec rules that Basho stays as it is.
+The steps are the editor's.
+
+**To build.**
+
+- **The constraint.** The meeting error, which exists as `luminosity_error`, is
+  held at zero and not weighed against other terms.
+- **Attention that resolves.** A look may raise the fineness with which a place
+  is read and may not lower any other place. Competition is between the two poles
+  at one place, never between places.
+- **Order.** `negate` and `measure` at order zero only. `collapseEveryOrder` is
+  `no`. Higher orders may ask for a look and may not remove evidence.
+
+**Test**, against the same model with its present attention, on scenes whose
+contents are known:
+
+1. Dimming: evidence met at places that were *not* looked at. Longchenpa should
+   lose none.
+2. Crispness: how many places end with one pole, for the same number of looks.
+3. Hallucination: evidence held for what is absent.
+
+The cost is expected in the second. If a mind that may not dim becomes crisp
+much more slowly, narrowing was buying something, and the amount is the finding.
+
+**To settle.**
+
+- *Capacity.* Meeting every place at full strength needs room for every place.
+  Thought holds eight chunks, so the constraint can apply to the perceptual field
+  and not to what is taken into thought. Where the line falls has to be fixed.
+- *When to stop looking.* Vagueness does not resolve however closely it is seen.
+  He needs to know when another look would add nothing.
+- *Whether he may `collapse`* when asked for one answer. Not ruled.
+
 ## A type check before truth: predicates that do not apply (Alec, 2026-12-31)
 
 "The idea is green" is "grammatical but not a WFF because of the relation of the

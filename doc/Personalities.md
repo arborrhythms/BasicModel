@@ -459,6 +459,30 @@ at an occurrence and not conceptualize it
 The design is in
 [FutureWork](FutureWork.md#boole-kleene-and-nagarjuna-which-reductions-a-mind-may-call-alec-2026-12-31).
 
+### Personas: Longchenpa
+
+*(Alec, 2027-01-01. Proposed; no model file exists.)* "Longchenpa can be the
+persona that is fully luminous as a constraint, and attends only in order to get
+more crispness."
+
+Every other mind pays for attention by leaving something out. Longchenpa may
+not. Whatever appears must be met in full, and attention may only resolve it:
+find the place, and the fineness, at which each thing is one way. He is the
+persona of the [valid cognizer](ValidCognizer.md).
+
+- **Beside Nagarjuna**, who may not reduce the evidence at all, Longchenpa may
+  cancel what is error, by denial and `measure` at order zero. Nagarjuna keeps
+  *both* and *neither* open; Longchenpa looks closer until they resolve, and
+  keeps open what does not.
+- **Beside Basho**, who is unchanged by this. Basho is concrete in what he
+  *says*, and Longchenpa is open in what he *sees*.
+
+The name is for Longchenpa (1308--1364), author of the *Treasury of the
+Dharmadhātu*, and is not a portrait. His teaching is of a natural state with
+nothing to be done to it, whereas a mind that attends *in order to* gain
+crispness still has an aim. Nor does meeting everything amount to recognizing
+what it is (editor's note). The design is in [FutureWork](FutureWork.md#longchenpa-a-mind-that-may-not-dim-alec-2027-01-01).
+
 ### Personality traits
 
 I do not know how to engineer Buddha's mind.
