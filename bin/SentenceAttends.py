@@ -105,7 +105,9 @@ def _readback_scores_bank(flat_values, codes, *, meaning_start=None):
 
 def _buffer_concepts(owner, buffer, rows, current, *, include_delay):
     """Read the held basic percepts through Sigma without publishing another look."""
-    count = len(owner.basic_percepts.index)
+    live = len(owner.basic_percepts.index)
+    cap = min(owner.order_zero.nInput, getattr(owner.basic_percepts, 'capacity', owner.order_zero.nInput))
+    count = min(cap, 1 << (max(live, 256) - 1).bit_length()) if live else 0
     ids = torch.where(buffer.percepts >= 0, buffer.percepts, count)
     present = current.new_zeros(len(ids), count + 1).scatter_reduce(
         1, ids.long(), buffer.activity.to(current), 'amax')[:, :count].T

@@ -576,6 +576,19 @@ def grounded_not_examples(split, seed, count):
 
 WORLD_ENTITIES_PATH = Path(__file__).resolve().parents[1] / 'data/lessons/world-entities.json'
 WORLD_PAIRS = (('Felix', 'Ciao'), ('self', 'Felix'), ('cat', 'dog'))
+# Disjoint stimulus casts per pre-1.0 game so separate games do not overwrite
+# each other's policy. ``s1_implies`` permutes (a, b) so static a -> b fails.
+STAGE_CASTS = {
+    's1_activate':    (('Felix', 'Ciao'), ('self', 'Felix'), ('cat', 'dog')),
+    's1_conceptualize': (('Ciao', 'dog'), ('dog', 'mat'), ('mat', 'Ciao')),
+    's1_visualize':   (('rug', 'bell'), ('bell', 'flash'), ('flash', 'rug')),
+    's1_imagine':     (('glow', 'stripe'), ('stripe', 'shade'), ('shade', 'glow')),
+    's1_store_recall': (('orb', 'arc'), ('arc', 'dot'), ('dot', 'orb')),
+    's1_implies':     (('pip', 'rim'), ('rim', 'hub'), ('hub', 'pip'),
+                       ('rim', 'pip'), ('hub', 'rim'), ('pip', 'hub')),
+    's1_act':         (('pip', 'rim'), ('rim', 'hub'), ('hub', 'pip')),
+    's1_noun':        (('self', 'Ciao'), ('Felix', 'dog'), ('Ciao', 'mat')),
+}
 
 
 def world_entities():
@@ -592,7 +605,7 @@ def entity_scene(name, origin):
 
 
 SYSTEM1_STAGES = tuple('s1_' + name for name in (
-    'activate', 'store_recall', 'conceptualize', 'visualize', 'imagine',
+    'activate', 'conceptualize', 'visualize', 'imagine', 'store_recall',
     'sign', 'implies', 'act', 'noun', 'nothing', 'everything', 'measure',
     'intersection', 'union', 'complement', 'overlap', 'underlap', 'connected',
     'boundary', 'conjunction'))
@@ -741,5 +754,6 @@ def system1_examples(stage, split, seed, count):
                 return STORE_RECALL_TRAIN_DELAYS[(i * len(STORE_RECALL_TRAIN_DELAYS)) // count]
             return STORE_RECALL_TEST_DELAYS[i % len(STORE_RECALL_TEST_DELAYS)]
         return None
-    return [system1_case(stage, x, y, i, WORLD_PAIRS[i % len(WORLD_PAIRS)], delay=_delay_for(i))
+    casts = STAGE_CASTS.get(stage, WORLD_PAIRS)
+    return [system1_case(stage, x, y, i, casts[i % len(casts)], delay=_delay_for(i))
             for i, (x, y) in enumerate(locations[:count])]

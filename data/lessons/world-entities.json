@@ -10,5 +10,11 @@
   "flash":  {"intensity": 240, "offsets": [[0, 0], [0, 1], [1, 0], [1, 1]]},
   "glow":   {"intensity": 208, "offsets": [[0, 0], [1, 0], [2, 0], [1, 1]]},
   "stripe": {"intensity": 176, "offsets": [[0, 0], [0, 1], [0, 2], [1, 1]]},
-  "shade":  {"intensity": 144, "offsets": [[0, 0], [1, 1], [2, 0]]}
+  "shade":  {"intensity": 144, "offsets": [[0, 0], [1, 1], [2, 0]]},
+  "orb":    {"intensity": 232, "offsets": [[0, 0], [1, 0], [2, 1]]},
+  "arc":    {"intensity": 200, "offsets": [[0, 0], [0, 1], [1, 2]]},
+  "dot":    {"intensity": 168, "offsets": [[0, 0], [2, 0]]},
+  "pip":    {"intensity": 136, "offsets": [[0, 0], [0, 2]]},
+  "rim":    {"intensity": 104, "offsets": [[0, 0], [1, 0], [0, 2]]},
+  "hub":    {"intensity": 72,  "offsets": [[0, 0], [2, 1], [2, 2]]}
 }

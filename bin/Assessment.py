@@ -1814,13 +1814,17 @@ def _qualify_records(recipe, checkpoint, test_xml, log, records):
     # Intake is automatic in the four-cortex pump, and budget closure
     # need not choose done. Recall may use the learned percept delay.
     # Require sensory execution, not one prescribed solution path.
+    # On retention suites (configured_stage != stage), accept any valid
+    # menu operator that solves the earlier game rather than forcing the
+    # superseded operator name.
     needed = {'look'} if required else set()
-    if stage == 'not':
-        needed.add('not')
-    elif stage == 's1_store_recall':
-        needed.update(('store', 'recall'))
-    elif stage and stage.startswith('s1_') and stage != 's1_act':
-        needed.add(stage.removeprefix('s1_'))
+    if configured_stage == stage:
+        if stage == 'not':
+            needed.add('not')
+        elif stage == 's1_store_recall':
+            needed.update(('store', 'recall'))
+        elif stage and stage.startswith('s1_') and stage != 's1_act':
+            needed.add(stage.removeprefix('s1_'))
     operator_check = dict(configured_stage=configured_stage, configured=sorted(configured), exercised=sorted(exercised),
         missing_configured=sorted((required | expected_menu) - configured),
         unexpected_configured=sorted(configured - expected_menu) if expected_menu else [],
@@ -1829,9 +1833,27 @@ def _qualify_records(recipe, checkpoint, test_xml, log, records):
     operator_ok = not any(operator_check[key] for key in
                           ('missing_configured', 'unexpected_configured', 'missing_exercised'))
     passed = sum(row['correct'] for row in records)
+    class_totals = {}
+    class_hits = {}
+    predicted_counts = {}
+    for row in records:
+        exp = row['expected']
+        ret = row['returned']
+        class_totals[exp] = class_totals.get(exp, 0) + 1
+        if row['correct']:
+            class_hits[exp] = class_hits.get(exp, 0) + 1
+        predicted_counts[ret] = predicted_counts.get(ret, 0) + 1
+    per_class = {k: class_hits.get(k, 0) / v for k, v in sorted(class_totals.items())}
+    min_class_score = min(per_class.values()) if per_class else 0.
+    max_predicted_share = (max(predicted_counts.values()) / len(records)) if records else 0.
+    collapsed = bool(len(per_class) > 1 and max_predicted_share > 2.0 / len(per_class) and passed < len(records))
     return dict(passed=passed, total=len(records),
                 score=passed / len(records) if records else 0.,
                 qualified=bool(records) and bool(counts) and passed == len(records) and operator_ok,
+                per_class=per_class,
+                min_class_score=min_class_score,
+                max_predicted_share=max_predicted_share,
+                collapsed=collapsed,
                 operator_check=operator_check,
                 records=records, operators=counts, rounds_csv=str(log),
                 checkpoint=str(Path(checkpoint).resolve()))

@@ -1,5 +1,8 @@
 # Continuous school training
 
+Curriculum structure, game formats, operator gating, and certification criteria
+are governed by [LessonPlan.md](LessonPlan.md) as the single source of truth.
+
 `Teacher.school` keeps one student and one optimizer across the curriculum.
 At each stage it writes the cumulative operator menu and training XML path,
 then applies that recipe with `BasicModel.configure_stage`. This public method

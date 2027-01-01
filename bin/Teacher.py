@@ -205,8 +205,44 @@ class Teacher:
     """External school orchestration and legacy reconstruction lesson APIs."""
 
     @staticmethod
+    def rebalance_collapsed_xml(train_xml, records, output_xml):
+        """Double episodes whose final target class was under-predicted (< 1.0)."""
+        from xml.etree import ElementTree as ET
+        from copy import deepcopy
+        totals, hits = {}, {}
+        for row in records:
+            exp = row['expected']
+            totals[exp] = totals.get(exp, 0) + 1
+            if row['correct']:
+                hits[exp] = hits.get(exp, 0) + 1
+        weak = {k for k, v in totals.items() if hits.get(k, 0) < v}
+        tree = ET.parse(train_xml)
+        root = tree.getroot()
+        episodes = list(root)
+        next_id = len(episodes)
+        for ep in episodes:
+            turns = ep.findall('turn')
+            target = None
+            for turn in reversed(turns):
+                node = turn.find('target')
+                if node is not None and node.text is not None:
+                    place = int(node.get('place', '0') or 0)
+                    target = '\0' * place + node.text
+                    break
+            if target in weak:
+                dup = deepcopy(ep)
+                dup.set('id', str(next_id))
+                next_id += 1
+                root.append(dup)
+        out = Path(output_xml)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tree.write(out, encoding='utf-8', xml_declaration=True)
+        return out
+
+    @staticmethod
     def school(config, output=None, *, student_type='default', stages=None,
-               epochs=6, batch_size=48, seed=None, count=32, corpus=None, resume=True):
+               epochs=6, batch_size=48, seed=None, count=32, corpus=None,
+               resume=True, probe_later=False):
         """External XML/checkpoint orchestration; the student owns all execution."""
         from xml.etree import ElementTree as ET
         from Assessment import generate_corpus, qualify_suites, stage_operators, rehearse_xml
@@ -343,7 +379,12 @@ class Teacher:
                         torch.mps.empty_cache()
                     qualifications = qualify_suites(config_path, checkpoint, suites, batch_size=batch_size)
                     qualification = qualifications[stage]
-                    history.append(dict(stage=stage, age=age_of.get(stage), config=str(stage_config), train=str(datasets['train']), test=str(datasets['test']),
+                    train_eps = ET.parse(training_xml).getroot().findall('conversation')
+                    trials = epochs * len(train_eps)
+                    sentences = epochs * sum(len(ep.findall('turn')) for ep in train_eps)
+                    history.append(dict(stage=stage, age=age_of.get(stage), config=str(stage_config),
+                                        train=str(datasets['train']), test=str(datasets['test']),
+                                        trials=trials, sentences=sentences,
                                         **qualification))
                     # Re-certify earlier held-out sets against the latest checkpoint;
                     # rehearsal is not evidence that an earlier skill was retained.
@@ -367,7 +408,7 @@ class Teacher:
                         ET.parse(certified_config).write(config_path, encoding='utf-8', xml_declaration=True)
                     report = _build_report()
                     (directory/'report.json').write_text(json.dumps(report, indent=2))
-                    if not accepted:
+                    if not accepted and not probe_later:
                         break
                 if not restart:
                     break
@@ -2474,6 +2515,8 @@ def main(argv=None):
                         help='episodes per epoch for each band in --bands order')
     parser.add_argument('--bands', type=int, nargs='+', choices=range(1, 6), default=list(range(1, 6)))
     parser.add_argument('--eval-examples', type=int, default=16, help='held-out cases per band and split')
+    parser.add_argument('--probe-later', action='store_true',
+                        help='continue probing later school stages after a failed stage without advancing achieved_age')
     parser.add_argument('--checkpoint-every', type=int, default=500, help='STEM episodes per consolidation')
     mode.add_argument('--gate', action='store_true')
     mode.add_argument('--teach-stages', action='store_true',
@@ -2483,7 +2526,7 @@ def main(argv=None):
         report = Teacher.school(args.model or Teacher.personality_config(args.personality), args.output,
             student_type=args.student_type, stages=args.stage, epochs=args.epochs or 6,
             batch_size=args.batch_size, seed=args.seed, count=32 if args.count is None else args.count,
-            corpus=args.corpus)
+            corpus=args.corpus, probe_later=args.probe_later)
         print(json.dumps(report))
         if args.gate:
             print(f"Age gate: model age is {report['achieved_age']:.2f} years")

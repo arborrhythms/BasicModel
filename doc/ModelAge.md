@@ -196,11 +196,11 @@ order-hierarchy traversal, and recursion. Planned grammar replacements:
 | Chart age | WFF operations | Thinking and control operations |
 | ---: | --- | --- |
 | 0.54 | — | `activate` |
-| 0.58 | — | `store`, `recall` |
-| 0.66 | — | `conceptualize` |
+| 0.58 | — | `conceptualize` |
+| 0.62 | — | `visualize` |
+| 0.66 | — | `imagine` |
 | 0.70 | — | `cognize` |
-| 0.74 | — | `visualize` |
-| 0.78 | — | `imagine` |
+| 0.78 | — | `store`, `recall` |
 | 0.82 | — | `sign` |
 | 0.86 | `implies` | — |
 | 0.90 | — | `act` |
@@ -249,7 +249,9 @@ order-hierarchy traversal, and recursion. Planned grammar replacements:
 | 4.25 | — | `intuit` |
 | 4.50 | — | `infer` |
 
-At 0.58, `s1_store_recall` requires both `store` and `recall` in the round log.
+At 0.78, `s1_store_recall` requires both `store` and `recall` in the round log
+(deferred after 0.70 object permanence and 0.75 `recognise a form`; see
+[LessonPlan.md](LessonPlan.md)).
 `store` records a clause subject to the per-sentence budget. `recall` retrieves
 matching memories. `remember` and `forget` stay disabled.
 
