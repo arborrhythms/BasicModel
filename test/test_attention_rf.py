@@ -264,3 +264,100 @@ def test_affine_summit_backup_inverts_changes_independently_of_offset():
     sigma.bias.fill_(.4)
     assert before.abs().max() > 0
     torch.testing.assert_close(heads.prepare(control), before)
+
+
+def test_rehearse_answers_publishes_once_per_stationary_pass(tmp_path, monkeypatch):
+    from xml.etree import ElementTree as ET
+    import LocalLearning
+    from Models import BasicModel
+
+    xml = tmp_path / 'train.xml'
+    root = ET.Element('WikiOracle')
+    for turns in (('a', 'b'), ('c', 'd', 'e')):
+        ep = ET.SubElement(root, 'conversation')
+        for text in turns:
+            turn = ET.SubElement(ep, 'turn', trust='1.0')
+            ET.SubElement(turn, 'text').text = text
+            ET.SubElement(turn, 'target').text = text
+    ET.ElementTree(root).write(xml)
+
+    events = []
+    published = []
+
+    class FakeRehearsal:
+        def __init__(self, model, episodes):
+            self.samples = []
+            self.pass_id = 0
+
+        def begin(self):
+            pass
+
+        def end(self):
+            pass
+
+        def observe(self, batch, turn_index):
+            self.samples.append((self.pass_id, len(batch[0][1]), turn_index))
+
+        def publish(self):
+            events.append('publish')
+            published.append(list(self.samples))
+            self.pass_id += 1
+
+    monkeypatch.setattr(LocalLearning, 'SummitRehearsal', FakeRehearsal)
+
+    class StubModel:
+        training = True
+        attention = NS(network=NS(cortex=object()))
+        _inverse_session = NS(lr=0.001)
+        inputSpace = NS(prepInput=lambda values: values)
+
+        def eval(self):
+            pass
+
+        def train(self, mode):
+            self.training = mode
+
+        def dispatch_per_row_reset(self, flags):
+            pass
+
+        def begin_presentation(self):
+            pass
+
+        def understand(self, values, incoming_trust=1.):
+            events.append(('read', len(values)))
+            return values
+
+        def resolveAnswer(self, reading, questions):
+            return reading
+
+        def reverseOutput(self, reading, resolved):
+            return NS(texts=[''] * len(reading))
+
+        def End(self):
+            pass
+
+        def flush_word_buffers(self):
+            pass
+
+        def dispatch_sentence_soft_reset(self, flags):
+            pass
+
+        def dispatch_soft_reset(self):
+            pass
+
+        def post_tick_compact(self):
+            pass
+
+        def _flush_partspace_promotions(self):
+            pass
+
+        _present_episodes = BasicModel._present_episodes
+
+    stub = StubModel()
+    BasicModel.rehearse_answers(stub, xml, batch_size=4)
+    # 2 turns + 3 turns = 5 reads per pass, publish once at the end of each pass.
+    assert events.count('publish') == 2
+    assert events[5] == 'publish' and events[-1] == 'publish'
+    assert len(published[0]) == 5 and all(p == 0 for p, _, _ in published[0])
+    assert len(published[1]) == 5 and all(p == 1 for p, _, _ in published[1])
+    assert stub.training is True

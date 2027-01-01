@@ -7532,12 +7532,15 @@ class BasicModel(BaseModel):
         rehearsal = SummitRehearsal(self, episodes)
         training = self.training
         try:
-            # The first pass changes the strokes that return on ascent.
-            # Revisit the same training set under the resulting policy so
-            # even the last batch sees its own feedback before publication.
+            # Publish once per full pass so every length group is observed
+            # under the same stationary policy, then clear stale pass-1
+            # samples before revisiting under the resulting policy.
             self._present_episodes(episodes, batch_size, rehearsal)
             if rehearsal.samples:
+                rehearsal.publish()
+                rehearsal.samples.clear()
                 self._present_episodes(episodes, batch_size, rehearsal)
+                rehearsal.publish()
         finally:
             self.train(training)
 
@@ -7585,8 +7588,6 @@ class BasicModel(BaseModel):
                         self._flush_partspace_promotions()
                 finally:
                     self.dispatch_per_row_reset([True] * width)
-                if rehearsal is not None:
-                    rehearsal.publish()
         return outputs
 
     def conversation(self, turns):
