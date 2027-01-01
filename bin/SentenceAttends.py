@@ -862,6 +862,7 @@ class Attends:
         self.compose_state = None
         self.completed_sentences = None
         self._packed_temporal = None
+        self._ucs_frames = None
         self._stream_active_hist = None
         self._stream_seg_hist = None
         self._forget = forget
@@ -2534,6 +2535,8 @@ class Attends:
         if final_stream_carry is not None:
             _, final_completed, stopped, _, final_active_hist, final_seg_hist, *_ = final_stream_carry
             self.completed_sentences = final_completed.detach()
+            if self._ucs_frames is not None and session is not None:
+                session.packed_ucs = (*self._ucs_frames, self.completed_sentences)
             if self._packed_temporal is not None:
                 self.articulation = self._packed_temporal.at((final_completed - 1).clamp_min(0))
             self._stream_active_hist = final_active_hist
@@ -3186,6 +3189,7 @@ class Attends:
             self.articulation = self.articulation._replace(regions=state.spans)
         word_slots = torch.arange(W, device=own.device)[None]
         self._packed_temporal = None
+        self._ucs_frames = None
         raw_stream_plan = getattr(model, '_active_stream_plan', None)
         if (has_act and model.answers_text
                 and model.outputSpace.motor_network is not None and raw_stream_plan is None
@@ -3210,6 +3214,15 @@ class Attends:
                     occ_word_scope, stream_plan, self.articulation)
                 if self._packed_temporal is not None:
                     self.articulation = self._packed_temporal.at(init_sent)
+            if (model._sentence_training and getattr(model, '_turn_valence', None) is not None
+                    and owner.percept_delay and owner.proprioceptive_rows
+                    and owner._percept_delay_previous is not None):
+                if self._packed_temporal is not None:
+                    self._ucs_frames = self._packed_temporal.frames, self._packed_temporal.priors
+                else:
+                    from Articulation import packed_percepts
+                    _, frames, priors = packed_percepts(owner, bank, live, own, occ_word_scope, stream_plan)
+                    self._ucs_frames = frames, priors
         else:
             stream_plan = None
             occ_word_scope = None
@@ -4449,6 +4462,9 @@ class Attends:
                         ring=getattr(getattr(self._look_inputs, "state", None), "trace", None))
         if getattr(self, '_packed_temporal', None) is not None and self.completed_sentences is not None:
             self._packed_temporal.keep(self.model._concept_owner(), self.completed_sentences)
+        elif self._ucs_frames is not None and self.completed_sentences is not None:
+            from Articulation import keep_packed_percepts
+            keep_packed_percepts(self.model._concept_owner(), self.completed_sentences, *self._ucs_frames)
 
 
 def aligned(to, ids, evidence):

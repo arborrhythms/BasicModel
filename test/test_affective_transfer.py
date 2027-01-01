@@ -202,25 +202,38 @@ def test_animus_ucs_reaches_ascent_and_signed_online_cost(tmp_path, monkeypatch,
         animal.model.End()
 
 
-def test_packed_turns_charge_each_bodily_outcome_once(tmp_path, monkeypatch):
+@pytest.mark.parametrize('separate', [False, True])
+def test_packed_turns_charge_each_bodily_outcome_once(tmp_path, monkeypatch, separate):
     import xml.etree.ElementTree as ET
+    import LocalLearning
     from test_decoupled_school import xml_dataset
     from test_compiled_word_chunk import _tiny_canonical_model
 
     path = tmp_path / 'train.xml'
-    data = xml_dataset(path, [('a', 'b')])
+    data = xml_dataset(path, [('a',), ('b',)] if separate else [('a', 'b')])
     tree = ET.parse(path)
     first, second = tree.findall('.//turn')
     first.remove(first.find('target'))
+    if separate:
+        # No supervised motor projection to supply the delay in this case.
+        second.remove(second.find('target'))
     first.set('valence', '1')
     second.set('valence', '-1')
     tree.write(path)
     data.loadXML(path)
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, data=data,
-        architecture_overrides={'attentionBudget': 20, 'fourCortices': True},
+        architecture_overrides={'attentionBudget': 20, 'fourCortices': True, 'perceptDelay': True},
         training_overrides={'sentencesPerBrick': 2})
     record = OnlineCredit.record
     seen = {}
+    delays = []
+    associate = LocalLearning.associate_ucs
+
+    def observe_delay(owner, valence, updates, packed=None):
+        delays.append(packed)
+        return associate(owner, valence, updates, packed)
+
+    monkeypatch.setattr(LocalLearning, 'associate_ucs', observe_delay)
 
     def observe(self, turn, features, action, cost, episode, active, *args, **kwargs):
         if active.item():
@@ -233,5 +246,58 @@ def test_packed_turns_charge_each_bodily_outcome_once(tmp_path, monkeypatch):
         assert seen[0][0] < 0 < seen[1][0]
         assert all(abs(cost) < 1 for costs in seen.values() for cost in costs[1:])
         assert not hasattr(model, '_turn_valence')
+        (frames, priors, completed), = delays
+        assert completed.tolist() == [2]
+        assert frames[0, 0].any() and not priors[0, 0].any()
+        if separate:
+            assert not priors[0, 1].any()
+        else:
+            assert torch.equal(priors[0, 1], frames[0, 0])
+        assert not torch.equal(frames[0, 1], frames[0, 0])
     finally:
         model.End()
+
+
+def test_packed_second_order_and_extinction_match_serial_delay(tmp_path):
+    from AnimusConditioning import Animal
+    from LocalLearning import associate_ucs
+
+    animal = Animal(tmp_path, .7, explore=False)
+    try:
+        owner = animal.model._concept_owner()
+        param = owner.order_zero.candidate_weight
+        owner.prepare_delay(1, param.device)
+        start = owner.proprioceptive_input(P.ucs_seats().start)
+        initial = torch.zeros_like(param)
+        initial[:3, :3] = .25 * torch.eye(3)
+        serial, packed = {param: initial}, {param: initial}
+
+        def train(pairs):
+            # Each pair starts a new conversation. The last slot in lane
+            # zero is unconsumed, and lane one is entirely padding.
+            turns = [turn for pair in pairs for turn in ((None, pair[0], 0.), pair)]
+            frames = param.new_zeros(2, len(turns)+1, len(owner._percept_delay_current), 2)
+            priors = torch.zeros_like(frames)
+            values = param.new_full(frames.shape[:2], -1.)
+            frames[:, :, 0, 0] = 1.
+            for i, (before, now, value) in enumerate(turns):
+                frames[0, i].zero_()
+                frames[0, i, now, 0] = 1.
+                if before is not None:
+                    priors[0, i, before, 0] = 1.
+                values[0, i] = value
+                owner._percept_delay_current[:, 0].copy_(frames[0, i])
+                owner._percept_delay_previous[:, 0].copy_(priors[0, i])
+                associate_ucs(owner, values[:1, i:i+1], serial)
+            associate_ucs(owner, values, packed, (frames, priors, torch.tensor([len(turns), 0])))
+            torch.testing.assert_close(packed[param], serial[param])
+            return packed[param][:, start:start+2]
+
+        learned = train([(0, 1, 1.)]*5 + [(2, 0, 0.)])
+        assert 0 < learned[2, 0] < learned[0, 0]
+        assert not learned[:, 1].any()
+        extinct = train([(0, 1, 0.)]*6)
+        assert extinct[0, 0] < .05
+        assert extinct[2, 0] == learned[2, 0]
+    finally:
+        animal.model.End()

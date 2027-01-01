@@ -469,16 +469,7 @@ class PackedTemporal(NamedTuple):
         return self._replace(projections=tuple(p.bind(points, response) for p in self.projections), lexical=lexical)
 
     def keep(self, owner, completed):
-        """Publish the last consumed opening, never the concatenated page."""
-        lane = torch.arange(len(completed), device=completed.device)
-        last = (completed - 1).clamp_min(0)
-        current = self.frames[lane, last].transpose(0, 1)
-        previous = self.priors[lane, last].transpose(0, 1)
-        with torch.no_grad():
-            owner._percept_delay_current.copy_(torch.where(
-                (completed > 0)[None, :, None], current, owner._percept_delay_current))
-            owner._percept_delay_previous.copy_(torch.where(
-                (completed > 0)[None, :, None], previous, owner._percept_delay_previous))
+        keep_packed_percepts(owner, completed, self.frames, self.priors)
 
     def at(self, index):
         lane = torch.arange(len(index), device=index.device)
@@ -495,6 +486,40 @@ class PackedTemporal(NamedTuple):
                         take('strengths') if self.projections[0].strengths is not None else None)
 
 
+def keep_packed_percepts(owner, completed, frames, priors):
+    """Publish the last consumed opening, never the concatenated page."""
+    lane = torch.arange(len(completed), device=completed.device)
+    last = (completed - 1).clamp_min(0)
+    current = frames[lane, last].transpose(0, 1)
+    previous = priors[lane, last].transpose(0, 1)
+    with torch.no_grad():
+        owner._percept_delay_current.copy_(torch.where(
+            (completed > 0)[None, :, None], current, owner._percept_delay_current))
+        owner._percept_delay_previous.copy_(torch.where(
+            (completed > 0)[None, :, None], previous, owner._percept_delay_previous))
+
+def packed_percepts(owner, bank, live, own, scope, plan):
+    """Read each turn once, cutting the unit delay at document boundaries."""
+    from StreamBrick import stream_active_live, stream_active_own
+    basic = owner.basic_percepts
+    previous_dense = owner._percept_delay_previous
+    slots = torch.arange(live.size(1), device=live.device)[None]
+    lives, frames, priors = [], [], []
+    for slot in range(plan.max_packed):
+        index = torch.full((len(live),), slot, device=live.device, dtype=torch.long)
+        active = stream_active_live(live, slots, plan, index)
+        present = owner.basic_percepts.read_bank(bank, stream_active_own(own, scope, active))
+        values = present.values.amax(2)
+        dense = values.new_zeros(basic.capacity, len(live), 2).index_copy(0, bank.row_ids, values)
+        frames.append(dense.transpose(0, 1))
+        if slot and plan.document_end is not None:
+            previous_dense = previous_dense * ~plan.document_end[None, :, slot - 1, None]
+        priors.append(previous_dense.transpose(0, 1))
+        lives.append(active)
+        previous_dense = dense
+    return torch.stack(lives, 1), torch.stack(frames, 1), torch.stack(priors, 1)
+
+
 def packed_temporal(model, bank, live, own, scope, plan, lexical):
     """Project each ring sentence's observed field and its immediate predecessor.
 
@@ -502,7 +527,6 @@ def packed_temporal(model, bank, live, own, scope, plan, lexical):
     ordinary opening. No target or requested answer enters the projection.
     """
     from FieldReverse import _spelling_inventory
-    from StreamBrick import stream_active_live, stream_active_own
     owner = model._concept_owner()
     basic = owner.basic_percepts
     rows, table, pull = _spelling_inventory(basic)
@@ -511,25 +535,12 @@ def packed_temporal(model, bank, live, own, scope, plan, lexical):
         return None
     ids = table.new_tensor(rows)
     widths = table.new_zeros(basic.capacity).index_copy(0, ids, (table >= 0).sum(-1))
-    previous_dense = prior
-    slots = torch.arange(live.size(1), device=live.device)[None]
-    projections, lives, frames, priors = [], [], [], []
-    for slot in range(plan.max_packed):
-        index = torch.full((len(live),), slot, device=live.device, dtype=torch.long)
-        active = stream_active_live(live, slots, plan, index)
-        present = owner.basic_percepts.read_bank(bank, stream_active_own(own, scope, active))
-        values = present.values.amax(2)
-        dense = values.new_zeros(basic.capacity, len(live), 2).index_copy(0, bank.row_ids, values)
-        frames.append(dense.transpose(0, 1))
-        current = dense.index_select(0, ids).amax(-1).T
-        if slot and plan.document_end is not None:
-            previous_dense = previous_dense * ~plan.document_end[None, :, slot - 1, None]
-        priors.append(previous_dense.transpose(0, 1))
-        previous = previous_dense.index_select(0, ids).amax(-1).T
+    lives, frames, priors = packed_percepts(owner, bank, live, own, scope, plan)
+    projections = []
+    for active, frame, prior in zip(lives.unbind(1), frames.unbind(1), priors.unbind(1)):
+        current = frame.index_select(1, ids).amax(-1)
+        previous = prior.index_select(1, ids).amax(-1)
         item = Temporal.project(model.outputSpace.motor_network.temporal_selection,
             current, previous, ids, active, (*pull, basic.capacity))._replace(widths=widths)
         projections.append(item)
-        lives.append(active)
-        previous_dense = dense
-    return PackedTemporal(tuple(projections), lexical, torch.stack(lives, 1),
-                          torch.stack(frames, 1), torch.stack(priors, 1))
+    return PackedTemporal(tuple(projections), lexical, lives, frames, priors)

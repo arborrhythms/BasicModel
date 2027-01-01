@@ -1024,7 +1024,7 @@ class ConditioningTrace:
 
 
 @torch.no_grad()
-def associate_ucs(owner, valence, updates):
+def associate_ucs(owner, valence, updates, packed=None):
     """Predict the bodily observation on the existing order-zero inputs.
 
     The unit delay supplies the preceding cue. Its winning sensory reader
@@ -1038,9 +1038,13 @@ def associate_ucs(owner, valence, updates):
     param = getattr(sigma, 'candidate_weight', None)
     if current is None or previous is None or param is None or not param.numel():
         return
-    if valence.shape != (current.size(1), 1):
-        # Packed turns share a delay page. Their UCS enters on ascent only.
-        return
+    if packed is None:
+        frames, priors = (page.transpose(0, 1)[:, None] for page in (current, previous))
+        completed = None
+    else:
+        frames, priors, completed = packed
+    if valence.shape != frames.shape[:2]:
+        raise ValueError("UCS observations must match the per-turn delay frames")
     weights = updates.get(param, param).detach()
     start = owner.proprioceptive_input(ucs_seats().start)
     links = weights[:, start:start + 2]
@@ -1049,20 +1053,27 @@ def associate_ucs(owner, valence, updates):
     free = torch.tensor([sigma.candidate_start + i not in frozen for i in range(len(weights))],
                         device=weights.device)
     def response(percepts):
-        drive = percepts[..., 0].T.to(weights) @ sensory.T
-        peak, at = drive.masked_fill(~free, 0.).max(1)
-        return (torch.arange(len(weights), device=weights.device) == at[:, None]).to(weights) * (peak > 0)[:, None]
-    now, prior = response(current), response(previous)
-    poles = ucs(valence[:, 0].to(weights.device))
-    # A predictive successor can condition its predecessor. On a lone
-    # unreinforced cue both poles relax toward zero.
-    target = torch.maximum(poles, .8 * (now @ links))
-    selected = torch.where(prior.any(1, keepdim=True), prior, now)
-    observed = torch.where(prior.any(1, keepdim=True), target, poles)
-    count = selected.sum(0)[:, None]
-    desired = (selected.T @ observed) / count.clamp_min(1.)
+        drive = percepts[..., 0].to(weights) @ sensory.T
+        peak, at = drive.masked_fill(~free, 0.).max(-1)
+        rows = torch.arange(len(weights), device=weights.device)
+        return (rows == at[..., None]).to(weights) * (peak > 0)[..., None]
+
+    now, prior = response(frames), response(priors)
+    poles = ucs(valence.to(weights))
+    # Only the two UCS columns change. Read the sensory winners once, then
+    # let each completed turn see the links learned on earlier turns.
+    for slot in range(frames.size(1)):
+        delayed = prior[:, slot].any(1, keepdim=True)
+        selected = torch.where(delayed, prior[:, slot], now[:, slot])
+        if completed is not None:
+            selected = selected * (completed > slot)[:, None]
+        target = torch.maximum(poles[:, slot], .8 * (now[:, slot] @ links))
+        observed = torch.where(delayed, target, poles[:, slot])
+        count = selected.sum(0)[:, None]
+        desired = (selected.T @ observed.to(weights)) / count.clamp_min(1.)
+        links = torch.where(count > 0, links.lerp(desired, .25), links)
     proposal = weights.clone()
-    proposal[:, start:start + 2] = torch.where(count > 0, links.lerp(desired, .25), links)
+    proposal[:, start:start + 2] = links
     updates[param] = proposal
 
 
@@ -1174,6 +1185,7 @@ class LocalLearningSession(LocalTrainingStep):
 
     def clear(self):
         super().clear()
+        self.packed_ucs = None
         self.numeric = None
         self.lr = self.param_groups[0]['lr']
         self.constraints = {}
@@ -1609,7 +1621,8 @@ class LocalLearningSession(LocalTrainingStep):
             valence = getattr(self.model, '_turn_valence', None)
             if (valence is not None and owner.percept_delay and owner.proprioceptive_rows
                     and not getattr(owner, '_online_learning_frozen', False)):
-                associate_ucs(owner, valence, updates)
+                associate_ucs(owner, valence, updates, self.packed_ucs)
+                self.packed_ucs = None
             if self.placement is not None:
                 self.placement.stage(updates)
                 self.placement = None
