@@ -12,10 +12,13 @@ def experience(poles, intrinsic):
     return torch.stack((pleasure, pain, trace), -1)
 
 
-def recall_cost(trace, row, hit, spent):
-    """One transfer per memory per lane. Repeated pulls still pay effort."""
+RECALL_UCS_SCALE = 0.5
+
+
+def recall_cost(trace, row, hit, spent, *, scale=RECALL_UCS_SCALE):
+    """One downweighted transfer per memory per lane. Repeated pulls still pay effort."""
     fresh = hit & ~spent.gather(1, row[:, None]).squeeze(1)
-    transfer = torch.where(fresh, trace[row], 0.)
+    transfer = torch.where(fresh, scale * trace[row], 0.)
     used = spent | (hit[:, None] & (torch.arange(spent.size(1), device=row.device) == row[:, None]))
     return transfer.detach(), used
 

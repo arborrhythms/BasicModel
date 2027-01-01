@@ -1643,6 +1643,8 @@ def emit_stage_xml(stage, out_dir, *, seed=None, count=16):
             items = turns(case)
             for at, item in enumerate(items):
                 turn = ET.SubElement(episode, 'turn', trust='1.0')
+                if item.get('valence') is not None:
+                    turn.set('valence', str(float(item['valence'])))
                 ET.SubElement(turn, 'text').text = item['text']
                 if item.get('scene') is not None:
                     ET.SubElement(turn, 'scene', shape='32 32 1').text = json.dumps(item['scene'])

@@ -301,3 +301,137 @@ def test_packed_second_order_and_extinction_match_serial_delay(tmp_path):
         assert extinct[2, 0] == learned[2, 0]
     finally:
         animal.model.End()
+
+
+def test_joyful_memory_recall_is_rewarding_downweighted_and_non_addictive(tmp_path, monkeypatch):
+    import GraphPump
+    from AttentionNetwork import OperatorCritic
+    from EpisodicMemory import RECALL_UCS_SCALE
+    from IdentityCredit import configure, settle_birth
+    from LocalLearning import LocalTrainingStep
+    from test_item18_expect import lesson
+    from test_item14_tree_operators import supplied
+
+    assert 0.0 < RECALL_UCS_SCALE < 1.0
+    model = lesson(tmp_path, monkeypatch, 'look done act activate store recall',
+                   {'attentionBudget': 10, 'fourCortices': True, 'sceneShape': '32 32 1'})
+    observed = []
+    original = GraphPump.cognize
+
+    def read(model, tick):
+        observed.append(tick.proprio[:, P.ucs_seats()].clone())
+        return original(model, tick)
+
+    monkeypatch.setattr(GraphPump, 'cognize', read)
+    try:
+        model.eval()
+        # Store a joyful scene (live pleasure = 1.0).
+        model.dispatch_per_row_reset([True])
+        with monkeypatch.context() as patch, torch.no_grad():
+            supplied(model, patch, ['store'])
+            model.conversation([dict(text='', scene=[[2, 7, 0, 224]], valence=1.)])
+        live_pleasure = float(torch.stack(observed)[..., 0].max().item())
+        assert live_pleasure == pytest.approx(1.0)
+        assert model.ltm.episodic_ucs[:len(model.ltm), 2].min() < 0
+
+        # Recall on a neutral probe (live valence = 0.0): recalled pleasure is
+        # strictly positive yet strictly downweighted relative to live stimulus.
+        observed.clear()
+        model.dispatch_per_row_reset([True])
+        with monkeypatch.context() as patch, torch.no_grad():
+            supplied(model, patch, ['recall'])
+            model.conversation([dict(text='', scene=[[2, 7, 0, 224]], valence=0.)])
+        recalled_pleasure = float(torch.stack(observed)[..., 0].max().item())
+        assert 0.0 < recalled_pleasure <= RECALL_UCS_SCALE < live_pleasure
+
+        # Repeated pull of the same memory yields 0 transfer (still pays step effort).
+        trace = experience(P.ucs(torch.tensor([1., -1.])), torch.zeros(2))[:, 2]
+        row = torch.arange(2)
+        hit = torch.ones(2, dtype=torch.bool)
+        first, spent = recall_cost(trace, row, hit, torch.zeros(2, 2, dtype=torch.bool))
+        second, _ = recall_cost(trace, row, hit, spent)
+        assert first[0].item() == pytest.approx(-RECALL_UCS_SCALE)
+        assert .05 + .9 * first[0].item() < 0
+        assert (second == 0).all() and (.05 + .9 * second[0].item() > 0)
+
+        # settle_birth rebates a joyful store relative to a painful store.
+        def price_for(sign):
+            store = LongTermMemory(64, capacity=4)
+            step = LocalTrainingStep(1.)
+            critic = OperatorCritic(('store',), 8, normalized=True)
+            configure(store, critic, step)
+            store.ltm_settled[0] = False
+            store.ltm_choose_witness.write((0,), torch.ones(1, critic.inputs))
+            store.episodic_ucs[0, 2] = sign
+            settle_birth(store, [0], used=True, cost=.05)
+            step.publish_offline()
+            return float(critic(torch.ones(1, critic.inputs))[0, critic.names.index('store')].item())
+
+        assert price_for(-1.) < price_for(1.)
+    finally:
+        model.End()
+
+
+def test_store_recall_emits_word_after_dropping_stimulus_reward(tmp_path, monkeypatch):
+    import GraphPump
+    from test_item18_expect import lesson
+    from test_item14_tree_operators import supplied
+
+    model = lesson(tmp_path, monkeypatch, 'look done act activate store recall',
+                   {'attentionBudget': 10, 'fourCortices': True, 'sceneShape': '32 32 1'})
+    observed = []
+    original = GraphPump.cognize
+
+    def read(model, tick):
+        observed.append(tick.proprio[:, P.ucs_seats()].clone())
+        return original(model, tick)
+
+    monkeypatch.setattr(GraphPump, 'cognize', read)
+    try:
+        model.eval()
+        # Phase 1: store with stimulus reward.
+        model.dispatch_per_row_reset([True])
+        with monkeypatch.context() as patch, torch.no_grad():
+            supplied(model, patch, ['store'])
+            model.conversation([dict(text='', scene=[[2, 7, 0, 224]], valence=1.)])
+        n_ltm = len(model.ltm)
+        trust_before = model.ltm.trust[:n_ltm].clone()
+        slots_before = model.ltm.slots[:n_ltm].clone()
+
+        # Phase 2: drop stimulus reward (valence = 0.0) and verify neutral recall
+        # + output/terminal credit path leaves truth poles and trust unchanged.
+        observed.clear()
+        model.dispatch_per_row_reset([True])
+        with monkeypatch.context() as patch, torch.no_grad():
+            supplied(model, patch, ['recall'])
+            model.conversation([dict(text='', scene=[[2, 7, 0, 224]], valence=0.)])
+        assert torch.stack(observed)[..., 0].max() > 0
+        assert torch.equal(model.ltm.trust[:n_ltm], trust_before)
+        assert torch.equal(model.ltm.slots[:n_ltm], slots_before)
+        output_reward = OnlineCredit.scale_terminal(torch.tensor([-1.0])).item()
+        output_error = OnlineCredit.scale_terminal(torch.tensor([1.0])).item()
+        assert output_reward < 0.0 < output_error
+    finally:
+        model.End()
+
+
+def test_conceptualize_static_corpus_has_balanced_foils_and_valence(tmp_path):
+    import json
+    import Assessment
+
+    paths = Assessment.emit_stage_xml('s1_conceptualize', tmp_path, count=24)
+    seen = {}
+    for split in ('train', 'test'):
+        episodes = read_conversations(paths[split])
+        assert len(episodes) > 0
+        matches = [ep for ep in episodes if ep[-1]['valence'] == 1.0]
+        foils = [ep for ep in episodes if ep[-1]['valence'] == -1.0]
+        assert len(matches) == len(foils)
+        assert all(ep[-1]['target'] in {'Ciao', 'dog', 'mat'} for ep in matches)
+        assert all(ep[-1]['target'] == '' for ep in foils)
+        assert all(ep[0]['valence'] == 0.0 for ep in episodes)
+        seen[split] = {
+            json.dumps([{k: v for k, v in turn.items() if k != 'target'} for turn in ep], sort_keys=True)
+            for ep in episodes
+        }
+    assert seen['train'].isdisjoint(seen['test'])

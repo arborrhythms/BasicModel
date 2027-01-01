@@ -661,10 +661,14 @@ def system1_case(stage, x, y, variant, cast, *, delay=None):
                        context=(eturn(a, entity_scene(a, (u, y))),
                                 *_distractor_turns(a, x, u, y, variant, d)))
     if op == 'conceptualize':
-        label = a if variant % 2 == 0 else b
+        label = a if (variant // 2) % 2 == 0 else b
+        other = b if label == a else a
         form = entity_scene(label, (u, y))
-        shifted = entity_scene(label, (u + 1, y + 1))
-        return Example(stage, eturn('', shifted), label,
+        is_match = variant % 2 == 0
+        probe = entity_scene(label if is_match else other, (u + 1, y + 1))
+        valence = 1.0 if is_match else -1.0
+        answer = label if is_match else ''
+        return Example(stage, dict(text='', scene=probe, valence=valence), answer,
                        context=(eturn(label, form),))
     if op == 'visualize':
         return Example(stage, a, a, context=(eturn(a, entity_scene(a, (u, y))),))
