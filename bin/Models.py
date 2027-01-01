@@ -7518,6 +7518,30 @@ class BasicModel(BaseModel):
         Compatible turn shapes and trust values share a batch. No optimizer
         or consolidation runs in this public evaluation interface.
         """
+        return self._present_episodes(episodes, batch_size)
+
+    @torch.no_grad()
+    def rehearse_answers(self, training_xml, *, batch_size):
+        """Revisit training turns with stationary sensory weights before publication."""
+        from data import read_conversations
+        from LocalLearning import SummitRehearsal
+        network = self.attention.network
+        if getattr(network, 'cortex', None) is None or self._inverse_session.lr <= 0:
+            return
+        episodes = read_conversations(training_xml)
+        rehearsal = SummitRehearsal(self, episodes)
+        training = self.training
+        try:
+            # The first pass changes the strokes that return on ascent.
+            # Revisit the same training set under the resulting policy so
+            # even the last batch sees its own feedback before publication.
+            self._present_episodes(episodes, batch_size, rehearsal)
+            if rehearsal.samples:
+                self._present_episodes(episodes, batch_size, rehearsal)
+        finally:
+            self.train(training)
+
+    def _present_episodes(self, episodes, batch_size, rehearsal=None):
         from collections import defaultdict
         if batch_size < 1:
             raise ValueError('batch_size must be positive')
@@ -7533,11 +7557,19 @@ class BasicModel(BaseModel):
                 width = len(batch)
                 self.dispatch_per_row_reset([True] * width)
                 try:
-                    for turns in zip(*(turns for _, turns in batch), strict=True):
+                    for turn_index, turns in enumerate(zip(*(turns for _, turns in batch), strict=True)):
                         self.begin_presentation()
                         values = [{k: v for k, v in turn.items() if k in ('text', 'scene')} for turn in turns]
-                        reading = self.understand(self.inputSpace.prepInput(values),
-                                                 incoming_trust=turns[0].get('trust', 1.))
+                        if rehearsal is not None:
+                            rehearsal.begin()
+                        try:
+                            reading = self.understand(self.inputSpace.prepInput(values),
+                                                      incoming_trust=turns[0].get('trust', 1.))
+                        finally:
+                            if rehearsal is not None:
+                                rehearsal.end()
+                        if rehearsal is not None:
+                            rehearsal.observe(batch, turn_index)
                         questions = tuple(What.inference(i) for i in range(width))
                         answer = self.reverseOutput(reading, self.resolveAnswer(reading, questions))
                         texts = answer.texts or [''] * width
@@ -7553,6 +7585,8 @@ class BasicModel(BaseModel):
                         self._flush_partspace_promotions()
                 finally:
                     self.dispatch_per_row_reset([True] * width)
+                if rehearsal is not None:
+                    rehearsal.publish()
         return outputs
 
     def conversation(self, turns):
@@ -23470,8 +23504,12 @@ class BasicModel(BaseModel):
                         questions = getattr(self, '_sentence_answer_questions', ())
                         labels = (self._summit_labels(questions) if questions and
                                   getattr(looks._local_decisions, 'motor_sum', None) is not None else None)
+                        available = None
+                        if questions and path.answer_error is not None and path.construction is not None:
+                            available = present & present.new_tensor(
+                                [self.inputSpace.data.what(q).available for q in questions], dtype=torch.bool)
                         self._inverse_session.attention(self.attention.network, looks._local_decisions, parts,
-                                                        answer=path.answer_error, motor_labels=labels)
+                            answer=path.answer_error, motor_labels=labels, answer_active=available)
                 if single:
                     single_costs = path_objectives(path, present,
                         count=None if sources is None else sum(sources))

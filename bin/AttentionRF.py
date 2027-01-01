@@ -50,7 +50,8 @@ class Ports(nn.Module):
             w, c = w.abs(), c.abs()
         slots = self.gather(x) if gathered is None else gathered
         y = (slots * w).sum(-1)
-        return y.index_copy(-1, self.seats, (x @ c.T).to(y.dtype))
+        y = y.index_copy(-1, self.seats, (x @ c.T).to(y.dtype))
+        return y + self.bias if hasattr(self, 'bias') else y
 
     def products(self, logs):
         a, b = logs.unbind(-2)
@@ -77,6 +78,42 @@ class Ports(nn.Module):
         local = direction.index_fill(1, self.seats, 0.)
         step = local / x.square().sum(-1).clamp_min(floor)
         submit(self.rf_weights, (step[..., None] * x).mean(0).view_as(self.rf_weights))
+
+    def settle(self, source, target, submit, lr):
+        """Fit local affine responses on a stationary replay of the graph.
+
+        A common target component needs only a threshold. Fit the contrast
+        around that mean on each neuron's own inputs. The candidate seats
+        alone have access to all columns.
+        """
+        driven = source.ne(0).any(0)
+        center = source.mean(0)
+        x = source - center
+        y = target - target.mean(0)
+        def fit(features, response):
+            # Ridge on the patch energy. Newton-Schulz is device local
+            # and leaves unsupported directions at zero.
+            transpose = features.transpose(1, 2)
+            gram = transpose @ features
+            scale = features.square().sum((1, 2), keepdim=True).clamp_min(.01)
+            eye = torch.eye(features.size(-1), device=x.device)
+            remainder = (.99 * eye - gram / scale)
+            fit = (transpose @ response) / scale
+            for _ in range(10):
+                fit = fit + remainder @ fit
+                remainder = remainder @ remainder
+            return fit
+        slots = self.gather(x).masked_fill(self.rf_indices < 0, 0.)
+        weights = fit(slots.transpose(0, 1), y.T.unsqueeze(-1)).squeeze(-1)
+        # Preserve credit on unobserved connections and dormant seats.
+        live = driven[self.rf_indices.clamp_min(0)] & (self.rf_indices >= 0)
+        weights = torch.where(live.index_fill(0, self.seats, False), weights, self.rf_weights)
+        wide = fit(x[None], y[:, self.seats][None]).squeeze(0).T
+        wide = torch.where(driven, wide, self.candidate_weight)
+        offset = (self.gather(center).masked_fill(self.rf_indices < 0, 0.) * weights).sum(1).index_copy(0, self.seats, wide @ center)
+        bias = target.mean(0) - offset
+        for parameter, desired in ((self.rf_weights, weights), (self.candidate_weight, wide), (self.bias, bias)):
+            submit(parameter, (desired - parameter) / lr)
 
     def adopt(self, updates, shrink):
         if self.candidate_weight not in updates:
@@ -131,12 +168,16 @@ class Downward(nn.Module):
     def forward(self, x):
         stage = self.stages[0]
         with torch.autocast(x.device.type, enabled=False):
-            return stage.sigma.project(stage.hidden(x))
+            response = stage.hidden(x)
+            if getattr(self, 'rehearsal', None) is not None:
+                self.rehearsal.append(response.detach())
+            return stage.sigma.project(response)
 
     def prepare(self, control):
         from SigmaPiOperator import cost_pi_inverse
         stage = self.stages[0]
         w = stage.sigma.matrix(0, stage.sigma.inputs)
+        # Invert the change in response: (W(h+dh)+b) - (Wh+b) = W dh.
         # Invert the augmented map [W; I]. Its ridge bounds inverse
         # gain by 1/2 even just after the zero-initialized map wakes up.
         unit = torch.eye(w.size(1), device=w.device, dtype=w.dtype)
@@ -179,6 +220,10 @@ class Cortex(nn.Module):
         # sees both poles of every physical address at every update.
         ids = self.read.rf_indices
         ids.copy_((ids * (2 * self.rows) // ids.numel()).clamp_max(2 * self.rows - 1))
+        # Interleave local order-zero coverage with the long-range routes.
+        # Uniform striding alone can skip every populated row of a young graph.
+        local = torch.arange(len(ids) * (K // 2)).reshape(K // 2, -1).T
+        ids[:, :K // 2] = 2 * (local % self.order_caps[0])
         self.read.candidate_weight.copy_(self.read.seed(self.read.seats, ids, self.read.rf_weights))
 
     def select(self, field, score, start):
@@ -296,6 +341,9 @@ class Cortex(nn.Module):
             else:
                 occupied = padding
             roots = torch.cat((occupied, padding), -1)
+        # Divisive gain control on the learned population. Small physical
+        # responses would otherwise disappear next to unit occupancy bits.
+        learned = learned / learned.abs().amax(1, keepdim=True).clamp_min(.001)
         return torch.cat((canopy, surprise, learned, roots, encoded.tail.detach().float()), 1)
 
     def teach(self, source, direction, submit, *, active=None, gathered=None):
@@ -313,6 +361,18 @@ class SummitHeads(Downward):
             raise ValueError('Summit requires positive attentionHeads, dimension and orders')
         super().__init__(inputs, heads * (dim + 1))
         self.heads, self.dim, self.orders = heads, dim, orders
+        sigma = self.stages[0].sigma
+        sigma.bias = nn.Parameter(sigma.rf_weights.new_zeros(heads * (dim + 1)), requires_grad=False)
+        self.rehearsal = None
+        if inputs == Cortex.width:
+            # Every narrow output patch should see a cross-section of the
+            # learned graph responses, alongside context from the full field.
+            pi = self.stages[0].pi
+            ids = pi.rf_indices
+            local = torch.arange(len(ids) * (K - 2)).reshape(len(ids), -1)
+            span = Cortex.learned
+            ids[:, 2:] = span.start + local % (span.stop - span.start)
+            pi.candidate_weight.copy_(pi.seed(pi.seats, ids, pi.rf_weights))
         self.exploring = False
         self.register_buffer("exploration_points", None, persistent=False)
         self.register_buffer("exploration_count", None, persistent=False)
@@ -330,6 +390,17 @@ class SummitHeads(Downward):
 
     def point_target(self, goal):
         return goal.clamp(-1., 1.)
+
+    def answer_target(self, raw, goal, speak):
+        """Credit the closest whole head, leaving simultaneous requests intact."""
+        idea, order = raw.split((self.dim, 1), -1)
+        best = (self.activate_point(idea) - goal[:, None]).square().sum(-1).argmin(1)
+        chosen = speak[:, None] & (torch.arange(self.heads, device=raw.device) == best[:, None])
+        desired = torch.where(speak[:, None, None], idea, 0.)
+        desired = torch.where(chosen[..., None], self.point_target(goal)[:, None], desired)
+        if self.orders > 1:
+            order = torch.where(chosen[..., None], -6., order)
+        return torch.cat((desired, order), -1)
 
     def explore(self, ideas):
         """Sample complete, already located perceptual targets."""

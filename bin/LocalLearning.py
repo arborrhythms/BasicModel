@@ -782,19 +782,7 @@ class LocalTrainingStep:
         with torch.autocast(hidden.device.type, enabled=False):
             from LookNetwork import sigma_pi_read
             raw = sigma_pi_read(heads, hidden).view(len(hidden), heads.heads, -1)
-            idea, order = raw.split((heads.dim, 1), -1)
-            emitted = heads.activate_point(idea)
-            # Silent turns withdraw the entire point, including its pressure.
-            desired = torch.where(positive[:, None, None], idea, 0.)
-            # Credit the closest head, leaving the others available for
-            # simultaneous sensory requests. Resolve an initial tie by seat.
-            goal = target[lanes].float()
-            best = (emitted - goal[:, None]).square().sum(-1).argmin(1)
-            chosen = positive[:, None] & (torch.arange(heads.heads, device=bank.device) == best[:, None])
-            logits = heads.point_target(goal)
-            desired = torch.where(chosen[..., None], logits[:, None], desired)
-            order = torch.where(chosen[..., None], -6., order) if heads.orders > 1 else order
-            goal = torch.cat((desired, order), -1)
+            goal = heads.answer_target(raw, target[lanes].float(), positive)
             read = network.cortex.read
             gathered = bank[:, width:-3].reshape(len(bank), *read.rf_indices.shape)
             # Exact narrow receptive fields and the strongest observed
@@ -805,12 +793,13 @@ class LocalTrainingStep:
                                self.answer, self.lr, cortex=network.cortex,
                                source=source, gathered=gathered)
 
-    def attention(self, network, state, parts, *, answer=None, motor_labels=None):
+    def attention(self, network, state, parts, *, answer=None, motor_labels=None, answer_active=None):
         if not getattr(network, 'sigma_pi_critic', False):
             raise ValueError('sigmaPiCostCritic=false is retired. Remove the setting to use the Sigma/Pi cost critic.')
         from Language import round_cost, illegal_operator_cost
         from util import TheXMLConfig
         from ViterbiCredit import OnlineCredit
+        output_loss = answer
         if answer is not None:
             # This boundary receives unbounded path loss. Inner settlements
             # and discrete disputes already use normalized labels.
@@ -824,6 +813,12 @@ class LocalTrainingStep:
                 parts = parts[..., :2]
             weight = float(TheXMLConfig.get('architecture.inverseChainWeight', default=0.))
             terminal = parts.float().sum(-1)
+            # A supervised decision ends at the emitted answer. Reconstruction
+            # still trains sensory connections locally, and supplies the
+            # fallback terminal for observations with no requested answer.
+            if getattr(network, 'cortex', None) is not None and output_loss is not None:
+                loss = output_loss.detach().float()
+                terminal = loss if answer_active is None else torch.where(answer_active, loss, terminal)
             if self._td is not None and self._td.reservations is not None:
                 return state.close(self, network, terminal, weight, answer=answer)
             return state.close(self, network, terminal, weight)
@@ -944,6 +939,51 @@ def sigma_updates(inputs, valid, error, live, seat, count, paired):
             change = (block @ samples.T).float() / active.sum().clamp_min(1)
         changes.append(change)
     return tuple(changes)
+
+
+class SummitRehearsal:
+    """Local answer credit from a stationary replay. No labels enter the pump."""
+
+    def __init__(self, model, episodes):
+        from itertools import accumulate
+        self.model = model
+        self.heads = model.attention.network.downward
+        self.offsets = list(accumulate(map(len, episodes), initial=0))
+        self.samples = []
+
+    def begin(self):
+        self.observations = []
+        self.heads.rehearsal = self.observations
+
+    def end(self):
+        self.heads.rehearsal = None
+
+    def observe(self, batch, turn):
+        from What import What
+        chosen = [(i, self.offsets[j] + turn) for i, (j, turns) in enumerate(batch)
+                  if 'target' in turns[turn]]
+        if not chosen or not self.observations:
+            return
+        goal, known, speak = self.model._summit_labels([What.supervised(row) for _, row in chosen])
+        features = torch.stack(self.observations)[:, [i for i, _ in chosen]]
+        hidden = features.flatten(0, 1).float()
+        self.samples.append((hidden, goal.repeat(len(features), 1),
+                             known.repeat(len(features)), speak.repeat(len(features))))
+
+    def publish(self):
+        if not self.samples:
+            return
+        hidden, goal, known, speak = (torch.cat(xs) for xs in zip(*self.samples))
+        heads = self.heads
+        sigma = heads.stages[0].sigma
+        raw = sigma.project(hidden).view(len(hidden), heads.heads, -1)
+        desired = heads.answer_target(raw, goal, speak).flatten(1)
+        if not known.any():
+            return
+        step = LocalTrainingStep(self.model._inverse_session.lr)
+        sigma.settle(hidden[known], desired[known], step.answer, step.lr)
+        for parameter, value in step.resolve().items():
+            parameter.copy_(value)
 
 
 class ConditioningTrace:

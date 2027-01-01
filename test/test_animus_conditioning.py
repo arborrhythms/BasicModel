@@ -206,7 +206,8 @@ def test_animal_band_and_reward_reach_delayed_motor_weights(tmp_path):
             assert m.training and a.session.only is None
             a.reward(stroke, 1.)
         from architecture import WHERE_WIRES
-        end = heads.when_start
+        from MotorCortex import address_start
+        end = address_start(owner)
         assert not torch.equal(stage.sigma.rf_weights[end-WHERE_WIRES:end],
                                start[2][end-WHERE_WIRES:end])
         for p, prior in zip(params, start):

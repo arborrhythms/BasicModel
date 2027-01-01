@@ -322,13 +322,12 @@ class Teacher:
                                 restart = True
                                 break
                         optimizer = student.getOptimizer()
-                        net = getattr(getattr(student, 'attention', None), 'network', None)
-                        for target in (getattr(net, 'downward', None), getattr(net, 'motor', None)):
-                            if target is not None and callable(getattr(target, 'enable_exploration', None)):
-                                target.enable_exploration()
                     student.configure_stage(str(config_path))
                     for _ in range(epochs):
                         student.runEpoch(optimizer=optimizer, batchSize=batch_size, split='train')
+                    rehearse = getattr(student, 'rehearse_answers', None)
+                    if rehearse is not None:
+                        rehearse(training_xml, batch_size=batch_size)
                     checkpoint = stage_dir/'checkpoint.ckpt'
                     student.save_weights(str(checkpoint))
                     suites = {stage: datasets['test']}

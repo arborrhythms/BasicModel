@@ -105,6 +105,19 @@ def stamp(owner, points, wires):
     return target
 
 
+def exploration_bank(owner, points, stamps, text_cols):
+    """Explore stamped places as well as forms, even with a single intensity."""
+    basic = owner.basic_percepts
+    text = sorted(set(basic.runs) | set(basic.words.values()))
+    spatial = [r for r in basic.sensory_rows() if basic.is_value(r)]
+    targets = []
+    for rows, grid in ((text, stamps[:text_cols]), (spatial, stamps[text_cols:])):
+        if rows and len(grid):
+            at = torch.arange(max(len(rows), len(grid)), device=points.device)
+            targets.append(stamp(owner, points[rows][at % len(rows)], grid[at % len(grid)]))
+    return torch.cat(targets) if targets else points[:0]
+
+
 def receivers(owner, bank, native=None):
     """Stage order-zero content and dorsal responses at the receiving boundary.
 

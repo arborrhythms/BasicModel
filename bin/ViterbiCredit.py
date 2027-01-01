@@ -406,7 +406,11 @@ class OnlineCredit(NamedTuple):
         # One row per sentence, independent of the number of strokes.
         at = self.address(episode)
         previous = self.motor_sum.index_select(0, at)
-        sample = torch.cat((hidden, witness, previous[:, -1:] + 1.), 1).detach()
+        # Bind credit to the opening observation, before a self-issued
+        # stroke changes the next graph reading. Keep counting live rounds.
+        seen = previous[:, -1:]
+        evidence = torch.where(seen > 0, previous[:, :-1], torch.cat((hidden, witness), 1))
+        sample = torch.cat((evidence, seen + 1.), 1).detach()
         updated = torch.where(issuing[:, None], sample.float(), previous)
         return self._replace(motor_sum=self.motor_sum.index_copy(0, at, updated))
 
