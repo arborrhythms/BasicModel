@@ -660,8 +660,8 @@ def plan(tasks=None, modalities=None):
 
 def tracked(model):
     return dict(order_zero=model._concept_owner().order_zero.candidate_weight,
-                sigma=model.attention.network.downward.stages[-1].sigma.candidate_weight,
-                pi=model.attention.network.downward.stages[-1].pi.candidate_weight)
+                sigma=model.attention.network.downward.stages[0].sigma.candidate_weight,
+                pi=model.attention.network.downward.stages[0].pi.candidate_weight)
 
 
 @torch.no_grad()

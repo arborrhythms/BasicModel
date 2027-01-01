@@ -780,7 +780,8 @@ class LocalTrainingStep:
         active = (bank[:, -1] > 0) & (~last | known[lanes])
         positive = last & speak[lanes]
         with torch.autocast(hidden.device.type, enabled=False):
-            raw = heads(hidden.float() * heads.input_scale).view(len(hidden), heads.heads, -1)
+            from LookNetwork import sigma_pi_read
+            raw = sigma_pi_read(heads, hidden).view(len(hidden), heads.heads, -1)
             goal = heads.answer_target(raw, target[lanes].float(), positive)
             read = network.cortex.read
             n_rf = read.rf_indices.numel()
@@ -977,7 +978,7 @@ class SummitRehearsal:
             return
         hidden, goal, known, speak = (torch.cat(xs) for xs in zip(*self.samples))
         heads = self.heads
-        sigma = heads.stages[-1].sigma
+        sigma = heads.stages[0].sigma
         raw = sigma.project(hidden).view(len(hidden), heads.heads, -1)
         desired = heads.answer_target(raw, goal, speak).flatten(1)
         if not known.any():
