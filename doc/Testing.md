@@ -22835,6 +22835,19 @@ Branch `claude/bias-alignment-and-opening-reads`, CPU fp32 on the local Mac. Not
 | `test_31a_the_way_down_keeps_each_row_where_nothing_differs_in_the_model` | exact equality failed | a small tolerance, if exact equality is not the point |
 | `test_remember_executes_in_native_reference_scan` | `non-finite local proposal` | find the source; no tolerance or trial count covers a non-finite value |
 
+**After the merge with main (`170a87d995`).** 127 related test files: 48 failed, 1,817 passed. 42 of the 48 are among the failures above on `e34486ae2b`. The other 6, and 2 in `test_identity_credit.py`, fail the same way on main at `b3ba391910` without this branch:
+
+- `test_attention_rf.py::test_rehearse_answers_publishes_once_per_stationary_pass`
+- `test_decoupled_school.py::test_qualify_records_collapse_diagnostics_and_retention_operator_policy`
+- `test_decoupled_school.py::test_system1_age_chart_opens_at_most_one_operator_per_step`
+- `test_decoupled_school.py::test_system1_qualification_checks_declarative_menu_and_csv[s1_conceptualize--visualize-False]`
+- `test_sentence_fullgraph_regions.py::test_whole_sentence_forward_fullgraph_no_breaks[inverse]`
+- `test_stm_remember_recall.py::test_remember_operator_retrieves_stored_idea_into_stm_and_logs_csv`
+- `test_identity_credit.py::test_balance_applies_only_to_exploration_and_preserves_menu`
+- `test_identity_credit.py::test_closed_bind_replaces_partial_lesson_and_ignores_terminal_sum`
+
+`test_identity_credit.py::test_bind_and_birth_config_in_training_brick` had run for over 20 minutes without a result when this was written. It is not marked slow.
+
 **Open for review.**
 
 - Looks through `bound_content` pass no `scales`, so the $\Pi$ bias of higher orders omits the previous gain and is too small.
