@@ -325,7 +325,7 @@ zero uses of `activate`.
 | `0.66` | `s1_imagine` | *(none new)* | Absent-region query: Turn 0 whole region (`p\|q` or `p`), Turn 1 cue `p`, Probe `q` → sign iff `q ∈ whole`. Disjoint cast `glow`/`stripe`/`shade`. | **Game** `In there?`<br>**ctx[0]:** `text='glow', scene=[[11,15,0,255]]`<br>**ctx[1]:** `text='', scene=[[11,15,0,255]]`<br>**in:** `text='', scene=[[12,15,0,255]]` → **`''`** |
 | `0.70` | `cognize` | *(none new)* | Object permanence: unseen reserved cast (`Aster` vs `Ash` train) with non-grammatical cue signs `["?", "!"]`. | **Game** `Say again`<br>**ctx[0]:** `'Aster'`<br>**in:** `'?'` → **`'Aster'`** *(also `'!'` → `'Aster'`)* |
 | `0.75` | `recognise a form` | *(none new)* | Same/different form discrimination with near-match suffix distractors on reserved cast. | **Game** `Same word?`<br>**ctx[0]:** `'Aster'`<br>**in:** `'Aster'` → **`'Aster'`**<br>**ctx[0]:** `'Aster'`; **in:** `'Asterx'` → **`''`** |
-| `0.78` | `s1_store_recall` | `store`, `recall` | Turn 0 shows cue+sign, `5–9` distractor turns (test `8–9`), final turn is neutral `anchor` (`x, 4`), disjoint cast `orb`/`arc`/`dot`. | **Game** `Remember later`<br>**ctx[0]:** `text='orb', scene=[[0,26,0,232],[1,26,0,232],[2,27,0,232]]`<br>**ctx[1–5]:** 5 alternating grain/beam distractor scenes (`text=''`)<br>**in:** `text='', scene=[[0,4,0,255]]` → **`'orb'`** |
+| `0.78` | `s1_store_recall` | `recall`, plus `store` in compatibility modes | Turn 0 shows cue+sign, `5–9` distractor turns (test `8–9`), final turn is neutral `anchor` (`x, 4`), disjoint cast `orb`/`arc`/`dot`. | **Game** `Remember later`<br>**ctx[0]:** `text='orb', scene=[[0,26,0,232],[1,26,0,232],[2,27,0,232]]`<br>**ctx[1–5]:** 5 alternating grain/beam distractor scenes (`text=''`)<br>**in:** `text='', scene=[[0,4,0,255]]` → **`'orb'`** |
 | `0.82` | `s1_sign` | `sign` | Sign pairing with translated probe, `kite→ring` and `leaf→wave`. | **Game** `Which partner?`<br>**Cue** `kite ring` with kite at (3, 10)<br>**Probe** `kite` with kite at (4, 11) → `ring` |
 | `0.86` | `s1_implies` | `implies` | Forward behavioral chain: `(A, scene A)` → `(B, scene B)` → probe `(A, scene A)` expects `B`. Permuted `(A, B)` pairs on `pip`/`rim`/`hub` so static `A → B` fails. | **Game** `What's next?`<br>**ctx[0]:** `text='pip', scene=[[9,7,0,136],[9,9,0,136]]`<br>**ctx[1]:** `text='rim', scene=[[10,9,0,104],[10,11,0,104],[11,9,0,104]]`<br>**in:** `text='pip', scene=[[9,7,0,136],[9,9,0,136]]` → **`'rim'`** |
 | `0.90` | `s1_act` | `act` | Voluntary motor emission game producing target motor stroke on `tap`/`nod`/`hum`. | **Game** `Do this`<br>**ctx[0]:** `text='tap', scene=[[8,18,0,248],[9,19,0,248]]`<br>**in:** `text='', scene=[[8,18,0,248],[9,19,0,248]]` → **`'tap'`** |
@@ -454,11 +454,11 @@ each binary field lesson has 24 true and 24 false training answers.
 <a id="normalized-valuation"></a>
 ## 4. Proposal for two biological clocks and normalized valuation
 
-**Status — proposal only.** The earlier sections describe the working school.
-This section proposes a change to decision credit. It leaves the model,
-training recipes, static curriculum, certification and retention rules unchanged.
+**Status — experimental.** Sections 4.1–4.7 describe the design and
+acceptance criteria. Section 4.8 describes the opt-in implementation and
+its limits.
 
-**Decision requested.** Give the animal two sources of value. The world
+**Objective.** Give the animal two sources of value. The world
 supplies pleasure and pain through the unconditioned stimulus (UCS).
 Thinking supplies information gain or loss (IT). Standardize each against
 the animal's own history, then give each half the weight in an encounter.
@@ -847,8 +847,7 @@ prevent stalling. Any implementation requires a separate review.
 
 ### 4.7 Codex implementation prompt
 
-The following prompt is for a future implementation task. This proposal
-does not itself authorize model edits.
+The following prompt records the scope of the implementation experiment.
 
 ```text
 Implement the BasicModel proposal in doc/LessonPlan.md section 4, including
@@ -886,3 +885,138 @@ each change can be compared with the preceding behavior.
    any failures. Separate isolated probes from consecutive certification.
    Update the spec with measured results and identify unresolved risks.
 ```
+
+### 4.8 Experimental implementation
+
+Run the school with the following independent controls. The existing
+baseline remains the default. Certification still uses exact responses,
+operator evidence and retention on the saved checkpoint. No pump operation
+was added to a grammar menu.
+
+| School switch | Behavior |
+| --- | --- |
+| `--dual-clock` | Hold the previous world observation on the delayed Order 0 inputs throughout all thoughts. Requires `perceptDelay`. |
+| `--storage explicit` | Require voluntary storage and recall. The surprise threshold is 1. |
+| `--storage assisted` | Keep the original menu and threshold 0 at school. |
+| `--storage automatic` | Remove the voluntary store command. Enable a lane-local episodic bank when recall enters the menu at 0.78. |
+| `--valuation baseline` | Retain the previous decision targets. |
+| `--valuation shadow` | Collect the new measurements alongside the previous targets. |
+| `--valuation ucs`, `it` or `blend` | Replace online operator targets with the indicated contributions. A single channel keeps its half weight. |
+| `--trace-events` | Append detached receipts to `events.jsonl` next to `report.json`. Use a fresh run directory. |
+
+#### What reaches the graph
+
+A delay between decisions and a delay between sentences answer different
+questions. Suppose the world presents A, then B, then C. On every round
+of B the animal can compare B with A. On the first round of C it can
+compare C with B. To recover A at C it needs a maintained representation,
+a learned association or a memory read. A may never have met the surprise
+threshold. Requiring a successful recall for an adjacent comparison would
+make even A followed immediately by B depend on that threshold and on the
+chooser.
+
+Previously a pump supplied the preceding round's sensory sample to the
+delayed percept columns. After looking at B once, it could see B on both
+sides. [WorldDelay](../bin/Articulation.py) snapshots the predecessor by
+percept identity, including rows absent from the current input.
+[SentenceAttends](../bin/SentenceAttends.py) selects it by lane and
+segment. [Order 0](../bin/Spaces.py) and the [inverse](../bin/GraphPump.py)
+use the same delayed columns. This path carries the previous percept
+field. It does not copy the predecessor's parse, answer or full reasoning
+history. The current observation remains available through the sensory
+bank. The existing symbolic observation and proprioceptive seats advance
+once following each active joint decision. Repeated inputs consume distinct
+world steps. New documents clear both predecessors.
+
+The detached clock ledger gives decisions integer addresses, retains the
+preceding decision witness for delayed outcomes and records the current
+and previous observations. The graph reads its delays directly from
+tensors. No JSON or teacher answer is an input to the graph. The corpus
+loader retains an explicit validity bit. At 0.78 and 0.86 both the cue
+and probe reward windows are judged during training. The first third gives
+the cue +0.5, the second gives the probe +0.5, and the final third supplies
+two measured zeroes. Distractors and exams remain unjudged.
+
+#### What is stored
+
+Automatic recording takes the first storable focused point after the
+opening round with positive sensory surprise and either an atomic percept
+or an admissible closed root. It records the point, original valence and
+source world step. It uses the projection of a closed root, without a
+durable copy of its syntax tree. The bank is local to the conversation.
+Its slot count is capped by the smaller of the attention budget and LTM
+capacity. There is one write per observation. A full bank rejects the
+write. A recall selects the nearest earlier nonresident point by squared
+distance. Resident capacity follows the working store, with the first
+resident displaced on a tie. The stored point survives displacement.
+With both automatic storage and `--dual-clock`, the closing symbolic field
+is retained for one more world step. If voluntary recall matches that
+sentence, the original focused point directs the command and its completed
+symbolic field returns to descent. Earlier hits use their original point.
+The closing field adds no new episode or reward. Neither temporary bindings
+nor the previous parser stack are reinstalled.
+A voluntary hit can affect descent and remembered poles on the next
+ascent. The write itself creates no action, birth witness or affective
+payment. The older policies use the durable memory path. This difference
+in memory backend limits causal interpretation of comparisons.
+
+In the action trace, `memory[0]` is 1 for an automatic commit, 0 after a
+commit or when recording is off, and −1 through −4 for no positive
+surprise, unstorable focus, incomplete root and full bank respectively.
+Compatibility writes use 2 for explicit and 3 for assisted. `memory[1]`
+is 0 without a read, −1 on a miss and positive on a hit. Positive values
+are world indices for automatic storage and one-based bank rows for the
+older policies. Only the automatic source index establishes that a hit
+came from the cue at world step 2. The game cue is step 1.
+
+#### Calibration and accounting
+
+[Valuation](../bin/Valuation.py) uses an online frequency code trained
+only after outcome settlement. Each forecast freezes its table at intake.
+A supervised text outcome is the entire terminated string and byte start
+position, with an explicit empty string for silence. Otherwise the target
+is the next observed text and sparse scene together. Unseen targets,
+numeric answers and unresolved last observations supply no IT credit.
+The classifier uses the dominant focused coordinate and motor stroke
+count. These are keys into empirical counts. They are never probabilities.
+This readout estimates the chance of the requested response from the
+current state. It cannot by itself certify that the motor actually emitted
+a correct suffix. The separate exam checks the exact emitted response.
+
+For N prior outcomes with V distinct values, the opening code uses
+add-one probabilities with a reserved escape symbol, floor
+`1/(N+V+1)`. Require 32 examples before scoring. For each state key,
+count each training encounter at most once. With local total n, local
+count c for an outcome and opening probability p, multiply p by
+`1+c/(c+(n+16)p)`, then normalize over the vocabulary and escape.
+Each forecast lies between half and twice its opening probability.
+Report prequential log loss before and after thought. Rare targets and
+weak predictive keys can leave the readout poorly calibrated.
+
+Standardize against the previous 1,024 valid observations per channel
+using population standard deviation. Require 32 prior observations and
+a standard deviation of at least 0.01 valence units or 0.05 bits.
+Clip at two standard deviations. These are experimental settings.
+A simultaneous round reads one history snapshot. Evaluation and
+stationary rehearsal cannot update it. A checkpoint preserves the
+histories, frequency tables and pending witnesses. Evaluation reload
+discards live episode state.
+
+The online learner retains local motor supervision and inverse fitting.
+Each eligible transition receives its share of IT. The critic backs up
+the undiscounted remaining changes within the same encounter. A frozen
+forecast bounds every suffix by two bits, hence at most 20 internal
+units after the half weight and scale floor. The external contribution
+is bounded by one. Divide targets by 21 for the bounded signed critic.
+The ledger reports the original units. Legacy recorded effort, failures,
+relief, recall and mental costs no longer feed this critic. The experiment
+bypasses the old terminal, delegated option and birth settlements.
+Parallel WFF credit is unsupported. Standalone animal motor training and
+other training paths outside this school experiment retain their existing
+objectives.
+
+Use `python bin/ClockReport.py output/<run>/default` from BasicModel
+to inspect workload, class scores, retention, raw and standardized
+distributions, clipping, source hits and prequential loss. A positive
+world index on the final probe has stronger evidentiary value than a
+successful retrieval somewhere earlier in the episode.
