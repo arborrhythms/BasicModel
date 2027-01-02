@@ -1020,3 +1020,45 @@ to inspect workload, class scores, retention, raw and standardized
 distributions, clipping, source hits and prequential loss. A positive
 world index on the final probe has stronger evidentiary value than a
 successful retrieval somewhere earlier in the episode.
+
+#### One sentence back
+
+`--stage previous_sentence` is an isolated diagnostic outside the age
+chart. Use `--dual-clock` to test the world delay. The menu is the same
+as at 0.70, with neither store nor recall. A solution must use information
+across sentence boundaries. Success alone cannot identify which path
+carried the information.
+
+| Game | Example Trial (Input → Output) | What changes |
+| --- | --- | --- |
+| `cognize` at 0.70 | Say again · Aster · ? → Aster | A question sign requests the immediately preceding word. |
+| `previous_sentence` | One back · ba mi · ba mu → ba mi · da mu → ba mu | The current two-sign message becomes the next response. The animal must retain B while emitting A. |
+| `s1_store_recall` at 0.78 | Remember later · orb · eight distractors · neutral anchor → orb | The probe asks for the earlier cue. A one-step echo would return the last distractor. |
+
+The diagnostic crosses four first signs with two second signs. At 48
+trials, each current message has six equally frequent predecessors.
+Train and test share adjacent pairs but hold out whole triples. Neither
+the public game cue nor A has a target. The scorer checks B and C
+separately. A prompted recall remains a content match, with no instruction
+to retrieve the newest entry.
+
+```sh
+BASICMODEL_DEVICE=cpu MODEL_COMPILE=none BASIC_AUTOLOAD=0 PYTHONPATH=bin \
+  .venv/bin/python bin/Teacher.py --school --gate --model data/MM_early.xml \
+  --epochs 1 --patience 0 --batch-size 48 --stage previous_sentence \
+  --dual-clock --trace-events --corpus output/clock-sentence-data \
+  --output output/clock-sentence-dual
+```
+
+Both CPU controls, with the original pump delay and with the separate
+world delay, trained on 48 trials and 192 sentences. Each returned
+`da mi` on all 96 scored turns, 6/48 on B and 6/48 on C. Only the
+`da mi` class passed (12/12). The other seven were 0/12. Both collapsed
+and exercised look and activate. This is direct evidence that making A
+available on the delayed columns alone did not teach the one-back rule.
+
+A separate CPU run used patience 2 with a six-pass safety limit on the
+same XML. Training errors were 84, 84 and 96 out of 96. The teacher
+stopped after 144 trials and 576 sentences and kept pass 1. Its exam
+score was still 12/96 with the same constant output. More practice under
+this rule did not remove the collapse.
