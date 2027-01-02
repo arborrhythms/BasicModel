@@ -381,15 +381,14 @@ def test_previous_sentence_is_a_blind_diagnostic(tmp_path):
     from AgeChart import chart
     stage = 'previous_sentence'
     assert stage not in {name for _,name,_ in chart()}
-    assert stage_operators(stage) == stage_operators('cognize')
+    assert stage_operators(stage) == stage_operators('one word')
     assert not {'store','recall'}.intersection(stage_operators(stage))
     paths = emit_stage_xml(stage,tmp_path,count=48)
     trials = []
     for path in paths.values():
         mapping = defaultdict(Counter)
         sequences = set()
-        for opening,a,b,c in read_conversations(path):
-            assert opening['text']=='One back' and 'target' not in opening
+        for a,b,c in read_conversations(path):
             assert 'target' not in a
             assert b['target']==a['text'] and c['target']==b['text']
             assert len(set(t['text'] for t in (a,b,c)))==3
