@@ -1747,12 +1747,14 @@ class Attends:
         if frontier is not None:
             grammar = with_tree(grammar, frontier.compact(grammar[2][0]))
         archive = None
+        keep_sentence = automatic and getattr(self.model, 'dual_clock', False)
         if automatic:
             from Valuation import open_bank, exchange, advance_bank
             working = self.model.symbolSpace.ltm_store
             resident_limit = max(1, len(working._occupied_names()[3]))
             archive = open_bank(ledger.bank, inputs.state.points_at()[:, 0],
-                                min(self.model.ltm.capacity, max(1, self.model.attention_budget)))
+                                min(self.model.ltm.capacity, max(1, self.model.attention_budget)),
+                                inputs.current if keep_sentence else None)
         tracing = ledger is not None and ledger.enabled and bool(ledger.inputs)
         valued = tracing and ledger.active and local_costs
         if valued and parallel:
@@ -2336,7 +2338,9 @@ class Attends:
                 command = command._replace(query=query, active=command.active | query.second)
             if stm is not None:
                 command = GraphPump.concentrate(command, cognition, stm, node, pushing, leaf,
-                                                refreshing, tau, recalled, retrieved, active)
+                                                refreshing, tau, recalled, retrieved, active,
+                                                completed_sentence=(recalled & (source_event == archive[4]),
+                                                                    archive[5]) if keep_sentence else None)
             result = self.model.reverse(command, field=None)
             inputs, buffer, expected, focus, latch = result[:5]
             buffer, motor_feedback, motor_trace = GraphPump.act(
@@ -2448,6 +2452,7 @@ class Attends:
                     torch.where(inverse_flags[0, rule].bool(), node, -1), inverse_flags[1, rule])
                 viterbi_carry = viterbi_carry._replace(chain=chain)
             canvas = buffer.painted
+            closing_field = inputs.current if keep_sentence else None
             if tracing:
                 point = inputs.state.points_at()[:, 0, :-1].detach().float()
                 completed_by_action = rounds.closed
@@ -2466,7 +2471,7 @@ class Attends:
                     if stream_carry is not None and stream_plan.document_end is not None:
                         hard = document_reset(stream_plan.document_end, stream_carry[0],
                                               stream_carry[0] != segment)
-                    archive = advance_bank(archive, finish, hard)
+                    archive = advance_bank(archive, finish, hard, closing_field)
                 empty = torch.zeros_like(bodily)
                 if not automatic and s.recall_bank is not None and stm is not None:
                     source_event = torch.where(recalled, recall_row + 1, -reading_ltm.long())
