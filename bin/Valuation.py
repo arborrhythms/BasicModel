@@ -193,3 +193,45 @@ class Ledger:
                     self.tick(rows, train)
                     for b, *_ in rows:
                         self.lanes[b]['doc'] = self.inputs[b][int(batch[b][1])][3]
+
+
+def open_bank(bank, point, capacity):
+    """Bounded episodic working set. A zero stamp denotes a free cell."""
+    b, d = point.shape
+    if bank is None:
+        return (point.new_zeros(b, capacity, d), point.new_zeros(b, capacity, dtype=torch.float32),
+                point.new_zeros(b, capacity, dtype=torch.long), point.new_zeros(b, capacity, dtype=torch.bool),
+                point.new_zeros(b, dtype=torch.long))
+    def resize(t):
+        t = t.to(point.device)
+        return t[:b] if b <= len(t) else torch.cat((t, t.new_zeros(b-len(t), *t.shape[1:])))
+    return tuple(map(resize, bank))
+
+
+def exchange(bank, point, bodily, requested, surprise, storable, closed, allowed):
+    points, affect, stamps, resident, completed = bank
+    available = (stamps > 0) & (stamps <= completed[:, None]) & ~resident
+    distance = (points.float()-point[:, None].float()).square().sum(-1)
+    rows = torch.arange(len(point), device=point.device)
+    index = torch.where(available, distance, float('inf')).argmin(1)
+    hit = requested & available.any(1)
+    source = torch.where(hit, stamps[rows, index], -requested.long())
+    slots = torch.arange(stamps.size(1), device=point.device)
+    resident = resident | (hit[:, None] & (index[:, None] == slots))
+    count = (stamps > 0).long().sum(1)
+    already = (stamps > completed[:, None]).any(1)
+    full = (count >= stamps.size(1)) | (count >= allowed)
+    reason = torch.where(already, 0, torch.where(~surprise, -1, torch.where(~storable, -2,
+                         torch.where(~closed, -3, torch.where(full, -4, 1)))))
+    write = (reason[:, None] == 1) & (count[:, None] == slots)
+    updated = (torch.where(write[:, :, None], point.detach()[:, None], points),
+               torch.where(write, bodily[:, None], affect),
+               torch.where(write, completed[:, None]+1, stamps), resident, completed)
+    return updated, points[rows, index], hit, torch.where(hit, affect[rows, index], 0.), reason, source
+
+
+def advance_bank(bank, finish, hard):
+    bank = (*bank[:-1], bank[-1]+finish.long())
+    if hard is None:
+        return bank
+    return tuple(torch.where(hard.view(-1, *([1]*(t.ndim-1))), torch.zeros_like(t), t) for t in bank)
