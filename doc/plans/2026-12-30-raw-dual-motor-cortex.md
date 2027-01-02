@@ -31,7 +31,7 @@
 | **Intensity Cortex** | `(intensity_raw, intensity_where)` | One scalar and a scene placement band. |
 
 Each band has `WHERE_WIRES` entries. With three axes the full action has
-81 values. [RawMotor](../../bin/RawMotor.py) scales UTF-8 targets by
+81 values. `RawMotor` scales UTF-8 targets by
 1/255 and counts values above 0.5/255 as active. Rendering multiplies by
 255, rounds and clips. The canvas keeps the strongest byte at each position
 and computes a pressure-weighted mean at each scene position.
@@ -97,7 +97,7 @@ and bias from its first desired action. Targets enter only after execution.
 3. **Multiple `act()` accumulation:** Multiple `act()` calls stamp distinct `(text_raw, text_where)` words and `(intensity_raw, intensity_where)` patches onto the accumulating output canvas in order.
 4. **Single-descent WFF unroll, multi-slot relative truth, and young `MM_early.xml` student:** Verify single-descent unroll of a composed clause, two successive descents for a 2-slot relative truth, and non-empty motor output on an `MM_early.xml` student with `brought == 0`.
 
-5. [Motor credit and persistence](../../test/test_raw_motor.py) cover an untranscribed focus, normalized text and motor feedback through canvas reset.
+5. Motor credit and persistence (`test_raw_motor.py`) cover an untranscribed focus, normalized text and motor feedback through canvas reset.
 
 ### 4.4 Related documentation
 

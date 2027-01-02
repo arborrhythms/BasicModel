@@ -747,6 +747,17 @@ def system1_examples(stage, split, seed, count):
     rng = random.Random(f'{seed}/system1/{stage}/{split}')
     start = 0 if split == 'train' else 16
     locations = [(x, y) for x in range(start, start + 16) for y in range(6, 28)]
+    if stage == 's1_conceptualize':
+        # system1_case folds 16 columns onto 12 safe origins. Shuffle
+        # actual origins so XML deduplication cannot unbalance the foils.
+        origins = [(x, y) for x, y in locations if x < start + 12]
+        rng.shuffle(origins)
+        casts = STAGE_CASTS[stage]
+        # 264 origins span whole cycles of both variant and cast. Rotate
+        # the cast on reuse so the same position gets a different label.
+        return [system1_case(stage, *origins[i % len(origins)], i,
+                             casts[(i + i // len(origins)) % len(casts)])
+                for i in range(min(count, len(locations)))]
     rng.shuffle(locations)
     def _delay_for(i):
         if stage == 's1_activate':

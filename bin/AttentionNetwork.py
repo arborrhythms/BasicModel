@@ -1,6 +1,9 @@
 """Attention: the network that chooses each round's operator.
 
-Attention reads two structures and nothing else: the cognitive state
+Compact attention reads the graph and prefix forest and returns heads,
+orders and an operator bank. The pump projects the returned heads.
+
+On the paired path, Attention reads two structures and nothing else: the cognitive state
 (:class:`CognitiveState.CognitiveState`: the current field ``symbols`` and
 the delayed trace ``primed``, with the binding seats and proprioception's
 rows that are part of it) and STM. It produces one score for each operator
@@ -62,7 +65,7 @@ class AttentionRound(NamedTuple):
     scores: torch.Tensor
     #: The round's shared encoding (:class:`LookNetwork.Encoded`), as
     #: Attention read it: ``look`` and ``act`` read the same.
-    encoded: tuple
+    encoded: tuple | torch.Tensor
     idle: torch.Tensor | None = None
     value: torch.Tensor | tuple[torch.Tensor, torch.Tensor] | None = None
 
@@ -535,6 +538,11 @@ class AttentionNetwork(nn.Module):
     def _init_outputs(self, encoding, operation_layer, menu_size):
         from LookNetwork import sigma_pi_stack
         from util import TheXMLConfig
+        import os
+        self.stm_control = os.environ.get('BASICMODEL_STM_CONTROL', 'natural')
+        self.attention_graph = os.environ.get('BASICMODEL_ATTENTION_GRAPH', 'full')
+        if self.attention_graph not in ('full', 'compressed'):
+            raise ValueError('BASICMODEL_ATTENTION_GRAPH must be full or compressed')
         self.field_delay = 1
         self.downward = None
         self.field_width = 0
@@ -619,7 +627,7 @@ class AttentionNetwork(nn.Module):
         result.width = self.width
         result.viterbi_credit = self.viterbi_credit
         result.use_sigma_pi = self.use_sigma_pi
-        for name in ('cortex', 'has_stm', 'sigma_pi_critic', 'field_width', 'field_rank', 'field_delay'):
+        for name in ('cortex', 'has_stm', 'sigma_pi_critic', 'field_width', 'field_rank', 'field_delay', 'stm_control', 'attention_graph'):
             if name in self.__dict__:
                 result.__dict__[name] = self.__dict__[name]
         for p_name, p in self._parameters.items():
@@ -839,10 +847,62 @@ class AttentionNetwork(nn.Module):
         scores = F.linear(h, head_w.to(h), head_b.to(h))
         return scores
 
+    @staticmethod
+    def _pool_coordinates(values, width):
+        """Fold coordinate groups into the existing fixed-size local credit record."""
+        n = values.size(1)
+        size = (n+width-1)//width
+        return F.pad(values, (0, size*width-n)).reshape(len(values), size, width).mean(1)
+
+    def attend(self, cortex, stm):
+        """Return signed heads, continuous orders and the unmasked operator bank."""
+        if cortex.ndim == 3:
+            # Read every graph vertex before any selection or inventory bucketing.
+            # The codebook already belongs to the graph. No V-by-V parameters.
+            from LookNetwork import live_codes
+            graph = cortex.detach().float()
+            features = self.cortex.compress(graph)
+            codes = live_codes(self.encoding._codebook_ref(), self.cortex.rows)
+            signed = graph[..., 0] - graph[..., 1]
+            with torch.autocast(graph.device.type, enabled=False):
+                cue = (signed @ codes.float()) / signed.abs().sum(1, keepdim=True).clamp_min(1.)
+        else:
+            # Ablation removes the whole-graph read. Keep the same learned
+            # parameters and the same phrase reader, including its delayed cue.
+            features = cortex
+            cue = features.new_zeros(len(features), self.downward.dim)
+
+        requests = stm.heads
+        reads = []
+        for previous in requests.unbind(1):
+            key, valid = stm.nearest(cue + previous[:, :-1], decay=self.stm_control != 'no-decay',
+                                     blocked=self.stm_control == 'no-stm')
+            point, poles, _ = stm.read(key)
+            positive, negative = poles.unbind(1)
+            polarity = torch.where((positive == 0) & (negative == 0), 1., positive-negative)
+            idea = point[:, :-1] * polarity[:, None]
+            order = point[:, -1].clamp(0, self.downward.orders-1)
+            read = self.downward.encode(idea, order)
+            reads.append(torch.where(valid[:, None], read, 0.))
+        memory = torch.cat(reads, 1)
+        # Fusion happens here, outside Cortex. Leave the parser occupancy
+        # slice untouched. Both output populations see the same observation.
+        hidden = torch.cat((features[:, :self.cortex.frontier.stop],
+                            self._pool_coordinates(memory, 16),
+                            self._pool_coordinates((cue+1.)*.5, 8)), 1)
+        heads, orders = self.downward.emit(hidden)
+        bank = self._operator_bank(hidden, torch.cat((hidden, memory), 1).detach().float())
+        return heads, orders, bank
+
     def forward(self, cognitive_state, stm=None):
         """Read the live graph on cognition. Standalone callers may
         supply an unseated tree when the state has none."""
         if self.cortex is not None:
+            if cognitive_state.forest is not None:
+                graph = self.graph_input(*cognitive_state.conceptual_fields())
+                if self.attention_graph == 'compressed':
+                    graph = self.cortex.compress(graph)
+                return self.attend(graph, cognitive_state.forest)[2]
             encoded = self.encoding(cognitive_state, stm)
             hidden = self.cortex(*cognitive_state.conceptual_fields(), encoded)
             field = self.encoding._geometry.take(cognitive_state.conceptual_fields()[0].transpose(0, 1))
@@ -861,6 +921,20 @@ class AttentionNetwork(nn.Module):
             return (sigma_pi_read(self.value_head, h).to(h.dtype) * self.SIGMA_PI_VALUE_SCALE).squeeze(-1)
         return F.linear(h, self.value_head.weight.to(h), self.value_head.bias.to(h)).squeeze(-1)
 
+    def graph_input(self, current, prior, *, beta=.1, alpha=0.):
+        from SensoryField import combine_top_down, world_weight
+        field = combine_top_down(current.detach().float(), prior.detach().float(),
+                                 b=world_weight(beta), alpha=alpha)
+        return field
+
+    def _operator_bank(self, encoded, state):
+        cost = None if torch.compiler.is_compiling() else getattr(self.critic, '_compiled_cost', None)
+        q, *receipt = self.critic.evaluate(state) if cost is None else cost(self.critic, state)
+        logits = -self.SIGMA_PI_LOGIT_SCALE * q
+        scores = logits[:, :-1]
+        return AttentionRound(scores, encoded,
+                              logits[:, -1:].expand(-1, 3), (state, q, *receipt) if self.training else (state, q))
+
     def decide(self, encoded, stm, phase=None, hidden=None, contact=None):
         """Score a shared committed encoding without running the encoder twice."""
         if self.cortex is not None and hidden is None:
@@ -875,12 +949,7 @@ class AttentionNetwork(nn.Module):
             contact = () if contact is None else (contact,)
             pieces = (h, *contact) if self.cortex is not None else (h, *contact, phase.to(h))
             state = torch.cat(pieces, 1).detach().float()
-            cost = None if torch.compiler.is_compiling() else getattr(self.critic, '_compiled_cost', None)
-            q, *receipt = self.critic.evaluate(state) if cost is None else cost(self.critic, state)
-            logits = -self.SIGMA_PI_LOGIT_SCALE * q
-            scores = logits[:, :-1]
-            return AttentionRound(scores, encoded,
-                                  logits[:, -1:].expand(-1, 3), (state, q, *receipt) if self.training else (state, q))
+            return self._operator_bank(encoded, state)
         idle = None if self.idle_head is None else F.linear(h, self.idle_head, self.idle_bias)
         scores = self.scores(h)
         return AttentionRound(scores, encoded, idle, self.predict_value(h))

@@ -15527,7 +15527,9 @@ class ConceptualSpace(Space):
             raise RuntimeError('the unit delay is made before a forward compiled whole (prepare_delay)')
         if kind == 'concept':
             from CognitiveState import TEMPORAL_DEPTH
-            self.register_buffer('_concept_ring', torch.zeros(B, TEMPORAL_DEPTH, rows, 2,
+            # The graph still needs current and previous unit-delay buffers.
+            depth = 2 if getattr(getattr(self, '_model', None), 'compact_stm', False) else TEMPORAL_DEPTH
+            self.register_buffer('_concept_ring', torch.zeros(B, depth, rows, 2,
                                  device=device, dtype=dtype), persistent=False)
             for name in (*self._DELAY_KEPT, *self._DELAY_POST):
                 self.register_buffer(name, torch.zeros(rows, B, 2, device=device, dtype=dtype), persistent=False)
@@ -17763,9 +17765,16 @@ class ConceptualSpace(Space):
             # the next look's sensory prediction (or vice versa).
             command, rows, valid = Salience.route(tick)
             source = torch.cat((source, command), 2)
+        if tick.operands is not None:
+            # Share the same held ascent, clock and inverse pass. Auxiliary
+            # readings own no credit (WorldReceipts keeps the world column).
+            source = torch.cat((source, tick.operands[0]), 2)
         down, = Salience.imagine(self, (source,),
                                  previous=(None if prior is None else prior.transpose(0, 1),),
                                  replay=True, learning=higher, held=tick.held, original=before.current)
+        if tick.operands is not None:
+            tick = tick._replace(operands=down[:, :, -2:])
+            down = down[:, :, :-2]
         motor = None
         if tick.motor is not None:
             from MotorCortex import reconstruct

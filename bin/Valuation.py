@@ -62,24 +62,40 @@ class Ledger:
         self.sequence = 0
         self.targets = []
         self.inputs = []
+        self.forest = None
         self.bank = None
         self.replaying = False
 
     def save(self):
         return dict(history=self.history, tables=self.tables, lanes=self.lanes,
-                    sequence=self.sequence, bank=self.bank)
+                    sequence=self.sequence, bank=self.bank,
+                    compact=None if self.forest is None else (1, tuple(self.forest)))
 
     def load(self, saved, resume):
         self.history, self.tables = saved['history'], saved['tables']
         self.sequence = saved['sequence']
         self.lanes = saved['lanes'] if resume else {}
         self.bank = saved['bank'] if resume else None
+        self.forest = None
+        if resume and saved.get('compact') is not None:
+            from CompactSTM import Forest, VERSION
+            version, fields = saved['compact']
+            if version != VERSION:
+                raise ValueError('Incompatible compact STM snapshot')
+            self.forest = Forest(*fields)
         self.targets.clear()
 
     def reset(self, ended):
         for b, end in enumerate(ended):
             if end:
                 self.lanes.pop(b, None)
+        if self.forest is not None:
+            if all(ended):
+                self.forest = None
+            else:
+                mask = torch.zeros_like(self.forest.address, dtype=torch.bool)
+                mask[:len(ended)] = torch.as_tensor(ended, device=mask.device)[:len(mask)]
+                self.forest = self.forest.reset(mask)
         if all(ended):
             self.bank = None
         elif self.bank is not None:

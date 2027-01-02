@@ -12589,6 +12589,7 @@ class OperatorControl(nn.Module):
         self.swap_enabled = 'swap' in enabled
         self.project_enabled = 'project' in enabled
         self.composition_enabled = not self._ordered_compositions.isdisjoint(enabled)
+        self.perceptual_rules = frozenset(enabled.intersection(('part', 'complement', 'overlap')))
         flags = ta.tolist()
         self._enabled_tree_ops = frozenset(
             name for name, flag in zip(self.TREE_OPERATORS, flags) if flag)
