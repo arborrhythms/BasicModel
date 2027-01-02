@@ -186,12 +186,12 @@ This interpretive picture maps cleanly onto BasicModel's architecture without re
 | Forward boundary $\Sigma_1$ ($|\psi\rangle$) | Bottom-up **world-highlight** $I$ (immutable sensory witness) |
 | Backward / setting boundary $\Sigma_2$ ($\langle\varphi|$) | Top-down **attention-highlight** $O$ (our own known stance) |
 | Joint conditioning of $\Sigma_1$ and $\Sigma_2$ | Co-origination $OI$ inside $z(I, O)$ and `.state` $= (z, e_{\text{mind}})$ |
-| Global ABL denominator across alternatives | Reversible dividing neuron + unexplained edge mass $u_j$ ([FormalSpec §3.2.3.2](FormalSpec.md#normalization-and-regularization)) |
+| Global ABL denominator across alternatives | Reversible dividing neuron + unexplained edge mass $u_j$ ([FormalSpec §3.3.3.2](FormalSpec.md#reversible-dividing-neuron)) |
 | Non-overwrite of past records | Immutable `observed.values`, waking $\alpha_{\text{mind}} = 0$, and `WorldReceipts` masking |
 
 The practical consequence for BasicModel is sharp:
 
-- **During waking perception**, keep `.state` deterministic as $s(I, O) = (z(I, O),\ e_{\text{mind}})$. Do not inject random noise into `.state`; route unobserved external deviation into the **unexplained / reference-bias channel** $u_j$ ([FormalSpec §3.1.2](FormalSpec.md#expectation-edge-mass-bias-and-habituation)), which records how much incoming mass the model's existing weights do not explain.
+- **During waking perception**, keep `.state` deterministic as $s(I, O) = (z(I, O),\ e_{\text{mind}})$. Do not inject random noise into `.state`; route unobserved external deviation into the **unexplained / reference-bias channel** $u_j$ ([FormalSpec §3.2](FormalSpec.md#expectation-edge-mass-bias-and-habituation)), which records how much incoming mass the model's existing weights do not explain.
 - **During imagination (`imagine()`)**, when the live sensory boundary $I$ is genuinely absent, sample plausible external responses $\tilde{I}$ from a bounded **ergodic random process** inside the $(\alpha_{\text{world}}, \alpha_{\text{mind}})$ and $u_j$ envelope, evaluating $s_{\text{imag}} = \big(z(\tilde{I}, O),\ e_{\text{mind}}(\tilde{I}, O)\big)$ so counterfactual plans are tested across varied external responses rather than a single self-echo.
 
 ### Scope and limits of the physics analogy
@@ -212,7 +212,7 @@ Three boundaries stay explicit:
 
 Modern monadic attention architectures ($Q K^\top V$) flatten what the world presented and what the model generated into one undifferentiated context stream. Without an explicit interaction-based `.state` equation distinguishing $I$ from $O$, the same structural failure reappears across the problems recorded in [SpiritualProblems.md](SpiritualProblems.md):
 
-- **Obscuration and loss of truth ([FormalSpec §0.2](FormalSpec.md#the-removal-of-obscurations)):** Without perspective coordinates separating `pretty` from `ugly`, conflicting truths collide on one concept and collapse either into **dogmatism** (suppressing one pole) or **nihilism** (cancelling both to zero). The `.state` pair preserves both truths simultaneously and keeps their discrepancy visible.
+- **Obscuration and loss of truth ([FormalSpec §1.2](FormalSpec.md#the-removal-of-obscurations)):** Without perspective coordinates separating `pretty` from `ugly`, conflicting truths collide on one concept and collapse either into **dogmatism** (suppressing one pole) or **nihilism** (cancelling both to zero). The `.state` pair preserves both truths simultaneously and keeps their discrepancy visible.
 - **Instability under self-output training ([SpiritualProblems §1.6](SpiritualProblems.md)):** When a model treats its own projections as ground-truth observations, ungrounded feedback amplifies error until coherence collapses. Separating $I$ from $O$, contracting mirror echoes ($z(x, x) < x$ on $(0, 1)$), and masking self-highlights in `WorldReceipts` stop self-echoes from corrupting world weights.
 - **Prediction displacing truth ([SpiritualProblems §1.4](SpiritualProblems.md)):** Next-token forecasting steers the world to match its own prior rather than witnessing a shared present. At waking $\alpha_{\text{mind}} = 0$, $I = 0 \Rightarrow z = 0$: unmet expectation registers as $e_{\text{mind}} = -1$ (surprise), never as fabricated evidence.
 - **Willful measurement and loss of unanalyzed space ([SpiritualProblems §1.3](SpiritualProblems.md)):** Explicit `everything()` ($O = (1, 1)$, zero World Error) and `nothing()` ($O = (0, 0)$, refraining from projection) let a mind witness openly or step back so another being retains an unanalyzed space for free expression.

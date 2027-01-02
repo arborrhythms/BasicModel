@@ -44,7 +44,7 @@ stay where they are.
   `SharedEncoding` bandwidth (Option A). **Scheduled with Item 0.9 in
   [todo.md](../todo.md).**
 - <a id="the-removal-of-obscurations"></a>**The removal of obscurations (Alec, 2026-12-22).**
-  See [FormalSpec §0.2](FormalSpec.md#the-removal-of-obscurations),
+  See [FormalSpec §1.2](FormalSpec.md#the-removal-of-obscurations),
   [§3.1.1](FormalSpec.md#modal-state-equation),
   [stateEquation.md](stateEquation.md),
   [SpiritualProblems.md](SpiritualProblems.md), and

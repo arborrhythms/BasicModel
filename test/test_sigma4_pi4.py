@@ -320,7 +320,7 @@ def test_sigma4_pi4_mps_inductor_fullgraph():
 
 
 def test_free_pi4_holds_each_products_exponents_to_an_l1_budget_of_one():
-    """FormalSpec 3.2.3.3: every product row of a free Pi obeys
+    """FormalSpec 3.3.3.3: every product row of a free Pi obeys
     ``sum_j |w_ij| <= 1``, on both the direct read and the frame a local
     session publishes. A row within the budget is not rescaled, a
     disconnected exponent stays zero, and each product stays in ``[0, 1]``."""

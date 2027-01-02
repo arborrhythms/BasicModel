@@ -15468,7 +15468,7 @@ No whole-suite sweep was run for this branch.
 
 ### Pi4 per-product exponent budget (`bb300dcd1a`)
 
-[FormalSpec 3.2.3.3](FormalSpec.md#multiplicative-product-to-unity-and-saturation-bounds):
+[FormalSpec 3.3.3.3](FormalSpec.md#multiplicative-product-to-unity-and-saturation-bounds):
 `exponent_budget` in [bin/SigmaPi4.py](../bin/SigmaPi4.py) divides a free
 `Pi4` row by its L1 mass where that exceeds one, and leaves a row within the
 budget as it is. It is applied where the exponents are read: in

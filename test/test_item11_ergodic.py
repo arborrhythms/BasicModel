@@ -73,7 +73,7 @@ def test_wide_zero_exponents_have_consistent_descent_at_motor_rate():
         grad = layer.sigma.weight.grad * layer.sigma.noise(layer.sigma.weight).detach().sign()
         assert grad.max() <= 0 and grad.min() < 0
         # The same for a product within its exponent budget of one
-        # (FormalSpec 3.2.3.3). A product at its budget is the weighted
+        # (FormalSpec 3.3.3.3). A product at its budget is the weighted
         # geometric mean of what it reads: of equal inputs that is the
         # input, whatever the weights, and descent moves none of them.
         drawn = pi.noise(pi.raw).detach()

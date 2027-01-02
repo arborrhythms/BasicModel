@@ -26,7 +26,7 @@ def test_a_free_pi_starts_with_no_offset_and_never_leaves_the_unit_interval():
         narrowed = pi(x)
     assert (narrowed >= 0).all() and (narrowed <= start + 1e-6).all()
     # A free Pi's products are bounded one by one, by their exponent budget
-    # (FormalSpec 3.2.3.3). Their sum is not capped: the normalized setting
+    # (FormalSpec 3.3.3.3). Their sum is not capped: the normalized setting
     # leaves them as they are, and the gain returned is one.
     pi.normalized = True
     with torch.no_grad():

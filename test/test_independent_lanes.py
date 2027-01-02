@@ -31,7 +31,7 @@ def test_dnf_and_independent_refutation():
     x = torch.rand(32, 2, 2)
     a, b = x.unbind(-1)
     # The conjunction's two unit exponents are twice a product's budget of
-    # one (FormalSpec 3.2.3.3), so each is read as a half: the geometric
+    # one (FormalSpec 3.3.3.3), so each is read as a half: the geometric
     # mean of the two literals. The products' sum is not capped.
     p = torch.stack(((a[:, 0]*b[:, 0]).sqrt(), a[:, 1], b[:, 1]), -1)
     y = torch.stack((p[:, 0], p[:, 1]+p[:, 2]), 1)

@@ -302,7 +302,7 @@ O = z - e_{\text{mind}},
 I = \frac{(\alpha_{\text{world}} + 1 + \alpha_{\text{mind}})\,z - \alpha_{\text{mind}}\,O}{\alpha_{\text{world}} + O}.
 $$
 
-During waking perception, `.state` stays deterministic (no random noise is injected into memory coordinates); unobserved external deviations shift mass into the unexplained-mass channel $u_j$ ([§3.2](#expectation-edge-mass-bias-and-habituation)), while the reversible dividing neuron over $z(I, O)$ ([§3.3.3.2](#normalization-and-regularization)) normalizes globally across competing interpretations. Bounded ergodic sampling of plausible external responses $\tilde{I}$ within the $(\alpha_{\text{world}}, \alpha_{\text{mind}})$ and $u_j$ envelope is reserved for boundary-free `imagine()` when no live $I$ arrives. This classical two-boundary structure is grounded in the non-deterministic boundary-constrained reading of [Local Freedom under Global Constraint](background/lfgc.pdf) (DOI `10.5281/zenodo.18644302`), without complex phase interference or hidden random variables; see [stateEquation.md](stateEquation.md) for the worked example, scope limits, and safety rationale.
+During waking perception, `.state` stays deterministic (no random noise is injected into memory coordinates); unobserved external deviations shift mass into the unexplained-mass channel $u_j$ ([§3.2](#expectation-edge-mass-bias-and-habituation)), while the reversible dividing neuron over $z(I, O)$ ([§3.3.3.2](#reversible-dividing-neuron)) normalizes globally across competing interpretations. Bounded ergodic sampling of plausible external responses $\tilde{I}$ within the $(\alpha_{\text{world}}, \alpha_{\text{mind}})$ and $u_j$ envelope is reserved for boundary-free `imagine()` when no live $I$ arrives. This classical two-boundary structure is grounded in the non-deterministic boundary-constrained reading of [Local Freedom under Global Constraint](background/lfgc.pdf) (DOI `10.5281/zenodo.18644302`), without complex phase interference or hidden random variables; see [stateEquation.md](stateEquation.md) for the worked example, scope limits, and safety rationale.
 
 **Learning boundary.** These differences describe the encounter. Weight updates require a separate choice of target. A sensory reconstruction compares a round trip with its original observation. A pure internal cycle compares a reconstructed idea with its starting idea. Either can test the graph's fidelity. An unmet request in the presence of external input belongs to control credit for attention or action. It must never teach the world model that a desired observation occurred. The proposed objective that separates dimming from hallucination is in [ValidCognizer.md](ValidCognizer.md).
 
@@ -323,7 +323,7 @@ During waking perception, `.state` stays deterministic (no random noise is injec
 
 #### 3.2.3 Bidirectional Edge Mass
 
-**Bidirectional edge mass.** From the column connection budget in [§3.3.3.1](#normalization-and-regularization),
+**Bidirectional edge mass.** From the column connection budget in [§3.3.3.1](#connection-budgets),
 
 $$
 \sum_{i\in\text{est}} |W_{ij}| + \sum_{i\in\text{cand}} |W_{ij}| + u_j = 1,
@@ -379,6 +379,8 @@ Every connected factor of an established row is required, including a fractional
 
 #### 3.3.3 Normalization and Regularization
 
+<a id="connection-budgets"></a>
+
 ##### 3.3.3.1 Connection budgets
 
 For a column-budgeted map, established connections have first claim on the outgoing mass of source $j$, candidates share the remainder, and the unused fraction $u_j$ carries no evidence:
@@ -391,6 +393,8 @@ $$
 An established sparse row has **at most eight** connected inputs. Candidates have a wider search domain until admission. At a learning break, `SparseGraph.narrow_pool` ranks absolute edge weights and estimates the background noise floor outside the first eight using the universal Donoho–Johnstone `tail_rms` threshold ($1.25\sqrt{2\ln N}\cdot\mathrm{rms}_{\text{tail}}$), preventing unstructured Gaussian initialization noise from exhausting promoted seats. Promoted receptive-field seats are allocated in pages of eight controlled by `architecture.promotionPages` (default `8`, unlocked one page at a time via `promotion_room`). A retained edge must exceed the noise floor plus `candidate_shrink` times the peak. Admission requires the same nonempty sorted support on two consecutive active observations; paired $\Sigma/\Pi$ rows graduate together and publish at the break. An admitted order-zero row contributes its weighted native form to the codebook.
 
 With `architecture.requireWhatWhere` at its default of `false`, order-zero $\Sigma$ can promote a content invariant, a place, or a bound event. When `true`, admission reserves the strongest above-threshold native content edge and place edge, then fills the remaining six slots by magnitude.
+
+<a id="reversible-dividing-neuron"></a>
 
 ##### 3.3.3.2 Reversible dividing neuron
 
