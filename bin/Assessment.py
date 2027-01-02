@@ -1509,14 +1509,15 @@ def assess_mirror_interaction(model, **kwargs):
 GRAPH_EXECUTIONS = frozenset(('conceptualize', 'visualize', 'imagine', 'cognize'))
 
 
-def stage_operators(stage):
+def stage_operators(stage, storage='assisted'):
     """The declarative cumulative execution menu for an authored age stage."""
     from AgeChart import chart
     age = next((age for age, name, _ in chart() if name == stage), None)
     if age is None:
         return ()
     return tuple(dict.fromkeys(('look', 'done', 'act',
-        *(name for level, name in operator_order() if level <= age and name not in GRAPH_EXECUTIONS))))
+        *(name for level, name in operator_order() if level <= age and name not in GRAPH_EXECUTIONS
+          and (storage != 'automatic' or name != 'store')))))
 
 
 def rehearse_xml(current, earlier, destination, *, batch_size=None):
@@ -1779,7 +1780,7 @@ def qualify_suites(config_xml, checkpoint, suite_xmls, *, batch_size=None):
                           if callable(params) and any(p.device.type == 'mps' for p in params())
                           else batch_size)
             for name, test_xml in suites.items():
-                episodes = read_conversations(test_xml)
+                episodes = read_conversations(test_xml, validity=True)
                 log = Path(test_xml).resolve().with_name('rounds.csv')
                 DebugTrace.close_round_csv()
                 DebugTrace.configure_round_csv(str(log))
@@ -1816,7 +1817,8 @@ def _qualify_records(recipe, checkpoint, test_xml, log, records):
     # Availability is a declaration; only CSV execution is evidence that
     # an operator actually ran. Do not infer unexercised flags from silence.
     stage = ET.parse(test_xml).getroot().get('stage')
-    required = set(stage_operators(stage))
+    storage = recipe.findtext('architecture/storagePolicy', 'assisted')
+    required = set(stage_operators(stage, storage))
     configured = set(recipe.findtext('SymbolSpace/language/rulesAvailable', '').split())
     # Retention evaluates earlier test sets with the current stage's menu.
     # Read that stage from the public training XML, never from model state.
@@ -1824,7 +1826,7 @@ def _qualify_records(recipe, checkpoint, test_xml, log, records):
     training_path = recipe.findtext('architecture/data/path')
     if training_path and Path(training_path).is_file():
         configured_stage = ET.parse(training_path).getroot().get('stage') or stage
-    expected_menu = set(stage_operators(configured_stage))
+    expected_menu = set(stage_operators(configured_stage, storage))
     rows = DebugTrace.read_round_csv(log)
     exercised = set(counts) - {'idle'}
     if any(int(row['push']) for row in rows):

@@ -1740,10 +1740,17 @@ class Attends:
         receipts = tree_map(lambda t: t.new_zeros((budget, *t.shape)), report)
         if frontier is not None:
             grammar = with_tree(grammar, frontier.compact(grammar[2][0]))
+        ledger = getattr(self.model, 'valuation', None)
+        tracing = ledger is not None and ledger.enabled and bool(ledger.inputs)
+        audit = None
+        if tracing:
+            audit = (inputs.current.new_zeros(budget, B_init, 16, dtype=torch.float32),
+                     inputs.current.new_zeros(budget, B_init, net.critic.inputs,
+                                              dtype=torch.float32) if local_costs else None)
         initial = (rounds, inputs, (walk.accepted, walk.descended, walk.values), grammar, receipts,
                    None if s.forecasts is None else inputs.memory.new_zeros(
                        len(self.present), len(s.forecasts.inventory_rows()), 2),
-                   slots, buffer, pool_carry, rem_carry, memory, viterbi_carry, stream_carry)
+                   slots, buffer, pool_carry, rem_carry, memory, audit, viterbi_carry, stream_carry)
 
         if fixed_schedule:
             # Some configurations have optional columns or fixed layout integers. Only
@@ -1852,7 +1859,7 @@ class Attends:
         routes = cortex.prepare_routes() if cortex is not None and cortex.incremental else None
 
         def _body_step(loop_state, *, write_if=None, has_stroke=True, first=None, observation=None):
-            scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry, memory, viterbi_carry, stream_carry = loop_state
+            scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry, memory, audit, viterbi_carry, stream_carry = loop_state
             cur_live = (
                 current_live(stream_carry[0])
                 if stream_carry is not None else s.live
@@ -2407,6 +2414,19 @@ class Attends:
             nap_tree = grammar[2][0] if nap is not None else None
             rounds, inputs, grammar, slots, buffer, stream_carry, next_live = rollover(
                 rounds, inputs, grammar, slots, buffer, stream_carry)
+            if tracing:
+                segment = loop_state[-1][0] if stream_carry is not None else torch.zeros_like(tree)
+                finish = (stream_carry[1] > loop_state[-1][1] if stream_carry is not None else
+                          rounds.closed | (turn + 1 >= budget))
+                point = inputs.state.points_at()[:, 0].detach().float()
+                key = point.abs().argmax(1)
+                empty = torch.zeros_like(bodily)
+                values = (active, segment, key, chosen if local_costs else tree, finish, tree, pushing,
+                          bodily, recalled_cost, relief, failures, empty + immediate if local_costs else empty,
+                          order_cost if local_costs and order_cost is not None else empty,
+                          mental if local_costs and mental is not None else empty, empty, empty)
+                audit = (_write_receipt(turn, audit[0], torch.stack([v.float() for v in values], 1)),
+                         _write_receipt(turn, audit[1], features.detach()) if local_costs else None)
             if nap is not None:
                 if stream_carry is not None:
                     finished_nap = stream_carry[1] > loop_state[-1][1]
@@ -2445,7 +2465,7 @@ class Attends:
                 rounds = rounds._replace(seats=with_ucs(rounds.seats, recalled_poles))
             scheduled = (rounds, outgoing)
             return (scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts,
-                    prediction, slots, buffer, pool_carry, rem_carry, memory, viterbi_carry, stream_carry)
+                    prediction, slots, buffer, pool_carry, rem_carry, memory, audit, viterbi_carry, stream_carry)
 
         if fixed_schedule:
             result = _carries_with_grad(pack(initial)) if capturing else pack(initial)
@@ -2507,7 +2527,9 @@ class Attends:
                 if not (self.present & ~scheduled[0].closed).any():
                     break
                 loop_out = _body_step(loop_out, has_stroke=s.has_act, first=located if tick == 0 else None)
-        scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_memory, final_viterbi_carry, final_stream_carry = loop_out
+        scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_memory, audit, final_viterbi_carry, final_stream_carry = loop_out
+        if tracing:
+            ledger.consume(audit, local_costs, control.TREE_OPERATORS)
         if frontier is not None:
             grammar = with_tree(grammar, frontier.dense(grammar[2][0]))
             # A discarded brick still owes clause credit, but neither
