@@ -1,6 +1,9 @@
 # Host LTM and a compiled brick break
 
-**Status:** Proposed. Nothing is built.
+**Status** — Stages 1–3 implemented from `b40151afc3`. See the
+[measurements and remaining gates](../Testing.md#host-ltm-and-resident-recall).
+Stages 4 and 5 remain proposals. The break still runs eagerly and the 100 ms
+target is not enforced.
 **Date:** 2027-01-02
 **Base:** `51f4022d6b`
 
@@ -32,7 +35,7 @@ keeps the way open).
 happened to be; ideas lost or duplicated between the stores; time moved from
 the break into the brick and counted as a gain.
 
-## 2. What happens today
+## 2. Baseline before Stage 1
 
 Measured on Metal, eager mode, `--attention-budget 16 --sentences-per-brick 2`,
 from the end of one brick's credit to the start of the next brick's. Means of
@@ -237,10 +240,32 @@ Each stage lands alone, with tests that fail first.
 Tests that set a small MTM are essential. At the sizes above nothing can miss
 until LTM passes 2,048 rows, so short runs would pass without using this path.
 
-**Existing text and tests to change in stage 2:**
-`test/test_stm_remember_recall.py` expects the second recall to skip pulled
-rows. `doc/ModelLoop.md`, `doc/OperatorCatalogue.md` and `doc/QueryContracts.md`
-describe recall as a match against nonresident LTM rows.
+### Implementation notes for Stages 1–3
+
+Use `--timing-debug` on the native benchmark for both gap measurements. The
+transfer meter counts logical main-thread Torch copies and scalar reads. A
+shared DLPack view is not a copy. These counts do not measure Metal bus traffic.
+
+`stage_recall` snapshots occupied MTM rows at opening. The scan carries
+64 cue vectors, validity bits and an overflow count only when some ideas
+are absent. Equal cues retain their newest position, with lane order breaking
+ties. The separate automatic one-back archive tracks completed events. Its
+event consumption rule does not exclude a shared row from repeated recall.
+
+At acceptance the cache saves rows under their existing names, then settles
+priming and searches on CPU. Device ranking uses last recall, activity plus
+weight, and row order. The host resolves constituent names and live references.
+The normal half-cache write reserve is available for best answers. If even
+the physical cache cannot fit all best answers, the remaining names wait in
+order for the next break. Extra candidates are opportunistic. Admission
+metadata in the checkpoint joins by durable name after compaction. Rejection
+restores the accepted resident set and discards pending cues. Names allocated
+to abandoned writes remain retired to avoid aliasing stale references.
+
+`test/test_host_ltm.py` exercises the break with a six-row MTM and a 32-row
+LTM, including full capacity, timing independence, checkpoint continuation,
+rejection and a separate real operator walk. The single readback and upload
+test belongs to Stage 4.
 
 ## 10. Rulings
 

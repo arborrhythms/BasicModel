@@ -2087,7 +2087,10 @@ class Memory(MemoryStore, nn.Module):
 
         def _write_name(self, row, name):
             column, _, names, index = self._occupied_names()
-            column[row] = name
+            if getattr(self, '_resident_counter', False):
+                column[row].copy_(self.names_issued)
+            else:
+                column[row] = name
             if row == len(names) and not torch.compiler.is_compiling() and not column.is_inference():
                 names.append(name)
                 index.setdefault(name, row)
@@ -2987,7 +2990,8 @@ class Memory(MemoryStore, nn.Module):
             # Loading slots is a bulk write. Rebuild the derived squared norms
             # here, never lazily inside a compiled recall.
             self._sync_slot_sq_norm(len(self))
-            self.weight.fill_(1.)
+            if 'weight' in self._non_persistent_buffers_set:
+                self.weight.fill_(1.)
 
         def expire(self):
             if len(self):
@@ -5535,6 +5539,35 @@ class LongTermMemory(Memory, Memory.Ideas):
     columns = (*Memory.Ideas.columns, 'tree_links', 'tree_bands', 'episodic_ucs')
     auxiliary = {**Memory.Ideas.auxiliary, 'tree_schema': 'ordered syntax version'}
 
+    def host_resident(self):
+        """Keep durable idea columns and admission state on the host."""
+        if hasattr(self, 'residence'):
+            return
+        # Construction can run under torch.set_default_device('mps').
+        for key, value in self._buffers.items():
+            if value is not None:
+                self._buffers[key] = value.cpu()
+        self._sync_slot_sq_norm(len(self))
+        # Columns are durable name, last recall, resident rank, pin, waiting rank.
+        self.register_buffer('residence', torch.zeros(self.capacity, 5, dtype=torch.long, device='cpu'))
+        self.register_buffer('break_number', torch.zeros((), dtype=torch.long, device='cpu'))
+        self._non_persistent_buffers_set.discard('weight')
+        self.auxiliary = dict(self.auxiliary, residence='MTM admission', break_number='accepted bricks',
+                              weight='priming')
+
+    def _apply(self, fn, recurse=True):
+        if not hasattr(self, 'residence'):
+            return super()._apply(fn, recurse)
+        if recurse:
+            self.parts._apply(fn)
+        return self
+
+    def reset(self):
+        super().reset()
+        if hasattr(self, 'residence'):
+            self.residence.zero_()
+            self.break_number.zero_()
+
     def tree_reading(self, row, *, owner=None):
         """Derive the current reading and containment of one durable tree."""
         from RecalledTrees import resolve
@@ -5788,6 +5821,10 @@ class LongTermMemory(Memory, Memory.Ideas):
         if hasattr(self, 'ltm_settled') and prefix+'ltm_settled' not in state:
             state[prefix+'ltm_settled'] = torch.ones_like(self.ltm_settled)
         state.setdefault(prefix+'episodic_ucs', torch.zeros_like(self.episodic_ucs))
+        if hasattr(self, 'residence'):
+            state.setdefault(prefix+'residence', torch.zeros_like(self.residence))
+            state.setdefault(prefix+'break_number', torch.zeros_like(self.break_number))
+            state.setdefault(prefix+'weight', torch.ones_like(self.weight))
         allowed={*self.columns,*self.auxiliary}
         if hasattr(self, 'ltm_settled'):
             self.ltm_choose_witness.prepare(state, prefix+'ltm_choose_witness', state[prefix+'ltm_settled'])

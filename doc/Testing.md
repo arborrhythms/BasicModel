@@ -22984,3 +22984,125 @@ next scan start the intervals averaged 1,110.13 ms elapsed and 415.66 ms
 of main-thread CPU. This includes MPS work outside MLX and benchmark
 bookkeeping. Neither interval measures GPU idle time. Target opening,
 recording and post-commit work before changing weight publication.
+
+## Host LTM and resident recall
+
+The [host LTM plan](plans/2027-01-02-host-ltm-and-compiled-brick-break.md)
+covers the two gap measurements, repeatable recall and admission at the break.
+The baseline is `b40151afc3`. The meter is opt-in. Run the uninstrumented
+speed gate separately because Python dispatch tracing adds work to each gap.
+
+### CPU verification
+
+Under `BASICMODEL_DEVICE=cpu BASIC_AUTOLOAD=0 PYTHONPATH=bin:test`, 306 tests
+passed across `test_stm_remember_recall`, `test_bias_mass_addresses`,
+`test_pi_product_normalization`, `test_compact_stm`, `test_biological_clocks`,
+`test_affective_transfer`, `test_paired_temporal`, `test_doc_links`,
+`test_host_ltm`, `test_memory_cache` and `test_brick_meter`. Stage 1 and Stage 3
+each passed two bricks of exact sequential tick parity using
+`test/check_ring_parity.py --engine scan-cpu --bricks 2 --audit-learning` with
+separate output directories. A pre-existing observer failure in the recall
+suite reproduced before recall changes. Passing optional concentration
+arguments only when present fixed it without changing the observer.
+
+A six-seat MPS probe confirmed CPU durable slots, MPS relation and resident
+buffers, one new write and three pinned rows after two distinct requests.
+The full-size age run stayed below the resident limit. It tests certification,
+while the small-store tests force host misses.
+
+### Certification on ArborStudio.local
+
+Each run used fresh output and corpus directories, compact STM, MPS bf16,
+`mlx-native` and 48 lanes. Counts are trials / sentences. Teacher reports the
+training mix and additional answer rehearsal separately. Each score is on
+48 held-out trials after checkpoint reload.
+
+| Run | Stage | Training | Answer rehearsal | Correct | Qualified | Collapsed | Prior retention |
+| --- | --- | ---: | ---: | ---: | --- | --- | --- |
+| Base | s1_activate | 96 / 380 | 144 / 570 | 48/48 | Yes | No | — |
+| Base | s1_conceptualize | 192 / 572 | 192 / 572 | 8/48 | No | Yes | s1_activate 0/48, unqualified, no collapse |
+| Stage 2 | s1_activate | 96 / 380 | 144 / 570 | 39/48 | No | No | — |
+| Stage 2 repeat | s1_activate | 96 / 380 | 144 / 570 | 48/48 | Yes | No | — |
+| Stage 2 repeat | s1_conceptualize | 192 / 572 | 288 / 858 | 8/48 | No | Yes | s1_activate 16/48, unqualified, no collapse |
+| Stage 3 | s1_activate | 96 / 380 | 96 / 380 | 48/48 | Yes | No | — |
+| Stage 3 | s1_conceptualize | 192 / 572 | 288 / 858 | 8/48 | No | No | s1_activate 33/48, unqualified, no collapse |
+
+The starting commit achieved 0.54. The first Stage 2 run achieved 0.00.
+Felix and cat scored 16/16 each and self scored 7/16. A fresh independent
+repeat achieved 0.54. Certification varied between runs even though neither
+stage exercised recall. Stage 3 certified 0.54 with 16/16 in every class and 782
+activate calls. At 0.58 only Ciao passed (8/8). Silence, dog and mat scored
+zero. The retention errors were all on self (1/16). The certified checkpoint
+remains the one from 0.54.
+
+### Compact STM timing
+
+These measurements preceded removal of a scalar synchronization on the
+resident name counter. Both runs reported `[AMP] bf16 active on mps` with
+`mlx-native`. Neither met the Makefile's 300 words/s threshold. The requested
+throughput floor applies at 48 lanes. No thresholds were changed.
+
+| Lanes | STEADY words/s | Words / seconds | MLX rebuilds | Program rebuilds | Graphs | Peak MLX MiB |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| 16 | 151.61 | 2,944 / 19.418 | 0 | 0 | 0 | 1,444.71 |
+| 48 | 284.93 | 8,859 / 31.092 | 0 | 0 | 0 | 4,256.72 |
+
+Separate four-brick timing runs used `--timing-debug`. Values are mean
+elapsed / main-thread CPU milliseconds across three gaps. The narrow gap is
+part of the full interval. Record includes recurrent recording. Bind is
+the interval between recording and scan submission.
+
+| Compact lanes | Brick end to start | Full scan gap | Opening | Record | Bind | Eval to commit | Commit | Post-commit |
+| ---: | --- | --- | --- | --- | --- | --- | --- | --- |
+| 16 | 36.86 / 20.88 | 878.12 / 576.74 | 289.57 / 191.65 | 155.77 / 129.13 | 13.83 / 12.25 | 127.12 / 76.02 | 45.46 / 44.99 | 209.52 / 101.81 |
+| 48 | 138.24 / 64.62 | 1,402.86 / 762.85 | 475.37 / 223.20 | 161.20 / 128.34 | 14.12 / 12.43 | 211.20 / 109.03 | 45.88 / 45.42 | 356.84 / 179.81 |
+
+Logical main-thread ATen transfers per full scan gap include explicit copies
+and scalar reads. These are counts and bytes, excluding shared DLPack views,
+worker threads and implicit backend traffic.
+
+| Compact lanes | Gap | Readbacks | Read bytes | Uploads | Upload bytes |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 1 | 170 | 8,868,830 | 320 | 22,398,955 |
+| 16 | 2 | 96 | 9,182,028 | 154 | 26,082,291 |
+| 16 | 3 | 126 | 1,976,647 | 103 | 21,652,982 |
+| 48 | 1 | 338 | 12,294,087 | 349 | 23,523,746 |
+| 48 | 2 | 445 | 12,698,473 | 155 | 26,641,997 |
+| 48 | 3 | 405 | 6,190,842 | 123 | 24,986,385 |
+
+### Default paired STM timing
+
+Paired STM remains the default. The final standard runs used `make speed_gate`
+at 48 lanes and `SPEED_GATE_ARGS="--four-cortices --batch-size 16"` at 16.
+Both reported `[AMP] bf16 active on mps` with `mlx-native`. The 48-lane gate
+passed. The 16-lane measurement returned a failing exit code because the same
+Makefile floor of 300 words/s is applied at either width. Both had nine warm
+bricks. The resident counter writes names directly on device. Its host index
+advances in step without a scalar synchronization per name.
+
+| Lanes | STEADY words/s | Words / seconds | MLX rebuilds | Program rebuilds | Graphs | Peak MLX MiB |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| 16 | 161.71 | 2,944 / 18.206 | 0 | 0 | 0 | 1,381.45 |
+| 48 | 318.90 | 8,859 / 27.780 | 0 | 0 | 0 | 4,079.22 |
+
+Separate four-brick traces measured 147.26 and 299.14 words/s at 16 and
+48 lanes respectively, both below the gate with instrumentation enabled.
+Means below are elapsed / main-thread CPU milliseconds over the three gaps.
+
+| Paired lanes | Brick end to start | Full scan gap | Opening | Record | Bind | Eval to commit | Commit | Post-commit |
+| ---: | --- | --- | --- | --- | --- | --- | --- | --- |
+| 16 | 34.79 / 20.52 | 839.45 / 550.43 | 275.18 / 183.12 | 136.62 / 115.51 | 13.11 / 11.60 | 134.58 / 76.24 | 45.86 / 45.21 | 199.31 / 98.22 |
+| 48 | 148.56 / 66.27 | 1,391.22 / 744.54 | 462.79 / 215.13 | 143.26 / 117.90 | 13.76 / 11.96 | 211.20 / 109.60 | 46.21 / 45.55 | 365.45 / 178.13 |
+
+| Paired lanes | Gap | Readbacks | Read bytes | Uploads | Upload bytes |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 1 | 168 | 8,864,327 | 320 | 22,398,947 |
+| 16 | 2 | 94 | 9,177,525 | 154 | 26,082,283 |
+| 16 | 3 | 124 | 1,972,144 | 103 | 21,652,974 |
+| 48 | 1 | 336 | 12,271,580 | 349 | 23,523,706 |
+| 48 | 2 | 443 | 12,675,966 | 155 | 26,641,957 |
+| 48 | 3 | 403 | 6,168,335 | 123 | 24,986,345 |
+
+Opening and post-commit account for 393.26 ms of the 744.54 ms of main-thread
+CPU time at 48 lanes. The narrow interval alone misses both. The compiled
+break and enforcement of the 100 ms budget remain future work.

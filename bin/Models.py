@@ -9291,7 +9291,7 @@ class BasicModel(BaseModel):
                             stage_position(self, 0, len(input_data), device=input_data.device)
                     own_context = self.word_brackets and not getattr(self, '_sentence_run_active', False)
                     context = self._sentence_run(training=False) if own_context else nullcontext()
-                    with context:
+                    with self._concept_owner().mtm.resident_ideas(self), context:
                         external_start = bool(getattr(self, '_spaces_started_for_forward', False))
                         if not external_start:
                             self._start_spaces_for_forward()
@@ -19037,8 +19037,12 @@ class BasicModel(BaseModel):
         # SyntacticLayer, and back-wires the home spaces so
         # compose/decompose routes through ``self.symbolSpace``.
         from Language import SymbolSubSpace
-        self.ltm = SymbolSubSpace.build_ltm_store(
-            self.perceptualSpace, self.conceptualSpace, self.propertySpace)
+        # Avoid even a transient full idea bank on the accelerator.
+        with torch.device('cpu'):
+            self.ltm = SymbolSubSpace.build_ltm_store(
+                self.perceptualSpace, self.conceptualSpace, self.propertySpace)
+        self.ltm.parts.to(device=next(self.parameters()).device)
+        self.ltm.host_resident()
         attention = self.attention
         self.symbolSpace = SymbolSpace(
             attention=attention,

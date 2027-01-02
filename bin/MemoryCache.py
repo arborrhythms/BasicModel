@@ -24,7 +24,8 @@ GATHERED = 32
 #: Requests kept for one break, the newest first.
 REQUESTS = 64
 # Derived from a store's own columns: never carried to the other store.
-_DERIVED = {'_name_cache', '_names_issued_cache', '_referent_cache', '_count_cache',
+_DERIVED = {'auxiliary', '_resident_counter', '_partial', '_request_boundaries',
+            '_name_cache', '_names_issued_cache', '_referent_cache', '_count_cache',
             '_slot_band_flags', '_next_row_name',
             '_episode_present_cache', '_empty_episode_version', '_part_row_band_cache',
             '_query_content', '_observation_revision', '_coordinate_counts', '_coordinate_joint',
@@ -33,9 +34,26 @@ _DERIVED = {'_name_cache', '_names_issued_cache', '_referent_cache', '_count_cac
 _STATE = ('activity_config', 'ltm_window', '_has_trees', 'unresolved_trees')
 
 
+def search_host(store, cues, boundaries):
+    """Rank on the host with the same order and constituent rules as a tick."""
+    from Memory import memory_candidates
+    n = len(store)
+    if not n or not len(cues):
+        return (), ()
+    valid = torch.ones(n, dtype=torch.bool, device='cpu')
+    bank = (store._slot_sq_norm[:n], store.slots[:n], None, store.refresh_parents(),
+            None, boundaries, None, valid)
+    scores = memory_candidates(cues, bank, (store.weight[:n], ~valid))[0]
+    rank = scores.argsort(descending=True, stable=True)[:, :GATHERED]
+    rank = rank.masked_fill(~scores.gather(1, rank).isfinite(), -1)
+    return tuple(rank[:, 0].tolist()), tuple(i for i in rank[:, 1:].T.flatten().tolist() if i >= 0)
+
+
 def _version(store):
     """What the columns of ``store`` hold, or ``None`` where no version is kept."""
     columns = [getattr(store, name) for name in store.columns] + [store.weight]
+    if hasattr(store, 'residence'):
+        columns.extend((store.residence, store.break_number))
     if hasattr(store, 'ltm_settled'):
         columns.extend(store.ltm_choose_witness.buffers())
     if any(column.is_inference() for column in columns):
@@ -82,6 +100,8 @@ def stage_recall(ltm, working, owner, codes, batch):
     points, norms = working.slots[:width], working._slot_sq_norm[:width]
     trust, weights = working.trust[:width], working.weight[:width]
     boundaries = order_boundaries(codes, owner._order_caps()) if codes is not None else trust[:0]
+    if getattr(working, '_partial', False):
+        working._request_boundaries = boundaries
     truth = torch.stack((trust.clamp_min(0), (-trust).clamp_min(0)), -1)
     capacity = rows.new_tensor(max(1, n))
     bank = (norms, points, rows, parents, truth, boundaries, capacity, valid)
@@ -100,7 +120,9 @@ def settle_recall(ltm, cache, names, initial, final, *, spent=None):
     if not n:
         return
     weights, residents = final
-    settled = weights.detach().mean(0)[:n]
+    # Identical lane values must survive the reduction bit-for-bit.
+    values = weights.detach()[:, :n]
+    settled = torch.where((values == values[:1]).all(0), values[0], values.mean(0))
     pulled = ((residents.any(0) & ~initial) if spent is None else spent.any(0))[:n]
     if cache is not None and cache.open:
         cache.priming.append((names, settled, pulled))
@@ -122,6 +144,7 @@ class IdeaCache:
         self._stamp, self._held = None, ()
         self.last = {}
         self.priming = []
+        self._buffer = self.requests = None
 
     # -- what is bound to a store -----------------------------------------
 
@@ -132,7 +155,9 @@ class IdeaCache:
                 durable.nDim, min(self.rows, durable.capacity), durable.content_width,
                 percept_width=durable.percept_width, relation_capacity=2,
                 read_capacity=durable.ltm_window, episodic_concepts=durable.episodic_capacity)
-            store.to(device=durable.slots.device)
+            store.to(device=durable.parts.refs.device)
+            store.register_buffer('pinned', torch.zeros_like(store.weight, dtype=torch.bool), persistent=False)
+            store._resident_counter = True
             if hasattr(durable, 'ltm_settled'):
                 from IdentityCredit import configure
                 configure(store, durable._birth_critic, durable._birth_session)
@@ -140,11 +165,12 @@ class IdeaCache:
                 if name == 'ltm_settled':
                     continue
                 column = getattr(durable, name)
-                setattr(store, name, column.new_empty((store.capacity, *column.shape[1:])))
+                setattr(store, name, column.new_empty((store.capacity, *column.shape[1:]), device=store.slots.device))
         store.reset()
         store._requests = []
         self._constructed = frozenset(store.__dict__) - set(_STATE)
         self.store, self._stamp = store, None
+        self._buffer = None
 
     def _carry(self, source, target):
         """Give ``target`` what was attached to ``source`` after it was built.
@@ -189,7 +215,8 @@ class IdeaCache:
             yield
             return
         durable = model.ltm
-        if (self.store is None or self.store.slots.device != durable.slots.device
+        durable.host_resident()
+        if (self.store is None or self.store.slots.device != durable.parts.refs.device
                 or self.store.columns != durable.columns
                 or self.store.slots.shape[0] != min(self.rows, durable.capacity)
                 or any(getattr(self.store, name).dtype != getattr(durable, name).dtype
@@ -199,14 +226,25 @@ class IdeaCache:
         store = self.store
         if self._stamp is None or self._stamp != _version(durable):
             # Sleep, a checkpoint or a caller changed LTM between the bricks.
-            self._fill(self._select(durable, ()))
+            saved = self._metadata(durable)
+            previous = sorted((rank, row) for row, (_, rank, _, _) in saved.items() if rank)
+            if previous and len(previous) <= store.slots.size(0) and len(durable) > store.slots.size(0) // 2:
+                self._fill([row for _, row in previous], {r for r, v in saved.items() if v[2]})
+            else:
+                self._fill(self._select(durable, ()))
         self._carry(durable, store)
         self._carry_events(durable, store)
         # A brick may write no more than LTM can take.
         store.capacity = min(store.slots.shape[0], len(store) + durable.capacity - len(durable))
         self._held = tuple(store._occupied_names()[2])
         self._partial = len(store) < len(durable)
-        self.requests = empty_requests(store.slots) if self._partial else None
+        store._partial = self._partial
+        store._request_boundaries = store.slots.new_empty(0)
+        self.requests = None
+        if self._partial:
+            if self._buffer is None:
+                self._buffer = empty_requests(store.slots)
+            self.requests = self._buffer
         store._requests.clear()
         self.priming.clear()
         self._bind(store)
@@ -262,6 +300,9 @@ class IdeaCache:
         self._stamp = None
         mtm.__dict__.pop('_tree_pins', None)
         self._close(durable)
+        self.priming.clear()
+        pinned = {r for r, v in self._metadata(durable).items() if v[2]}
+        self._fill([durable.index_of_row(name) for name in self._held], pinned)
 
     @torch.no_grad()
     def _publish(self, durable):
@@ -284,52 +325,92 @@ class IdeaCache:
         if names:
             at = durable.row_names.new_tensor(seats)
             for name in store.columns:
-                getattr(durable, name).index_copy_(0, at, getattr(store, name)[:len(names)])
+                getattr(durable, name).index_copy_(0, at, getattr(store, name)[:len(names)].cpu())
             if hasattr(store, 'ltm_settled'):
                 durable.ltm_choose_witness.remap(store.ltm_choose_witness, at, torch.arange(len(at), device=at.device))
             durable._write_count(end)
             durable._has_trees = store._has_trees
             durable.rebuild_after_publication()
-            durable.weight.index_copy_(0, at, store.weight[:len(names)])
-            durable._slot_sq_norm.index_copy_(0, at, store._slot_sq_norm[:len(names)])
+            durable.weight.index_copy_(0, at, store.weight[:len(names)].cpu())
+            durable._slot_sq_norm.index_copy_(0, at, store._slot_sq_norm[:len(names)].cpu())
             durable._slot_sq_norm_stamp = durable._slots_stamp() if store._slot_sq_norm_current() else None
         # Resolve events by name only after new seats have durable addresses.
         # Rejected bricks must never copy trial events onto durable rows.
         self._carry_events(store, durable)
         requests, store._requests = store._requests, []
-        wanted = self._answer(durable, requests) if self._partial else ()
+        metadata = self._metadata(durable) if self._partial or self.priming else {}
+        touched = set()
+        durable.break_number.add_(1)
         for held, weights, pulled in self.priming:
             # Resolve names after compaction. Only accepted bricks publish evidence.
-            seats = [durable.index_of_row(name) for name in held]
-            valid = [i for i, seat in enumerate(seats) if seat is not None]
-            durable.weight[[seats[i] for i in valid]] = weights[valid]
-            pulled_seats = [seats[i] for i, selected in enumerate(pulled.tolist()) if selected and seats[i] is not None]
+            locations = [durable.index_of_row(name) for name in held]
+            valid = [i for i, seat in enumerate(locations) if seat is not None]
+            durable.weight[[locations[i] for i in valid]] = weights.cpu()[valid]
+            pulled_seats = [locations[i] for i, selected in enumerate(pulled.tolist()) if selected and locations[i] is not None]
             if pulled_seats and hasattr(durable, 'ltm_settled'):
                 from IdentityCredit import settle_birth
                 settle_birth(durable, pulled_seats, used=True)
             if pulled_seats:
                 durable.episodic_ucs[pulled_seats, 2] = 0.
-            wanted = tuple(pulled_seats) + wanted
-        dropped = cue_count = 0
-        if self.requests is not None:
-            values, valid, overflow = self.requests
-            cues = values[valid].flip(0)
-            cue_count, dropped = len(cues), int(overflow)
-            if cue_count and len(durable):
-                from Memory import memory_scores
-                scores = memory_scores(cues, durable.slots[:len(durable)], durable._slot_sq_norm[:len(durable)])
-                wanted = tuple(scores.argsort(descending=True, stable=True)[:, :GATHERED].T.flatten().tolist()) + wanted
-            self.requests = None
+                touched.update(pulled_seats)
+        # All writes and credit precede search. No work escapes the break.
         changed = bool(self.priming)
         self.priming.clear()
-        room = store.slots.shape[0] - len(store)
-        crowded = store.slots.shape[0] < durable.capacity and room < store.slots.shape[0] // 2
-        missing = [row for row in wanted if store.index_of_row(durable.row_name(row)) is None]
-        self.last = dict(written=len(new), removed=len(gone), requests=len(requests) + cue_count, dropped=dropped, gathered=len(missing))
-        if changed or missing or crowded or len(store) != len(names):
-            self._fill(self._select(durable, wanted))
+        dropped = cue_count = 0
+        best = further = ()
+        if self.requests is not None:
+            values, valid, overflow = self.requests
+            cues = values.cpu()[valid.cpu()].flip(0)
+            cue_count, dropped = len(cues), int(overflow)
+            if cue_count:
+                best, further = search_host(durable, cues, store._request_boundaries.cpu())
+            self.requests = None
+        direct = self._answer(durable, requests) if self._partial else ()
+        held = [row for _, row in sorted((v[3], r) for r, v in metadata.items() if v[3])]
+        priority = tuple(dict.fromkeys((*held, *best, *direct)))
+        wanted = tuple(dict.fromkeys((*priority, *further)))
+        previous = set(seats)
+        tick = int(durable.break_number)
+        recent = {row: tick if row in touched else value[0] for row, value in metadata.items()}
+        recent.update(dict.fromkeys(touched, tick))
+        # Rank only saved resident rows on device. The host resolves names and
+        # relation dependencies, never scores the whole LTM for eviction.
+        pins = set()
+        if store.slots.size(0) < durable.capacity and len(durable) > store.slots.size(0) // 2:
+            activity = store.activity[:len(seats)] + store.weight[:len(seats)]
+            times = store.row_names.new_tensor([recent.get(row, 0) for row in seats])
+            order = (len(seats) - 1 - activity.flip(0).argsort(descending=True, stable=True))
+            order = order[times[order].argsort(descending=True, stable=True)]
+            rest = store.row_names.new_tensor(seats)[order]
+            selected = self._select(durable, wanted, rest, priority, pins)
         else:
+            selected = list(range(len(durable)))
+        admitted = set(selected)
+        pins.update(admitted.intersection(wanted))
+        waiting = [r for r in priority if r not in admitted]
+        if self._partial or wanted or touched or len(durable) > len(selected) or metadata:
+            ranks = {row: i for i, row in enumerate(selected, 1)}
+            queue = {row: i for i, row in enumerate(waiting, 1)}
+            info = durable.residence
+            info.zero_()
+            if len(durable):
+                info[:len(durable)] = info.new_tensor([
+                    [name, recent.get(i, 0), ranks.get(i, 0), int(i in pins), queue.get(i, 0)]
+                    for i, name in enumerate(durable._occupied_names()[2])])
+        self.last = dict(written=len(new), removed=len(gone), requests=len(requests) + cue_count,
+                         dropped=dropped, gathered=len(pins - previous), held=len(waiting))
+        if changed or selected != seats or wanted:
+            self._fill(selected, pins)
+        else:
+            store.pinned.zero_()
             self._stamp = _version(durable)
+
+    @staticmethod
+    def _metadata(durable):
+        # Join by name so sleep compaction cannot transfer a pin to a stranger.
+        live = durable.residence
+        return {row: values for name, *values in live[live[:, 0] != 0].tolist()
+                if name and (row := durable.index_of_row(name)) is not None}
 
     # -- residence ------------------------------------------------------------
 
@@ -341,7 +422,7 @@ class IdeaCache:
             found.extend(search(durable))
         return tuple(dict.fromkeys(found))
 
-    def _select(self, durable, wanted):
+    def _select(self, durable, wanted, rest=None, priority=(), pins=None):
         """The rows to hold: all of LTM if it fits with room for a brick's
         writes; otherwise what MTM refers to, what was asked for, and then the
         most active and newest, each with the ideas it is made of."""
@@ -349,7 +430,7 @@ class IdeaCache:
         if size >= durable.capacity or count <= size // 2:
             return range(count)
         from Memory import OCCURRENCE
-        limit = size // 2
+        limit = max(1, size // 2)
         model = self._model()
         mtm = model._concept_owner().mtm
         referred = {value[2] for value in mtm.retained_references(durable.address_domain) if value[0] == 'ltm'}
@@ -362,17 +443,29 @@ class IdeaCache:
         heads = [-head - 2 for head in model.stm.proprioception._heads[
             :model.stm.proprioception._used_ticks, 1:].reshape(-1).tolist() if head < -1]
         first = [durable.index_of_row(name) for name in (*sorted(referred), *heads[-limit // 4:])]
-        activity = durable.activity[:count] + durable.weight[:count]
-        ranked = torch.argsort(activity.flip(0), descending=True, stable=True)
-        rest = (count - 1 - ranked)[:limit].tolist()
+        if rest is None:
+            activity = (durable.activity[:count] + durable.weight[:count]).to(self.store.slots.device)
+            ranked = torch.argsort(activity.flip(0), descending=True, stable=True)
+            rest = (count - 1 - ranked)[:limit]
         parts, members = durable.parts, {}
+        if durable._has_trees:
+            from RecalledTrees import LEFT, RIGHT
+            for i, links in enumerate(durable.tree_links[:count].tolist()):
+                if links[0] > 0:
+                    members[durable.row_name(i)] = list(links[LEFT:RIGHT+1])
         for (kind, part), (other, whole) in parts.reference_pairs(
                 [row for row in parts.indices().tolist() if row not in parts.transition_rows()]).values():
             if kind == other == OCCURRENCE:
                 members.setdefault(whole, []).append(part)
         referents = durable._occupied_referents()[2]
         chosen = set()
-        for row in dict.fromkeys(row for row in (*first, *wanted, *rest) if row is not None):
+        # Best answers and their dependencies can use the write reserve.
+        # Optional matches and ordinary residents cannot.
+        required = set(priority)
+
+        def admit(row):
+            if row in chosen:
+                return
             group, pending = set(), [row]
             while pending:
                 at = pending.pop()
@@ -382,14 +475,39 @@ class IdeaCache:
                 pending.extend(durable.index_of_row(part) for part in members.get(durable.row_name(at), ()))
                 if referents[at][0] == OCCURRENCE:
                     pending.append(durable.index_of_row(referents[at][1]))
-            if len(chosen) + len(group) <= limit:
-                chosen |= group
+            if len(chosen) + len(group) <= (size if row in required else limit):
+                chosen.update(group)
+                if pins is not None and row in wanted:
+                    pins.update(group)
+            elif row in required and len(chosen) < size:
+                chosen.add(row)
+        for row in dict.fromkeys((*priority, *first, *wanted)):
+            if row is not None:
+                admit(row)
+        if len(chosen) < limit:
+            # Device selects survivors after readback. Exclude seats already
+            # committed to requested rows and live references before slicing.
+            available = torch.ones(count, dtype=torch.bool, device=rest.device)
+            if chosen:
+                available[rest.new_tensor(sorted(chosen))] = False
+            survivors = rest[available[rest]]
+            if not members and not any(ref[0] == OCCURRENCE for ref in referents):
+                chosen.update(survivors[:limit - len(chosen)].tolist())
+            else:
+                for row in survivors.tolist():
+                    admit(row)
+                    if len(chosen) >= limit:
+                        break
         return sorted(chosen)
 
     @torch.no_grad()
-    def _fill(self, rows):
+    def _fill(self, rows, pins=()):
         durable, store = self._model().ltm, self.store
-        at = durable.row_names.new_tensor(list(rows))
+        rows = list(rows)
+        store.pinned.zero_()
+        if pins:
+            store.pinned[:len(rows)].copy_(store.pinned.new_tensor([r in pins for r in rows]))
+        at = durable.row_names.new_tensor(rows)
         for name in store.columns:
             getattr(store, name)[:len(at)].copy_(getattr(durable, name).index_select(0, at))
         if hasattr(store, 'ltm_settled'):
@@ -434,7 +552,7 @@ def request(store, search):
     """Ask the next break to put ``search`` to the whole of LTM. Only a
     resident store that lacks rows of LTM records it."""
     held = store.__dict__.get('_requests')
-    if held is not None and not torch.compiler.is_compiling():
+    if held is not None and getattr(store, '_partial', True) and not torch.compiler.is_compiling():
         # _answer only consults the newest requests. Release obsolete
         # closures (and any captured query tensors) during the walk.
         held.append(search)

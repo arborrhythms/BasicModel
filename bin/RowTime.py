@@ -63,7 +63,12 @@ def name_row(store):
     """The next row name of ``store``: the count of the names it has issued,
     with this one. Names begin at one; zero names nothing."""
     name = (store._names_issued_value() if hasattr(store, '_names_issued_value') else int(store.names_issued)) + 1
-    store.names_issued.fill_(name)
+    if getattr(store, '_resident_counter', False):
+        # The device issues the name. Advance the existing address index's
+        # mirror in lockstep without synchronizing every individual write.
+        store.names_issued.add_(1)
+    else:
+        store.names_issued.fill_(name)
     if hasattr(store, '_record_names_issued'):
         store._record_names_issued(name)
     return name

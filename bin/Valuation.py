@@ -279,17 +279,18 @@ def open_bank(bank, point, capacity, field=None):
 
 def exchange(bank, point, bodily, requested, surprise, storable, closed, resident_limit):
     points, affect, stamps, resident, completed = bank[:5]
-    available = (stamps > 0) & (stamps <= completed[:, None])
+    available = (stamps > 0) & (stamps <= completed[:, None]) & ~resident
     distance = (points.float()-point[:, None].float()).square().sum(-1)
     rows = torch.arange(len(point), device=point.device)
     index = torch.where(available, distance, float('inf')).argmin(1)
     hit = requested & available.any(1)
     source = torch.where(hit, stamps[rows, index], -requested.long())
     slots = torch.arange(stamps.size(1), device=point.device)
-    fresh = hit & ~resident[rows, index]
+    # The lane archive advances through completed events independently of
+    # shared MTM row matching. Eviction only vacates an event seat.
     full = resident.long().sum(1) >= resident_limit
     victim = resident.long().argmax(1)
-    drop = fresh & full
+    drop = hit & full
     evicted = torch.where(drop, stamps[rows, victim], 0)
     resident = resident & ~(drop[:, None] & (victim[:, None] == slots))
     resident = resident | (hit[:, None] & (index[:, None] == slots))
@@ -302,7 +303,7 @@ def exchange(bank, point, bodily, requested, surprise, storable, closed, residen
     updated = (torch.where(write[:, :, None], point.detach()[:, None], points),
                torch.where(write, bodily[:, None], affect),
                torch.where(write, completed[:, None]+1, stamps), resident, completed)
-    return (*updated, *bank[5:]), points[rows, index], hit, torch.where(fresh, affect[rows, index], 0.), reason, source, evicted
+    return (*updated, *bank[5:]), points[rows, index], hit, torch.where(hit, affect[rows, index], 0.), reason, source, evicted
 
 
 def advance_bank(bank, finish, hard, closing=None, *, active):

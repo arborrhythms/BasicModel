@@ -105,6 +105,9 @@ class BirthRows(torch.nn.Module):
             self._replace(rows, rows, witnesses.detach().to(self.values), False)
 
     def remap(self, source, rows, take, *, reset=False):
+        # Source and destination may straddle the host/device boundary.
+        rows = rows.to(self.slots.device)
+        take = take.to(source.slots.device)
         # Gather before recycling slots, including self-compaction.
         if len(source.values) == 1:
             if reset:
@@ -115,7 +118,8 @@ class BirthRows(torch.nn.Module):
             return
         slots = source.slots.index_select(0, take)
         live = slots.nonzero().flatten()
-        self._replace(rows, rows[live], source.values.index_select(0, slots[live]), reset)
+        values = source.values.index_select(0, slots[live]).to(self.values.device)
+        self._replace(rows, rows[live.to(rows.device)], values, reset)
 
     def _replace(self, rows, written, values, reset):
         if reset:
@@ -190,7 +194,8 @@ def settle_birth(store, rows, *, used, cost=None, rebate=None):
             outcome_cost = store.episodic_ucs.index_select(0, rows)[:, 2]
             target = torch.where(outcome_cost != 0, cost + .9 * outcome_cost, target)
         step = session if session.active else LocalTrainingStep(session.lr)
-        teach(step, critic, critic.names.index('store'), state, target, active)
+        device = critic.bias.device
+        teach(step, critic, critic.names.index('store'), state.to(device), target.to(device), active.to(device))
         if step is not session:
             step.publish_offline()
         store.ltm_settled.index_fill_(0, rows, True)

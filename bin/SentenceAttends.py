@@ -1469,21 +1469,19 @@ class Attends:
         s.automatic_recall = automatic
         cache = s.owner.mtm.idea_cache
         collecting = cache is not None and cache.open and cache.requests is not None and 'recall' in enabled_tree
-        if automatic:
-            s.ltm_has_entries = True
-        elif 'recall' in enabled_tree or (getattr(control, 'soft_open_alpha', 0.0) > 0.0 and self.model.training):
+        if 'recall' in enabled_tree or (getattr(control, 'soft_open_alpha', 0.0) > 0.0 and self.model.training):
             from MemoryCache import stage_recall
             ltm = self.model.ltm
             held_names, s.recall_bank, memory = stage_recall(
                 ltm, self.model.symbolSpace.ltm_store, s.owner, s.codebook_w, len(self.present))
             resident = memory[1][0]
-            s.ltm_has_entries = s.recall_bank[-1].any()
+            s.ltm_has_entries = True if automatic or collecting else s.recall_bank[-1].any()
             s.mtm_has_entries = resident.any()
             recall_trace = self.model.symbolSpace.ltm_store.episodic_ucs[:resident.size(0), 2].detach().clone()
             memory = (*memory, torch.zeros_like(memory[1]))
         if collecting:
             from MemoryCache import submit
-            memory = (*(memory or ()), *cache.requests)
+            memory = (*memory, *cache.requests)
         valences = getattr(self.model, '_turn_valence', None)
         if valences is not None:
             valences = valences.to(self.present.device)
@@ -2210,12 +2208,10 @@ class Attends:
                     retrieved, recalled, residency = cognition.commit_recall(candidate, reading_ltm)
                     recalled_cost, spent = recall_cost(recall_trace, recall_row, recalled, memory[2])
                     memory = (*residency, spent, *memory[3:])
-                    failures = failures + (reading_ltm & ~recalled).long()
+                    if not automatic:
+                        failures = failures + (reading_ltm & ~recalled).long()
                 if automatic:
                     from SensoryField import surprise_remember_gate
-                    reading_ltm = (tree == names.index('recall')) & active
-                    if compact and control_mode == 'no-recall':
-                        reading_ltm = torch.zeros_like(active)
                     surprise = surprise_remember_gate(ascent[5].values.detach().amax(2),
                                                       carry.expected, 0., active & (step > 0))
                     root = ParseFrontier.at(stm)
@@ -2223,9 +2219,14 @@ class Attends:
                     if getattr(control, '_typed_orders', False):
                         admissible = admissible & admissible_clause(ParseFrontier.clause(stm, root=root),
                                                             stm[ParseFrontier.BLOCK_ENDS])
-                    archive, retrieved, recalled, remembered, reason, source_event, evicted = exchange(
-                        archive, retrieved, bodily, reading_ltm, surprise, cognition.storable(s.native_roles),
-                        (root < 0) | admissible, resident_limit)
+                    # The automatic event archive stores the live cue, never
+                    # a retrieved row. A shared MTM hit takes precedence.
+                    archive, event, hit, remembered, reason, source_event, evicted = exchange(
+                        archive, cognition.points_at()[:, 0], bodily, reading_ltm & ~recalled, surprise,
+                        cognition.storable(s.native_roles), (root < 0) | admissible, resident_limit)
+                    retrieved = torch.where(recalled[:, None], retrieved, event)
+                    remembered = torch.where(recalled, -recalled_cost, remembered)
+                    recalled = recalled | hit
                     failures = failures + (reading_ltm & ~recalled).long()
                 if collecting:
                     cue, _ = inputs.state.unpack_point(inputs.state.points_at()[:, 0])
@@ -2370,11 +2371,12 @@ class Attends:
                     tree == names.index('extend'), tree == names.index('imagine'))
                 command = command._replace(query=query, active=command.active | query.second)
             if stm is not None:
+                options = {} if frontier is None else dict(frontier=frontier)
+                if keep_sentence or (compact and automatic):
+                    options['completed_sentence'] = (recalled & (source_event > 0) & (source_event == archive[4]),
+                                                     archive[5] if keep_sentence else None)
                 command = GraphPump.concentrate(command, cognition, stm, node, pushing, leaf,
-                                                refreshing, tau, recalled, retrieved, active, frontier=frontier,
-                                                completed_sentence=(recalled & (source_event == archive[4]),
-                                                                    archive[5] if keep_sentence else None)
-                                                if keep_sentence or (compact and automatic) else None)
+                                                refreshing, tau, recalled, retrieved, active, **options)
             if compact and s.basic_ops:
                 from CompactSTM import LATTICE, descend_pair
                 from OrderContract import rule_id
