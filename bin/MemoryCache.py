@@ -34,14 +34,14 @@ _DERIVED = {'auxiliary', '_resident_counter', '_partial', '_request_boundaries',
 _STATE = ('activity_config', 'ltm_window', '_has_trees', 'unresolved_trees')
 
 
-def search_host(store, cues, boundaries):
+def search_host(store, cues, boundaries, edges=None):
     """Rank on the host with the same order and constituent rules as a tick."""
     from Memory import memory_candidates
     n = len(store)
     if not n or not len(cues):
         return (), ()
     valid = torch.ones(n, dtype=torch.bool, device='cpu')
-    bank = (store._slot_sq_norm[:n], store.slots[:n], None, store.refresh_parents(),
+    bank = (store._slot_sq_norm[:n], store.slots[:n], None, store.refresh_parents(edges),
             None, boundaries, None, valid)
     scores = memory_candidates(cues, bank, (store.weight[:n], ~valid))[0]
     rank = scores.argsort(descending=True, stable=True)[:, :GATHERED]
@@ -247,6 +247,7 @@ class IdeaCache:
             self.requests = self._buffer
         store._requests.clear()
         self.priming.clear()
+        self._snapshot = None
         self._bind(store)
         self.open = True
         try:
@@ -261,7 +262,53 @@ class IdeaCache:
         else:
             self._publish(durable)
         finally:
+            self._snapshot = None
             self.open = False
+
+    def _outputs(self):
+        store = self.store
+        columns = {k: getattr(store, k)[:len(store)] for k in (*store.columns, 'weight', '_slot_sq_norm')}
+        columns['issued'] = store.names_issued
+        if self.requests is not None:
+            columns.update(zip(('cues', 'valid', 'overflow'), self.requests))
+            columns['bounds'] = store._request_boundaries
+            parts = store.parts
+            columns.update(refs_edges=parts.refs, kinds_edges=parts.ref_kinds, marked_edges=parts.transition)
+        for i, (_, weights, pulled) in enumerate(self.priming):
+            columns['weight'+str(i)] = weights
+            columns['pulled'+str(i)] = pulled
+        return columns
+
+    @staticmethod
+    def _signature(columns):
+        # A deferred close can still append a row or change a single column.
+        return {k: (x.untyped_storage()._cdata, x.storage_offset(), x.shape, x.stride(), x._version)
+                for k, x in columns.items() if not x.is_inference()}
+
+    def stage_break(self, packet):
+        """Only accepted packets make their immutable host snapshot available."""
+        columns = self._outputs()
+        signature = self._signature(columns)
+
+        def accept(values):
+            self._snapshot = signature, dict(zip(columns, values))
+
+        if any(x.numel() for x in columns.values()):
+            packet.report_tensors(list(columns.values()), accept)
+
+    def _readback(self):
+        from BrickBreak import pack, unpack
+        columns = self._outputs()
+        current = self._signature(columns)
+        signature, saved = self._snapshot or ({}, {})
+        # Writes deferred beyond validation must supersede earlier snapshots.
+        late = {k: x for k, x in columns.items() if k not in current or current[k] != signature.get(k)}
+        if late and self.store.slots.device.type != 'cpu':
+            slab, layout = pack(late.values())
+            saved.update(zip(late, unpack(slab.cpu(), layout)))
+        else:
+            saved.update(late)
+        return saved
 
     def _close(self, durable):
         store = self.store
@@ -307,7 +354,14 @@ class IdeaCache:
     @torch.no_grad()
     def _publish(self, durable):
         store = self.store
-        names = store._occupied_names()[2]
+        host = self._readback()
+        names = host['row_names'].tolist()
+        store._record_names_issued(int(host['issued']))
+        if not store.row_names.is_inference():
+            by_name = {}
+            for seat, name in enumerate(names):
+                by_name.setdefault(name, seat)
+            store._name_cache = (store.row_names, store.row_names._version, names, by_name)
         gone = set(self._held) - set(names)
         self._close(durable)
         if gone:
@@ -325,14 +379,14 @@ class IdeaCache:
         if names:
             at = durable.row_names.new_tensor(seats)
             for name in store.columns:
-                getattr(durable, name).index_copy_(0, at, getattr(store, name)[:len(names)].cpu())
+                getattr(durable, name).index_copy_(0, at, host[name])
             if hasattr(store, 'ltm_settled'):
                 durable.ltm_choose_witness.remap(store.ltm_choose_witness, at, torch.arange(len(at), device=at.device))
             durable._write_count(end)
             durable._has_trees = store._has_trees
             durable.rebuild_after_publication()
-            durable.weight.index_copy_(0, at, store.weight[:len(names)].cpu())
-            durable._slot_sq_norm.index_copy_(0, at, store._slot_sq_norm[:len(names)].cpu())
+            durable.weight.index_copy_(0, at, host['weight'])
+            durable._slot_sq_norm.index_copy_(0, at, host['_slot_sq_norm'])
             durable._slot_sq_norm_stamp = durable._slots_stamp() if store._slot_sq_norm_current() else None
         # Resolve events by name only after new seats have durable addresses.
         # Rejected bricks must never copy trial events onto durable rows.
@@ -341,11 +395,12 @@ class IdeaCache:
         metadata = self._metadata(durable) if self._partial or self.priming else {}
         touched = set()
         durable.break_number.add_(1)
-        for held, weights, pulled in self.priming:
+        for i, (held, _, _) in enumerate(self.priming):
+            weights, pulled = host['weight'+str(i)], host['pulled'+str(i)]
             # Resolve names after compaction. Only accepted bricks publish evidence.
             locations = [durable.index_of_row(name) for name in held]
             valid = [i for i, seat in enumerate(locations) if seat is not None]
-            durable.weight[[locations[i] for i in valid]] = weights.cpu()[valid]
+            durable.weight[[locations[i] for i in valid]] = weights[valid]
             pulled_seats = [locations[i] for i, selected in enumerate(pulled.tolist()) if selected and locations[i] is not None]
             if pulled_seats and hasattr(durable, 'ltm_settled'):
                 from IdentityCredit import settle_birth
@@ -358,12 +413,14 @@ class IdeaCache:
         self.priming.clear()
         dropped = cue_count = 0
         best = further = ()
+        edges = None
         if self.requests is not None:
-            values, valid, overflow = self.requests
-            cues = values.cpu()[valid.cpu()].flip(0)
-            cue_count, dropped = len(cues), int(overflow)
+            from Memory import OCCURRENCE
+            edges = host['refs_edges'], ~host['marked_edges'] & (host['kinds_edges'] == OCCURRENCE).all(1)
+            cues = host['cues'][host['valid']].flip(0)
+            cue_count, dropped = len(cues), int(host['overflow'])
             if cue_count:
-                best, further = search_host(durable, cues, store._request_boundaries.cpu())
+                best, further = search_host(durable, cues, host['bounds'], edges)
             self.requests = None
         direct = self._answer(durable, requests) if self._partial else ()
         held = [row for _, row in sorted((v[3], r) for r, v in metadata.items() if v[3])]
@@ -382,7 +439,7 @@ class IdeaCache:
             order = (len(seats) - 1 - activity.flip(0).argsort(descending=True, stable=True))
             order = order[times[order].argsort(descending=True, stable=True)]
             rest = store.row_names.new_tensor(seats)[order]
-            selected = self._select(durable, wanted, rest, priority, pins)
+            selected = self._select(durable, wanted, rest, priority, pins, edges)
         else:
             selected = list(range(len(durable)))
         admitted = set(selected)
@@ -422,7 +479,7 @@ class IdeaCache:
             found.extend(search(durable))
         return tuple(dict.fromkeys(found))
 
-    def _select(self, durable, wanted, rest=None, priority=(), pins=None):
+    def _select(self, durable, wanted, rest=None, priority=(), pins=None, edges=None):
         """The rows to hold: all of LTM if it fits with room for a brick's
         writes; otherwise what MTM refers to, what was asked for, and then the
         most active and newest, each with the ideas it is made of."""
@@ -453,10 +510,9 @@ class IdeaCache:
             for i, links in enumerate(durable.tree_links[:count].tolist()):
                 if links[0] > 0:
                     members[durable.row_name(i)] = list(links[LEFT:RIGHT+1])
-        for (kind, part), (other, whole) in parts.reference_pairs(
-                [row for row in parts.indices().tolist() if row not in parts.transition_rows()]).values():
-            if kind == other == OCCURRENCE:
-                members.setdefault(whole, []).append(part)
+        refs, live = parts.occurrence_masked_rows() if edges is None else edges
+        for part, whole in refs.cpu()[live.cpu()].tolist():
+            members.setdefault(whole, []).append(part)
         referents = durable._occupied_referents()[2]
         chosen = set()
         # Best answers and their dependencies can use the write reserve.
@@ -504,19 +560,24 @@ class IdeaCache:
     def _fill(self, rows, pins=()):
         durable, store = self._model().ltm, self.store
         rows = list(rows)
-        store.pinned.zero_()
-        if pins:
-            store.pinned[:len(rows)].copy_(store.pinned.new_tensor([r in pins for r in rows]))
         at = durable.row_names.new_tensor(rows)
-        for name in store.columns:
-            getattr(store, name)[:len(at)].copy_(getattr(durable, name).index_select(0, at))
+        keys = (*store.columns, 'weight', '_slot_sq_norm')
+        source = [getattr(durable, key).index_select(0, at) for key in keys]
+        dest = [getattr(store, key)[:len(at)] for key in keys]
+        source.append(durable.row_names.new_tensor([r in pins for r in rows], dtype=torch.bool))
+        dest.append(store.pinned[:len(at)])
+        store.pinned.zero_()
+        if len(at) and store.slots.device.type != 'cpu':
+            from BrickBreak import pack, unpack, publish
+            slab, layout = pack(source)
+            publish(dest, unpack(slab.to(store.slots.device), layout))
+        else:
+            for out, value in zip(dest, source):
+                out.copy_(value)
         if hasattr(store, 'ltm_settled'):
             store.ltm_choose_witness.remap(durable.ltm_choose_witness, torch.arange(len(at), device=at.device), at, reset=True)
         store._write_count(len(at))
         store.rebuild_after_publication()
-        # Squared norms and priming follow the copied rows.
-        store.weight[:len(at)].copy_(durable.weight.index_select(0, at))
-        store._slot_sq_norm[:len(at)].copy_(durable._slot_sq_norm.index_select(0, at))
         store._slot_sq_norm_stamp = store._slots_stamp() if durable._slot_sq_norm_current() else None
         self._stamp = _version(durable)
 

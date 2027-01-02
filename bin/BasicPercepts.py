@@ -2263,8 +2263,7 @@ class BasicPercepts(nn.Module):
             return None
         self.runs[row] = run
         from WordIdentity import base_atoms
-        for atom in base_atoms(run):
-            identity._atom(atom)
+        identity._admit_atoms(tuple(dict.fromkeys(base_atoms(run))))
         if admit_part and text_of(run) not in identity.added:
             identity.admit_part(run)
         return run

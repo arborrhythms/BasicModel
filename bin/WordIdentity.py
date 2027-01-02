@@ -857,7 +857,10 @@ class WordIdentity(nn.Module):
                         if own not in self.words[holder]] if len(text) > 1 else []
             for holder in carriers:
                 self.words[holder] = self.words[holder] + (own,)
-            if witnesses is None:
+            # A counted form already has a chart address. Seat it and
+            # its atoms together using the same indexed writer as nominations.
+            chart = witnesses is not None or (form_row is not None and hasattr(self.store, 'write_fixed_forms'))
+            if not chart:
                 self._admit_atoms(self.words[raw])
                 row = self.store.insert(self.WORD_PREFIX + raw, init_vector=self._storage_code(self.form(raw)))
             else:
@@ -872,7 +875,7 @@ class WordIdentity(nn.Module):
                 self.store.radix_trie.insert(raw, row)
             # The forms that hold the new one carry its part: their rows are
             # written again, and the basic percepts follow.
-            if witnesses is None:
+            if not chart:
                 self._write_forms(carriers + [raw])
             if carriers:
                 self.revision += 1

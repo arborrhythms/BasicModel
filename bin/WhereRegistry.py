@@ -179,6 +179,24 @@ class WhereRegistry:
             self.distance_maps = tuple(maps)
             return result
 
+    def reconstruction_maps(self, device):
+        maps = self.distance_maps
+        if torch.is_grad_enabled() or torch.compiler.is_compiling() or not maps:
+            return maps
+        from torch.utils._python_dispatch import _get_current_dispatch_mode
+        mode = _get_current_dispatch_mode()
+        if mode is not None and not getattr(mode, 'observes_transfers', False):
+            return maps
+        columns = [x for pair in maps if pair is not None for x in pair]
+        if all(x.device == device for x in columns) or any(x.is_inference() for x in columns):
+            return maps
+        key = (device, id(maps), tuple((id(x), x._version) for x in columns))
+        entry = self.__dict__.get('_map_copy')
+        if entry is None or entry[0] != key:
+            copy = tuple(None if pair is None else tuple(x.to(device) for x in pair) for pair in maps)
+            entry = self._map_copy = (key, copy)
+        return entry[1]
+
     def point_band(self, addresses, *, audit=None):
         """The single-corner ``POINT_WIRES`` rows at registry ``addresses``;
         an address below zero makes no location claim and reads nothing."""
@@ -193,7 +211,8 @@ class WhereRegistry:
                 grid = grid.to(addresses.device, non_blocking=True)
             else:
                 from torch.utils._python_dispatch import _get_current_dispatch_mode
-                if _get_current_dispatch_mode() is not None or grid.is_inference():
+                mode = _get_current_dispatch_mode()
+                if (mode is not None and not getattr(mode, 'observes_transfers', False)) or grid.is_inference():
                     grid = grid.to(addresses.device, non_blocking=True)
                 else:
                     key = (id(grid), grid._version, addresses.device, grid.dtype)

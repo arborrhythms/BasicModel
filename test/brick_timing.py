@@ -1,6 +1,8 @@
 """Optional buffered timing trace for the native scan benchmark on macOS."""
 import ctypes
 import json
+import os
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -14,13 +16,24 @@ from torch.utils._python_dispatch import TorchDispatchMode
 
 class Transfers(TorchDispatchMode):
     """Logical main-thread ATen transfers, excluding shared DLPack views."""
+    observes_transfers = True
+
     def __init__(self):
         super().__init__()
+        self.sites = {} if os.getenv('BASICMODEL_TRANSFER_SITES') == '1' else None
         self.take()
 
     def add(self, source, target, size):
         if source == target or not size:
             return
+        if self.sites is not None and 'cpu' in (source, target):
+            frame = sys._getframe(1)
+            while frame and '/bin/' not in frame.f_code.co_filename:
+                frame = frame.f_back
+            if frame:
+                key = f'{source} {Path(frame.f_code.co_filename).name}:{frame.f_lineno} {frame.f_code.co_name}'
+                n, total = self.sites.get(key, (0, 0))
+                self.sites[key] = n + 1, total + size
         if source == 'cpu':
             self.counts['uploads'] += 1
             self.counts['upload_bytes'] += size
@@ -30,6 +43,10 @@ class Transfers(TorchDispatchMode):
 
     def take(self):
         old = getattr(self, 'counts', None)
+        if self.sites is not None:
+            if old is not None:
+                old['sites'] = self.sites
+            self.sites = {}
         self.counts = dict(uploads=0, upload_bytes=0, readbacks=0, readback_bytes=0)
         return old
 

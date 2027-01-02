@@ -826,7 +826,9 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     tiled = bool(getattr(model, 'rounds_per_commit', 0) or getattr(model, 'no_backprop', False))
     restrict = tiled and not torch.compiler.is_compiling() and not torch.is_grad_enabled()
     q = where_match(wires, grid, registry.axes, float(TheXMLConfig.get('architecture.reconstructionWhereSharpness')),
-                    distance_maps=getattr(registry, 'distance_maps', None),
+                    distance_maps=(registry.reconstruction_maps(grid.device)
+                                   if hasattr(registry, 'reconstruction_maps')
+                                   else getattr(registry, 'distance_maps', None)),
                     tiled=tiled, text_range=(t0, t1) if restrict else None)
     if not restrict:
         nearest = q.argmax(-1)
@@ -910,16 +912,11 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
         values = (presence * w.gather(-1, choice[..., None])[..., 0] if P else presence) * q.gather(-1, place[..., None])[..., 0]
         values = values[..., None] * (ids_at >= 0)
         at = (place[..., None] + position).reshape(B, -1)
-        strength = values.new_zeros(B, width).scatter_reduce(1, at, values.reshape(B, -1), 'amax', include_self=True)
-        best = values.reshape(B, -1) == strength.gather(1, at)
-        live = best & (values.reshape(B, -1) > 0)
-        selected = torch.zeros(B, width, dtype=torch.long, device=value.device).scatter(
-            1, torch.where(live, at, width - 1), torch.where(live, ids_at.reshape(B, -1).clamp_min(0), 0))
-        if said is not None:
-            # Each byte of a said percept is its byte's row, at full strength.
-            strength = strength.scatter_reduce(1, said_at, said_in.to(strength), 'amax', include_self=True)
-            selected = selected.scatter(1, torch.where(said_in, said_at, width - 1),
-                                        torch.where(said_in, rows_of[said_bytes].clamp_min(0), selected.gather(1, torch.full_like(said_at, width - 1))))
+        from BrickBreak import decode
+        selected, strength = decode(ids_at.reshape(B, -1), values.reshape(B, -1), at, width,
+                                    said_at if said is not None else None,
+                                    said_in if said is not None else None,
+                                    rows_of[said_bytes] if said is not None else None)
         positions = index_range(width + 1, value.device, start=1)
         emitted_end = torch.where((strength > 0).any(0), positions, 0).amax().clamp_min(1)
         # The buffer holds the sentence's extent, so that a percept not put

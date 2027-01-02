@@ -11871,108 +11871,113 @@ class BasicModel(BaseModel):
         memory = self._what_memory()
         count = len(questions)
         answers = []
-        for b, current in enumerate(questions):
-            produced = self._what_row(produced_all, b, count)
-            conceptual_input = self._what_row(conceptual_all, b, count)
-            selected = selected_thought_rows.get(b)
-            if selected is not None:
-                # ``resolveAnswer`` has already executed this completed
-                # grammatical question through the ordinary thought owner.
-                # A legacy LTMSlot would be a second controller/trace on the
-                # same row (and the owner correctly rejects that mixture).
-                # Keep the answer/output handoff explicit in the public
-                # result, but leave the selected episode as the one record of
-                # the question and its actual work/evidence.
-                answers.append(WhatAnswer(
-                    question=current, what=produced, available=True,
-                    provenance="model", source_where=current.where,
-                    grammar_trace=({
-                        "operation": "selected_thought",
-                        "signature": selected.evidence.get("query_signature"),
-                        "support_true": selected.evidence["support_true"],
-                        "support_false": selected.evidence["support_false"],
-                        "work": selected.work.spent,
-                        "incomplete": selected.evidence.get("incomplete", ()),
-                    },),
-                    ltm_slot=None, execution=execution))
-                continue
-            if memory is not None and memory.thought_state(b=b) is not None:
-                # The ordinary controller already owns this row's history.
-                # A declarative presentation is retained by the closing, not as
-                # a legacy input/output parity slot or a new thought episode.
-                answers.append(WhatAnswer(
-                    question=current, what=produced, available=True,
-                    provenance="model", source_where=current.where,
-                    grammar_trace=(), ltm_slot=None, execution=execution))
-                continue
-            # Rows already at parity with nothing pending are SETTLED at
-            # iteration >= 1 (spec 6.2): their answer stands and no further
-            # slot is appended for them.
-            if (int(iteration) > 0 and memory is not None
-                    and memory.what_at_parity(b=b)
-                    and (self.__dict__.get("_what_pending") or {}).get(b) is None):
-                answers.append(WhatAnswer(
-                    question=current, what=produced, available=True,
-                    provenance="model", source_where=current.where,
-                    grammar_trace=(), ltm_slot=None, execution=execution))
-                continue
-            # The output half records the response the head actually made.
-            # It must not silently substitute the input-side symbol state or
-            # the desired Data target when the two differ.
-            conceptual_output = produced
-            self._what_current_row = b
-            slot = self.choose_what_slot(
-                current,
-                conceptual_input=conceptual_input,
-                conceptual_output=conceptual_output,
-                produced=produced,
-                iteration=iteration,
-                closure_pressure=closure_pressure,
-            )
-            if slot is None:
-                # Deferred again without a new opening (the active question
-                # is already open in LTM): nothing to append this iteration.
-                answers.append(WhatAnswer(
-                    question=current, what=None, available=False,
-                    provenance="model", reason="answer deferred for thinking",
-                    grammar_trace=({"operation": "what_defer",
-                                    "iteration": int(iteration),
-                                    "closure_pressure": float(closure_pressure)},),
-                    ltm_slot=None, execution=execution))
-                continue
-            if not isinstance(slot, LTMSlot):
-                raise TypeError("choose_what_slot must return an LTMSlot")
-            trace = ({
-                "operation": f"what_{slot.operation.value}",
-                "temporal": current.context_values(),
-                "ltm": detailed_context[b],
-                "iteration": int(iteration),
-                "closure_pressure": float(closure_pressure),
-            },)
-            if slot.operation is WhatSlotOperation.OPEN:
-                answer = WhatAnswer(
-                    question=current, what=None, available=False,
-                    provenance="model", reason="answer deferred for thinking",
-                    grammar_trace=trace, ltm_slot=slot,
-                    execution=execution)
-            else:
-                answer = WhatAnswer(
-                    question=current, what=produced, available=True,
-                    provenance="model", source_where=current.where,
-                    grammar_trace=trace, ltm_slot=slot,
-                    execution=execution)
-            complete = self._compose_completed_rows()
-            completed = complete is None or bool(complete[b])
-            if record and memory is not None and completed:
-                stored = memory.append_what_slot(slot, b=b)
-                answer = WhatAnswer(
-                    question=answer.question, what=answer.what,
-                    available=answer.available,
-                    provenance=answer.provenance,
-                    source_where=answer.source_where, reason=answer.reason,
-                    grammar_trace=answer.grammar_trace,
-                    ltm_slot=stored, execution=answer.execution)
-            answers.append(answer)
+        completion = self._compose_completed_rows() if record and memory is not None else None
+        if torch.is_tensor(completion):
+            completion = completion.detach().bool().tolist()
+        from contextlib import nullcontext
+        batch_checks = (memory.answer_batch_checks() if record and memory is not None
+                        and torch.is_tensor(produced_all) and produced_all.device.type == 'mps' else nullcontext())
+        with batch_checks as checks:
+            for b, current in enumerate(questions):
+                produced = self._what_row(produced_all, b, count)
+                conceptual_input = self._what_row(conceptual_all, b, count)
+                selected = selected_thought_rows.get(b)
+                if selected is not None:
+                    # ``resolveAnswer`` has already executed this completed
+                    # grammatical question through the ordinary thought owner.
+                    # A legacy LTMSlot would be a second controller/trace on the
+                    # same row (and the owner correctly rejects that mixture).
+                    # Keep the answer/output handoff explicit in the public
+                    # result, but leave the selected episode as the one record of
+                    # the question and its actual work/evidence.
+                    answers.append(WhatAnswer(
+                        question=current, what=produced, available=True,
+                        provenance="model", source_where=current.where,
+                        grammar_trace=({
+                            "operation": "selected_thought",
+                            "signature": selected.evidence.get("query_signature"),
+                            "support_true": selected.evidence["support_true"],
+                            "support_false": selected.evidence["support_false"],
+                            "work": selected.work.spent,
+                            "incomplete": selected.evidence.get("incomplete", ()),
+                        },),
+                        ltm_slot=None, execution=execution))
+                    continue
+                if memory is not None and memory.thought_state(b=b) is not None:
+                    # The ordinary controller already owns this row's history.
+                    # A declarative presentation is retained by the closing, not as
+                    # a legacy input/output parity slot or a new thought episode.
+                    answers.append(WhatAnswer(
+                        question=current, what=produced, available=True,
+                        provenance="model", source_where=current.where,
+                        grammar_trace=(), ltm_slot=None, execution=execution))
+                    continue
+                # Rows already at parity with nothing pending are SETTLED at
+                # iteration >= 1 (spec 6.2): their answer stands and no further
+                # slot is appended for them.
+                if (int(iteration) > 0 and memory is not None
+                        and memory.what_at_parity(b=b)
+                        and (self.__dict__.get("_what_pending") or {}).get(b) is None):
+                    answers.append(WhatAnswer(
+                        question=current, what=produced, available=True,
+                        provenance="model", source_where=current.where,
+                        grammar_trace=(), ltm_slot=None, execution=execution))
+                    continue
+                # The output half records the response the head actually made.
+                # It must not silently substitute the input-side symbol state or
+                # the desired Data target when the two differ.
+                conceptual_output = produced
+                self._what_current_row = b
+                slot = self.choose_what_slot(
+                    current,
+                    conceptual_input=conceptual_input,
+                    conceptual_output=conceptual_output,
+                    produced=produced,
+                    iteration=iteration,
+                    closure_pressure=closure_pressure,
+                )
+                if slot is None:
+                    # Deferred again without a new opening (the active question
+                    # is already open in LTM): nothing to append this iteration.
+                    answers.append(WhatAnswer(
+                        question=current, what=None, available=False,
+                        provenance="model", reason="answer deferred for thinking",
+                        grammar_trace=({"operation": "what_defer",
+                                        "iteration": int(iteration),
+                                        "closure_pressure": float(closure_pressure)},),
+                        ltm_slot=None, execution=execution))
+                    continue
+                if not isinstance(slot, LTMSlot):
+                    raise TypeError("choose_what_slot must return an LTMSlot")
+                trace = ({
+                    "operation": f"what_{slot.operation.value}",
+                    "temporal": current.context_values(),
+                    "ltm": detailed_context[b],
+                    "iteration": int(iteration),
+                    "closure_pressure": float(closure_pressure),
+                },)
+                if slot.operation is WhatSlotOperation.OPEN:
+                    answer = WhatAnswer(
+                        question=current, what=None, available=False,
+                        provenance="model", reason="answer deferred for thinking",
+                        grammar_trace=trace, ltm_slot=slot,
+                        execution=execution)
+                else:
+                    answer = WhatAnswer(
+                        question=current, what=produced, available=True,
+                        provenance="model", source_where=current.where,
+                        grammar_trace=trace, ltm_slot=slot,
+                        execution=execution)
+                if record and memory is not None and (completion is None or completion[b]):
+                    stored = memory.append_what_slot(slot, b=b, checks=checks)
+                    answer = WhatAnswer(
+                        question=answer.question, what=answer.what,
+                        available=answer.available,
+                        provenance=answer.provenance,
+                        source_where=answer.source_where, reason=answer.reason,
+                        grammar_trace=answer.grammar_trace,
+                        ltm_slot=stored, execution=answer.execution)
+                answers.append(answer)
         construction = getattr(self, "_last_answer_construction", None)
         texts = tuple(getattr(construction, "texts", ()) or ())
         if len(texts) == len(answers):
@@ -17947,8 +17952,11 @@ class BasicModel(BaseModel):
                     consumed_cursor = ds.cursor_state() if hasattr(ds, 'cursor_state') else None
                     final_hard_eos = [brick.hard_eos_after(b, completed[b]) for b in range(B_eff)]
                     self.flush_word_buffers()
-                    self.dispatch_sentence_soft_reset(final_hard_eos)
-                    self.dispatch_per_row_reset(final_hard_eos)
+                    # Document callbacks retain their order. The shared
+                    # sentence tree sees one mask for both kinds of ending.
+                    with self.stm.boundary_rows():
+                        self.dispatch_sentence_soft_reset(final_hard_eos)
+                        self.dispatch_per_row_reset(final_hard_eos)
                     self.dispatch_soft_reset()
                     self.post_tick_compact()
                     step += B_step

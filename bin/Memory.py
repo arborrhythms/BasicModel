@@ -1387,7 +1387,17 @@ class ParseFrontier:
         # incoming edge and is already in held, including shared children.
         # No surviving root in that lane can keep one of them alive.
         lanes = gate.reshape(-1, 1).bool()
-        result = ParseFrontier._initialize_nodes(state, lanes & ParseFrontier.held(state))
+        selected = lanes & ParseFrontier.held(state)
+        if not torch.compiler.is_compiling() and selected.device.type == 'mps':
+            from BrickBreak import lanes as reset
+            indices = [i for i in range(len(state)) if i not in ParseFrontier._ROW_FIELDS]
+            fills = [-2 if i == ParseFrontier.SCOPE else -int(i in ParseFrontier._MINUS) for i in indices]
+            updates = reset([state[i] for i in indices], selected, fills)
+            result = list(state)
+            for i, value in zip(indices, updates):
+                result[i] = value
+        else:
+            result = ParseFrontier._initialize_nodes(state, selected)
         return ParseFrontier.with_roots(result, ParseFrontier.vine(state).masked_fill(lanes, -1))
 
 
@@ -2689,7 +2699,7 @@ class Memory(MemoryStore, nn.Module):
             row_order = source._order_at(row)
             return self._append_point(source.slots[row], pair, reference, episode, surprise, None, order=row_order)
 
-        def refresh_parents(self):
+        def refresh_parents(self, edges=None):
             """Resolve stable occurrence names to current seats after writes or compaction."""
             n = len(self)
             parents = [-1] * n
@@ -2703,12 +2713,13 @@ class Memory(MemoryStore, nn.Module):
                                 if child in names:
                                     parents[names[child]] = head
                 parts = self.parts
-                transitions = parts.transition_rows()
-                links = [i for i in parts.indices().tolist() if i not in transitions]
-                for (kind, part), (other, whole) in parts.reference_pairs(links).values():
-                    if kind == other == OCCURRENCE and part in names and whole in names:
-                        parents[names[part]] = names[whole]
-            self.parent_r[:n].copy_(self.parent_r.new_tensor(parents))
+                from BrickBreak import parents as resolve_parents
+                refs, live = parts.occurrence_masked_rows() if edges is None else edges
+                base = self.parent_r.new_tensor(parents)
+                result = resolve_parents(self.row_names[:n], refs.to(base.device), live.to(base.device), base)
+                self.parent_r[:n].copy_(result)
+            else:
+                self.parent_r[:n].fill_(-1)
             return self.parent_r[:n]
 
         def _slots_stamp(self):
@@ -3631,6 +3642,9 @@ class Memory(MemoryStore, nn.Module):
                 # out of :meth:`parts`, :meth:`wholes` and :meth:`rows_referencing`.
                 self.transition[row] = True
             return row
+
+        def occurrence_masked_rows(self):
+            return self.refs, ~self.transition & (self.ref_kinds == OCCURRENCE).all(1)
 
         def transition_rows(self):
             """The handles of the transitions recorded by ``add_transition``."""
@@ -5089,7 +5103,25 @@ class ShortTermMemory(Memory, Layer):
     thought_m0_stores = thought_idea_stores
     thought_m1_stores = thought_relation_stores
 
+    @contextmanager
+    def boundary_rows(self):
+        """Coalesce per-space scratch resets once all boundary callbacks finish."""
+        if '_boundary_rows' in self.__dict__:
+            yield
+            return
+        rows = self.__dict__['_boundary_rows'] = set()
+        try:
+            yield
+        finally:
+            del self.__dict__['_boundary_rows']
+            if rows:
+                self.clear(sorted(rows), hard=False)
+
     def clear(self, b=None, *, hard=True):
+        rows = self.__dict__.get('_boundary_rows')
+        if rows is not None and not hard:
+            rows.update(range(self._active_batch) if b is None else b if isinstance(b, list) else [b])
+            return
         if hard and hasattr(self, 'strata'):
             self.strata.clear(b)
         if hard:

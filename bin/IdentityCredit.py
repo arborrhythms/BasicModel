@@ -107,7 +107,6 @@ class BirthRows(torch.nn.Module):
     def remap(self, source, rows, take, *, reset=False):
         # Source and destination may straddle the host/device boundary.
         rows = rows.to(self.slots.device)
-        take = take.to(source.slots.device)
         # Gather before recycling slots, including self-compaction.
         if len(source.values) == 1:
             if reset:
@@ -116,7 +115,7 @@ class BirthRows(torch.nn.Module):
             else:
                 self.slots.index_fill_(0, rows, 0)
             return
-        slots = source.slots.index_select(0, take)
+        slots = source.slots.index_select(0, take.to(source.slots.device))
         live = slots.nonzero().flatten()
         values = source.values.index_select(0, slots[live]).to(self.values.device)
         self._replace(rows, rows[live.to(rows.device)], values, reset)

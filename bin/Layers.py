@@ -14236,30 +14236,36 @@ class WhatInteractionMemory(LevelledThoughtHistory):
     # -- value snapshots ----------------------------------------------------
 
     @staticmethod
-    def _detach_what_value(value):
+    def _detach_what_value(value, checks=None):
         """Detach an interaction snapshot from the live autograd graph."""
         if value is None:
             return None
         if isinstance(value, ConceptualMeaning):
             return value.detached()
         if isinstance(value, WhatQuestion):
-            return replace(value, prompt=WhatInteractionMemory._detach_what_value(value.prompt))
+            return replace(value, prompt=WhatInteractionMemory._detach_what_value(value.prompt, checks))
         if torch.is_tensor(value):
-            if not bool(torch.isfinite(value).all()):
-                raise FloatingPointError(
-                    "WhatInteractionMemory.append_what_slot: response contains "
-                    "NaN/Inf; refusing to store corrupt LTM state")
+            from BreakPacket import current
+            packet = current()
+            message = ("WhatInteractionMemory.append_what_slot: response contains "
+                       "NaN/Inf; refusing to store corrupt LTM state")
+            if getattr(packet, 'mlx_scan', None) is not None and not packet._was_read:
+                packet.require(torch.isfinite(value).all(), message, FloatingPointError)
+            elif checks is not None:
+                checks.append(value.detach())
+            elif not bool(torch.isfinite(value).all()):
+                raise FloatingPointError(message)
             return value.detach().clone()
         materialize = getattr(value, "materialize", None)
         if callable(materialize):
-            return WhatInteractionMemory._detach_what_value(materialize())
+            return WhatInteractionMemory._detach_what_value(materialize(), checks)
         if isinstance(value, tuple):
-            return tuple(WhatInteractionMemory._detach_what_value(v) for v in value)
+            return tuple(WhatInteractionMemory._detach_what_value(v, checks) for v in value)
         if isinstance(value, list):
-            return [WhatInteractionMemory._detach_what_value(v) for v in value]
+            return [WhatInteractionMemory._detach_what_value(v, checks) for v in value]
         if isinstance(value, dict):
             return {
-                k: WhatInteractionMemory._detach_what_value(v)
+                k: WhatInteractionMemory._detach_what_value(v, checks)
                 for k, v in value.items()
             }
         return value
@@ -14338,7 +14344,23 @@ class WhatInteractionMemory(LevelledThoughtHistory):
 
     # -- the slot API ---------------------------------------------------------
 
-    def append_what_slot(self, slot, b=0):
+    @contextmanager
+    def answer_batch_checks(self):
+        """Validate post-packet snapshots together before returning the batch."""
+        from BrickBreak import finite
+        checks = []
+        before = self._what_slots.copy(), self._what_closure_pressure.copy()
+        try:
+            yield checks
+            for device in {x.device for x in checks}:
+                if not bool(finite([x for x in checks if x.device == device])):
+                    raise FloatingPointError("WhatInteractionMemory.append_what_slot: response contains "
+                                             "NaN/Inf; refusing to store corrupt LTM state")
+        except BaseException:
+            self._what_slots, self._what_closure_pressure = before
+            raise
+
+    def append_what_slot(self, slot, b=0, *, checks=None):
         """Append one interaction and enforce LIFO/parity invariants.
 
         A complete slot has no stack effect, an input-only slot pushes, and
@@ -14370,7 +14392,8 @@ class WhatInteractionMemory(LevelledThoughtHistory):
                 slot.question.context_values()
                 if slot.question is not None else None),
         },)
-        snapshot = self._detach_what_value
+        def snapshot(value):
+            return self._detach_what_value(value, checks)
         stored = LTMSlot(
             input=snapshot(slot.input),
             output=snapshot(slot.output),
@@ -14383,6 +14406,15 @@ class WhatInteractionMemory(LevelledThoughtHistory):
         candidate = self._trim_balanced_what_prefix(
             current + [stored], self.capacity)
         open_after = self._what_open_indices(candidate)
+        from BreakPacket import current as active_packet
+        packet = active_packet()
+        if getattr(packet, 'mlx_scan', None) is not None and not packet._was_read:
+            def snapshot():
+                old = self._what_slots[bi], self._what_closure_pressure[bi]
+                def restore():
+                    self._what_slots[bi], self._what_closure_pressure[bi] = old
+                return restore
+            packet.on_rejection((self, bi), snapshot)
         self._what_slots[bi] = collections.deque(candidate)
         self._what_closure_pressure[bi] = (
             float(slot.closure_pressure) if open_after else 0.0)

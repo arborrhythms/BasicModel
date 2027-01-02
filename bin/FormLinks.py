@@ -405,9 +405,9 @@ class OpeningIndex:
     def __init__(self, table, part_rows, delimiters):
         self.delimiters = delimiters.detach().to("cpu", copy=True)
         self.capacity, self.longest, self.threshold = table.capacity, table.longest, table.threshold
-        self.pair_keys, self.pair_rows, self.count, self.parts = (
-            x.detach().to('cpu', copy=True)
-            for x in (table.pair_keys, table.pair_rows, table.count, part_rows))
+        from BrickBreak import pack, unpack
+        slab, layout = pack((table.pair_keys, table.pair_rows, table.count, part_rows))
+        self.pair_keys, self.pair_rows, self.count, self.parts = unpack(slab.cpu(), layout)
 
     @classmethod
     def snapshot(cls, ps, whole_space):

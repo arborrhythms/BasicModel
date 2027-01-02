@@ -11184,6 +11184,7 @@ class PartSpace(Space):
         """Publish word and part seats at reset for forms that reached the threshold."""
         table = self.form_links
         identity = getattr(self.percept_store, 'identity', None)
+        hot = self.__dict__.pop('_accepted_form_roots', [])
         last_tensor = self.__dict__.pop('_last_brick_unit_tensor', None)
         cleared_streams = self.__dict__.pop('_cleared_brick_streams', None) or set()
         if table is None or identity is None or getattr(self, "_online_learning_frozen", False):
@@ -11209,6 +11210,11 @@ class PartSpace(Space):
             table.count.index_add_(0, roots, packet[:, -1].to(table.count))
             for raw in publish:
                 del counts[raw]
+        if hot:
+            known = torch.cat(hot)
+            table._raise(known)
+            roots = torch.cat((roots.long(), known)) if publish else known
+        if publish or hot:
             table.recentre_rows(roots)
         promoted_updates = {}
         due = (table.count >= table.threshold) & (self.form_word_rows < 0)
@@ -11868,9 +11874,10 @@ class PartSpace(Space):
         if admit:
             ps.observe_forms(lengths, unit_bytes)
             if not torch.compiler.is_compiling():
+                ps._form_batches[-1]._observed_roots = form_rows.detach().reshape(-1)
                 self._last_brick_unit_tensor = (
                     batch, W, width,
-                    torch.cat((lengths[:, None], unit_bytes), 1).detach(),
+                    ps._form_batches[-1],
                 )
         self.subspace.whereEncoding.p = 0
         self.subspace.set_event(word_event)
@@ -15575,6 +15582,8 @@ class ConceptualSpace(Space):
             for held in state:
                 if batch is None:
                     held.zero_()
+                elif isinstance(batch, int):
+                    held[:, batch].zero_()
                 else:
                     rows = torch.as_tensor(batch, device=held.device)
                     rows = rows[:held.shape[1]] if rows.dtype == torch.bool else rows
@@ -15586,6 +15595,8 @@ class ConceptualSpace(Space):
                 continue
             if batch is None:
                 held.zero_()
+            elif isinstance(batch, int):
+                held[:, batch].zero_()
             else:
                 rows = torch.as_tensor(batch, device=held.device)
                 rows = rows[:held.shape[1]] if rows.dtype == torch.bool else rows
