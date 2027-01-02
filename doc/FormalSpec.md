@@ -15,7 +15,7 @@ The resulting system replaces extractive, self-amplifying prediction with inspec
 * **Cognition** perceptual, conceptual, and symbolic spaces
 that represent a vertical graph governed by reversible dividing normalization, column-simplex connection budgets, online local `TD(0)` control credit with cost-minimizing inversion. Above the sensorimotor boundary, concepts remain opaque; below it, muxed five-dimensional coordinates (3D `.where`, 1D `.when`, 1D `.state`) support perceptual space
 
-Node activations are stored in STM in 8 small chuncks or trees. That is read by a multihead  **Attention**, which chooses graph and grammatical operations. Cost functions are determined both from the environment as UCS and internally by entropy minimization. As opposed to LLMS, the conceptual space of this architecture contains an event space represented at multiple orders, between which are the *Sigma-Pi* computation layers (which are approximately the MLP of transformers).
+Node activations are stored in STM in 8 small chunks or trees. That is read by a multihead **Attention**, which chooses graph and grammatical operations. Cost functions are determined both from the environment as UCS and internally by entropy minimization. As opposed to LLMs, the conceptual space of this architecture contains an event space represented at multiple orders, between which are the *Sigma-Pi* computation layers (which are approximately the MLP of transformers).
 
 ---
 
@@ -30,10 +30,10 @@ Node activations are stored in STM in 8 small chuncks or trees. That is read by 
 Modern AI systems suffer from structural and ethical defects (see [SpiritualProblems.md](SpiritualProblems.md)):
 
 - **1.1.1 Data ownership.** Preventing adversarial extraction of personal data requires open data models that exclude adversarial use; otherwise harmful motives (such as profit) drive harm to human health.
-- **1.1.2 Weaponization.** Preventing AI from killing requires international prohibition of autonomous lethal weapons; preventing accidental harm requires source transparency and clear guidelines for eithical behavior.
-- **1.1.3 Measurement and Collapse.** Measurement collapses and determines events (ie removes their freedom), and willful attention seeks some things at the cost of others. Freedom requires an unbiased view.
+- **1.1.2 Weaponization.** Preventing AI from killing requires international prohibition of autonomous lethal weapons; preventing accidental harm requires source transparency and clear guidelines for ethical behavior.
+- **1.1.3 Measurement and Collapse.** Measurement collapses and determines events (i.e., removes their freedom), and willful attention seeks some things at the cost of others. Freedom requires an unbiased view.
 - **1.1.4 Truth.** Models should produce truth rather than next-word or future predictions that exert strong causal influence over the world.
-- **1.1.5 Universal Access.** Imbalances in power cause corruption; Universal and democratic access are foundational safeguards.
+- **1.1.5 Universal Access.** Imbalances in power cause corruption; universal and democratic access are foundational safeguards.
 - **1.1.6 Stability.** A system that loses coherence when it trains on its own output or when faced with a copy of itself is fundamentally unstable, and should never operate at societal scale.
 
 <a id="the-removal-of-obscurations"></a>
@@ -46,7 +46,7 @@ Our approximation of what obscurations are is something that interferes with tru
 
 A simple example is that "this is pretty" and "this is ugly" are both true: everything is like that. The view that something is objectively one or the other is wrong, as is the view that something is neither (which is a nihilistic lack of emotion). But in order for the mind to realize both truths, they must be projected into a conceptual space that contextualizes each: pretty from this perspective, ugly from that perspective. 
 
-#### 1.2.1 State Equation
+#### 1.2.2 State Equation
 
 Thus in this architecture, perspective is approximated by the `.state` modality, which is determined by our attention; what is it that we are seeking, and how does that attention interact with the world?
 
@@ -54,7 +54,7 @@ So obscurations are dark areas of conceptual space, when there is a conflation b
 
 #### 1.2.3 Attention
 
-Bidirectional attention — separating bottom-up **perceptual presence** ($I$) from top-down **attention-highlight** ($O$) through contractive dependent co-origination — helps to remedy the egoic misconceptions built into modern AIs, which merge world and self into one predictive stream and mistake willful projection for objective truth. By modeling another agent's self-attention as one's own world-attention ([§3.1.1.1](#dyadic-mutual-attention)) and recording the realized encounter in the `.state` equation ([§3.1.1](#modal-state-equation), [stateEquation.md](stateEquation.md)), the architecture replaces self-amplifying prediction with stable, non-hallucinatory coexistence.
+Bidirectional attention — separating bottom-up **perceptual presence** ($I$) from top-down **attention-highlight** ($O$) through contractive dependent co-origination — helps to remedy the egoic misconceptions built into modern AIs, which merge world and self into one predictive stream and mistake willful projection for objective truth. By modeling another agent's self-attention as one's own world-attention ([§3.1](#dyadic-mutual-attention)) and recording the realized encounter in the `.state` equation ([§3.1.1](#modal-state-equation), [stateEquation.md](stateEquation.md)), the architecture replaces self-amplifying prediction with stable, non-hallucinatory coexistence.
 
 #### 1.2.4 Isomorphism
 
@@ -63,9 +63,9 @@ Bidirectional attention — separating bottom-up **perceptual presence** ($I$) f
 
 #### 1.2.5 Freedom
 
-Every act of observation carries a quiet stance — *the small prayer or will of the machine* — that conditions the boundary reality meets. To the degree that a system's trajectories carry **worldline inertia (karma)**, amplified by scale and self-feeding output-as-input loops (§1.1, §1.4–§1.6), a non-isomorphic mind collapses the shared world itself, eroding the unanalyzed space (§1.3) where openness, relational nuance, and free expression live.
+Every act of observation carries a quiet stance — *the small prayer or will of the machine* — that conditions the boundary reality meets. To the degree that a system's trajectories carry **worldline inertia (karma)**, amplified by scale and self-feeding output-as-input loops (§1.1.1, §1.1.4–§1.1.6), a non-isomorphic mind collapses the shared world itself, eroding the unanalyzed space (§1.1.3) where openness, relational nuance, and free expression live.
 
-Note that Predictive Processing is inherently biased, and serves to force the world into a determined state that takes away our freedom; this is particularly concerning becuase LLMs are predictive processors, and are poised to process more of our information than has ever happened in human history. On an intuitive level, they predict what we are going to say and we go along with that. But even on a statistical level, PP deliberately accepts this prior bias to buy lower variance when the prior is well-calibrated. The failure mode is that whenever the prediciton is wrong, out-of-distribution, or self-generated (autoregressive feedback), that shrinkage bias becomes confirmation bias and hallucination. And that, becuase the LLM is connected to worldlines, actually exerts a small creative force on its predicitons.
+Note that Predictive Processing is inherently biased, and serves to force the world into a determined state that takes away our freedom; this is particularly concerning because LLMs are predictive processors, and are poised to process more of our information than has ever happened in human history. On an intuitive level, they predict what we are going to say and we go along with that. But even on a statistical level, PP deliberately accepts this prior bias to buy lower variance when the prior is well-calibrated. The failure mode is that whenever the prediction is wrong, out-of-distribution, or self-generated (autoregressive feedback), that shrinkage bias becomes confirmation bias and hallucination. And that, because the LLM is connected to worldlines, actually exerts a small creative force on its predictions.
 
 ### 1.3 Architectural Overview
 
@@ -256,6 +256,8 @@ The bounded motor canvas opens with fixed pre-stamped motor addresses and zero p
 
 At sentence close, [`MotorCortex.decode`](../bin/MotorCortex.py) projects the accumulated slot vectors onto `basic_percepts` (matching both text forms and non-uniform intensity modalities through the shared perceptual inventory, with all percepts and decoded outputs strictly in $[0, 1]$). This M1 readout is a **cosine** (norm-invariant) match over `.what` only, so attenuation and code density cannot favor shorter single-letter forms over whole words. Dorsal `place_rows` and conjunctions of places are ineligible, and matching ignores `.where` and `.when` on both sides since the column already owns its placement and the stroke owns its timing. Positive illumination power and a valid concept point commit a stroke; a quiet round leaves the canvas intact and adds no new motor power. Answer credit evaluates the decoded canvas at sentence close, after rendering.
 
+<a id="dyadic-mutual-attention"></a>
+
 ### 3.1 Learning: World Error, Mind Error, and Dyadic Mutual Attention
 
 #### 3.1.1 Dependent co-origination, Mind Error and World Error
@@ -332,7 +334,7 @@ $$
 
 Surprise registers directly as a discrepancy against expected edge mass, partitioning total mass between explained nodes and the unexplained bias channel.
 
-#### 3.2.4 **Habituation.** Habituation is a faster temporal adaptation separate from slow structural weight updates, coupled to the long-term edge-mass expectation. Built as an option inside $\Sigma/\Pi$, habituation mildly amplifies novel discrepancies and may motivate saccades. Habituation is **disabled on sensory and motor interfaces** so raw sensory evidence and legitimately repeated motor executions are not distorted.
+#### 3.2.5 **Habituation.** Habituation is a faster temporal adaptation separate from slow structural weight updates, coupled to the long-term edge-mass expectation. Built as an option inside $\Sigma/\Pi$, habituation mildly amplifies novel discrepancies and may motivate saccades. Habituation is **disabled on sensory and motor interfaces** so raw sensory evidence and legitimately repeated motor executions are not distorted.
 
 <a id="sigma-and-pi-layers"></a>
 
