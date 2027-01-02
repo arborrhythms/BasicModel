@@ -107,6 +107,7 @@ Standing rules:
 - [x] **Concept-opacity boundary audit (Alec, 2026-12-29; updated 2026-12-31; audited 2027-01-02).** Breaking opacity is permissible **only** where it is the exact inverse of creating that opacity (muxing `.what`/`.where`/`.when` at perceptual entry and demuxing at the perceptual/effector reconstruction boundary). Everywhere else must treat concept vectors as undivided wholes:
   - [x] Score complete frontier points and occurrence witnesses. Encode place cues at entry and use parse provenance for spatial roles. Reconstruct entry times in `EntryRead`.
   - [x] **Boundary mux/demux audit complete:** 5 exact-inverse boundary sites verified clean (`bin/EntryRead.py`, `bin/Models.py` `located_value`, `bin/PrependedSymbols.py`, `bin/SentenceStrata.py`, `bin/SentenceField.py`); 2 remaining `.when`-carry sites are on legacy `ParseFrontier`/`Comprehension` (`bin/Comprehension.py:334, 384`, `bin/Language.py:13174`), with zero concept slicing on the live `CompactSTM` / four-cortices path.
+- [ ] **Backward-inversion credit (retiring Q-learning).** Proposed in [2027-01-02-backward-inversion-credit.md](doc/plans/2027-01-02-backward-inversion-credit.md) (nothing built yet; staged after Codex integrates Host LTM).
 - **Deferred MTM activity modifiers (`remember` and `forget`, Alec, 2026-12-29).** Disabled across training and evaluation while `store` and `recall` are stabilized and credit-linked; revisit later as an optional MTM-only upweight/downweight dual once `store`/`recall` qualify.
 
 ### Done
