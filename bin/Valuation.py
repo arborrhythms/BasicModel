@@ -286,8 +286,8 @@ def exchange(bank, point, bodily, requested, surprise, storable, closed, residen
     hit = requested & available.any(1)
     source = torch.where(hit, stamps[rows, index], -requested.long())
     slots = torch.arange(stamps.size(1), device=point.device)
-    # Equal initial weights. Evict the first resident on a capacity tie,
-    # matching memory_candidates. Eviction only vacates a working seat.
+    # The lane archive advances through completed events independently of
+    # shared MTM row matching. Eviction only vacates an event seat.
     full = resident.long().sum(1) >= resident_limit
     victim = resident.long().argmax(1)
     drop = hit & full

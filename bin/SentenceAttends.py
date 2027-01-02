@@ -1467,19 +1467,21 @@ class Attends:
         ledger = getattr(self.model, 'valuation', None)
         automatic = ledger is not None and ledger.storage == 'automatic' and 'recall' in enabled_tree
         s.automatic_recall = automatic
-        if automatic:
-            s.ltm_has_entries = True
-        elif 'recall' in enabled_tree or (getattr(control, 'soft_open_alpha', 0.0) > 0.0 and self.model.training):
+        cache = s.owner.mtm.idea_cache
+        collecting = cache is not None and cache.open and cache.requests is not None and 'recall' in enabled_tree
+        if 'recall' in enabled_tree or (getattr(control, 'soft_open_alpha', 0.0) > 0.0 and self.model.training):
             from MemoryCache import stage_recall
             ltm = self.model.ltm
-            cache = s.owner.mtm.idea_cache
             held_names, s.recall_bank, memory = stage_recall(
                 ltm, self.model.symbolSpace.ltm_store, s.owner, s.codebook_w, len(self.present))
             resident = memory[1][0]
-            s.ltm_has_entries = s.recall_bank[-1].any()
+            s.ltm_has_entries = True if automatic or collecting else s.recall_bank[-1].any()
             s.mtm_has_entries = resident.any()
-            recall_trace = ltm.episodic_ucs[:resident.size(0), 2].detach().clone()
+            recall_trace = self.model.symbolSpace.ltm_store.episodic_ucs[:resident.size(0), 2].detach().clone()
             memory = (*memory, torch.zeros_like(memory[1]))
+        if collecting:
+            from MemoryCache import submit
+            memory = (*memory, *cache.requests)
         valences = getattr(self.model, '_turn_valence', None)
         if valences is not None:
             valences = valences.to(self.present.device)
@@ -2205,13 +2207,11 @@ class Attends:
                         reading_ltm = torch.zeros_like(active)
                     retrieved, recalled, residency = cognition.commit_recall(candidate, reading_ltm)
                     recalled_cost, spent = recall_cost(recall_trace, recall_row, recalled, memory[2])
-                    memory = (*residency, spent)
-                    failures = failures + (reading_ltm & ~recalled).long()
+                    memory = (*residency, spent, *memory[3:])
+                    if not automatic:
+                        failures = failures + (reading_ltm & ~recalled).long()
                 if automatic:
                     from SensoryField import surprise_remember_gate
-                    reading_ltm = (tree == names.index('recall')) & active
-                    if compact and control_mode == 'no-recall':
-                        reading_ltm = torch.zeros_like(active)
                     surprise = surprise_remember_gate(ascent[5].values.detach().amax(2),
                                                       carry.expected, 0., active & (step > 0))
                     root = ParseFrontier.at(stm)
@@ -2219,10 +2219,18 @@ class Attends:
                     if getattr(control, '_typed_orders', False):
                         admissible = admissible & admissible_clause(ParseFrontier.clause(stm, root=root),
                                                             stm[ParseFrontier.BLOCK_ENDS])
-                    archive, retrieved, recalled, remembered, reason, source_event, evicted = exchange(
-                        archive, retrieved, bodily, reading_ltm, surprise, cognition.storable(s.native_roles),
-                        (root < 0) | admissible, resident_limit)
+                    # The automatic event archive stores the live cue, never
+                    # a retrieved row. A shared MTM hit takes precedence.
+                    archive, event, hit, remembered, reason, source_event, evicted = exchange(
+                        archive, cognition.points_at()[:, 0], bodily, reading_ltm & ~recalled, surprise,
+                        cognition.storable(s.native_roles), (root < 0) | admissible, resident_limit)
+                    retrieved = torch.where(recalled[:, None], retrieved, event)
+                    remembered = torch.where(recalled, -recalled_cost, remembered)
+                    recalled = recalled | hit
                     failures = failures + (reading_ltm & ~recalled).long()
+                if collecting:
+                    cue, _ = inputs.state.unpack_point(inputs.state.points_at()[:, 0])
+                    memory = (*memory[:-3], *submit(memory[-3:], cue, reading_ltm))
                 surprise_threshold = float(getattr(self.model, 'surprise_remember_threshold', 1.0))
                 need_remember = (rem_carry is not None and (
                     ('store' in enabled_tree and (active_trees is None or names.index('store') in active_trees))
@@ -2363,11 +2371,12 @@ class Attends:
                     tree == names.index('extend'), tree == names.index('imagine'))
                 command = command._replace(query=query, active=command.active | query.second)
             if stm is not None:
+                options = {} if frontier is None else dict(frontier=frontier)
+                if keep_sentence or (compact and automatic):
+                    options['completed_sentence'] = (recalled & (source_event > 0) & (source_event == archive[4]),
+                                                     archive[5] if keep_sentence else None)
                 command = GraphPump.concentrate(command, cognition, stm, node, pushing, leaf,
-                                                refreshing, tau, recalled, retrieved, active, frontier=frontier,
-                                                completed_sentence=(recalled & (source_event == archive[4]),
-                                                                    archive[5] if keep_sentence else None)
-                                                if keep_sentence or (compact and automatic) else None)
+                                                refreshing, tau, recalled, retrieved, active, **options)
             if compact and s.basic_ops:
                 from CompactSTM import LATTICE, descend_pair
                 from OrderContract import rule_id
@@ -2654,7 +2663,9 @@ class Attends:
             # commit path publishes its trees. Keep their provenance compact.
             if final_rem_carry is not None and not getattr(self.model, '_drop_brick_ltm', False):
                 final_rem_carry = frontier.records(final_rem_carry, REM_TREE)
-        if final_memory is not None:
+        if collecting:
+            cache.requests = final_memory[-3:]
+        if s.recall_bank is not None:
             from MemoryCache import settle_recall
             settle_recall(ltm, cache, held_names, resident, final_memory[:2], spent=final_memory[2])
         # Each pump took one tick of the clock.
@@ -4458,7 +4469,7 @@ class Attends:
         """Expose raw commands for motor output and held readings otherwise."""
         return self._painted[:3] if self._motor_output and self._painted is not None else self._held
 
-    def _round_operator_map(self, width):
+    def _round_operator_map(self, width, columns=None):
         """Map compose-round action columns to operator names matching Proprioception.operator_slots."""
         control = getattr(getattr(self.model, 'attention', None), 'control', None)
         chooser = getattr(self.walk, 'chooser', None)
@@ -4467,7 +4478,7 @@ class Attends:
         if chooser is not None:
             names.extend(getattr(chooser, 'fragment_kinds', ()))
             if getattr(control, '_compose_binary_availability', None) is not None:
-                for col in getattr(chooser, '_rule_menu_columns', ()).tolist():
+                for col in (chooser._rule_menu_columns if columns is None else columns[0]).tolist():
                     names.append(rule_names[col] if 0 <= col < len(rule_names) else f'rule_{col}')
             push_cols = getattr(chooser, '_push_menu_column', None)
             first_push = len(names)
@@ -4477,7 +4488,7 @@ class Attends:
             tree_cols = getattr(chooser, '_tree_menu_columns', None)
             tree_ops = tuple(getattr(control, 'TREE_OPERATORS', ())) if control is not None else ()
             if tree_cols is not None and tree_cols.numel():
-                for idx, col in enumerate(tree_cols.tolist()):
+                for idx, col in enumerate((tree_cols if columns is None else columns[1]).tolist()):
                     if idx < len(tree_ops):
                         names.append(tree_ops[idx])
                     elif 0 <= col < len(rule_names):
@@ -4499,14 +4510,31 @@ class Attends:
             return
         history = rounds.history
         width = int(history.logits.shape[-1])
-        names, _, first_tree, first_rev, act_col, width = self._round_operator_map(width)
         stages = getattr(rounds, 'stages', None)
         columns = [history.action[:n], history.push[:n], history.rule[:n]]
         if stages is not None:
             columns += [stages.actions[:n, :, 2], stages.failed[:n, :, 2]]
-        block = torch.stack([column.to(dtype=torch.long) for column in columns]).detach().cpu().tolist()
+        block = torch.stack([column.to(dtype=torch.long) for column in columns]).detach()
+        from BreakPacket import current
+        packet = current()
+        chooser = getattr(self.walk, 'chooser', None)
+        if (getattr(packet, 'mlx_scan', None) is not None and not packet._was_read
+                and getattr(packet, 'mlx_page', None) is None and chooser is not None):
+            empty = block.new_empty(0)
+            menu = [getattr(chooser, name, empty) for name in ('_rule_menu_columns', '_tree_menu_columns')]
+            if all(torch.is_tensor(x) and x.device == block.device for x in menu):
+                def finish(fields):
+                    self._write_round_rows(fields[0].tolist(), self._round_operator_map(width, fields[1:]))
+                packet.report_tensors([block, *menu], finish)
+                return
+        self._write_round_rows(block.cpu().tolist(), self._round_operator_map(width))
+
+    @staticmethod
+    def _write_round_rows(block, mapping):
+        names, _, first_tree, first_rev, act_col, width = mapping
         actions, pushes, rules = block[:3]
-        motor_actions, motor_failed = block[3:] if stages is not None else (None, None)
+        n = len(actions)
+        motor_actions, motor_failed = block[3:] if len(block) > 3 else (None, None)
         sentence_id = DebugTrace.next_round_sentence()
         lanes = len(actions[0]) if actions else 0
         rows = []

@@ -470,7 +470,8 @@ def keep_output(model, path, present=None):
     result = AnswerConstruction(actual=stack('actual'), derivation=derivation,
         concepts=stack('concepts'), percepts=stack('percepts'), surface=stack('surface'),
         byte_amounts=stack('byte_amounts'),
-        trace=rows[0].trace, texts=tuple(value.texts[row] for row, value in enumerate(rows)),
+        trace=rows[0].trace, texts=(rows[0].texts if len(used) == 1 else
+                                  tuple(value.texts[row] for row, value in enumerate(rows))),
         answer_field=(select_fields(answer_fields, owners) if all(f is not None for f in answer_fields)
                       else None))
     model._kept_path_output = detached(result)

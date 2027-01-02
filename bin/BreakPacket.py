@@ -56,6 +56,16 @@ class _Delivery:
     publications: list = field(default_factory=list)
     host: torch.Tensor | None = None
     ready: object = None
+    blocks: list = field(default_factory=list)
+    rollback: tuple = ()
+
+    def tensor_reports(self):
+        from BrickBreak import unpack
+        data = self.payload if self.host is None else self.host
+        start = data.numel() - sum(size for size, _, _ in self.blocks)
+        for size, layout, publish in self.blocks:
+            publish(unpack(data[start:start+size], layout))
+            start += size
 
     def prefetch(self):
         """Order one asynchronous copy after the producer on its own stream."""
@@ -76,7 +86,10 @@ class _Delivery:
     def values(self):
         if self.ready is not None:
             self.ready.synchronize()
-        return (self.payload if self.host is None else self.host).tolist()
+        if self.host is None:
+            self.host = self.payload.cpu()
+        size = self.host.numel() - sum(size for size, _, _ in self.blocks)
+        return self.host[:size].tolist()
 
 
 class BreakPacket:
@@ -92,6 +105,7 @@ class BreakPacket:
         self._pending, self._flags, self._failed = [], [], None
         self._late, self._was_read = [], False
         self._reports = []
+        self._blocks = []
         self._identities = []
         self._rollback = {}
 
@@ -126,13 +140,26 @@ class BreakPacket:
         if owner not in self._rollback:
             self._rollback[owner] = snapshot()
 
-    def before_step(self):
+    def before_step(self, *, wait_for_answer=False):
         scope = getattr(self, '_training_scope', None)
         if scope is not None:
             self._training_scope = None
             scope.close()
-            if self._delivery is not None and getattr(self, 'mlx_page', None) is None:
+            if (self._delivery is not None and not wait_for_answer
+                    and getattr(self, 'mlx_page', None) is None):
                 self._delivery.prefetch()
+
+    def final_ids(self, ids):
+        """Read post-step answer ids with the sealed packet, leaving publication to drain."""
+        delivery = self._delivery
+        if delivery is None or delivery.host is not None or delivery.payload.device != ids.device:
+            return ids.cpu()
+        from BrickBreak import pack, unpack
+        slab, layout = pack([ids])
+        cut = delivery.payload.numel()
+        host = torch.cat((delivery.payload, slab)).cpu()
+        delivery.host = host[:cut]
+        return unpack(host[cut:], layout)[0]
 
     def after_checks(self, publish):
         """Keep reports and writes in program order on the model thread."""
@@ -146,7 +173,15 @@ class BreakPacket:
         if delivery is None:
             return
         self.reads += 1
-        self._decode(delivery, delivery.values(), abort=abort)
+        try:
+            self._decode(delivery, delivery.values(), abort=abort)
+        except BaseException:
+            for undo in reversed(delivery.rollback):
+                undo()
+            raise
+        if abort:
+            for undo in reversed(delivery.rollback):
+                undo()
         if not abort:
             for publish in delivery.publications:
                 publish()
@@ -169,7 +204,7 @@ class BreakPacket:
                 # What failed first may be why the brick could not go on.
                 try:
                     if not self._was_read:
-                        self.read()
+                        self.read(abort=True)
                 except Exception as recorded:
                     raise recorded from exc
                 raise
@@ -178,6 +213,7 @@ class BreakPacket:
                     self._queue_on_close = False
                     self._delivery = self._pack()
                     if self._delivery is not None:
+                        self._delivery.rollback = tuple(self._rollback.values())
                         self.enqueued += 1
                 else:
                     self.read()
@@ -192,6 +228,7 @@ class BreakPacket:
             self._transaction = None
             self._pending, self._flags, self._failed = [], [], None
             self._reports.clear()
+            self._blocks.clear()
             self._identities.clear()
             self.device = None
 
@@ -236,6 +273,15 @@ class BreakPacket:
         if keys.ndim != 2 or keys.dtype != torch.long:
             raise ValueError('expected integer rows of place keys')
         self._reports.append((keys.detach().to(self.device).flatten(), publish))
+
+    def report_tensors(self, columns, publish):
+        """Deliver typed columns through the same validated read as counts."""
+        if self._was_read or self.device is None:
+            raise RuntimeError('tensor reports require an unread brick packet')
+        if not columns or any(x.device.type != self.device.type or (
+                self.device.index is not None and x.device.index != self.device.index) for x in columns):
+            raise ValueError('tensor reports require columns on the packet device')
+        self._blocks.append((tuple(columns), publish))
 
     def report_counts(self, counts, publish):
         """Publish one integer count per stream alongside the checks at break."""
@@ -285,13 +331,13 @@ class BreakPacket:
             return torch.ones(self.streams, dtype=torch.bool, device=self.device)
         return (failed == 0).all(1)
 
-    def read(self):
+    def read(self, *, abort=False):
         """The one host read of the packet. Raises the first recorded failure."""
         self.drain()
         delivery = self._pack()
         if delivery is not None:
             self.reads += 1
-            self._decode(delivery, delivery.values())
+            self._decode(delivery, delivery.values(), abort=abort)
 
     def _pack(self):
         failed, flags = self._fold(), self._flags
@@ -304,13 +350,21 @@ class BreakPacket:
             parts.append(torch.stack([identity for identity, _ in identities]))
         reports, self._reports = self._reports, []
         parts.extend(counts for counts, _ in reports)
+        blocks = []
+        if self._blocks:
+            from BrickBreak import pack
+            for columns, publish in self._blocks:
+                slab, layout = pack(columns)
+                parts.append(slab)
+                blocks.append((slab.numel(), layout, publish))
+            self._blocks.clear()
         self._failed, self._flags, self._was_read = None, [], True
         if not parts:
             return
         return _Delivery(torch.cat(parts), self.streams, width,
                          [raises for _, raises in flags],
                          [decode for _, decode in identities],
-                         [(report.numel(), publish) for report, publish in reports])
+                         [(report.numel(), publish) for report, publish in reports], blocks=blocks)
 
     @staticmethod
     def _decode(delivery, values, *, abort=False):
@@ -332,6 +386,8 @@ class BreakPacket:
                 stop = offset + size
                 publish(values[offset:stop])
                 offset = stop
+            if delivery.blocks:
+                delivery.tensor_reports()
             return
         words = width // delivery.streams
         checks = {code: key for key, code in _codes.items()}

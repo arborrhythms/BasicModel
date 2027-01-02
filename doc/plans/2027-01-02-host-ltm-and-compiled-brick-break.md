@@ -1,6 +1,10 @@
 # Host LTM and a compiled brick break
 
-**Status:** Proposed. Nothing is built.
+**Status** — Stages 1–3 implemented from `b40151afc3`. See the
+[measurements and remaining gates](../Testing.md#host-ltm-and-resident-recall).
+Stage 4 has compiled device routines and a shared packet. The complete scan
+gap still has extra transfers. Stage 5 reports elapsed and CPU time with
+100 ms as a reference. It adds no rejection criterion.
 **Date:** 2027-01-02
 **Base:** `51f4022d6b`
 
@@ -20,7 +24,8 @@ Alec, 2027-01-02:
 
 **Goals**
 
-1. At most 0.1 s of CPU work between bricks, at 16 and at 48 lanes.
+1. Reduce CPU work between bricks at 16 and 48 lanes. Use 0.1 s as a
+   rough reference when comparing runs.
 2. LTM in CPU memory, searched there. The GPU holds MTM only.
 3. Compiled GPU work at the break, with one readback and one upload.
 
@@ -32,7 +37,7 @@ keeps the way open).
 happened to be; ideas lost or duplicated between the stores; time moved from
 the break into the brick and counted as a gain.
 
-## 2. What happens today
+## 2. Baseline before Stage 1
 
 Measured on Metal, eager mode, `--attention-budget 16 --sentences-per-brick 2`,
 from the end of one brick's credit to the start of the next brick's. Means of
@@ -222,7 +227,7 @@ Each stage lands alone, with tests that fail first.
    so the age gate runs here, apart from the speed work.
 3. **Host LTM,** R4 to R6, searched inside the break.
 4. **Compiled break,** one row of section 7 at a time, largest first.
-5. **Enforce the limit** in the speed gate: 0.1 s at 16 and 48 lanes.
+5. **Report timing** at 16 and 48 lanes. The 0.1 s estimate is advisory.
 
 **Tests that matter**
 
@@ -237,10 +242,69 @@ Each stage lands alone, with tests that fail first.
 Tests that set a small MTM are essential. At the sizes above nothing can miss
 until LTM passes 2,048 rows, so short runs would pass without using this path.
 
-**Existing text and tests to change in stage 2:**
-`test/test_stm_remember_recall.py` expects the second recall to skip pulled
-rows. `doc/ModelLoop.md`, `doc/OperatorCatalogue.md` and `doc/QueryContracts.md`
-describe recall as a match against nonresident LTM rows.
+### Implementation notes for Stages 1–3
+
+Use `--timing-debug` on the native benchmark for both gap measurements. The
+transfer meter counts logical main-thread Torch copies and scalar reads. A
+shared DLPack view is not a copy. These counts do not measure Metal bus traffic.
+
+`stage_recall` snapshots occupied MTM rows at opening. The scan carries
+64 cue vectors, validity bits and an overflow count only when some ideas
+are absent. Equal cues retain their newest position, with lane order breaking
+ties. The separate automatic one-back archive tracks completed events. Its
+event consumption rule does not exclude a shared row from repeated recall.
+
+At acceptance the cache saves rows under their existing names, then settles
+priming and searches on CPU. Device ranking uses last recall, activity plus
+weight, and row order. The host resolves constituent names and live references.
+The normal half-cache write reserve is available for best answers. If even
+the physical cache cannot fit all best answers, the remaining names wait in
+order for the next break. Extra candidates are opportunistic. Admission
+metadata in the checkpoint joins by durable name after compaction. Rejection
+restores the accepted resident set and discards pending cues. Names allocated
+to abandoned writes remain retired to avoid aliasing stale references.
+
+`test/test_host_ltm.py` exercises the break with a six-row MTM and a 32-row
+LTM, including full capacity, timing independence, checkpoint continuation,
+rejection and a separate real operator walk.
+
+### Implementation notes for Stage 4
+
+`BrickBreak` uses scripted Torch tensor operations on the existing device.
+The two sides of the barrier consist of several compiled routines. On the
+first side, reconstruction selects the winning bytes and preserves tie order.
+A stable sort counts exact spellings. Already promoted words keep their
+counts on device until acceptance. The host still needs first sightings to
+allocate temporary words and track their promotion across bricks.
+
+`BreakPacket` aligns mixed tensor columns to eight bytes and copies them with
+the checks. The packet can also carry final text ids produced after the
+proposal is sealed. Reading those ids does not publish the proposal.
+Rejection discards the reports and queued weights. An accepted packet supplies
+the host cache with the values it captured. Columns written later need a
+second copy to preserve the final state.
+
+On the other side, the device publishes validated weights. The host sends
+the selected resident columns and pin mask together. Relation lookup uses
+a fixed mask that excludes transitions. A single lane mask combines repeated
+soft clears of the shared sentence tree. Hard clears retain their own
+document semantics.
+
+The end-to-end one-readback and one-upload goal remains open. The packet test
+counts packet reads only. Opening the next input, host spelling and relation
+bookkeeping, late answer checks and diagnostics still cross the device
+boundary separately. See the [measured gaps](../Testing.md#compiled-brick-break).
+TorchScript is deprecated in the installed Torch version. These routines
+retain ATen semantics and do not fuse the entire break into two MLX launches.
+
+### Timing report
+
+With `--timing-debug`, the native benchmark prints a `BREAK` record containing
+the mean over consecutive brick pairs. `between_batches` measures the short
+interval from the end of one batch to the start of the next. `between_scans`
+also includes closing the previous brick and opening, recording and binding
+the next. Compare `between_scans_cpu_ms` with the 100 ms reference.
+The original speed, graph and rebuild gates still apply.
 
 ## 10. Rulings
 

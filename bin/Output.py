@@ -109,6 +109,35 @@ def concluded_meanings(meaning, *, perception_owner=None, row=0):
         for reference, value in values)
 
 
+def _decode_text(ids):
+    return tuple(bytes(row).rstrip(b'\0').decode('utf8', 'replace') for row in ids.tolist())
+
+
+class _AnswerBytes:
+    """A single final text receipt shared by detached copies of an answer."""
+    def __init__(self, ids, packet):
+        self.ids = ids
+        self.copies = []
+        packet.report_tensors([ids], self.finish)
+
+    def finish(self, fields):
+        texts = _decode_text(fields[0])
+        for ref in self.copies:
+            output = ref()
+            if output is not None:
+                object.__setattr__(output, 'texts', texts)
+        self.copies.clear()
+
+    def __len__(self):
+        return len(self.ids)
+
+    def __getitem__(self, row):
+        # Only mixed-source reports consumed before the barrier need this.
+        if not hasattr(self, '_early'):
+            self._early = _decode_text(self.ids.cpu())
+        return self._early[row]
+
+
 def single_output(model, derivation, field):
     """Render one output field through the perceptual decoder.
 
@@ -122,8 +151,18 @@ def single_output(model, derivation, field):
     surface = realized.materialize()
     activity = realized._radix_activity
     amounts = activity.amounts
-    texts = tuple(bytes(row).rstrip(b'\0').decode('utf8', 'replace')
-                  for row in surface[:, 0].detach().long().cpu().tolist())
+    from BreakPacket import current
+    packet = current()
+    ids = surface[:, 0].detach()
+    if (getattr(packet, 'mlx_scan', None) is not None and getattr(packet, 'mlx_page', None) is None
+            and not packet._was_read and packet._queue_on_close):
+        texts = _AnswerBytes(ids.byte(), packet)
+    else:
+        queued = getattr(getattr(model, 'environment', None), 'packet', None)
+        if getattr(queued, 'mlx_scan', None) is not None and getattr(queued, 'mlx_page', None) is None:
+            texts = _decode_text(queued.final_ids(ids.byte()))
+        else:
+            texts = _decode_text(ids.long().cpu())
     return AnswerConstruction(actual=surface, derivation=derivation, byte_amounts=amounts,
         # No walk names concepts: the one output is the field's own reversal.
         concepts=surface.new_zeros(len(surface), 0, 1, dtype=torch.float32),
@@ -482,4 +521,8 @@ class AnswerConstruction:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "trace", tuple(self.trace))
-        object.__setattr__(self, "texts", tuple(self.texts))
+        if isinstance(self.texts, _AnswerBytes):
+            from weakref import ref
+            self.texts.copies.append(ref(self))
+        else:
+            object.__setattr__(self, "texts", tuple(self.texts))

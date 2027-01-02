@@ -361,17 +361,19 @@ def lexical_candidates(owner,root,*,limit,chunk_size=256,retain_bytes=True):
         chunks+=1
     valid=selected>=0
     codes=owner.similarity_codebook.lookup_rows(selected.clamp_min(0),streams=True).detach()
-    codes=owner.interpret.lexical_atoms(selected,codes)
+    if rows:
+        codes=owner.interpret.lexical_atoms(selected,codes)
     codes=torch.where(valid[...,None],codes,0.)
     weights=torch.ones_like(best) if heat is None else heat.gather(1,selected.clamp_min(0))
     weights=torch.where(valid,weights,0.)
+    selected_rows = selected.cpu().tolist() if rows else [[-1] * limit for _ in range(B)]
     surfaces=[[owner.word_surface_for_row(row) if row>=0 else None for row in batch]
-              for batch in selected.cpu().tolist()]
+              for batch in selected_rows]
     from WordSurfaces import stage
     byte,byte_valid,present,support=stage(surfaces,owner.word_surface_capacity,
         device=root.device,eos=True,retain_bytes=retain_bytes)
     report=dict(vocabulary=len(rows),chunks=chunks,chunk_size=chunk_size,limit=limit,
-                rows=selected.cpu().tolist())
+                rows=selected_rows)
     bank = PrimedSymbols(selected,codes,weights,torch.zeros_like(valid),byte,byte_valid,
                          meaning_start=width,surface_present=present,primitive_support=support)
     # Diagnostics follow retrieval; supplied forms never enter its score or

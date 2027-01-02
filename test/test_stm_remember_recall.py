@@ -294,26 +294,26 @@ def test_remember_returns_containing_relation_r():
     assert hit.all() and best.tolist() == [2, 2]
 
 
-def test_remember_queries_mtm_first_then_pulls_nonresident_ltm():
+def test_repeated_recall_returns_best_mtm_match():
     points = torch.eye(3)
     bank = working_bank(points, 2)
     memory = torch.tensor([[1., .5, 10.]]), torch.tensor([[True, True, False]])
     yes, no = torch.tensor([True]), torch.tensor([False])
-    # recall() content-matches only non-resident LTM rows without modifying weight.
+    # A previous hit does not exclude the best match.
     state = focused(points[0:1])
     point, hit, memory = state.recall(bank, memory, yes)
     state = state.advance(state.symbols, point[:, None], hit)
     assert hit.all()
-    torch.testing.assert_close(state.unpack_point(state.focus[:, 0, 0])[0], points[[2]])
-    assert memory[1].tolist() == [[True, False, True]]
+    torch.testing.assert_close(state.unpack_point(state.focus[:, 0, 0])[0], points[[0]])
+    assert memory[1].tolist() == [[True, True, False]]
     torch.testing.assert_close(memory[0], torch.tensor([[1., .5, 10.]]))
     assert state.recency()[0] == 1.
-    # Second recall skips already-resident MTM rows (0 and 2), evicts lowest-weight row 0 (1.0 < 10.0), and pulls row 1.
+    # The same cue still returns the same row.
     point, hit, memory = state.recall(bank, memory, yes)
     state = state.advance(state.symbols, point[:, None], hit)
     assert hit.all()
-    torch.testing.assert_close(state.unpack_point(state.focus[:, 0, 0])[0], points[[1]])
-    assert memory[1].tolist() == [[False, True, True]]
+    torch.testing.assert_close(state.unpack_point(state.focus[:, 0, 0])[0], points[[0]])
+    assert memory[1].tolist() == [[True, True, False]]
     torch.testing.assert_close(memory[0], torch.tensor([[1., .5, 10.]]))
 
 

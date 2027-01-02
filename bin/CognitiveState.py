@@ -235,7 +235,7 @@ class CognitiveState(NamedTuple):
             symbols=torch.where(active[:, None, None], extension, self.symbols))
 
     def prepare_recall(self, bank, memory, *, with_row=False):
-        """Compute the nonresident candidate from the same state as the chooser."""
+        """Compute the resident candidate from the same state as the chooser."""
         from Memory import memory_candidates, infer_order
         cue, _ = self.unpack_point(self.points_at()[:, 0])
         _, _, _, weight, resident, proposed, row, available = memory_candidates(cue.detach(), bank, memory)

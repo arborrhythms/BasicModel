@@ -1715,17 +1715,25 @@ class LocalLearningSession(LocalTrainingStep):
                 if isinstance(layer, Ports):
                     layer.adopt(updates, self.model.candidate_shrink)
         self.stage_frames(updates)
-        checks = [value.isfinite().all() for value in updates.values() if value.is_floating_point()]
+        native = (getattr(packet, 'mlx_scan', None) is not None
+                  and getattr(packet, 'mlx_page', None) is None and packet.device is not None)
+        if native:
+            import BrickBreak
+            BrickBreak.stage(self.model, packet)
+        checks = [value for value in updates.values() if value.is_floating_point()]
         if loss is not None:
-            checks.append(loss.isfinite().all())
+            checks.append(loss)
         if checks:
-            valid = torch.stack(checks).all()
+            valid = BrickBreak.finite(checks) if native else torch.stack([x.isfinite().all() for x in checks]).all()
             if packet is not None and packet.device is not None:
                 packet.require(valid, 'non-finite local proposal', FloatingPointError)
             elif not bool(valid):
                 raise FloatingPointError('non-finite local proposal')
         if packet is not None:
-            packet.before_step()
+            if native and getattr(self.model, 'answer_synthesis', False):
+                packet.before_step(wait_for_answer=True)
+            else:
+                packet.before_step()
             if packet.device is not None:
                 sound = packet.sound().all()
                 updates = {p: torch.where(sound, value, p) for p, value in updates.items()}
@@ -1749,8 +1757,11 @@ class LocalLearningSession(LocalTrainingStep):
                     route = f'{value.device}->{p.device}'
                     routes[route] = routes.get(route, 0) + value.numel() * value.element_size()
                 DebugTrace.timing.mark('publish_begin', proposal_bytes=routes, tensors=len(updates))
-            for parameter, value in updates.items():
-                parameter.copy_(value)
+            if native:
+                BrickBreak.publish(list(updates), list(updates.values()))
+            else:
+                for parameter, value in updates.items():
+                    parameter.copy_(value)
             if graph and getattr(self.model, 'normalize_candidates', False):
                 # The step keeps each candidate's input budget, as the
                 # construction and a legacy load do.

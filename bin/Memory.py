@@ -136,14 +136,10 @@ def memory_candidates(query, bank, memory):
     match = torch.full_like(scores, -torch.inf).scatter_reduce(
         1, target[None].expand_as(scores), scores, reduce='amax')
     eligible = valid & (match > -torch.inf)
-    # recall: pure content match over non-resident LTM rows; never mutates weight.
-    remote = match.masked_fill(resident | ~eligible, -torch.inf)
-    best_remote, remote_row = remote.max(-1)
+    # A prior hit gates affect transfer, never the next content read.
+    best_remote, remote_row = match.max(-1)
     available = best_remote > -torch.inf
-    full = resident.long().sum(-1) >= capacity
-    victim = weight.masked_fill(~resident, torch.inf).argmin(-1)
-    proposed = resident & ~(full[:, None] & (index == victim[:, None]))
-    proposed = proposed | (index == remote_row[:, None])
+    proposed = resident | (index == remote_row[:, None])
     return match, eligible, index, weight, resident, proposed, remote_row, available
 
 
@@ -155,8 +151,7 @@ def commit_recall(resident, proposed, available, selected):
 def prime_memory(query, bank, memory, remember, forget, recall=None):
     """One scan tick. Residency and evidence belong to each lane independently.
 
-    ``recall`` content-matches only non-resident LTM rows (``~resident``),
-    pulling the best match into MTM without modifying ``weight``.
+    ``recall`` returns the best MTM match without modifying ``weight``.
     ``remember`` and ``forget`` only adjust activity/weight on already-resident
     MTM rows.
     """
@@ -1392,7 +1387,17 @@ class ParseFrontier:
         # incoming edge and is already in held, including shared children.
         # No surviving root in that lane can keep one of them alive.
         lanes = gate.reshape(-1, 1).bool()
-        result = ParseFrontier._initialize_nodes(state, lanes & ParseFrontier.held(state))
+        selected = lanes & ParseFrontier.held(state)
+        if not torch.compiler.is_compiling() and selected.device.type == 'mps':
+            from BrickBreak import lanes as reset
+            indices = [i for i in range(len(state)) if i not in ParseFrontier._ROW_FIELDS]
+            fills = [-2 if i == ParseFrontier.SCOPE else -int(i in ParseFrontier._MINUS) for i in indices]
+            updates = reset([state[i] for i in indices], selected, fills)
+            result = list(state)
+            for i, value in zip(indices, updates):
+                result[i] = value
+        else:
+            result = ParseFrontier._initialize_nodes(state, selected)
         return ParseFrontier.with_roots(result, ParseFrontier.vine(state).masked_fill(lanes, -1))
 
 
@@ -2092,7 +2097,10 @@ class Memory(MemoryStore, nn.Module):
 
         def _write_name(self, row, name):
             column, _, names, index = self._occupied_names()
-            column[row] = name
+            if getattr(self, '_resident_counter', False):
+                column[row].copy_(self.names_issued)
+            else:
+                column[row] = name
             if row == len(names) and not torch.compiler.is_compiling() and not column.is_inference():
                 names.append(name)
                 index.setdefault(name, row)
@@ -2691,7 +2699,7 @@ class Memory(MemoryStore, nn.Module):
             row_order = source._order_at(row)
             return self._append_point(source.slots[row], pair, reference, episode, surprise, None, order=row_order)
 
-        def refresh_parents(self):
+        def refresh_parents(self, edges=None):
             """Resolve stable occurrence names to current seats after writes or compaction."""
             n = len(self)
             parents = [-1] * n
@@ -2705,12 +2713,13 @@ class Memory(MemoryStore, nn.Module):
                                 if child in names:
                                     parents[names[child]] = head
                 parts = self.parts
-                transitions = parts.transition_rows()
-                links = [i for i in parts.indices().tolist() if i not in transitions]
-                for (kind, part), (other, whole) in parts.reference_pairs(links).values():
-                    if kind == other == OCCURRENCE and part in names and whole in names:
-                        parents[names[part]] = names[whole]
-            self.parent_r[:n].copy_(self.parent_r.new_tensor(parents))
+                from BrickBreak import parents as resolve_parents
+                refs, live = parts.occurrence_masked_rows() if edges is None else edges
+                base = self.parent_r.new_tensor(parents)
+                result = resolve_parents(self.row_names[:n], refs.to(base.device), live.to(base.device), base)
+                self.parent_r[:n].copy_(result)
+            else:
+                self.parent_r[:n].fill_(-1)
             return self.parent_r[:n]
 
         def _slots_stamp(self):
@@ -2992,7 +3001,8 @@ class Memory(MemoryStore, nn.Module):
             # Loading slots is a bulk write. Rebuild the derived squared norms
             # here, never lazily inside a compiled recall.
             self._sync_slot_sq_norm(len(self))
-            self.weight.fill_(1.)
+            if 'weight' in self._non_persistent_buffers_set:
+                self.weight.fill_(1.)
 
         def expire(self):
             if len(self):
@@ -3632,6 +3642,9 @@ class Memory(MemoryStore, nn.Module):
                 # out of :meth:`parts`, :meth:`wholes` and :meth:`rows_referencing`.
                 self.transition[row] = True
             return row
+
+        def occurrence_masked_rows(self):
+            return self.refs, ~self.transition & (self.ref_kinds == OCCURRENCE).all(1)
 
         def transition_rows(self):
             """The handles of the transitions recorded by ``add_transition``."""
@@ -5090,7 +5103,25 @@ class ShortTermMemory(Memory, Layer):
     thought_m0_stores = thought_idea_stores
     thought_m1_stores = thought_relation_stores
 
+    @contextmanager
+    def boundary_rows(self):
+        """Coalesce per-space scratch resets once all boundary callbacks finish."""
+        if '_boundary_rows' in self.__dict__:
+            yield
+            return
+        rows = self.__dict__['_boundary_rows'] = set()
+        try:
+            yield
+        finally:
+            del self.__dict__['_boundary_rows']
+            if rows:
+                self.clear(sorted(rows), hard=False)
+
     def clear(self, b=None, *, hard=True):
+        rows = self.__dict__.get('_boundary_rows')
+        if rows is not None and not hard:
+            rows.update(range(self._active_batch) if b is None else b if isinstance(b, list) else [b])
+            return
         if hard and hasattr(self, 'strata'):
             self.strata.clear(b)
         if hard:
@@ -5540,6 +5571,35 @@ class LongTermMemory(Memory, Memory.Ideas):
     columns = (*Memory.Ideas.columns, 'tree_links', 'tree_bands', 'episodic_ucs')
     auxiliary = {**Memory.Ideas.auxiliary, 'tree_schema': 'ordered syntax version'}
 
+    def host_resident(self):
+        """Keep durable idea columns and admission state on the host."""
+        if hasattr(self, 'residence'):
+            return
+        # Construction can run under torch.set_default_device('mps').
+        for key, value in self._buffers.items():
+            if value is not None:
+                self._buffers[key] = value.cpu()
+        self._sync_slot_sq_norm(len(self))
+        # Columns are durable name, last recall, resident rank, pin, waiting rank.
+        self.register_buffer('residence', torch.zeros(self.capacity, 5, dtype=torch.long, device='cpu'))
+        self.register_buffer('break_number', torch.zeros((), dtype=torch.long, device='cpu'))
+        self._non_persistent_buffers_set.discard('weight')
+        self.auxiliary = dict(self.auxiliary, residence='MTM admission', break_number='accepted bricks',
+                              weight='priming')
+
+    def _apply(self, fn, recurse=True):
+        if not hasattr(self, 'residence'):
+            return super()._apply(fn, recurse)
+        if recurse:
+            self.parts._apply(fn)
+        return self
+
+    def reset(self):
+        super().reset()
+        if hasattr(self, 'residence'):
+            self.residence.zero_()
+            self.break_number.zero_()
+
     def tree_reading(self, row, *, owner=None):
         """Derive the current reading and containment of one durable tree."""
         from RecalledTrees import resolve
@@ -5793,6 +5853,10 @@ class LongTermMemory(Memory, Memory.Ideas):
         if hasattr(self, 'ltm_settled') and prefix+'ltm_settled' not in state:
             state[prefix+'ltm_settled'] = torch.ones_like(self.ltm_settled)
         state.setdefault(prefix+'episodic_ucs', torch.zeros_like(self.episodic_ucs))
+        if hasattr(self, 'residence'):
+            state.setdefault(prefix+'residence', torch.zeros_like(self.residence))
+            state.setdefault(prefix+'break_number', torch.zeros_like(self.break_number))
+            state.setdefault(prefix+'weight', torch.ones_like(self.weight))
         allowed={*self.columns,*self.auxiliary}
         if hasattr(self, 'ltm_settled'):
             self.ltm_choose_witness.prepare(state, prefix+'ltm_choose_witness', state[prefix+'ltm_settled'])

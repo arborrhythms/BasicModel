@@ -356,10 +356,17 @@ class WordIdentity(nn.Module):
                         else:
                             self._unseated.add(word)
 
-    def registered_form_seats(self):
+    def registered_form_seats(self, *, host=False):
         """Sorted form addresses and the word and own-part store rows they occupy."""
         self._registration_index()
         table = self.forms_table
+        if host:
+            seated = sorted((raw[0] if len(raw) == 1 else self._table_rows[raw], raw)
+                            for raw in self.words if raw not in self._unseated)
+            columns = [(row, self.word_rows[raw], self.atoms.get(('part', text_of(raw)), -1))
+                       for row, raw in seated]
+            return (*torch.tensor(columns, device='cpu', dtype=torch.long).reshape(-1, 3).T.unbind(),
+                    max((len(raw) for _, raw in seated), default=0))
         stamp = len(self.words), len(self.atoms), len(self.added), len(self._unseated), table.left.device
         cached = self.__dict__.get('_registered_roots')
         if cached is None or cached[0] is not self.words or cached[1] != stamp:
@@ -533,15 +540,19 @@ class WordIdentity(nn.Module):
         for size in sorted(groups):
             entries = groups[size]
             spellings.append(torch.tensor([list(raw) for raw, _, _ in entries],
-                                          dtype=torch.uint8, device='cpu').to(device, non_blocking=True))
+                                          dtype=torch.uint8, device='cpu'))
             rows.extend(row for _, row, _ in entries)
             forms.extend(self.word_rows.get(raw, -1) for raw, _, _ in entries)
             ranks.extend(-1 if len(atom[1]) == 1 else added_rank[atom[1]] for _, _, atom in entries)
             if self.property_width:
                 catalogs.extend(self.catalog_code(atom) for _, _, atom in entries)
         # Group the three parallel address vectors into one device transfer.
-        addresses, ranks, forms = torch.tensor([rows, ranks, forms], dtype=torch.long,
-            device='cpu').to(device, non_blocking=True).unbind()
+        addresses = torch.tensor([rows, ranks, forms], dtype=torch.long, device='cpu')
+        if torch.device(device).type != 'cpu':
+            from BrickBreak import pack, unpack
+            slab, layout = pack([addresses, *spellings])
+            addresses, *spellings = unpack(slab.to(device, non_blocking=True), layout)
+        addresses, ranks, forms = addresses.unbind()
         catalog = (torch.stack(catalogs).to(device) if catalogs else
                    torch.empty(len(rows), self.property_width, device=device))
         bank = tuple(spellings), addresses, catalog, ranks, forms
@@ -857,7 +868,10 @@ class WordIdentity(nn.Module):
                         if own not in self.words[holder]] if len(text) > 1 else []
             for holder in carriers:
                 self.words[holder] = self.words[holder] + (own,)
-            if witnesses is None:
+            # A counted form already has a chart address. Seat it and
+            # its atoms together using the same indexed writer as nominations.
+            chart = witnesses is not None or (form_row is not None and hasattr(self.store, 'write_fixed_forms'))
+            if not chart:
                 self._admit_atoms(self.words[raw])
                 row = self.store.insert(self.WORD_PREFIX + raw, init_vector=self._storage_code(self.form(raw)))
             else:
@@ -872,7 +886,7 @@ class WordIdentity(nn.Module):
                 self.store.radix_trie.insert(raw, row)
             # The forms that hold the new one carry its part: their rows are
             # written again, and the basic percepts follow.
-            if witnesses is None:
+            if not chart:
                 self._write_forms(carriers + [raw])
             if carriers:
                 self.revision += 1
