@@ -22819,3 +22819,23 @@ it for the pellet reward but on too few trials to say more. The mechanism
 is exercised by the tests; the learning it is meant to shape is not there
 yet.
 
+
+## Inherited bias alignment and opening reads (2027-01-02)
+
+Branch `claude/bias-alignment-and-opening-reads`, CPU fp32 on the local Mac. Nothing was measured on Metal or native MLX.
+
+**Fixed.** Unused outgoing mass is read at the column each seat presents, and a $\Sigma$ inherits its reference from the symbols it reads on every route. `test/test_bias_mass_addresses.py` covers both, and its five tests for these defects fail on `e34486ae2b`.
+
+**Before the merge with main.** 128 related test files: 47 failed, 1,801 passed. 17 tests of `test_identity_credit.py` had not reported when the run was stopped. On a rerun, 43 of the 47 failed on both `e34486ae2b` and the fix. The other 4 passed on both, so they are listed here as flaky. No cause was established for the last two.
+
+| Test | Observed | Suggestion |
+| --- | --- | --- |
+| `test_inverse_backward_accepts_bfloat16_cotangent` | error 0.030, limit 0.02 | wider tolerance, or judge the average of more trials |
+| `test_inverse_of_a_map_restricted_to_few_columns_is_its_pseudo_inverse[16-65-9-dtype0]` | error 2.5e-5, limit 2e-5 | wider tolerance, or judge the average of more trials |
+| `test_31a_the_way_down_keeps_each_row_where_nothing_differs_in_the_model` | exact equality failed | a small tolerance, if exact equality is not the point |
+| `test_remember_executes_in_native_reference_scan` | `non-finite local proposal` | find the source; no tolerance or trial count covers a non-finite value |
+
+**Open for review.**
+
+- Looks through `bound_content` pass no `scales`, so the $\Pi$ bias of higher orders omits the previous gain and is too small.
+- `pi_product_normalization` is set on `ConceptualSpace`, while `Sigma.window` reads it from the $\Pi$ layer, where no assignment was found. Turning it on then changes the bias but not the normalization.

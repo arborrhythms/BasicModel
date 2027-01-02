@@ -22,7 +22,7 @@ ORG     = "#ca6f1e"; ORG_L   = "#fdebd0"
 GRN_DK  = "#1a7a38"; GRN     = "#27ae60"; GRN_L   = "#d5f5e3"
 RED_DK  = "#922b21"; RED     = "#c0392b"; RED_L   = "#fadbd8"
 GRY     = "#626567"; GRY_L   = "#f2f3f4"; GRY_MID = "#aab7b8"
-TEAL    = "#16a085"; TEAL_L  = "#d1f2eb"
+TEAL    = "#16a085"; TEAL_L  = "#d1f2eb"; TEAL_DK = "#0e6655"
 BG      = "#fafafa"
 
 FF = "font-family='Georgia, serif'"
@@ -390,19 +390,24 @@ def make_vector_spaces():
     panel(24, 446, 992, "ConceptualSpace", [
         "The graph carries support and opposition through Σ and Π.",
         "Order zero binds Sensory (x &gt; 0), Motor (x &lt; 0) and proprioception."], BLUE_L, BLUE)
-    panel(24, 616, 472, "Sensory Cortex (x &gt; 0)", [
-        "PartSpace &amp; WholeSpace + dorsal .where.",
+    # PerceptualSpace holds both cortices: they share basic percepts and .where.
+    body.append(rect(24, 616, 992, 250, "#eef8f5", stroke=TEAL_DK, sw=2, rx=12))
+    body.append(txt(520, 650, "PerceptualSpace", fs=23, bold=True, fill=TEAL_DK))
+    body.append(txt(520, 680, "Π₀ binds PartSpace (lower bound) and WholeSpace (upper bound) into basic percepts.", fs=19))
+    body.append(txt(520, 707, "Common sense: one muxed event holds .what, .where, .when and .state.", fs=19))
+    panel(44, 730, 452, "Sensory Cortex (x &gt; 0)", [
+        "Indexed occurrences + dorsal .where.",
         "Sensation meets the preceding request."], GRN_L, GRN_DK)
-    panel(544, 616, 472, "Motor Cortex (x &lt; 0)", [
+    panel(544, 730, 452, "Motor Cortex (x &lt; 0)", [
         "Pre-stamped slots + shared dorsal .where.",
         "Ascends strokes; illuminated on descent."], "#fbeae8", RED_DK)
-    body.append(line(520, 616, 520, 658, stroke=BLUE_DK, sw=1.8, dash="5,4"))
-    body.append(txt(520, 681, "x = 0", fs=15, fill=BLUE_DK, bold=True))
-    body.append(line(520, 694, 520, 734, stroke=BLUE_DK, sw=1.8, dash="5,4"))
-    panel(24, 786, 472, "InputSpace", [
+    body.append(line(520, 730, 520, 772, stroke=BLUE_DK, sw=1.8, dash="5,4"))
+    body.append(txt(520, 795, "x = 0", fs=15, fill=BLUE_DK, bold=True))
+    body.append(line(520, 808, 520, 848, stroke=BLUE_DK, sw=1.8, dash="5,4"))
+    panel(24, 918, 472, "InputSpace", [
         "Text &amp; intensity [0, 1] at place and time.",
         "Proprioception: op, progress, clock, latches."], GRY_L, BLUE_DK)
-    panel(544, 786, 472, "OutputSpace", [
+    panel(544, 918, 472, "OutputSpace", [
         "Norm-invariant .what match on basic_percepts.",
         "Decoded text and [0, 1] intensity canvas."], GRY_L, BLUE_DK)
     for i, (up, down) in enumerate([
@@ -413,7 +418,7 @@ def make_vector_spaces():
         body.append(ortho([(780, y), (780, y+52)], RED_DK, "arrr", sw=2.6))
         body.append(txt(240, y+32, up, anchor="end", fs=18, fill=GRN_DK, italic=True))
         body.append(txt(800, y+32, down, anchor="start", fs=18, fill=RED_DK, italic=True))
-    # Sensorimotor boundary (y = 564..616): both cortices ascend and receive descent
+    # Sensorimotor boundary (y = 564..616): PerceptualSpace ascends and receives descent
     y_sm = 564
     body.append(ortho([(236, y_sm+52), (236, y_sm)], GRN_DK, "arrg", sw=2.6))
     body.append(ortho([(284, y_sm), (284, y_sm+52)], BLUE, "arrb", sw=2.6))
@@ -423,13 +428,13 @@ def make_vector_spaces():
     body.append(ortho([(804, y_sm), (804, y_sm+52)], RED_DK, "arrr", sw=2.6))
     body.append(txt(742, y_sm+32, "strokes + .where", anchor="end", fs=17, fill=GRN_DK, italic=True))
     body.append(txt(818, y_sm+32, "illumination (x &lt; 0)", anchor="start", fs=17, fill=RED_DK, italic=True))
-    # Periphery boundary (y = 734..786)
-    y_io = 734
+    # Periphery boundary (y = 866..918)
+    y_io = 866
     body.append(ortho([(260, y_io+52), (260, y_io)], GRN_DK, "arrg", sw=2.6))
     body.append(ortho([(780, y_io), (780, y_io+52)], RED_DK, "arrr", sw=2.6))
     body.append(txt(240, y_io+32, "observation &amp; proprio", anchor="end", fs=18, fill=GRN_DK, italic=True))
     body.append(txt(800, y_io+32, "percept decode", anchor="start", fs=18, fill=RED_DK, italic=True))
-    return spec_figure(1040, 928, "Spaces of the Basic Model",
+    return spec_figure(1040, 1060, "Spaces of the Basic Model",
                        "Unified sensorimotor ascent and general descent across the central sulcus (x = 0).", body)
 
 
