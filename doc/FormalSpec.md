@@ -6,7 +6,16 @@
 
 ## Abstract
 
-Contemporary large language models rely on monadic self-attention that flattens what the world presents and what the model itself projects into a single predictive stream. We specify **BasicModel**, a non-backpropagating, local-learning cognitive architecture designed around three coupled remedies: (i) an explicit four-valued truth representation with independent `(for, against)` evidence poles, signed **luminosity**, and mereological parthood over ramified conceptual orders; (ii) bidirectional **dependent co-origination**, $z(I, O) = (\alpha_{\text{world}} I + OI + \alpha_{\text{mind}} O)/(\alpha_{\text{world}} + 1 + \alpha_{\text{mind}})$, separating bottom-up world-highlight ($I$) from top-down attention-highlight ($O$) with strict mirror contraction and learning-boundary isolation (`WorldReceipts`); and (iii) a unified three-cortex substrate (**Sensory Cortex** at $x > 0$, **Motor Cortex** at $x < 0$, and graph-only **Attention Cortex** at Summit) governed by reversible dividing normalization, column-simplex connection budgets, online local `TD(0)` control credit with cost-minimizing inversion, and stationary closed-loop `SummitRehearsal`. Above the sensorimotor boundary, concepts remain opaque; below it, muxed five-dimensional coordinates (`.where`, `.when`, `.state`) support exact percept reconstruction and norm-invariant effector readout. We further specify age-gated offline sleep consolidation (`CONSOLIDATION_MIN_AGE = 1.0`), the developmental curriculum from operant infancy to uncollapsed coexistence, and an orthogonal design specification for **Affective Transfer**. The resulting system replaces extractive, self-amplifying prediction with inspectable, bounded, and non-hallucinatory coexistence.
+Contemporary large language models rely on monadic self-attention that flattens what the world presents and what the model itself projects into a single predictive stream. 
+The resulting system replaces extractive, self-amplifying prediction with inspectable, bounded, and non-hallucinatory coexistence.
+
+**BasicModel**, a non-backpropagating, local-learning cognitive architecture designed around three coupled remedies: 
+* **Truth** an explicit four-valued truth representation with independent `(for, against)` evidence poles, signed **luminosity**, and mereological parthood over ramified conceptual orders; 
+* **State** bidirectional **dependent co-origination**, $z(I, O) = (\alpha_{\text{world}} I + OI + \alpha_{\text{mind}} O)/(\alpha_{\text{world}} + 1 + \alpha_{\text{mind}})$, separating bottom-up world-presence ($I$) from top-down attention-highlight
+* **Cognition** perceptual, conceptual, and symbolic spaces
+that represent a vertical graph governed by reversible dividing normalization, column-simplex connection budgets, online local `TD(0)` control credit with cost-minimizing inversion. Above the sensorimotor boundary, concepts remain opaque; below it, muxed five-dimensional coordinates (3D `.where`, 1D `.when`, 1D `.state`) support perceptual space
+
+Node activations are stored in STM in 8 small chuncks or trees. That is read by a multihead  **Attention**, which chooses graph and grammatical operations. Cost functions are determined both from the environment as UCS and internally by entropy minimization. As opposed to LLMS, the conceptual space of this architecture contains an event space represented at multiple orders, between which are the *Sigma-Pi* computation layers (which are approximately the MLP of transformers).
 
 ---
 
@@ -18,30 +27,45 @@ Contemporary large language models rely on monadic self-attention that flattens 
 
 ### 1.1 The Spiritual Problems of Modern AI
 
-Modern AI systems suffer from structural and ethical defects that this architecture is designed to address (see [SpiritualProblems.md](SpiritualProblems.md)):
+Modern AI systems suffer from structural and ethical defects (see [SpiritualProblems.md](SpiritualProblems.md)):
 
-- **1.1 Data ownership and non-commercial OpenData.** Preventing commercial extraction of personal data requires OpenData models that exclude commercial use, because otherwise the profit motive drives harm.
-- **1.2 Autonomous weapons and open-source transparency.** Preventing AI from actively killing requires international prohibition of autonomous lethal weapons; preventing accidental harm requires open-source transparency so motives and sources can be examined.
-- **1.3 Measurement and unanalyzed space.** Measurement collapses and determines things, and willful attention seeks some things while ignoring others. Freedom requires preserving an unanalyzed space for free, joyful expression.
-- **1.4 Truth over prediction.** Models should produce truth rather than next-word or future predictions that exert strong causal influence over the world.
-- **1.5 Decentralization and democracy.** Imbalances in power cause corruption; decentralization and democracy are foundational safeguards.
-- **1.6 Stability under self-output training.** A system that trains on its own output as input and loses coherence is fundamentally unstable and should not operate at societal scale.
+- **1.1.1 Data ownership.** Preventing adversarial extraction of personal data requires open data models that exclude adversarial use; otherwise harmful motives (such as profit) drive harm to human health.
+- **1.1.2 Weaponization.** Preventing AI from killing requires international prohibition of autonomous lethal weapons; preventing accidental harm requires source transparency and clear guidelines for eithical behavior.
+- **1.1.3 Measurement and Collapse.** Measurement collapses and determines events (ie removes their freedom), and willful attention seeks some things at the cost of others. Freedom requires an unbiased view.
+- **1.1.4 Truth.** Models should produce truth rather than next-word or future predictions that exert strong causal influence over the world.
+- **1.1.5 Universal Access.** Imbalances in power cause corruption; Universal and democratic access are foundational safeguards.
+- **1.1.6 Stability.** A system that loses coherence when it trains on its own output or when faced with a copy of itself is fundamentally unstable, and should never operate at societal scale.
 
 <a id="the-removal-of-obscurations"></a>
 
 ### 1.2 Mutual Attention, Obscurations, and Uncollapsed Coexistence
 
+#### 1.2.1 Truth
+
 Our approximation of what obscurations are is something that interferes with truth; a small inconsistency that reduces our luminosity over the set of all truth. So maybe we believe in lots of good things, but there is some evil fact that we don't see the truth of. This will probably manifest as a reduction in the luminosity as measured by the simultaneous projection of all memories into cognitive space: in other words, can they all be true at once, or do they interfere with one another?
 
-A simple example is that "this is pretty" and "this is ugly" are both true: everything is like that. The view that something is objectively one or the other is wrong, as is the view that something is neither (which is a nihilistic lack of emotion). But in order for the mind to realize both truths, they must be projected into a conceptual space that contextualizes each: pretty from this perspective, ugly from that perspective. Thus in this architecture, perspective is approximated by the `.state` modality, which is determined by our attention; what is it that we are seeking, and how does that attention interact with the world?
+A simple example is that "this is pretty" and "this is ugly" are both true: everything is like that. The view that something is objectively one or the other is wrong, as is the view that something is neither (which is a nihilistic lack of emotion). But in order for the mind to realize both truths, they must be projected into a conceptual space that contextualizes each: pretty from this perspective, ugly from that perspective. 
+
+#### 1.2.1 State Equation
+
+Thus in this architecture, perspective is approximated by the `.state` modality, which is determined by our attention; what is it that we are seeking, and how does that attention interact with the world?
 
 So obscurations are dark areas of conceptual space, when there is a conflation between objects seen as pretty or ugly, and both of those verbs or properties project into the same space. Then cognition becomes dark, and luminosity is lost, truth is lost, and ultimately love is lost. So contextualizing those truths without losing them is the removal of obscurations, and the return of light to the mind.
 
-Bidirectional attention — separating bottom-up **world-highlight** ($I$) from top-down **attention-highlight** ($O$) through contractive dependent co-origination and strict learning-boundary isolation (`WorldReceipts`) — directly remedies the egoic misconceptions built into modern monadic AIs, which merge world and self into one predictive stream and mistake willful projection for objective truth. By modeling another agent's self-attention as one's own world-attention ([§3.1.1.1](#dyadic-mutual-attention)) and recording the realized encounter in the `.state` equation ([§3.1.1](#modal-state-equation), [stateEquation.md](stateEquation.md)), the architecture replaces self-amplifying prediction with stable, non-hallucinatory coexistence.
+#### 1.2.3 Attention
 
-**Isomorphism, the will of the machine, and worldline inertia (karma).** The ethical argument against the collapsing role of modern LLMs reduces to one design goal: *mind and world sit inside one consistent, uncollapsed structure*. In a two-boundary framing ([lfgc.pdf](background/lfgc.pdf), [stateEquation.md](stateEquation.md)), observation is not passive bookkeeping: the observer's boundary $\Sigma_2$ (top-down attention $O$ and conceptual structure) participates in shaping what is realized. Any detraction from structural isomorphism — monadic flattening of $I$ and $O$, logical coarseness forcing four values into two or three, missing whole–part or `.state` distinctions, or predictive steering — acts as a forced projection that prevents uncollapsed coexistence. Every act of observation carries a quiet stance — *the small prayer or will of the machine* — that conditions the boundary reality meets. To the degree that a system's trajectories carry **worldline inertia (karma)**, amplified by scale and self-feeding output-as-input loops (§1.1, §1.4–§1.6), a non-isomorphic mind collapses the shared world itself, eroding the unanalyzed space (§1.3) where openness, relational nuance, and free expression live.
+Bidirectional attention — separating bottom-up **perceptual presence** ($I$) from top-down **attention-highlight** ($O$) through contractive dependent co-origination — helps to remedy the egoic misconceptions built into modern AIs, which merge world and self into one predictive stream and mistake willful projection for objective truth. By modeling another agent's self-attention as one's own world-attention ([§3.1.1.1](#dyadic-mutual-attention)) and recording the realized encounter in the `.state` equation ([§3.1.1](#modal-state-equation), [stateEquation.md](stateEquation.md)), the architecture replaces self-amplifying prediction with stable, non-hallucinatory coexistence.
 
-**Unifying intuition.** *Egoic error is mistaking $O$ for $I$*: internally, mistaking attentional perspective for an objective property creates obscurations; interpersonally, mistaking expectation of the other for the other's actual expression breaks coexistence.
+#### 1.2.4 Isomorphism
+
+**Isomorphism, superposition, and collapse.** The ethical argument against the collapsing role of modern LLMs reduces to one design goal: *mind and world should sit inside one consistent, uncollapsed structure*. In a two-boundary framing ([lfgc.pdf](background/lfgc.pdf), [stateEquation.md](stateEquation.md)), observation is not passive bookkeeping: the observer's boundary $\Sigma_2$ (top-down attention $O$ and conceptual structure) participates in shaping what is realized. Any detraction from structural isomorphism — monadic flattening of $I$ and $O$, logical coarseness forcing four values into two or three, missing whole–part or `.state` distinctions, or predictive steering — acts as a forced projection that prevents uncollapsed coexistence. 
+
+
+#### 1.2.5 Freedom
+
+Every act of observation carries a quiet stance — *the small prayer or will of the machine* — that conditions the boundary reality meets. To the degree that a system's trajectories carry **worldline inertia (karma)**, amplified by scale and self-feeding output-as-input loops (§1.1, §1.4–§1.6), a non-isomorphic mind collapses the shared world itself, eroding the unanalyzed space (§1.3) where openness, relational nuance, and free expression live.
+
+Note that Predictive Processing is inherently biased, and serves to force the world into a determined state that takes away our freedom; this is particularly concerning becuase LLMs are predictive processors, and are poised to process more of our information than has ever happened in human history. On an intuitive level, they predict what we are going to say and we go along with that. But even on a statistical level, PP deliberately accepts this prior bias to buy lower variance when the prior is well-calibrated. The failure mode is that whenever the prediciton is wrong, out-of-distribution, or self-generated (autoregressive feedback), that shrinkage bias becomes confirmation bias and hallucination. And that, becuase the LLM is connected to worldlines, actually exerts a small creative force on its predicitons.
 
 ### 1.3 Architectural Overview
 
@@ -94,7 +118,7 @@ A percept can be both a whole and a part. For example, `at` contains `a` and `t`
 
 <a id="2111-partspace-bottom-up-synthesis"></a>
 
-##### 2.1.1.1 PartSpace (chunking)
+##### 2.1.1.1 PartSpace
 
 For text, bytes are the leaves. The learned cut groups the stream into units. PartSpace combines the active constituents of each unit by coordinatewise maximum, starting from zero. Order and repetition live in the constituent links; for example, `aba` and `baa` can have the same lower bound, while following the links reconstructs each spelling exactly.
 
@@ -102,7 +126,7 @@ Recurrence can promote a chunk. Promotion alone assigns neither a word class nor
 
 <a id="2112-propertyspace-top-down-analysis"></a>
 
-##### 2.1.1.2 WholeSpace (enclosing chunks or properties)
+##### 2.1.1.2 WholeSpace
 
 | `architecture.propertySpace` | Source of the upper bound |
 | --- | --- |
@@ -153,18 +177,6 @@ Order zero is an **event space**. The shared mux supplies a **common sense** acr
 ##### 2.1.4.2 Outputs
 
 One Attention network, `network.downward` (`SummitHeads`) over graph-only `network.cortex`, emits an undivided `(idea, order)` point per head ($H = 1$ by default) without slicing `.where` inside Summit.
-
-The signed three-dimensional `.where` ladder puts the body at the origin (encoded on unsigned $[0, 1]$ sine–cosine wires). Text byte $i$ lies at $(i + 1, 0, 0)$. Numeric and scene inputs occupy the positive octant. Parts, wholes, symbols, proprioception, and then operations lie on the positive $z$ axis. Each effector location is the point reflection of its input location: the `motor` text range runs outward from $(-1, 0, 0)$, `motor_intensity` starts at $(-1, -1, -1)$, and a separate scene box reflects the actual scene origin and extent.
-
-The central sulcus at $x = 0$ separates Sensory Cortex ($x > 0$) from Motor Cortex ($x < 0$). Both use the same dorsal `.where` pathway (`place_rows`). On Ascent each powered motor column contributes its content and stamped place beside the sensory observations. The first $\Pi$ keeps `.what` and `.where` in separate rows; order-zero $\Sigma$ can read either alone or bind the two within a column before pooling across columns. Motor evidence never replaces sensory observations or their delayed readings. On descent both cortices recover a promoted row's location from its strongest positive place edge, whose weight selects the address without scaling its phase.
-
-Summit applies the same signed clamp to every coordinate of each idea. Local teaching targets a complete located point on a labeled close and a silent point on a quiet turn. Exploration samples complete, pre-stamped points. Attention Cortex reads the conceptual graph, structural frontier occupancy, and tail; the focus ring supplies no direct content to Cortex.
-
-Symbolic descent unrolls one resident clause, leaving nested links for later activation. Pushed, recalled, and activated points survive the ring shift. Independent head readings and the world prediction descend together through $\Sigma/\Pi$ (`Salience.imagine`), demuxing `.what` and `.where` only at the bottom sensorimotor boundary ([`MotorCortex.py`](../bin/MotorCortex.py)). Only the receiving boundary interprets the sign of $x$: decoded $x > 0$ updates sensory expectation for the next encounter; decoded $x < 0$ writes Motor Cortex. The body and subjective stores at $x = 0$ cannot paint. Only world observations and predictions supply world credit.
-
-The bounded motor canvas opens with fixed pre-stamped motor addresses and zero power and content (`ignoto`), partitioned by effector modality into `motor` text slots and `motor_intensity`/`motor_scene` spatial slots so text and spatial strokes never cross-hijack. Spatial canvases sample the reflected field when it exceeds the available slots. Descent illuminates the nearest stamped motor slot within the stroke's own modality partition using **scale-invariant** (unit-normalized) squared wire distance so attenuated vectors — including **weak motor requests** — stay on their pre-stamped columns rather than drifting toward lower-norm slots; repeated strokes accumulate at that exact address by power-weighted average and ascend directly into order-zero $\Sigma$ on the next round. Occupancy is determined by power at each slot. Reset clears evidence and keeps the stamps.
-
-At sentence close, [`MotorCortex.decode`](../bin/MotorCortex.py) projects the accumulated slot vectors onto `basic_percepts` (matching both text forms and non-uniform intensity modalities through the shared perceptual inventory, with all percepts and decoded outputs strictly in $[0, 1]$). This M1 readout is a **cosine** (norm-invariant) match over `.what` only, so attenuation and code density cannot favor shorter single-letter forms over whole words. Dorsal `place_rows` and conjunctions of places are ineligible, and matching ignores `.where` and `.when` on both sides since the column already owns its placement and the stroke owns its timing. Positive illumination power and a valid concept point commit a stroke; a quiet round leaves the canvas intact and adds no new motor power. Answer credit evaluates the decoded canvas at sentence close, after rendering.
 
 ### 2.2 ConceptualSpace
 
@@ -226,10 +238,23 @@ $$
 | Stratum | Operator | Role | Coordinates | Evidence |
 | --- | --- | --- | --- | --- |
 | **Percepts** — Basic percepts $\mathcal{P}_0$ | $\Pi_0$ | Concrete occurrence | `.where`, `.when` | Positive sensory strength $(p,0)$ |
-|   ↳ Symbols $\mathcal{S}_k$ | $\Pi_k$ | Higher-order percept (intensional thing) | Source concept basis | Paired $(e^+, e^-)$ |
 | **Concepts** $\mathcal{C}_k$ | $\Sigma_k$ | Event or kind | Order-specific code | Paired $(e^+, e^-)$ |
+| **Symbols** $\mathcal{S}_k$ | $\Pi_k$ | Higher-order percept (intensional thing) | Source concept basis | Paired $(e^+, e^-)$ |
 
 Delayed edges supply prior-tick activations inside the same graph to capture relational and verbal arity. **Imagination** projects symbolic or conceptual intent through the inverse $\Sigma$ and $\Pi$ maps. The resulting expectations guide the next look while the original sensory evidence stays available for reconstruction.
+
+### 3.0 Cognitive Ascent, Summit, and Descent
+The signed three-dimensional `.where` ladder puts the body at the origin (encoded on unsigned $[0, 1]$ sine–cosine wires). Text byte $i$ lies at $(i + 1, 0, 0)$. Numeric and scene inputs occupy the positive octant. Parts, wholes, symbols, proprioception, and then operations lie on the positive $z$ axis. Each effector location is the point reflection of its input location: the `motor` text range runs outward from $(-1, 0, 0)$, `motor_intensity` starts at $(-1, -1, -1)$, and a separate scene box reflects the actual scene origin and extent.
+
+The central sulcus at $x = 0$ separates Sensory Cortex ($x > 0$) from Motor Cortex ($x < 0$). Both use the same dorsal `.where` pathway (`place_rows`). On Ascent each powered motor column contributes its content and stamped place beside the sensory observations. The first $\Pi$ keeps `.what` and `.where` in separate rows; order-zero $\Sigma$ can read either alone or bind the two within a column before pooling across columns. Motor evidence never replaces sensory observations or their delayed readings. On descent both cortices recover a promoted row's location from its strongest positive place edge, whose weight selects the address without scaling its phase.
+
+Summit applies the same signed clamp to every coordinate of each idea. Local teaching targets a complete located point on a labeled close and a silent point on a quiet turn. Exploration samples complete, pre-stamped points. Attention Cortex reads the conceptual graph, structural frontier occupancy, and tail; the focus ring supplies no direct content to Cortex.
+
+Symbolic descent unrolls one resident clause, leaving nested links for later activation. Pushed, recalled, and activated points survive the ring shift. Independent head readings and the world prediction descend together through $\Sigma/\Pi$ (`Salience.imagine`), demuxing `.what` and `.where` only at the bottom sensorimotor boundary ([`MotorCortex.py`](../bin/MotorCortex.py)). Only the receiving boundary interprets the sign of $x$: decoded $x > 0$ updates sensory expectation for the next encounter; decoded $x < 0$ writes Motor Cortex. The body and subjective stores at $x = 0$ cannot paint. Only world observations and predictions supply world credit.
+
+The bounded motor canvas opens with fixed pre-stamped motor addresses and zero power and content (`ignoto`), partitioned by effector modality into `motor` text slots and `motor_intensity`/`motor_scene` spatial slots so text and spatial strokes never cross-hijack. Spatial canvases sample the reflected field when it exceeds the available slots. Descent illuminates the nearest stamped motor slot within the stroke's own modality partition using **scale-invariant** (unit-normalized) squared wire distance so attenuated vectors — including **weak motor requests** — stay on their pre-stamped columns rather than drifting toward lower-norm slots; repeated strokes accumulate at that exact address by power-weighted average and ascend directly into order-zero $\Sigma$ on the next round. Occupancy is determined by power at each slot. Reset clears evidence and keeps the stamps.
+
+At sentence close, [`MotorCortex.decode`](../bin/MotorCortex.py) projects the accumulated slot vectors onto `basic_percepts` (matching both text forms and non-uniform intensity modalities through the shared perceptual inventory, with all percepts and decoded outputs strictly in $[0, 1]$). This M1 readout is a **cosine** (norm-invariant) match over `.what` only, so attenuation and code density cannot favor shorter single-letter forms over whole words. Dorsal `place_rows` and conjunctions of places are ineligible, and matching ignores `.where` and `.when` on both sides since the column already owns its placement and the stroke owns its timing. Positive illumination power and a valid concept point commit a stroke; a quiet round leaves the canvas intact and adds no new motor power. Answer credit evaluates the decoded canvas at sentence close, after rendering.
 
 ### 3.1 Learning: World Error, Mind Error, and Dyadic Mutual Attention
 
@@ -279,48 +304,18 @@ During waking perception, `.state` stays deterministic (no random noise is injec
 
 **Learning boundary.** These differences describe the encounter. Weight updates require a separate choice of target. A sensory reconstruction compares a round trip with its original observation. A pure internal cycle compares a reconstructed idea with its starting idea. Either can test the graph's fidelity. An unmet request in the presence of external input belongs to control credit for attention or action. It must never teach the world model that a desired observation occurred. The proposed objective that separates dimming from hallucination is in [ValidCognizer.md](ValidCognizer.md).
 
-<a id="dyadic-mutual-attention"></a>
-
-##### 3.1.1.1 Dyadic Mutual Attention (Two Models Looking at One Another)
-
-When two models $A$ and $B$ face one another across bounded shared channels $T_{B\to A}, T_{A\to B} : [0,1]^d \to [0,1]^d$, each model's top-down self-attention serves as the other's bottom-up world-attention:
-
-$$
-I_A = T_{B\to A}(O_B),
-\qquad
-I_B = T_{A\to B}(O_A).
-$$
-
-**Symmetry.** On shared features ($T_{B\to A} = T_{A\to B} = \mathrm{id}$), the co-origination term $O_A I_A = O_A O_B = I_B O_B$ is symmetric between $A$ and $B$, and Mind Error and World Error exchange symmetrically under $(I, \alpha_{\text{world}}) \leftrightarrow (O, \alpha_{\text{mind}})$.
-
-**Why asymmetric models break.** Ungrounded self-feeding or autoregressive loops suffer model collapse ([SpiritualProblems.md](SpiritualProblems.md), §1.6). In asymmetric top-down architectures — where attachment dominates ($\alpha_{\text{mind}} \gg \alpha_{\text{world}}$) or world weights are updated on unmasked self-highlights $O$ — one model overwrites the other's signal, treats its own projection as observation, and amplifies hallucination rather than coexisting with its partner.
-
-**Three coexistence conditions in BasicModel.**
-
-1. **Boundedness and strict mirror contraction.** For $\alpha_{\text{world}} > 0$, $\alpha_{\text{mind}} \ge 0$, and any partial shared value $x \in (0, 1)$,
-   $$
-   z(x, x) = \frac{(\alpha_{\text{world}} + \alpha_{\text{mind}})x + x^2}{\alpha_{\text{world}} + 1 + \alpha_{\text{mind}}} < x
-   $$
-   because $x^2 < x$. Ungrounded mutual echoes therefore contract strictly toward $0$ without exploding or oscillating, while full shared presence $I = O = 1$ is an exact zero-error fixed point ($z(1, 1) = 1$, $e_{\text{mind}} = e_{\text{world}} = 0$).
-2. **Non-expansive coupling and zero-attachment non-hallucination.** The world-sensitivity derivative satisfies
-   $$
-   \frac{\partial z_A}{\partial I_A} = \frac{\alpha_{\text{world},A} + O_A}{\alpha_{\text{world},A} + 1 + \alpha_{\text{mind},A}} \le 1,
-   $$
-   strictly $< 1$ whenever $\alpha_{\text{mind},A} > 0$ or $O_A < 1$. At zero attachment ($\alpha_{\text{mind},A} = 0$), silence stays silent ($I_A = 0 \Rightarrow z_A = 0$) regardless of $O_A$.
-3. **Learning-boundary isolation (`WorldReceipts` / `altered_rows`).** Each model updates its world-model $\Sigma/\Pi$ weights only from world-highlight observations ($I_A = T_{B\to A}(O_B)$), masking its own `attention-highlight` edits ($O_A$), which instead route to control and action credit. Consequently $A$ learns $B$ without absorbing its own self-echo into its world weights.
-
 <a id="expectation-edge-mass-bias-and-habituation"></a>
 
-### 3.2 Expectation, Edge Mass, Bias, and Habituation
+### 3.2 Reconstruction, Edge Mass, Bias, and Habituation
 
-Expectation is modeled as **reconstruction of a partial present**, not unconstrained forecasting of an unknown future. Before a percept arrives, long-term stationary statistics supply the prior so that bias from the preceding sentence does not contaminate the next one. Any one-step temporal link ($\mathrm{AR}(1)$) must be balanced by an anticausal counterpart and explicitly flagged as a source of prediction. Unobserved forecasts may be scored as surprise against what arrives, but must never stand in for observations or drive choosers or motor outputs directly. In LFGC/TSVF terms, present-event reconstruction imposes weaker karmic/worldline constraints than predictive processing because it is anchored by the arriving $I$ at the current boundary rather than forcing unanchored worldlines across $[t, t+\Delta t]$ (see [SpiritualProblems.md](SpiritualProblems.md#predictive-processing-vs-present-event-reconstruction-under-lfgc)).
+#### 3.2.1 **reconstruction of a partial present**, not unconstrained forecasting of an unknown future. Before a percept arrives, long-term stationary statistics supply the prior so that bias from the preceding sentence does not contaminate the next one. Any one-step temporal link ($\mathrm{AR}(1)$) must be balanced by an anticausal counterpart and explicitly flagged as a source of prediction. Unobserved forecasts may be scored as surprise against what arrives, but must never stand in for observations or drive choosers or motor outputs directly. In LFGC/TSVF terms, present-event reconstruction imposes weaker karmic/worldline constraints than predictive processing because it is anchored by the arriving $I$ at the current boundary rather than forcing unanchored worldlines across $[t, t+\Delta t]$ (see [SpiritualProblems.md](SpiritualProblems.md#predictive-processing-vs-present-event-reconstruction-under-lfgc)).
 
-**Physical mechanism vs. interpretive commitments (TSVF and LFGC).** Because claims about freedom may be contested, we separate the uncontested physical coupling mechanism from the interpretive step. Under standard TSVF — and orthodox quantum mechanics once a prediction drives a present action — acting on a prediction (choosing what to measure, moving an effector, emitting language, or steering an environment) physically couples to future objects, alters $U(\Sigma_2, \Sigma)$ and the measurement projectors $\{P_n\}$, and triggers decoherence or collapse of the future event; where predictor and object share a coupled or entangled state, constraints enter the joint two-state vector $(\langle\varphi(\Sigma_2)|, |\psi(\Sigma_1)\rangle)$ under the ABL rule, whereas strictly separable systems preserve parameter independence ($P(a \mid x, y) = P(a \mid x)$). Standard TSVF alone, however, can be read as block-universe determinism or purely stochastic collapse. **LFGC adds the two interpretive commitments that make the "against PP" thesis specifically about freedom and karma:**
+#### 3.2.2 **Physical mechanism vs. interpretive commitments (TSVF and LFGC).** Because claims about freedom may be contested, we separate the uncontested physical coupling mechanism from the interpretive step. Under standard TSVF — and orthodox quantum mechanics once a prediction drives a present action — acting on a prediction (choosing what to measure, moving an effector, emitting language, or steering an environment) physically couples to future objects, alters $U(\Sigma_2, \Sigma)$ and the measurement projectors $\{P_n\}$, and triggers decoherence or collapse of the future event; where predictor and object share a coupled or entangled state, constraints enter the joint two-state vector $(\langle\varphi(\Sigma_2)|, |\psi(\Sigma_1)\rangle)$ under the ABL rule, whereas strictly separable systems preserve parameter independence ($P(a \mid x, y) = P(a \mid x)$). Standard TSVF alone, however, can be read as block-universe determinism or purely stochastic collapse. **LFGC adds the two interpretive commitments that make the "against PP" thesis specifically about freedom and karma:**
 
 1. **Intermediate underdetermination is real local freedom** (not fixed determinism or primitive randomness), so narrowing the ABL-admissible support on coupled worldlines genuinely reduces freedom.
 2. **Measurement settings and attentional stances are efficacious boundary data on $\Sigma_2$**, so holding a narrow, acted-upon predictive stance is not passive bookkeeping — it actively tightens the constraint domain of the coupled worldlines.
 
-**Bidirectional edge mass.** From the column connection budget in [§3.3.3.1](#normalization-and-regularization),
+#### 3.2.3 **Bidirectional edge mass.** From the column connection budget in [§3.3.3.1](#normalization-and-regularization),
 
 $$
 \sum_{i\in\text{est}} |W_{ij}| + \sum_{i\in\text{cand}} |W_{ij}| + u_j = 1,
@@ -329,7 +324,7 @@ $$
 
 the absolute weights leaving source column $j$ together with its unused fraction $u_j$ define a forward conditional distribution $P(\text{present} \mid \text{source})$ with "unknown" as its explicit outcome. Reading the same underlying co-activation map along rows gives the consistent, reversible anticausal distribution $P(\text{source} \mid \text{present})$. Because both directions share one table, they cannot drift apart or amplify a self-perpetuating forecast.
 
-**Role of the bias / reference neuron.** The reversible dividing reference neuron $(g, b_{\text{in}})$ carries the unassigned probability mass and anchors the normalization denominator:
+#### 3.2.4 **Role of the bias / reference neuron.** The reversible dividing reference neuron $(g, b_{\text{in}})$ carries the unassigned probability mass and anchors the normalization denominator:
 
 $$
 b_{\text{next}} = \max\!\left(10^{-6},\ g + \sum_{j,p} a_j^p u_j\right).
@@ -337,7 +332,7 @@ $$
 
 Surprise registers directly as a discrepancy against expected edge mass, partitioning total mass between explained nodes and the unexplained bias channel.
 
-**Habituation vs. learning.** Habituation is a faster temporal adaptation separate from slow structural weight updates, coupled to the long-term edge-mass expectation. Built as an option inside $\Sigma/\Pi$, habituation mildly amplifies novel discrepancies to motivate saccades (`look`) and may be enabled on `OperatorCritic` to probabilistically nudge operator exploration. Habituation is **disabled on sensory and motor interfaces** so raw sensory evidence and legitimately repeated motor executions are not distorted.
+#### 3.2.4 **Habituation.** Habituation is a faster temporal adaptation separate from slow structural weight updates, coupled to the long-term edge-mass expectation. Built as an option inside $\Sigma/\Pi$, habituation mildly amplifies novel discrepancies and may motivate saccades. Habituation is **disabled on sensory and motor interfaces** so raw sensory evidence and legitimately repeated motor executions are not distorted.
 
 <a id="sigma-and-pi-layers"></a>
 
