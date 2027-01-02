@@ -310,14 +310,20 @@ During waking perception, `.state` stays deterministic (no random noise is injec
 
 ### 3.2 Reconstruction, Edge Mass, Bias, and Habituation
 
-#### 3.2.1 **reconstruction of a partial present**, not unconstrained forecasting of an unknown future. Before a percept arrives, long-term stationary statistics supply the prior so that bias from the preceding sentence does not contaminate the next one. Any one-step temporal link ($\mathrm{AR}(1)$) must be balanced by an anticausal counterpart and explicitly flagged as a source of prediction. Unobserved forecasts may be scored as surprise against what arrives, but must never stand in for observations or drive choosers or motor outputs directly. In LFGC/TSVF terms, present-event reconstruction imposes weaker karmic/worldline constraints than predictive processing because it is anchored by the arriving $I$ at the current boundary rather than forcing unanchored worldlines across $[t, t+\Delta t]$ (see [SpiritualProblems.md](SpiritualProblems.md#predictive-processing-vs-present-event-reconstruction-under-lfgc)).
+#### 3.2.1 Reconstruction of a Partial Present
 
-#### 3.2.2 **Physical mechanism vs. interpretive commitments (TSVF and LFGC).** Because claims about freedom may be contested, we separate the uncontested physical coupling mechanism from the interpretive step. Under standard TSVF — and orthodox quantum mechanics once a prediction drives a present action — acting on a prediction (choosing what to measure, moving an effector, emitting language, or steering an environment) physically couples to future objects, alters $U(\Sigma_2, \Sigma)$ and the measurement projectors $\{P_n\}$, and triggers decoherence or collapse of the future event; where predictor and object share a coupled or entangled state, constraints enter the joint two-state vector $(\langle\varphi(\Sigma_2)|, |\psi(\Sigma_1)\rangle)$ under the ABL rule, whereas strictly separable systems preserve parameter independence ($P(a \mid x, y) = P(a \mid x)$). Standard TSVF alone, however, can be read as block-universe determinism or purely stochastic collapse. **LFGC adds the two interpretive commitments that make the "against PP" thesis specifically about freedom and karma:**
+**reconstruction of a partial present**, not unconstrained forecasting of an unknown future. Before a percept arrives, long-term stationary statistics supply the prior so that bias from the preceding sentence does not contaminate the next one. Any one-step temporal link ($\mathrm{AR}(1)$) must be balanced by an anticausal counterpart and explicitly flagged as a source of prediction. Unobserved forecasts may be scored as surprise against what arrives, but must never stand in for observations or drive choosers or motor outputs directly. In LFGC/TSVF terms, present-event reconstruction imposes weaker karmic/worldline constraints than predictive processing because it is anchored by the arriving $I$ at the current boundary rather than forcing unanchored worldlines across $[t, t+\Delta t]$ (see [SpiritualProblems.md](SpiritualProblems.md#predictive-processing-vs-present-event-reconstruction-under-lfgc)).
+
+#### 3.2.2 Physical Mechanism and Interpretive Commitments
+
+**Physical mechanism vs. interpretive commitments (TSVF and LFGC).** Because claims about freedom may be contested, we separate the uncontested physical coupling mechanism from the interpretive step. Under standard TSVF — and orthodox quantum mechanics once a prediction drives a present action — acting on a prediction (choosing what to measure, moving an effector, emitting language, or steering an environment) physically couples to future objects, alters $U(\Sigma_2, \Sigma)$ and the measurement projectors $\{P_n\}$, and triggers decoherence or collapse of the future event; where predictor and object share a coupled or entangled state, constraints enter the joint two-state vector $(\langle\varphi(\Sigma_2)|, |\psi(\Sigma_1)\rangle)$ under the ABL rule, whereas strictly separable systems preserve parameter independence ($P(a \mid x, y) = P(a \mid x)$). Standard TSVF alone, however, can be read as block-universe determinism or purely stochastic collapse. **LFGC adds the two interpretive commitments that make the "against PP" thesis specifically about freedom and karma:**
 
 1. **Intermediate underdetermination is real local freedom** (not fixed determinism or primitive randomness), so narrowing the ABL-admissible support on coupled worldlines genuinely reduces freedom.
 2. **Measurement settings and attentional stances are efficacious boundary data on $\Sigma_2$**, so holding a narrow, acted-upon predictive stance is not passive bookkeeping — it actively tightens the constraint domain of the coupled worldlines.
 
-#### 3.2.3 **Bidirectional edge mass.** From the column connection budget in [§3.3.3.1](#normalization-and-regularization),
+#### 3.2.3 Bidirectional Edge Mass
+
+**Bidirectional edge mass.** From the column connection budget in [§3.3.3.1](#normalization-and-regularization),
 
 $$
 \sum_{i\in\text{est}} |W_{ij}| + \sum_{i\in\text{cand}} |W_{ij}| + u_j = 1,
@@ -326,7 +332,9 @@ $$
 
 the absolute weights leaving source column $j$ together with its unused fraction $u_j$ define a forward conditional distribution $P(\text{present} \mid \text{source})$ with "unknown" as its explicit outcome. Reading the same underlying co-activation map along rows gives the consistent, reversible anticausal distribution $P(\text{source} \mid \text{present})$. Because both directions share one table, they cannot drift apart or amplify a self-perpetuating forecast.
 
-#### 3.2.4 **Role of the bias / reference neuron.** The reversible dividing reference neuron $(g, b_{\text{in}})$ carries the unassigned probability mass and anchors the normalization denominator:
+#### 3.2.4 Role of the Bias Neuron
+
+**Role of the bias / reference neuron.** The reversible dividing reference neuron $(g, b_{\text{in}})$ carries the unassigned probability mass and anchors the normalization denominator:
 
 $$
 b_{\text{next}} = \max\!\left(10^{-6},\ g + \sum_{j,p} a_j^p u_j\right).
@@ -334,7 +342,9 @@ $$
 
 Surprise registers directly as a discrepancy against expected edge mass, partitioning total mass between explained nodes and the unexplained bias channel.
 
-#### 3.2.5 **Habituation.** Habituation is a faster temporal adaptation separate from slow structural weight updates, coupled to the long-term edge-mass expectation. Built as an option inside $\Sigma/\Pi$, habituation mildly amplifies novel discrepancies and may motivate saccades. Habituation is **disabled on sensory and motor interfaces** so raw sensory evidence and legitimately repeated motor executions are not distorted.
+#### 3.2.5 Habituation
+
+**Habituation.** Habituation is a faster temporal adaptation separate from slow structural weight updates, coupled to the long-term edge-mass expectation. Built as an option inside $\Sigma/\Pi$, habituation mildly amplifies novel discrepancies and may motivate saccades. Habituation is **disabled on sensory and motor interfaces** so raw sensory evidence and legitimately repeated motor executions are not distorted.
 
 <a id="sigma-and-pi-layers"></a>
 
