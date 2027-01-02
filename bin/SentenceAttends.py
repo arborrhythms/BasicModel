@@ -2462,7 +2462,7 @@ class Attends:
             nap_tree = grammar[2][0] if nap is not None else None
             rounds, inputs, grammar, slots, buffer, stream_carry, next_live = rollover(
                 rounds, inputs, grammar, slots, buffer, stream_carry)
-            if tracing:
+            if tracing or automatic:
                 segment = loop_state[-1][0] if stream_carry is not None else torch.zeros_like(tree)
                 finish = (stream_carry[1] > loop_state[-1][1] if stream_carry is not None else
                           rounds.closed | (turn + 1 >= budget))
@@ -2471,7 +2471,8 @@ class Attends:
                     if stream_carry is not None and stream_plan.document_end is not None:
                         hard = document_reset(stream_plan.document_end, stream_carry[0],
                                               stream_carry[0] != segment)
-                    archive = advance_bank(archive, finish, hard, closing_field)
+                    archive = advance_bank(archive, finish, hard, closing_field, active=active)
+            if tracing:
                 empty = torch.zeros_like(bodily)
                 if not automatic and s.recall_bank is not None and stm is not None:
                     source_event = torch.where(recalled, recall_row + 1, -reading_ltm.long())

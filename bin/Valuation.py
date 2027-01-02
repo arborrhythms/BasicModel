@@ -290,7 +290,10 @@ def exchange(bank, point, bodily, requested, surprise, storable, closed, residen
     return (*updated, *bank[5:]), points[rows, index], hit, torch.where(hit, affect[rows, index], 0.), reason, source, evicted
 
 
-def advance_bank(bank, finish, hard, closing=None):
+def advance_bank(bank, finish, hard, closing=None, *, active):
+    # In a serial exam "closed" remains true during every padding tick.
+    # Only its rising edge on a live lane ends an observation.
+    finish = finish & active
     if closing is not None:
         # Attach the final symbolic field to its existing event identity.
         # No additional memory row, chooser action, pole or charge.
