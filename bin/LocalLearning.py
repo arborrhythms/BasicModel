@@ -991,11 +991,12 @@ class SummitRehearsal:
             return 0.0
         step = LocalTrainingStep(self.model._inverse_session.lr)
         sigma.settle(hidden[known], desired[known], step.answer, step.lr)
-        delta = 0.0
+        # Only the pass-level stopping decision needs a host scalar.
+        changes = []
         for parameter, value in step.resolve().items():
-            delta = max(delta, float((value - parameter).abs().max().item()))
+            changes.append((value - parameter).abs().amax())
             parameter.copy_(value)
-        return delta
+        return torch.stack(changes).amax().item() if changes else 0.0
 
 
 class ConditioningTrace:
@@ -1691,6 +1692,17 @@ class LocalLearningSession(LocalTrainingStep):
             packet.capture.barrier(delivery, updates)
         @torch.no_grad()
         def publish():
+            # Publication follows packet validation. Keep the proposal and
+            # destination on the same device, even for queued publication.
+            if any(p.device != value.device for p, value in updates.items()):
+                raise RuntimeError("local proposal crossed devices before publication")
+            import DebugTrace
+            if DebugTrace.timing is not None:
+                routes = {}
+                for p, value in updates.items():
+                    route = f'{value.device}->{p.device}'
+                    routes[route] = routes.get(route, 0) + value.numel() * value.element_size()
+                DebugTrace.timing.mark('publish_begin', proposal_bytes=routes, tensors=len(updates))
             for parameter, value in updates.items():
                 parameter.copy_(value)
             if graph and getattr(self.model, 'normalize_candidates', False):
@@ -1701,6 +1713,8 @@ class LocalLearningSession(LocalTrainingStep):
             from SparseGraph import mark_empty
             for layer in empty_banks:
                 mark_empty(layer)
+            if DebugTrace.timing is not None:
+                DebugTrace.timing.mark('publish_end')
         if packet is None:
             publish()
         else:
