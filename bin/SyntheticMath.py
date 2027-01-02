@@ -797,9 +797,9 @@ def system1_examples(stage, split, seed, count):
             # A static transfer schedule. All signs in a block receive the
             # same outcome. The last block and every exam are unaided.
             phase = 3 * i // count
-            if phase == 0:
-                case.context[0]['valence'] = .5
-            elif phase == 1:
-                case.text['valence'] = .5
+            # Both windows are judged, including omission during fading.
+            # Other observations (especially distractors) remain unjudged.
+            case.context[0]['valence'] = .5 if phase == 0 else 0.
+            case.text['valence'] = .5 if phase == 1 else 0.
         cases.append(case)
     return cases

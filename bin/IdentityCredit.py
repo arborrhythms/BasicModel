@@ -166,6 +166,9 @@ def configure(store, critic, session):
 
 @torch.no_grad()
 def settle_birth(store, rows, *, used, cost=None, rebate=None):
+    ledger = getattr(getattr(getattr(store, '_birth_session', None), 'model', None), 'valuation', None)
+    if ledger is not None and ledger.active:
+        return
     if (not hasattr(store, 'ltm_settled') or store._birth_session is None
             or not store._birth_critic.training):
         return
