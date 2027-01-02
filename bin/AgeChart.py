@@ -197,3 +197,21 @@ def lesson_groups(cases, width, *, multimodal=False):
             stop += 1
         yield start, cases[start:stop]
         start = stop
+
+
+def previous_sentences(split, count):
+    """A one-step echo under continuous input, outside the certified chart.
+
+    Keep each adjacent pair balanced. Hold out the combination of the two
+    offsets so that complete triples never repeat on the exam.
+    """
+    messages = [f'{a} {b}' for a in ('ba', 'da', 'ga', 'ka') for b in ('mi', 'mu')]
+    shift = {'train': 1, 'test': 3}[split]
+    cases = []
+    for i in range(min(count, 48)):
+        delta, a = divmod(i, len(messages))
+        b = (a + delta + 1) % len(messages)
+        c = (b + (delta + shift) % 6 + 1) % len(messages)
+        cases.append(Question(messages[c], messages[b], context=(
+            messages[a], dict(text=messages[b], target=messages[a]))))
+    return cases

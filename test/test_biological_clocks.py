@@ -373,3 +373,30 @@ def test_completed_sentence_available_only_on_voluntary_hit(tmp_path, monkeypatc
         assert model.valuation.bank is None
     finally:
         model.End()
+
+
+def test_previous_sentence_is_a_blind_diagnostic(tmp_path):
+    from collections import defaultdict, Counter
+    from Assessment import emit_stage_xml, stage_operators
+    from AgeChart import chart
+    stage = 'previous_sentence'
+    assert stage not in {name for _,name,_ in chart()}
+    assert stage_operators(stage) == stage_operators('cognize')
+    assert not {'store','recall'}.intersection(stage_operators(stage))
+    paths = emit_stage_xml(stage,tmp_path,count=48)
+    trials = []
+    for path in paths.values():
+        mapping = defaultdict(Counter)
+        sequences = set()
+        for opening,a,b,c in read_conversations(path):
+            assert opening['text']=='One back' and 'target' not in opening
+            assert 'target' not in a
+            assert b['target']==a['text'] and c['target']==b['text']
+            assert len(set(t['text'] for t in (a,b,c)))==3
+            for item in (b,c):
+                mapping[item['text']][item['target']] += 1
+            sequences.add(tuple(t['text'] for t in (a,b,c)))
+        assert len(sequences)==48 and all(len(v)==6 for v in mapping.values())
+        assert all(set(v.values())=={2} for v in mapping.values())
+        trials.append(sequences)
+    assert trials[0].isdisjoint(trials[1])
