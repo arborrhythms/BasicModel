@@ -238,21 +238,31 @@ class Ledger:
                         self.lanes[b]['doc'] = self.inputs[b][int(batch[b][1])][3]
 
 
-def open_bank(bank, point, capacity):
+def open_bank(bank, point, capacity, field=None):
     """Bounded episodic working set. A zero stamp denotes a free cell."""
     b, d = point.shape
     if bank is None:
-        return (point.new_zeros(b, capacity, d), point.new_zeros(b, capacity, dtype=torch.float32),
+        bank = (point.new_zeros(b, capacity, d), point.new_zeros(b, capacity, dtype=torch.float32),
                 point.new_zeros(b, capacity, dtype=torch.long), point.new_zeros(b, capacity, dtype=torch.bool),
                 point.new_zeros(b, dtype=torch.long))
     def resize(t):
         t = t.to(point.device)
         return t[:b] if b <= len(t) else torch.cat((t, t.new_zeros(b-len(t), *t.shape[1:])))
-    return tuple(map(resize, bank))
+    cells = tuple(map(resize, bank[:5]))
+    if field is None:
+        return cells
+    # Only durable symbol rows survive rollover. The vocabulary can grow
+    # between calls. Newly admitted rows carry no evidence of the past.
+    previous = torch.zeros_like(field)
+    if len(bank) > 5:
+        prior = resize(bank[5])
+        width = min(prior.size(1), field.size(1))
+        previous[:, :width] = prior[:, :width]
+    return (*cells, previous)
 
 
 def exchange(bank, point, bodily, requested, surprise, storable, closed, resident_limit):
-    points, affect, stamps, resident, completed = bank
+    points, affect, stamps, resident, completed = bank[:5]
     available = (stamps > 0) & (stamps <= completed[:, None]) & ~resident
     distance = (points.float()-point[:, None].float()).square().sum(-1)
     rows = torch.arange(len(point), device=point.device)
@@ -277,11 +287,16 @@ def exchange(bank, point, bodily, requested, surprise, storable, closed, residen
     updated = (torch.where(write[:, :, None], point.detach()[:, None], points),
                torch.where(write, bodily[:, None], affect),
                torch.where(write, completed[:, None]+1, stamps), resident, completed)
-    return updated, points[rows, index], hit, torch.where(hit, affect[rows, index], 0.), reason, source, evicted
+    return (*updated, *bank[5:]), points[rows, index], hit, torch.where(hit, affect[rows, index], 0.), reason, source, evicted
 
 
-def advance_bank(bank, finish, hard):
-    bank = (*bank[:-1], bank[-1]+finish.long())
+def advance_bank(bank, finish, hard, closing=None):
+    if closing is not None:
+        # Attach the final symbolic field to its existing event identity.
+        # No additional memory row, chooser action, pole or charge.
+        previous = torch.where(finish[:, None, None], closing.detach().to(bank[5]), bank[5])
+        bank = (*bank[:5], previous)
+    bank = (*bank[:4], bank[4]+finish.long(), *bank[5:])
     if hard is None:
         return bank
     return tuple(torch.where(hard.view(-1, *([1]*(t.ndim-1))), torch.zeros_like(t), t) for t in bank)

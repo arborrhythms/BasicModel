@@ -537,7 +537,8 @@ def act(reader, buffer, encoded, strokes, reading=None):
     return buffer._replace(painted=canvas), feedback, trace
 
 
-def concentrate(tick, before, syntax, node, pushing, leaf, refreshing, tau, recalled, retrieved, active):
+def concentrate(tick, before, syntax, node, pushing, leaf, refreshing, tau, recalled, retrieved, active,
+                *, completed_sentence=None):
     """Commit one simultaneous Summit write, independent of the parser's storage.
 
     The leading head takes the internal command when one is issued. All
@@ -594,6 +595,11 @@ def concentrate(tick, before, syntax, node, pushing, leaf, refreshing, tau, reca
                                         material.to(inputs.current), inputs.current)).symbols
         if reader.model.attention.control.composition_enabled:
             extension = torch.where((built & negate)[:, None, None], before.extension_at().flip(-1), extension)
+    if completed_sentence is not None:
+        matched, field = completed_sentence
+        # A voluntary hit on the immediately preceding sentence can recover
+        # its closing state. Never reinstate old parser or temporary seats.
+        extension = torch.where(matched[:, None, None], state.with_symbols(field).symbols, extension)
     if 'activate' in tick.enabled:
         cached, kept = before.at_delay(tau)
         points = torch.where(refreshing[:, None, None], kept, points)

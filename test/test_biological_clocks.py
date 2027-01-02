@@ -337,3 +337,39 @@ def test_checkpoint_keeps_pending_credit_only_on_resume(tmp_path, monkeypatch):
         assert not book.targets
     finally:
         model.End()
+
+
+def test_completed_sentence_available_only_on_voluntary_hit(tmp_path, monkeypatch):
+    from test_item18_expect import lesson
+    from test_item14_tree_operators import supplied
+    import GraphPump
+    model = lesson(tmp_path, monkeypatch,'look done act activate recall',
+                   {'attentionBudget':10,'fourCortices':True,'sceneShape':'32 32 1',
+                    'dualClock':True,'perceptDelay':True,'storagePolicy':'automatic'})
+    original = GraphPump.concentrate
+    hits, closing = [], []
+    def inspect(*args, **kwargs):
+        result = original(*args, **kwargs)
+        prior = kwargs.get('completed_sentence')
+        if prior is not None and prior[0].any():
+            hits.append((prior[1].clone(),result.inputs.current.clone()))
+        return result
+    monkeypatch.setattr(GraphPump,'concentrate',inspect)
+    observe = model.valuation.consume
+    def consume(*args,**kwargs):
+        closing.append(model.valuation.bank[5].clone())
+        return observe(*args,**kwargs)
+    monkeypatch.setattr(model.valuation,'consume',consume)
+    try:
+        model.eval()
+        a = dict(text='', scene=[[2,7,0,224]], valence=1.)
+        with torch.no_grad():
+            supplied(model,monkeypatch,['activate','recall']*6)
+            model.conversation([a,dict(a,valence=0.)])
+        assert len(closing)==2 and closing[0].any()
+        assert len(hits)==1
+        prior, restored = hits[0]
+        assert torch.equal(prior,closing[0]) and torch.equal(restored,prior)
+        assert model.valuation.bank is None
+    finally:
+        model.End()
