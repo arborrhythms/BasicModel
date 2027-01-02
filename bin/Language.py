@@ -12133,7 +12133,7 @@ class OperatorControl(nn.Module):
     # ``intersection`` and ``union`` combine the live graph field with the incoming
     # STM extension (or previous field); ``nothing`` and ``everything`` darken or
     # illuminate the symbolic field.
-    DIRECTED_RELATIONS = ('is-a', 'has-a')
+    DIRECTED_RELATIONS = ('equals', 'comprises', 'is-a', 'has-a')
     # ``imagine`` is the general top-down operation: the active concepts fall
     # through every order and fill the attended sensory buffer. ``noun`` and
     # ``verb`` isolate the one strongest active concept that reads one time,

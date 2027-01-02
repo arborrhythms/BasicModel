@@ -1794,10 +1794,10 @@ _thought_executors = (
         method_grants=(('conceptual_space', ('payload', 'equal')),)),
     *(ThoughtExecutorDescriptor(name, 'directed-definition', ('concept', 'concept'), Mind.SERIAL,
         (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.LTM, Mind.TAXONOMY, Mind.BUDGET), (Mind.SERIAL,),
-        'containment', _has_a if name == 'has-a' else _conceptual_part, evidence_pair=True, predicate_name='operation:' + name,
+        'containment', _has_a if name in ('has-a', 'comprises') else _conceptual_part, evidence_pair=True, predicate_name='operation:' + name,
         relation_directions=((0, 2),), method_grants=(('conceptual_space', ('payload', 'containment')),
                        ('ltm', ('relation_evidence',)), ('taxonomy', ('evidence',))))
-      for name in ('is-a', 'has-a')),
+      for name in ('equals', 'comprises', 'is-a', 'has-a')),
     ThoughtExecutorDescriptor('part', 'conceptual-containment', ('concept', 'concept'), Mind.SERIAL,
         (Mind.KNOWING, Mind.SYMBOLIC, Mind.SERIAL, Mind.MERONYMY, Mind.LTM, Mind.TAXONOMY, Mind.BUDGET),
         (Mind.SERIAL, Mind.SYMBOLIC, Mind.KNOWING), 'meronymy', _conceptual_part,

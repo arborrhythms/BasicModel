@@ -1030,6 +1030,52 @@ class ConditioningTrace:
             1, head[:, None, None].expand(-1, 1, target.size(1)), (amount[:, None] * target)[:, None])
 
 
+class DelayEligibilityTrace:
+    """Discounted local eligibility trace through ``perceptDelay``.
+
+    Maintains a static-shape trace buffer ``z_t = gamma * z_{t-1} + local_grad``
+    matching delayed weights (MLX-safe, zero dynamic allocation) and produces
+    purely local updates ``lr * error_t * z_t`` without BPTT.
+    """
+
+    def __init__(self, weight_shape, batch, gamma=0.7, *, device=None, dtype=torch.float32):
+        gamma = float(gamma)
+        if not 0.5 <= gamma <= 0.85:
+            raise ValueError('delay eligibility discount must be in [0.5, 0.85]')
+        self.gamma = gamma
+        self.z = torch.zeros((batch, *tuple(weight_shape)), device=device, dtype=dtype)
+
+    @torch.no_grad()
+    def reset(self, ended):
+        mask = torch.as_tensor(ended, device=self.z.device, dtype=torch.bool)
+        if mask.any():
+            view = mask.view(-1, *([1] * (self.z.ndim - 1)))
+            self.z.masked_fill_(view, 0.)
+
+    @torch.no_grad()
+    def observe(self, local_grad, mask=None):
+        grad = local_grad.detach().to(device=self.z.device, dtype=self.z.dtype)
+        if mask is not None:
+            active = torch.as_tensor(mask, device=self.z.device, dtype=self.z.dtype)
+            view = active.view(-1, *([1] * (grad.ndim - 1)))
+            grad = grad * view
+        self.z.mul_(self.gamma).add_(grad)
+        return self.z
+
+    @torch.no_grad()
+    def delta(self, error, lr=1.0, *, reduce='mean'):
+        err = torch.as_tensor(error, device=self.z.device, dtype=self.z.dtype).detach()
+        if err.ndim == 0:
+            err = err.expand(self.z.size(0))
+        view = err.view(-1, *([1] * (self.z.ndim - 1)))
+        update = float(lr) * view * self.z
+        if reduce == 'none':
+            return update
+        if reduce == 'sum':
+            return update.sum(0)
+        return update.mean(0)
+
+
 @torch.no_grad()
 def associate_ucs(owner, valence, updates, packed=None, judged=None):
     """Predict the bodily observation on the existing order-zero inputs.

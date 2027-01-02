@@ -39,8 +39,8 @@
   {"age": 2.70, "operator": "extend", "band": "human", "tier": "THINKING", "notes": "Project intension down to extension"},
   {"age": 2.75, "operator": "intend", "band": "human", "tier": "THINKING", "notes": "Lift extension up to intension"},
   {"age": 2.80, "operator": "apply", "band": "human", "tier": "THINKING", "notes": "Recursive AST / operator execution"},
-  {"age": 2.85, "operator": "is-a", "band": "human", "tier": "WFF", "notes": "Taxonomic membership"},
-  {"age": 2.90, "operator": "has-a", "band": "human", "tier": "WFF", "notes": "Mereological possession"},
+  {"age": 2.85, "operator": "equals", "band": "human", "tier": "WFF", "notes": "Taxonomic membership (renamed from is-a)"},
+  {"age": 2.90, "operator": "comprises", "band": "human", "tier": "WFF", "notes": "Mereological possession (renamed from has-a)"},
   {"age": 2.95, "operator": "lift", "band": "human", "tier": "THINKING", "notes": "Raise conceptual order (k -> k+1)"},
   {"age": 3.00, "operator": "lower_unary", "band": "human", "tier": "THINKING", "notes": "Lower conceptual order (k -> k-1)"},
   {"age": 3.05, "operator": "non", "band": "human", "tier": "WFF", "notes": "Concept-level intensional negation"},
@@ -51,6 +51,5 @@
   {"age": 3.70, "operator": "subtract", "band": "human", "tier": "WFF", "notes": "Symbolic subtraction"},
   {"age": 3.85, "operator": "multiply", "band": "human", "tier": "WFF", "notes": "Symbolic multiplication"},
   {"age": 4.00, "operator": "divide", "band": "human", "tier": "WFF", "notes": "Symbolic division"},
-  {"age": 4.25, "operator": "intuit", "band": "human", "tier": "THINKING", "notes": "Learned multi-step rule firing"},
-  {"age": 4.50, "operator": "infer", "band": "human", "tier": "THINKING", "notes": "Explicit deductive step"}
+  {"age": 4.25, "operator": "intuit", "band": "human", "tier": "THINKING", "notes": "Learned multi-step rule firing"}
 ]

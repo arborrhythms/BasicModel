@@ -249,3 +249,40 @@ All by Alec, 2027-01-02.
 1. LTM is searched on the CPU, and a recall that misses waits a brick.
 2. The row found is pulled into MTM, where later recalls receive it.
 3. The answer arrives in the next brick, N+1, with the search inside the break.
+
+## 11. Scaling & Continuous-Stream Addenda (2027-01-02)
+
+Six follow-up rulings for Stage 4–5 (after Codex returns with Stages 1–3):
+
+1. **Measure GPU busy % first.** Sweep `B ∈ {16, 32, 48, 64, 96}` on the native
+   path (`mlx-native`, `bf16`) and record `words/s`, `ms/tick`, `mlx_peak_mib`,
+   and GPU active % before further optimization. If GPU is idle, fix CPU/sync
+   bottlenecks first; if full, shrink work per lane.
+2. **Eliminate per-lane CPU/GPU sync loops.** Replace per-tensor
+   `bool(torch.isfinite(value).all())` inside `WhatInteractionMemory._detach_what_value`
+   (`bin/Layers.py`, called per lane in `bin/Thoughts.py`) with a single batched
+   device-side `isfinite` reduction per brick in `BreakPacket`. Vectorize
+   `_answer_batch` (`bin/Models.py`) so nothing on the CPU loops over lanes.
+3. **Keep bricks 100% full with partial-sentence carry.** Report
+   `active_lane_pct` in the meter. Make each brick a fixed `T` ticks over
+   continuous per-lane streams: when lane `b` finishes a sentence on tick `t < T`,
+   record its receipt, masked-reset only lane `b`'s sentence-local state, advance
+   `byte_pos[b]`, and start the next sentence immediately. At tick `T`, carry
+   in-flight fixed-shape state (`byte_pos[B]`, `CompactSTM.Forest`, unit-delay
+   buffers, `DelayEligibilityTrace.z`, and partial `OnlineCredit` segment) into
+   brick `N+1`. Keep an explicit sentence-aligned mode for frozen `Assessment`
+   exams.
+4. **Eliminate CPU text prep.** Stream raw UTF-8 bytes (`uint8[B, CHUNK]`)
+   directly from mmap/disk to GPU. Parse word/delimiter/sentence boundaries on
+   device via `byte_pos[B]`, and count word forms in a fixed-size open-addressed
+   GPU hash table (`uint64` 64-bit FNV-1a/xxHash keys + `int32` counts), returning
+   only newly promoted raw byte slices in `BreakPacket`.
+5. **Scale the LTM request limit.** Replace the fixed `REQUESTS = 64` cap
+   (`bin/MemoryCache.py`) with a lane-scaled buffer (e.g., `max(64, 2 * B)`),
+   keeping shapes fixed per `B` so MLX never recompiles.
+6. **Multi-GPU collision & sync rules.** Shard lanes across `G` GPUs with
+   replicated weights and one CPU LTM. GPU `r` allocates durable row names via
+   `next_name = r + k * G` (or disjoint per-brick blocks), raw 64-bit UTF-8 form
+   hashes are globally identical across GPUs without coordination, weight deltas
+   are reduced once per brick, and LTM answers broadcast to every GPU's MTM at
+   the same break.

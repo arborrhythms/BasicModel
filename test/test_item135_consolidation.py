@@ -415,7 +415,7 @@ def test_part_closing_has_a_keeps_member_first_for_consolidation():
 
     model, registry, store, (bicycle, wheel, _) = world()
     owner = model.conceptualSpace
-    proposed = registry.form('has-a', bicycle, wheel)
+    proposed = registry.form('comprises', bicycle, wheel)
     write(model, with_slots(proposed, (), pair=(0.8, 0.0)), row=0)
     assert not owner.pending_relations()
     handle = store.parts.find(wheel[1], bicycle[1])

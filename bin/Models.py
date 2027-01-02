@@ -17011,6 +17011,9 @@ class BasicModel(BaseModel):
         trace = getattr(getattr(self, '_inverse_session', None), 'conditioning', None)
         if trace is not None:
             trace.reset(hard_eos)
+        delay_trace = getattr(getattr(self, '_inverse_session', None), 'delay_trace', None)
+        if delay_trace is not None:
+            delay_trace.reset(hard_eos)
         if any(hard_eos) and getattr(self, '_structural_wholes', None) is not None:
             self._structural_wholes.Reset()
         links = getattr(getattr(self, 'mtm', None), 'bind_links', None)
@@ -18312,7 +18315,7 @@ class BasicModel(BaseModel):
         self.property_space = bool(TheXMLConfig.get("architecture.propertySpace", default=False))
         from Expectation import unit as _unit
         from Valuation import Ledger
-        stm_mode = os.environ.get('BASICMODEL_STM', TheXMLConfig.get('architecture.stmMode', default='paired'))
+        stm_mode = os.environ.get('BASICMODEL_STM', TheXMLConfig.get('architecture.stmMode', default='compact'))
         if stm_mode not in ('paired', 'compact'):
             raise ValueError('BASICMODEL_STM must be paired or compact')
         self.compact_stm = stm_mode == 'compact'

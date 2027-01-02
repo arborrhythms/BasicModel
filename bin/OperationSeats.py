@@ -26,7 +26,7 @@ WFF_OPERATORS = frozenset((
     'internalIdentity', 'externalIdentity', 'referentialIdentity',
     'implies', 'modifier', 'surface', 'marker', 'project',
     'equal', 'generic', 'assertPart', 'boundary',
-    'is-a', 'has-a', 'define',
+    'equals', 'comprises', 'is-a', 'has-a', 'define',
     'nothing', 'everything',
     'add', 'subtract', 'multiply', 'divide',
 ))

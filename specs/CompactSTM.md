@@ -1,6 +1,6 @@
 # Compact STM specification
 
-**Draft for review.** This proposal would replace the [paired temporal state](../doc/STM.md#paired-temporal-state)
+**Status: Default on `main`** (`BASICMODEL_STM=compact`; legacy paired ring available via `BASICMODEL_STM=paired`). This spec describes the replacement of the [paired temporal state](../doc/STM.md#paired-temporal-state)
 with one live graph and eight phrase trees. Review the [open questions](#questions-for-review)
 before using the [Codex implementation prompt](#codex-implementation-prompt).
 

@@ -219,9 +219,9 @@ class Consolidation:
             if not bool(check_fn(rel.row_handle)):
                 stats["rejected"] += 1
                 continue
-            if rel.kind == "has-a":
+            if rel.kind in ("has-a", "comprises"):
                 layer, mode = sigma_layer, "sigma"
-            elif rel.kind == "is-a":
+            elif rel.kind in ("is-a", "equals"):
                 layer, mode = pi_layer, "pi"
             else:
                 raise ValueError(f"unknown PendingRelation kind {rel.kind!r}")
@@ -761,7 +761,7 @@ class Consolidation:
                 stats["rejected"] += 1
                 continue
 
-            if rel.kind == "has-a":
+            if rel.kind in ("has-a", "comprises"):
                 entry = self._find_store_entry(store, ant_row, cons_row)
                 if entry is None:
                     try:
@@ -799,7 +799,7 @@ class Consolidation:
                             sigma.value[place].clamp_(min=floor)
                             if sigma.four_routes is not None:
                                 sigma.four_routes[place, 0, 0] = sigma.value[place]
-            elif rel.kind == "is-a":
+            elif rel.kind in ("is-a", "equals"):
                 table = store.symbol_table
                 member = table.symbol_of.get(int(rel.antecedent))
                 if member is None or not table.is_made(cons_row) or member == cons_row:

@@ -2,8 +2,8 @@
 
 ## Compact comparison
 
-Select `BASICMODEL_STM=compact` or set `architecture.stmMode` to `compact`.
-The environment takes precedence. The default remains `paired` during
+Select `BASICMODEL_STM=paired` or set `architecture.stmMode` to `paired` for the
+legacy paired ring. The environment takes precedence. The default is `compact`.
 verification. See the [implementation inventory](../specs/CompactSTM-inventory.md)
 and [measurements](../specs/CompactSTM-results.md).
 

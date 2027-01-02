@@ -97,8 +97,8 @@
       <rule system="2" orders="k:k" stm="field" sentence="NODE:R">O1 = collapse(I1)</rule>
     </compose>
     <thought>
-      <!-- Planned System 2 consolidations: is-a -> equals, has-a -> comprises,
-           infer / inferBackward -> implies. -->
+      <!-- Consolidated System 2 relations: equals, comprises, implies.
+           Legacy names (is-a, has-a, infer, inferBackward) are retired aliases. -->
       <rule system="1">O1 = remember(I1)</rule>
       <rule system="2">O1 = part(I1, I2)</rule>
       <rule system="2" family="part" permutation="I2,I1">O1 = whole(I1, I2)</rule>
@@ -108,11 +108,9 @@
       <!-- <rule>O1 = exist(I1)</rule> -->
       <!-- conclude records a stop, like done. Only act and attend
            produce output. There is no separate conclude rule. -->
-      <rule system="2" predicate="operation:is-a">O1 = is-a(I1, I2)</rule>
-      <rule system="2" predicate="operation:has-a">O1 = has-a(I1, I2)</rule>
+      <rule system="2" predicate="operation:equals">O1 = equals(I1, I2)</rule>
+      <rule system="2" predicate="operation:comprises">O1 = comprises(I1, I2)</rule>
       <rule system="2" predicate="operation:define">O1 = define(I1, I2)</rule>
-      <rule system="2">O1 = infer(I1, I2)</rule>
-      <rule system="2" family="infer" permutation="I2,I1">O1 = inferBackward(I1, I2)</rule>
       <rule system="2">O1 = intuit(I1)</rule>
       <rule system="1">O1 = implies(I1, I2)</rule>
       <rule system="1">O1 = act(I1)</rule>

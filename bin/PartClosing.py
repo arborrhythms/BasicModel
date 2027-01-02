@@ -10,7 +10,7 @@ from Spaces import _concept_alloc_of
 
 
 class PartClosing:
-    _assertions = frozenset(('part', 'assertPart', 'whole', 'implies', 'equal', 'define', 'is-a', 'has-a'))
+    _assertions = frozenset(('part', 'assertPart', 'whole', 'implies', 'equal', 'define', 'equals', 'comprises', 'is-a', 'has-a'))
 
     def __init__(self, owner, store, *, working=None):
         self.owner, self.store = owner, store
@@ -517,12 +517,12 @@ class PartClosing:
                 source, (kind, name) = retained
                 if kind == RELATION:
                     endpoints = source.parts.references(name)
-                    if term.operation in ('whole', 'has-a'):
+                    if term.operation in ('whole', 'has-a', 'comprises'):
                         endpoints = endpoints[::-1]
                     retained_children = tuple((source, ref) for ref in endpoints)
             left, right = (self._write(child, stream=stream, retained=head)
                            for child, head in zip(children, retained_children, strict=True))
-            if term.operation in ('whole', 'has-a'):
+            if term.operation in ('whole', 'has-a', 'comprises'):
                 left, right = right, left
             row = self._pair(left, right, pair, surprise)
             self.edges.append(row)
