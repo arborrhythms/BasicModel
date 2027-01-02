@@ -8,9 +8,45 @@ import threading
 import time
 
 
+import torch
+from torch.utils._python_dispatch import TorchDispatchMode
+
+
+class Transfers(TorchDispatchMode):
+    """Logical main-thread ATen transfers, excluding shared DLPack views."""
+    def __init__(self):
+        super().__init__()
+        self.take()
+
+    def add(self, source, target, size):
+        if source == target or not size:
+            return
+        if source == 'cpu':
+            self.counts['uploads'] += 1
+            self.counts['upload_bytes'] += size
+        elif target == 'cpu':
+            self.counts['readbacks'] += 1
+            self.counts['readback_bytes'] += size
+
+    def take(self):
+        old = getattr(self, 'counts', None)
+        self.counts = dict(uploads=0, upload_bytes=0, readbacks=0, readback_bytes=0)
+        return old
+
+    def __torch_dispatch__(self, op, types, args=(), kwargs=None):
+        out = op(*args, **(kwargs or {}))
+        if op == torch.ops.aten._local_scalar_dense.default:
+            self.add(args[0].device.type, 'cpu', args[0].element_size())
+        elif op in (torch.ops.aten._to_copy.default, torch.ops.aten.copy_.default):
+            src = args[0] if op == torch.ops.aten._to_copy.default else args[1]
+            self.add(src.device.type, out.device.type, out.numel() * out.element_size())
+        return out
+
+
 class Timing:
     def __init__(self, path):
         self.path = path
+        self.transfers = Transfers()
         self.brick = -1
         self.events = []
         self.buffers = []
@@ -29,6 +65,10 @@ class Timing:
         self.lib.read_buffer.restype = None
 
     def mark(self, event, **fields):
+        if event == "eval_end":
+            self.transfers.take()
+        if event == "scan_begin":
+            self.mark("transfers", **self.transfers.take())
         self.events.append(dict(event=event, brick=self.brick, time_ns=time.perf_counter_ns(),
                                 thread=threading.current_thread().name, cpu_ns=time.thread_time_ns(), **fields))
 
@@ -77,10 +117,17 @@ def summarize(events):
         result = dict(brick=index, scan_begin_ns=t['scan_begin'],
                       first_gpu_sample_ns=samples[0]['time_ns'] if samples else None,
                       eval_complete_ns=t['eval_end'])
+        cpu = {e['event']: e['cpu_ns'] for e in group if 'cpu_ns' in e}
         if previous is not None:
+            for item in group:
+                if item['event'] == 'transfers':
+                    for key in ('uploads', 'upload_bytes', 'readbacks', 'readback_bytes'):
+                        result[key] = item[key]
+            result['between_scans_cpu_ms'] = (cpu['scan_begin'] - prior_cpu['eval_end']) / 1e6
+            result['between_batches_cpu_ms'] = (cpu['brick_begin'] - prior_cpu['brick_end']) / 1e6
             result['between_scans_ms'] = (t['scan_begin'] - previous['eval_end']) / 1e6
             result['between_batches_ms'] = (t['brick_begin'] - previous['brick_end']) / 1e6
-        previous = t
+        previous, prior_cpu = t, cpu
         for key, start, stop in (
                 ('opening', 'brick_begin', 'record_begin'),
                 ('record', 'record_begin', 'record_end'),
@@ -91,6 +138,8 @@ def summarize(events):
                 ('after_commit', 'commit_end', 'brick_end'),
                 ('worker', 'next_prep_begin', 'next_prep_end')):
             if start in t and stop in t:
+                if start in cpu and stop in cpu:
+                    result[key + '_cpu_ms'] = (cpu[stop] - cpu[start]) / 1e6
                 result[key + '_ms'] = (t[stop] - t[start]) / 1e6
         if 'worker_ms' in result:
             result['sampled_overlap_ms'] = sum(

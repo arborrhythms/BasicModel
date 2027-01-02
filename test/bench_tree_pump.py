@@ -985,7 +985,11 @@ def run(args, parser, native, warming):
                                 gap.disable()
             if args.assess_every is None:
                 try:
-                    train()
+                    if trace is None:
+                        train()
+                    else:
+                        with trace.transfers:
+                            train()
                 finally:
                     if trace is not None:
                         trace.close()
