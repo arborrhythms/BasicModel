@@ -310,3 +310,30 @@ def test_world_delay_resets_and_stationarity():
         assert not v[:,1].any()
     rows, v = view.at(torch.tensor([2,2]))
     assert rows[v[:,0,0].bool()].tolist() == [5]
+
+
+def test_checkpoint_keeps_pending_credit_only_on_resume(tmp_path, monkeypatch):
+    from test_item18_expect import lesson
+    from Valuation import open_bank
+    with monkeypatch.context() as setup:
+        model = lesson(tmp_path, setup, 'look done act activate recall',
+                   {'attentionBudget': 10, 'fourCortices':True,'perceptDelay':True,
+                    'storagePolicy':'automatic','valuationMode':'blend','dualClock':True})
+    try:
+        path = tmp_path/'pending.ckpt'
+        book = model.valuation
+        book.history['U'] = [-1.,1.]*32
+        book.tick([(0,'a',None,None,1,2,torch.ones(2),True,{})],True)
+        book.bank = open_bank(None,torch.eye(2),3)
+        book.bank[2][0,0] = 1
+        model.save_weights(path)
+        book.reset([True])
+        assert model.load_weights(path,require_match=True,resume_training=True)
+        assert book.bank[2][0,0]==1
+        book.tick([(0,'b',-1.,None,1,1,torch.ones(2),True,{})],True)
+        assert book.targets[0][0]==2 and book.targets[0][-1]==-.5
+        assert model.load_weights(path,require_match=True,resume_training=False)
+        assert not book.lanes and book.bank is None and len(book.history['U'])==64
+        assert not book.targets
+    finally:
+        model.End()
