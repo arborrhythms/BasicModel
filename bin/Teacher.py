@@ -242,7 +242,7 @@ class Teacher:
     @staticmethod
     def school(config, output=None, *, student_type='default', stages=None,
                epochs=6, batch_size=48, seed=None, count=32, corpus=None,
-               resume=True, probe_later=False):
+               resume=True, probe_later=False, patience=0, max_passes=12):
         """External XML/checkpoint orchestration; the student owns all execution."""
         from xml.etree import ElementTree as ET
         from Assessment import generate_corpus, qualify_suites, stage_operators, rehearse_xml
@@ -253,6 +253,8 @@ class Teacher:
             raise ValueError('student_type must be one directory name')
         if epochs < 1 or batch_size < 1:
             raise ValueError('epochs and batch_size must be positive')
+        if patience < 0 or (patience and max_passes < epochs):
+            raise ValueError('patience must be nonnegative and max_passes must cover the minimum epochs')
         directory = (Path(output) if output is not None else ROOT/'output/school') / student_type
         directory.mkdir(parents=True, exist_ok=True)
         base_config_sha256 = hashlib.sha256(Path(config).read_bytes()).hexdigest()
@@ -265,7 +267,12 @@ class Teacher:
                     child = ET.SubElement(node, part)
                 node = child
             node.text = str(value)
-        for key, value in {'trust': '1.0', 'napping': 'true', 'softOpenOperators': '0.5',
+        # Soft opening admits even undeclared tree actions during training.
+        # Use the same stage menu for learning and checkpoint qualification.
+        # The memory buffer only exists when the menu enables store (0.78+).
+        # Keep a single recipe across stages so the optimizer and student persist.
+        for key, value in {'trust': '1.0', 'napping': 'true', 'softOpenOperators': '0',
+                           'surpriseRememberThreshold': '0.0',
                            'debugRoundCsv': str(directory.resolve()/'training-rounds.csv'),
                            'training/retainBrickLtm': 'true', 'training/batchSize': batch_size,
                            'training/sentencesPerBrick': 4, 'training/autoload': 'false',
@@ -276,7 +283,17 @@ class Teacher:
         certified, certified_config, certified_age = None, None, 0.
         age_rows = chart()
         age_of = {name: age for age, name, _ in age_rows}
-        stages = tuple(stages or (name for _, name, _ in age_rows))
+        def consecutive_age(rows):
+            passed = {row['stage'] for row in rows if row['qualified']}
+            achieved = 0.
+            for age in sorted(set(age_of.values())):
+                if any(name not in passed for level, name, _ in age_rows if level == age):
+                    break
+                achieved = age
+            return achieved
+
+        stages = tuple('cognize' if name == 'one word' else name
+                       for name in (stages or (name for _, name, _ in age_rows)))
         corpora = generate_corpus(Path(corpus) if corpus is not None else directory.parent/'corpus',
                                   stages=stages, seed=seed, count=count, batch_size=batch_size)
         if resume and (directory/'report.json').is_file():
@@ -296,15 +313,17 @@ class Teacher:
                             break
                     except (KeyError, OSError, TypeError):
                         break
+                    prior_recipe = ET.parse(cfg)
+                    if (prior_recipe.findtext('architecture/softOpenOperators') != '0' or
+                            prior_recipe.findtext('architecture/surpriseRememberThreshold') != '0.0' or
+                            set(prior_recipe.findtext('SymbolSpace/language/rulesAvailable', '').split())
+                            != set(stage_operators(stage))):
+                        break
+                    achieved = consecutive_age([*history, row])
+                    if achieved <= certified_age:
+                        break  # A diagnostic pass cannot seed a certified resume.
                     history.append(row)
-                    certified, certified_config = ckpt, cfg
-                    passed_stages = {r['stage'] for r in history if r.get('qualified')}
-                    achieved = 0.
-                    for age in sorted({age for age, _, _ in age_rows}):
-                        if not all(name in passed_stages for level, name, _ in age_rows if level <= age):
-                            break
-                        achieved = age
-                    certified_age = achieved
+                    certified, certified_config, certified_age = ckpt, cfg, achieved
         def _build_report():
             return dict(student_type=student_type, config=str(config_path),
                         base_config_sha256=base_config_sha256, stages=history,
@@ -359,13 +378,50 @@ class Teacher:
                                 break
                         optimizer = student.getOptimizer()
                     student.configure_stage(str(config_path))
-                    for _ in range(epochs):
-                        student.runEpoch(optimizer=optimizer, batchSize=batch_size, split='train')
-                    rehearse = getattr(student, 'rehearse_answers', None)
-                    if rehearse is not None:
-                        rehearse(training_xml, batch_size=batch_size)
                     checkpoint = stage_dir/'checkpoint.ckpt'
-                    student.save_weights(str(checkpoint))
+                    rehearse = getattr(student, 'rehearse_answers', None)
+                    errors, best_pass, training_targets = [], 0, None
+                    stop_reason = 'limit' if patience else 'fixed'
+                    if patience:
+                        # Keep training diagnostics separate from the blind exam CSV.
+                        practice = stage_dir/'practice'/'train.xml'
+                        practice.parent.mkdir(exist_ok=True)
+                        shutil.copyfile(training_xml, practice)
+                    for attempt in range(1, (max_passes if patience else epochs) + 1):
+                        if patience:
+                            DebugTrace.configure_round_csv(stage_dir/f'train-{attempt}.csv')
+                        student.runEpoch(optimizer=optimizer, batchSize=batch_size, split='train')
+                        if not patience and attempt < epochs:
+                            continue
+                        if rehearse is not None:
+                            rehearse(training_xml, batch_size=batch_size)
+                        if not patience:
+                            student.save_weights(checkpoint)
+                            best_pass = attempt
+                            break
+                        candidate = stage_dir/'candidate.ckpt'
+                        student.save_weights(candidate)
+                        score = qualify_suites(config_path, candidate, {stage: practice},
+                                               batch_size=batch_size)[stage]
+                        if not score['total']:
+                            raise ValueError('practice needs at least one supervised answer')
+                        training_targets = score['total']
+                        error = training_targets - score['passed']
+                        if not errors or error < min(errors):
+                            candidate.replace(checkpoint)
+                            best_pass = attempt
+                        else:
+                            candidate.unlink()
+                        errors.append(error)
+                        print(f'{stage} pass {attempt} training errors {error}/{score["total"]}', flush=True)
+                        if attempt >= epochs and (min(errors) == 0 or attempt - best_pass >= patience):
+                            stop_reason = 'perfect' if min(errors) == 0 else 'plateau'
+                            break
+                    if best_pass != attempt and stage != remaining_stages[-1]:
+                        # Continue the next lesson from the same weights being examined.
+                        if not student.load_weights(str(checkpoint), require_match=True, resume_training=True):
+                            raise RuntimeError(f'failed to restore best practice checkpoint {checkpoint}')
+                        optimizer = student.getOptimizer()
                     suites = {stage: datasets['test']}
                     for row in history:
                         review_dir = stage_dir/'retention'/row['stage'].replace(' ', '-')
@@ -380,31 +436,27 @@ class Teacher:
                     qualifications = qualify_suites(config_path, checkpoint, suites, batch_size=batch_size)
                     qualification = qualifications[stage]
                     train_eps = ET.parse(training_xml).getroot().findall('conversation')
-                    trials = epochs * len(train_eps)
-                    sentences = epochs * sum(len(ep.findall('turn')) for ep in train_eps)
+                    trials = attempt * len(train_eps)
+                    sentences = attempt * sum(len(ep.findall('turn')) for ep in train_eps)
                     history.append(dict(stage=stage, age=age_of.get(stage), config=str(stage_config),
                                         train=str(datasets['train']), test=str(datasets['test']),
-                                        trials=trials, sentences=sentences,
+                                        trials=trials, sentences=sentences, selected_pass=best_pass,
+                                        stop_reason=stop_reason, training_errors=errors, training_targets=training_targets,
                                         **qualification))
                     # Re-certify earlier held-out sets against the latest checkpoint;
                     # rehearsal is not evidence that an earlier skill was retained.
                     retained = [dict(stage=row['stage'], **qualifications[row['stage']]) for row in history[:-1]]
                     history[-1]['retention'] = retained
-                    passed_stages = {row['stage'] for row in (*retained, history[-1]) if row['qualified']}
-                    achieved = 0.
-                    for age in sorted({age for age, _, _ in age_rows}):
-                        if not all(name in passed_stages for level, name, _ in age_rows if level <= age):
-                            break
-                        achieved = age
+                    achieved = consecutive_age([*retained, history[-1]])
                     accepted = qualification['qualified'] and all(row['qualified'] for row in retained)
-                    if accepted:
+                    if accepted and achieved > certified_age:
                         certify = getattr(student, 'certify_school_age', None)
                         if certify is not None:
                             certify(checkpoint, achieved)
                         certified, certified_config, certified_age = checkpoint, stage_config, achieved
                     elif certified_config is not None:
-                        # A failed extension remains in the history, but cannot
-                        # replace the last independently certified student.
+                        # Failures and isolated passes stay visible in the report.
+                        # Keep the published recipe paired with its certified weights.
                         ET.parse(certified_config).write(config_path, encoding='utf-8', xml_declaration=True)
                     report = _build_report()
                     (directory/'report.json').write_text(json.dumps(report, indent=2))
@@ -701,10 +753,10 @@ class Teacher:
         history = []
 
         def practice(name, cases):
-            if name in ('one word', 'recognise a form', 'test_echo_a_word_with_its_own_look'):
+            if name in ('cognize', 'recognise a form', 'test_echo_a_word_with_its_own_look'):
                 from Assessment import begin_echo_lesson
                 begin_echo_lesson(model)
-            self.teach_stage(model, cases, optimizer, previous_input=name == 'one word')
+            self.teach_stage(model, cases, optimizer, previous_input=name == 'cognize')
 
         certified_stages = []
         for index, (stage_name, train_cases, val_cases) in enumerate(stages):
@@ -1491,14 +1543,14 @@ class Teacher:
         for prior in earlier:
             group = lessons[prior]
             offset = start % len(group)
-            cls.teach(model, group[offset:offset+4], optimizer, previous_input=prior == 'one word')
+            cls.teach(model, group[offset:offset+4], optimizer, previous_input=prior in ('cognize', 'one word'))
 
     @classmethod
     def rehearse(cls, model, lessons, name, optimizer):
         """Mix in earlier training cases only. Each presentation keeps its own
         source and What relation. The held-out cast never enters the optimizer.
         """
-        stages = ('one word', 'recognise a form', 'test_echo_a_word_with_its_own_look')
+        stages = ('cognize', 'recognise a form', 'test_echo_a_word_with_its_own_look')
         if name not in stages[1:]:
             cls.teach(model, lessons[name], optimizer, previous_input=name == stages[0])
             return
@@ -1520,7 +1572,7 @@ class Teacher:
         from AssessmentProbe import known_probe
         result = {}
         for part in ('train', 'heldout'):
-            cases = early_lessons(part)['one word']
+            cases = early_lessons(part)['cognize']
             name = cases[0].answer
             identity = known_probe(model, {'word': name}, source='recall diagnosis')['rungs'][0]
             with preserved(model):
@@ -1588,7 +1640,7 @@ class Teacher:
         from graded_lessons import cut_probes
         from cut_lesson import STAGE_PROBES, present_cut, teach_cut
         from xml.etree import ElementTree
-        names = sorted({q.answer for q in early_lessons('train')['one word']})[:6]
+        names = sorted({q.answer for q in early_lessons('train')['cognize']})[:6]
         probes = cut_probes(rows)
         reserved = {''.join(q) for cases in probes.values() for q in cases}
         reserved.update(''.join(q) for q in STAGE_PROBES.values())
@@ -1610,7 +1662,7 @@ class Teacher:
     def practice_recall(cls, model, optimizer, attempt, prepared_gate=False):
         """Locate the first unmet prerequisite using only the teaching cast."""
         lessons = early_lessons('train')
-        recall = lessons['one word']
+        recall = lessons['cognize']
         names = list(dict.fromkeys(q.answer for q in recall))
         offset = ((attempt - 1) * 4) % len(names)
         selected = set(names[offset:offset + 4])
@@ -1656,7 +1708,7 @@ class Teacher:
         if cut['status'] != 'passed':
             return False
         cls.begin_echo_lesson(model, include_act=True)
-        recall = early_lessons('train')['one word']
+        recall = early_lessons('train')['cognize']
         names = sorted({q.answer for q in recall})
         for group in batches(names, getattr(model, '_lesson_batch_size', 1)):
             present_contexts(model, [Question('', None, context=(word,)) for word in group])
@@ -1673,7 +1725,7 @@ class Teacher:
             texts = youngest[part]
             start = ((attempt - 1) * 8) % len(texts)
             selected = [texts[(start+i) % len(texts)] for i in range(min(8, len(texts)))]
-            if task == 'one word':
+            if task == 'cognize':
                 return [Question('What did you hear?', q.text, context=(q.text,)) for q in selected]
             return selected
         def counted_scenes(part):
@@ -1685,7 +1737,7 @@ class Teacher:
             chosen = [rows[(attempt - 1) % len(rows)] for rows in by_answer.values()]
             return [Question('What was there?', q.answer,
                     context=(dict(q.text, text=q.answer),)) for q in chosen]
-        cls.teach(model, cases('train'), optimizer, previous_input=task == 'one word')
+        cls.teach(model, cases('train'), optimizer, previous_input=task == 'cognize')
         cls.teach(model, counted_scenes('train'), optimizer)
         return dict(ao_childes=cls.score(model, cases('validation')),
                     counted_scenes=cls.score(model, counted_scenes('validation')))
@@ -1851,11 +1903,11 @@ class Teacher:
                     record('missing lesson')
                     break
                 if attempts.get(name, 0) - previous_attempts.get(name, 0) >= epochs:
-                    if prepare and not gate and name == 'one word':
+                    if prepare and not gate and name == 'cognize':
                         report['recall_diagnostics'] = cls.recall_diagnostics(model)
                     record('exhausted')
                     break
-                if name in (echo, 'one word', 'recognise a form'):
+                if name in (echo, 'cognize', 'recognise a form'):
                     cls.begin_echo_lesson(model, include_act=True)
                 control = getattr(getattr(model, 'attention', None), 'control', None)
                 if unmet is not None and 'age' in unmet and control is not None:
@@ -1865,7 +1917,7 @@ class Teacher:
                         report.setdefault('opened_operators', {})[f"{unmet['age']:.2f}"] = list(raised)
                 if prepare and resume is None and not attempts:
                     # The next lesson already covers every delayed question.
-                    delayed_lesson = (gate and name == 'one word'
+                    delayed_lesson = (gate and name == 'cognize'
                                       and guide_recall is True)
                     options = {'recall_follows': True} if delayed_lesson else {}
                     ready = (cls.prepare_early(model, optimizer, output, epochs, **options)
@@ -1876,7 +1928,7 @@ class Teacher:
                         break
                     if not gate:
                         cls.save_checkpoint(model, output/'working.ckpt')
-                if name == 'one word' and guide_recall:
+                if name == 'cognize' and guide_recall:
                     attempt = attempts.get(name, 0) + 1
                     if guide_recall is True:
                         prepared_gate = gate and prepare is True and not attempts
@@ -1887,7 +1939,7 @@ class Teacher:
                 if review:
                     cls.rehearse(model, lessons, name, optimizer)
                 else:
-                    cls.teach(model, lessons[name], optimizer, previous_input=name == 'one word')
+                    cls.teach(model, lessons[name], optimizer, previous_input=name == 'cognize')
                 attempt = attempts.get(name, 0) + 1
                 if reinforce or reinforcement:
                     check = (cls.reinforce(model, optimizer, name, attempt, *reinforcement)
@@ -2219,7 +2271,7 @@ class Teacher:
             from AgeChart import Question, early_lessons
             prior_lessons = early_lessons('train')
             # Reuse only the training cast, now without a preceding cue.
-            names = dict.fromkeys(q.context[0] for q in prior_lessons['one word'])
+            names = dict.fromkeys(q.context[0] for q in prior_lessons['cognize'])
             prior_lessons['echo'] = tuple(Question(word, word) for word in names)
         stages = STAGES[:STAGES.index(through)+1]
         for index, stage in enumerate(stages):
@@ -2239,7 +2291,7 @@ class Teacher:
                 with lexical_practice(model, optimizer) if lexical else nullcontext():
                     teach_examples(model, training, optimizer, teacher=cls)
                     if review:
-                        cls.review_batch(model, prior_lessons, ('echo', 'recognise a form', 'one word'), optimizer,
+                        cls.review_batch(model, prior_lessons, ('echo', 'recognise a form', 'cognize'), optimizer,
                                      4 * (index * rounds + attempt))
         exam = {stage: assess_math_examples(model, examples(stage, 'test', seed, facts_per_round, shape))
                 for stage in stages}
@@ -2515,6 +2567,10 @@ def main(argv=None):
                         help='episodes per epoch for each band in --bands order')
     parser.add_argument('--bands', type=int, nargs='+', choices=range(1, 6), default=list(range(1, 6)))
     parser.add_argument('--eval-examples', type=int, default=16, help='held-out cases per band and split')
+    parser.add_argument('--patience', type=int, default=2,
+                        help='school passes without fewer training errors before stopping (0 uses fixed epochs)')
+    parser.add_argument('--max-passes', type=int, default=12,
+                        help='school safety limit with patience enabled, epochs sets the minimum')
     parser.add_argument('--probe-later', action='store_true',
                         help='continue probing later school stages after a failed stage without advancing achieved_age')
     parser.add_argument('--checkpoint-every', type=int, default=500, help='STEM episodes per consolidation')
@@ -2526,12 +2582,14 @@ def main(argv=None):
         report = Teacher.school(args.model or Teacher.personality_config(args.personality), args.output,
             student_type=args.student_type, stages=args.stage, epochs=args.epochs or 6,
             batch_size=args.batch_size, seed=args.seed, count=32 if args.count is None else args.count,
-            corpus=args.corpus, probe_later=args.probe_later)
+            corpus=args.corpus, probe_later=args.probe_later,
+            patience=args.patience, max_passes=args.max_passes)
         print(json.dumps(report))
         if args.gate:
             print(f"Age gate: model age is {report['achieved_age']:.2f} years")
             return 0 if args.min_age is None or report['achieved_age'] >= args.min_age else 1
-        return 0 if all(row['qualified'] for row in report['stages']) else 1
+        return 0 if all(row['qualified'] and all(r['qualified'] for r in row['retention'])
+                        for row in report['stages']) else 1
     args.count = 4 if args.count is None else args.count
     args.seed = 0 if args.seed is None else args.seed
     if args.stem_train:

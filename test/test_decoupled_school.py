@@ -13,7 +13,7 @@ from SyntheticMath import SYSTEM1_STAGES
 from data import Data, read_conversations
 
 
-@pytest.mark.parametrize('stage', ['one word', 'collections', 'addition', 'stem-1'])
+@pytest.mark.parametrize('stage', ['cognize', 'collections', 'addition', 'stem-1'])
 def test_emitted_xml_is_disjoint_and_preserves_sensory_turns(tmp_path, stage):
     paths = Assessment.emit_stage_xml(stage, tmp_path)
     splits = {name: read_conversations(path) for name, path in paths.items()}
@@ -110,7 +110,7 @@ def test_csv_default_and_tracing_guards(tmp_path, monkeypatch):
 
 def test_qualification_only_reads_outputs_and_csv(tmp_path, monkeypatch):
     from Models import BaseModel
-    paths = Assessment.emit_stage_xml('one word', tmp_path)
+    paths = Assessment.emit_stage_xml('cognize', tmp_path)
     config = tmp_path/'config.xml'
     config.write_text('<model><architecture/></model>')
     checkpoint = tmp_path/'checkpoint.ckpt'
@@ -179,11 +179,11 @@ def test_school_lifecycle_uses_only_public_training_api(tmp_path, monkeypatch):
                 for stage in suites}
     monkeypatch.setattr(Assessment, 'qualify_suites', qualify)
     report = Teacher.school(config, tmp_path/'school', student_type='tiny',
-                            stages=['one word'], epochs=1, batch_size=3)
+                            stages=['cognize'], epochs=1, batch_size=3)
     assert events == ['configure', 'train', 'save', 'qualify', 'end']
     directory = tmp_path/'school/tiny'
     assert json.loads((directory/'report.json').read_text()) == report
-    assert (directory/'stages/one-word/test.xml').is_file()
+    assert (directory/'stages/cognize/test.xml').is_file()
 
 
 @pytest.mark.parametrize("scene, trust", [(False, .25), (False, 1.), (True, .5), ("image-only", 1.)])
@@ -255,7 +255,7 @@ def test_real_school_checkpoint_can_be_qualified_without_training_object(tmp_pat
         model.End()
     monkeypatch.setenv('MODEL_COMPILE', 'none')
     report = Teacher.school(tmp_path/'tiny_chunk_model.xml', tmp_path/'school',
-                            stages=['one word'], epochs=1, batch_size=2, count=1)
+                            stages=['cognize'], epochs=1, batch_size=2, count=1)
     assert len(report['stages']) == 1
     receipt = report['stages'][0]
     assert receipt['total'] == 2 and receipt['operators']
@@ -413,6 +413,8 @@ def test_school_stage_menus_and_spiral_rehearsal(tmp_path, monkeypatch):
             return optimizers
         def configure_stage(self, path):
             root = ET.parse(path)
+            assert float(root.findtext('architecture/softOpenOperators')) == 0
+            assert float(root.findtext('architecture/surpriseRememberThreshold')) == 0
             menus.append(set(root.findtext('SymbolSpace/language/rulesAvailable').split()))
             volumes.append(len(read_conversations(root.findtext('architecture/data/path'))))
         def runEpoch(self, **kwargs):
@@ -443,7 +445,7 @@ def test_school_recall_learns_and_qualifies_on_cpu(tmp_path, monkeypatch):
     from Teacher import Teacher
     monkeypatch.setenv('MODEL_COMPILE', 'none')
     report = Teacher.school(Path(__file__).resolve().parents[1]/'data/MM_early.xml',
-        tmp_path/'school', stages=['one word'], epochs=3, batch_size=2, count=2)
+        tmp_path/'school', stages=['cognize'], epochs=3, batch_size=2, count=2)
     stage, = report['stages']
     assert stage['qualified'], stage
     assert stage['passed'] == stage['total'] == 2
@@ -553,6 +555,19 @@ def test_school_resumes_from_cached_certified_stage(tmp_path, monkeypatch):
     assert second['achieved_age'] >= .58
     assert len(second['stages']) == 2
 
+    # A prior soft-open recipe could have trained on graph executions even
+    # when its declared menu looks identical to the new one.
+    old = second['stages'][0]['config']
+    recipe = ET.parse(old)
+    recipe.find('architecture/softOpenOperators').text = '0.5'
+    recipe.write(old)
+    trained.clear()
+    loaded.clear()
+    Teacher.school(config, tmp_path/'school',
+        stages=['s1_activate', 's1_conceptualize'], epochs=1, count=8)
+    assert trained == ['s1_activate', 's1_conceptualize']
+    assert loaded == []
+
 
 def test_packed_delay_publishes_consumed_frames_and_respects_episode_boundary():
     from Articulation import PackedTemporal
@@ -585,7 +600,7 @@ def test_system1_age_chart_opens_at_most_one_operator_per_step():
     assert {r['measure'] for r in rows if r['measure'].startswith('s1_')} == set(SYSTEM1_STAGES)
     assert len(rows) == 25  # 23 steps (store/recall at 0.78) plus .75 and 1.00 milestones
     previous, last_age = {'look', 'done', 'act'}, 0.
-    milestones = {.70: 'one word', .75: 'recognise a form',
+    milestones = {.70: 'cognize', .75: 'recognise a form',
                   1.: 'test_echo_a_word_with_its_own_look', 1.06: 'not', 1.46: 'and and or'}
     for row in rows:
         assert row['age'] > last_age
@@ -598,7 +613,7 @@ def test_system1_age_chart_opens_at_most_one_operator_per_step():
             assert row['measure'] == 's1_store_recall'
         else:
             assert len(added) <= 1
-            assert added == (ops - {'act'})
+            assert added == (ops - {'act'} - Assessment.GRAPH_EXECUTIONS)
             if row['age'] in milestones:
                 assert row['measure'] == milestones[row['age']]
             else:
@@ -637,11 +652,11 @@ def test_system1_stages_emit_disjoint_multimodal_xml(tmp_path, stage):
 
 
 @pytest.mark.parametrize('menu_stage,extra,operation,qualified', [
-    ('s1_visualize', '', 'visualize', True),
+    ('s1_visualize', '', 'activate', True),
     ('s1_visualize', '', 'idle', False),
-    ('s1_visualize', ' nothing', 'visualize', False),
-    ('s1_conceptualize', '', 'visualize', False),
-    ('s1_imagine', '', 'visualize', True),  # earlier-stage retention
+    ('s1_visualize', ' nothing', 'activate', False),
+    *(('s1_visualize', '', op, False) for op in sorted(Assessment.GRAPH_EXECUTIONS)),
+    ('s1_imagine', '', 'activate', True),  # earlier-stage retention
 ])
 def test_system1_qualification_checks_declarative_menu_and_csv(
         tmp_path, monkeypatch, menu_stage, extra, operation, qualified):
@@ -661,7 +676,7 @@ def test_system1_qualification_checks_declarative_menu_and_csv(
             return [self.conversation(turns) for turns in episodes]
         def conversation(self, turns):
             assert all('target' not in turn for turn in turns)
-            DebugTrace.buffer_round_rows([(0, 0, 0, operation, 1, 0, -1, -1, -1, 0)])
+            DebugTrace.buffer_round_rows([(0, 0, 0, operation, int(operation != 'idle'), 0, -1, -1, -1, 0)])
             return [turn['text'] for turn in turns]
     def build(path, data):
         assert not data.has_supervised_outputs
@@ -673,7 +688,7 @@ def test_system1_qualification_checks_declarative_menu_and_csv(
     assert report['qualified'] is qualified
     check = report['operator_check']
     assert check['configured_stage'] == menu_stage
-    assert ('visualize' in check['exercised']) == (operation == 'visualize')
+    assert check['graph_executions'] == sorted({operation} & Assessment.GRAPH_EXECUTIONS)
     assert set(check['unexercised_configured']) == set(check['configured']) - set(check['exercised'])
 
 
@@ -719,13 +734,13 @@ def test_system1_sign_keeps_its_mapping_across_spatial_splits(tmp_path):
     for path in paths.values():
         episodes = read_conversations(path)
         assert {(episode[-1]['text'], episode[-1]['target']) for episode in episodes} == {
-            ('flash', 'glow'), ('stripe', 'shade')}
+            ('kite', 'ring'), ('leaf', 'wave')}
         for episode in episodes:
-            assert episode[0]['scene'] != episode[-1]['scene']
+            assert episode[1]['scene'] != episode[-1]['scene']
 
 
 def test_school_corpus_cache_reuses_verified_full_batches(tmp_path, monkeypatch):
-    paths = Assessment.generate_corpus(tmp_path, stages=['one word', 's1_visualize'], count=5, batch_size=3)
+    paths = Assessment.generate_corpus(tmp_path, stages=['cognize', 's1_visualize'], count=5, batch_size=3)
     before = {path: (path.read_bytes(), path.stat().st_mtime_ns)
               for pair in paths.values() for path in pair.values()}
     for pair in paths.values():
@@ -738,15 +753,15 @@ def test_school_corpus_cache_reuses_verified_full_batches(tmp_path, monkeypatch)
     monkeypatch.setattr(Assessment, 'emit_stage_xml', lambda *a, **k: pytest.fail('regenerated cached corpus'))
     assert Assessment.generate_corpus(tmp_path, stages=list(paths), count=5, batch_size=3) == paths
     assert all((path.read_bytes(), path.stat().st_mtime_ns) == value for path, value in before.items())
-    paths['one word']['train'].write_text('changed')
+    paths['cognize']['train'].write_text('changed')
     with pytest.raises(ValueError, match='hash mismatch'):
-        Assessment.generate_corpus(tmp_path, stages=['one word'], count=5, batch_size=3)
+        Assessment.generate_corpus(tmp_path, stages=['cognize'], count=5, batch_size=3)
 
 
 def test_multi_suite_qualification_loads_checkpoint_once(tmp_path, monkeypatch):
     from Models import BaseModel
     suites = {stage: Assessment.emit_stage_xml(stage, tmp_path/stage, count=2)['test']
-              for stage in ('one word', 's1_visualize')}
+              for stage in ('cognize', 's1_visualize')}
     config = tmp_path/'config.xml'
     config.write_text('<model><architecture/></model>')
     calls = []
@@ -864,7 +879,7 @@ def test_living_student_applies_xml_menu_and_data_without_replacing_parameters(t
         menu = language.find('rulesAvailable')
         if menu is None:
             menu = ET.SubElement(language, 'rulesAvailable')
-        for stage in ('s1_activate', 'one word'):
+        for stage in ('s1_activate', 'cognize'):
             datasets = Assessment.emit_stage_xml(stage, tmp_path/stage, count=2)
             path.text = str(datasets['train'])
             menu.text = ' '.join(Assessment.stage_operators(stage))
@@ -913,7 +928,7 @@ def test_world_entities_persist_across_splits_and_stages(tmp_path):
     for name in ('self', 'Felix', 'Ciao'):
         assert name in spec
     seen = {}
-    for stage in ('s1_activate', 's1_noun'):
+    for stage in ('s1_activate', 's1_conceptualize', 's1_noun'):
         paths = Assessment.emit_stage_xml(stage, tmp_path/stage, count=12)
         for split in ('train', 'test'):
             for episode in read_conversations(paths[split]):
@@ -936,24 +951,24 @@ def test_progressive_delay_curriculum_spans_stm_horizon(tmp_path):
     activate = Assessment.emit_stage_xml('s1_activate', tmp_path/'activate', count=20)
     act_train = read_conversations(activate['train'])
     act_test = read_conversations(activate['test'])
-    act_train_lens = [len(ep) for ep in act_train]
+    act_train_lens = [len(ep[1:]) for ep in act_train]
     assert act_train_lens == sorted(act_train_lens)
     assert set(act_train_lens) == {2, 3, 4, 5, 6}
-    assert set(len(ep) for ep in act_test) == {2, 3, 4, 5, 6}
+    assert set(len(ep[1:]) for ep in act_test) == {2, 3, 4, 5, 6}
     for ep in (*act_train, *act_test):
         assert ep[-1]['text'] == '' and ep[-1].get('scene')
 
     store_recall = Assessment.emit_stage_xml('s1_store_recall', tmp_path/'store_recall', count=20)
     sr_train = read_conversations(store_recall['train'])
     sr_test = read_conversations(store_recall['test'])
-    sr_train_lens = [len(ep) for ep in sr_train]
+    sr_train_lens = [len(ep[1:]) for ep in sr_train]
     assert sr_train_lens == sorted(sr_train_lens)
     assert set(sr_train_lens) == {7, 8, 9, 10, 11}
-    assert all(len(ep) >= 10 for ep in sr_test)
-    assert set(len(ep) for ep in sr_test) == {10, 11}
+    assert all(len(ep[1:]) >= 10 for ep in sr_test)
+    assert set(len(ep[1:]) for ep in sr_test) == {10, 11}
     for ep in (*sr_train, *sr_test):
         assert ep[-1]['text'] == '' and ep[-1].get('scene')
-        assert ep[-1]['scene'] != ep[0]['scene']
+        assert ep[-1]['scene'] != ep[1]['scene']
 
 
 def test_multi_turn_multi_output_xml_loads_and_scores_each_turn_independently(tmp_path, monkeypatch):
@@ -989,21 +1004,21 @@ def test_multi_turn_multi_output_xml_loads_and_scores_each_turn_independently(tm
     train_eps = read_conversations(paths['train'])
     test_eps = read_conversations(paths['test'])
     assert len(train_eps) == 1
-    assert [turn['target'] for turn in train_eps[0]] == ['a', 'b', 'c']
+    assert [turn['target'] for turn in train_eps[0][1:]] == ['a', 'b', 'c']
     assert len(test_eps) == 1
-    assert [turn['target'] for turn in test_eps[0]] == ['1', '2', '3']
+    assert [turn['target'] for turn in test_eps[0][1:]] == ['1', '2', '3']
 
     supervised = Data()
     supervised.loadXML(paths['test'], targets=True)
     assert [(a['document'], a['sentence']) for a in supervised.source_addresses['train']] == [
-        (0, 0), (0, 1), (0, 2)
+        (0, 0), (0, 1), (0, 2), (0, 3)
     ]
-    assert supervised.text_answers['train'] == ['1', '2', '3']
+    assert supervised.text_answers['train'] == [None, '1', '2', '3']
     assert supervised.has_supervised_outputs is True
 
     blind = Data()
     blind.loadXML(paths['test'], targets=False)
-    assert blind.text_answers['train'] == [None, None, None]
+    assert blind.text_answers['train'] == [None, None, None, None]
     assert blind.has_supervised_outputs is False
 
     config = tmp_path/'config.xml'
@@ -1022,7 +1037,7 @@ def test_multi_turn_multi_output_xml_loads_and_scores_each_turn_independently(tm
             def conversations(self, episodes, *, batch_size):
                 assert all('target' not in turn for ep in episodes for turn in ep)
                 assert [[turn['text'] for turn in ep] for ep in episodes] == [
-                    ['step 1', 'step 2', 'step 3']
+                    ['Keep', 'step 1', 'step 2', 'step 3']
                 ]
                 DebugTrace.buffer_round_rows([
                     (0, 0, 0, 'look', 1, 0, -1, -1, -1, 0),
@@ -1035,13 +1050,13 @@ def test_multi_turn_multi_output_xml_loads_and_scores_each_turn_independently(tm
         monkeypatch.setattr(BaseModel, 'from_config', lambda *a, **k: (Student(), {}))
         return Assessment.qualify_suites(config, tmp_path/'stub.ckpt', {'multi': paths['test']}, batch_size=2)['multi']
 
-    exact = score_with([['1', '2', '3']])
+    exact = score_with([['', '1', '2', '3']])
     assert exact['passed'] == 3
     assert exact['total'] == 3
     assert exact['score'] == 1.0
     assert exact['qualified'] is True
 
-    at_once = score_with([['1 2 3', '', '']])
+    at_once = score_with([['', '1 2 3', '', '']])
     assert at_once['passed'] == 0
     assert at_once['total'] == 3
     assert at_once['score'] == 0.0
@@ -1095,7 +1110,7 @@ def test_school_rehearsal_reuses_native_scan_layout(tmp_path, monkeypatch):
     for path, value in {
             'architecture/roundReverseRules': 'true',
             'architecture/trust': 1., 'architecture/napping': 'true',
-            'architecture/softOpenOperators': 0.5, 'architecture/debugRoundCsv': tmp_path/'rounds.csv',
+            'architecture/softOpenOperators': 0, 'architecture/debugRoundCsv': tmp_path/'rounds.csv',
             'architecture/training/retainBrickLtm': 'true', 'architecture/training/batchSize': width,
             'architecture/training/sentencesPerBrick': 4, 'architecture/training/autoload': 'false',
             'architecture/training/autosave': 'false', 'architecture/data/dataset': 'xml',
@@ -1164,8 +1179,8 @@ def test_school_rehearsal_reuses_native_scan_layout(tmp_path, monkeypatch):
 
 def test_disjoint_stage_casts_and_permuted_implies_anti_cheat(tmp_path):
     from SyntheticMath import STAGE_CASTS, system1_examples
-    primaries = {stage: {a for a, _ in STAGE_CASTS[stage]}
-                 for stage in ('s1_activate', 's1_conceptualize', 's1_visualize', 's1_imagine', 's1_store_recall')}
+    primaries = {stage: {name for pair in pairs for name in pair}
+                 for stage, pairs in STAGE_CASTS.items()}
     seen = set()
     for stage, names in primaries.items():
         assert names.isdisjoint(seen), (stage, names & seen)
@@ -1180,7 +1195,7 @@ def test_disjoint_stage_casts_and_permuted_implies_anti_cheat(tmp_path):
 def test_pre2_early_age_uses_non_grammatical_cues():
     from AgeChart import early_lessons
     for split in ('train', 'heldout'):
-        for q in early_lessons(split)['one word']:
+        for q in early_lessons(split)['cognize']:
             assert len(q.text.split()) == 1
 
 
@@ -1188,9 +1203,9 @@ def test_qualify_records_collapse_diagnostics_and_retention_operator_policy(tmp_
     from Assessment import _qualify_records
     recipe = ET.ElementTree(ET.fromstring(
         '<model><architecture><data><path/></data></architecture>'
-        '<SymbolSpace><language><rulesAvailable>act activate conceptualize done look</rulesAvailable></language></SymbolSpace></model>'))
+        '<SymbolSpace><language><rulesAvailable>act activate store recall done look</rulesAvailable></language></SymbolSpace></model>'))
     train_xml = tmp_path / 'train.xml'
-    train_xml.write_text('<WikiOracle stage="s1_conceptualize" split="train"/>')
+    train_xml.write_text('<WikiOracle stage="s1_store_recall" split="train"/>')
     recipe.find('architecture/data/path').text = str(train_xml)
     test_xml = tmp_path / 'test.xml'
     test_xml.write_text('<WikiOracle stage="s1_activate" split="test"/>')
@@ -1198,11 +1213,11 @@ def test_qualify_records_collapse_diagnostics_and_retention_operator_policy(tmp_
     DebugTrace.close_round_csv()
     DebugTrace.configure_round_csv(str(log))
     try:
-        DebugTrace.buffer_round_rows([(0, 0, 0, 'conceptualize', 1, 0, -1, -1, -1, 1)])
+        DebugTrace.buffer_round_rows([(0, 0, 0, 'recall', 1, 0, -1, -1, -1, 1)])
         DebugTrace.flush_round_csv()
     finally:
         DebugTrace.close_round_csv()
-    # Retention suite solved 100% by newer operator ('conceptualize') passes.
+    # Retention suite solved 100% by newer operator ('recall') passes.
     ok_records = [dict(expected=w, returned=w, correct=True) for w in ('Felix', 'self', 'cat')]
     ret = _qualify_records(recipe, tmp_path / 'ckpt', test_xml, log, ok_records)
     assert ret['qualified'] is True
@@ -1264,3 +1279,178 @@ def test_teacher_school_probe_later_and_rebalance_collapsed_xml(tmp_path, monkey
         tmp_path / 'rebalanced.xml')
     after = len(ET.parse(out_xml).getroot().findall('conversation'))
     assert after > before
+
+
+def test_activation_distractors_never_preview_conceptualization(tmp_path):
+    from SyntheticMath import world_entities
+    levels = {world_entities()[name]['intensity'] for name in ('Felix', 'self', 'cat')}
+    for path in Assessment.emit_stage_xml('s1_activate', tmp_path, count=48).values():
+        for episode in read_conversations(path):
+            assert all(pixel[3] in levels for turn in episode[1:] for pixel in turn['scene'])
+
+
+@pytest.mark.parametrize('stage', ['s1_store_recall', 's1_implies'])
+def test_static_transfer_fades_before_exam(tmp_path, stage):
+    paths = Assessment.emit_stage_xml(stage, tmp_path, count=48)
+    train = read_conversations(paths['train'])
+    assert len(train) == 48
+    for i, episode in enumerate(train):
+        assert episode[1]['valence'] == (.5 if i < 16 else 0.)
+        assert episode[-1]['valence'] == (.5 if 16 <= i < 32 else 0.)
+        assert not any(turn['valence'] for turn in episode[2:-1])
+    assert not any(turn['valence'] for ep in read_conversations(paths['test']) for turn in ep)
+
+
+def test_spiral_rehearsal_balances_both_games_at_each_lane_position(tmp_path):
+    from collections import Counter
+    stages = ('s1_activate', 's1_conceptualize')
+    old, new = [Assessment.emit_stage_xml(stage, tmp_path/stage, count=48)['train']
+                for stage in stages]
+    path = Assessment.rehearse_xml(new, [old], tmp_path/'mixed.xml', batch_size=48)
+    episodes = read_conversations(path)
+    assert len(episodes) == 96
+    assert sum(map(len, episodes)) == 406
+    for slot in range(2):
+        targets = Counter(ep[-1]['target'] for ep in episodes[slot::2])
+        assert targets == {'Felix': 8, 'self': 8, 'cat': 8, 'Ciao': 4, 'dog': 4, 'mat': 4, '': 12}
+
+
+def test_field_training_stays_balanced_after_xml_deduplication(tmp_path):
+    from collections import Counter
+    for stage in (*SYSTEM1_STAGES[SYSTEM1_STAGES.index('s1_nothing'):], 'and and or', 'not'):
+        paths = Assessment.emit_stage_xml(stage, tmp_path/stage, count=48)
+        train = read_conversations(paths['train'])
+        assert Counter(ep[-1]['target'] for ep in train) == {'true': 24, 'false': 24}, stage
+        assert len(read_conversations(paths['test'])) == 48, stage
+
+
+def test_imagine_answers_only_when_the_observed_whole_contains_the_probe(tmp_path):
+    for path in Assessment.emit_stage_xml('s1_imagine', tmp_path, count=48).values():
+        for cue, whole, part, probe in read_conversations(path):
+            assert part['scene'][0] in whole['scene']
+            present = probe['scene'][0] in whole['scene']
+            assert probe['target'] == (whole['text'] if present else '')
+
+
+def test_school_pumping_is_context_only_through_the_full_chart():
+    from AgeChart import chart
+    pumps = {'conceptualize', 'cognize', 'visualize', 'imagine'}
+    for age, name, _ in chart():
+        assert not pumps.intersection(Assessment.stage_operators(name)), name
+    assert set(Assessment.stage_operators('recognise a form')) == {'activate', 'look', 'done', 'act'}
+    assert {'store', 'recall'} <= set(Assessment.stage_operators('s1_store_recall'))
+
+
+def test_each_early_game_opens_with_a_public_neutral_cue(tmp_path):
+    from AgeChart import chart
+    cues = {}
+    for age, stage, _ in chart():
+        if age >= 2:
+            continue
+        paths = Assessment.emit_stage_xml(stage, tmp_path/stage, count=8)
+        openings = [ep[0] for path in paths.values() for ep in read_conversations(path)]
+        assert all('target' not in t and t['valence'] == 0 for t in openings)
+        assert all(t.get('scene') in (None, [[0, 0, 0, 32]]) for t in openings)
+        cue, = {t['text'] for t in openings}
+        assert cue.strip()
+        cues[stage] = cue
+    assert cues['test_echo_a_word_with_its_own_look'] == 'Say'
+    assert cues['s1_implies'] == "What's next?"
+    assert cues['recognise a form'] == 'Same word?'
+    assert len(set(cues.values())) == len(cues)
+
+
+def test_school_plateau_keeps_best_training_checkpoint_and_counts_all_practice(tmp_path, monkeypatch):
+    from Models import BaseModel
+    from Teacher import Teacher
+    base = tmp_path/'base.xml'
+    base.write_text('<model><architecture/><SymbolSpace><language/></SymbolSpace></model>')
+    passes, exams = [], []
+    class Student:
+        def getOptimizer(self): return None
+        def configure_stage(self, path): pass
+        def runEpoch(self, **kwargs): passes.append(kwargs['split'])
+        def save_weights(self, path): Path(path).write_text(str(len(passes)))
+        def End(self): pass
+    monkeypatch.setattr(BaseModel, 'from_config', lambda *args, **kwargs: (Student(), {}))
+    def qualify(config, checkpoint, suites, *, batch_size):
+        name, path = next(iter(suites.items()))
+        index = int(Path(checkpoint).read_text())
+        if ET.parse(path).getroot().get('split') == 'test':
+            exams.append(index)
+            return {name: dict(qualified=False, checkpoint=str(checkpoint))}
+        return {name: dict(total=8, passed=[1, 3, 3, 5, 4, 4][index-1])}
+    monkeypatch.setattr(Assessment, 'qualify_suites', qualify)
+    result = Teacher.school(base, tmp_path/'school', stages=['cognize'], epochs=2,
+                            batch_size=8, count=8, patience=2, max_passes=9)
+    row, = result['stages']
+    assert passes == ['train'] * 6
+    assert exams == [4]
+    assert row['training_errors'] == [7, 5, 5, 3, 4, 4]
+    assert row['stop_reason'] == 'plateau'
+    assert row['selected_pass'] == 4
+    assert (row['trials'], row['sentences']) == (48, 144)
+    assert result['achieved_age'] == 0
+
+
+def test_selected_later_pass_cannot_replace_certified_prefix(tmp_path, monkeypatch):
+    from Models import BaseModel
+    from Teacher import Teacher
+    base = tmp_path/'base.xml'
+    base.write_text('<model><architecture/><SymbolSpace><language/></SymbolSpace></model>')
+    certifications = []
+    class Student:
+        def getOptimizer(self): return None
+        def configure_stage(self, path): pass
+        def runEpoch(self, **kwargs): pass
+        def load_weights(self, *args, **kwargs): return True
+        def save_weights(self, path): Path(path).write_text('checkpoint')
+        def certify_school_age(self, path, age): certifications.append(age)
+        def End(self): pass
+    monkeypatch.setattr(BaseModel, 'from_config', lambda *args, **kwargs: (Student(), {}))
+    monkeypatch.setattr(Assessment, 'qualify_suites', lambda cfg, ckpt, suites, **kw: {
+        name: dict(qualified=True, checkpoint=str(ckpt)) for name in suites})
+    for _ in range(2):
+        report = Teacher.school(base, tmp_path/'school', stages=['s1_activate', 'recognise a form'],
+                                epochs=1, count=8, probe_later=True)
+        first, later = report['stages']
+        assert later['qualified'] and later['retention'][0]['qualified']
+        assert report['achieved_age'] == .54
+        assert report['certified_checkpoint'] == first['checkpoint']
+        assert certifications == [.54]
+
+
+def test_suffix_foils_are_supervised_silence_in_packed_school(tmp_path):
+    for path in Assessment.emit_stage_xml('recognise a form', tmp_path, count=48).values():
+        data = Data()
+        data.loadXML(path, targets=True)
+        eps = read_conversations(path)
+        assert len(eps) % 2 == 0
+        for i in range(0, len(eps), 2):
+            match, foil = eps[i:i+2]
+            assert match[:-1] == foil[:-1]
+            word = match[-2]['text']
+            assert match[-1]['text'] == word
+            assert foil[-1]['text'] == word + 'x'
+            assert data.text_answers['train'][3*i:3*i+6] == [None, None, word, None, None, '']
+
+
+def test_automatic_storage_still_requires_recall_and_exact_answers(tmp_path):
+    stage = 's1_store_recall'
+    menu = ' '.join(Assessment.stage_operators(stage))
+    recipe = ET.ElementTree(ET.fromstring(
+        f'<model><architecture/><SymbolSpace><language><rulesAvailable>{menu}</rulesAvailable></language></SymbolSpace></model>'))
+    path = Assessment.emit_stage_xml(stage, tmp_path, count=4)['test']
+    log = tmp_path/'rounds.csv'
+    records = [dict(expected='orb', returned='orb', correct=True)]
+    def check(op):
+        DebugTrace.configure_round_csv(str(log))
+        DebugTrace.buffer_round_rows([(0, 0, 0, op, 1, 0, -1, -1, -1, 1)])
+        DebugTrace.close_round_csv()
+        return Assessment._qualify_records(recipe, tmp_path/'ckpt', path, log, records)
+    assert check('recall')['operator_check']['missing_exercised'] == ['store']
+    ET.SubElement(recipe.find('architecture'), 'surpriseRememberThreshold').text = '0.0'
+    assert check('recall')['qualified']
+    assert not check('activate')['qualified']
+    records[0].update(returned='dot', correct=False)
+    assert not check('recall')['qualified']

@@ -19,6 +19,9 @@ Mahamudra. It pairs with
 [Affective Transfer](plans/2027-01-01-affective-transfer.md) for signed
 remembered cost and stimulus–response chaining.
 
+[Proposal for two biological clocks and normalized valuation](#normalized-valuation)
+explains how to replace the present operator costs. It is pending review.
+
 See also: [ModelAge.md](ModelAge.md) (developmental evidence and stage history),
 [School.md](School.md) (continuous training and checkpoint certification),
 [stateEquation.md](stateEquation.md) (state equation and isomorphism), and
@@ -40,9 +43,8 @@ uncollapsed coexistence).
    Each lesson is framed as a small, self-contained game with its own stimuli
    (distinct spatial patches, intensity patterns, or sign vocabularies) so
    trials from different games do not collide or silently overwrite an earlier
-   game's policy. *(Observed failure: `s1_conceptualize` reused `Felix`/`cat`/`self`
-   from `s1_activate` and overwrote `activate` with `conceptualize` globally —
-   passing `s1_activate` answers 48/48 while failing its operator-retention check.)*
+   game's policy. Distinct casts alone cannot prevent a change in operator
+   choice when the menu expands.
 
 3. **One operator and one behavioral step at a time.**
    Below explicit rule comprehension (age `>= 2.0`), introduce **at most one
@@ -58,8 +60,8 @@ uncollapsed coexistence).
    minimum. Defenses required on every gate:
    - **Algorithmic generation** ([`SyntheticMath.py`](../bin/SyntheticMath.py))
      with held-out spatial locations, shifted geometry, or novel instances.
-   - **Balanced, varied targets** with adaptive re-weighting / target rotation
-     whenever per-class collapse is detected (one class predicted > 2× its base rate).
+   - **Static, balanced trials.** Generate foils, rehearsal order and signed outcomes
+     before training. Exam predictions never select or reweight examples.
    - **Per-class accuracy floors** alongside overall accuracy (preventing
      1/3 or 1/2 constant-output plateaus from inflating apparent progress).
    - **Higher-order game rules** whose answer depends on the *relation* across
@@ -89,7 +91,221 @@ Legend:
 - **Trans:** Symbolic grounding transition (`1.50–1.95`), bridging grounded signs to compositional words.
 - **S2:** System 2, explicit `Statement / Question / Answer`, compositional grammar, Piagetian & quantitative reasoning.
 
-> **Note on `s1_store_recall`:** Moved from `0.58` to **`0.78`** in `age-chart.json` and `operator-ages.json` (after `0.70` object permanence and `0.75 recognise a form`), with a neutral `anchor` probe (`3a0bf5ceb7`) and disjoint cast `orb`/`arc`/`dot`. Full chaining awaits [Affective Transfer](plans/2027-01-01-affective-transfer.md).
+### Static practice and certification
+
+Each chart game below age two begins with a fixed spoken cue. Treat the
+phrase as one sign. For example, `Same word?` precedes both `Aster → Aster`
+and `Aster → Asterx`. It carries no reward or answer.
+Visual games include the same start mark `[[0,0,0,32]]` on every trial
+to keep image processing active. This separate
+sentence preserves the original sign and the distance from stimulus to probe.
+In the examples below, context indices start after the opening cue.
+
+The school builds each lesson once. At batch size 48, the activation lesson
+has 48 trials and 238 sentences per pass. Its five delay groups have 10, 10,
+9, 10 and 9 trials. The next lesson adds 24 matched and 24 mismatched
+conversations. In the first 12 pairs, a rewarded intermediate translation
+adds 24 turns. Each pass has 16 targets per spoken sign and 24 silent targets.
+Two passes through the combined rehearsal file give **192 trials and 812
+sentences**, including 96 activation trials.
+These counts cover training passes. The stationary answer replay and the
+held-out examinations are separate.
+
+Each lane receives contiguous conversations. Rotate the starting game after
+every six groups of examples so both games occur first and last in 24 lanes
+each. Keep both members of a cue pair in the same order relative to the
+other game. Test with new locations and neutral valence. Recheck every
+earlier exam on the same reloaded checkpoint and inspect its operator trace.
+
+For `s1_store_recall` and `s1_implies`, the first training third gives the
+initial cue +0.5, the next gives the probe +0.5, and the final third removes
+both. This is a scheduled stimulus, independent of the student's response.
+The school sets `surpriseRememberThreshold=0.0`. Enabling `store` at
+0.78 allocates the memory buffer. From then on, positive surprise after
+the first round can trigger a write, subject to eligibility and capacity.
+The chooser can still select `store`. The automatic recipe requires
+`recall` and exact answers. A recipe without the zero threshold also
+requires explicit `store`. A CSV selection alone cannot verify a write.
+
+#### When to stop teaching
+
+By default, `make age_gate` gives each stage at least two training passes.
+After each pass the teacher rehearses the answers, saves a candidate, then
+scores the whole mixed training file with the targets hidden. Each wrong
+answer, including an incorrect silence or an intermediate response, counts
+once. The teacher keeps the earliest checkpoint with the fewest errors.
+It stops at zero errors, two consecutive passes without a new best, or
+12 passes. Only then does it open the held-out exams and check retention.
+A training plateau confers no age credit.
+
+Set `AGE_GATE_EPOCHS` for the minimum, and use `--patience` and
+`--max-passes` in `AGE_GATE_ARGS` for the waiting period and limit.
+Use `--patience 0` for fixed budgets. Direct calls to `Teacher.school`
+use fixed budgets unless given positive patience. The report records
+`training_errors`, `training_targets`, `selected_pass`, `stop_reason`,
+and all training trials and sentences including passes after the best one.
+
+#### Selected regression checks
+
+Run selected games in a separate output directory, for example
+
+```sh
+PYTHONPATH=bin .venv/bin/python bin/Teacher.py --school --probe-later \
+  --stage s1_activate --stage 'recognise a form' --stage s1_store_recall \
+  --epochs 2 --output output/selected-school
+```
+
+This trains the selected sequence and rechecks every preceding selected
+game at each step. The command exits unsuccessfully on any failed exam
+or retention check. Reuse the same corpus to compare revisions.
+A later pass after a gap appears in the report and keeps its own checkpoint.
+Only an advance through consecutive chart ages can replace the certified
+checkpoint. The age gate separately compares achieved age to `--min-age`
+when specified.
+
+#### Graph control and stimulus cost
+
+In school the ascent, summit and descent provide the execution context.
+The grammar cannot select `conceptualize`, `visualize`, `imagine` or
+`cognize`. Their historical milestones remain behavioral exams. From 0.54
+through 0.75 the menu is `look done act activate`. The school sets
+`softOpenOperators=0` so training also excludes every future action until
+its scheduled age. A trace containing a graph execution fails qualification.
+The school requires exact answers, sensory intake and all earlier exams.
+A checkpoint produced under a different menu policy starts a fresh run.
+
+The live UCS input supplies pleasure and pain on each round of the turn.
+The direct cost adjustment is −valence once on the opening round, regardless
+of the selected action or answer. At +0.5, the base round cost of 1/16
+becomes −0.4375 before other terms. A later recall can carry part of that
+cost forward. The critic estimates future cost separately for each choice.
+
+On ArborStudio, a frozen activation checkpoint trained with zero external
+valence (96 trials, 380 sentences) answered 48/48. Adding only
+`conceptualize` to the exam menu gave 16/48, all for `self`. All 867
+activations switched to conceptualizations at the same lane and step.
+The other 882 actions stayed the same. No further teaching was involved.
+The earlier training menu allowed soft opening, so this comparison cannot
+isolate intrinsic credit or prior exploration.
+
+#### Two time scales and the 0.75 foil check
+
+The game name `cognize` denotes delayed naming at 0.70. The grammar
+operation of the same name stays closed. A percept delay advances once per
+new input in a conversation. A decision delay advances once per active
+internal round. For A followed by B, the external predecessor throughout B
+is A. The internal predecessor changes as the model thinks. The present
+0.82 lesson shows A and B together. Testing a temporal association would
+require presenting A and B separately and probing A without B visible.
+
+The UCS seats carry pleasure and pain into ascent. Each pole takes the
+maximum of the external value and incoming recalled pole. The opening
+charge uses the external poles alone. The first successful recall of a
+given memory per lane transfers half its signed trace, weighted by 0.9
+in decision cost. A later round can also earn intrinsic relief when
+prediction errors fall. The delayed sensory association learns from
+successive inputs separately from this decision credit.
+
+The 0.75 checkpoint received 24 spoken and 24 silent training labels.
+All 24 foils had known silence labels. On a four-byte output canvas with
+silence expected, the answer charge was 0 for silence, 3.20 for `Ash`
+and 4.12 for `Ashx`. With `Ash` expected, emitting `Ashx` cost only
+0.075. These are diagnostic answer charges for constructed outputs.
+All 48 training probes and eight held-out probes returned `Beryl` despite
+differences in the hidden features of each matched and suffixed pair.
+
+#### ArborStudio results through 1.00 with game cues, 2027-01-01
+
+**Certified age 0.54.** This sweep predates automatic storage. Rechecking
+the frozen 0.78 checkpoint with automatic storage enabled still gave
+16/48, always `orb`, with 2,864 recall selections. This did not test
+learning under automatic storage. The diagnostic sweep used MPS, bf16, MLX native,
+48 lanes and one fixed pass per stage. The cumulative run in
+`basicmodel-school-marked/output/school-codex-curriculum` trained on
+240 trials and 892 sentences at 0.70, then ran out of long-term relation
+capacity during stationary answer rehearsal. There is no cumulative score
+at 0.70 or beyond. Each later row comes from a separate fresh student
+using the same corpus in `output/selected-<stage>`. An isolated pass
+provides a regression check for that game alone.
+
+| Age and game | Training trials / sentences | Exact | Collapsed flag | Correct by class and observed output | Exam operators |
+| --- | ---: | ---: | --- | --- | --- |
+| 0.54 Activate | 48 / 238 | 48/48 | No | Felix, cat and self each 16/16 | activate, done, look |
+| 0.58 Match | 96 / 406 | 16/48 | Yes | Ciao and mat each 8/8, dog 0/8, silence 0/24. Returned Ciao 32 times and mat 16 times. | activate, done, look |
+| 0.62 Visualize | 144 / 550 | 0/48 | Yes | bell, flash and rug each 0/16. Always returned `Ciaof`. | activate, look |
+| 0.66 Imagine | 192 / 742 | 0/48 | Yes | glow, shade, stripe and silence all 0%. Always returned `self` one position late. | activate, done, look |
+| 0.70 Cognize | 48 / 144 | 2/8 | Yes | Beryl 2/2, Aster, Linden and Sorrel each 0/2. Always returned Beryl. | activate, look |
+| 0.75 Recognise a form | 48 / 144 | 1/8 | Yes | Beryl 1/1, the other three names 0/1 each, silence 0/4. Always returned Beryl. | activate, look |
+| 0.78 Store and recall | 48 / 478 | 16/48 | Yes | orb 16/16, arc and dot each 0/16. Always returned orb. | done, look, recall |
+| 0.82 Sign | 48 / 144 | 0/48 | No | ring and wave each 0/24. Silent 48 times. | activate, look |
+| 0.86 Implies | 48 / 192 | 23/48 | No | pip 13/16, rim 10/16, hub 0/16. Returned pip 27 times and rim 21 times. | activate, look |
+| 0.90 Act | 48 / 144 | 48/48 | No | hum, nod and tap each 16/16 | activate, done, look |
+| 0.94 Noun | 48 / 192 | 48/48 | No | cup, key and pen each 16/16 | done, look, noun |
+| 0.98 Nothing | 48 / 144 | 0/48 | No | true and false each 0/24. Silent 48 times despite 960 uses of `nothing`. | done, look, nothing |
+| 1.00 Echo | 48 / 96 | 0/19 | Yes | All 19 signs 0/1. Always returned `S`. | look, noun |
+
+Earlier exams in age order scored **16/48** after 0.58, **16/48 and 0/48**
+after 0.62, and **16/48, 8/48 and 0/48** after 0.66. At 0.58 the activation
+exam still recorded 1,203 activations. Only Felix remained correct.
+The collapse flag requires the largest response share to exceed two
+divided by the number of expected classes. With two classes even 100%
+silence leaves the flag false. Check response counts on both binary games.
+
+The training logs recorded 472 uses of `store`, 113 of `sign` and 203 of
+`implies` in their respective games. Each had zero uses on its own exam.
+The separate 0.75 plateau experiment used 192 trials and 576 sentences.
+Training errors were 48, 46, 48 and 48 out of 48. Pass two scored 2/8
+on the exam, both correct answers silent. No pair changed response when
+the suffix was added.
+
+For the 0.82 temperature comparison, both students started from the same
+saved weights and saw the same 144 trials and 432 sentences. Each pass
+reloaded the preceding checkpoint with the existing XML
+`composeTemperature` setting for that pass. The 4 → 1 → 0 schedule
+selected `sign` 127, 148 and 0 times. The constant 2 schedule selected it
+127, 148 and 135 times. The first two pairs of training traces matched
+byte for byte. Both greedy exams selected `activate` 768 times, never
+selected `sign`, returned `kite ring` on all 48 probes and scored 0/48.
+This comparison gives no reason to change the default temperature.
+
+#### Earlier ArborStudio qualification with selectable graph operations, 2027-01-01
+
+Before the spoken cues, with MPS, bf16, MLX native execution and 48 lanes, the school certified
+**0.54**. The next checkpoint failed both the new task and retention.
+The counts below come from `output/school-codex-curriculum/default/report.json`
+in the `basicmodel-school-step` checkout. The retention row reuses the second
+checkpoint without further training.
+
+| Exam | Training trials / sentences | Exact | Accuracy by expected sign | Most frequent output | Collapsed | Operators exercised |
+| --- | ---: | ---: | --- | ---: | --- | --- |
+| Activate | 96 / 380 | 48/48 | Felix, self, cat each 100% | 33.3% | No | look, activate, done |
+| Conceptualize | 192 / 620 | 0/48 | Ciao, dog, mat, silence each 0% | 33.3% | No | look, conceptualize, done |
+| Activate again | 0 / 0 | 0/48 | Felix, self, cat each 0% | 66.7% | No | look, conceptualize, done |
+
+Every dog probe produced `Cdog` and every Ciao probe produced `Ciaoiaoo`
+whether the cue matched or differed. No foil produced silence. The retention
+trace replaced 867 activations with 867 conceptualizations. A varied output
+distribution alone therefore gives no evidence of mastery.
+
+On the earlier full-strength foil checkpoint, the `self` prefix persisted
+on all 48 probes when foil valence was removed and again when both valences
+were removed. This isolates the effect of valence at presentation time.
+It does not determine how the earlier rewards influenced training.
+
+The other static schedules below used fresh spatial samples. They compare
+whole curricula, so differences between runs cannot establish the effect
+of one variable in isolation. Training counts are trials / sentences.
+All completed retention exams after opening conceptualization recorded
+zero uses of `activate`.
+
+| Practice schedule | Activation training | Activation score | Mixed training | Conceptualize score | Conceptualize collapsed | Activation retained |
+| --- | ---: | ---: | ---: | ---: | --- | ---: |
+| Paired probes, ±0.25 fading halfway, original order | 96 / 380 | 48/48 | 192 / 572 | 0/48 | Yes | 32/48 |
+| Paired probes, rotated order | 96 / 380 | 48/48 | 192 / 572 | 0/48 | Yes | 0/48 |
+| Reward and require silence on opening cues, fade reward halfway | 96 / 380 | 48/48 | 192 / 572 | 0/48 | Yes | 16/48 |
+| Reward activation cues and probes | 96 / 380 | 32/48 | — | — | — | — |
+| Two activation trials per conceptualization trial | 96 / 380 | 48/48 | 288 / 952 | 0/48 | Yes | 0/48 |
+| Intermediate translation, single pass | 48 / 190 | 48/48 | 96 / 310 | 0/48 | No | 0/48 |
 
 ### 2.1 Animus Conditioning Battery (No Age Gate, `0.00–0.50`)
 
@@ -103,38 +319,44 @@ Legend:
 
 | Age | Stage / Game | Operator(s) Introduced | Test & Game Format (Anti-Cheat / Stimulus Isolation) | Example Trial (Input → Output) |
 | :--- | :--- | :--- | :--- | :--- |
-| `0.54` | `s1_activate` | `activate` | Disjoint spatial halves (`x ∈ [0,15]` train, `[16,31]` test), delay `0–4` distractors, cast `Felix`/`self`/`cat`. | **ctx[0]:** `text='Felix', scene=[[2,7,0,224],[3,7,0,224]]`<br>**in:** `text='', scene=[[2,7,0,224],[3,7,0,224]]` → **`'Felix'`** |
-| `0.58` | `s1_conceptualize` | `conceptualize` | Translation invariance: Turn 0 `(sign, form at (u,y))`, Turn 1 `(shifted form at (u+1,y+1))` → sign. Disjoint cast `Ciao`/`dog`/`mat`. | **ctx[0]:** `text='Ciao', scene=[[3,10,0,192],[3,11,0,192]]`<br>**in:** `text='', scene=[[4,11,0,192],[4,12,0,192]]` → **`'Ciao'`** |
-| `0.62` | `s1_visualize` | `visualize` | Cross-modal sign → sensory recall game, disjoint cast `rug`/`bell`/`flash`. | **ctx[0]:** `text='rug', scene=[[0,26,0,96],[0,27,0,96],[0,28,0,96]]`<br>**in:** `text='rug'` → **`'rug'`** |
-| `0.66` | `s1_imagine` | `imagine` | Absent-region query: Turn 0 whole region (`p\|q` or `p`), Turn 1 cue `p`, Probe `q` → sign iff `q ∈ whole`. Disjoint cast `glow`/`stripe`/`shade`. | **ctx[0]:** `text='glow', scene=4px [[11,15,0,208],…]`<br>**ctx[1]:** `text='', scene=[[11,15,0,255]]`<br>**in:** `text='', scene=[[12,15,0,255]]` → **`''`** |
-| `0.70` | `one word` | `cognize` | Object permanence: unseen reserved cast (`Aster` vs `Ash` train) with non-grammatical cue signs `["?", "!"]`. | **ctx[0]:** `'Aster'`<br>**in:** `'?'` → **`'Aster'`** *(also `'!'` → `'Aster'`)* |
-| `0.75` | `recognise a form` | *(none new)* | Same/different form discrimination with near-match suffix distractors on reserved cast. | **ctx[0]:** `'Aster'`<br>**in:** `'Aster'` → **`'Aster'`**<br>**ctx[0]:** `'Aster'`; **in:** `'Asterx'` → **`''`** |
-| `0.78` | `s1_store_recall` | `store`, `recall` *(2 ops — full chaining awaits Affective Transfer)* | Turn 0 shows cue+sign, `5–9` distractor turns (test `8–9`), final turn is neutral `anchor` (`x, 4`), disjoint cast `orb`/`arc`/`dot`. | **ctx[0]:** `text='orb', scene=[[0,26,0,232],[1,26,0,232],[2,27,0,232]]`<br>**ctx[1–5]:** 5 silent distractor scenes (`text=''`)<br>**in:** `text='', scene=[[0,4,0,255]]` → **`'orb'`** |
-| `0.82` | `s1_sign` | `sign` | Peircean sign pairing with shifted probe `(u+1, y+1)` and disjoint cue/target pairs (`flash→glow`, `stripe→shade`). | **ctx[0]:** `text='flash glow', scene=4px [[11,22,0,240],…]`<br>**in:** `text='flash', scene=4px [[12,23,0,240],…]` → **`'glow'`** |
-| `0.86` | `s1_implies` | `implies` | Forward behavioral chain: `(A, scene A)` → `(B, scene B)` → probe `(A, scene A)` expects `B`. Permuted `(A, B)` pairs on `pip`/`rim`/`hub` so static `A → B` fails. | **ctx[0]:** `text='pip', scene=[[9,7,0,136],[9,9,0,136]]`<br>**ctx[1]:** `text='rim', scene=[[10,9,0,104],[10,11,0,104],[11,9,0,104]]`<br>**in:** `text='pip', scene=[[9,7,0,136],[9,9,0,136]]` → **`'rim'`** |
-| `0.90` | `s1_act` | `act` | Voluntary motor emission game producing target motor stroke on `pip`/`rim`/`hub`. | **ctx[0]:** `text='pip', scene=[[8,18,0,136],[8,20,0,136]]`<br>**in:** `text='', scene=[[8,18,0,136],[8,20,0,136]]` → **`'pip'`** |
-| `0.94` | `s1_noun` | `noun` | Single-time entity isolation among distractor `(B, scene B)` turn. | **ctx[0]:** `text='self', scene=[[0,7,0,255]]`<br>**ctx[1]:** `text='Ciao', scene=[[1,9,0,192],[1,10,0,192]]`<br>**in:** `text='', scene=[[0,7,0,255]]` → **`'self'`** |
-| `0.98` | `s1_nothing` | `nothing` | Empty-field vs single-pixel presence discrimination (`anchor` + field → `'true'`/`'false'`). | **ctx[0]:** `text='', scene=[[9,4,0,255]]`<br>**in:** `text='', scene=[]` → **`'false'`** |
+| `0.54` | `s1_activate` | `activate` | Disjoint spatial halves (`x ∈ [0,15]` train, `[16,31]` test), delay `0–4` distractors, cast `Felix`/`self`/`cat`. | **Game** `Keep`<br>**ctx[0]:** `text='Felix', scene=[[2,7,0,224],[3,7,0,224]]`<br>**in:** `text='', scene=[[2,7,0,224],[3,7,0,224]]` → **`'Felix'`** |
+| `0.58` | `s1_conceptualize` | *(none new)* | Pair each sign with a translated match and a translated foil from the other two forms. Reverse pair direction every six trials. In the first half of training, name a horizontal translation at +0.5 before the neutral diagonal probe. Omit this step in the second half and on the exam. | **Game** `Match`<br>**Cue** `Ciao` at `[[3,10,0,192],[3,11,0,192]]`<br>**Training step** `[[4,10,0,192],[4,11,0,192]]` → `Ciao`<br>**Match** `[[4,11,0,192],[4,12,0,192]]` → `Ciao`<br>**Foil** `[[4,11,0,128],[5,11,0,128],[5,12,0,128]]` → `''` |
+| `0.62` | `s1_visualize` | *(none new)* | Cross-modal sign → sensory recall game, disjoint cast `rug`/`bell`/`flash`. | **Game** `Picture it`<br>**ctx[0]:** `text='rug', scene=[[0,26,0,96],[0,27,0,96],[0,28,0,96]]`<br>**in:** `text='rug'` → **`'rug'`** |
+| `0.66` | `s1_imagine` | *(none new)* | Absent-region query: Turn 0 whole region (`p\|q` or `p`), Turn 1 cue `p`, Probe `q` → sign iff `q ∈ whole`. Disjoint cast `glow`/`stripe`/`shade`. | **Game** `In there?`<br>**ctx[0]:** `text='glow', scene=[[11,15,0,255]]`<br>**ctx[1]:** `text='', scene=[[11,15,0,255]]`<br>**in:** `text='', scene=[[12,15,0,255]]` → **`''`** |
+| `0.70` | `cognize` | *(none new)* | Object permanence: unseen reserved cast (`Aster` vs `Ash` train) with non-grammatical cue signs `["?", "!"]`. | **Game** `Say again`<br>**ctx[0]:** `'Aster'`<br>**in:** `'?'` → **`'Aster'`** *(also `'!'` → `'Aster'`)* |
+| `0.75` | `recognise a form` | *(none new)* | Same/different form discrimination with near-match suffix distractors on reserved cast. | **Game** `Same word?`<br>**ctx[0]:** `'Aster'`<br>**in:** `'Aster'` → **`'Aster'`**<br>**ctx[0]:** `'Aster'`; **in:** `'Asterx'` → **`''`** |
+| `0.78` | `s1_store_recall` | `store`, `recall` | Turn 0 shows cue+sign, `5–9` distractor turns (test `8–9`), final turn is neutral `anchor` (`x, 4`), disjoint cast `orb`/`arc`/`dot`. | **Game** `Remember later`<br>**ctx[0]:** `text='orb', scene=[[0,26,0,232],[1,26,0,232],[2,27,0,232]]`<br>**ctx[1–5]:** 5 alternating grain/beam distractor scenes (`text=''`)<br>**in:** `text='', scene=[[0,4,0,255]]` → **`'orb'`** |
+| `0.82` | `s1_sign` | `sign` | Sign pairing with translated probe, `kite→ring` and `leaf→wave`. | **Game** `Which partner?`<br>**Cue** `kite ring` with kite at (3, 10)<br>**Probe** `kite` with kite at (4, 11) → `ring` |
+| `0.86` | `s1_implies` | `implies` | Forward behavioral chain: `(A, scene A)` → `(B, scene B)` → probe `(A, scene A)` expects `B`. Permuted `(A, B)` pairs on `pip`/`rim`/`hub` so static `A → B` fails. | **Game** `What's next?`<br>**ctx[0]:** `text='pip', scene=[[9,7,0,136],[9,9,0,136]]`<br>**ctx[1]:** `text='rim', scene=[[10,9,0,104],[10,11,0,104],[11,9,0,104]]`<br>**in:** `text='pip', scene=[[9,7,0,136],[9,9,0,136]]` → **`'rim'`** |
+| `0.90` | `s1_act` | `act` | Voluntary motor emission game producing target motor stroke on `tap`/`nod`/`hum`. | **Game** `Do this`<br>**ctx[0]:** `text='tap', scene=[[8,18,0,248],[9,19,0,248]]`<br>**in:** `text='', scene=[[8,18,0,248],[9,19,0,248]]` → **`'tap'`** |
+| `0.94` | `s1_noun` | `noun` | Isolate a named entity among all ordered pairs of `cup`, `key` and `pen`. | **Game** `Name it`<br>**Cue** `cup` with cup at (0, 7)<br>**Distractor** `key` with key at (1, 9)<br>**Probe** cup alone at (0, 7) → `cup` |
+| `0.98` | `s1_nothing` | `nothing` | Empty-field vs single-pixel presence discrimination (`anchor` + field → `'true'`/`'false'`). | **Game** `Anything there?`<br>**ctx[0]:** `text='', scene=[[9,4,0,255]]`<br>**in:** `text='', scene=[]` → **`'false'`** |
 
 ### 2.3 System 1 — Post-Consolidation (`1.00–1.46`, Sleep Consolidation ON)
+
+Spatial field games place the anchor four rows above the sampled origin.
+This keeps empty observations distinct after XML deduplication. Training
+alternates outcomes for `everything`, `union`, `underlap` and `conjunction`
+while the exam preserves the full original combination cycle. At 48 trials
+each binary field lesson has 24 true and 24 false training answers.
 
 *At age `1.0`, offline sleep consolidation in [`Sleep.py`](../bin/Sleep.py) activates (`CONSOLIDATION_MIN_AGE = 1.0`). Text tokens still serve as fixed signs until age `2.0`.*
 
 | Age | Stage / Game | Operator(s) Introduced | Test & Game Format (Anti-Cheat / Stimulus Isolation) | Example Trial (Input → Output) |
 | :--- | :--- | :--- | :--- | :--- |
-| `1.00` | `test_echo_a_word_with_its_own_look` | *(consolidation milestone)* | Full lesson-word vocabulary echo (single-word reproduction under slot alignment). | **in:** `'This is that'` *(place 0)* → **`'This'`** |
-| `1.02` | `s1_everything` | `everything` | Full 32×32 field vs empty vs single-pixel discrimination. | **ctx[0]:** `text='', scene=[[13,4,0,255]]`<br>**in:** `text='everything', scene=1024px (full 32×32)` → **`'true'`** |
-| `1.06` | `not` | `not` | Whole-field presence/absence complement (`not true`→`false`, `not false`→`true`, backed by 32×32 field flips). *(Revision: generate disjoint field polarity trials.)* | **ctx[0]:** `text='Observe this field.', scene=[[10,4,0,255]]`<br>**ctx[1]:** `text='true', scene=[[10,12,0,255]]`<br>**in:** `'not true'` → **`'false'`** |
-| `1.10` | `s1_measure` | `measure` | Time-local measurement superseding a conflicting earlier observation. | **ctx[0]:** `text='', scene=[[3,4,0,255]]`<br>**ctx[1]:** `text='', scene=[[3,8,0,255]]`<br>**in:** `text='', scene=[]` → **`'false'`** |
-| `1.14` | `s1_intersection` | `intersection` | Two-turn spatial fields `(p,p)`, `(p,q)`, `(∅,q)`, `(p∪q,p)` → nonempty overlap sign. | **ctx[0]:** `anchor [[14,4,0,255]]`<br>**ctx[1]:** `[[2,19,0,255]]`; **ctx[2]:** `[[2,19,0,255]]`<br>**in:** `'intersection'` → **`'true'`** |
-| `1.18` | `s1_union` | `union` | Two-turn spatial fields `(∅,∅)`, `(p,∅)`, `(∅,q)`, `(p,q)` → nonempty union sign. | **ctx[0]:** `anchor [[4,4,0,255]]`<br>**ctx[1]:** `[]`; **ctx[2]:** `[]`<br>**in:** `'union'` → **`'false'`** |
-| `1.22` | `s1_complement` | `complement` | Two-turn spatial set difference `left - right` nonemptiness. | **ctx[0]:** `anchor [[5,4,0,255]]`<br>**ctx[1]:** `[[5,16,0,255]]`; **ctx[2]:** `[[5,16,0,255]]`<br>**in:** `'complement'` → **`'false'`** |
-| `1.26` | `s1_overlap` | `overlap` | Shared spatial support check over randomized held-out patches. | **ctx[0]:** `anchor [[15,4,0,255]]`<br>**ctx[1]:** `[[3,6,0,255]]`; **ctx[2]:** `[[3,6,0,255]]`<br>**in:** `'overlap'` → **`'true'`** |
-| `1.30` | `s1_underlap` | `underlap` | Symmetric difference / disjoint support check over randomized patches. | **ctx[0]:** `anchor [[1,4,0,255]]`<br>**ctx[1]:** `[[1,26,0,255]]`; **ctx[2]:** `[[1,26,0,255]]`<br>**in:** `'underlap'` → **`'false'`** |
-| `1.34` | `s1_connected` | `connected` | 4-neighbor adjacency (`\|Δx\|+\|Δy\|==1` vs `2`) at held-out locations. | **ctx[0]:** `anchor [[14,4,0,255]]`<br>**ctx[1]:** `[[2,8,0,255]]`; **ctx[2]:** `[[4,8,0,255]]`<br>**in:** `'connected'` → **`'false'`** |
-| `1.38` | `s1_boundary` | `boundary` | 3×3 region edge vs interior pixel classification at held-out coordinates. | **ctx[0]:** `anchor [[4,4,0,255]]`<br>**ctx[1]:** `9px 3×3 [[4,12]…[6,14]]`<br>**in:** `text='boundary', scene=[[5,13,0,255]]` → **`'false'`** |
-| `1.42` | `s1_conjunction` | `conjunction` | Two-turn presence conjunction across all 4 truth combinations. | **ctx[0]:** `anchor [[1,4,0,255]]`<br>**ctx[1]:** `[]`; **ctx[2]:** `[]`<br>**in:** `'false and false'` → **`'false'`** |
-| `1.46` | `and and or` | `disjunction` *(+ `conjunction`)* | All 8 Boolean pairs (`false/true × and/or × false/true`) grounded in two sensory turns. | **ctx[0]:** `anchor [[9,4,0,255]]`<br>**ctx[1]:** `[]`; **ctx[2]:** `[]`<br>**in:** `'false and false'` → **`'false'`** |
+| `1.00` | `test_echo_a_word_with_its_own_look` | *(consolidation milestone)* | Full lesson-word vocabulary echo (single-word reproduction under slot alignment). | **Game** `Say`<br>**in:** `'This is that'` *(place 0)* → **`'This'`** |
+| `1.02` | `s1_everything` | `everything` | Full 32×32 field vs empty vs single-pixel discrimination. | **Game** `All filled?`<br>**ctx[0]:** `text='', scene=[[13,4,0,255]]`<br>**in:** `text='everything', scene=1024px (full 32×32)` → **`'true'`** |
+| `1.06` | `not` | `not` | Whole-field presence/absence complement (`not true`→`false`, `not false`→`true`, backed by 32×32 field flips). | **Game** `Opposite`<br>**ctx[0]:** `text='field', scene=[[10,4,0,255]]`<br>**ctx[1]:** `text='true', scene=[[10,12,0,255]]`<br>**in:** `'not true'` → **`'false'`** |
+| `1.10` | `s1_measure` | `measure` | Time-local measurement superseding a conflicting earlier observation. | **Game** `What now?`<br>**ctx[0]:** `text='', scene=[[3,4,0,255]]`<br>**ctx[1]:** `text='', scene=[[3,8,0,255]]`<br>**in:** `text='', scene=[]` → **`'false'`** |
+| `1.14` | `s1_intersection` | `intersection` | Two-turn spatial fields `(p,p)`, `(p,q)`, `(∅,q)`, `(p∪q,p)` → nonempty overlap sign. | **Game** `Common spots?`<br>**ctx[0]:** `anchor [[14,15,0,255]]`<br>**ctx[1]:** `[[2,19,0,255]]`; **ctx[2]:** `[[2,19,0,255]]`<br>**in:** `'intersection'` → **`'true'`** |
+| `1.18` | `s1_union` | `union` | Two-turn spatial fields `(∅,∅)`, `(p,∅)`, `(∅,q)`, `(p,q)` → nonempty union sign. | **Game** `Either one?`<br>**ctx[0]:** `anchor [[4,4,0,255]]`<br>**ctx[1]:** `[]`; **ctx[2]:** `[]`<br>**in:** `'union'` → **`'false'`** |
+| `1.22` | `s1_complement` | `complement` | Two-turn spatial set difference `left - right` nonemptiness. | **Game** `What's left?`<br>**ctx[0]:** `anchor [[5,12,0,255]]`<br>**ctx[1]:** `[[5,16,0,255]]`; **ctx[2]:** `[[5,16,0,255]]`<br>**in:** `'complement'` → **`'false'`** |
+| `1.26` | `s1_overlap` | `overlap` | Shared spatial support check over randomized held-out patches. | **Game** `Any overlap?`<br>**ctx[0]:** `anchor [[15,2,0,255]]`<br>**ctx[1]:** `[[3,6,0,255]]`; **ctx[2]:** `[[3,6,0,255]]`<br>**in:** `'overlap'` → **`'true'`** |
+| `1.30` | `s1_underlap` | `underlap` | Symmetric difference / disjoint support check over randomized patches. | **Game** `Any difference?`<br>**ctx[0]:** `anchor [[1,22,0,255]]`<br>**ctx[1]:** `[[1,26,0,255]]`; **ctx[2]:** `[[1,26,0,255]]`<br>**in:** `'underlap'` → **`'false'`** |
+| `1.34` | `s1_connected` | `connected` | 4-neighbor adjacency (`\|Δx\|+\|Δy\|==1` vs `2`) at held-out locations. | **Game** `Touching?`<br>**ctx[0]:** `anchor [[14,4,0,255]]`<br>**ctx[1]:** `[[2,8,0,255]]`; **ctx[2]:** `[[4,8,0,255]]`<br>**in:** `'connected'` → **`'false'`** |
+| `1.38` | `s1_boundary` | `boundary` | 3×3 region edge vs interior pixel classification at held-out coordinates. | **Game** `On edge?`<br>**ctx[0]:** `anchor [[4,8,0,255]]`<br>**ctx[1]:** `9px 3×3 [[4,12]…[6,14]]`<br>**in:** `text='boundary', scene=[[5,13,0,255]]` → **`'false'`** |
+| `1.42` | `s1_conjunction` | `conjunction` | Two-turn presence conjunction across all 4 truth combinations. | **Game** `Both there?`<br>**ctx[0]:** `anchor [[1,4,0,255]]`<br>**ctx[1]:** `[]`; **ctx[2]:** `[]`<br>**in:** `'false and false'` → **`'false'`** |
+| `1.46` | `and and or` | `disjunction` *(+ `conjunction`)* | All 8 Boolean pairs (`false/true × and/or × false/true`) grounded in two sensory turns. | **Game** `Check these`<br>**ctx[0]:** `anchor [[9,4,0,255]]`<br>**ctx[1]:** `[]`; **ctx[2]:** `[]`<br>**in:** `'false and false'` → **`'false'`** |
 
 ### 2.4 Symbolic Grounding Transition (`1.50–1.95`)
 
@@ -142,11 +364,11 @@ Legend:
 
 | Age | Stage / Game | Operator(s) Introduced | Test & Game Format (Anti-Cheat / Stimulus Isolation) | Example Trial (Input → Output) |
 | :--- | :--- | :--- | :--- | :--- |
-| `1.50` | `Felix` *(+ `interpret`)* | `interpret` | First-ten vocabulary echo; word → grounded concept mapping. | **in:** `'Felix'` → **`'Felix'`** |
+| `1.50` | `Felix` *(+ `interpret`)* | `interpret` | First-ten vocabulary echo; word → grounded concept mapping. | **Game** `Say this`<br>**in:** `'Felix'` → **`'Felix'`** |
 | `1.55` *(proposed)* | *(new gate)* | `symbolize` | Grounded sensory concept → word symbol naming on disjoint shapes. | *(proposed)* **in:** `scene=[shape]` → **`'word'`** |
 | `1.65` *(proposed)* | *(new gate)* | `define` | Reciprocal novel word–concept definition tested in both directions. | *(proposed)* **ctx:** `'glorp = [shape]'`<br>**in:** `[shape]` → **`'glorp'`**; **in:** `'glorp'` → **`[shape]`** |
-| `1.70` | `twenty words` | *(none new)* | Full lesson-word vocabulary + `cat` retention check. | **in:** `'cat'` → **`'cat'`** |
-| `1.75` | `test_echo_a_sentence_of_two_words` | *(none new)* | Two-word sequence echo preserving order. | **in:** `'This is.'` → **`'This is.'`** |
+| `1.70` | `twenty words` | *(none new)* | Full lesson-word vocabulary + `cat` retention check. | **Game** `Repeat`<br>**in:** `'cat'` → **`'cat'`** |
+| `1.75` | `test_echo_a_sentence_of_two_words` | *(none new)* | Two-word sequence echo preserving order. | **Game** `Repeat both`<br>**in:** `'This is.'` → **`'This is.'`** |
 | `1.80–1.95` *(proposed)* | *(new single-op gates)* | `verb` (`1.80`), `bind` (`1.85`), `pending` (`1.90`), `modifier` (`1.95`) | One minimal two-turn game per operator introducing regular state change, role binding, open-slot carryover, and property conditioning. | *(proposed)* **verb:** `s(t0), s(t1)` → change; **bind:** `actor, role` → bound pair; **pending:** open slot + filler → completed; **modifier:** `fast + cat` → modified head |
 
 ### 2.5 System 2 — Compositional Language, Piagetian & Quantitative Reasoning (`2.00–22.00`)
@@ -226,3 +448,441 @@ Legend:
   world in uncollapsed, accepting isomorphism (see
   [stateEquation.md](stateEquation.md) and
   [SpiritualProblems.md](SpiritualProblems.md)).
+
+---
+
+<a id="normalized-valuation"></a>
+## 4. Proposal for two biological clocks and normalized valuation
+
+**Status — proposal only.** The earlier sections describe the working school.
+This section proposes a change to decision credit. It leaves the model,
+training recipes, static curriculum, certification and retention rules unchanged.
+
+**Decision requested.** Give the animal two sources of value. The world
+supplies pleasure and pain through the unconditioned stimulus (UCS).
+Thinking supplies information gain or loss (IT). Standardize each against
+the animal's own history, then give each half the weight in an encounter.
+Keep physical limits on work and memory. Remove the separate rewards and
+prices attached to named operations.
+
+The two questions are *How did this encounter feel compared with what is
+usual?* and *How much did thinking improve my prediction compared with what
+is usual?* One can be favorable while the other is adverse. Preserve both
+answers through credit assignment.
+
+### 4.1 Two biological clocks
+
+Each lane stores an episode identity and two integer counters, world step
+$w$ and thought step $k$. Display them as `w.k`. The dot separates integers.
+**1.10 follows 1.9 and precedes 2.0.** Never use decimal arithmetic or
+lexical sorting on these labels. Reserve `w.0` for intake before any choice.
+
+| Time | Event | Current input | Input delayed by one world step | Previous internal state |
+| --- | --- | --- | --- | --- |
+| 1.0 | Admit A and latch its bodily evidence | A | None | Opening state |
+| 1.1 | Activate | A | None | State at 1.0 |
+| 1.2 | Compare A with the forecast. Automatically record A if eligible. | A | None | State at 1.1 |
+| 1.3 | Predict the next sign | A | None | State at 1.2 |
+| 1.4 | Finish the response | A | None | State at 1.3 |
+| 2.0 | Admit B and resolve the forecast of B | B | A | New opening state |
+| 2.1 | Recall | B | A | State at 2.0 |
+| 2.2 | Revise the next forecast | B | A | State at 2.1 |
+| 3.0 | Admit the next A | A | B | New opening state |
+
+- **World clock.** Advance once when a new observation is accepted, even
+  if identical to its predecessor. A school turn, including a spoken game
+  cue, is one observation. Text and a scene arriving together share a tick.
+  A bodily consequence delivered with that observation belongs to that tick.
+  A separately delivered environmental outcome gets its own tick.
+- **Internal clock.** Advance once per active ascent–summit–descent round.
+  Concurrent operations using the same entering state share a step.
+  An attempted operation can consume a step even if it fails. Padding,
+  inactive lanes and bookkeeping consume none. Finishing a thought does
+  not advance the world.
+- **Rollover.** Freeze the departing forecast and its credit record before
+  admitting new evidence. Shift the percept delay exactly once and reset
+  $k$ to zero. Retain the preceding encounter's last decision separately
+  for delayed consequences. No fictitious internal edge crosses intake.
+  At a conversation boundary clear both delays and unresolved links.
+  Mark unobserved outcomes as missing. Preserve long-term memory and the
+  animal's running statistics.
+- **Presentation independence.** A packed brick may contain several world
+  steps, or a step may span bricks. Neither a brick boundary nor a batch
+  index is a biological tick. Sleep and stationary replay reuse event
+  identities and cannot create new live UCS observations.
+
+The existing [percept delay](../bin/Articulation.py) and
+[adjacent decision credit](../bin/ViterbiCredit.py) provide starting points.
+A one-step delay here means the previous sample on the specified clock.
+The temporal-difference eligibility parameter $\lambda$ is a separate choice.
+
+For a temporal sign lesson, show A, then B, then probe A for B. Include
+intervening unrelated signs and vary the most recent partner so copying
+the last input cannot solve the game. This is a proposed test. The present
+0.82 lesson introduces A and B together.
+
+#### Automatic storage and voluntary recall at 0.78
+
+**Proposed policy.** Let the animal remember an eligible experience
+automatically. Let it learn when to call `recall()` and how to use what
+returns. This removes one prerequisite choice from the delayed task.
+The earlier frozen checkpoint already called `recall()` 2,864 times while
+answering only 16/48 correctly. The question is whether automatic storage
+makes the *right episode* available when needed.
+
+**Current behavior.** The school sets `surpriseRememberThreshold=0.0`.
+[Surprise detection](../bin/SensoryField.py) can request a write on positive
+surprise after the opening round. A zero threshold does not guarantee a
+write. [SentenceAttends](../bin/SentenceAttends.py) currently allocates the
+record buffer only when `store` is enabled in the operator menu. Simply
+removing the command would disable the mechanism we need.
+
+**Proposed transition rules**
+
+1. At 0.78 enable episodic recording independently of grammar availability.
+   Keep it enabled in subsequent school stages. In automatic mode omit
+   `store` from voluntary choices in both training and assessment. Leave
+   `recall` available. Preserve explicit storage for other configurations
+   and for the comparison experiment.
+2. At each world intake open one pending record per active lane, identified
+   by episode and world step. On the first eligible internal round after
+   opening, snapshot the observed content and original bodily poles.
+   Require positive surprise at the school threshold, a storable observation,
+   an atomic percept or admissible closed root, and available capacity.
+   Use only evidence available to the animal. Never read the answer,
+   stage-specific labels, future inputs or the cue's position to decide
+   what to keep.
+3. Commit at most one successful automatic record per lane and world step.
+   A write accompanies an existing thought. It consumes storage but no
+   extra tick or action. Repeated ascent, a simultaneous explicit request
+   in compatibility mode, and retries cannot duplicate a committed record.
+   Apply the same rule to cues and distractors. At rollover close an
+   uncommitted request with its reason. Never carry it into the next input.
+4. Retrieval reads previously committed records. A record created this
+   world step becomes eligible for retrieval at the next world step.
+   Never count a write as a recall hit. Keep the existing memory limits,
+   residency checks and episode isolation. During an exam, allow the
+   within-trial memory needed for recall without teaching on test answers
+   or carrying one test conversation's new records into the next.
+5. Record the write's origin separately from the voluntary action.
+   An automatic write creates no `store` selection, critic target, birth
+   rebate, fresh UCS or IT benefit. Never charge the coincident operator
+   for the write. Score a subsequent recall by its change in the forecast
+   under sections 4.2–4.4. Preserve the stored experience for association.
+6. Log write attempts, commits, rejection reasons, evictions, retrieval
+   attempts, hits and source event identifiers separately from the
+   operator CSV. Include per-lane timestamps so an assessor can distinguish
+   failure to encode, loss during distraction, retrieval of a different
+   record, and failure to answer after a correct retrieval.
+
+**Acceptance.** Test a fresh cue followed by distractors and a neutral
+probe, in serial and packed execution. Demonstrate a committed automatic
+record and a later hit on that record with zero voluntary `store` calls.
+Test repeated thoughts, repeated inputs on distinct world steps, zero
+surprise, saturated capacity, lane resets and replay. Include a negative
+control with recording disabled and no pre-existing cue memory. Compare
+fresh training under explicit-only, current surprise-assisted and automatic
+policies with identical static lessons and budgets. Report cue survival
+and correct-source hits separately from the answer score. Qualification
+still requires the correct menu, sensory intake, exercised `recall`, exact
+answers and full retention. An automatic write cannot satisfy the recall
+requirement. Keep the explicit-mode `store` evidence check.
+
+### 4.2 Define the two observations before combining them
+
+Use **positive cost for adverse outcomes** and **negative cost for benefit**.
+Keep raw observations, predictions and resulting errors separately.
+
+#### External cost from the world
+
+For a delivered valence $v_w$ clamped to $[-1,1]$, retain the existing
+pleasure and pain inputs of [Proprioception](../bin/Proprioception.py).
+
+$$
+U_w = \mathrm{pain}_w - \mathrm{pleasure}_w
+    = \max(-v_w,0)-\max(v_w,0).
+$$
+
+The external error is the deviation of $U_w$ from its preceding running
+mean. This is the first proposed baseline. A stimulus-specific prediction
+of pain or pleasure can still be learned. Subtracting that forecast again
+would change the objective to unexpected affect and could make a perfectly
+predicted injury appear harmless.
+
+A live neutral observation is a measured zero. An absent UCS channel,
+unjudged trial or padded row supplies no sample. Record an explicit validity
+bit at intake. Preserve whether XML valence was supplied before any loader
+fills missing values with zero. For an omission experiment mark the expected
+outcome window as judged, even if no reward arrived.
+
+The live poles can inform every ascent. Count the event once, at its
+world timestamp. Assign a consequence to the preceding eligible action or
+cue that predicted it. A first uncaused stimulus can teach association
+without paying the first operator that happens to follow it. Recalled and
+anticipated pleasure remain available to top-down activation. Neither
+constitutes a fresh bodily event. Preserve absolute pain and pleasure for
+safety and perception even when adaptation changes relative value.
+
+#### Internal cost from information
+
+At intake identify the outcome $y$ being forecast, the time it will be
+observable and the evidence available before each decision. Record the
+forecast $q_k$ after thought $k$, including a baseline $q_0$ before voluntary
+action. Freeze the target definition, scoring rule and baseline throughout
+the encounter. Score predictions only after the outcome is known.
+
+$$
+L_k(y)=-\log_2 q_k(y),\qquad
+d_k=L_k-L_{k-1}=\log_2\frac{q_{k-1}(y)}{q_k(y)}.
+$$
+
+$$
+I_w=\sum_{k=1}^{K_w} d_k=L_{K_w}-L_0.
+$$
+
+Here $I_w$ is a **signed change in description length**, in bits. It can be
+negative. It measures realized predictive improvement against the same
+outcome. It is neither the entropy of activation nor a reward for confidence
+alone. Moving the correct outcome from probability 1/4 to 1/2 earns one bit
+of benefit. Reversing that change costs one bit. Repeating an unchanged
+forecast earns zero. The first and last predictions suffice for encounter
+valuation. Intermediate predictions explain which operations helped.
+
+| Scoring case | Observable outcome and probability model |
+| --- | --- |
+| Supervised answer | Probability of the requested response including its position, content and termination. Factor a sequence into conditional probabilities. Silence is an immediate end event. An absent target supplies no answer observation. |
+| Same/different form | Score the probability of speaking versus silence, then the conditional content given speech. For an `Ashx` foil with 1% probability assigned to silence, the cost is 6.64 bits even if `Ash` is a good reconstruction. Count the two factors once as the joint answer. |
+| Unsupervised expectation | Forecast the next external observation, or a specified withheld region of the current one. Save the prediction before observing the target. Never score copying a visible target as foresight. |
+| Scene, intensity or continuous output | Use fixed quantization and normalized bin probabilities, or a calibrated conditional density with a common reference measure. For fixed Gaussian variance $s^2$, the change in bits is the change in squared residual divided by $2s^2\ln 2$. Include the normalization term if variance changes. |
+| Memory or relation | Score the same future outcome before and after retrieval, binding or inference. With three equiprobable signs, increasing the correct sign from 1/3 to 0.95 earns $\log_2(2.85)=1.51$ bits. |
+
+The first specification uses the answer when supervised, otherwise a
+predeclared withheld or next-world target. A next-world score belongs to the
+forecasting encounter even if resolved later. If several observations form
+one outcome, use a declared joint code with conditional factors. Never sum
+multiple readings of the same evidence. Record resolution and target size.
+Exclude UCS itself from this first IT target to avoid scoring the same
+bodily event twice.
+
+Current activation, truth poles, pyramid overlap and critic scores do not
+automatically define probabilities. Require an independently calibrated
+readout, fitted on training data only, with a declared probability floor
+and renormalization. Compare held-out log loss and reliability against a
+frequency baseline. Freeze the readout across each before/after comparison.
+Keep an unsupported measurement in its native units and report missing IT
+until a valid code exists. No arbitrary logarithm of a residual is allowed.
+
+### 4.3 Whiten each source over time
+
+Use two independent running standardizers for each animal. All operators,
+games and lanes share the same UCS history and the same IT history.
+Whitening here means **marginal centering and scaling**. It leaves
+correlation between the sources intact. It does not make their distributions
+identical or turn pleasure into bits.
+
+For $X\in\{U,I\}$ use the statistics available before the encounter.
+Let $s_X=\sqrt{\max(V_X,\epsilon_X^2)}$ where $V_X$ is the running
+variance and $\epsilon_X$ is a floor in that source's own units.
+
+$$
+z_X=\frac{X_w-\mu_X}{s_X},\qquad
+Z_X=\operatorname{clip}(z_X,-b,b).
+$$
+
+Normalize **one IT total per encounter**. Centering each thought separately
+would pay the historical mean once per thought and break the cancellation
+of redundant loops. Keep round-level statistics for diagnosis only.
+
+For the first experiment, use population moments over the previous $N$
+valid observations per source. Declare $N$, a minimum history $n_{min}$,
+both floors and the symmetric clip bound $b$ before collecting results.
+Select them on a training-only calibration stream, record them with the
+checkpoint and hold them fixed during comparisons. These are open
+experimental settings. Unit variance is approximate when floors or clipping
+are active.
+
+1. Snapshot both histories at intake. Keep those snapshots with any delayed
+   forecast. Never let an outcome set its own scale.
+2. Until a source has $n_{min}$ observations with usable variation, record
+   its raw values but emit zero standardized credit for that source.
+   Never divide by a near-zero estimate to amplify a first outlier.
+3. Settle each valid event once. Update the window with its raw value after
+   scoring, even during warm-up. Simultaneous lanes use one snapshot.
+   Append their observations in stable event order. Preserve unresolved
+   forecasts across packing boundaries and exclude future samples from
+   earlier snapshots.
+4. Save histories, counters, pending event identities and snapshots for
+   exact training resume. Freeze statistics during assessment, sleep and
+   stationary replay. Log the count of missing, warming and clipped samples.
+
+### 4.4 Combine cost and benefit, then distribute credit
+
+Let $m_U,m_I$ indicate that a source is observed and ready. A missing
+contribution is zero **after** standardization. Keep the denominator fixed
+so losing a channel cannot double the other one's influence.
+
+$$
+B_w=\tfrac12\left(m_U[-Z_U]_+ + m_I[-Z_I]_+\right)
+$$
+
+$$
+C_w=\tfrac12\left(m_U[Z_U]_+ + m_I[Z_I]_+\right)
+$$
+
+$$
+J_w=C_w-B_w=\tfrac12(m_U Z_U+m_I Z_I),\qquad [x]_+=\max(x,0).
+$$
+
+Keep benefit in **For** and cost in **Against** on the valuation path.
+Basic minimizes $J_w$. Preserve Erasmus's existing lane convention.
+Truth, provenance and trust remain separate from valuation. Equal marginal
+weight is a policy choice. Report the two contributions and their correlation
+alongside the net value. Equal weight does not guarantee equal influence
+when their availability, tails or correlations differ.
+
+**Worked encounter.** Suppose a mildly painful outcome has $U=0.25$,
+$\mu_U=0$ and $s_U=0.25$. It contributes $Z_U=+1$. Two thoughts improve
+the probability of the correct response from 1/4 to 1/2 to 1. Their total
+is $I=-2$ bits. With $\mu_I=-0.5$ bits and $s_I=0.75$ bits, $Z_I=-2$.
+With both channels ready and no clipping, For receives 1, Against receives
+0.5 and the net cost is **−0.5**. The pain remains observable. Inserting
+a redundant thought changes none of these numbers.
+
+**Credit conservation.** Keep a separate record of the outcome's value and
+which decisions predicted it. For unclipped IT, assign $d_k/(2s_I)$ to
+each eligible step and keep $-\mu_I/(2s_I)$ as one encounter baseline.
+Under clipping, multiply both by $Z_I/z_I$ when $z_I\ne0$ and by 1
+otherwise. Apply the readiness mask to both. The pieces sum to the IT
+contribution. The baseline is independent of the operation and must never
+reward a specific choice. An unchanged forecast has zero raw gain even when the encounter
+baseline makes its standardized score nonzero.
+
+Settle the external half once on the world transition that caused or
+predicted the outcome. Use the existing temporal credit mechanism within a world step. At rollover, explicitly link
+the saved preceding choice to its observed consequence. Never bootstrap
+across an unrelated world step or conversation. An unassigned outcome
+remains in the encounter record. Shared internal commands receive one joint
+transition. If individual attribution is required, split its change using
+shares that sum to one. An earlier voluntary decision, such as attending to a cue, may
+receive delayed credit through that same transition. An automatic write
+has no decision of its own to reward.
+Never add the full encounter score again at `done`. Use undiscounted
+differences within an encounter. Any later discount across world steps
+must depend on elapsed world time, independent of thought count.
+
+### 4.5 Disposition of existing costs
+
+The table covers the decision paths and their associated local objectives.
+Some paths are optional or belong to different execution modes.
+[Objective ownership](../bin/ObjectiveOwnership.py) routes local learning
+terms. [Sentence credit](../bin/SentenceCredit.py) records the reconstruction,
+expectation and answer components. In the current four-cortex online path,
+[LocalLearning.attention](../bin/LocalLearning.py) selects supervised output
+loss when available and otherwise uses the sensory components. Adding all
+registry entries together would misrepresent this path.
+
+| Existing mechanism and source | Proposed treatment |
+| --- | --- |
+| Live UCS, opening charge and contingent motor reinforcement in [SentenceAttends](../bin/SentenceAttends.py), [AnimusConditioning](../bin/AnimusConditioning.py) and [LocalLearning](../bin/LocalLearning.py) | **External.** One signed $U$ per judged world outcome. The motor prediction error trains its predictor. A delivered reward and the next reading of the same bodily event share an identity. |
+| UCS association, second-order conditioning and extinction in [LocalLearning](../bin/LocalLearning.py) | **Local prediction.** Learn the expected poles from delayed cues, including judged omissions. An anticipated outcome contributes no new $U$. Keep eligibility and transfer rates separate from valuation. |
+| Stored affect, first-hit recall scale 0.5 and subsequent 0.9 multiplier in [EpisodicMemory](../bin/EpisodicMemory.py) and [SentenceAttends](../bin/SentenceAttends.py) | **Internal.** Retain remembered poles as evidence. Replace the direct 0.45 transfer with the retrieval's $d_k$. A fresh memory identifier alone earns nothing. Keep hit and residency flags for diagnostics. |
+| Store birth, use rebate, signed trace settlement, temporary pools and delegated memory options in [IdentityCredit](../bin/IdentityCredit.py) and [TemporaryPools](../bin/TemporaryPools.py) | **Delayed attribution.** Remove fixed rebates, extra option fees and repeated payment of past UCS. Link later predictive benefit or harm to the originating write. A surprise threshold controls admission only. Bound storage by capacity. |
+| Text, image, sensory and definition reconstruction, hidden parts and omissions in [SentenceField](../bin/SentenceField.py), [ImagePercepts](../bin/ImagePercepts.py) and [LookForecast](../bin/LookForecast.py) | **Internal or local.** Use the log score of the predeclared withheld evidence. Keep coverage, positional overlap, missing-byte and reconstruction residuals for their local learners. Do not pay again for every layer or visible pixel. |
+| Intra- and inter-observation expectation, percept and concept spread, surprise and look forecasts in [ConceptSpread](../bin/ConceptSpread.py) and [LookForecast](../bin/LookForecast.py) | **Internal.** Compare forecasts against the next admitted observation. A look at previously hidden evidence earns its share of the same change. A second prediction of the same target is a revision, not a second outcome. |
+| Intrinsic relief from reconstruction and luminosity changes, mental error, lagged look settlement and order pressure in [SentenceAttends](../bin/SentenceAttends.py) and [LocalLearning](../bin/LocalLearning.py) | **Internal.** Replace separate relief coefficients and mental surcharges with $d_k$. Keep luminosity and structural order as diagnostics. Preserve the link to the issuing look. Increased order alone neither costs nor earns information. |
+| Supervised text, scene, number, motor stroke, silence, unpainted noise and output residuals in [Models](../bin/Models.py), [Articulation](../bin/Articulation.py) and [SentenceField](../bin/SentenceField.py) | **Internal.** Score the declared output event once, including end, blank, position and modality. Keep raw motor and answer errors for local correction. Missing speech on a required answer must receive a scored failure even at timeout. |
+| Answer multiplier, immediate termination, failure to try and length pressure in [SentencePath](../bin/SentencePath.py) and [Language](../bin/Language.py) | **Internal plus limits.** Retire the MAX_N answer multiplier and the automatic charge for early `done`. Score the actual emitted response including termination. Correct silence is valid. Bound output length by capacity. |
+| Bind, identity, reference, equality, reservation and forest costs in [BindingAnswers](../bin/BindingAnswers.py), [IdentityCredit](../bin/IdentityCredit.py), [MemoryLink](../bin/MemoryLink.py), [EqualityLearning](../bin/EqualityLearning.py) and [LocalLearning](../bin/LocalLearning.py) | **Internal or local.** A resolved identity or relation changes the probability of the eventual answer or observation. Share that change among contributors. Keep structural validity, pending reservations and local residuals separate. Remove fixed close rebates and option prices. |
+| Per-round effort, parallel command surcharge, failed operations, missed recall, refused bind or store in [Language](../bin/Language.py), [WffRound](../bin/WffRound.py) and [SentenceAttends](../bin/SentenceAttends.py) | **Resource and feasibility.** Replace `operatorCost / attentionBudget`, extra per-command fees and the quarter-cost failure penalty with real limits and counters. Preserve legal menus, structural checks and failure signals. A failed attempt spends its round and may lose predictive value. |
+| Working-memory depth over time, reduction cost, read and look allowances in [SentencePath](../bin/SentencePath.py) and [QueryWork](../bin/QueryWork.py) | **Resource.** Enforce capacity and record peak depth, occupancy over time, reads, writes, rounds and strokes. Prefer less work for otherwise equal predictions and affect. No conversion from bytes or ticks to pleasure is assumed. |
+| Inverse-chain residual, compressed terminal, horizon scaling, critic regression and temporal backups in [ViterbiCredit](../bin/ViterbiCredit.py) | **Credit machinery.** Replace the old terminal scaling and additive inverse-chain charge on this path with the two standardized contributions. Retain local inverse fitting. Train the critic on conserved returns. Check numeric range before enabling any bounded critic. Avoid a second nonlinear compression of the result. |
+| Chooser, compose, generate, grammar, part and auxiliary lessons, regularizers and solver losses in [ObjectiveOwnership](../bin/ObjectiveOwnership.py), [GrammarLessons](../bin/GrammarLessons.py), [AttentionLesson](../bin/AttentionLesson.py) and [SentenceTraining](../bin/SentenceTraining.py) | **Local learning.** Keep supervised corrections, numerical stabilization, sparsity and representation constraints with their current owners. Only a predeclared scored outcome enters IT. A training loss, replay pass or parameter update creates no additional reward. |
+
+**Resource policy.** The first experiment retains fixed attention, memory,
+output and query limits. Feasibility outranks valuation. Among equally
+valuable feasible paths prefer the shorter path. This removes the fixed charge
+for taking another thought while an answer could still improve. It may increase
+work, so report latency and timeout rates. If a soft resource price proves
+necessary, derive it later from a measured budget constraint and document
+the trade separately. It is outside the two-source experiment.
+
+### 4.6 Verification before any change to learning
+
+First compute a read-only trace alongside the existing costs. Record
+episode, lane, world and thought indices, event and target identifiers,
+action, validity, raw poles, forecast before and after, realized target,
+raw bit change, frozen means and scales, standardized contributions,
+For, Against, net cost, assignment destination and resource counters.
+Report missing forecasts explicitly. The trace must leave actions,
+weights, random draws and exam scores unchanged.
+
+| Check | Required result |
+| --- | --- |
+| Clock ordering and packing | 1.9, 1.10, 1.11, 2.0 sort in that order. Serial and packed lanes produce identical per-episode event records given the same history snapshots. No delay crosses documents. |
+| Additional thought | Inserting ten unchanged forecasts consumes ten rounds. It adds no information, no world samples and no UCS credit. The next input has the same external predecessor. |
+| Closed loop | A probability cycle of 1/4 → 1/2 → 1/4 produces −1 then +1 bit. Net raw gain is zero. The once-only baseline equals that of an unchanged path. |
+| Recollection | Recalling the same pleasant memory, or equivalent copies, without changing the forecast creates no new benefit. A misleading retrieval produces positive raw cost. |
+| Conditioned outcome | A followed by pleasure at B teaches A. Further thought at B cannot collect the same pleasure. Judged omission can extinguish the association. Unobserved outcomes cannot. |
+| Answer and stopping | Exact silence, no target, incorrect silence and timeout remain distinguishable. A wrong suffix changes the appropriate content or decision score. `done` receives no duplicate terminal cost. |
+| Whitening | Changing units by a positive constant and scaling the floor accordingly preserves standardized results. Constant histories stay finite. A first outlier cannot affect its own baseline. Resume restores the same next score. |
+| Mixed affect and information | The worked encounter yields For = 1, Against = 0.5 and net −0.5. Reversing both standardized signs swaps the lanes. A missing channel cannot amplify the other. |
+| Accounting | Across each encounter, assigned shares plus unassigned baselines equal the two-source value within numerical precision. Every enabled price has one disposition. An unknown term blocks migration until classified. |
+
+Before a training experiment, inspect calibration, per-source and joint
+distributions, clip frequency, the effect of rare UCS events, operator
+selection and work per correct response. Compare the existing system,
+external alone, internal alone and the equal blend on the same static
+lessons. Use the same budgets and report exact trials, sentences, accuracy
+by class, collapse, operator use and retention through 1.00. In particular,
+check form recognition at 0.75, memory at 0.78, sign at 0.82 and the
+previously successful isolated 0.90 and 0.94 probes. Preserve the distinction
+between isolated results and certified consecutive age.
+
+**Open decisions.** Choose the calibration procedure, history length,
+variance floors and clipping bound from training evidence. Verify that
+conditioning can assign delayed outcomes across world boundaries, that
+the critic can represent signed returns, and that the resource limits
+prevent stalling. Any implementation requires a separate review.
+
+
+### 4.7 Codex implementation prompt
+
+The following prompt is for a future implementation task. This proposal
+does not itself authorize model edits.
+
+```text
+Implement the BasicModel proposal in doc/LessonPlan.md section 4, including
+automatic storage at 0.78. Work test-first on a separate branch. Inspect
+the BasicModel checkout and preserve existing work. Use focused commits so
+each change can be compared with the preceding behavior.
+
+1. Establish the baseline and add read-only event tracing. Account for each
+   cost in section 4.5. Prove tracing leaves choices, weights, random draws
+   and exam results unchanged.
+2. Implement the two per-lane clocks and delays from section 4.1. Verify
+   integer ordering through 1.10, rollover, serial/packed parity, checkpoint
+   resume, episode resets and delayed credit without double payment.
+3. Decouple episodic recording from the grammar menu. Implement automatic
+   storage and voluntary recall exactly as specified in section 4.1. Test
+   the recording path with store absent from the menu. Audit memory birth
+   credit and delegated options. Verify actual writes and correct-source
+   retrieval, not just the operator counts. Keep compatibility modes.
+4. Implement calibrated IT scoring, live UCS accounting, running statistics,
+   For/Against contributions and conserved decision credit from 4.2–4.5.
+   Compare in shadow mode before enabling the new objective. Preserve
+   local learning, resource limits and the existing baseline for comparison.
+   Document calibration choices and unsupported signals. Never substitute
+   arbitrary activation magnitudes for probabilities.
+5. Run section 4.6 and the memory acceptance tests. Compare the three
+   storage policies separately from the UCS/IT ablation. Use fresh training,
+   identical static corpora and equal budgets. Keep graph execution out
+   of the grammar. No target leakage, adaptive class weighting, seed
+   selection, relaxed thresholds or skipped regression tests.
+6. Run CPU tests and packed parity, then ArborStudio.local MPS/bf16/MLX
+   speed_gate and age_gate in fresh output directories. Preserve
+   output/school/corpus*. Stop at 1.00. Require STEADY >= 300 words/s,
+   zero warm rebuilds and zero graphs. Report exact trials and sentences,
+   per-class results, collapse, retention, clock and memory traces, and
+   any failures. Separate isolated probes from consecutive certification.
+   Update the spec with measured results and identify unresolved risks.
+```

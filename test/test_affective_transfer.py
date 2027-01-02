@@ -416,20 +416,36 @@ def test_store_recall_emits_word_after_dropping_stimulus_reward(tmp_path, monkey
 
 
 def test_conceptualize_static_corpus_has_balanced_foils_and_valence(tmp_path):
+    from collections import Counter
     import json
     import Assessment
 
     paths = Assessment.emit_stage_xml('s1_conceptualize', tmp_path, count=24)
     seen = {}
     for split in ('train', 'test'):
-        episodes = read_conversations(paths[split])
-        assert len(episodes) > 0
-        matches = [ep for ep in episodes if ep[-1]['valence'] == 1.0]
-        foils = [ep for ep in episodes if ep[-1]['valence'] == -1.0]
-        assert len(matches) == len(foils)
-        assert all(ep[-1]['target'] in {'Ciao', 'dog', 'mat'} for ep in matches)
-        assert all(ep[-1]['target'] == '' for ep in foils)
-        assert all(ep[0]['valence'] == 0.0 for ep in episodes)
+        episodes = [ep[1:] for ep in read_conversations(paths[split])]
+        assert len(episodes) == 24
+        assert Counter(ep[-1]['target'] for ep in episodes) == {
+            'Ciao': 4, 'dog': 4, 'mat': 4, '': 12}
+        assert Counter((ep[0]['scene'][0][3], ep[-1]['scene'][0][3])
+                       for ep in episodes if not ep[-1]['target']) == {
+            (a, b): 2 for a in (192, 128, 112) for b in (192, 128, 112) if a != b}
+        for i in range(0, len(episodes), 2):
+            match, foil = episodes[i:i+2]
+            assert match[0] == foil[0]
+            assert match[0]['valence'] == 0.
+            assert match[-1]['target'] == match[0]['text'] and foil[-1]['target'] == ''
+            shifted = [[x+1, y+1, z, level] for x, y, z, level in match[0]['scene']]
+            assert match[-1]['scene'] == shifted != foil[-1]['scene']
+            assert match[-1]['valence'] == foil[-1]['valence'] == 0.
+            if split == 'train' and i < 12:
+                assert len(match) == len(foil) == 3
+                assert match[1] == foil[1]
+                assert match[1]['target'] == match[0]['text']
+                assert match[1]['valence'] == .5
+                assert match[1]['scene'] == [[x+1, y, z, v] for x, y, z, v in match[0]['scene']]
+            else:
+                assert len(match) == len(foil) == 2
         seen[split] = {
             json.dumps([{k: v for k, v in turn.items() if k != 'target'} for turn in ep], sort_keys=True)
             for ep in episodes

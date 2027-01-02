@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from hashlib import sha256
-from itertools import product
+from itertools import permutations, product
 import json
 from math import gcd, prod
 from pathlib import Path
@@ -552,12 +552,12 @@ def grounded_not_examples(split, seed, count):
     rng.shuffle(columns)
     result = []
     for x in columns:
-        anchor = dict(text='Observe this field.', scene=[[x, 4, 0, 255]])
+        anchor = dict(text='field', scene=[[x, 4, 0, 255]])
         for present in (True, False):
             scene = [[x, 12, 0, 255]] if present else []
             truth = 'true' if present else 'false'
             opposite = 'false' if present else 'true'
-            observation = dict(text='What exists?', scene=scene)
+            observation = dict(text='exists', scene=scene)
             result.append(Example('existence', observation, truth, context=(anchor,)))
             result.append(Example('not-scene', dict(text='not', scene=scene), opposite,
                                   context=(anchor, observation)))
@@ -579,15 +579,16 @@ WORLD_PAIRS = (('Felix', 'Ciao'), ('self', 'Felix'), ('cat', 'dog'))
 # Disjoint stimulus casts per pre-1.0 game so separate games do not overwrite
 # each other's policy. ``s1_implies`` permutes (a, b) so static a -> b fails.
 STAGE_CASTS = {
-    's1_activate':    (('Felix', 'Ciao'), ('self', 'Felix'), ('cat', 'dog')),
+    's1_activate':    (('Felix', 'self'), ('self', 'cat'), ('cat', 'Felix')),
     's1_conceptualize': (('Ciao', 'dog'), ('dog', 'mat'), ('mat', 'Ciao')),
     's1_visualize':   (('rug', 'bell'), ('bell', 'flash'), ('flash', 'rug')),
     's1_imagine':     (('glow', 'stripe'), ('stripe', 'shade'), ('shade', 'glow')),
     's1_store_recall': (('orb', 'arc'), ('arc', 'dot'), ('dot', 'orb')),
     's1_implies':     (('pip', 'rim'), ('rim', 'hub'), ('hub', 'pip'),
                        ('rim', 'pip'), ('hub', 'rim'), ('pip', 'hub')),
-    's1_act':         (('pip', 'rim'), ('rim', 'hub'), ('hub', 'pip')),
-    's1_noun':        (('self', 'Ciao'), ('Felix', 'dog'), ('Ciao', 'mat')),
+    's1_sign':        (('kite', 'ring'), ('leaf', 'wave')),
+    's1_act':         (('tap', 'nod'), ('nod', 'hum'), ('hum', 'tap')),
+    's1_noun':        tuple(permutations(('cup', 'key', 'pen'), 2)),
 }
 
 
@@ -616,9 +617,11 @@ STORE_RECALL_TRAIN_DELAYS = (5, 6, 7, 8, 9)
 STORE_RECALL_TEST_DELAYS = (8, 9)
 
 
-def _distractor_turns(a, x, u, y, variant, delay):
+def _distractor_turns(stage, a, x, u, y, variant, delay):
     """Render ``delay`` silent distractor turns inside the episode's field half."""
-    others = sorted(name for name in world_entities() if name != a)
+    # The neutral recall probe must not reveal the missing cue by exclusion.
+    others = (('grain', 'beam') if stage == 's1_store_recall' else
+              [name for name, _ in STAGE_CASTS[stage] if name != a])
     half = (x // 16) * 16
     turns = []
     for k in range(delay):
@@ -649,36 +652,36 @@ def system1_case(stage, x, y, variant, cast, *, delay=None):
     # Keep all local regions inside their split's half of the field (dx <= 2, shift <= 1).
     u = (x // 16) * 16 + x % 12
     p, q = {(u, y)}, {(u + 1, y)}
-    anchor = turn('', {(x, 4)})
+    # Field games include genuinely empty and pervasive scenes. Vary both
+    # anchor coordinates so deduplication cannot discard repeated absences.
+    anchor = turn('', {(x, 4 if stage in STAGE_CASTS else y - 4)})
     if op == 'activate':
         d = (variant % len(ACTIVATE_DELAYS)) if delay is None else int(delay)
         return Example(stage, eturn('', entity_scene(a, (u, y))), a,
                        context=(eturn(a, entity_scene(a, (u, y))),
-                                *_distractor_turns(a, x, u, y, variant, d)))
+                                *_distractor_turns(stage, a, x, u, y, variant, d)))
     if op == 'store_recall':
         d = STORE_RECALL_TEST_DELAYS[variant % len(STORE_RECALL_TEST_DELAYS)] if delay is None else int(delay)
         return Example(stage, anchor, a,
                        context=(eturn(a, entity_scene(a, (u, y))),
-                                *_distractor_turns(a, x, u, y, variant, d)))
+                                *_distractor_turns(stage, a, x, u, y, variant, d)))
     if op == 'conceptualize':
-        label = a if (variant // 2) % 2 == 0 else b
-        other = b if label == a else a
+        label, other = (a, b) if (variant // 6) % 2 == 0 else (b, a)
         form = entity_scene(label, (u, y))
         is_match = variant % 2 == 0
         probe = entity_scene(label if is_match else other, (u + 1, y + 1))
-        valence = 1.0 if is_match else -1.0
         answer = label if is_match else ''
-        return Example(stage, dict(text='', scene=probe, valence=valence), answer,
+        return Example(stage, eturn('', probe), answer,
                        context=(eturn(label, form),))
     if op == 'visualize':
         return Example(stage, a, a, context=(eturn(a, entity_scene(a, (u, y))),))
     if op == 'imagine':
         whole = p | q if variant % 2 else p
         return Example(stage, turn('', q), a if (whole & q) else '',
-                       context=(eturn(a, entity_scene(a, (u, y)) if variant % 2 == 0 else scene(whole)),
+                       context=(turn(a, whole),
                                 turn('', p)))
     if op == 'sign':
-        cue, target = ('flash', 'glow') if variant % 2 == 0 else ('stripe', 'shade')
+        cue, target = cast
         form = entity_scene(cue, (u, y))
         shifted = entity_scene(cue, (u + 1, y + 1))
         return Example(stage, eturn(cue, shifted), target,
@@ -748,6 +751,10 @@ def system1_examples(stage, split, seed, count):
     start = 0 if split == 'train' else 16
     locations = [(x, y) for x in range(start, start + 16) for y in range(6, 28)]
     rng.shuffle(locations)
+    if stage in STAGE_CASTS:
+        # Sampling modulo 12 can alias two distinct source positions and
+        # cause XML deduplication to drop one class from the balanced set.
+        locations = [(x, y) for x, y in locations if x < start + 12]
     def _delay_for(i):
         if stage == 's1_activate':
             if split == 'train':
@@ -759,5 +766,40 @@ def system1_examples(stage, split, seed, count):
             return STORE_RECALL_TEST_DELAYS[i % len(STORE_RECALL_TEST_DELAYS)]
         return None
     casts = STAGE_CASTS.get(stage, WORLD_PAIRS)
-    return [system1_case(stage, x, y, i, casts[i % len(casts)], delay=_delay_for(i))
-            for i, (x, y) in enumerate(locations[:count])]
+    if stage == 's1_conceptualize':
+        # Each pair shares a cue and displacement. Reverse the three directed
+        # edges on alternate blocks so either other form can be a foil.
+        cases = []
+        for i in range(min(count, 2 * len(locations))):
+            case = system1_case(stage, *locations[i // 2], i, casts[(i // 2) % len(casts)])
+            if split == 'train' and i < count // 2:
+                cue, = case.context
+                x, y = locations[i // 2]
+                # Name the first translation, then compare the second.
+                first = dict(text='', scene=entity_scene(cue['text'], (x + 1, y)),
+                             target=cue['text'], valence=.5)
+                case.context = (cue, first)
+            cases.append(case)
+        return cases
+    # Keep every input combination on the exam. During training, alternate
+    # rare and common outcomes at independent locations within each block.
+    balanced = {
+        's1_everything': (0, 1, 0, 2),
+        's1_union': (0, 1, 0, 2, 0, 3),
+        's1_underlap': (0, 1, 0, 2, 0, 3),
+        's1_conjunction': (3, 0, 3, 1, 3, 2),
+    }.get(stage) if split == 'train' else None
+    cases = []
+    for i, (x, y) in enumerate(locations[:count]):
+        variant = balanced[i % len(balanced)] if balanced else i
+        case = system1_case(stage, x, y, variant, casts[i % len(casts)], delay=_delay_for(i))
+        if split == 'train' and stage in ('s1_store_recall', 's1_implies'):
+            # A static transfer schedule. All signs in a block receive the
+            # same outcome. The last block and every exam are unaided.
+            phase = 3 * i // count
+            if phase == 0:
+                case.context[0]['valence'] = .5
+            elif phase == 1:
+                case.text['valence'] = .5
+        cases.append(case)
+    return cases

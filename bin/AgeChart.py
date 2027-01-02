@@ -72,6 +72,15 @@ def echo_lesson():
     return tuple(cases)
 
 
+class _EarlyLessons(dict):
+    """Older teaching scripts index the delayed recall lesson by its old label."""
+
+    def __missing__(self, key):
+        if key == 'one word':
+            return self['cognize']
+        raise KeyError(key)
+
+
 def early_lessons(split, *, source=DATA / 'lessons/early-age.json'):
     """Present the same tasks with a reserved cast for assessment."""
     spec = json.loads(source.read_text())
@@ -83,7 +92,7 @@ def early_lessons(split, *, source=DATA / 'lessons/early-age.json'):
             recall.append(Question(question, word, context=(word,)))
         forms.append(Question(word, word, context=(word,)))
         forms.append(Question(word + spec['near_match_suffix'], '', context=(word,)))
-    return {'one word': tuple(recall), 'recognise a form': tuple(forms)}
+    return _EarlyLessons({'cognize': tuple(recall), 'recognise a form': tuple(forms)})
 
 
 def chart():

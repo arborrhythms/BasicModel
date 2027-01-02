@@ -986,7 +986,7 @@ def assess_age(model, *, all_rows=True, through_age=None, synthetic_seed=None, s
                 result = (_xor_result(model, cases) if xor_model or text_model else
                           dict(status='unavailable', reason='requires the two-input XOR presentation'))
             elif cases and text_model:
-                result = (_text_row(model, cases, previous_input=True) if name == 'one word'
+                result = (_text_row(model, cases, previous_input=True) if name == 'cognize'
                           else _text_row(model, cases))
             else:
                 result = dict(status='unavailable', reason='requires ' + ('text input' if cases else 'the two-input XOR presentation'))
@@ -1504,15 +1504,19 @@ def assess_mirror_interaction(model, **kwargs):
 
 
 
+# The school runs these as part of the graph cycle. Keep their historical
+# ages and the behavioral exams, but never offer them as grammar actions.
+GRAPH_EXECUTIONS = frozenset(('conceptualize', 'visualize', 'imagine', 'cognize'))
+
+
 def stage_operators(stage):
     """The declarative cumulative execution menu for an authored age stage."""
-    from AgeChart import chart, DATA
+    from AgeChart import chart
     age = next((age for age, name, _ in chart() if name == stage), None)
     if age is None:
         return ()
-    rows = json.loads((DATA / 'lessons/operator-ages.json').read_text())
     return tuple(dict.fromkeys(('look', 'done', 'act',
-        *(row['operator'] for row in rows if row['age'] <= age))))
+        *(name for level, name in operator_order() if level <= age and name not in GRAPH_EXECUTIONS))))
 
 
 def rehearse_xml(current, earlier, destination, *, batch_size=None):
@@ -1523,8 +1527,12 @@ def rehearse_xml(current, earlier, destination, *, batch_size=None):
     seen = set()
     from itertools import zip_longest
     groups = [ET.parse(path).getroot().findall('conversation') for path in (*earlier, current)]
-    for spiral in zip_longest(*groups):
-        for episode in spiral:
+    # XML streams partition contiguous conversations among lanes. With one
+    # game per position every lane would finish on the newest game. Rotate
+    # after three pairs so each sign and its foil move together.
+    for index, spiral in enumerate(zip_longest(*groups)):
+        start = (index // 6) % len(spiral)
+        for episode in spiral[start:] + spiral[:start]:
             if episode is None:
                 continue
             key = ET.tostring(episode, encoding='unicode').split('>', 1)[1]
@@ -1556,7 +1564,8 @@ def emit_stage_xml(stage, out_dir, *, seed=None, count=16):
     from itertools import islice
     from xml.etree import ElementTree as ET
     from SyntheticMath import STAGES, school_examples
-    from AgeChart import early_lessons, chart
+    from AgeChart import early_lessons, chart, measured_rows
+    game_cue = next((row.get('game_cue') for row in measured_rows() if row['measure'] == stage), None)
     seed = secrets.randbits(64) if seed is None else seed
     if count < 1:
         raise ValueError('count must be positive')
@@ -1618,7 +1627,16 @@ def emit_stage_xml(stage, out_dir, *, seed=None, count=16):
         return item
 
     def turns(case):
+        # An ordinary, unscored opening turn preserves the sign, scene,
+        # output positions and delay of the original trial.
         items = [stimulus(x) for x in (*case.context, case.text)]
+        if game_cue:
+            opening = dict(text=game_cue)
+            # Keep visual lessons in the image scan from the first turn.
+            # The same fixation point precedes every scene, including foils.
+            if any('scene' in item for item in items):
+                opening['scene'] = [[0, 0, 0, 32]]
+            items.insert(0, opening)
         if case.prompt is not None:
             asked = dict(items[-1], text=case.prompt)
             items.append(asked)
@@ -1824,16 +1842,23 @@ def _qualify_records(recipe, checkpoint, test_xml, log, records):
         if stage == 'not':
             needed.add('not')
         elif stage == 's1_store_recall':
-            needed.update(('store', 'recall'))
+            needed.add('recall')
+            # Surprise can initiate a write without a grammar selection.
+            # Preserve explicit store evidence for recipes without this policy.
+            if float(recipe.findtext('architecture/surpriseRememberThreshold', '1')) != 0.:
+                needed.add('store')
         elif stage and stage.startswith('s1_') and stage != 's1_act':
-            needed.add(stage.removeprefix('s1_'))
+            operation = stage.removeprefix('s1_')
+            if operation not in GRAPH_EXECUTIONS:
+                needed.add(operation)
     operator_check = dict(configured_stage=configured_stage, configured=sorted(configured), exercised=sorted(exercised),
         missing_configured=sorted((required | expected_menu) - configured),
         unexpected_configured=sorted(configured - expected_menu) if expected_menu else [],
+        graph_executions=sorted(exercised & GRAPH_EXECUTIONS),
         missing_exercised=sorted(needed - exercised),
         unexercised_configured=sorted(configured - exercised))
     operator_ok = not any(operator_check[key] for key in
-                          ('missing_configured', 'unexpected_configured', 'missing_exercised'))
+                          ('missing_configured', 'unexpected_configured', 'missing_exercised', 'graph_executions'))
     passed = sum(row['correct'] for row in records)
     class_totals = {}
     class_hits = {}

@@ -16,5 +16,17 @@
   "dot":    {"intensity": 168, "offsets": [[0, 0], [2, 0]]},
   "pip":    {"intensity": 136, "offsets": [[0, 0], [0, 2]]},
   "rim":    {"intensity": 104, "offsets": [[0, 0], [1, 0], [0, 2]]},
-  "hub":    {"intensity": 72,  "offsets": [[0, 0], [2, 1], [2, 2]]}
+  "hub":    {"intensity": 72,  "offsets": [[0, 0], [2, 1], [2, 2]]},
+  "grain": {"intensity": 32,  "offsets": [[0, 0]]},
+  "beam":  {"intensity": 24,  "offsets": [[0, 0], [1, 0]]},
+  "kite":  {"intensity": 184, "offsets": [[0, 0], [1, 1], [2, 0]]},
+  "leaf":  {"intensity": 152, "offsets": [[0, 0], [0, 1], [1, 2]]},
+  "ring":  {"intensity": 216, "offsets": [[0, 0], [1, 0], [0, 1], [1, 1]]},
+  "wave":  {"intensity": 120, "offsets": [[0, 1], [1, 0], [2, 1]]},
+  "tap":   {"intensity": 248, "offsets": [[0, 0], [1, 1]]},
+  "nod":   {"intensity": 88,  "offsets": [[0, 0], [0, 2], [1, 1]]},
+  "hum":   {"intensity": 64,  "offsets": [[0, 0], [1, 0], [2, 1]]},
+  "cup":   {"intensity": 56,  "offsets": [[0, 0], [0, 1], [1, 1], [1, 0]]},
+  "key":   {"intensity": 48,  "offsets": [[0, 0], [1, 0], [2, 0], [2, 1]]},
+  "pen":   {"intensity": 40,  "offsets": [[0, 0], [1, 1], [2, 2]]}
 }
