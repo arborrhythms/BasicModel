@@ -156,11 +156,15 @@ def stage(model, packet):
         def accepted(fields, rows=rows, hot=hot):
             if hot is not None:
                 ps.__dict__.setdefault('_accepted_form_roots', []).append(hot)
-            frequency, lengths, spelling = fields
+                ps.__dict__.setdefault('_accepted_host_roots', []).append(fields[3])
+            frequency, lengths, spelling = fields[:3]
             for i in frequency.nonzero().flatten().tolist():
                 raw = bytes(spelling[i, :int(lengths[i])].tolist())
                 store._form_hits[raw] = store._form_hits.get(raw, 0) + int(frequency[i])
             if last is not None and last[-1] is rows and getattr(ps, '_last_brick_unit_tensor', None) is last:
                 ps._last_brick_unit_tensor = (*last[:-1], torch.cat((lengths[:, None], spelling.long()), 1))
 
-        packet.report_tensors([counts, cold[:, 0], cold[:, 1:].byte()], accepted)
+        columns = [counts, cold[:, 0], cold[:, 1:].byte()]
+        if hot is not None:
+            columns.append(hot)
+        packet.report_tensors(columns, accepted)

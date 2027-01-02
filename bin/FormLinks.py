@@ -249,6 +249,8 @@ class FormLinks(nn.Module):
 
     # -- insert --------------------------------------------------------------
 
+    maintain_codes = True
+
     def _append(self, keys, n):
         """Rows of length n at ``used`` for the distinct keys of ``keys`` [N] (``UNUSED_KEY`` for none).
 
@@ -268,9 +270,10 @@ class FormLinks(nn.Module):
         self.left.index_add_(0, target, torch.where(valid, new // cap + 1, 0).to(self.left.dtype))
         self.right.index_add_(0, target, torch.where(valid, new % cap + 1, 0).to(self.right.dtype))
         self.length.index_add_(0, target, (valid * n).to(self.length.dtype))
-        x = torch.where(valid[:, None], self._points(rows), 0.)
-        self.code[:, :HALF].index_add_(0, target, x)
-        self._register(torch.where(valid, new // cap, 0), torch.where(valid, new % cap, 0), self._quantise(x), valid)
+        if self.maintain_codes:
+            x = torch.where(valid[:, None], self._points(rows), 0.)
+            self.code[:, :HALF].index_add_(0, target, x)
+            self._register(torch.where(valid, new // cap, 0), torch.where(valid, new % cap, 0), self._quantise(x), valid)
         self.used.add_(count)
         return new, rows
 
@@ -402,38 +405,66 @@ class OpeningIndex:
     recognise = FormLinks.recognise
     cover = FormLinks.cover
 
-    def __init__(self, table, part_rows, delimiters):
+    # Replay just the deterministic address allocation. The learned codes,
+    # pulls and holder sums are still maintained exclusively by FormLinks.
+    maintain_codes = False
+    passes = 0
+    _append = FormLinks._append
+    _merge = FormLinks._merge
+    _top = FormLinks._top
+    insert = FormLinks._insert
+    spell = FormLinks.spell
+    _raise = FormLinks._raise
+    columns = ('pair_keys', 'pair_rows', 'count', 'left', 'right', 'length', 'used')
+
+    def __init__(self, table, part_rows, delimiters, words=None):
         self.delimiters = delimiters.detach().to("cpu", copy=True)
         self.capacity, self.longest, self.threshold = table.capacity, table.longest, table.threshold
         from BrickBreak import pack, unpack
-        slab, layout = pack((table.pair_keys, table.pair_rows, table.count, part_rows))
-        self.pair_keys, self.pair_rows, self.count, self.parts = unpack(slab.cpu(), layout)
+        fields = dict((k, getattr(table, k)) for k in self.columns)
+        fields['parts'] = part_rows
+        if words is not None:
+            fields['words'] = words
+        slab, layout = pack(fields.values())
+        self.__dict__.update(zip(fields, unpack(slab.cpu(), layout), strict=True))
+
+    @classmethod
+    def stamp(cls, ps):
+        table = ps.form_links
+        columns = [getattr(table, k) for k in cls.columns] + [ps.form_part_rows, ps.form_word_rows]
+        if any(x.is_inference() for x in columns):
+            return None
+        return (table.capacity, table.longest, table.threshold,
+                tuple((id(x), x._version) for x in columns))
+
+    @classmethod
+    def current(cls, ps):
+        cached = getattr(ps, '_cached_opening_index', None)
+        if cached is not None and cached[0] == cls.stamp(ps):
+            return cached[1]
 
     @classmethod
     def snapshot(cls, ps, whole_space):
-        """Return a cached read-only CPU snapshot when form tables and delimiters are unchanged."""
-        table = ps.form_links
-        part_rows = ps.form_part_rows
-        atom = getattr(whole_space, 'atom_level', None)
-        subspace = getattr(whole_space, 'subspace', None)
-        what = None if subspace is None else getattr(subspace, 'what', None)
-        props = None if what is None else getattr(what, 'primitive_properties', None)
-        if props is not None:
-            idx = cls(table, part_rows, whole_space.delimiter_values("cpu"))
-            return idx
-        key = (
-            id(table.pair_keys), table.pair_keys._version,
-            id(table.pair_rows), table.pair_rows._version,
-            id(table.count), table.count._version,
-            id(part_rows), part_rows._version,
-            None if atom is None else (id(atom), atom._version),
-        )
-        cached = getattr(ps, '_cached_opening_index', None)
-        if cached is not None and cached[0] == key:
-            return cached[1]
-        idx = cls(table, part_rows, whole_space.delimiter_values("cpu"))
-        ps._cached_opening_index = (key, idx)
+        """A worker can keep the previous opening while admission edits a fork."""
+        import copy
+        delimiters = whole_space.delimiter_values("cpu")
+        idx = cls.current(ps)
+        if idx is None:
+            idx = cls(ps.form_links, ps.form_part_rows, delimiters, ps.form_word_rows)
+        elif not torch.equal(idx.delimiters, delimiters):
+            idx = copy.copy(idx)
+            idx.delimiters = delimiters.clone()
+        stamp = cls.stamp(ps)
+        if stamp is not None:
+            ps._cached_opening_index = (stamp, idx)
         return idx
+
+    def fork(self, *changed):
+        import copy
+        other = copy.copy(self)
+        for key in changed:
+            setattr(other, key, getattr(self, key).clone())
+        return other
 
     def activate(self, rows, depth):
         """Reconstruct the private physical slots with SentenceReplay's NUL pitch."""

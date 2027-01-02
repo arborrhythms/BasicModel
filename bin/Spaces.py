@@ -10176,6 +10176,8 @@ class InputSpace(Space):
                 self.__dict__['_presence_manifest'] = cached
             require_sentence_tensor(any_active == cached[1],
                                     'word layout disagrees with supplied rows', streams=True)
+            if not torch.compiler.is_compiling() and not any_active.is_inference():
+                self._validated_presence = (any_active, any_active._version, tuple(delivered))
 
     def finalize_stem(self, sub, ps):
         """Model-orchestrated stem bookkeeping for TEXT mode (2026-06-07).
@@ -11185,6 +11187,7 @@ class PartSpace(Space):
         table = self.form_links
         identity = getattr(self.percept_store, 'identity', None)
         hot = self.__dict__.pop('_accepted_form_roots', [])
+        host_hot = self.__dict__.pop('_accepted_host_roots', [])
         last_tensor = self.__dict__.pop('_last_brick_unit_tensor', None)
         cleared_streams = self.__dict__.pop('_cleared_brick_streams', None) or set()
         if table is None or identity is None or getattr(self, "_online_learning_frozen", False):
@@ -11198,12 +11201,19 @@ class PartSpace(Space):
         # recurring whole pays for the substrings needed to represent it.
         publish = [raw for raw, count in counts.items()
                    if count >= table.threshold or raw in identity.word_rows]
+        from FormLinks import OpeningIndex
+        mirror = OpeningIndex.current(self)
+        if mirror is not None and (publish or hot):
+            mirror = mirror.fork(*(mirror.columns if publish else ('count',)))
         if publish:
             width = max(map(len, publish))
             # One contiguous upload for the radix keys and their metadata.
             packet = torch.tensor([list(raw.ljust(width, b'\0')) + [len(raw), counts[raw]]
-                                   for raw in publish], dtype=torch.long, device='cpu').to(
-                                       table.left.device, non_blocking=True)
+                                   for raw in publish], dtype=torch.long, device='cpu')
+            if mirror is not None:
+                host_roots = mirror.insert(packet[:, :width], packet[:, width], longest=width)
+                mirror.count.index_add_(0, host_roots, packet[:, -1].to(mirror.count))
+            packet = packet.to(table.left.device, non_blocking=True)
             data = packet[:, :width].to(table.left)
             lengths = packet[:, width].to(table.left)
             roots = table.insert(data, lengths, longest=width)
@@ -11213,14 +11223,21 @@ class PartSpace(Space):
         if hot:
             known = torch.cat(hot)
             table._raise(known)
+            if mirror is not None:
+                mirror._raise(torch.cat(host_hot))
             roots = torch.cat((roots.long(), known)) if publish else known
         if publish or hot:
             table.recentre_rows(roots)
         promoted_updates = {}
-        due = (table.count >= table.threshold) & (self.form_word_rows < 0)
+        chart = table if mirror is None else mirror
+        words_now = self.form_word_rows if mirror is None else mirror.words
+        due = (chart.count >= table.threshold) & (words_now < 0)
         found = due.nonzero()[:, 0]
+        if mirror is not None:
+            stamp = OpeningIndex.stamp(self)
+            self._cached_opening_index = (stamp, mirror)
         if found.numel():
-            roots, word_seats, part_seats, _ = identity.registered_form_seats()
+            roots, word_seats, part_seats, _ = identity.registered_form_seats(host=mirror is not None)
             at = torch.searchsorted(roots, found)
             matched = F.pad(roots, (0, 1), value=-1)[at] == found
             words = F.pad(word_seats, (0, 1), value=-1)[at]
@@ -11228,8 +11245,8 @@ class PartSpace(Space):
             missing = (~matched | (parts < 0)).nonzero()[:, 0]
             if len(missing):
                 incoming = found[missing]
-                longest = max(table.longest, int(table.length[incoming].amax()))
-                spelled, lengths = table.spell(incoming, longest=longest)
+                longest = max(chart.longest, int(chart.length[incoming].amax()))
+                spelled, lengths = chart.spell(incoming, longest=longest)
                 new_words, new_parts = [], []
                 # Return the known radix address with the spelling. Otherwise
                 # admission looks each word up again, synchronizing per form.
@@ -11269,8 +11286,24 @@ class PartSpace(Space):
                     words.device, non_blocking=True)
                 words.index_copy_(0, missing, updates[0])
                 parts.index_copy_(0, missing, updates[1].to(parts))
+            byte_cache = self.__dict__.get('_byte_admission')
+            if mirror is not None:
+                if stamp == OpeningIndex.stamp(self):
+                    mirror = mirror.fork('words', 'parts')
+                    mirror.words.index_copy_(0, found, words)
+                    mirror.parts.index_copy_(0, found, parts)
+                    if (byte_cache is not None and byte_cache[1] is self.form_part_rows
+                            and byte_cache[3] == self.form_part_rows._version):
+                        self._byte_admission = (*byte_cache[:3], byte_cache[3] + 1,
+                                                byte_cache[4], tuple(mirror.parts[:256].tolist()))
+                else:
+                    mirror = None
+                found, words, parts = torch.stack((found, words, parts)).to(
+                    self.form_word_rows.device, non_blocking=True).unbind()
             self.form_word_rows.index_copy_(0, found, words)
             self.form_part_rows.index_copy_(0, found, parts)
+            if mirror is not None:
+                self._cached_opening_index = (OpeningIndex.stamp(self), mirror)
         # First-sight unseen multi-byte runs wait until end of brick without
         # touching durable word_rows / form_links / form_hits / form_rows.
         whole_space = None if model is None else getattr(model, 'propertySpace', None)
@@ -11442,7 +11475,14 @@ class PartSpace(Space):
             device='cpu', dtype=torch.long).to(rows.device, non_blocking=True).unbind()
         self.byte_store_rows.index_copy_(0, index, seats)
         atoms = [identity._atom(('part', text_of(bytes([b])))) for b in missing]
-        self.form_part_rows.index_copy_(0, index, torch.tensor(atoms, device="cpu", dtype=index.dtype).to(index.device, non_blocking=True))
+        from FormLinks import OpeningIndex
+        mirror = OpeningIndex.current(self)
+        host_atoms = torch.tensor(atoms, device="cpu", dtype=index.dtype)
+        self.form_part_rows.index_copy_(0, index, host_atoms.to(index.device, non_blocking=True))
+        if mirror is not None:
+            mirror = mirror.fork('parts')
+            mirror.parts[missing] = host_atoms
+            self._cached_opening_index = (OpeningIndex.stamp(self), mirror)
         # Native leaves can be sensed before a repeated whole earns a form.
         for atom in atoms:
             identity.basic.reserve((atom,), ())

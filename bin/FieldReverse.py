@@ -821,7 +821,8 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     # page. Keep the two draws in their original order.
     # The .where wires against the grid; a reading with no wires has no place.
     t0, t1 = registry._ranges['motor' if is_motor else 'text']
-    grid = registry.grid.detach().to(value.device).float()
+    grid = (registry.grid_on(value.device).detach() if hasattr(registry, 'grid_on')
+            else registry.grid.detach().to(value.device)).float()
     wires = field.wires.to(device=value.device, dtype=torch.float32, non_blocking=True)
     tiled = bool(getattr(model, 'rounds_per_commit', 0) or getattr(model, 'no_backprop', False))
     restrict = tiled and not torch.compiler.is_compiling() and not torch.is_grad_enabled()

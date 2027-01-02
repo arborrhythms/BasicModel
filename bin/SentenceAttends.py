@@ -4469,7 +4469,7 @@ class Attends:
         """Expose raw commands for motor output and held readings otherwise."""
         return self._painted[:3] if self._motor_output and self._painted is not None else self._held
 
-    def _round_operator_map(self, width):
+    def _round_operator_map(self, width, columns=None):
         """Map compose-round action columns to operator names matching Proprioception.operator_slots."""
         control = getattr(getattr(self.model, 'attention', None), 'control', None)
         chooser = getattr(self.walk, 'chooser', None)
@@ -4478,7 +4478,7 @@ class Attends:
         if chooser is not None:
             names.extend(getattr(chooser, 'fragment_kinds', ()))
             if getattr(control, '_compose_binary_availability', None) is not None:
-                for col in getattr(chooser, '_rule_menu_columns', ()).tolist():
+                for col in (chooser._rule_menu_columns if columns is None else columns[0]).tolist():
                     names.append(rule_names[col] if 0 <= col < len(rule_names) else f'rule_{col}')
             push_cols = getattr(chooser, '_push_menu_column', None)
             first_push = len(names)
@@ -4488,7 +4488,7 @@ class Attends:
             tree_cols = getattr(chooser, '_tree_menu_columns', None)
             tree_ops = tuple(getattr(control, 'TREE_OPERATORS', ())) if control is not None else ()
             if tree_cols is not None and tree_cols.numel():
-                for idx, col in enumerate(tree_cols.tolist()):
+                for idx, col in enumerate((tree_cols if columns is None else columns[1]).tolist()):
                     if idx < len(tree_ops):
                         names.append(tree_ops[idx])
                     elif 0 <= col < len(rule_names):
@@ -4510,14 +4510,31 @@ class Attends:
             return
         history = rounds.history
         width = int(history.logits.shape[-1])
-        names, _, first_tree, first_rev, act_col, width = self._round_operator_map(width)
         stages = getattr(rounds, 'stages', None)
         columns = [history.action[:n], history.push[:n], history.rule[:n]]
         if stages is not None:
             columns += [stages.actions[:n, :, 2], stages.failed[:n, :, 2]]
-        block = torch.stack([column.to(dtype=torch.long) for column in columns]).detach().cpu().tolist()
+        block = torch.stack([column.to(dtype=torch.long) for column in columns]).detach()
+        from BreakPacket import current
+        packet = current()
+        chooser = getattr(self.walk, 'chooser', None)
+        if (getattr(packet, 'mlx_scan', None) is not None and not packet._was_read
+                and getattr(packet, 'mlx_page', None) is None and chooser is not None):
+            empty = block.new_empty(0)
+            menu = [getattr(chooser, name, empty) for name in ('_rule_menu_columns', '_tree_menu_columns')]
+            if all(torch.is_tensor(x) and x.device == block.device for x in menu):
+                def finish(fields):
+                    self._write_round_rows(fields[0].tolist(), self._round_operator_map(width, fields[1:]))
+                packet.report_tensors([block, *menu], finish)
+                return
+        self._write_round_rows(block.cpu().tolist(), self._round_operator_map(width))
+
+    @staticmethod
+    def _write_round_rows(block, mapping):
+        names, _, first_tree, first_rev, act_col, width = mapping
         actions, pushes, rules = block[:3]
-        motor_actions, motor_failed = block[3:] if stages is not None else (None, None)
+        n = len(actions)
+        motor_actions, motor_failed = block[3:] if len(block) > 3 else (None, None)
         sentence_id = DebugTrace.next_round_sentence()
         lanes = len(actions[0]) if actions else 0
         rows = []

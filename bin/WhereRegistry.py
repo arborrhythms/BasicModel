@@ -197,31 +197,35 @@ class WhereRegistry:
             entry = self._map_copy = (key, copy)
         return entry[1]
 
-    def point_band(self, addresses, *, audit=None):
-        """The single-corner ``POINT_WIRES`` rows at registry ``addresses``;
-        an address below zero makes no location claim and reads nothing."""
+    def grid_on(self, device):
         # A Page records transfers lazily. Rebinding Parameter.data here
         # installs unmaterialized storage as a new, unrelated input port.
         # Keep the registered leaf and its distance maps on their owner.
         grid = self.grid
-        if grid.device != addresses.device:
+        if grid.device != device:
             # The grid is fixed between version changes. A host-side
             # reader must not drain the accelerator for every address.
             if torch.is_grad_enabled() or torch.compiler.is_compiling():
-                grid = grid.to(addresses.device, non_blocking=True)
+                grid = grid.to(device, non_blocking=True)
             else:
                 from torch.utils._python_dispatch import _get_current_dispatch_mode
                 mode = _get_current_dispatch_mode()
                 if (mode is not None and not getattr(mode, 'observes_transfers', False)) or grid.is_inference():
-                    grid = grid.to(addresses.device, non_blocking=True)
+                    grid = grid.to(device, non_blocking=True)
                 else:
-                    key = (id(grid), grid._version, addresses.device, grid.dtype)
+                    key = (id(grid), grid._version, device, grid.dtype)
                     entry = self.__dict__.get('_point_copy')
                     if entry is None or entry[0] != key:
                         # Device-to-host consumers require a completed copy.
-                        copy = grid.to(addresses.device, non_blocking=addresses.device.type != 'cpu')
+                        copy = grid.to(device, non_blocking=device.type != 'cpu')
                         entry = self._point_copy = (key, copy)
                     grid = entry[1]
+        return grid
+
+    def point_band(self, addresses, *, audit=None):
+        """The single-corner ``POINT_WIRES`` rows at registry ``addresses``;
+        an address below zero makes no location claim and reads nothing."""
+        grid = self.grid_on(addresses.device)
         index = addresses.clamp_min(0).reshape(-1)
         if index.dtype != torch.long:
             index = index.long()

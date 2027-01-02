@@ -16,6 +16,36 @@
 
 Current countdown milestone: **Item 0.5** (Items **1.0**, **0.9**, and **0.8** are Done and landed on `main`).
 
+### Finish Stage 4 of the [compiled brick break](doc/plans/2027-01-02-host-ltm-and-compiled-brick-break.md#7-the-break)
+
+- [ ] **Remove the write → read → write loop in word admission.** Today
+  `PartSpace.admit_counted_forms` uploads spellings to `FormLinks.insert`,
+  can read back the assigned rows and spellings, then uploads word and part
+  seats. Verify the incremental CPU `OpeningIndex` against the GPU allocator
+  and remove the fallback round trip from ordinary bricks. Resolve all
+  addresses before sending one batch of updates. Keep pulls and learned
+  codes on device. Test overlapping substrings, first sightings, promotion,
+  recycled seats, rejection, checkpoint restore and worker snapshot isolation.
+- [ ] Finish the shared readback. Put remaining checks, lane masks, lexical
+  choices and diagnostic rows in `BreakPacket` or consume them on device.
+  Resolve deferred writes before sealing the packet. A rejected brick must
+  publish no weights, ideas or requests.
+- [ ] Combine next text, form and order-zero edits, and retrieved MTM rows
+  in one upload. Keep invariant reconstruction tables resident. Count any
+  overflow and carry it to the next break without losing pinned matches.
+- [ ] Prove **one readback and one upload per full scan gap** at B=16 and
+  B=48, including worker transfers. Audit scalar reads and implicit syncs.
+  Repeat two-brick CPU parity with learning and the uninstrumented and
+  traced native gates. Record both gap timings and transfer counts in
+  [Testing](doc/Testing.md#compiled-brick-break). The previous 48-lane
+  trace averaged 29 reads and 111 uploads before the latest edits.
+  Treat 100 ms as an estimate. Keep the 48-lane throughput gate unchanged.
+- [ ] Resolve the three `test_identity_credit.py` failures in the extended
+  run (bind and birth training, exploration balance, closed bind credit).
+  Compare with the parent before attributing them to Stage 4. Investigate
+  the intermittent non-finite proposal in the native reference recall test.
+  Recheck these paths against the new CompactSTM and credit changes on main.
+
 ### Host & Branch Coordination Rules
 
 - **Baseline & branching:** Branch every task directly off `origin/main` (one task per branch).

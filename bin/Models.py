@@ -17140,7 +17140,10 @@ class BasicModel(BaseModel):
         present = getattr(isp, "_sentence_present_mask", None)
         if not torch.is_tensor(present):
             return
-        rows = [b for b, live in enumerate(present.bool().tolist())
+        manifest = getattr(isp, '_validated_presence', None)
+        active = (manifest[2] if manifest is not None and manifest[0] is present
+                  and manifest[1] == present._version else present.bool().tolist())
+        rows = [b for b, live in enumerate(active)
                 if live and not (hard_eos is not None and b < len(hard_eos) and hard_eos[b])]
         if not rows:
             return

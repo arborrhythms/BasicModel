@@ -1487,10 +1487,16 @@ class SparsePositiveSVDLayer(Layer):
         if links:
             source, target = zip(*links)
             tied[list(source)] = torch.tensor(target, dtype=torch.long)
-        self.indices.copy_(indices)
-        self.mask.copy_(mask)
-        self.raw_values.data.copy_(weights)
-        self.tied_next.copy_(tied)
+        if self.indices.device.type == 'mps' and indices.device.type == 'cpu':
+            from BrickBreak import pack, unpack, publish
+            slab, layout = pack((indices, mask, weights, tied))
+            publish([self.indices, self.mask, self.raw_values.data, self.tied_next],
+                    unpack(slab.to(self.indices.device, non_blocking=True), layout))
+        else:
+            self.indices.copy_(indices)
+            self.mask.copy_(mask)
+            self.raw_values.data.copy_(weights)
+            self.tied_next.copy_(tied)
         self.active_out = active
         self._active_out_buf.fill_(active)
         extensions = range(self.nOutput, active)

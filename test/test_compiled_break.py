@@ -181,7 +181,7 @@ def test_post_packet_batch_restores_history_on_nonfinite_answer():
 def test_form_publication_matches_eager_across_threshold_and_reuse():
     from types import SimpleNamespace
     from BrickBreak import stage
-    from FormLinks import FormLinks
+    from FormLinks import FormLinks, OpeningIndex
     from Layers import RadixLayer
     from Spaces import PartSpace
     from WordIdentity import WordIdentity
@@ -201,10 +201,21 @@ def test_form_publication_matches_eager_across_threshold_and_reuse():
             sizes = torch.tensor(list(map(len, words)))
             store.observe_forms(sizes, data)
             if compiled:
+                whole = SimpleNamespace(delimiter_values=lambda device: torch.tensor([32], device=device))
+                before = OpeningIndex.snapshot(ps, whole)
+                saved = before.count.clone()
                 store._form_batches[-1]._observed_roots = table.read(data, sizes, admit=False)
                 with BreakPacket().training_brick(1, 'cpu', queued=True) as packet:
                     stage(SimpleNamespace(perceptualSpace=ps), packet)
             PartSpace.admit_counted_forms(ps)
+            if compiled:
+                assert torch.equal(before.count, saved)
+                current = OpeningIndex.current(ps)
+                assert current is not None
+                for name in OpeningIndex.columns:
+                    assert torch.equal(getattr(current, name), getattr(table, name)), name
+                assert torch.equal(current.words, ps.form_word_rows)
+                assert torch.equal(current.parts, ps.form_part_rows)
         return (store.form_hits, identity.word_rows, identity.atoms,
                 ps.form_word_rows, ps.form_part_rows, table.count, table.code, table.holder_sum)
 
