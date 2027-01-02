@@ -815,6 +815,12 @@ class LocalTrainingStep:
                 # Answer and operator proposals meet only in resolve().
                 parts = parts[..., :2]
             weight = float(TheXMLConfig.get('architecture.inverseChainWeight', default=0.))
+            ledger = getattr(getattr(self, 'model', None), 'valuation', None)
+            if ledger is not None and ledger.active and ledger.inputs:
+                if state.chain is not None:
+                    state.chain.loss(self, weight)
+                self._td = None
+                return ledger.teach(self, network.critic)
             terminal = parts.float().sum(-1)
             # A supervised decision ends at the emitted answer. Reconstruction
             # still trains sensory connections locally, and supplies the
@@ -1024,7 +1030,7 @@ class ConditioningTrace:
 
 
 @torch.no_grad()
-def associate_ucs(owner, valence, updates, packed=None):
+def associate_ucs(owner, valence, updates, packed=None, judged=None):
     """Predict the bodily observation on the existing order-zero inputs.
 
     The unit delay supplies the preceding cue. Its winning sensory reader
@@ -1069,6 +1075,9 @@ def associate_ucs(owner, valence, updates, packed=None):
             selected = selected * (completed > slot)[:, None]
         target = torch.maximum(poles[:, slot], .8 * (now[:, slot] @ links))
         observed = torch.where(delayed, target, poles[:, slot])
+        if judged is not None:
+            # A conditioned stimulus can still transfer predicted affect.
+            selected = selected * (judged[:, slot, None] | (delayed & target.any(1, keepdim=True)))
         count = selected.sum(0)[:, None]
         desired = (selected.T @ observed.to(weights)) / count.clamp_min(1.)
         links = torch.where(count > 0, links.lerp(desired, .25), links)
@@ -1621,7 +1630,14 @@ class LocalLearningSession(LocalTrainingStep):
             valence = getattr(self.model, '_turn_valence', None)
             if (valence is not None and owner.percept_delay and owner.proprioceptive_rows
                     and not getattr(owner, '_online_learning_frozen', False)):
-                associate_ucs(owner, valence, updates, self.packed_ucs)
+                ledger = getattr(self.model, 'valuation', None)
+                if ledger is not None and ledger.active and ledger.inputs:
+                    judged = valence.new_tensor([
+                        [row is not None and row[1] is not None for row in lane]
+                        + [False]*(valence.size(1)-len(lane)) for lane in ledger.inputs], dtype=torch.bool)
+                    associate_ucs(owner, valence, updates, self.packed_ucs, judged)
+                else:
+                    associate_ucs(owner, valence, updates, self.packed_ucs)
                 self.packed_ucs = None
             if self.placement is not None:
                 self.placement.stage(updates)

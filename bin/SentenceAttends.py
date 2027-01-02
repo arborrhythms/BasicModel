@@ -1750,6 +1750,9 @@ class Attends:
             archive = open_bank(ledger.bank, inputs.state.points_at()[:, 0],
                                 min(self.model.ltm.capacity, max(1, self.model.attention_budget)))
         tracing = ledger is not None and ledger.enabled and bool(ledger.inputs)
+        valued = tracing and ledger.active and local_costs
+        if valued and parallel:
+            raise ValueError("parallel WFF attribution is unsupported in valuation experiments")
         audit = None
         if tracing:
             audit = (inputs.current.new_zeros(budget, B_init, 16, dtype=torch.float32),
@@ -1976,7 +1979,7 @@ class Attends:
                     observed_cost = carry.mental_error(observed, geo.live)
                     mental = immediate * observed_cost
                 cursor = stream_carry[-1] if stream_carry is not None else turn
-                settled_look = viterbi_carry.bootstrap(session, s.attention_network, cursor, episode,
+                settled_look = None if valued else viterbi_carry.bootstrap(session, s.attention_network, cursor, episode,
                                                         active, q, legal, observed=observed_cost)
                 if settled_look is not None:
                     # The prior look owns this residual. The next operator
@@ -2356,6 +2359,8 @@ class Attends:
                     if motor_trace is not None and viterbi_carry.motor_sum is None:
                         motor = (torch.where(motor_feedback[:, -1] > 0, scheduled[11][4], -1), motor_trace)
                     options = torch.stack((torch.stack(memory_cost, 1), torch.stack(motor, 1)), 1)
+                if valued:
+                    cost, options = torch.zeros_like(cost), None
                 if not parallel:
                     viterbi_carry = viterbi_carry.record(cursor, features, chosen, cost, episode,
                                                         active & legal.any(1), scheduled[11][4],
@@ -2437,6 +2442,8 @@ class Attends:
             if tracing:
                 point = inputs.state.points_at()[:, 0, :-1].detach().float()
                 key = point.abs().argmax(1)
+                if canvas is not None:
+                    key = key + point.size(1)*canvas[-1]
             nap_tree = grammar[2][0] if nap is not None else None
             rounds, inputs, grammar, slots, buffer, stream_carry, next_live = rollover(
                 rounds, inputs, grammar, slots, buffer, stream_carry)
@@ -2451,7 +2458,7 @@ class Attends:
                                               stream_carry[0] != segment)
                     archive = advance_bank(archive, finish, hard)
                 empty = torch.zeros_like(bodily)
-                values = (active, segment, key, chosen if local_costs else tree, finish, tree, pushing,
+                values = (active, segment, key, torch.where(legal.any(1), chosen, -1) if local_costs else tree, finish, tree, pushing,
                           bodily, recalled_cost, relief, failures, empty + immediate if local_costs else empty,
                           order_cost if local_costs and order_cost is not None else empty,
                           mental if local_costs and mental is not None else empty, reason, source_event)

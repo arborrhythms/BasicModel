@@ -30,11 +30,20 @@ def forecast(table, path, outcome):
     counts = table.get(None, {})
     if outcome not in counts or sum(counts.values()) < 32:
         return []
-    base = (counts[outcome]+1)/(sum(counts.values())+len(counts)+1)
+    total = sum(counts.values())+len(counts)+1
+    base = (counts[outcome]+1)/total
     result = [base]
     for key in path:
         local = table.get(key, {})
-        result.append((local.get(outcome, 0)+16*base)/(sum(local.values())+16))
+        # Bound the likelihood ratio before normalization. Each forecast
+        # is within a factor two of the common opening distribution.
+        n = sum(local.values())+16
+        extra = 0.
+        for y, count in local.items():
+            marginal = (counts[y]+1)/total
+            extra += marginal * count/(count+n*marginal)
+        count = local.get(outcome, 0)
+        result.append(base*(1+count/(count+n*base))/(1+extra))
     return result
 
 
@@ -54,6 +63,7 @@ class Ledger:
         self.targets = []
         self.inputs = []
         self.bank = None
+        self.replaying = False
 
     def save(self):
         return dict(history=self.history, tables=self.tables, lanes=self.lanes,
@@ -88,22 +98,27 @@ class Ledger:
         def score(source, x, frame, witnesses, changes):
             if x is None:
                 return
+            floor = .05 if source == 'I' else .01
             if source not in snapshots:
-                snapshots[source] = standardize(self.history[source], 0., .01)
+                snapshots[source] = standardize(self.history[source], 0., floor)
             _, mean, scale, _ = snapshots[source]
-            ready = scale >= .01 and len(self.history[source]) >= 32
+            ready = scale >= floor and len(self.history[source]) >= 32
             factor = min(1., 2*scale/max(abs(x-mean), 2*scale)) if ready else 0.
             rate = factor/(2*scale) if ready else 0.
             z = (x-mean)*rate*2
             benefit, cost, net = value(z, 0)
             assigned = 0.
-            for witness, change in zip(witnesses, changes):
+            # Decision.target is additive. Back up the remaining realized
+            # differences to each predecessor within this world step.
+            suffix = 0.
+            for witness, change in reversed(list(zip(witnesses, changes))):
+                suffix += change * rate
                 if witness is None or witness[0] < 0 or not ready:
                     continue
                 amount = change*rate
                 assigned += amount
                 if train and self.active and self.mode in ('blend', 'ucs' if source=='U' else 'it'):
-                    self.targets.append((*witness, amount))
+                    self.targets.append((*witness, suffix))
             self.emit(dict(frame, event=source, raw=x, mean=mean, scale=scale, factor=factor,
                            z=z, For=benefit, Against=cost, net=net, assigned=assigned,
                            unassigned=net-assigned, shares=[v*rate for v in changes]))
@@ -161,6 +176,25 @@ class Ledger:
                     table[key] = counts
                 self.tables[kind] = table
 
+    def teach(self, session, critic):
+        """Fit signed returns with one fixed linear unit conversion.
+
+        Frozen probabilities imply |suffix| <= 2 bits. With a 0.05 bit
+        minimum scale this gives 20 internal units and one external.
+        """
+        from IdentityCredit import teach
+        groups = {}
+        for index, features, target in self.targets:
+            if abs(target) > 21 or not math.isfinite(target):
+                raise ValueError('unrepresentable valuation target')
+            groups.setdefault(index, []).append((features, target/21))
+        for index, rows in groups.items():
+            features, values = zip(*rows)
+            x = torch.stack(features).to(critic.cost_pi.device)
+            y = x.new_tensor(values)
+            teach(session, critic, index, x, y, torch.ones_like(y, dtype=torch.bool))
+        self.targets.clear()
+
     def prepare(self, data, split, sources):
         texts = getattr(data, split+'_input')
         def row(i):
@@ -175,6 +209,8 @@ class Ledger:
         from contextlib import nullcontext
         actions, features = receipt
         features = features.detach().cpu() if features is not None else None
+        if self.replaying:
+            return
         with open(self.trace, 'a') if self.trace else nullcontext() as self.file:
             for t, batch in enumerate(actions.detach().cpu().tolist()):
                 rows = []

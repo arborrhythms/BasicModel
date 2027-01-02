@@ -157,3 +157,64 @@ def test_bank_capacity_content_and_isolation():
     bank = advance_bank(bank, yes, torch.tensor([False,True]))
     assert step(bank,a,yes,no)[-1].tolist()==[2,-1]
     assert step(open_bank(None,a,1),a,yes,no)[-1].tolist()==[-1,-1]
+
+
+def test_training_trace_is_read_only(tmp_path, monkeypatch):
+    from test_decoupled_school import xml_dataset
+    from test_compiled_word_chunk import _tiny_canonical_model
+    from ViterbiCredit import OnlineCredit
+    actions = []
+    original = OnlineCredit.record
+    def watch(self, turn, features, action, *args, **kwargs):
+        actions.append(action.tolist())
+        return original(self, turn, features, action, *args, **kwargs)
+    monkeypatch.setattr(OnlineCredit, 'record', watch)
+
+    def train(mode):
+        data = xml_dataset(tmp_path/'sample.xml', [('x',)])
+        model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, data=data,
+            architecture_overrides={'attentionBudget': 10,'fourCortices':True})
+        try:
+            model.valuation = Ledger(mode)
+            actions.clear()
+            model.runEpoch(optimizer=model.getOptimizer(), batchSize=1, max_batches=1)
+            return list(actions), torch.random.get_rng_state(), {
+                k: t.detach().clone() for k,t in model.named_parameters()}
+        finally:
+            model.End()
+
+    with torch.random.fork_rng():
+        base, rng, weights = train('baseline')
+    traced, after, current = train('shadow')
+    assert base and base == traced
+    assert torch.equal(after, rng)
+    assert weights.keys() == current.keys()
+    assert not [k for k in weights if not torch.equal(current[k],weights[k])]
+
+
+def test_prequential_scoring_and_replay():
+    import json
+    from Valuation import forecast
+    book = Ledger('it')
+    events = []
+    book.emit = events.append
+    book.history['I'] = [-1.,1.]*32
+    x = torch.ones(2)
+    def row(b,key,target):
+        return b,'a',None,target,key,0,x,True,{}
+    for i in range(16):
+        book.tick([row(0,1,'Ash'),row(1,2,'')],True)
+    assert not book.targets
+    book.tick([row(0,1,'Ash'),row(1,1,'')],True)
+    good, bad = [e for e in events if e['event']=='I']
+    assert good['raw'] < 0 < bad['raw']
+    assert good['mean']==bad['mean']==0
+    assert all(math.isclose(e['assigned']+e['unassigned'],e['net']) for e in (good,bad))
+    assert not forecast(book.tables['answer'], [1],json.dumps([0,'Ashx']))
+    assert not forecast(book.tables['answer'], [1],json.dumps([1,'Ash']))
+    snapshot = list(book.history['I'])
+    book.tick([row(0,2,'Ash')],False)
+    assert book.history['I']==snapshot
+    book.replaying=True
+    book.consume((torch.ones(1,1,16),None), True, ())
+    assert book.history['I']==snapshot

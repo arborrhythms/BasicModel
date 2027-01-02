@@ -4644,9 +4644,9 @@ class BaseModel(Mereology, nn.Module):
                 component_metadata.add(key)
                 # The sentence roots were saved under STM's clock before
                 # proprioception held the carried state.
-                saved = name.rpartition('.')[0] + '.model_state._extra_state'
-                if saved in state:
-                    state.setdefault(key, state.pop(saved))
+                old_key = name.rpartition('.')[0] + '.model_state._extra_state'
+                if old_key in state:
+                    state.setdefault(key, state.pop(old_key))
                 state.setdefault(key, module._heads.new_empty(0, 1))
             if isinstance(module, (ColumnDictionary, VerbGroups)):
                 module.prepare_checkpoint(state, name + '.')
@@ -7584,6 +7584,7 @@ class BasicModel(BaseModel):
                         if rehearsal is not None:
                             rehearsal.begin()
                         if self.valuation.enabled:
+                            self.valuation.replaying = rehearsal is not None
                             import json
                             self.valuation.inputs = [[(json.dumps([t.get('text',''), t.get('scene')]),
                                 -t['valence'] if t.get('observed', 'valence' in t) else None,
@@ -7594,6 +7595,7 @@ class BasicModel(BaseModel):
                                                       incoming_trust=turns[0].get('trust', 1.))
                         finally:
                             self.__dict__.pop('_turn_valence', None)
+                            self.valuation.replaying = False
                             if rehearsal is not None:
                                 rehearsal.end()
                         if rehearsal is not None:
