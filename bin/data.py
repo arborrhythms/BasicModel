@@ -1811,7 +1811,7 @@ class Data():
     def loadXML(self, path, *, split='train', targets=True):
         """Load complete WikiOracle conversations; answers stay loss-side."""
         from pathlib import Path
-        conversations = read_conversations(path)
+        conversations = read_conversations(path, validity=True)
         texts, answers, addresses, scenes, trusts = [], [], [], [], []
         for document, turns in enumerate(conversations):
             for sentence, turn in enumerate(turns):
@@ -1833,6 +1833,7 @@ class Data():
         self.xml_scenes = {split: scenes}
         self.xml_trust = {split: trusts}
         self.xml_valence = {split: [turn['valence'] for turns in conversations for turn in turns]}
+        self.xml_observed = {split: [t["observed"] for turns in conversations for t in turns]}
         self.source_manifest = dict(dataset='xml', path=str(Path(path).resolve()),
                                     content_sha256=hashlib.sha256(Path(path).read_bytes()).hexdigest())
 
@@ -2331,7 +2332,7 @@ class Data():
 
 TheData = Data()
 
-def read_conversations(path):
+def read_conversations(path, *, validity=False):
     """Read text and optional sparse 32×32×1 scenes without interpreting labels.
 
     A scene uses JSON pixels ``[x,y,z,intensity]``; intensities are 0..255.
@@ -2351,6 +2352,8 @@ def read_conversations(path):
             if not math.isfinite(valence) or not -1. <= valence <= 1.:
                 raise ValueError('turn valence must be finite and in [-1, 1]')
             item = dict(valence=valence, text=turn.findtext('text', default=turn.text or '').strip(), trust=trust)
+            if validity:
+                item["observed"] = "valence" in turn.attrib
             scene = turn.find('scene')
             if scene is not None:
                 if scene.get('shape', '32 32 1') != '32 32 1':

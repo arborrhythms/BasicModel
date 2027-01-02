@@ -1,0 +1,162 @@
+"""Detached, lane-local witnesses. No access to actions from future observations."""
+import json
+import math
+from statistics import pstdev
+import torch
+
+
+def standardize(history, x, floor):
+    mean = sum(history)/max(len(history), 1)
+    scale = pstdev(history) if history else 0.
+    if x is None or len(history) < 32 or scale < floor:
+        return 0., mean, scale, 0.
+    raw = (x-mean)/scale
+    factor = min(1., 2/max(abs(raw), 2.))
+    return raw*factor, mean, scale, factor
+
+
+def value(u, i):
+    u, i = u or 0., i or 0.
+    return (max(-u, 0)+max(-i, 0))/2, (max(u, 0)+max(i, 0))/2, (u+i)/2
+
+
+def bits(probabilities):
+    return [math.log2(a/b) for a, b in zip(probabilities, probabilities[1:])]
+
+
+def forecast(table, path, outcome):
+    # Joint categorical code for the complete terminated response. One
+    # escape symbol. Cold, unseen responses have no within-escape code.
+    counts = table.get(None, {})
+    if outcome not in counts or sum(counts.values()) < 32:
+        return []
+    base = (counts[outcome]+1)/(sum(counts.values())+len(counts)+1)
+    result = [base]
+    for key in path:
+        local = table.get(key, {})
+        result.append((local.get(outcome, 0)+16*base)/(sum(local.values())+16))
+    return result
+
+
+class Ledger:
+    def __init__(self, mode='baseline', storage='assisted', trace=None):
+        if mode not in ('baseline', 'shadow', 'ucs', 'it', 'blend'):
+            raise ValueError(mode)
+        if storage not in ('explicit', 'assisted', 'automatic'):
+            raise ValueError(storage)
+        self.mode, self.storage, self.trace = mode, storage, trace
+        self.active = mode in ('ucs', 'it', 'blend')
+        self.enabled = mode != 'baseline' or storage == 'automatic' or bool(trace)
+        self.history = dict(U=[], I=[])
+        self.tables = dict(answer={}, next={})
+        self.lanes = {}
+        self.sequence = 0
+        self.targets = []
+        self.inputs = []
+        self.bank = None
+
+    def save(self):
+        return dict(history=self.history, tables=self.tables, lanes=self.lanes,
+                    sequence=self.sequence, bank=self.bank)
+
+    def load(self, saved, resume):
+        self.history, self.tables = saved['history'], saved['tables']
+        self.sequence = saved['sequence']
+        self.lanes = saved['lanes'] if resume else {}
+        self.bank = saved['bank'] if resume else None
+        self.targets.clear()
+
+    def reset(self, ended):
+        for b, end in enumerate(ended):
+            if end:
+                self.lanes.pop(b, None)
+        if all(ended):
+            self.bank = None
+        elif self.bank is not None:
+            for field in self.bank:
+                field[[b for b, end in enumerate(ended) if end and b < len(field)]] = 0
+
+    def emit(self, record):
+        if self.trace:
+            self.file.write(json.dumps(record)+'\n')
+
+    def tick(self, rows, train):
+        # A round is a barrier. All lanes see one pre-update snapshot.
+        samples = dict(U=[], I=[])
+        updates = []
+        snapshots = {}
+        def score(source, x, frame, witnesses, changes):
+            if x is None:
+                return
+            if source not in snapshots:
+                snapshots[source] = standardize(self.history[source], 0., .01)
+            _, mean, scale, _ = snapshots[source]
+            ready = scale >= .01 and len(self.history[source]) >= 32
+            factor = min(1., 2*scale/max(abs(x-mean), 2*scale)) if ready else 0.
+            rate = factor/(2*scale) if ready else 0.
+            z = (x-mean)*rate*2
+            benefit, cost, net = value(z, 0)
+            assigned = 0.
+            for witness, change in zip(witnesses, changes):
+                if witness is None or witness[0] < 0 or not ready:
+                    continue
+                amount = change*rate
+                assigned += amount
+                if train and self.active and self.mode in ('blend', 'ucs' if source=='U' else 'it'):
+                    self.targets.append((*witness, amount))
+            self.emit(dict(frame, event=source, raw=x, mean=mean, scale=scale, factor=factor,
+                           z=z, For=benefit, Against=cost, net=net, assigned=assigned,
+                           unassigned=net-assigned, shares=[v*rate for v in changes]))
+            samples[source].append(x)
+
+        def resolve(record, outcome):
+            kind, table, path, witnesses, frame = record
+            p = forecast(table, path, outcome)
+            changes = bits(p)
+            self.emit(dict(frame, event='forecast', kind=kind, target=outcome,
+                           probabilities=p, bits=changes, missing=not p))
+            score('I', math.fsum(changes) if p else None, frame, witnesses, changes)
+            updates.append((kind, outcome, set(path)))
+
+        for b, observation, u, target, key, action, features, finish, extra in rows:
+            if b not in self.lanes:
+                self.sequence += 1
+                self.lanes[b] = dict(episode=self.sequence, w=0, current=None)
+            lane = self.lanes[b]
+            if 'path' not in lane:
+                lane.update(w=lane['w']+1, k=0, previous=lane['current'], current=observation,
+                            path=[], witnesses=[], kind='answer' if target is not None else 'next')
+                lane['table'] = self.tables[lane['kind']]
+                frame = dict(lane=b, episode=lane['episode'], w=lane['w'], k=0,
+                             previous=lane['previous'], training=train)
+                lane['frame'] = frame
+                self.emit(dict(frame, event='intake', observation=observation, u=u,
+                               destination=lane.get('last_id')))
+                if 'pending' in lane:
+                    resolve(lane.pop('pending'), observation)
+                score('U', u, frame, [lane.get('last')], [u] if u is not None else [])
+            lane['k'] += 1
+            witness = (action, features) if features is not None and action >= 0 else None
+            lane['path'].append(key)
+            lane['witnesses'].append(witness)
+            if witness is not None:
+                lane.update(last=witness, last_id=(lane['w'], lane['k']))
+            frame = dict(lane['frame'], k=lane['k'])
+            self.emit(dict(frame, event='action', action=action, key=key, **extra))
+            if finish:
+                record = (lane['kind'], lane.pop('table'), lane.pop('path'), lane.pop('witnesses'), frame)
+                if target is None:
+                    lane['pending'] = record
+                elif isinstance(target, str):
+                    resolve(record, json.dumps([getattr(target, 'place', 0), str(target)]))
+        if train:
+            for source, values in samples.items():
+                self.history[source] = (self.history[source]+values)[-1024:]
+            # Immutable table snapshots survive packing and delayed settlement.
+            for kind, outcome, keys in updates:
+                table = self.tables[kind].copy()
+                for key in [None, *keys]:
+                    counts = table.get(key, {}).copy()
+                    counts[outcome] = counts.get(outcome, 0)+1
+                    table[key] = counts
+                self.tables[kind] = table
