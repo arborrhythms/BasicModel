@@ -13,7 +13,7 @@ Neither **raw top-down attention $O$** nor the **bare interaction product $OI$**
 - **Why raw $O$ fails:** Seeking warmth ($O = 1$) in a warm room ($I = 1$) and seeking warmth ($O = 1$) in a freezing room ($I = 0$) carry the same $O$, so raw $O$ conflates fulfilled and frustrated encounters.
 - **Why bare $OI$ fails:** Frustrated will ($I = 0, O = 1$), unsought arrival from the world ($I = 1, O = 0$), and quiet absence ($I = 0, O = 0$) all yield $OI = 0$. Bare $OI$ also discards our knowledge of our own will $(O, \alpha_{\text{mind}})$ and our openness to the world $(\alpha_{\text{world}})$.
 
-The modal state equation therefore records the pair of **realized encounter** and **signed Mind Error**:
+`.state` therefore stores $I$ and $O$ separately ([Four-wire encoding](#four-wire-encoding)). For each pole, the modal state equation derives from them the pair of **realized encounter** and **signed Mind Error**:
 
 $$
 s(I, O) = \big(\,z(I, O),\; e_{\text{mind}}(I, O)\,\big),
@@ -62,15 +62,17 @@ When **the world's internal will $w_I$ is unknown**:
 
 Imposing the tangent line $\alpha_{\text{world}} + \alpha_{\text{mind}} = 1$ (tangent to the hyperbola $\alpha_{\text{world}}\alpha_{\text{mind}} = \tfrac{1}{4}$ at its equal-wills midpoint $(\tfrac{1}{2}, \tfrac{1}{2})$) yields a particularly clean one-parameter family with $\alpha_{\text{mind}} = \frac{w_O}{w_I + w_O} \in [0, 1]$ and $\alpha_{\text{world}} = 1 - \alpha_{\text{mind}}$: the denominator stays pinned at $2$, the co-origination weight stays pinned at $\tfrac{1}{2}$, and the line passes through the waking default $(\alpha_{\text{world}}, \alpha_{\text{mind}}) = (1, 0)$, the symmetric quadratic point $(\tfrac{1}{2}, \tfrac{1}{2})$, and the pure-will pole $(0, 1)$.
 
-### Two-wire encoding
+### Four-wire encoding
 
-Mapping $e_{\text{mind}} \in [-1, 1]$ linearly into $[0, 1]$ places the state directly on the two `.state` wires of [FormalSpec §2.1.2–2.1.3](FormalSpec.md#where-when-and-state):
+The `.state` band stores the two sources of an encounter, not the derived pair $s$. Its four wires, in the order of [FormalSpec §2.1.2](FormalSpec.md#where-when-and-state), are
 
 $$
-\left(\,z(I, O),\;\; \frac{1 + e_{\text{mind}}(I, O)}{2}\,\right) \in [0, 1]^2,
+\big(\,I^+,\;\; I^-,\;\; O^+,\;\; O^-\,\big) \in [0, 1]^4.
 $$
 
-which expands into the muxed four-entry `(c, 1 - c)` representation without adding any extra wires. In unsigned discrepancy form, $e_{\text{mind}}$ splits into unsought arrival $(z - O)_+$ and unmet will $(O - z)_+$, both bounded by the $(\alpha_{\text{world}}, \alpha_{\text{mind}})$ envelope:
+The observed pair $(I^+, I^-)$ is evidence for and against. The attention pair $(O^+, O^-)$ is what is sought and avoided. A sensory occurrence sets $I^+$ to its activity and $I^-$ to zero, because silence is not evidence against. Each wire expands into the muxed `(c, 1 - c)` lanes, so the band takes eight entries. Restamping attention replaces only $(O^+, O^-)$ and keeps the observed pair.
+
+Because both sources are stored, $z(I, O)$ and the errors can be computed for each pole at any $(\alpha_{\text{world}}, \alpha_{\text{mind}})$. In unsigned discrepancy form, $e_{\text{mind}}$ splits into unsought arrival $(z - O)_+$ and unmet will $(O - z)_+$, both bounded by the $(\alpha_{\text{world}}, \alpha_{\text{mind}})$ envelope:
 
 $$
 |e_{\text{mind}}| \le \frac{\max(\alpha_{\text{world}}, 1)}{\alpha_{\text{world}} + 1 + \alpha_{\text{mind}}},
@@ -80,7 +82,7 @@ $$
 
 ### Multi-head combination into `.state`
 
-When Summit Attention emits $H$ `(idea_h, order_h)` heads (configured via `architecture.attentionHeads`, default `1`, CLI `--attention-heads`), those heads are combined without winner-take-all (`amax_h` per pole across the projected order-interpolated focus) into a single top-down attention field $O$. That combined attention is what meets $I$ in $s(I, O) = (z(I, O), e_{\text{mind}})$ and is recorded on `.state`, while the individual heads remain preserved in Order-0 Proprioception for round $t + 1$.
+When Summit Attention emits $H$ `(idea_h, order_h)` heads (configured via `architecture.attentionHeads`, default `1`, CLI `--attention-heads`), those heads are combined without winner-take-all (`amax_h` per pole across the projected order-interpolated focus) into a single top-down attention field $O$. That combined attention is what meets $I$ in $s(I, O) = (z(I, O), e_{\text{mind}})$ and is recorded on the two attention wires of `.state`, while the individual heads remain preserved in Order-0 Proprioception for round $t + 1$.
 
 ### Dual modulation of Attention Cortex (`AC`) and the consciousness parallel
 
@@ -126,7 +128,7 @@ Attention seeks `blossom` ($O_{\text{blossom}} = 1.0$) and does not seek `thorn`
 - `blossom`: $z = \frac{1 + 1 \cdot 1}{2} = 1.0$, $e_{\text{mind}} = 1.0 - 1.0 = 0.0 \;\Rightarrow\; s_{\text{blossom}} = (1.0,\; 0.0)$ *(fulfilled)*
 - `thorn`: $z = \frac{1 + 0 \cdot 1}{2} = 0.5$, $e_{\text{mind}} = 0.5 - 0.0 = +0.5 \;\Rightarrow\; s_{\text{thorn}} = (0.5,\; +0.5)$ *(unsought background arrival)*
 
-The memory **"this is pretty"** is stamped with `.state` $= \big(\text{blossom}: (1.0, 0.0),\ \text{thorn}: (0.5, +0.5)\big)$. It is luminous under this perspective while still recording that the thorn was present.
+The memory **"this is pretty"** has modal state $s = \big(\text{blossom}: (1.0, 0.0),\ \text{thorn}: (0.5, +0.5)\big)$, derived from the `.state` wires $(I^+, I^-, O^+, O^-)$: $(1, 0, 1, 0)$ for `blossom` and $(1, 0, 0, 0)$ for `thorn`. It is luminous under this perspective while still recording that the thorn was present.
 
 ### Encounter 2 — Hazard perspective (seeking defects)
 
@@ -135,7 +137,7 @@ Attention ignores `blossom` ($O_{\text{blossom}} = 0.0$) and scans for `thorn` (
 - `blossom`: $z = 0.5$, $e_{\text{mind}} = +0.5 \;\Rightarrow\; s_{\text{blossom}} = (0.5,\; +0.5)$ *(unsought arrival)*
 - `thorn`: $z = 1.0$, $e_{\text{mind}} = 0.0 \;\Rightarrow\; s_{\text{thorn}} = (1.0,\; 0.0)$ *(fulfilled)*
 
-The memory **"this is ugly"** is stamped with `.state` $= \big(\text{blossom}: (0.5, +0.5),\ \text{thorn}: (1.0, 0.0)\big)$. It is equally luminous under its own perspective.
+The memory **"this is ugly"** has modal state $s = \big(\text{blossom}: (0.5, +0.5),\ \text{thorn}: (1.0, 0.0)\big)$, with the two sets of wires exchanged: $(1, 0, 0, 0)$ for `blossom` and $(1, 0, 1, 0)$ for `thorn`. It is equally luminous under its own perspective.
 
 ### Encounter 3 — Frustrated expectation (why bare $OI$ fails)
 
@@ -162,7 +164,7 @@ Where bare $OI$ collapsed *frustrated will* $(0, 1)$, *unsought arrival* $(1, 0)
 
 ### Simultaneous projection of all memories
 
-Without `.state`, "this is pretty" and "this is ugly" collide onto one flat concept (`for = 1, against = 1` $\Rightarrow$ signed luminosity `0`), obscuring both. With `.state` $= (z(I, O),\ e_{\text{mind}})$, Encounters 1 and 2 occupy distinct `.state` coordinates so both remain simultaneously luminous, while the off-target `(0.5, +0.5)` coordinate keeps each perspective grounded in the presence of the other feature.
+Without `.state`, "this is pretty" and "this is ugly" collide onto one flat concept (`for = 1, against = 1` $\Rightarrow$ signed luminosity `0`), obscuring both. With `.state`, from which $s = (z(I, O),\ e_{\text{mind}})$ is derived, Encounters 1 and 2 occupy distinct `.state` coordinates so both remain simultaneously luminous, while the off-target state `(0.5, +0.5)` keeps each perspective grounded in the presence of the other feature.
 
 ---
 
@@ -185,13 +187,13 @@ This interpretive picture maps cleanly onto BasicModel's architecture without re
 | --- | --- |
 | Forward boundary $\Sigma_1$ ($|\psi\rangle$) | Bottom-up **world-highlight** $I$ (immutable sensory witness) |
 | Backward / setting boundary $\Sigma_2$ ($\langle\varphi|$) | Top-down **attention-highlight** $O$ (our own known stance) |
-| Joint conditioning of $\Sigma_1$ and $\Sigma_2$ | Co-origination $OI$ inside $z(I, O)$ and `.state` $= (z, e_{\text{mind}})$ |
+| Joint conditioning of $\Sigma_1$ and $\Sigma_2$ | Co-origination $OI$ inside $z(I, O)$ and the modal state $s = (z, e_{\text{mind}})$ |
 | Global ABL denominator across alternatives | Reversible dividing neuron + unexplained edge mass $u_j$ ([FormalSpec §3.3.3.2](FormalSpec.md#reversible-dividing-neuron)) |
 | Non-overwrite of past records | Immutable `observed.values`, waking $\alpha_{\text{mind}} = 0$, and `WorldReceipts` masking |
 
 The practical consequence for BasicModel is sharp:
 
-- **During waking perception**, keep `.state` deterministic as $s(I, O) = (z(I, O),\ e_{\text{mind}})$. Do not inject random noise into `.state`; route unobserved external deviation into the **unexplained / reference-bias channel** $u_j$ ([FormalSpec §3.2](FormalSpec.md#expectation-edge-mass-bias-and-habituation)), which records how much incoming mass the model's existing weights do not explain.
+- **During waking perception**, keep `.state` deterministic: it stores $I$ and $O$, and $s(I, O) = (z(I, O),\ e_{\text{mind}})$ follows from them. Do not inject random noise into `.state`; route unobserved external deviation into the **unexplained / reference-bias channel** $u_j$ ([FormalSpec §3.2](FormalSpec.md#expectation-edge-mass-bias-and-habituation)), which records how much incoming mass the model's existing weights do not explain.
 - **During imagination (`imagine()`)**, when the live sensory boundary $I$ is genuinely absent, sample plausible external responses $\tilde{I}$ from a bounded **ergodic random process** inside the $(\alpha_{\text{world}}, \alpha_{\text{mind}})$ and $u_j$ envelope, evaluating $s_{\text{imag}} = \big(z(\tilde{I}, O),\ e_{\text{mind}}(\tilde{I}, O)\big)$ so counterfactual plans are tested across varied external responses rather than a single self-echo.
 
 ### Scope and limits of the physics analogy
@@ -212,7 +214,7 @@ Three boundaries stay explicit:
 
 Modern monadic attention architectures ($Q K^\top V$) flatten what the world presented and what the model generated into one undifferentiated context stream. Without an explicit interaction-based `.state` equation distinguishing $I$ from $O$, the same structural failure reappears across the problems recorded in [SpiritualProblems.md](SpiritualProblems.md):
 
-- **Obscuration and loss of truth ([FormalSpec §1.2](FormalSpec.md#the-removal-of-obscurations)):** Without perspective coordinates separating `pretty` from `ugly`, conflicting truths collide on one concept and collapse either into **dogmatism** (suppressing one pole) or **nihilism** (cancelling both to zero). The `.state` pair preserves both truths simultaneously and keeps their discrepancy visible.
+- **Obscuration and loss of truth ([FormalSpec §1.2](FormalSpec.md#the-removal-of-obscurations)):** Without perspective coordinates separating `pretty` from `ugly`, conflicting truths collide on one concept and collapse either into **dogmatism** (suppressing one pole) or **nihilism** (cancelling both to zero). The `.state` wires preserve both truths simultaneously and keep their discrepancy visible.
 - **Instability under self-output training ([SpiritualProblems §1.6](SpiritualProblems.md)):** When a model treats its own projections as ground-truth observations, ungrounded feedback amplifies error until coherence collapses. Separating $I$ from $O$, contracting mirror echoes ($z(x, x) < x$ on $(0, 1)$), and masking self-highlights in `WorldReceipts` stop self-echoes from corrupting world weights.
 - **Prediction displacing truth ([SpiritualProblems §1.4](SpiritualProblems.md)):** Next-token forecasting steers the world to match its own prior rather than witnessing a shared present. At waking $\alpha_{\text{mind}} = 0$, $I = 0 \Rightarrow z = 0$: unmet expectation registers as $e_{\text{mind}} = -1$ (surprise), never as fabricated evidence.
 - **Willful measurement and loss of unanalyzed space ([SpiritualProblems §1.3](SpiritualProblems.md)):** Explicit `everything()` ($O = (1, 1)$, zero World Error) and `nothing()` ($O = (0, 0)$, refraining from projection) let a mind witness openly or step back so another being retains an unanalyzed space for free expression.
