@@ -160,59 +160,101 @@ arbitrary historical field, document the conflict and seek a design
 decision. Do not silently substitute current truth or hide a dense cache
 in a different subsystem.
 
-## Questions for review
+## Semantic decisions & resolved review questions
 
-- What is the smallest occurrence record that preserves polarity, binding
-  and operand identity for each existing operator?
-- Which parser event commits a phrase, and when can a completed child be
-  released safely? How often do real sentences exhaust eight slots or N?
-- Should activation affect selection alone or also the strength of the
-  projected internal signal? Can one-back be learned with decay disabled?
-- Can the same shared reader distinguish repeated roles and retrieve the
-  previous completed root without receiving a physical address?
+1. **Inorder phrase stack + per-slot activation on dual clocks:**
+   Inside each of the 8 STM phrase slots, prefix ordering encodes structure
+   and argument roles (no per-node activation inside a phrase is needed).
+   Per-slot activation decaying on the **existing dual clocks**
+   (`world_clock` for external observations, `live_pump` for internal steps)
+   is retained to sort the 8 slots for eviction, neutral-cue / one-back
+   selection, and synchronization with graph delays. **Activation affects
+   selection only** — it never scales the projected vector magnitudes, keeping
+   readout norm-invariant.
+2. **Basic-level perceptual space for in-graph set/logical operations:**
+   Higher-order symbolic vertices ($k \ge 1$) are 0D point handles (one scalar
+   pole pair per vertex), so `union`, `intersection`, and `complement` cannot
+   run over arbitrary pairs of symbols without pre-allocating a new vertex.
+   Basic-level percepts ($k = 0$) are aligned high-dimensional vectors over
+   `(.what, .where, .when, .state)`. To evaluate `union` ($\max$),
+   `intersection` ($\min$ / $\sqrt{ab}$), or `complement` ($a(1-b)$) on two
+   STM phrases without extra `[B, 8, V, 2]` storage or predefined symbolic
+   nodes, descend the operand phrases to basic-level perceptual space, run a
+   basic-order `apply` of the coordinatewise lattice operation, and let
+   $\Pi_0 / \Sigma_0$ ascend the result back into the live graph inside the
+   existing **Descent → Ascent** round schedule.
+3. **Graph-only `AttentionRF.Cortex` contract:**
+   Never wire direct focus-slot indices or raw phrase vectors into `Cortex`.
+   The shared content reader exposes only permutation-invariant metadata
+   (`is_previous_completed_root`, per-slot `A_w`, `A_k`, `role_tag`) and pins
+   `previous_completed_root` for one world event so one-back never evicts it
+   mid-turn.
+4. **Smallest occurrence record & truth polarity:**
+   Each slot/node carries `(idea[D], order[1], truth_poles[2], role_tag,
+   child_span, generation)` plus per-slot `(world_stamp, pump_stamp)`. Adding
+   the 2-float `(e^+, e^-)` truth polarity buffer (`~49 KB` fp32 at
+   `B=48, 8, 16`) resolves the "same root point, opposite evidence" limit for
+   `not` and `measure` while keeping activation strictly orthogonal to truth.
+
+## Questions for review *(resolved where noted)*
+
+- *Smallest occurrence record?* Resolved above: `(idea[D], order[1], truth_poles[2], role_tag, child_span, generation)` with per-slot dual-clock stamps.
+- *Commit/release policy & capacity?* Commit on parser close (or atomic turn boundary in System 1); release only when unreferenced, inactive, and unpinned (`previous_completed_root` pinned for 1 world event). Measure slot/N exhaustion on real corpus sentences.
+- *Activation scope?* Resolved above: **selection only** (never scaling projected signal); still run the decay-disabled control on one-back.
+- *Shared reader without physical addresses?* Resolved above: expose permutation-invariant `(is_previous_completed_root, A_w, A_k, role_tag)`.
 
 ## Codex implementation prompt
 
-> Implement the compact STM proposal in BasicModel on a new branch from
-> the reviewed baseline. Read this proposal, the [current paired ring](../doc/STM.md#paired-temporal-state) and the
-> [one-back diagnostic](../doc/LessonPlan.md#one-sentence-back).
-> Test single-word sequences such as `bat · bag → bat · cub → bag`.
-> For partial cues, compare `bat · ba → bat` with `bag · ba → bag`,
-> then add a distractor and balance which word the cue identifies.
-> Record the starting revision, devices and baseline results. Keep the
-> existing path available for comparison during migration.
+> Implement the finalized `specs/CompactSTM.md` proposal in BasicModel on a
+> new branch from `main`. Read this spec, the [current paired ring](../doc/STM.md#paired-temporal-state),
+> and the `previous_sentence` one-back diagnostic in `bin/AgeChart.py` /
+> `test/test_biological_clocks.py`. Keep concepts strictly valence-free, keep
+> `AttentionRF.Cortex` strictly graph-only, keep the dual clocks (`world_clock`,
+> `live_pump`) as they are, and keep the existing paired-ring path behind a
+> comparison flag until migration is verified.
 >
-> 1. Inventory every reader, writer and snapshot of temporal graph fields,
->    including archive closing state, native scans and local credit. Map
->    each dependency to its compact replacement. Add tests for the historical
->    evidence conflict before changing those semantics.
-> 2. Implement one live `[B,V,2]` graph plus a bounded `[B,8,N,D+1]` forest
->    with compact metadata. Start with single-node phrases. Keep the prior
->    completed root available across turns. Implement shared content selection,
->    role and recency signals, masked writes, reset and projection. Keep
->    activation separate from truth and point identity. No fixed slot,
->    forced retrieval, answer hint or direct copy to the motor output.
-> 3. Extend to prefix trees and grammatical boundaries. Test the repeated
->    dog example, inline versus linked subtrees, overlapping verb phrases,
->    ordered descents, stale links, full capacity and snapshot round trips.
->    Verify invariance under physical slot permutations. Preserve the
->    full live extension at closure.
-> 4. Migrate all consumers in the table. Exercise packed and serial turns,
->    padding, asynchronous lane boundaries, automatic storage, recall,
->    affect transfer and extinction. Maintain local learning and the unit
->    operator delay. Keep the compact path free of any eightfold graph
->    allocation or equivalent fallback. Retire the old path only after
->    reviewing compatibility and measured regressions.
-> 5. Run the paired temporal, biological clock, school and conditioning
->    tests. Adapt representation-specific assertions while retaining
->    behavioral coverage. Run CPU parity and available native parity.
->    Compare natural one-back and degraded-word exams with matched frozen
->    controls for blocked STM, blocked recall and disabled decay. Adapt
->    instrumentation to the new path. Report source selection, exact
->    answers, collapse, retention, trials and sentences separately.
->    Preserve all certification thresholds. Use fresh output directories.
-> 6. Measure persistent bytes and peak memory as V grows, including a
->    million-vertex allocation estimate or measurement clearly labeled as
->    such. Report throughput and rebuilds. Distinguish measured results,
->    unresolved semantic differences and unavailable hardware checks.
->    Update the architecture documents to reflect only verified behavior.
+> 1. **Inventory & conflict baseline:** List every reader, writer, and snapshot
+>    of temporal graph fields (`trace_bank`, `focus_bank`, `syntax_bank`,
+>    archive closing state, native scans, local credit). Add a unit test
+>    covering two historical phrases with the same root point and opposite
+>    evidence (`(1, 0)` vs `(0, 1)`).
+> 2. **Implement `[B, V, 2]` live graph + `[B, 8, N, D+1]` phrase stacks:**
+>    Store prefix-ordered nodes per phrase (no per-node activation inside a
+>    phrase), plus per-slot dual-clock stamps (`world_stamp`, `pump_stamp`),
+>    per-slot activation `(A_w, A_k)` affecting **selection only**, and 2-float
+>    `(e^+, e^-)` truth polarity (`[B, 8, N, 2]` or per-slot `[B, 8, 2]`). Pin
+>    `previous_completed_root` for 1 world event. Expose only
+>    permutation-invariant `(is_previous_completed_root, A_w, A_k, role_tag)`
+>    to the shared content reader — never physical slot indices or direct
+>    focus side-wires into `AttentionRF.Cortex`.
+> 3. **Basic-level perceptual set operations (no predefined symbolic nodes):**
+>    Route `union`, `intersection`, `complement`, `overlap`, and `part` on two
+>    STM phrase operands by descending them to basic-level perceptual space
+>    (`(.what, .where, .when, .state)`), applying a basic-order `apply` of the
+>    coordinatewise lattice (`max`, `min` / `sqrt(ab)`, `a(1-b)`), and ascending
+>    via `Pi_0`/`Sigma_0` inside the existing **Descent → Ascent** round
+>    schedule. Verify zero extra `[B, 8, V, 2]` allocation.
+> 4. **Prefix trees, boundaries, and slot-permutation invariance:**
+>    Test repeated-entity sentences (`see(dog, chase(dog, mouse))`), inline vs.
+>    linked subtrees, overlapping verb phrases, ordered descents, stale-link
+>    rejection, full-capacity explicit error (no silent truncation), snapshot
+>    round trips, and exact invariance under physical slot permutations.
+> 5. **Migrate consumers & preserve invariants:**
+>    Migrate `CognitiveState`, `ParseFrontier`/`TreeRead`, `Attention`/
+>    `Proprioception`, `GraphPump`, `SentenceAttends`, `Valuation`, and native
+>    scans. Verify serial and packed turns, padding masks, asynchronous lane
+>    boundaries, automatic `store()`, `recall()`, affective transfer, and
+>    extinction.
+> 6. **Verification & measurements:**
+>    - CPU pytest: `test_biological_clocks.py`, `test_affective_transfer.py`,
+>      `test_animus_conditioning.py`, `test_four_cortices.py`,
+>      `test_paired_temporal.py`, `test_doc_links.py`, plus `scan-cpu` 2-brick
+>      exact sequential tick parity.
+>    - One-back & partial-cue diagnostics (`bat · bag → bat · cub → bag`,
+>      `bat · ba → bat` vs `bag · ba → bag` with balanced distractors) against
+>      matched controls for blocked STM, blocked recall, and disabled decay.
+>    - Live GPU gates on `ArborStudio.local` (`mps`, `bf16`, `mlx-native`):
+>      `make speed_gate` (`STEADY >= 300 w/s`, 0 warm rebuilds, 0 graphs) and
+>      `make age_gate` in a fresh output dir. Report persistent bytes and peak
+>      memory vs. `V` (including `V = 1,000,000`), exact trials/sentences, and
+>      retention.
