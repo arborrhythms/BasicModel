@@ -149,12 +149,12 @@ def test_bank_capacity_content_and_isolation():
     assert not hit.any() and code.tolist()==[1,1]
     bank, _, hit, _, code, src, evicted = step(bank, b, yes, yes)
     assert not hit.any() and code.tolist()==[0,0]
-    bank = advance_bank(bank, yes, None)
-    bank = advance_bank(step(bank,b,no,yes)[0],yes,None)
+    bank = advance_bank(bank, yes, None, active=yes)
+    bank = advance_bank(step(bank,b,no,yes)[0],yes,None,active=yes)
     bank, read, hit, poles, code, src, evicted = step(bank, a, yes, yes)
     assert hit.all() and torch.equal(read,a) and src.tolist()==[1,1]
     assert poles.tolist()==[1.,-1.] and code.tolist()==[-4,-4]
-    bank = advance_bank(bank, yes, torch.tensor([False,True]))
+    bank = advance_bank(bank, yes, torch.tensor([False,True]),active=yes)
     assert step(bank,a,yes,no)[-2].tolist()==[2,-1]
     assert step(open_bank(None,a,1),a,yes,no)[-2].tolist()==[-1,-1]
 
@@ -286,7 +286,7 @@ def test_two_clock_residency():
         return exchange(bank,p,torch.tensor([1.,-1.]),read,write,yes,yes,1)
     bank = open_bank(None,a,2)
     for p in [a,b]:
-        bank = advance_bank(step(bank,p,no,yes)[0],yes,None)
+        bank = advance_bank(step(bank,p,no,yes)[0],yes,None,active=yes)
     bank, _, _, _, _, source, evicted = step(bank,b,yes,no)
     assert source.tolist()==[2,2] and not evicted.any()
     bank, read, hit, _, _, source, evicted = step(bank,a,yes,no)
@@ -400,3 +400,18 @@ def test_previous_sentence_is_a_blind_diagnostic(tmp_path):
         assert all(set(v.values())=={2} for v in mapping.values())
         trials.append(sequences)
     assert trials[0].isdisjoint(trials[1])
+
+
+def test_finished_lane_waits_for_other_thoughts():
+    from Valuation import open_bank, advance_bank
+    symbols = torch.ones(2,4,2)
+    bank = open_bank(None,torch.eye(2),4,symbols)
+    active = torch.ones(2,dtype=torch.bool)
+    closed = torch.tensor([True,False])
+    bank = advance_bank(bank, closed, None, symbols, active=active)
+    for i in range(10):
+        bank = advance_bank(bank,closed,None,2*symbols,active=~closed)
+    bank = advance_bank(bank,active,None,3*symbols,active=~closed)
+    assert bank[4].tolist()==[1,1]
+    assert torch.equal(bank[5][0],symbols[0])
+    assert torch.equal(bank[5][1],3*symbols[1])
