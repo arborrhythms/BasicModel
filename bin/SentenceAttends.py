@@ -1467,19 +1467,23 @@ class Attends:
         ledger = getattr(self.model, 'valuation', None)
         automatic = ledger is not None and ledger.storage == 'automatic' and 'recall' in enabled_tree
         s.automatic_recall = automatic
+        cache = s.owner.mtm.idea_cache
+        collecting = cache is not None and cache.open and cache.requests is not None and 'recall' in enabled_tree
         if automatic:
             s.ltm_has_entries = True
         elif 'recall' in enabled_tree or (getattr(control, 'soft_open_alpha', 0.0) > 0.0 and self.model.training):
             from MemoryCache import stage_recall
             ltm = self.model.ltm
-            cache = s.owner.mtm.idea_cache
             held_names, s.recall_bank, memory = stage_recall(
                 ltm, self.model.symbolSpace.ltm_store, s.owner, s.codebook_w, len(self.present))
             resident = memory[1][0]
             s.ltm_has_entries = s.recall_bank[-1].any()
             s.mtm_has_entries = resident.any()
-            recall_trace = ltm.episodic_ucs[:resident.size(0), 2].detach().clone()
+            recall_trace = self.model.symbolSpace.ltm_store.episodic_ucs[:resident.size(0), 2].detach().clone()
             memory = (*memory, torch.zeros_like(memory[1]))
+        if collecting:
+            from MemoryCache import submit
+            memory = (*(memory or ()), *cache.requests)
         valences = getattr(self.model, '_turn_valence', None)
         if valences is not None:
             valences = valences.to(self.present.device)
@@ -2205,7 +2209,7 @@ class Attends:
                         reading_ltm = torch.zeros_like(active)
                     retrieved, recalled, residency = cognition.commit_recall(candidate, reading_ltm)
                     recalled_cost, spent = recall_cost(recall_trace, recall_row, recalled, memory[2])
-                    memory = (*residency, spent)
+                    memory = (*residency, spent, *memory[3:])
                     failures = failures + (reading_ltm & ~recalled).long()
                 if automatic:
                     from SensoryField import surprise_remember_gate
@@ -2223,6 +2227,9 @@ class Attends:
                         archive, retrieved, bodily, reading_ltm, surprise, cognition.storable(s.native_roles),
                         (root < 0) | admissible, resident_limit)
                     failures = failures + (reading_ltm & ~recalled).long()
+                if collecting:
+                    cue, _ = inputs.state.unpack_point(inputs.state.points_at()[:, 0])
+                    memory = (*memory[:-3], *submit(memory[-3:], cue, reading_ltm))
                 surprise_threshold = float(getattr(self.model, 'surprise_remember_threshold', 1.0))
                 need_remember = (rem_carry is not None and (
                     ('store' in enabled_tree and (active_trees is None or names.index('store') in active_trees))
@@ -2654,7 +2661,9 @@ class Attends:
             # commit path publishes its trees. Keep their provenance compact.
             if final_rem_carry is not None and not getattr(self.model, '_drop_brick_ltm', False):
                 final_rem_carry = frontier.records(final_rem_carry, REM_TREE)
-        if final_memory is not None:
+        if collecting:
+            cache.requests = final_memory[-3:]
+        if s.recall_bank is not None:
             from MemoryCache import settle_recall
             settle_recall(ltm, cache, held_names, resident, final_memory[:2], spent=final_memory[2])
         # Each pump took one tick of the clock.

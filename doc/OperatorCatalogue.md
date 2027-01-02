@@ -63,7 +63,7 @@ Each spelling with the test that checks it. T1 is a unary rule on the tree, T2 a
 | `activate(τ)` | Reuse the cached extension and focus at full recency. | [Tests](../test/test_paired_temporal.py) |
 | `act` | Summit writes a whole opaque value, location and pressure to Motor Cortex. | [Tests](../test/test_opaque_summit.py) |
 | `done` | A. End the operator loop for the current sentence. | [test_done_without_act_leaves_motor_output_empty](../test/test_item14_tree_operators.py) |
-| `recall` | Match a nonresident LTM idea by content and materialize its extension without modifying weight. | [Tests](../test/test_stm_remember_recall.py) |
+| `recall` | Match the closest MTM idea by content on every call and materialize its extension without modifying weight. | [Tests](../test/test_stm_remember_recall.py) |
 | `remember`, `forget` | Deferred MTM activation duals, disabled for training and evaluation. | [Menu](../bin/Language.py) |
 | `is-a`, `has-a` | S2. The same signed relation read as thought `part` (geometrically bounded by concept codes for *knowing*, Alec 2026-12-15; contrast `query`/`recall`/`is_part` for *heard* LTM testimony), with member first for `is-a` and whole first for `has-a`. | [test_directed_definition_keeps_one_edge_for_sleep](../test/test_item18_operators_a.py) |
 | `define` | S2. Equality of the two codes; both directions written. | [test_74_define_writes_two_parts_and_counts_their_witnesses](../test/test_item18_operators_a.py) |

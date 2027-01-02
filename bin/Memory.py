@@ -136,14 +136,10 @@ def memory_candidates(query, bank, memory):
     match = torch.full_like(scores, -torch.inf).scatter_reduce(
         1, target[None].expand_as(scores), scores, reduce='amax')
     eligible = valid & (match > -torch.inf)
-    # recall: pure content match over non-resident LTM rows; never mutates weight.
-    remote = match.masked_fill(resident | ~eligible, -torch.inf)
-    best_remote, remote_row = remote.max(-1)
+    # A prior hit gates affect transfer, never the next content read.
+    best_remote, remote_row = match.max(-1)
     available = best_remote > -torch.inf
-    full = resident.long().sum(-1) >= capacity
-    victim = weight.masked_fill(~resident, torch.inf).argmin(-1)
-    proposed = resident & ~(full[:, None] & (index == victim[:, None]))
-    proposed = proposed | (index == remote_row[:, None])
+    proposed = resident | (index == remote_row[:, None])
     return match, eligible, index, weight, resident, proposed, remote_row, available
 
 
@@ -155,8 +151,7 @@ def commit_recall(resident, proposed, available, selected):
 def prime_memory(query, bank, memory, remember, forget, recall=None):
     """One scan tick. Residency and evidence belong to each lane independently.
 
-    ``recall`` content-matches only non-resident LTM rows (``~resident``),
-    pulling the best match into MTM without modifying ``weight``.
+    ``recall`` returns the best MTM match without modifying ``weight``.
     ``remember`` and ``forget`` only adjust activity/weight on already-resident
     MTM rows.
     """

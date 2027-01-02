@@ -43,43 +43,52 @@ def _version(store):
     return (len(store), *((id(column), column._version) for column in columns))
 
 
+def empty_requests(points):
+    return (points.new_zeros((REQUESTS, points.shape[-1])),
+            points.new_zeros(REQUESTS, dtype=torch.bool),
+            points.new_zeros((), dtype=torch.long))
+
+
+def submit(state, cues, selected):
+    """Stable oldest-to-newest order. Last selected lane wins equal-cue ties."""
+    values, valid, dropped = state
+    all_values = torch.cat((values, cues.detach().to(values)))
+    live = torch.cat((valid, selected))
+    pos = torch.arange(len(live), device=values.device)
+    same = (all_values[:, None] == all_values[None, REQUESTS:]).all(-1)
+    later = pos[:, None] < pos[None, REQUESTS:]
+    keep = live & ~(same & later & selected).any(-1)
+    # Unique ranks even for padding, with padding on the left.
+    indices = torch.where(keep, pos, pos - len(live)).argsort()[-REQUESTS:]
+    return all_values[indices], keep[indices], dropped + (keep.long().sum() - REQUESTS).clamp_min(0)
+
+
 def stage_recall(ltm, working, owner, codes, batch):
-    """Snapshot both tiers by durable name. Only bucket width specializes the scan."""
+    """Only the resident snapshot is addressable until the break."""
     from Memory import order_boundaries
-    names = tuple(ltm._occupied_names()[2])
+    names = tuple(working._occupied_names()[2])
     n = len(names)
-    width = min(ltm.capacity, max(2048, 1 << (n - 1).bit_length()))
-    seats = working._occupied_names()[3]
-    indices = [seats.get(name, -1) for name in names]
-    device = ltm.slots.device
+    width = working.slots.size(0)
+    device = working.slots.device
     valid = torch.arange(width, device=device) < n
-    resident = torch.tensor([i >= 0 for i in indices] + [False] * (width - n),
-                            device=device, dtype=torch.bool)
 
     def seat(i):
-        ref = ltm.referent_of(i)
+        ref = working.referent_of(i)
         row = owner.symbol_seat(ref[1]) if ref and ref[0] == 'sym' else None
         return -1 if row is None else row
 
-    rows = ltm.referent.new_tensor([seat(i) for i in range(n)] + [-1] * (width - n))
-    parents = torch.nn.functional.pad(ltm.refresh_parents(), (0, width - n), value=-1)
-    points, norms = ltm.slots[:width], ltm._slot_sq_norm[:width]
-    trust, weights = ltm.trust[:width], ltm.weight[:width]
-    if working is not ltm and seats:
-        # Only resident positions use local addresses. Other positions read LTM.
-        local = rows.new_tensor([i if i >= 0 else 0 for i in indices] + [0] * (width - n))
-        points = torch.where(resident[:, None], working.slots[local], points)
-        norms = torch.where(resident, working._slot_sq_norm[local], norms)
-        trust = torch.where(resident, working.trust[local], trust)
-        weights = torch.where(resident, working.weight[local], weights)
+    rows = working.referent.new_tensor([seat(i) for i in range(n)] + [-1] * (width - n))
+    parents = torch.nn.functional.pad(working.refresh_parents(), (0, width - n), value=-1)
+    points, norms = working.slots[:width], working._slot_sq_norm[:width]
+    trust, weights = working.trust[:width], working.weight[:width]
     boundaries = order_boundaries(codes, owner._order_caps()) if codes is not None else trust[:0]
     truth = torch.stack((trust.clamp_min(0), (-trust).clamp_min(0)), -1)
-    capacity = rows.new_tensor(max(1, len(seats)))
+    capacity = rows.new_tensor(max(1, n))
     bank = (norms, points, rows, parents, truth, boundaries, capacity, valid)
-    if working is ltm or len(seats) == n:
+    if len(ltm) == n:
         resident_init = torch.zeros((batch, width), device=device, dtype=torch.bool)
     else:
-        resident_init = resident.expand(batch, -1).clone()
+        resident_init = valid.expand(batch, -1).clone()
     memory = (weights.masked_fill(~valid, 0.).expand(batch, -1).clone(),
               resident_init)
     return names, bank, memory
@@ -197,6 +206,7 @@ class IdeaCache:
         store.capacity = min(store.slots.shape[0], len(store) + durable.capacity - len(durable))
         self._held = tuple(store._occupied_names()[2])
         self._partial = len(store) < len(durable)
+        self.requests = empty_requests(store.slots) if self._partial else None
         store._requests.clear()
         self.priming.clear()
         self._bind(store)
@@ -248,6 +258,7 @@ class IdeaCache:
             for stream in [s for s in (last or ()) if last[s] in lost]:
                 del last[stream]
         # A refused row may have changed what was resident: read LTM again.
+        self.requests = None
         self._stamp = None
         mtm.__dict__.pop('_tree_pins', None)
         self._close(durable)
@@ -299,12 +310,22 @@ class IdeaCache:
             if pulled_seats:
                 durable.episodic_ucs[pulled_seats, 2] = 0.
             wanted = tuple(pulled_seats) + wanted
+        dropped = cue_count = 0
+        if self.requests is not None:
+            values, valid, overflow = self.requests
+            cues = values[valid].flip(0)
+            cue_count, dropped = len(cues), int(overflow)
+            if cue_count and len(durable):
+                from Memory import memory_scores
+                scores = memory_scores(cues, durable.slots[:len(durable)], durable._slot_sq_norm[:len(durable)])
+                wanted = tuple(scores.argsort(descending=True, stable=True)[:, :GATHERED].T.flatten().tolist()) + wanted
+            self.requests = None
         changed = bool(self.priming)
         self.priming.clear()
         room = store.slots.shape[0] - len(store)
         crowded = store.slots.shape[0] < durable.capacity and room < store.slots.shape[0] // 2
         missing = [row for row in wanted if store.index_of_row(durable.row_name(row)) is None]
-        self.last = dict(written=len(new), removed=len(gone), requests=len(requests), gathered=len(missing))
+        self.last = dict(written=len(new), removed=len(gone), requests=len(requests) + cue_count, dropped=dropped, gathered=len(missing))
         if changed or missing or crowded or len(store) != len(names):
             self._fill(self._select(durable, wanted))
         else:

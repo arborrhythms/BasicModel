@@ -145,7 +145,7 @@ Head roles: `bind`, `symbolize`, `pending` take `I1`; `surface` takes `I2`; `who
 | `apply` | Root | Root | `STM`, activation |
 | `act` | Attention and focused point | Motor room | Opaque point, location and pressure |
 | `store` | Focused idea and closed syntax | Available sentence quota | Staged durable idea |
-| `recall` | Focused cue | Nonresident LTM match | Retrieved point and projected extension |
+| `recall` | Focused cue | Best resident match, repeatable | Retrieved point and projected extension |
 | `remember`, `forget` | Deferred MTM modifiers | Disabled | None |
 | `conceptualize` | Buffer | Percepts in buffer | Activation |
 | `visualize` | Newest cached field | — | Sensory expectation |
@@ -217,7 +217,7 @@ Ill-typed reductions are permitted under `learnedLegality=true`: stack unchanged
 | Operand kinds | Thoughts |
 | --- | --- |
 | 1 meaning | `act`, `bind`, `not`, `non`, `measure`, `intuit` |
-| 1 description | `recall` (bounded `LTM` match; miss leaves question open; concludes nothing) |
+| 1 description | `recall` (best MTM match, with LTM search at the break when partially resident; miss leaves question open; concludes nothing) |
 | 1 concept | `exist` |
 | 2 event references | `implies` |
 | 2 concepts | `part`, `is-a`, `has-a`, `define`, `boundary`, `internalIdentity`, `externalIdentity`, `referentialIdentity` |

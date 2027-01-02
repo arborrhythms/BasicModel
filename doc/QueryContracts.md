@@ -32,7 +32,7 @@ checkpoint schema.
 
 | Canonical thought operator | Bound input kind | Checked result |
 | --- | --- | --- |
-| `recall` | complete pattern with open references | one best matching LTM row, its pair and occurrence |
+| `recall` | complete pattern with open references | best MTM row, its pair and occurrence, including repeat hits |
 | `ask` | complete row | a filling, or a nested question on the same meter |
 | `isTrue` / `exist` | ended proposition / conceptual content | the row's pair and trust / conceptual presence and its pair |
 | `isPart` / `part` | references / full-width codes | symbolic parthood witnesses / containment content and a pair |
