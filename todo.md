@@ -98,6 +98,9 @@ Standing rules:
 
 ### OpenIssues
 
+- [ ] Review the [compact STM specification](specs/CompactSTM.md). Resolve how
+  to preserve historical evidence before replacing the paired ring with one
+  live graph and eight phrase trees.
 - **Temporal migration.** The paired ring carries short-term state. `ParseFrontier`
   retains ordered grammar links and clause provenance. MTM retains cross-sentence
   identity and timeline links. `STMChunks` remains an import alias for old clients.
