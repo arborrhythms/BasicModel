@@ -1,0 +1,3096 @@
+{
+  "baseline-2": {
+    "achieved_age": 0.54,
+    "storage": "assisted",
+    "valuation": "baseline",
+    "dual_clock": false,
+    "stages": [
+      {
+        "stage": "s1_activate",
+        "passed": 48,
+        "total": 48,
+        "qualified": true,
+        "per_class": {
+          "Felix": 1.0,
+          "cat": 1.0,
+          "self": 1.0
+        },
+        "collapsed": false,
+        "max_predicted_share": 0.3333333333333333,
+        "operators": {
+          "idle": 885,
+          "activate": 1203,
+          "done": 141
+        },
+        "exercised": [
+          "activate",
+          "done",
+          "look"
+        ],
+        "trials": 48,
+        "sentences": 238,
+        "retention": [],
+        "sha256": {
+          "train": "27f2f05baeae778c219564d6f51e6d6161b3d16a90f49f62b1add56953571289",
+          "test": "941c18c3146d036758bb70605888d8d8186bccd5e8fe53c3b64b6394449a5226"
+        }
+      }
+    ]
+  },
+  "chain": {
+    "achieved_age": 0.54,
+    "storage": "automatic",
+    "valuation": "blend",
+    "dual_clock": false,
+    "stages": [
+      {
+        "stage": "s1_activate",
+        "passed": 48,
+        "total": 48,
+        "qualified": true,
+        "per_class": {
+          "Felix": 1.0,
+          "cat": 1.0,
+          "self": 1.0
+        },
+        "collapsed": false,
+        "max_predicted_share": 0.3333333333333333,
+        "operators": {
+          "idle": 237,
+          "activate": 1851,
+          "done": 141
+        },
+        "exercised": [
+          "activate",
+          "done",
+          "look"
+        ],
+        "trials": 48,
+        "sentences": 238,
+        "retention": [],
+        "sha256": {
+          "train": "73fbbcc481b044e216fb5e9afac296282c5f58026f1b99bfc3d0eaecb47ba6b2",
+          "test": "7b1be57492478745b0234c8f84797f55f5cfd316d814cb9d9740ebbb526598f1"
+        }
+      },
+      {
+        "stage": "s1_conceptualize",
+        "passed": 8,
+        "total": 48,
+        "qualified": false,
+        "per_class": {
+          "": 0.0,
+          "Ciao": 1.0,
+          "dog": 0.0,
+          "mat": 0.0
+        },
+        "collapsed": true,
+        "max_predicted_share": 1.0,
+        "operators": {
+          "idle": 144,
+          "activate": 1200,
+          "done": 48
+        },
+        "exercised": [
+          "activate",
+          "done",
+          "look"
+        ],
+        "trials": 96,
+        "sentences": 406,
+        "retention": [
+          {
+            "stage": "s1_activate",
+            "passed": 32,
+            "total": 48,
+            "qualified": false,
+            "per_class": {
+              "Felix": 0.0,
+              "cat": 1.0,
+              "self": 1.0
+            },
+            "collapsed": false,
+            "max_predicted_share": 0.3333333333333333,
+            "operators": {
+              "idle": 237,
+              "activate": 1851,
+              "done": 141
+            },
+            "exercised": [
+              "activate",
+              "done",
+              "look"
+            ]
+          }
+        ],
+        "sha256": {
+          "train": "5075e2887e13f9a7a91e93bf10992c4380a9cb4df54b8d1043134d48133e9e03",
+          "test": "c41d96b52d908da85f9d0f8588b4a101d0489e71d2f44c498b37514ecc7323e9"
+        }
+      }
+    ],
+    "training": {
+      "episodes": 144,
+      "intakes": 644,
+      "rounds": 2079,
+      "peak_depth": null,
+      "timeouts": null,
+      "evictions": null,
+      "operators": {
+        "other": 1438,
+        "activate": 641
+      },
+      "writes": {
+        "0": 2079
+      },
+      "reads": {},
+      "U": {
+        "n": 24,
+        "ready": 0,
+        "clipped": 0,
+        "raw": {
+          "min": -0.5,
+          "mean": -0.5,
+          "max": -0.5
+        },
+        "z": null
+      },
+      "I": {
+        "n": 304,
+        "ready": 204,
+        "clipped": 33,
+        "raw": {
+          "min": -0.7913480510142431,
+          "mean": 0.03704110378700186,
+          "max": 0.45759893929114426
+        },
+        "z": {
+          "min": -2.0,
+          "mean": 0.17518567502681998,
+          "max": 2.0
+        }
+      },
+      "joint": null,
+      "answer": {
+        "available": 105,
+        "missing": 63,
+        "opening_bits": 2.7163446473173685,
+        "closing_bits": 2.6511616913380336
+      },
+      "next": {
+        "available": 199,
+        "missing": 277,
+        "opening_bits": 7.784617953418161,
+        "closing_bits": 7.875596375172325
+      }
+    },
+    "evaluation": {
+      "episodes": 144,
+      "intakes": 618,
+      "rounds": 5850,
+      "peak_depth": null,
+      "timeouts": null,
+      "evictions": null,
+      "operators": {
+        "other": 948,
+        "activate": 4902
+      },
+      "writes": {
+        "0": 5850
+      },
+      "reads": {},
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": null
+    }
+  },
+  "dual": {
+    "achieved_age": 0.54,
+    "storage": "automatic",
+    "valuation": "blend",
+    "dual_clock": true,
+    "stages": [
+      {
+        "stage": "s1_activate",
+        "passed": 48,
+        "total": 48,
+        "qualified": true,
+        "per_class": {
+          "Felix": 1.0,
+          "cat": 1.0,
+          "self": 1.0
+        },
+        "collapsed": false,
+        "max_predicted_share": 0.3333333333333333,
+        "operators": {
+          "idle": 237,
+          "activate": 1851,
+          "done": 141
+        },
+        "exercised": [
+          "activate",
+          "done",
+          "look"
+        ],
+        "trials": 48,
+        "sentences": 238,
+        "retention": [],
+        "sha256": {
+          "train": "73fbbcc481b044e216fb5e9afac296282c5f58026f1b99bfc3d0eaecb47ba6b2",
+          "test": "7b1be57492478745b0234c8f84797f55f5cfd316d814cb9d9740ebbb526598f1"
+        }
+      },
+      {
+        "stage": "s1_conceptualize",
+        "passed": 8,
+        "total": 48,
+        "qualified": false,
+        "per_class": {
+          "": 0.0,
+          "Ciao": 0.0,
+          "dog": 0.0,
+          "mat": 1.0
+        },
+        "collapsed": false,
+        "max_predicted_share": 0.3333333333333333,
+        "operators": {
+          "idle": 144,
+          "activate": 1200,
+          "done": 48
+        },
+        "exercised": [
+          "activate",
+          "done",
+          "look"
+        ],
+        "trials": 96,
+        "sentences": 406,
+        "retention": [
+          {
+            "stage": "s1_activate",
+            "passed": 32,
+            "total": 48,
+            "qualified": false,
+            "per_class": {
+              "Felix": 1.0,
+              "cat": 0.0,
+              "self": 1.0
+            },
+            "collapsed": false,
+            "max_predicted_share": 0.3333333333333333,
+            "operators": {
+              "idle": 237,
+              "activate": 1851,
+              "done": 141
+            },
+            "exercised": [
+              "activate",
+              "done",
+              "look"
+            ]
+          }
+        ],
+        "sha256": {
+          "train": "5075e2887e13f9a7a91e93bf10992c4380a9cb4df54b8d1043134d48133e9e03",
+          "test": "c41d96b52d908da85f9d0f8588b4a101d0489e71d2f44c498b37514ecc7323e9"
+        }
+      }
+    ],
+    "training": {
+      "episodes": 144,
+      "intakes": 644,
+      "rounds": 1968,
+      "peak_depth": 1,
+      "timeouts": 11,
+      "evictions": 0,
+      "operators": {
+        "idle": 526,
+        "activate": 809,
+        "done": 633
+      },
+      "writes": {
+        "0": 1968
+      },
+      "reads": {},
+      "U": {
+        "n": 24,
+        "ready": 0,
+        "clipped": 0,
+        "raw": {
+          "min": -0.5,
+          "mean": -0.5,
+          "max": -0.5
+        },
+        "z": null
+      },
+      "I": {
+        "n": 304,
+        "ready": 208,
+        "clipped": 30,
+        "raw": {
+          "min": -0.7713860697147005,
+          "mean": -0.0067977491731610025,
+          "max": 0.34351290019130243
+        },
+        "z": {
+          "min": -2.0,
+          "mean": 0.16590374219078285,
+          "max": 2.0
+        }
+      },
+      "joint": {
+        "min": -1.0,
+        "mean": 0.026791908676772384,
+        "max": 1.0
+      },
+      "answer": {
+        "available": 105,
+        "missing": 63,
+        "opening_bits": 2.7163446473173685,
+        "closing_bits": 2.705913500353948
+      },
+      "next": {
+        "available": 199,
+        "missing": 277,
+        "opening_bits": 7.784617953418161,
+        "closing_bits": 7.779737323682072
+      }
+    },
+    "evaluation": {
+      "episodes": 144,
+      "intakes": 618,
+      "rounds": 5850,
+      "peak_depth": 0,
+      "timeouts": 288,
+      "evictions": 0,
+      "operators": {
+        "other": 948,
+        "activate": 4902
+      },
+      "writes": {
+        "0": 5850
+      },
+      "reads": {},
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    }
+  },
+  "memory-assisted": {
+    "achieved_age": 0.0,
+    "storage": "assisted",
+    "valuation": "baseline",
+    "dual_clock": false,
+    "stages": [
+      {
+        "stage": "s1_store_recall",
+        "passed": 16,
+        "total": 48,
+        "qualified": false,
+        "per_class": {
+          "arc": 0.0,
+          "dot": 0.0,
+          "orb": 1.0
+        },
+        "collapsed": true,
+        "max_predicted_share": 1.0,
+        "operators": {
+          "idle": 1744,
+          "recall": 2864,
+          "done": 456
+        },
+        "exercised": [
+          "done",
+          "look",
+          "recall"
+        ],
+        "trials": 48,
+        "sentences": 478,
+        "retention": [],
+        "sha256": {
+          "train": "876fcb10902e36ef743e6a26238d7536e6715ed6a0e5444b25899a18a0528b47",
+          "test": "113fe0c30bc6ce90ef0152332fdd8a61c3d54aad79ba31e0800c0b4107ea76d3"
+        }
+      }
+    ],
+    "training": {
+      "episodes": 48,
+      "intakes": 478,
+      "rounds": 1906,
+      "peak_depth": 1,
+      "timeouts": 51,
+      "evictions": 0,
+      "operators": {
+        "idle": 123,
+        "store": 455,
+        "activate": 451,
+        "recall": 450,
+        "done": 427
+      },
+      "writes": {
+        "0": 797,
+        "-1": 954,
+        "2": 77,
+        "3": 78
+      },
+      "reads": {
+        "hit": 297
+      },
+      "U": {
+        "n": 96,
+        "ready": 48,
+        "clipped": 0,
+        "raw": {
+          "min": -0.5,
+          "mean": -0.16666666666666666,
+          "max": -0.0
+        },
+        "z": {
+          "min": -1.620185174601965,
+          "mean": -0.025059081298851385,
+          "max": 0.7772815877574012
+        }
+      },
+      "I": {
+        "n": 88,
+        "ready": 52,
+        "clipped": 7,
+        "raw": {
+          "min": -0.7702306385782105,
+          "mean": -0.03814379528741606,
+          "max": 0.46895729613084286
+        },
+        "z": {
+          "min": -1.9999999999999998,
+          "mean": 0.37656356373921607,
+          "max": 2.0
+        }
+      },
+      "joint": {
+        "min": -0.9999999999999999,
+        "mean": 0.01922434038922005,
+        "max": 1.0
+      },
+      "answer": {
+        "available": 9,
+        "missing": 39,
+        "opening_bits": 1.6189098326444937,
+        "closing_bits": 1.6318891582326744
+      },
+      "next": {
+        "available": 79,
+        "missing": 351,
+        "opening_bits": 7.734952342328827,
+        "closing_bits": 7.6909843940302665
+      }
+    },
+    "evaluation": {
+      "episodes": 48,
+      "intakes": 552,
+      "rounds": 5064,
+      "peak_depth": 5,
+      "timeouts": 96,
+      "evictions": 0,
+      "operators": {
+        "other": 2200,
+        "recall": 2864
+      },
+      "writes": {
+        "0": 3320,
+        "3": 552,
+        "-1": 1192
+      },
+      "reads": {
+        "hit": 2864
+      },
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    }
+  },
+  "memory-explicit": {
+    "achieved_age": 0.0,
+    "storage": "explicit",
+    "valuation": "baseline",
+    "dual_clock": false,
+    "stages": [
+      {
+        "stage": "s1_store_recall",
+        "passed": 16,
+        "total": 48,
+        "qualified": false,
+        "per_class": {
+          "arc": 0.0,
+          "dot": 0.0,
+          "orb": 1.0
+        },
+        "collapsed": true,
+        "max_predicted_share": 1.0,
+        "operators": {
+          "idle": 1744,
+          "activate": 2864,
+          "done": 456
+        },
+        "exercised": [
+          "activate",
+          "done",
+          "look"
+        ],
+        "trials": 48,
+        "sentences": 478,
+        "retention": [],
+        "sha256": {
+          "train": "876fcb10902e36ef743e6a26238d7536e6715ed6a0e5444b25899a18a0528b47",
+          "test": "113fe0c30bc6ce90ef0152332fdd8a61c3d54aad79ba31e0800c0b4107ea76d3"
+        }
+      }
+    ],
+    "training": {
+      "episodes": 48,
+      "intakes": 478,
+      "rounds": 1878,
+      "peak_depth": 1,
+      "timeouts": 46,
+      "evictions": 0,
+      "operators": {
+        "idle": 116,
+        "activate": 439,
+        "recall": 436,
+        "store": 455,
+        "done": 432
+      },
+      "writes": {
+        "0": 1787,
+        "2": 91
+      },
+      "reads": {
+        "hit": 278
+      },
+      "U": {
+        "n": 96,
+        "ready": 48,
+        "clipped": 0,
+        "raw": {
+          "min": -0.5,
+          "mean": -0.16666666666666666,
+          "max": -0.0
+        },
+        "z": {
+          "min": -1.620185174601965,
+          "mean": -0.025059081298851385,
+          "max": 0.7772815877574012
+        }
+      },
+      "I": {
+        "n": 88,
+        "ready": 52,
+        "clipped": 4,
+        "raw": {
+          "min": -0.677088040883798,
+          "mean": 0.019986389909689452,
+          "max": 0.29999690817153474
+        },
+        "z": {
+          "min": -2.0,
+          "mean": 0.1181807218379982,
+          "max": 1.7274608385565349
+        }
+      },
+      "joint": {
+        "min": -1.0,
+        "mean": 0.005170043549404853,
+        "max": 0.8637304192782674
+      },
+      "answer": {
+        "available": 9,
+        "missing": 39,
+        "opening_bits": 1.6189098326444937,
+        "closing_bits": 1.6168840276783574
+      },
+      "next": {
+        "available": 79,
+        "missing": 351,
+        "opening_bits": 7.734952342328827,
+        "closing_bits": 7.7574464506420915
+      }
+    },
+    "evaluation": {
+      "episodes": 48,
+      "intakes": 552,
+      "rounds": 5064,
+      "peak_depth": 5,
+      "timeouts": 96,
+      "evictions": 0,
+      "operators": {
+        "other": 2200,
+        "activate": 2864
+      },
+      "writes": {
+        "0": 5064
+      },
+      "reads": {},
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    }
+  },
+  "memory-final": {
+    "achieved_age": 0.0,
+    "storage": "automatic",
+    "valuation": "baseline",
+    "dual_clock": false,
+    "stages": [
+      {
+        "stage": "s1_store_recall",
+        "passed": 16,
+        "total": 48,
+        "qualified": false,
+        "per_class": {
+          "arc": 0.0,
+          "dot": 0.0,
+          "orb": 1.0
+        },
+        "collapsed": true,
+        "max_predicted_share": 1.0,
+        "operators": {
+          "idle": 1744,
+          "activate": 2864,
+          "done": 456
+        },
+        "exercised": [
+          "activate",
+          "done",
+          "look"
+        ],
+        "trials": 48,
+        "sentences": 478,
+        "retention": [],
+        "sha256": {
+          "train": "876fcb10902e36ef743e6a26238d7536e6715ed6a0e5444b25899a18a0528b47",
+          "test": "113fe0c30bc6ce90ef0152332fdd8a61c3d54aad79ba31e0800c0b4107ea76d3"
+        }
+      }
+    ],
+    "training": {
+      "episodes": 48,
+      "intakes": 478,
+      "rounds": 1555,
+      "peak_depth": 1,
+      "timeouts": 15,
+      "evictions": 19,
+      "operators": {
+        "idle": 126,
+        "recall": 480,
+        "activate": 486,
+        "done": 463
+      },
+      "writes": {
+        "-1": 585,
+        "-2": 683,
+        "1": 96,
+        "0": 191
+      },
+      "reads": {
+        "miss": 211,
+        "hit": 107
+      },
+      "cue_writes": 48,
+      "cue_hits": 46,
+      "cue_hits_at_probe": 0,
+      "U": {
+        "n": 96,
+        "ready": 48,
+        "clipped": 0,
+        "raw": {
+          "min": -0.5,
+          "mean": -0.16666666666666666,
+          "max": -0.0
+        },
+        "z": {
+          "min": -1.620185174601965,
+          "mean": -0.025059081298851385,
+          "max": 0.7772815877574012
+        }
+      },
+      "I": {
+        "n": 88,
+        "ready": 52,
+        "clipped": 1,
+        "raw": {
+          "min": -0.6917953053956883,
+          "mean": 0.025007502715046894,
+          "max": 0.4299183275746023
+        },
+        "z": {
+          "min": -2.0,
+          "mean": -0.3334354748630368,
+          "max": 1.4906877083555607
+        }
+      },
+      "joint": {
+        "min": -1.0,
+        "mean": -0.019394854179103325,
+        "max": 0.7453438541777804
+      },
+      "answer": {
+        "available": 9,
+        "missing": 39,
+        "opening_bits": 1.6189098326444937,
+        "closing_bits": 1.6116727176881445
+      },
+      "next": {
+        "available": 79,
+        "missing": 351,
+        "opening_bits": 7.734952342328827,
+        "closing_bits": 7.763633282500109
+      }
+    },
+    "evaluation": {
+      "episodes": 48,
+      "intakes": 552,
+      "rounds": 5064,
+      "peak_depth": 5,
+      "timeouts": 96,
+      "evictions": 0,
+      "operators": {
+        "other": 2200,
+        "activate": 2864
+      },
+      "writes": {
+        "-1": 552,
+        "1": 552,
+        "0": 3955,
+        "-2": 5
+      },
+      "reads": {},
+      "cue_writes": 48,
+      "cue_hits": 0,
+      "cue_hits_at_probe": 0,
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    }
+  },
+  "probe-cognize": {
+    "achieved_age": 0.0,
+    "storage": "automatic",
+    "valuation": "blend",
+    "dual_clock": true,
+    "stages": [
+      {
+        "stage": "cognize",
+        "passed": 2,
+        "total": 8,
+        "qualified": false,
+        "per_class": {
+          "Aster": 0.0,
+          "Beryl": 1.0,
+          "Linden": 0.0,
+          "Sorrel": 0.0
+        },
+        "collapsed": true,
+        "max_predicted_share": 1.0,
+        "operators": {
+          "idle": 24,
+          "activate": 216
+        },
+        "exercised": [
+          "activate",
+          "look"
+        ],
+        "trials": 48,
+        "sentences": 144,
+        "retention": [],
+        "sha256": {
+          "train": "53dd9692ef6406f8ff2ba4603b2dc962f7a89e95b0eae45ad2c9b82b02cb6e6b",
+          "test": "e66819bb8bf6c0dd2845b38e365eb84f653f65f9a6cc7fd2a1f70ef18424b598"
+        }
+      }
+    ],
+    "training": {
+      "episodes": 48,
+      "intakes": 144,
+      "rounds": 1089,
+      "peak_depth": 8,
+      "timeouts": 69,
+      "evictions": 0,
+      "operators": {
+        "idle": 530,
+        "activate": 484,
+        "done": 75
+      },
+      "writes": {
+        "0": 1089
+      },
+      "reads": {},
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    },
+    "evaluation": {
+      "episodes": 8,
+      "intakes": 24,
+      "rounds": 240,
+      "peak_depth": 0,
+      "timeouts": 24,
+      "evictions": 0,
+      "operators": {
+        "other": 24,
+        "activate": 216
+      },
+      "writes": {
+        "0": 240
+      },
+      "reads": {},
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 8,
+        "ready": 0,
+        "clipped": 0,
+        "raw": {
+          "min": 0.0,
+          "mean": 0.0,
+          "max": 0.0
+        },
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      },
+      "next": {
+        "available": 8,
+        "missing": 8,
+        "opening_bits": 2.2016338611696504,
+        "closing_bits": 2.2016338611696504
+      }
+    }
+  },
+  "probe-recognise-a-form": {
+    "achieved_age": 0.0,
+    "storage": "automatic",
+    "valuation": "blend",
+    "dual_clock": true,
+    "stages": [
+      {
+        "stage": "recognise a form",
+        "passed": 1,
+        "total": 8,
+        "qualified": false,
+        "per_class": {
+          "": 0.0,
+          "Aster": 0.0,
+          "Beryl": 1.0,
+          "Linden": 0.0,
+          "Sorrel": 0.0
+        },
+        "collapsed": true,
+        "max_predicted_share": 1.0,
+        "operators": {
+          "idle": 24,
+          "activate": 216
+        },
+        "exercised": [
+          "activate",
+          "look"
+        ],
+        "trials": 48,
+        "sentences": 144,
+        "retention": [],
+        "sha256": {
+          "train": "e553ff5da6d56048e8a5008459839daff4ebccca074d3591c1c0a404a6cf442f",
+          "test": "34c9f5c7c4d8b0ad3010f356d36109443ad430e3dd1023fafb5f8c6a1bd41621"
+        }
+      }
+    ],
+    "training": {
+      "episodes": 48,
+      "intakes": 144,
+      "rounds": 1349,
+      "peak_depth": 8,
+      "timeouts": 90,
+      "evictions": 0,
+      "operators": {
+        "idle": 674,
+        "activate": 621,
+        "done": 54
+      },
+      "writes": {
+        "0": 1349
+      },
+      "reads": {},
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    },
+    "evaluation": {
+      "episodes": 8,
+      "intakes": 24,
+      "rounds": 240,
+      "peak_depth": 0,
+      "timeouts": 24,
+      "evictions": 0,
+      "operators": {
+        "other": 24,
+        "activate": 216
+      },
+      "writes": {
+        "0": 240
+      },
+      "reads": {},
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    }
+  },
+  "probe-s1_act": {
+    "achieved_age": 0.0,
+    "storage": "automatic",
+    "valuation": "blend",
+    "dual_clock": true,
+    "stages": [
+      {
+        "stage": "s1_act",
+        "passed": 48,
+        "total": 48,
+        "qualified": true,
+        "per_class": {
+          "hum": 1.0,
+          "nod": 1.0,
+          "tap": 1.0
+        },
+        "collapsed": false,
+        "max_predicted_share": 0.3333333333333333,
+        "operators": {
+          "idle": 144,
+          "implies": 432,
+          "done": 240
+        },
+        "exercised": [
+          "done",
+          "implies",
+          "look"
+        ],
+        "trials": 48,
+        "sentences": 144,
+        "retention": [],
+        "sha256": {
+          "train": "8295228f843d334d2f2bb6aa1ad78d1ce3173eb5b4b5f7838fda5bf5197ee005",
+          "test": "b975e491d9f9b4b7d5fc276d871e147eb7b9986b29d7baeb657430e060db9636"
+        }
+      }
+    ],
+    "training": {
+      "episodes": 48,
+      "intakes": 144,
+      "rounds": 755,
+      "peak_depth": 1,
+      "timeouts": 23,
+      "evictions": 0,
+      "operators": {
+        "idle": 113,
+        "implies": 130,
+        "sign": 136,
+        "activate": 120,
+        "recall": 135,
+        "done": 121
+      },
+      "writes": {
+        "-1": 176,
+        "-2": 229,
+        "1": 87,
+        "-3": 41,
+        "0": 222
+      },
+      "reads": {
+        "miss": 57,
+        "hit": 18
+      },
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    },
+    "evaluation": {
+      "episodes": 48,
+      "intakes": 144,
+      "rounds": 720,
+      "peak_depth": 5,
+      "timeouts": 0,
+      "evictions": 0,
+      "operators": {
+        "other": 720
+      },
+      "writes": {
+        "-1": 144,
+        "-2": 144,
+        "1": 144,
+        "0": 288
+      },
+      "reads": {},
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    }
+  },
+  "probe-s1_imagine": {
+    "achieved_age": 0.0,
+    "storage": "automatic",
+    "valuation": "blend",
+    "dual_clock": true,
+    "stages": [
+      {
+        "stage": "s1_imagine",
+        "passed": 0,
+        "total": 48,
+        "qualified": false,
+        "per_class": {
+          "": 0.0,
+          "glow": 0.0,
+          "shade": 0.0,
+          "stripe": 0.0
+        },
+        "collapsed": true,
+        "max_predicted_share": 0.6666666666666666,
+        "operators": {
+          "idle": 192,
+          "activate": 1536,
+          "done": 96
+        },
+        "exercised": [
+          "activate",
+          "done",
+          "look"
+        ],
+        "trials": 48,
+        "sentences": 192,
+        "retention": [],
+        "sha256": {
+          "train": "97c92a573594a2e63c19de7e93afe5d038d21c5b897199eb8881ab9198f5c30c",
+          "test": "3096fc929124db432627c6572f5e13f132a71bf710a45af262444c1502bedd20"
+        }
+      }
+    ],
+    "training": {
+      "episodes": 48,
+      "intakes": 192,
+      "rounds": 584,
+      "peak_depth": 1,
+      "timeouts": 1,
+      "evictions": 0,
+      "operators": {
+        "idle": 147,
+        "activate": 246,
+        "done": 191
+      },
+      "writes": {
+        "0": 584
+      },
+      "reads": {},
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    },
+    "evaluation": {
+      "episodes": 48,
+      "intakes": 192,
+      "rounds": 1824,
+      "peak_depth": 0,
+      "timeouts": 96,
+      "evictions": 0,
+      "operators": {
+        "other": 288,
+        "activate": 1536
+      },
+      "writes": {
+        "0": 1824
+      },
+      "reads": {},
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    }
+  },
+  "probe-s1_implies": {
+    "achieved_age": 0.0,
+    "storage": "automatic",
+    "valuation": "blend",
+    "dual_clock": true,
+    "stages": [
+      {
+        "stage": "s1_implies",
+        "passed": 16,
+        "total": 48,
+        "qualified": false,
+        "per_class": {
+          "hub": 0.0,
+          "pip": 0.0,
+          "rim": 1.0
+        },
+        "collapsed": true,
+        "max_predicted_share": 1.0,
+        "operators": {
+          "idle": 192,
+          "recall": 1728
+        },
+        "exercised": [
+          "look",
+          "recall"
+        ],
+        "trials": 48,
+        "sentences": 192,
+        "retention": [],
+        "sha256": {
+          "train": "be6f923c791f908b2041db43a327b7d8963ac95791c7771fc8bc324cf7f91555",
+          "test": "f193b794c87b9a6223e63761152e645c455a873f286be74efa7ea0efe1de879f"
+        }
+      }
+    ],
+    "training": {
+      "episodes": 48,
+      "intakes": 192,
+      "rounds": 1191,
+      "peak_depth": 1,
+      "timeouts": 32,
+      "evictions": 65,
+      "operators": {
+        "idle": 228,
+        "implies": 197,
+        "recall": 210,
+        "sign": 202,
+        "activate": 194,
+        "done": 160
+      },
+      "writes": {
+        "-1": 245,
+        "-2": 192,
+        "1": 177,
+        "-3": 55,
+        "0": 522
+      },
+      "reads": {
+        "miss": 63,
+        "hit": 105
+      },
+      "U": {
+        "n": 96,
+        "ready": 48,
+        "clipped": 0,
+        "raw": {
+          "min": -0.5,
+          "mean": -0.16666666666666666,
+          "max": -0.0
+        },
+        "z": {
+          "min": -1.4142135623730951,
+          "mean": -7.401486830834377e-17,
+          "max": 0.7071067811865475
+        }
+      },
+      "I": {
+        "n": 48,
+        "ready": 0,
+        "clipped": 0,
+        "raw": {
+          "min": -0.26932066868122523,
+          "mean": -0.005984796513551607,
+          "max": 1.4224732503009818e-16
+        },
+        "z": null
+      },
+      "joint": {
+        "min": -0.7071067811865476,
+        "mean": -9.25185853854297e-18,
+        "max": 0.35355339059327373
+      },
+      "next": {
+        "available": 48,
+        "missing": 96,
+        "opening_bits": 5.599912842187128,
+        "closing_bits": 5.593928045673576
+      }
+    },
+    "evaluation": {
+      "episodes": 48,
+      "intakes": 192,
+      "rounds": 1920,
+      "peak_depth": 5,
+      "timeouts": 192,
+      "evictions": 0,
+      "operators": {
+        "other": 192,
+        "recall": 1728
+      },
+      "writes": {
+        "-1": 192,
+        "-2": 106,
+        "1": 192,
+        "0": 1430
+      },
+      "reads": {
+        "miss": 1584,
+        "hit": 144
+      },
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    }
+  },
+  "probe-s1_nothing": {
+    "achieved_age": 0.0,
+    "storage": "automatic",
+    "valuation": "blend",
+    "dual_clock": true,
+    "stages": [
+      {
+        "stage": "s1_nothing",
+        "passed": 0,
+        "total": 48,
+        "qualified": false,
+        "per_class": {
+          "false": 0.0,
+          "true": 0.0
+        },
+        "collapsed": false,
+        "max_predicted_share": 1.0,
+        "operators": {
+          "idle": 120,
+          "implies": 168,
+          "done": 192
+        },
+        "exercised": [
+          "done",
+          "implies",
+          "look"
+        ],
+        "trials": 48,
+        "sentences": 144,
+        "retention": [],
+        "sha256": {
+          "train": "3af2c0509407540cd8fb1fc1ff62e72436662d6fd967e90966fb2eaf8c6557a2",
+          "test": "8728872b7753f976180092b724330e61d35c558882f08f26fb24c047d2213a82"
+        }
+      }
+    ],
+    "training": {
+      "episodes": 48,
+      "intakes": 144,
+      "rounds": 786,
+      "peak_depth": 1,
+      "timeouts": 37,
+      "evictions": 0,
+      "operators": {
+        "idle": 54,
+        "recall": 119,
+        "nothing": 95,
+        "activate": 97,
+        "sign": 117,
+        "implies": 99,
+        "noun": 98,
+        "done": 107
+      },
+      "writes": {
+        "-1": 225,
+        "-2": 351,
+        "-3": 7,
+        "1": 43,
+        "0": 160
+      },
+      "reads": {
+        "miss": 40
+      },
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    },
+    "evaluation": {
+      "episodes": 48,
+      "intakes": 144,
+      "rounds": 432,
+      "peak_depth": 2,
+      "timeouts": 0,
+      "evictions": 0,
+      "operators": {
+        "other": 432
+      },
+      "writes": {
+        "-1": 144,
+        "-2": 120,
+        "1": 120,
+        "0": 48
+      },
+      "reads": {},
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 24,
+        "ready": 0,
+        "clipped": 0,
+        "raw": {
+          "min": -1.1102230246251565e-16,
+          "mean": -1.1102230246251565e-16,
+          "max": -1.1102230246251565e-16
+        },
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      },
+      "next": {
+        "available": 24,
+        "missing": 72,
+        "opening_bits": 2.7570232465074596,
+        "closing_bits": 2.7570232465074596
+      }
+    }
+  },
+  "probe-s1_noun": {
+    "achieved_age": 0.0,
+    "storage": "automatic",
+    "valuation": "blend",
+    "dual_clock": true,
+    "stages": [
+      {
+        "stage": "s1_noun",
+        "passed": 38,
+        "total": 48,
+        "qualified": false,
+        "per_class": {
+          "cup": 1.0,
+          "key": 0.375,
+          "pen": 1.0
+        },
+        "collapsed": false,
+        "max_predicted_share": 0.5416666666666666,
+        "operators": {
+          "idle": 192,
+          "implies": 816,
+          "done": 288
+        },
+        "exercised": [
+          "done",
+          "implies",
+          "look"
+        ],
+        "trials": 48,
+        "sentences": 192,
+        "retention": [],
+        "sha256": {
+          "train": "786bbc0c3f62747c2e032f300826d7f748eddabb01dec337786662b5a6b52109",
+          "test": "f0ae63b097d4a85fe26fca77d0f200272a129d448286090c040348a58f5cb691"
+        }
+      }
+    ],
+    "training": {
+      "episodes": 48,
+      "intakes": 192,
+      "rounds": 1173,
+      "peak_depth": 1,
+      "timeouts": 42,
+      "evictions": 20,
+      "operators": {
+        "idle": 167,
+        "implies": 183,
+        "recall": 167,
+        "activate": 178,
+        "noun": 171,
+        "sign": 157,
+        "done": 150
+      },
+      "writes": {
+        "-1": 229,
+        "-2": 320,
+        "1": 130,
+        "-3": 44,
+        "0": 450
+      },
+      "reads": {
+        "miss": 46,
+        "hit": 51
+      },
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    },
+    "evaluation": {
+      "episodes": 48,
+      "intakes": 192,
+      "rounds": 1200,
+      "peak_depth": 6,
+      "timeouts": 0,
+      "evictions": 0,
+      "operators": {
+        "other": 1200
+      },
+      "writes": {
+        "-1": 192,
+        "-2": 161,
+        "1": 192,
+        "0": 655
+      },
+      "reads": {},
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    }
+  },
+  "probe-s1_sign": {
+    "achieved_age": 0.0,
+    "storage": "automatic",
+    "valuation": "blend",
+    "dual_clock": true,
+    "stages": [
+      {
+        "stage": "s1_sign",
+        "passed": 0,
+        "total": 48,
+        "qualified": false,
+        "per_class": {
+          "ring": 0.0,
+          "wave": 0.0
+        },
+        "collapsed": false,
+        "max_predicted_share": 1.0,
+        "operators": {
+          "idle": 144,
+          "sign": 528,
+          "done": 192
+        },
+        "exercised": [
+          "done",
+          "look",
+          "sign"
+        ],
+        "trials": 48,
+        "sentences": 144,
+        "retention": [],
+        "sha256": {
+          "train": "29b209a8c72ae6576a789f3335910ad8217f091212ce3d4ffcbe449580c74dc6",
+          "test": "3c8959d16d067ff10a97c5bece5925ffb4688018c750526b7a145695859ca20d"
+        }
+      }
+    ],
+    "training": {
+      "episodes": 48,
+      "intakes": 144,
+      "rounds": 832,
+      "peak_depth": 1,
+      "timeouts": 11,
+      "evictions": 28,
+      "operators": {
+        "idle": 177,
+        "recall": 169,
+        "activate": 175,
+        "sign": 178,
+        "done": 133
+      },
+      "writes": {
+        "-1": 221,
+        "-2": 144,
+        "1": 126,
+        "-3": 69,
+        "0": 272
+      },
+      "reads": {
+        "miss": 65,
+        "hit": 66
+      },
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    },
+    "evaluation": {
+      "episodes": 48,
+      "intakes": 144,
+      "rounds": 816,
+      "peak_depth": 5,
+      "timeouts": 0,
+      "evictions": 0,
+      "operators": {
+        "other": 816
+      },
+      "writes": {
+        "-1": 288,
+        "-2": 144,
+        "-3": 384
+      },
+      "reads": {},
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    }
+  },
+  "probe-s1_store_recall": {
+    "achieved_age": 0.0,
+    "storage": "automatic",
+    "valuation": "blend",
+    "dual_clock": true,
+    "stages": [
+      {
+        "stage": "s1_store_recall",
+        "passed": 16,
+        "total": 48,
+        "qualified": false,
+        "per_class": {
+          "arc": 0.0,
+          "dot": 0.0,
+          "orb": 1.0
+        },
+        "collapsed": true,
+        "max_predicted_share": 1.0,
+        "operators": {
+          "idle": 552,
+          "recall": 1192,
+          "done": 584
+        },
+        "exercised": [
+          "done",
+          "look",
+          "recall"
+        ],
+        "trials": 48,
+        "sentences": 478,
+        "retention": [],
+        "sha256": {
+          "train": "876fcb10902e36ef743e6a26238d7536e6715ed6a0e5444b25899a18a0528b47",
+          "test": "113fe0c30bc6ce90ef0152332fdd8a61c3d54aad79ba31e0800c0b4107ea76d3"
+        }
+      }
+    ],
+    "training": {
+      "episodes": 48,
+      "intakes": 478,
+      "rounds": 1526,
+      "peak_depth": 1,
+      "timeouts": 21,
+      "evictions": 0,
+      "operators": {
+        "idle": 118,
+        "activate": 495,
+        "recall": 456,
+        "done": 457
+      },
+      "writes": {
+        "-1": 520,
+        "-2": 590,
+        "1": 146,
+        "0": 270
+      },
+      "reads": {
+        "miss": 89,
+        "hit": 58
+      },
+      "cue_writes": 48,
+      "cue_hits": 16,
+      "cue_hits_at_probe": 8,
+      "U": {
+        "n": 96,
+        "ready": 48,
+        "clipped": 0,
+        "raw": {
+          "min": -0.5,
+          "mean": -0.16666666666666666,
+          "max": -0.0
+        },
+        "z": {
+          "min": -1.620185174601965,
+          "mean": -0.025059081298851385,
+          "max": 0.7772815877574012
+        }
+      },
+      "I": {
+        "n": 88,
+        "ready": 5,
+        "clipped": 1,
+        "raw": {
+          "min": -0.8289405547248089,
+          "mean": -0.009048215200140075,
+          "max": 0.19664876306398066
+        },
+        "z": {
+          "min": 0.09771372219395705,
+          "mean": 0.6059312191924898,
+          "max": 2.0000000000000004
+        }
+      },
+      "joint": {
+        "min": -0.8100925873009825,
+        "mean": 0.0019108997841188102,
+        "max": 1.3813850356982371
+      },
+      "answer": {
+        "available": 9,
+        "missing": 39,
+        "opening_bits": 1.6189098326444937,
+        "closing_bits": 1.652879585906482
+      },
+      "next": {
+        "available": 79,
+        "missing": 351,
+        "opening_bits": 7.734952342328827,
+        "closing_bits": 7.721003345911482
+      }
+    },
+    "evaluation": {
+      "episodes": 48,
+      "intakes": 552,
+      "rounds": 2296,
+      "peak_depth": 5,
+      "timeouts": 0,
+      "evictions": 0,
+      "operators": {
+        "other": 1104,
+        "recall": 1192
+      },
+      "writes": {
+        "-1": 552,
+        "1": 552,
+        "0": 1192
+      },
+      "reads": {
+        "miss": 688,
+        "hit": 504
+      },
+      "cue_writes": 48,
+      "cue_hits": 48,
+      "cue_hits_at_probe": 0,
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    }
+  },
+  "probe-s1_visualize": {
+    "achieved_age": 0.0,
+    "storage": "automatic",
+    "valuation": "blend",
+    "dual_clock": true,
+    "stages": [
+      {
+        "stage": "s1_visualize",
+        "passed": 48,
+        "total": 48,
+        "qualified": true,
+        "per_class": {
+          "bell": 1.0,
+          "flash": 1.0,
+          "rug": 1.0
+        },
+        "collapsed": false,
+        "max_predicted_share": 0.3333333333333333,
+        "operators": {
+          "idle": 144,
+          "activate": 1296
+        },
+        "exercised": [
+          "activate",
+          "look"
+        ],
+        "trials": 48,
+        "sentences": 144,
+        "retention": [],
+        "sha256": {
+          "train": "616af45e463c48261b6ffc6bd1894a70c58e09c42c736d359e228402e875cd65",
+          "test": "02678471b776745947c8a5b3409ca4bad5164efef7b11ffc6dd8b689af632a3e"
+        }
+      }
+    ],
+    "training": {
+      "episodes": 48,
+      "intakes": 144,
+      "rounds": 558,
+      "peak_depth": 1,
+      "timeouts": 0,
+      "evictions": 0,
+      "operators": {
+        "idle": 211,
+        "activate": 203,
+        "done": 144
+      },
+      "writes": {
+        "0": 558
+      },
+      "reads": {},
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    },
+    "evaluation": {
+      "episodes": 48,
+      "intakes": 144,
+      "rounds": 1440,
+      "peak_depth": 0,
+      "timeouts": 144,
+      "evictions": 0,
+      "operators": {
+        "other": 144,
+        "activate": 1296
+      },
+      "writes": {
+        "0": 1440
+      },
+      "reads": {},
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 48,
+        "ready": 0,
+        "clipped": 0,
+        "raw": {
+          "min": 0.0,
+          "mean": 0.0,
+          "max": 0.0
+        },
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      },
+      "next": {
+        "available": 48,
+        "missing": 48,
+        "opening_bits": 3.12199052437861,
+        "closing_bits": 3.12199052437861
+      }
+    }
+  },
+  "probe-test_echo_a_word_with_its_own_look": {
+    "achieved_age": 0.0,
+    "storage": "automatic",
+    "valuation": "blend",
+    "dual_clock": true,
+    "stages": [
+      {
+        "stage": "test_echo_a_word_with_its_own_look",
+        "passed": 0,
+        "total": 19,
+        "qualified": false,
+        "per_class": {
+          "1": 0.0,
+          "2": 0.0,
+          "3": 0.0,
+          "4": 0.0,
+          "5": 0.0,
+          "6": 0.0,
+          "Ciao": 0.0,
+          "Felix": 0.0,
+          "Here": 0.0,
+          "That": 0.0,
+          "There": 0.0,
+          "This": 0.0,
+          "What": 0.0,
+          "Who": 0.0,
+          "here": 0.0,
+          "is": 0.0,
+          "that": 0.0,
+          "there": 0.0,
+          "this": 0.0
+        },
+        "collapsed": true,
+        "max_predicted_share": 1.0,
+        "operators": {
+          "idle": 38,
+          "implies": 77,
+          "done": 63
+        },
+        "exercised": [
+          "done",
+          "implies",
+          "look"
+        ],
+        "trials": 48,
+        "sentences": 96,
+        "retention": [],
+        "sha256": {
+          "train": "253b8f00d123e49db67016b67d2eee09435915823caa14db3d3bd4c5d0e3026c",
+          "test": "4c2a6c5ee7cd17a27412d8e95312b5f428a69592eae75dd6b462dc7a34365223"
+        }
+      }
+    ],
+    "training": {
+      "episodes": 48,
+      "intakes": 96,
+      "rounds": 921,
+      "peak_depth": 8,
+      "timeouts": 75,
+      "evictions": 0,
+      "operators": {
+        "idle": 186,
+        "implies": 131,
+        "activate": 120,
+        "nothing": 103,
+        "recall": 121,
+        "sign": 117,
+        "noun": 122,
+        "done": 21
+      },
+      "writes": {
+        "-1": 103,
+        "-2": 96,
+        "1": 96,
+        "-3": 15,
+        "0": 611
+      },
+      "reads": {
+        "miss": 71,
+        "hit": 37
+      },
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    },
+    "evaluation": {
+      "episodes": 19,
+      "intakes": 38,
+      "rounds": 153,
+      "peak_depth": 5,
+      "timeouts": 0,
+      "evictions": 0,
+      "operators": {
+        "other": 153
+      },
+      "writes": {
+        "-1": 38,
+        "1": 38,
+        "0": 77
+      },
+      "reads": {},
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    }
+  },
+  "value-blend": {
+    "achieved_age": 0.0,
+    "storage": "automatic",
+    "valuation": "blend",
+    "dual_clock": false,
+    "stages": [
+      {
+        "stage": "s1_store_recall",
+        "passed": 16,
+        "total": 48,
+        "qualified": false,
+        "per_class": {
+          "arc": 0.0,
+          "dot": 0.0,
+          "orb": 1.0
+        },
+        "collapsed": true,
+        "max_predicted_share": 1.0,
+        "operators": {
+          "idle": 552,
+          "activate": 4056,
+          "done": 456
+        },
+        "exercised": [
+          "activate",
+          "done",
+          "look"
+        ],
+        "trials": 48,
+        "sentences": 478,
+        "retention": [],
+        "sha256": {
+          "train": "876fcb10902e36ef743e6a26238d7536e6715ed6a0e5444b25899a18a0528b47",
+          "test": "113fe0c30bc6ce90ef0152332fdd8a61c3d54aad79ba31e0800c0b4107ea76d3"
+        }
+      }
+    ],
+    "training": {
+      "episodes": 48,
+      "intakes": 478,
+      "rounds": 1525,
+      "peak_depth": 1,
+      "timeouts": 18,
+      "evictions": 0,
+      "operators": {
+        "idle": 129,
+        "recall": 486,
+        "activate": 450,
+        "done": 460
+      },
+      "writes": {
+        "-1": 516,
+        "-2": 663,
+        "1": 123,
+        "0": 223
+      },
+      "reads": {
+        "miss": 85,
+        "hit": 66
+      },
+      "cue_writes": 48,
+      "cue_hits": 21,
+      "cue_hits_at_probe": 8,
+      "U": {
+        "n": 96,
+        "ready": 48,
+        "clipped": 0,
+        "raw": {
+          "min": -0.5,
+          "mean": -0.16666666666666666,
+          "max": -0.0
+        },
+        "z": {
+          "min": -1.620185174601965,
+          "mean": -0.025059081298851385,
+          "max": 0.7772815877574012
+        }
+      },
+      "I": {
+        "n": 88,
+        "ready": 0,
+        "clipped": 0,
+        "raw": {
+          "min": -0.06208356180578398,
+          "mean": -0.001539525690215126,
+          "max": 0.07014482402827761
+        },
+        "z": null
+      },
+      "joint": {
+        "min": -0.8100925873009825,
+        "mean": -0.001258196550569944,
+        "max": 0.3886407938787006
+      },
+      "answer": {
+        "available": 9,
+        "missing": 39,
+        "opening_bits": 1.6189098326444937,
+        "closing_bits": 1.6252684704079658
+      },
+      "next": {
+        "available": 79,
+        "missing": 351,
+        "opening_bits": 7.734952342328827,
+        "closing_bits": 7.732513025865408
+      }
+    },
+    "evaluation": {
+      "episodes": 48,
+      "intakes": 552,
+      "rounds": 5064,
+      "peak_depth": 0,
+      "timeouts": 96,
+      "evictions": 0,
+      "operators": {
+        "other": 1008,
+        "activate": 4056
+      },
+      "writes": {
+        "-1": 552,
+        "1": 552,
+        "0": 3960
+      },
+      "reads": {},
+      "cue_writes": 48,
+      "cue_hits": 0,
+      "cue_hits_at_probe": 0,
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    }
+  },
+  "value-it": {
+    "achieved_age": 0.0,
+    "storage": "automatic",
+    "valuation": "it",
+    "dual_clock": false,
+    "stages": [
+      {
+        "stage": "s1_store_recall",
+        "passed": 32,
+        "total": 48,
+        "qualified": false,
+        "per_class": {
+          "arc": 0.0,
+          "dot": 1.0,
+          "orb": 1.0
+        },
+        "collapsed": false,
+        "max_predicted_share": 0.5,
+        "operators": {
+          "idle": 552,
+          "activate": 4056,
+          "done": 456
+        },
+        "exercised": [
+          "activate",
+          "done",
+          "look"
+        ],
+        "trials": 48,
+        "sentences": 478,
+        "retention": [],
+        "sha256": {
+          "train": "876fcb10902e36ef743e6a26238d7536e6715ed6a0e5444b25899a18a0528b47",
+          "test": "113fe0c30bc6ce90ef0152332fdd8a61c3d54aad79ba31e0800c0b4107ea76d3"
+        }
+      }
+    ],
+    "training": {
+      "episodes": 48,
+      "intakes": 478,
+      "rounds": 1515,
+      "peak_depth": 1,
+      "timeouts": 12,
+      "evictions": 0,
+      "operators": {
+        "idle": 129,
+        "recall": 449,
+        "activate": 471,
+        "done": 466
+      },
+      "writes": {
+        "-1": 514,
+        "-2": 585,
+        "1": 150,
+        "0": 266
+      },
+      "reads": {
+        "miss": 76,
+        "hit": 69
+      },
+      "cue_writes": 48,
+      "cue_hits": 20,
+      "cue_hits_at_probe": 6,
+      "U": {
+        "n": 96,
+        "ready": 48,
+        "clipped": 0,
+        "raw": {
+          "min": -0.5,
+          "mean": -0.16666666666666666,
+          "max": -0.0
+        },
+        "z": {
+          "min": -1.620185174601965,
+          "mean": -0.025059081298851385,
+          "max": 0.7772815877574012
+        }
+      },
+      "I": {
+        "n": 88,
+        "ready": 0,
+        "clipped": 0,
+        "raw": {
+          "min": -0.13527885863542088,
+          "mean": 0.001472141059985726,
+          "max": 0.16973634603769697
+        },
+        "z": null
+      },
+      "joint": {
+        "min": -0.8100925873009825,
+        "mean": -0.001258196550569944,
+        "max": 0.3886407938787006
+      },
+      "answer": {
+        "available": 9,
+        "missing": 39,
+        "opening_bits": 1.6189098326444937,
+        "closing_bits": 1.6345671887724451
+      },
+      "next": {
+        "available": 79,
+        "missing": 351,
+        "opening_bits": 7.734952342328827,
+        "closing_bits": 7.734808446229171
+      }
+    },
+    "evaluation": {
+      "episodes": 48,
+      "intakes": 552,
+      "rounds": 5064,
+      "peak_depth": 0,
+      "timeouts": 96,
+      "evictions": 0,
+      "operators": {
+        "other": 1008,
+        "activate": 4056
+      },
+      "writes": {
+        "-1": 552,
+        "-2": 3261,
+        "1": 155,
+        "0": 1096
+      },
+      "reads": {},
+      "cue_writes": 11,
+      "cue_hits": 0,
+      "cue_hits_at_probe": 0,
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    }
+  },
+  "value-ucs": {
+    "achieved_age": 0.0,
+    "storage": "automatic",
+    "valuation": "ucs",
+    "dual_clock": false,
+    "stages": [
+      {
+        "stage": "s1_store_recall",
+        "passed": 16,
+        "total": 48,
+        "qualified": false,
+        "per_class": {
+          "arc": 0.0,
+          "dot": 0.0,
+          "orb": 1.0
+        },
+        "collapsed": true,
+        "max_predicted_share": 1.0,
+        "operators": {
+          "idle": 552,
+          "recall": 1192,
+          "done": 584
+        },
+        "exercised": [
+          "done",
+          "look",
+          "recall"
+        ],
+        "trials": 48,
+        "sentences": 478,
+        "retention": [],
+        "sha256": {
+          "train": "876fcb10902e36ef743e6a26238d7536e6715ed6a0e5444b25899a18a0528b47",
+          "test": "113fe0c30bc6ce90ef0152332fdd8a61c3d54aad79ba31e0800c0b4107ea76d3"
+        }
+      }
+    ],
+    "training": {
+      "episodes": 48,
+      "intakes": 478,
+      "rounds": 1523,
+      "peak_depth": 1,
+      "timeouts": 17,
+      "evictions": 0,
+      "operators": {
+        "idle": 128,
+        "activate": 487,
+        "recall": 447,
+        "done": 461
+      },
+      "writes": {
+        "-1": 501,
+        "-2": 673,
+        "1": 133,
+        "0": 216
+      },
+      "reads": {
+        "miss": 65,
+        "hit": 63
+      },
+      "cue_writes": 48,
+      "cue_hits": 19,
+      "cue_hits_at_probe": 3,
+      "U": {
+        "n": 96,
+        "ready": 48,
+        "clipped": 0,
+        "raw": {
+          "min": -0.5,
+          "mean": -0.16666666666666666,
+          "max": -0.0
+        },
+        "z": {
+          "min": -1.620185174601965,
+          "mean": -0.025059081298851385,
+          "max": 0.7772815877574012
+        }
+      },
+      "I": {
+        "n": 88,
+        "ready": 0,
+        "clipped": 0,
+        "raw": {
+          "min": -0.09907977370800256,
+          "mean": 0.0010199443115752377,
+          "max": 0.2053993504231426
+        },
+        "z": null
+      },
+      "joint": {
+        "min": -0.8100925873009825,
+        "mean": -0.001258196550569944,
+        "max": 0.3886407938787006
+      },
+      "answer": {
+        "available": 9,
+        "missing": 39,
+        "opening_bits": 1.6189098326444937,
+        "closing_bits": 1.6275098929540388
+      },
+      "next": {
+        "available": 79,
+        "missing": 351,
+        "opening_bits": 7.734952342328827,
+        "closing_bits": 7.735108729121646
+      }
+    },
+    "evaluation": {
+      "episodes": 48,
+      "intakes": 552,
+      "rounds": 2296,
+      "peak_depth": 5,
+      "timeouts": 0,
+      "evictions": 0,
+      "operators": {
+        "other": 1104,
+        "recall": 1192
+      },
+      "writes": {
+        "-1": 552,
+        "1": 552,
+        "0": 1192
+      },
+      "reads": {
+        "miss": 688,
+        "hit": 504
+      },
+      "cue_writes": 48,
+      "cue_hits": 48,
+      "cue_hits_at_probe": 0,
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      }
+    }
+  },
+  "cpu-sentence-dual": {
+    "achieved_age": 0.0,
+    "storage": "assisted",
+    "valuation": "baseline",
+    "dual_clock": true,
+    "stages": [
+      {
+        "stage": "previous_sentence",
+        "passed": 12,
+        "total": 96,
+        "qualified": false,
+        "per_class": {
+          "ba mi": 0.0,
+          "ba mu": 0.0,
+          "da mi": 1.0,
+          "da mu": 0.0,
+          "ga mi": 0.0,
+          "ga mu": 0.0,
+          "ka mi": 0.0,
+          "ka mu": 0.0
+        },
+        "collapsed": true,
+        "max_predicted_share": 1.0,
+        "operators": {
+          "idle": 384,
+          "activate": 1536
+        },
+        "exercised": [
+          "activate",
+          "look"
+        ],
+        "trials": 48,
+        "sentences": 192,
+        "retention": [],
+        "sha256": {
+          "train": "f3d5b6cb4c1f646a0c278deab5a62c1a2f1644bfd2bc94e770c37f768c244af6",
+          "test": "3343cc70b6c5b7b7b71826ba3669e445e7b613cbf9dadb03bf100451954df16c"
+        }
+      }
+    ],
+    "training": {
+      "episodes": 48,
+      "intakes": 192,
+      "rounds": 1578,
+      "peak_depth": 8,
+      "timeouts": 100,
+      "evictions": 0,
+      "operators": {
+        "idle": 824,
+        "activate": 662,
+        "done": 92
+      },
+      "writes": {
+        "0": 1578
+      },
+      "reads": {},
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 48,
+        "ready": 13,
+        "clipped": 0,
+        "raw": {
+          "min": -0.10812471427011885,
+          "mean": -0.019682014491111705,
+          "max": 0.14268737308463833
+        },
+        "z": {
+          "min": -1.1150940391756101,
+          "mean": -0.4360690761747341,
+          "max": 0.12560977629240896
+        }
+      },
+      "joint": {
+        "min": -0.5575470195878051,
+        "mean": -0.014762755182998811,
+        "max": 0.06280488814620448
+      },
+      "answer": {
+        "available": 48,
+        "missing": 48,
+        "opening_bits": 3.0255350921071376,
+        "closing_bits": 3.0058530776160257
+      }
+    },
+    "evaluation": {
+      "episodes": 48,
+      "intakes": 192,
+      "rounds": 1920,
+      "peak_depth": 1,
+      "timeouts": 192,
+      "evictions": 0,
+      "operators": {
+        "other": 384,
+        "activate": 1536
+      },
+      "writes": {
+        "0": 1920
+      },
+      "reads": {},
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 144,
+        "ready": 144,
+        "clipped": 0,
+        "raw": {
+          "min": 0.0,
+          "mean": 0.0,
+          "max": 0.0
+        },
+        "z": {
+          "min": 0.23821727319366268,
+          "mean": 0.23821727319366268,
+          "max": 0.23821727319366268
+        }
+      },
+      "joint": {
+        "min": 0.11910863659683134,
+        "mean": 0.11910863659683134,
+        "max": 0.11910863659683134
+      },
+      "next": {
+        "available": 144,
+        "missing": 0,
+        "opening_bits": 3.0138057995250302,
+        "closing_bits": 3.0138057995250302
+      }
+    }
+  },
+  "cpu-sentence-legacy": {
+    "achieved_age": 0.0,
+    "storage": "assisted",
+    "valuation": "baseline",
+    "dual_clock": false,
+    "stages": [
+      {
+        "stage": "previous_sentence",
+        "passed": 12,
+        "total": 96,
+        "qualified": false,
+        "per_class": {
+          "ba mi": 0.0,
+          "ba mu": 0.0,
+          "da mi": 1.0,
+          "da mu": 0.0,
+          "ga mi": 0.0,
+          "ga mu": 0.0,
+          "ka mi": 0.0,
+          "ka mu": 0.0
+        },
+        "collapsed": true,
+        "max_predicted_share": 1.0,
+        "operators": {
+          "idle": 384,
+          "activate": 1536
+        },
+        "exercised": [
+          "activate",
+          "look"
+        ],
+        "trials": 48,
+        "sentences": 192,
+        "retention": [],
+        "sha256": {
+          "train": "f3d5b6cb4c1f646a0c278deab5a62c1a2f1644bfd2bc94e770c37f768c244af6",
+          "test": "3343cc70b6c5b7b7b71826ba3669e445e7b613cbf9dadb03bf100451954df16c"
+        }
+      }
+    ],
+    "training": {
+      "episodes": 48,
+      "intakes": 192,
+      "rounds": 1615,
+      "peak_depth": 8,
+      "timeouts": 105,
+      "evictions": 0,
+      "operators": {
+        "idle": 815,
+        "activate": 713,
+        "done": 87
+      },
+      "writes": {
+        "0": 1615
+      },
+      "reads": {},
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 48,
+        "ready": 0,
+        "clipped": 0,
+        "raw": {
+          "min": -0.09436518547851999,
+          "mean": -0.022550913694442624,
+          "max": 0.06430003323051424
+        },
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      },
+      "answer": {
+        "available": 48,
+        "missing": 48,
+        "opening_bits": 3.0255350921071376,
+        "closing_bits": 3.0029841784126954
+      }
+    },
+    "evaluation": {
+      "episodes": 48,
+      "intakes": 192,
+      "rounds": 1920,
+      "peak_depth": 1,
+      "timeouts": 192,
+      "evictions": 0,
+      "operators": {
+        "other": 384,
+        "activate": 1536
+      },
+      "writes": {
+        "0": 1920
+      },
+      "reads": {},
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 144,
+        "ready": 0,
+        "clipped": 0,
+        "raw": {
+          "min": 0.0,
+          "mean": 0.0,
+          "max": 0.0
+        },
+        "z": null
+      },
+      "joint": {
+        "min": 0.0,
+        "mean": 0.0,
+        "max": 0.0
+      },
+      "next": {
+        "available": 144,
+        "missing": 0,
+        "opening_bits": 3.0138057995250302,
+        "closing_bits": 3.0138057995250302
+      }
+    }
+  },
+  "cpu-sentence-plateau": {
+    "achieved_age": 0.0,
+    "storage": "assisted",
+    "valuation": "baseline",
+    "dual_clock": true,
+    "stages": [
+      {
+        "stage": "previous_sentence",
+        "passed": 12,
+        "total": 96,
+        "qualified": false,
+        "per_class": {
+          "ba mi": 0.0,
+          "ba mu": 0.0,
+          "da mi": 1.0,
+          "da mu": 0.0,
+          "ga mi": 0.0,
+          "ga mu": 0.0,
+          "ka mi": 0.0,
+          "ka mu": 0.0
+        },
+        "collapsed": true,
+        "max_predicted_share": 1.0,
+        "operators": {
+          "idle": 384,
+          "activate": 1536
+        },
+        "exercised": [
+          "activate",
+          "look"
+        ],
+        "trials": 144,
+        "sentences": 576,
+        "retention": [],
+        "sha256": {
+          "train": "f3d5b6cb4c1f646a0c278deab5a62c1a2f1644bfd2bc94e770c37f768c244af6",
+          "test": "3343cc70b6c5b7b7b71826ba3669e445e7b613cbf9dadb03bf100451954df16c"
+        }
+      }
+    ],
+    "training": {
+      "episodes": 144,
+      "intakes": 576,
+      "rounds": 3543,
+      "peak_depth": 8,
+      "timeouts": 116,
+      "evictions": 0,
+      "operators": {
+        "idle": 1552,
+        "activate": 1531,
+        "done": 460
+      },
+      "writes": {
+        "0": 3543
+      },
+      "reads": {},
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 432,
+        "ready": 352,
+        "clipped": 13,
+        "raw": {
+          "min": -0.3305656058646738,
+          "mean": -0.007343700956334089,
+          "max": 0.4352344345397552
+        },
+        "z": {
+          "min": -2.0,
+          "mean": -0.03172661640224131,
+          "max": 2.0
+        }
+      },
+      "joint": {
+        "min": -1.0,
+        "mean": -0.009694243900684844,
+        "max": 1.0
+      },
+      "answer": {
+        "available": 240,
+        "missing": 48,
+        "opening_bits": 3.0147475468274716,
+        "closing_bits": 3.0032045473245335
+      },
+      "next": {
+        "available": 192,
+        "missing": 96,
+        "opening_bits": 3.0078029305198153,
+        "closing_bits": 3.005708352746737
+      }
+    },
+    "evaluation": {
+      "episodes": 144,
+      "intakes": 768,
+      "rounds": 8448,
+      "peak_depth": 8,
+      "timeouts": 768,
+      "evictions": 0,
+      "operators": {
+        "other": 2256,
+        "activate": 6192
+      },
+      "writes": {
+        "0": 8448
+      },
+      "reads": {},
+      "U": {
+        "n": 0,
+        "ready": 0,
+        "clipped": 0,
+        "raw": null,
+        "z": null
+      },
+      "I": {
+        "n": 576,
+        "ready": 576,
+        "clipped": 0,
+        "raw": {
+          "min": -0.0022725576359204185,
+          "mean": -0.0006996521878997747,
+          "max": 3.874938564463193e-16
+        },
+        "z": {
+          "min": 0.03501768670950926,
+          "mean": 0.2042044811416538,
+          "max": 0.3315275966620322
+        }
+      },
+      "joint": {
+        "min": 0.01750884335475463,
+        "mean": 0.1021022405708269,
+        "max": 0.1657637983310161
+      },
+      "next": {
+        "available": 576,
+        "missing": 0,
+        "opening_bits": 3.00991821390652,
+        "closing_bits": 3.0092185617186202
+      }
+    }
+  }
+}

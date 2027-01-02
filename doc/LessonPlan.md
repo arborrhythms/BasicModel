@@ -1062,3 +1062,159 @@ same XML. Training errors were 84, 84 and 96 out of 96. The teacher
 stopped after 144 trials and 576 sentences and kept pass 1. Its exam
 score was still 12/96 with the same constant output. More practice under
 this rule did not remove the collapse.
+
+### 4.9 Measurements on the experimental branch
+
+The GPU school comparisons use ArborStudio.local, MPS, bf16 and
+`mlx-native`, batch 48, one fixed training pass and unchanged
+certification criteria. The control and dual-clock chains used the
+same static train and exam XML. Each started with fresh weights.
+Activation and conceptualization precede the first memory lesson, so
+neither chain could use voluntary recall. Trials and sentences include
+rehearsal. A failed extension leaves the earlier certified checkpoint
+intact.
+
+| Delay and stage | Training trials / sentences | Exact | Collapsed | Correct by class | Exercised |
+| --- | --- | --- | --- | --- | --- |
+| Original, baseline 0.54 | 48 / 238 | 48/48 | No | Felix, cat and self each 16/16 | activate, done, look |
+| Original, shadow pilot 0.54 | 48 / 238 | 48/48 | No | Felix, cat and self each 16/16 | activate, done, look |
+| Original, blend 0.54 | 48 / 238 | 48/48 | No | Felix, cat and self each 16/16 | activate, done, look |
+| Original, blend 0.58 | 96 / 406 | 8/48 | Yes | Ciao 8/8, dog and mat each 0/8, silence 0/24 | activate, done, look |
+| Original, 0.54 retention | 0 / 0 | 32/48 | No | cat and self each 16/16, Felix 0/16 | activate, done, look |
+| Dual, blend 0.54 | 48 / 238 | 48/48 | No | Felix, cat and self each 16/16 | activate, done, look |
+| Dual, blend 0.58 | 96 / 406 | 8/48 | No | mat 8/8, Ciao and dog each 0/8, silence 0/24 | activate, done, look |
+| Dual, 0.54 retention | 0 / 0 | 32/48 | No | Felix and self each 16/16, cat 0/16 | activate, done, look |
+
+Both chains certified **0.54**. In the dual run, 644 training intakes
+took 1,968 active rounds with 11 budget closures. All 24 measured UCS
+values were −0.5, so external decision credit stayed at zero.
+Of 304 supported IT measurements, 208 passed warm-up and variation
+checks and 30 were clipped. The 105 supported answer forecasts averaged
+2.716 bits at intake and 2.706 bits after thinking. For 199 supported
+next observations the corresponding losses were 7.785 and 7.780 bits.
+Another 63 answers and 277 next observations lacked support. These small
+prequential differences do not establish a well-calibrated predictive
+model. The separate delay made adjacent evidence available without
+solving the match task or preventing forgetting.
+
+#### Clock and memory checks
+
+The CPU tests inspect the delayed Order 0 evidence and preceding symbolic
+state as they enter each pump, with storage and recall absent from the
+menu. Both serial and packed lanes held the same external predecessor
+through the second sentence. A forced retrieval in a separate two-turn
+test restored the closing symbolic field exactly. Shadow tests paired
+the random stream with the control and compared training choices,
+parameters, exam responses and the subsequent RNG state.
+
+The source checker caught a separate serial exam bug. A closed lane
+advanced its bank clock again on padding while other lanes were active.
+A live-lane mask now guards both the timestamp and closing field.
+The affected automatic retrieval exams were rerun on the trained weights.
+The source audit rejects a duplicate commit, a hit before the write
+or a same-step hit.
+
+On the isolated dual-clock 0.78 exam, the configured model wrote all 48
+cues. Of 1,192 voluntary recall attempts, 504 hit an earlier record and
+688 missed. All 48 conversations retrieved the cue before the probe.
+None retrieved it at the final probe. All responses were `orb`.
+During training, 16 of 48 conversations retrieved the cue at least once
+and eight did so at the probe. This is a test of content matching across
+many observations. The single previous-sentence field alone cannot retain
+the cue through that delay.
+
+#### CPU verification
+
+The combined CPU run included the conditioning, affective transfer,
+decoupled school, clock and packed reconstruction suites with slow and
+large cases enabled at full work. It reported 134 passes and four
+failures without skips. All four also failed in separate runs at the
+preserved pre-implementation commit `efebf564e`. The short CPU
+`cognize` school run failed exact qualification. All three forced
+reconstruction layouts failed the assertion that the root carries one
+of the input word stamps. Packed reconstruction parity remains unverified.
+The added inactive-lane regression and the rest of
+`test/test_biological_clocks.py` passed together (18 tests).
+
+#### Storage and valuation controls
+
+These isolated 0.78 runs used identical XML, 48 training trials and
+478 training sentences per run, 48 exam trials and 552 exam sentences.
+The first three rows hold the original graph delay and baseline
+valuation fixed. The final three rows vary valuation with automatic
+storage and the original delay. A hit refers to a successful
+read. Cue columns count distinct conversations. Automatic source
+identities allow those counts. The compatibility bank supplies a row
+number without the corresponding world identity.
+
+| Storage / decision signal | Training writes | Training hits | Training cue hits anywhere / at probe | Exam hits / attempts | Exam cue hits anywhere / at probe | Ready U / I in training | Exact | Exam operators |
+| --- | ---: | ---: | --- | --- | --- | --- | --- | --- |
+| explicit / baseline | 91 | 278 | unknown | 0 / 0 | unknown | 48 / 52 | 16/48 | activate, done, look |
+| assisted / baseline | 155 | 297 | unknown | 2864 / 2864 | unknown | 48 / 52 | 16/48 | done, look, recall |
+| automatic / baseline | 96 | 107 | 46 / 0 | 0 / 0 | 0 / 0 | 48 / 52 | 16/48 | activate, done, look |
+| automatic / ucs | 133 | 63 | 19 / 3 | 504 / 1192 | 48 / 0 | 48 / 0 | 16/48 | done, look, recall |
+| automatic / it | 150 | 69 | 20 / 6 | 0 / 0 | 0 / 0 | 48 / 0 | 32/48 | activate, done, look |
+| automatic / blend | 123 | 66 | 21 / 8 | 0 / 0 | 0 / 0 | 48 / 0 | 16/48 | activate, done, look |
+
+All six exams failed. Five gave only `orb`, scoring 16/16 for that
+class and 0/16 for each of `arc` and `dot`. The IT-only run gave
+`orb` and `dot` correctly, missed every `arc` and had a largest response
+share of 50%. It did not collapse or exercise recall. Its IT history
+never passed the variance gate, so this difference cannot be attributed
+to learned IT credit. The same limitation applied to the original-delay
+UCS and blend runs. The baseline readiness counts describe the shadow
+measurements only. Five IT outcomes passed the checks in the separate
+dual-clock memory probe.
+
+The assisted run made 2,864 successful exam reads without identifying
+the requested answer reliably. A bank hit alone is weak evidence. In the
+automatic UCS run the corrected source trace verified all 48 cue hits,
+but none at the final probe. Rechecking both affected exam checkpoints
+with padding masked gave identical answer records. Tests did not train
+on exam targets. The comparison has one fresh initialization per
+condition. It is insufficient to establish a causal accuracy improvement.
+
+#### Isolated probes through 1.00
+
+Each row starts fresh with the dual delay, automatic storage policy
+and blend selected. These are independent probes. They cannot advance
+certification or establish retention. The reported collapse check is
+unchanged. With two classes its strict cutoff exceeds the largest
+possible share, so inspect the largest share separately.
+
+| Age and lesson | Trials / sentences | Exact | Qualified | Collapse / largest share | Accuracy by class | Exercised |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0.62 s1_visualize | 48 / 144 | 48/48 | yes | no / 33.3% | bell, flash, rug 100% | activate, look |
+| 0.66 s1_imagine | 48 / 192 | 0/48 | no | yes / 66.7% | silence, glow, shade, stripe 0% | activate, done, look |
+| 0.70 cognize | 48 / 144 | 2/8 | no | yes / 100.0% | Aster, Linden, Sorrel 0%, Beryl 100% | activate, look |
+| 0.75 recognise a form | 48 / 144 | 1/8 | no | yes / 100.0% | silence, Aster, Linden, Sorrel 0%, Beryl 100% | activate, look |
+| 0.78 s1_store_recall | 48 / 478 | 16/48 | no | yes / 100.0% | arc, dot 0%, orb 100% | done, look, recall |
+| 0.82 s1_sign | 48 / 144 | 0/48 | no | no / 100.0% | ring, wave 0% | done, look, sign |
+| 0.86 s1_implies | 48 / 192 | 16/48 | no | yes / 100.0% | hub, pip 0%, rim 100% | look, recall |
+| 0.90 s1_act | 48 / 144 | 48/48 | yes | no / 33.3% | hum, nod, tap 100% | done, implies, look |
+| 0.94 s1_noun | 48 / 192 | 38/48 | no | no / 54.2% | cup, pen 100%, key 37.5% | done, implies, look |
+| 0.98 s1_nothing | 48 / 144 | 0/48 | no | no / 100.0% | false, true 0% | done, implies, look |
+| 1.00 echo | 48 / 96 | 0/19 | no | yes / 100.0% | all 19 signs 0% | done, implies, look |
+
+The two qualifying isolated probes were 0.62 and 0.90. At 0.82 the
+chooser issued 528 sign operations. The constant response persisted.
+At 0.94 it missed ten key trials and did not exercise noun. The 0.90
+qualification follows the existing motor criterion. It gives no evidence
+that the grammar selected an act command.
+
+[Machine-readable results](ClockResults.json) include the corpus hashes,
+operator counts, per-class scores, retention tests and distributions.
+`chain` and `dual` are consecutive school results. The `probe-` entries
+are independent. `memory-final` is the automatic storage baseline.
+The earlier pilot preceded the residency and padding fixes and is
+excluded from the comparison. The CPU controls use `cpu-sentence-` keys.
+
+#### Throughput
+
+The standalone ArborStudio.local speed gate measured 325.00 words/s
+before implementation and 321.14 words/s afterward. The final steady
+window processed 8,859 words in 27.586 seconds across nine bricks, with
+zero program rebuilds, zero MLX rebuilds and zero graphs. It passed the
+300 words/s threshold. This is the standard speed recipe. It does not
+measure the overhead of the opt-in school trace, calibration or dual
+delay during training.
