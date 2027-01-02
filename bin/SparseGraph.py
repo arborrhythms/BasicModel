@@ -415,7 +415,7 @@ def _window_floor():
 
 
 def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix, slot_idx, valid_mask,
-                 capture=False, normalized=False, normalization_bias=False, incoming_bias=None):
+                 capture=False, normalized=False, normalization_bias=False, incoming_bias=None, unused=None):
     if len(stated) != current_weight.size(1):
         # Unbound callers supply the principal rows alone.
         stated = F.pad(stated, (0, 0, 0, 0, 0, 0, 0, len(y)))
@@ -471,7 +471,19 @@ def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix
         return (*result, reference.detach()) if normalized else result
     if not normalized:
         mean = current.flatten(1, 2).mean(1)
-    return selected.to(stated), mean, total.flatten(1, 2).mean(1)
+    result = selected.to(stated), mean, total.flatten(1, 2).mean(1)
+    if unused is None:
+        return result
+    # The symbols' unexplained mass at each reading, without a normalized page.
+    poles = current.float().sum(-1, keepdim=True)
+    left = (poles * unused.float().view(-1, 1, 1, 1)).sum(0, keepdim=True)
+    if normalized and normalization_bias:
+        scale, free = (inv_d, reference.gain) if incoming_bias is not None else (reference, reference)
+    else:
+        scale = reference if normalized else torch.ones_like(left)
+        free = (1. - poles.sum(0, keepdim=True) * scale).clamp_min(0.)
+    left = left * scale + free
+    return (*result, left.clamp_min(_window_floor()))
 
 
 def _stamp(layer, delay):
@@ -550,9 +562,14 @@ class Sigma:
         self.ids = torch.cat((principal.clamp_min(0), rows))
         self.current_weight = self.op.weight.index_select(1, self.ids)
         self.suffix_weight = self.op.weight[:, self.layer._bias_column:]
+        from SigmaPiOperator import mass_at
+        unused = getattr(self.op, 'unknown', None)
+        self.unused = (self.current_weight.new_ones(len(self.ids)) if unused is None
+                       else mass_at(unused, self.ids))
         self.window_gain = products.layer.candidate_gain.detach().clamp(0, 1) if products.candidates else None
 
-    def window(self, store, source, addresses, delay, products, rows, *, pi_core=None, window_core=None, principal_core=None, held=None, incoming_bias=None):
+    def window(self, store, source, addresses, delay, products, rows, *, pi_core=None, window_core=None, principal_core=None, held=None, incoming_bias=None, unexplained=None):
+        # ``unexplained`` receives the reference this Sigma's kinds inherit.
         # The no-grad pump owns a private page. Its addresses are fixed
         # for the weight version, independent of the current seat ordering.
         # Share the aggregate reading across principal and product routes.
@@ -593,6 +610,8 @@ class Sigma:
                 if incoming_bias is not None and incoming_bias.size(2) >= 2:
                     torch._dynamo.maybe_mark_dynamic(incoming_bias, 2)
             extra = {'incoming_bias': incoming_bias} if incoming_bias is not None else {}
+            if unexplained is not None and held is None:
+                extra['unused'] = self.unused
             result = fn(
                 stated, y, self.replace, gain, self.current_weight, self.suffix_weight,
                 suffix, slots.clamp_min(0), valid, capture=held is not None,
@@ -600,6 +619,8 @@ class Sigma:
                 normalization_bias=getattr(products.layer, 'normalization_bias', False),
                 **extra)
             selected, mean, y_mean = result[:3]
+            if unexplained is not None and held is None:
+                unexplained.append(result[3])
             if held is not None:
                 from GraphPump import HeldOrder
                 current, sums = result[3:5]
@@ -610,6 +631,9 @@ class Sigma:
                 # Principal rows replaced by products have already been
                 # zeroed. Scatter the occupied columns once, never cache
                 # a whole occurrence-by-inventory table.
+                if unexplained is not None:
+                    from SigmaPiOperator import unexplained_bias
+                    unexplained.append(unexplained_bias(current, self.unused, prev_gain=reference))
                 lanes = current.new_zeros(self.layer.nInput, *current.shape[1:])
                 lanes.index_add_(0, self.ids, current)
                 lanes[self.layer._bias_column:] = suffix
@@ -630,6 +654,9 @@ class Sigma:
         if products.layer.normalized:
             from SigmaPiOperator import partition
             current = partition(current, (0, -1))
+        if unexplained is not None:
+            from SigmaPiOperator import unassigned_budget, unexplained_bias
+            unexplained.append(unexplained_bias(current, self.unused, prev_gain=unassigned_budget(current)))
         total = _WindowRead.apply(current, suffix, self)
         return self.layer.negation.from_sums(self.select(total, rows, True), nonlinear=self.layer.nonlinear)
 

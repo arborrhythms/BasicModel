@@ -72,23 +72,39 @@ def unused_outgoing_mass(weights):
     return (1. - weights.float().abs().sum(-2)).clamp(0., 1.)
 
 
+def mass_at(unused_mass, columns):
+    """The unused mass of the column each seat presents.
+
+    Activations are kept in seat order, weights in column order. A seat
+    without a column has assigned none of its weight.
+    """
+    if unused_mass is None:
+        return None
+    mass = unused_mass.reshape(-1)
+    valid = (columns >= 0) & (columns < mass.numel())
+    held = mass.index_select(0, columns.clamp(0, mass.numel() - 1).flatten()).view(columns.shape)
+    return torch.where(valid, held, torch.ones_like(held))
+
+
+def unassigned_budget(activations, dims=(0, -1)):
+    """What a unit budget leaves over, where no reference neuron divided it."""
+    return (1. - activations.float().sum(dims, keepdim=True)).clamp_min(0.)
+
+
 def unexplained_bias(activations, unused_mass=None, prev_gain=None, *, dims=(0, -1), eps=MIN_BIAS):
     """Propagated bias mass ``max(eps, g_prev + sum_{j,p} a_{j,p} * u_j)`` in ``float32``.
 
     When the preceding layer is normalized (``sum a + g_prev = 1``) and weights
     are unassigned (``u_j = 1``), the result equals ``1.0`` identically.
+    ``unused_mass`` has one entry per row of ``activations`` (and optionally
+    per batch). :func:`mass_at` reads it from weight columns.
     """
     act = activations.float()
     if unused_mass is None:
         weighted = act
     else:
-        u = unused_mass.float().clamp(0., 1.).reshape(-1)
-        n = act.shape[0]
-        if u.numel() < n:
-            u = F.pad(u, (0, n - u.numel()), value=1.)
-        elif u.numel() > n:
-            u = u[:n]
-        weighted = act * u.view(n, *([1] * (act.ndim - 1)))
+        u = unused_mass.float().clamp(0., 1.)
+        weighted = act * u.view(*u.shape, *([1] * (act.ndim - u.ndim)))
     unexplained = weighted.sum(dims, keepdim=True)
     if prev_gain is not None:
         prev = prev_gain.gain if isinstance(prev_gain, DivisiveState) else prev_gain

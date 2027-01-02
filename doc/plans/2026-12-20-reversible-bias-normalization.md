@@ -43,6 +43,8 @@ $$u_j = \operatorname{clamp}_{[0, 1]}\!\left(1 - \sum_i |W_{ij}|\right), \qquad 
 5. **Exact variable-bias reversal (`DivisiveState(gain, bias)`).** Unlike unit bias, $y / g_{\text{out}} = x / b$, so exact reversal requires carrying $b$ alongside $g_{\text{out}} = b / d$:
    - Linear: $d = b + \sum x$, $y = x / d$, $g_{\text{out}} = b / d$, reverse $x = y / (g_{\text{out}} / b) = b y / g_{\text{out}}$.
    - Exponential: reference enters with logit $\log b$, $Z = b + \sum_{\text{live}} e^x$, $g_{\text{out}} = b / Z$, reverse $x = \log(y / (g_{\text{out}} / b))$.
+6. **Mass follows the column, not the seat.** Activations are packed in seat order and $u_j$ in inventory-column order, so `mass_at` gathers $u$ at the column each seat presents. A seat without a column keeps $u_j = 1$.
+7. **A $\Sigma$ inherits from what it reads.** Its $b_{\text{next}}$ always uses the normalized symbols its $\Pi$ returned and their own gain, at openings as well as at looks that hold a receipt. Where $\Pi$ is only capped (gradient reads and the full inventory route), the gain is the unused part of the unit budget.
 
 ### Opt-out fallback
 
