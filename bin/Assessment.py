@@ -1512,6 +1512,8 @@ GRAPH_EXECUTIONS = frozenset(('conceptualize', 'visualize', 'imagine', 'cognize'
 def stage_operators(stage, storage='assisted'):
     """The declarative cumulative execution menu for an authored age stage."""
     from AgeChart import chart
+    if stage == "previous_sentence":
+        return stage_operators("cognize", storage)
     age = next((age for age, name, _ in chart() if name == stage), None)
     if age is None:
         return ()
@@ -1573,7 +1575,11 @@ def emit_stage_xml(stage, out_dir, *, seed=None, count=16):
     directory = Path(out_dir)
     directory.mkdir(parents=True, exist_ok=True)
     early = early_lessons('train')
-    if stage.startswith('s1_') or stage == 'and and or':
+    if stage == 'previous_sentence':
+        from AgeChart import previous_sentences
+        game_cue = 'One back'
+        splits = {split: previous_sentences(split, count) for split in ('train', 'test')}
+    elif stage.startswith('s1_') or stage == 'and and or':
         from SyntheticMath import system1_examples
         splits = {split: system1_examples(stage, split, seed, count) for split in ('train', 'test')}
     elif stage == 'not':
