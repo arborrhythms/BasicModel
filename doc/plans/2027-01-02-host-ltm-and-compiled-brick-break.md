@@ -16,12 +16,13 @@ Alec, 2027-01-02:
 - On a recall that misses MTM: it waits a brick, and the row "should be pulled
   from LTM into MTM, so that any further recalls() when it is in MTM will
   receive it."
+- On when an answer arrives: the next brick, with the search inside the break.
 
 **Goals**
 
 1. At most 0.1 s of CPU work between bricks, at 16 and at 48 lanes.
 2. LTM in CPU memory, searched there. The GPU holds MTM only.
-3. One compiled GPU step at the break, one upload and one readback.
+3. Compiled GPU work at the break, with one readback and one upload.
 
 **Not goals:** faster rounds inside a brick; the cognition-graph credit
 defects (they need their own change); training on several GPUs (section 8 only
@@ -67,7 +68,7 @@ is included.
 | --- | --- | --- |
 | A | Keep LTM on the GPU and compile its maintenance | No delayed answers. LTM stays limited by GPU memory and is copied to every GPU |
 | B | LTM on the CPU, searched during the brick | No delayed answers, but every miss stalls the GPU |
-| **C** | **LTM on the CPU, misses answered in a later brick** | **The GPU never waits for a search. A miss is answered late** |
+| **C** | **LTM on the CPU, misses answered in the next brick** | **No stall inside a brick. A miss is answered one brick late, and the search counts against the 0.1 s** |
 
 Alec chose C.
 
@@ -111,15 +112,16 @@ the number dropped is reported.
 
 ```text
 brick N          rounds write cues to the request buffer
-break N -> N+1   readback: new ideas, cues, counts
-brick N+1        GPU runs. CPU: add N's ideas to LTM, then search N's cues
-break N+1 -> N+2 upload: the rows found
-brick N+2        recall finds them in MTM
+break N -> N+1   1. GPU: finish the brick (answers, new word forms)
+                 2. readback: new ideas, cues, counts, final text ids
+                 3. CPU: add N's ideas to LTM, then search N's cues
+                    GPU, meanwhile: reset lanes, commit weights
+                 4. upload: the rows found and the next text
+brick N+1        recall finds them in MTM
 ```
 
-**The answer arrives at a fixed brick, never "when ready".** If the search is
-late, the break waits for it and reports the wait. Otherwise results would
-depend on CPU speed.
+**A question from brick N is always answered in N+1.** The break waits for the
+search, so results never depend on CPU speed.
 
 **Search cost**, measured on the CPU at full capacity (16,384 rows x 1,052
 values, random data, best 32 of each):
@@ -133,25 +135,30 @@ This is the product and selection only. It excludes order, place and parent
 rules, and gathering the rows. Uploading 2,048 vectors of that width (8.2 MB)
 took 0.9 ms on Metal.
 
+**If LTM grows.** Search time rises with the number of rows. Should it pass
+20 ms, the search could instead run during brick N+1 and answer in N+2. That
+would change results, so it would be a setting chosen by a person, never an
+automatic switch. It is not built now.
+
 ## 6. Stores
 
-- **LTM** is a CPU store. It alone holds the complete record. A worker thread
-  owns all reads and writes between breaks.
+- **LTM** is a CPU store. It alone holds the complete record. It is read and
+  written only inside the break, so it needs no worker thread or locks.
 - **MTM** is a fixed-size set of GPU buffers. Ideas written in a brick go there
   first. Each row has its durable name, a valid bit, a pinned bit and a
   written-this-brick bit.
 - **Names** are issued on the GPU from the present counter, so a row has one
   name in both stores and the CPU never renames it.
-- **Order of work in the worker:** add brick N's ideas, apply weight and trust
+- **Order of work in the break:** add brick N's ideas, apply weight and trust
   changes, then search. A cue can therefore find an idea from its own brick.
 - **Eviction** is chosen on the GPU and happens only after the row's latest
   values have been read back. An unsaved row cannot be evicted.
 - **The relation table** stays on the GPU. It belongs to the concept allocator
   and rounds read it.
 - **A rejected brick** publishes no ideas, requests or weights, as now.
-- **Checkpoints and sleep** first wait for the worker to finish. A checkpoint
-  also saves pending requests and answers, so a resumed run matches an
-  uninterrupted one.
+- **Checkpoints and sleep** run after the break has finished. By then every
+  request has been answered, so there are none to save. Anything held over from
+  a full buffer (section 7) is saved.
 
 On Apple hardware the CPU and GPU share memory, so this frees little memory
 there. The gain is that Python and the GPU stop waiting for each other. On a
@@ -159,36 +166,41 @@ separate GPU it also frees the 70 MB and removes the capacity limit.
 
 ## 7. The break
 
-One compiled GPU step does the following:
+Two compiled GPU steps, one on each side of the readback (section 5), do the
+following:
 
 | Work | Today (16 lanes, profiled) | Change |
 | --- | ---: | --- |
-| Reconstruction and answers | ~100 ms | Part of the compiled step. Only final text ids are read back |
+| Reconstruction and answers | ~100 ms | Part of the first step. Only final text ids are read back |
 | Admitting new word forms | ~90 ms | Counts and new rows in GPU tables. The CPU receives only newly admitted spellings |
 | Resetting lanes | ~60 ms | One masked reset over all lanes |
 | Listing relation rows | ~40 ms | A fixed-size mask; no list is read back |
-| Committing weights | ~30 ms | Same step; still conditional on the brick's checks |
+| Committing weights | ~30 ms | Part of the second step; still conditional on the brick's checks |
 
 These times overlap and include profiler overhead. They rank the work. They are
 not savings to add up.
 
 **One readback** extends the existing `BreakPacket`: checks, counts, new ideas,
 cues, newly admitted spellings and final text ids.
-**One upload:** the next text, the LTM rows found, and their MTM seats.
+**One upload:** the next text and the LTM rows found. The GPU chooses their MTM
+seats.
 
 All shapes are fixed, so a new number of words or rows does not recompile. If a
 fixed buffer fills, the remainder waits for the next break and is counted. It is
-never dropped silently. Requests are the one exception (section 4).
+never dropped silently. Requests are the one exception (section 4). The upload
+buffer always has room for the best match of each of the 64 requests, so those
+never wait.
 
 **CPU budget**
 
 | CPU work | Budget |
 | --- | ---: |
-| Decode the readback and check it | 20 ms |
-| Prepare the next text | 30 ms |
+| Decode the readback and check it | 15 ms |
+| Add new ideas to LTM and search it | 20 ms |
 | Pack the LTM rows found | 10 ms |
-| Launch GPU work | 20 ms |
-| Reserve | 20 ms |
+| Prepare the next text | 25 ms |
+| Launch GPU work | 15 ms |
+| Reserve | 15 ms |
 | **Total** | **100 ms** |
 
 These are targets, not measurements. Stage 1 tests them.
@@ -208,7 +220,7 @@ Each stage lands alone, with tests that fail first.
    number and size of transfers. No behaviour change.
 2. **Recall rules** R1 to R3, with LTM still on the GPU. This changes learning,
    so the age gate runs here, apart from the speed work.
-3. **Host LTM,** R4 to R6, and the worker.
+3. **Host LTM,** R4 to R6, searched inside the break.
 4. **Compiled break,** one row of section 7 at a time, largest first.
 5. **Enforce the limit** in the speed gate: 0.1 s at 16 and 48 lanes.
 
@@ -217,7 +229,7 @@ Each stage lands alone, with tests that fail first.
 - A cue repeated in one lane returns the same row each time.
 - A row only in LTM is pulled at the stated break, then returned to every lane.
 - It is still there in the first brick that can use it, with MTM full.
-- Slowing the worker changes no result, only the reported wait.
+- Slowing the search changes no result, only the reported break time.
 - A rejected brick leaves LTM, MTM and the requests as they were.
 - Save, resume and continue equals an uninterrupted run.
 - No transfers between bricks beyond the one upload and one readback.
@@ -230,14 +242,10 @@ until LTM passes 2,048 rows, so short runs would pass without using this path.
 rows. `doc/ModelLoop.md`, `doc/OperatorCatalogue.md` and `doc/QueryContracts.md`
 describe recall as a match against nonresident LTM rows.
 
-## 10. Open ruling
+## 10. Rulings
 
-**When is an answer available?** Section 5 searches during brick N+1, so a
-question from brick N is answered in **N+2**. At today's LTM size the search is
-short enough to run inside the break, which would answer in **N+1** and remove
-the overlap between worker and brick. It would use roughly 6 to 17 ms of the
-100 ms limit, and more as LTM grows.
+All by Alec, 2027-01-02.
 
-Recommendation: answer in N+1 now, and keep the worker's interface so the search
-can move to N+2 when it passes 20 ms. That move is a setting, never automatic,
-because it changes results.
+1. LTM is searched on the CPU, and a recall that misses waits a brick.
+2. The row found is pulled into MTM, where later recalls receive it.
+3. The answer arrives in the next brick, N+1, with the search inside the break.
