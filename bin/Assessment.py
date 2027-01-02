@@ -4,6 +4,7 @@ from ReadingIndex import steps as recorded_steps
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import json
+import os
 import re
 import resource
 import sys
@@ -1786,7 +1787,12 @@ def qualify_suites(config_xml, checkpoint, suite_xmls, *, batch_size=None):
                 DebugTrace.configure_round_csv(str(log))
                 inputs = [[{k: v for k, v in turn.items() if k != 'target'}
                            for turn in episode] for episode in episodes]
-                outputs = student.conversations(inputs, batch_size=eval_batch)
+                probe = None
+                if os.getenv('BASICMODEL_PI_DIAGNOSTICS') == '1':
+                    from SigmaPiOperator import ProductReport, multiplier
+                    probe = ProductReport()
+                with multiplier.register_forward_hook(probe) if probe is not None else nullcontext():
+                    outputs = student.conversations(inputs, batch_size=eval_batch)
                 records = []
                 for episode, returned in zip(episodes, outputs, strict=True):
                     for turn, text in zip(episode, returned, strict=True):
@@ -1795,6 +1801,9 @@ def qualify_suites(config_xml, checkpoint, suite_xmls, *, batch_size=None):
                             records.append(dict(expected=expected, returned=text, correct=text == expected))
                 DebugTrace.close_round_csv()
                 reports[name] = _qualify_records(recipe, checkpoint, test_xml, log, records)
+                if probe is not None:
+                    reports[name]['pi'] = probe.summary()
+                    print('[Pi]', name, reports[name]['pi'], flush=True)
                 if torch.backends.mps.is_available():
                     torch.mps.empty_cache()
         finally:

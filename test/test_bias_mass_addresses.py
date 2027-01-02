@@ -14,14 +14,15 @@ CAPS = (5, 4, 4)
 
 
 @pytest.fixture
-def ascent(tmp_path, monkeypatch):
+def ascent(tmp_path, monkeypatch, request):
     """Compose a small field at scattered seats, recording every reference."""
     import SigmaPiOperator
     import util
     from SparseGraph import prepared
     from test_compiled_word_chunk import _tiny_canonical_model
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
-    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32, concept_rows=1024)
+    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32, concept_rows=1024,
+        architecture_overrides={"piProductNormalization": getattr(request, "param", True)})
     owner = model._concept_owner()
     store = owner._concept_allocator.layer(0)
     for pi in store.field_pi:
@@ -82,6 +83,7 @@ def gain_of(state):
     return getattr(state, 'gain', state)
 
 
+@pytest.mark.parametrize("ascent", [False], indirect=True)
 def test_unused_mass_follows_the_column_each_seat_presents(ascent):
     # Percept rows are scattered too. One is padding, which has no weight assigned.
     rows = torch.tensor([20, 4, -1, 9], device=ascent.zero.device)
@@ -167,7 +169,6 @@ def test_product_reference_takes_each_streams_own_mass():
 
 
 def test_opening_sigma_reads_product_normalized_symbols():
-    from SigmaPiOperator import unassigned_budget, unexplained_bias
     from SparseGraph import _window_core
     page, unused = torch.rand(5, 2, 3, 2) * .2, torch.rand(5)
     result = _window_core(page.clone(), page[:0], torch.zeros(0, dtype=torch.long), None, torch.eye(5),
@@ -175,5 +176,46 @@ def test_opening_sigma_reads_product_normalized_symbols():
                           torch.ones(1, 2, dtype=torch.bool), normalized=True, normalization_bias=True,
                           product_norm=True, unused=unused)
     from SigmaPiOperator import multiplier
-    symbols, _ = multiplier(page, dims=(0, -1))
-    torch.testing.assert_close(result[3], unexplained_bias(symbols, unused, prev_gain=unassigned_budget(symbols)))
+    symbols, state = multiplier(page, dims=(0, -1))
+    # Product mass lives in log space, including the vertical reserve.
+    mass = -torch.where(state.active, symbols.log(), 0.)
+    expected = 1. - state.gain.log() + (mass * unused[:, None, None, None]).sum((0, -1), keepdim=True)
+    torch.testing.assert_close(result[3], expected.clamp_min(1e-6))
+
+
+def test_product_flag_binds_bias_and_window_together(ascent):
+    from SigmaPiOperator import ProductState, unexplained_log_bias
+    assert ascent.owner.pi_product_normalization
+    assert all(pi.pi_product_normalization for pi in ascent.store.field_pi)
+    with ascent.unassigned(lambda n: torch.zeros(n)):
+        held = []
+        result = ascent.compose(ascent.zero, held=held)
+        assert len(held) == len(result.pi) == 2
+        for k, (field, bias) in enumerate(result.pi):
+            assert isinstance(held[k].gain, ProductState)
+            source = field[sum(CAPS[:k]):sum(CAPS[:k+1])]
+            expected = unexplained_log_bias(source, source.new_zeros(len(source)), result.scales[k])
+            torch.testing.assert_close(bias, expected)
+            assert (bias > 1.).all()
+
+
+def test_bound_look_retains_previous_sigma_gain(ascent, monkeypatch):
+    """Exercise the public look without supplying an external gains list."""
+    owner = ascent.owner
+    with ascent.unassigned(lambda n: torch.zeros(n)):
+        reference = ascent.compose(ascent.zero, held=[])
+        monkeypatch.setattr(owner, '_active_order_zero_rows', lambda *a: (None, None))
+        monkeypatch.setattr(owner, '_bind_attended_concepts', lambda *a, **kw: (CAPS, reference.inventory, None))
+        monkeypatch.setattr(owner, '_read_percept_rows', lambda *a, **kw: ascent.zero)
+        seen = []
+        original = owner._concept_rung_presence
+
+        def capture(*args, **kwargs):
+            seen.append(kwargs['incoming_bias'])
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(owner, '_concept_rung_presence', capture)
+        owner.bound_content(SimpleNamespace(when=None), held=[])
+        assert len(seen) == 2
+        for k, bias in enumerate(seen):
+            torch.testing.assert_close(bias, gain_of(reference.scales[k]).exp())

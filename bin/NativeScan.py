@@ -101,6 +101,9 @@ def _lower(mx, op, args, kw, dtype, shape):
     if op in ("wff_tail", "bound_tail"):
         from WffKernel import mlx_tail
         return mlx_tail(mx, *args)
+    if op == "product_page":
+        from ProductPage import mlx_product_page
+        return mlx_product_page(mx, *args)
     if op == "bias_pair":
         # Preserve the fp32 gain and reciprocal as distinct outputs. A
         # variable reference cannot be recovered from its normalized gain.

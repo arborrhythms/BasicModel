@@ -118,7 +118,6 @@
     <nOutput>10</nOutput>
     <!-- idempotent: zero out the symbol regularizers so the snap is the
          only operation training touches. -->
-    <l1Lambda>0.0</l1Lambda>
     <commitmentBeta>0.0</commitmentBeta>
     <invertible>true</invertible>
     <nonlinear>false</nonlinear>

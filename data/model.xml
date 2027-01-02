@@ -113,6 +113,7 @@
     <bindingDepth>1</bindingDepth>
     <bindTargetCritic>false</bindTargetCritic>
     <NormalizePercepts>true</NormalizePercepts>
+    <piProductNormalization>true</piProductNormalization>
     <normalizationBias>true</normalizationBias>
     <normalizationUnexplainedMass>true</normalizationUnexplainedMass>
     <NormalizeConcepts>true</NormalizeConcepts>
@@ -856,8 +857,6 @@
          pipeline). Mandatory in the converged modality architecture
          (WholeSpace is a MANDATORY_CODEBOOK_TIER). -->
     <codebook>quantize</codebook>
-    <!-- L1 sparsity penalty on the symbolic activation. -->
-    <l1Lambda>0.01</l1Lambda>
     <commitmentBeta>0.25</commitmentBeta>
     <!-- Enable VQ-VAE-style quantization rather than EMA codebook. -->
     <invertible>false</invertible>

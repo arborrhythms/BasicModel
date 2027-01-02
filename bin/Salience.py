@@ -338,10 +338,20 @@ def descend_orders(owner, concepts, *, charted=False, previous=None, return_dela
             if cached is not None and cached.gain is not None:
                 # Undo the symbol partition after the Sigma inverse and
                 # before absolute Pi requests. Delay and bias are excluded.
-                from SigmaPiOperator import divider
+                from SigmaPiOperator import ProductState, divider
                 gain = cached.gain[:, :, -1:]
-                held_sub = divider.reverse(held_sub, gain)
-                c_vals = divider.reverse(c_vals, gain)
+                if isinstance(gain, ProductState):
+                    # Sigma returns inventory columns in its own order.
+                    # Exact zeros identify inactive symbols after the gather.
+                    gain = ProductState(gain.gain, gain.bias, mask_cols & (held_sub > 0), gain.divisor)
+                    # The inverse is nonlinear. Undo a bounded target, never
+                    # exponentiate a signed edit as though it were evidence.
+                    target = divider.reverse((held_sub + c_vals).clamp(0., 1.), gain)
+                    held_sub = divider.reverse(held_sub, gain)
+                    c_vals = target - held_sub
+                else:
+                    held_sub = divider.reverse(held_sub, gain)
+                    c_vals = divider.reverse(c_vals, gain)
             logs_fn = inverse_logs if compiling else getattr(owner, '_compiled_inverse_logs', inverse_logs)
             # Recreate the two clamped log arguments for backward. The
             # inputs keep their original routes and accumulation order.

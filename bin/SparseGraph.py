@@ -401,6 +401,9 @@ def window_tensors(*args, **kwargs):
     opaque Python leaf would pin the opening tick's gain on replay.
     """
     out = _window_core(*args, **kwargs)
+    if len(out) == 6 and kwargs.get("product_norm"):
+        r = out[5]
+        return (*out[:5], r.gain, r.bias, r.active, r.divisor)
     if len(out) == 6 and kwargs.get('incoming_bias') is not None and kwargs.get('normalization_bias'):
         return (*out[:5], out[5].gain, out[5].bias)
     return out
@@ -414,6 +417,20 @@ def _window_floor():
     return MIN_BIAS
 
 
+def _normalize_product_page(page, bias):
+    from SigmaPiOperator import K, ProductState, multiplier
+    if (not torch.compiler.is_compiling() and not torch.is_grad_enabled()
+            and bias is not None and bias.shape == (1, page.size(1), page.size(2), 1)
+            and K < 2 * len(page) <= 1024 and page.device.type == 'mps'):
+        from BreakPacket import current
+        scan = getattr(current(), 'mlx_scan', None)
+        if getattr(getattr(scan, 'execute', None), 'backend', None) == 'mlx-native':
+            from ProductPage import product_page
+            symbols, gain, divisor = product_page(page, bias.float())
+            return symbols, ProductState(gain, bias, symbols > 0, divisor)
+    return multiplier(page, incoming_bias=bias)
+
+
 def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix, slot_idx, valid_mask,
                  capture=False, normalized=False, normalization_bias=False, incoming_bias=None,
                  product_norm=False, unused=None):
@@ -423,26 +440,16 @@ def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix
     current = write_products(stated, y, replace, gain)
     with torch.autocast(current.device.type, enabled=False):
         if product_norm and normalized:
-            from SigmaPiOperator import multiplier
             b = incoming_bias
             if b is not None and b.size(2) < current.size(2):
                 b = torch.cat((b, b.amax(2, keepdim=True).expand(-1, -1, current.size(2) - b.size(2), -1)), 2)
-            norm_current, reference = multiplier(current.float(), dims=(0, -1), incoming_bias=b)
+            norm_current, reference = _normalize_product_page(current.float(), b)
             projected = paired(current_weight, norm_current)
             mean_src = norm_current[:, :, :-1] if capture else norm_current
             count = current.size(1) * (current.size(2) - int(capture))
             mean = mean_src.sum((1, 2)) / current.new_full((), max(1, count), dtype=torch.float32)
-            current = norm_current.to(current)
+            current = norm_current
             total = projected + paired(suffix_weight, suffix.float())
-            if capture:
-                return (
-                    total.index_select(0, slot_idx) * valid_mask[:, None, None, None],
-                    mean,
-                    y.float().mean((1, 2)).to(y),
-                    current,
-                    total,
-                    reference,
-                )
         else:
             projected = paired(current_weight, current.float())
         if normalized and not product_norm:
@@ -477,18 +484,23 @@ def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix
             mean = ((current.float().flatten(1) @ scale) / divisor_samples).to(current)
         if not (product_norm and normalized):
             total = projected + paired(suffix_weight, suffix.float())
-    selected = total[slot_idx, torch.arange(total.size(1), device=total.device)[None]]
+    if slot_idx.ndim == 1:
+        selected = total.index_select(0, slot_idx)
+    else:
+        selected = total[slot_idx, torch.arange(total.size(1), device=total.device)[None]]
     selected = selected * valid_mask.view(*valid_mask.shape, *([1] * (selected.ndim - valid_mask.ndim)))
     if capture:
         # The final reading is the reduction used by at_rows. It is not
         # another occurrence for the Oja sample or for attention.
         held = current[:, :, -1:]
-        if normalized:
+        # Keep normalized Π values in fp32 for the power inverse. A bf16
+        # value near unity loses the information carried by its log.
+        if normalized and not product_norm:
             if normalization_bias and incoming_bias is not None:
                 held = (held * inv_d[:, :, -1:]).to(held)
             else:
                 held = (held * reference[:, :, -1:]).to(held) if normalization_bias else held / divisor[:, :, -1:]
-        else:
+        elif not normalized:
             mean = current[:, :, :-1].mean((1, 2))
         result = (selected[:, :, :-1].to(stated), mean, total[:, :, :-1].mean((1, 2)),
                   held.contiguous(), total[:, :, -1:].contiguous())
@@ -498,6 +510,9 @@ def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix
     result = selected.to(stated), mean, total.flatten(1, 2).mean(1)
     if unused is None:
         return result
+    if normalized and product_norm:
+        from SigmaPiOperator import sigma_from_product
+        return (*result, sigma_from_product(current, unused))
     # The symbols' unexplained mass at each reading, without a normalized page.
     poles = current.float().sum(-1, keepdim=True)
     left = (poles * unused.float().view(-1, 1, 1, 1)).sum(0, keepdim=True)
@@ -652,16 +667,20 @@ class Sigma:
                 from GraphPump import HeldOrder
                 current, sums = result[3:5]
                 from SigmaPiOperator import divider
-                from SigmaPiOperator import DivisiveState
-                reference = (DivisiveState(*result[5:]) if len(result) == 7 else
+                from SigmaPiOperator import DivisiveState, ProductState
+                reference = (ProductState(*result[5:]) if len(result) == 9 else
+                             DivisiveState(*result[5:]) if len(result) == 7 else
                              result[5] if products.layer.normalized else divider.unity(current))
                 # Principal rows replaced by products have already been
                 # zeroed. Scatter the occupied columns once, never cache
                 # a whole occurrence-by-inventory table.
                 if unexplained is not None:
-                    from SigmaPiOperator import ProductState, unassigned_budget, unexplained_bias
-                    left = unassigned_budget(current) if isinstance(reference, ProductState) else reference
-                    unexplained.append(unexplained_bias(current, self.unused, prev_gain=left))
+                    from SigmaPiOperator import unexplained_bias
+                    if isinstance(reference, ProductState):
+                        from SigmaPiOperator import sigma_from_product
+                        unexplained.append(sigma_from_product(current, self.unused))
+                    else:
+                        unexplained.append(unexplained_bias(current, self.unused, prev_gain=reference))
                 lanes = current.new_zeros(self.layer.nInput, *current.shape[1:])
                 lanes.index_add_(0, self.ids, current)
                 lanes[self.layer._bias_column:] = suffix
@@ -679,12 +698,20 @@ class Sigma:
             dense = torch.lerp(y[n:], padded.index_select(0, self.replace[n:]), gain[:, None, None, None])
             y = torch.cat((y[:n], dense))
         current = torch.cat((padded.index_fill(0, self.replace, 0.)[:-1], y))
-        if products.layer.normalized:
+        product = products.layer.normalized and getattr(products.layer, 'pi_product_normalization', False)
+        if product:
+            from SigmaPiOperator import multiplier
+            current, _ = multiplier(current, incoming_bias=incoming_bias)
+        elif products.layer.normalized:
             from SigmaPiOperator import partition
             current = partition(current, (0, -1))
         if unexplained is not None:
             from SigmaPiOperator import unassigned_budget, unexplained_bias
-            unexplained.append(unexplained_bias(current, self.unused, prev_gain=unassigned_budget(current)))
+            if product:
+                from SigmaPiOperator import sigma_from_product
+                unexplained.append(sigma_from_product(current, self.unused))
+            else:
+                unexplained.append(unexplained_bias(current, self.unused, prev_gain=unassigned_budget(current)))
         total = _WindowRead.apply(current, suffix, self)
         return self.layer.negation.from_sums(self.select(total, rows, True), nonlinear=self.layer.nonlinear)
 

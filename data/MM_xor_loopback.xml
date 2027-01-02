@@ -89,7 +89,6 @@
     <nOutput>8</nOutput>
     <nOutputDim>32</nOutputDim>
 	    <!-- Smoke config: zero out the codebook regularizers. -->
-    <l1Lambda>0.0</l1Lambda>
     <commitmentBeta>0.0</commitmentBeta>
     <nonlinear>false</nonlinear>
   </WholeSpace>

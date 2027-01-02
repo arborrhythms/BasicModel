@@ -95,6 +95,7 @@ sub-elements `<training>` and `<data>` (see below).
 | `conceptPartFloor` | decimal | `0.001` | Drop support below this magnitude when a candidate is promoted; retained definition edges merge by maximum. |
 | `normalizationBias` | boolean | `true` | Include one unit reference in each enabled graph normalization. Both poles share the denominator. The reference neuron holds the remaining probability mass and divides the signal on reverse. |
 | `normalizationUnexplainedMass` | boolean | `true` | Default enabled. Replace the fixed unit reference with the preceding layer's unexplained activation mass `max(1e-6, g_prev + sum(a_j * u_j))` where `u_j = clamp(1 - sum_i |W_ij|, 0, 1)`. Carries `DivisiveState(gain, bias)` for exact reversal. See [reversible bias normalization](plans/2026-12-20-reversible-bias-normalization.md). |
+| `piProductNormalization` | bool | `true` in model.xml | Normalize active field Π outputs by their shared log budget. Requires `NormalizePercepts`. Set false to compare with the additive partition. |
 | `NormalizeConcepts` | bool | `true` | Share unit mass across positive conceptual activations within each order using a masked softmax. Silent seats remain silent. Never change the concept codebook. |
 | `NormalizePercepts` | bool | `true` | Holds the absolute weights on each input's outgoing edges to a total of one (unknown remainder in `op.unknown`) and applies order-boundary normalization across the basic percepts and each symbol order. See [Sigma and Pi layers](Architecture.md#sigma-and-pi-layers). |
 | `debugTrace` | path | none | [Debug hooks](Testing.md#debug-hooks-one-file-of-what-the-model-did): the one file, one JSON line an event, in which the model records what it did. Absent or empty turns them off. A traced graph (`torch.compile`, `torch.export`, an MLX page or scan capture) holds nothing of them. |
@@ -508,7 +509,7 @@ META, taxonomy, or symbol-prototype inventory. See
 | `analysis` | string | `"meronomy"` | Top-down division over the unity view. `meronomy` is the only value a WholeSpace accepts: any other value raises (`byte`, `raw`, `sentence`, `word` and `grammatical` among them), and the spelling `analyse` is not accepted by the schema. |
 | `analyzer`, `lexer` | string | -- | Deprecated spellings of the intake cut: the reader prefers `<analyzer>` and falls back to `<lexer>`, and `<analysis>` supersedes both. An InputSpace-side `<lexer>` is rejected. |
 | `nonlinear` | bool | `true` | Tanh-bound the activation. |
-| `l1Lambda`, `commitmentBeta` | -- | -- | Declared in WholeSpace. |
+| `commitmentBeta` | -- | -- | Declared in WholeSpace. |
 
 WholeSpace owns primitive property memberships and the native analysis
 policy. It allows primitives by max and computes pervasion by min over

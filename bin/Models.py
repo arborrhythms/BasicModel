@@ -7565,6 +7565,7 @@ class BasicModel(BaseModel):
                 if pass_index > 0 and (delta is None or delta < 0.25):
                     break
             self._rehearsed_after_sleep = True
+            return pass_index + 1
         finally:
             self.train(training)
 

@@ -5,8 +5,8 @@
        fusion. Mirrors MM_boolean's DNF stack (NegationLayer + Sigma AND-fold
        + Pi OR-fold) and adds the `Contiguous(S)` rule that fires
        ContiguousLayer before NegationLayer when thought_free is on.
-       The four WholeSpace regularizer knobs (l1Lambda,
-       discontinuityLambda, impenetrableOverlap, impenetrableVariance)
+       The three WholeSpace regularizer knobs (discontinuityLambda,
+       impenetrableOverlap, impenetrableVariance)
        apply regardless of mode. -->
   <architecture>
     <basicFullMatrices>true</basicFullMatrices>

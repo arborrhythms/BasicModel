@@ -310,6 +310,7 @@ def test_rehearse_answers_publishes_once_per_stationary_pass(tmp_path, monkeypat
 
     class StubModel:
         training = True
+        valuation = NS(enabled=False)
         attention = NS(network=NS(cortex=object()))
         _inverse_session = NS(lr=0.001)
         inputSpace = NS(prepInput=lambda values: values)
@@ -365,7 +366,7 @@ def test_rehearse_answers_publishes_once_per_stationary_pass(tmp_path, monkeypat
         _present_episodes = BasicModel._present_episodes
 
     stub = StubModel()
-    BasicModel.rehearse_answers(stub, xml, batch_size=4)
+    assert BasicModel.rehearse_answers(stub, xml, batch_size=4) == 3
     # Maintenance (sleep + sweep) runs BEFORE the first stationary pass.
     assert events[:2] == ['sleep', 'sweep']
     # 2 turns + 3 turns = 5 reads per pass, publish once at the end of each pass,

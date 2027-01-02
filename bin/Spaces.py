@@ -13544,11 +13544,6 @@ class ConceptualSpace(Space):
             ConceptExpectation(int(outputShape[1]), hidden=64, orders=len(self._order_caps()))
             if owns_concepts else None
         )
-        self._sparsity = SparsityRegLayer(
-            l1_lambda=float(getattr(self, "l1_lambda", 0.0) or 0.0),
-            enabled=bool(getattr(self, "codebook", False)),
-        )
-
         # Short-term memory: per-batch REDUCING grammatical workspace of
         # unquantized C-space_role ideas. Capacity is the simultaneous live
         # stack depth (default 8), never the sentence-word limit: licensed
@@ -15300,12 +15295,14 @@ class ConceptualSpace(Space):
         the first optimizer, compiled read or checkpoint load.
         """
         store = self._concept_allocator.layer(0)
+        for pi in getattr(store, 'field_pi', ()):
+            pi.normalization_bias = self.normalization_bias
+            pi.pi_product_normalization = self.pi_product_normalization
         if not self.order_zero.n_candidates or not hasattr(store, 'field_pi'):
             return
         for sigma in (self.order_zero, *store.orders):
             order = sigma.candidate_order
             pi = store.field_pi[order]
-            pi.normalization_bias = self.normalization_bias
             lo, hi = self.order_slice(order)
             count = sigma.n_candidates
             if not count:
@@ -17305,7 +17302,8 @@ class ConceptualSpace(Space):
                         fixed, dense = layer(inputs, stated, separate=True)
                         if pools is not None:
                             pools.append(inputs.detach())
-                    results.append(layer.merge_candidates(fixed, dense, stated))
+                    results.append(layer.merge_candidates(fixed, dense, stated,
+                        incoming_bias=incoming_bias if k + 1 == target_order else None))
                     saved.append((fixed, dense))
                 lo = hi
             result = torch.cat((*results, columns[lo:])), index_range(store.nInput, field.device)
@@ -17541,12 +17539,12 @@ class ConceptualSpace(Space):
                     projection = checkpoint(
                         self._field_pi_columns, store, field, addresses, _get_delayed(),
                         target_order, bands, support, prior=prior, source_range=source_range,
-                        source_seats=source_seats, use_reentrant=False,
+                        incoming_bias=incoming_bias, source_seats=source_seats, use_reentrant=False,
                         preserve_rng_state=False, context_fn=checkpoint_context)
                 else:
                     projection = self._field_pi_columns(
                         store, field, addresses, _get_delayed(), target_order, bands, support,
-                        prior=prior, source_range=source_range, source_seats=source_seats)
+                        prior=prior, source_range=source_range, source_seats=source_seats, incoming_bias=incoming_bias)
                 field_columns, all_cols = projection[:2]
                 if unexplained is not None and target_order is not None:
                     from SigmaPiOperator import unassigned_budget, unexplained_bias
@@ -17554,8 +17552,12 @@ class ConceptualSpace(Space):
                     sigma_op = getattr(getattr(per_order[0][0], '_graph_matrix', None), 'op', None)
                     unused = getattr(sigma_op, 'unknown', None)
                     read = field_columns[lo:hi]
-                    unexplained.append(unexplained_bias(read, None if unused is None else unused[lo:hi],
-                                                        prev_gain=unassigned_budget(read)))
+                    mass = None if unused is None else unused[lo:hi]
+                    if self.pi_product_normalization and store.field_pi[target_order-1].normalized:
+                        from SigmaPiOperator import sigma_from_product
+                        unexplained.append(sigma_from_product(read, mass))
+                    else:
+                        unexplained.append(unexplained_bias(read, mass, prev_gain=unassigned_budget(read)))
                 if ascent is not None:
                     ascent[:] = projection[2]
                 if any(hasattr(s, 'full_start') for s, _ in per_order):
@@ -17817,7 +17819,7 @@ class ConceptualSpace(Space):
             zero = torch.maximum(zero, effector.amax(2, keepdim=True))
         if opening and self.percept_delay:
             previous = zero.new_zeros(self.nVectors, zero.shape[1], 2)
-        knowing, acts, selected = self._compose_at_rows(zero, caps, inventory, packed=True, previous=previous, reading=percepts, held=held,
+        knowing, acts, selected = self._compose_at_rows(zero, caps, inventory, packed=True, previous=previous, reading=percepts, held=held, scales=[],
                                                        retained=retained, prediction=prediction, alpha=alpha, beta=beta, **({} if attachment is None else dict(attachment=attachment)))
         return knowing, binding, zero.detach(), acts, selected
 
@@ -17844,6 +17846,8 @@ class ConceptualSpace(Space):
         use_unexplained = bool(getattr(self, 'normalization_unexplained_mass', False) and norm_bias)
         use_pi_product = bool(getattr(self, 'pi_product_normalization', False))
         if normalize:
+            if use_unexplained and scales is None:
+                scales = []
             b0 = None
             if use_unexplained and reading is not None and getattr(reading, 'gain', None) is not None:
                 oz = self.__dict__.get('_modules', {}).get('order_zero')

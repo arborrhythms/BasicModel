@@ -191,27 +191,29 @@ class ProductState:
     gain: torch.Tensor
     bias: torch.Tensor
     active: torch.Tensor
+    # log(g) rounds to one for small incoming bias. Retain the divisor.
+    divisor: torch.Tensor | None = None
 
     def scale(self):
+        if self.divisor is not None:
+            return self.divisor
         log_b = self.bias.float().clamp_min(1.0 + MIN_BIAS).log()
         log_g = self.gain.float().clamp(1.0, math.e).log()
         return log_b / (1.0 - log_g).clamp_min(MIN_BIAS)
 
     def __getitem__(self, key):
-        return ProductState(self.gain[key], self.bias[key], self.active[key])
+        return ProductState(self.gain[key], self.bias[key], self.active[key], self.scale()[key])
 
     def clone(self):
-        return ProductState(self.gain.clone(), self.bias.clone(), self.active.clone())
+        return ProductState(self.gain.clone(), self.bias.clone(), self.active.clone(), self.scale().clone())
 
     def detach(self):
-        return ProductState(self.gain.detach(), self.bias.detach(), self.active.detach())
+        return ProductState(self.gain.detach(), self.bias.detach(), self.active.detach(), self.scale().detach())
 
     def to(self, *args, **kwargs):
-        return ProductState(
-            self.gain.to(*args, **kwargs),
-            self.bias.to(*args, **kwargs),
-            self.active.to(device=kwargs.get('device', args[0] if args and not isinstance(args[0], torch.dtype) else self.active.device)),
-        )
+        gain = self.gain.to(*args, **kwargs)
+        return ProductState(gain, self.bias.to(*args, **kwargs),
+                            self.active.to(device=gain.device), self.scale().to(device=gain.device))
 
     @property
     def shape(self):
@@ -240,7 +242,7 @@ def rms_support_mask(evidence, dims=(0, -1), *, k=K):
     noise are excluded without an arbitrary constant cutoff. When the
     competition width ``N <= k``, returns exact ``evidence > finfo.tiny``.
     """
-    mag = evidence.float().abs()
+    mag = evidence.float().clamp_min(0.)
     tiny = torch.finfo(torch.float32).tiny
     norm_dims = tuple(sorted({d % mag.ndim for d in dims}))
     other_dims = tuple(d for d in range(mag.ndim) if d not in norm_dims)
@@ -257,12 +259,24 @@ def rms_support_mask(evidence, dims=(0, -1), *, k=K):
     if n <= width:
         floor = flat.new_zeros((*batch_shape, 1))
     else:
-        top = flat.topk(width, dim=-1).values
-        tail_sq = (flat.square().sum(-1, keepdim=True) - top.square().sum(-1, keepdim=True)).clamp_min(0.)
+        # Direct summation avoids cancellation when a few strong readings
+        # dominate a nonzero background.
+        top = flat.topk(width, dim=-1).indices
+        tail_sq = flat.scatter(-1, top, 0.).square().sum(-1, keepdim=True)
         tail_rms = (tail_sq / max(1, n - width)).sqrt()
         floor = 1.25 * math.sqrt(2. * math.log(max(2, n))) * tail_rms
     keep = (flat > floor) & (flat > tiny)
     return keep.reshape(*batch_shape, *comp_shape).permute(inv_perm)
+
+
+def sigma_from_product(symbols, unused):
+    """Subtract assigned log mass from unity, including the vertical reserve."""
+    if unused is None:
+        return torch.ones_like(symbols.float().sum((0, -1), keepdim=True))
+    assigned = 1. - unused.float().clamp(0., 1.)
+    log_a = torch.where(symbols > 0, symbols.float().clamp_min(torch.finfo(torch.float32).tiny).log(), 0.)
+    spent = (log_a * assigned.view(-1, 1, 1, 1)).sum((0, -1), keepdim=True)
+    return (1. + spent).clamp(MIN_BIAS, 1.)
 
 
 def unexplained_log_bias(activations, unused_mass=None, prev_state=None, *, dims=(0, -1), active=None, eps=MIN_BIAS):
@@ -314,20 +328,20 @@ class MultiplyingNeuron(nn.Module):
         if not enabled:
             ones = torch.ones_like(DividingNeuron.unity(evidence, dims))
             active = evidence > torch.finfo(torch.float32).tiny
-            return evidence, ProductState(ones, ones, active)
+            return evidence, ProductState(ones, ones, active, ones)
         work = torch.float64 if evidence.dtype == torch.float64 else torch.float32
         tiny = torch.finfo(work).tiny
         active = rms_support_mask(evidence, dims=dims, k=k)
-        ev = evidence.to(work)
+        ev = evidence.to(work).clamp(0., 1.)
         if incoming_bias is None:
             log_b = torch.ones_like(DividingNeuron.unity(ev, dims), dtype=work)
         else:
-            log_b = incoming_bias.to(work).clamp(1.0 + MIN_BIAS, math.e).log()
+            log_b = incoming_bias.to(work).clamp(1., math.e).log().clamp_min(MIN_BIAS)
         neg_log = torch.where(active, -ev.clamp_min(tiny).log(), ev.new_zeros(()))
         d_pi = (log_b + neg_log.sum(dims, keepdim=True)).clamp_min(MIN_BIAS)
         normalized = torch.where(active, (-neg_log / d_pi).exp(), ev.new_zeros(()))
         g_pi = (1.0 - log_b / d_pi).exp()
-        return normalized.to(evidence), ProductState(g_pi, log_b.exp(), active)
+        return normalized, ProductState(g_pi, log_b.exp(), active, d_pi)
 
     @staticmethod
     def reverse(signal, state):
@@ -335,9 +349,7 @@ class MultiplyingNeuron(nn.Module):
             return DividingNeuron.reverse(signal, state)
         work = torch.float64 if signal.dtype == torch.float64 else torch.float32
         tiny = torch.finfo(work).tiny
-        log_b = state.bias.to(work).clamp_min(1.0 + MIN_BIAS).log()
-        log_g = state.gain.to(work).clamp(1.0, math.e).log()
-        d_pi = log_b / (1.0 - log_g).clamp_min(MIN_BIAS)
+        d_pi = state.scale().to(work)
         restored = torch.where(state.active, signal.to(work).clamp_min(tiny).pow(d_pi), signal.to(work).new_zeros(()))
         return restored.to(signal)
 
@@ -1280,3 +1292,35 @@ def counted_scan(page, banks, advance, initial, count, session, *, standalone, s
     for bank, mass in zip(banks, final.unbind(), strict=True):
         bank.sample_mass = mass.float()
     return result[:-1]
+
+
+def product_metrics(symbols, state, dims=(0, -1)):
+    """Tensor diagnostics for one Pi page, including empty competitions."""
+    log_a = torch.where(state.active, symbols.float().log(), 0.)
+    residual = (log_a.sum(dims, keepdim=True) + state.gain.float().log()).abs()
+    return torch.stack((state.active.float().mean(), (symbols == 0).float().mean(), residual.max()))
+
+
+class ProductReport:
+    """Aggregate eager exam readings with a single host read per suite."""
+    def __init__(self):
+        self.pages = []
+        self.size = 0
+
+    def __call__(self, module, inputs, result):
+        symbols, state = result
+        if symbols.numel():
+            with torch.no_grad():
+                active, zero, residual = product_metrics(symbols, state).unbind()
+                count = symbols.numel()
+                positive = (inputs[0] > 0).float().sum()
+                self.pages.append(torch.stack((active * count, zero * count, positive, residual)))
+                self.size += count
+
+    def summary(self):
+        if not self.size:
+            return dict(pages=0)
+        stats = torch.stack(self.pages)
+        a, z, p, residual = torch.cat((stats[:, :3].sum(0) / self.size, stats[:, 3].amax().view(1))).tolist()
+        return dict(pages=len(self.pages), entries=self.size, positive_in=p,
+                    active_fraction=a, zero_rate=z, max_log_residual=residual)

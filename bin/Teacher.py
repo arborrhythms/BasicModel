@@ -381,8 +381,7 @@ class Teacher:
                     for _ in range(epochs):
                         student.runEpoch(optimizer=optimizer, batchSize=batch_size, split='train')
                     rehearse = getattr(student, 'rehearse_answers', None)
-                    if rehearse is not None:
-                        rehearse(training_xml, batch_size=batch_size)
+                    passes = (rehearse(training_xml, batch_size=batch_size) or 0) if rehearse is not None else 0
                     checkpoint = stage_dir/'checkpoint.ckpt'
                     student.save_weights(str(checkpoint))
                     suites = {stage: datasets['test']}
@@ -400,10 +399,13 @@ class Teacher:
                     qualification = qualifications[stage]
                     train_eps = ET.parse(training_xml).getroot().findall('conversation')
                     trials = epochs * len(train_eps)
-                    sentences = epochs * sum(len(ep.findall('turn')) for ep in train_eps)
+                    turns = sum(len(ep.findall('turn')) for ep in train_eps)
+                    sentences = epochs * turns
                     history.append(dict(stage=stage, age=age_of.get(stage), config=str(stage_config),
                                         train=str(datasets['train']), test=str(datasets['test']),
                                         trials=trials, sentences=sentences,
+                                        rehearsal_trials=passes * len(train_eps),
+                                        rehearsal_sentences=passes * turns,
                                         **qualification))
                     # Re-certify earlier held-out sets against the latest checkpoint;
                     # rehearsal is not evidence that an earlier skill was retained.

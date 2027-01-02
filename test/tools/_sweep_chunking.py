@@ -70,14 +70,11 @@ if _ps_cb:
 _ws_cb = os.environ.get("SWEEP_SS_CB")
 if _ws_cb:
     base = base.replace("<codebook>quantize</codebook>", f"<codebook>{_ws_cb}</codebook>")
-# SS commitmentBeta / l1Lambda overrides (insert into the WholeSpace block).
+# SS commitmentBeta override (insert into the WholeSpace block).
 _ins = ""
 _ssc = os.environ.get("SWEEP_SS_COMMIT")
 if _ssc is not None:
     _ins += f"    <commitmentBeta>{_ssc}</commitmentBeta>\n"
-_ssl = os.environ.get("SWEEP_SS_L1")
-if _ssl is not None:
-    _ins += f"    <l1Lambda>{_ssl}</l1Lambda>\n"
 if _ins:
     base = base.replace("  </WholeSpace>", _ins + "  </WholeSpace>")
 

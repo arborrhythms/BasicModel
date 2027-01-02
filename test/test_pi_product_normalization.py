@@ -126,3 +126,38 @@ def test_sparse_graph_window_core_with_product_norm_leaves_bias_column_untouched
     log_prod = torch.where(reference.active, norm_current.float().clamp_min(1e-30).log(), torch.zeros_like(norm_current)).sum((0, -1), keepdim=True)
     torch.testing.assert_close((log_prod + reference.gain.float().log()).exp(),
                                torch.ones_like(reference.gain), atol=1e-5, rtol=1e-5)
+
+
+@pytest.mark.parametrize('dtype', [torch.float32, torch.bfloat16])
+def test_product_empty_and_small_bias_do_not_lose_divisor(dtype):
+    from SigmaPiOperator import product_metrics
+    page = torch.full((64, 2, 1, 2), 1e-4, dtype=dtype)
+    page[:, 0] = 0
+    page[:3, 1, 0, 0] = torch.tensor([.75, .5, .25], dtype=dtype)
+    y, state = multiplier(page, incoming_bias=torch.ones(1, 2, 1, 1))
+    active, zero, residual = product_metrics(y, state)
+    assert active == 3 / page.numel() and zero == 1 - active
+    assert residual < 1e-5 and torch.equal(y > 0, state.active)
+    assert state.gain[0, 0].item() == 1.
+    torch.testing.assert_close(DividingNeuron.reverse(y, state),
+                               torch.where(state.active, page.float(), 0.), atol=1e-5, rtol=1e-5)
+
+
+def test_bf16_capture_keeps_reversible_aggregate_and_excludes_it_from_samples():
+    from SparseGraph import window_tensors
+    page = torch.zeros(6, 2, 3, 2, dtype=torch.bfloat16)
+    page[0, :, 0, 0] = .25
+    page[2, :, 1, 1] = .75
+    page[:, :, 2] = page.amax(2)
+    slots = torch.arange(6)[:, None].expand(-1, 2)
+    suffix = torch.ones(1, 2, 1, 2)
+    result = window_tensors(page.clone(), page[:0], torch.empty(0, dtype=torch.long), None,
+                            torch.eye(6), torch.zeros(6, 1), suffix, slots, slots >= 0,
+                            normalized=True, product_norm=True, normalization_bias=True,
+                            incoming_bias=torch.ones(1, 2, 2, 1), capture=True)
+    selected, mean, _, held, _, *receipt = result
+    state = ProductState(*receipt)
+    assert selected.shape == (6, 2, 2, 2)
+    assert state.active.shape == page.shape
+    torch.testing.assert_close(mean, multiplier(page[:, :, :2], incoming_bias=torch.ones(1, 2, 2, 1))[0].mean((1, 2)))
+    torch.testing.assert_close(DividingNeuron.reverse(held, state[:, :, -1:]), page[:, :, -1:].float())

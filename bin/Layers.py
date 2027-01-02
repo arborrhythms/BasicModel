@@ -9541,9 +9541,12 @@ class OrderFieldPi(Layer):
             return symbols, dense
         return self.merge_candidates(symbols, dense, stated), None
 
-    def merge_candidates(self, symbols, dense, stated):
+    def merge_candidates(self, symbols, dense, stated, *, incoming_bias=None):
+        product = self.normalized and getattr(self, 'pi_product_normalization', False)
+        if product:
+            from SigmaPiOperator import multiplier
         if dense is None or not hasattr(self, 'full_start'):
-            return symbols
+            return multiplier(symbols, incoming_bias=incoming_bias)[0] if product else symbols
         ids = self.candidate_indices() + self.full_start
         # A repeated paired witness specializes the full-field product
         # toward the principal symbol of its seat.
@@ -9554,6 +9557,8 @@ class OrderFieldPi(Layer):
         dense = dense.to(symbols)
         dense = (dense + gain.reshape(-1, *([1] * (dense.ndim - 1))) * (stated.index_select(0, ids) - dense)).to(symbols)
         merged = symbols.index_copy(0, ids, dense)
+        if product:
+            return multiplier(merged, incoming_bias=incoming_bias)[0]
         if self.normalized:
             from SigmaPiOperator import partition
             return partition(merged, (0, -1))
@@ -12346,9 +12351,8 @@ class LoweringLayer(Layer):
 class SparsityRegLayer(Layer):
     """Soft-threshold L1 proximal operator.
 
-    Shared by PartSpace, ConceptualSpace, and WholeSpace so a
-    single sparsity implementation is reused across space_roles. Extracted from
-    ``WholeSpace.l1_proximal``.
+    Used on perceptual vectors. Symbol support is selected by the
+    multiplicative normalization circuit in SigmaPiOperator.
 
     Acts as identity when disabled or when ``l1_lambda <= 0``. Otherwise
     applies ``sign(x) * max(|x| - l1_lambda, 0)``, which zeros activations
@@ -12379,8 +12383,7 @@ class SparsityRegLayer(Layer):
 class SmoothingRegLayer(Layer):
     """Total-variation penalty on consecutive concepts of a symbol vector.
 
-    Complements ``SparsityRegLayer`` by pressuring the symbol vector toward
-    a piecewise-flat profile in addition to an L1 sparsity norm. Penalises
+    Encourages a piecewise-flat profile independently of sparsity. Penalises
     ``|S[..., k+1] - S[..., k]|`` and returns a scalar.
 
     In bivector mode (even last dim) the operand is reshaped to

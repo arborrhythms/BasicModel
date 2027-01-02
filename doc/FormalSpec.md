@@ -417,7 +417,7 @@ Two distinct exponent limits apply to $\Pi$:
 - **Dense `SigmaPi4Layer`:** Each product row obeys $\sum_j |w_{ij}| \le 1$ (a bounded geometric mean).
 - **Conceptual graph `SparseGraph`:** Each *source* column obeys $\sum_i |w_{ij}| + u_j = 1$, matching $\Sigma$ (a product row's own exponents may sum to more than $1$).
 
-**Decoupled dual normalization (`Σ` additive vs. `Π` multiplicative).** Both reference outputs ($g_\Sigma, g_\Pi$) remain **decoupled** from the weight-matrix bias column (`_bias_column`), traveling strictly between normalization boundaries. On $\Pi$, exact product-to-unity is implemented behind the opt-in flag `architecture.piProductNormalization` (default `false`) via `MultiplyingNeuron` / `ProductState` in [`SigmaPiOperator.py`](../bin/SigmaPiOperator.py), restricting the product to the sparse active support $A$ selected by the parameter-free universal Donoho–Johnstone `tail_rms` floor ($1.25\sqrt{2\ln N}\cdot\mathrm{rms}_{\text{tail}}$, matching `SparseGraph.narrow_pool` with exact $y > 0$ fallback when $N \le K$, avoiding arbitrary constants like `0.01`):
+**Decoupled dual normalization (`Σ` additive vs. `Π` multiplicative).** Both reference outputs ($g_\Sigma, g_\Pi$) remain **decoupled** from the weight-matrix bias column (`_bias_column`), traveling strictly between normalization boundaries. On $\Pi$, exact product-to-unity is implemented on normalized field orders with `architecture.piProductNormalization` (enabled in `data/model.xml`, set to `false` for the additive comparison) via `MultiplyingNeuron` / `ProductState` in [`SigmaPiOperator.py`](../bin/SigmaPiOperator.py), restricting the product to the sparse active support $A$ selected by the parameter-free universal Donoho–Johnstone `tail_rms` floor ($1.25\sqrt{2\ln N}\cdot\mathrm{rms}_{\text{tail}}$, matching `SparseGraph.narrow_pool` with exact $y > 0$ fallback when $N \le K$, avoiding arbitrary constants like `0.01`):
 
 | | **$\Sigma$ (Additive, identity $= 0$)** | **$\Pi$ (Multiplicative, identity $= 1$)** |
 | --- | --- | --- |
@@ -432,6 +432,24 @@ Two distinct exponent limits apply to $\Pi$:
 - **Additive identity (`0`) on weights and exponents:** On $\Sigma$ weights and $\Pi$ exponents, `0` means disconnected ($x^0 = 1$).
 - **Multiplicative identity (`1`) on $\Pi$ factors, continuous `[0, 1]` activations:** Each $\Pi$ input and output lives continuously in $[0, 1]$ so inactive seats fade smoothly to `0`, while `MultiplyingNeuron` excludes zeros/noise via `rms_support_mask` so $g_\Pi \in [1, e]$ stays strictly bounded and reversible.
 - **Exact $u_j$ conservation:** When $u_j = 1$ after a `ProductState`, $\log B_{\Pi,\text{next}} = 1 \implies B_{\Pi,\text{next}} = e$ identically, mirroring $b_{\Sigma,\text{next}} = 1$ in $\Sigma$.
+
+At the Π-to-Σ boundary the unit budget is measured in log space.
+The additive reference is $1 - \sum_A (1-u_j)(-\log a_j^p)$, floored
+at the positive bias minimum. Empty support passes one. Each look keeps
+the preceding Σ gain and uses the inventory column of each occupied seat.
+Neither reference writes a concept or a delayed column.
+
+`ProductState` retains $d_\Pi$ in fp32 because a rounded $g_\Pi$ can
+equal $e$ even for finite $d_\Pi$. The inverse recovers active evidence
+before rounding to the destination precision. Inactive evidence is discarded.
+For a signed edit, invert the bounded target and the current value separately
+before subtracting them.
+
+The support mask replaces the symbol activation L1 threshold (`l1Lambda`).
+Perceptual thresholds and total variation across adjacent concepts have
+different domains or objectives. Receptive weight penalties, drift from
+initial basic entries, lift/lower gate penalties, candidate edge shrinkage
+and exponent mass limits constrain parameters or connectivity.
 
 #### 3.3.4 SVD Weights
 

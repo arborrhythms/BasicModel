@@ -1480,7 +1480,6 @@
            -> last). New configs should use architecture-level <sigmaPi> instead. -->
       <xs:element name="butterfly" type="xs:boolean" minOccurs="0"/>
       <xs:element name="codebook" type="codebookModeEnum" minOccurs="0"/>
-      <xs:element name="l1Lambda" type="xs:decimal" minOccurs="0"/>
       <xs:element name="discontinuityLambda" type="xs:decimal" minOccurs="0"/>
       <xs:element name="commitmentBeta" type="nonNegativeFloat" minOccurs="0"/>
       <!-- VQ-VAE EMA decay (``VectorQuantize.decay``).  Higher = slower
