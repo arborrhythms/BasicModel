@@ -47,10 +47,12 @@ uncollapsed coexistence).
 3. **One operator and one behavioral step at a time.**
    Below explicit rule comprehension (age `>= 2.0`), introduce **at most one
    operator per stage** and reward **one behavioral step** at a time.
-   Multi-operator chains (such as `store` + `recall`) are deferred until either
-   (a) [Affective Transfer](plans/2027-01-01-affective-transfer.md) enables
-   backward reward chaining along remembered cost, or (b) the student
-   comprehends explicit rules.
+   In the Animus Conditioning Battery, `store()` is **automatic** so delayed
+   retention only needs `activate()` or `recall()`, bootstrapped by
+   [Affective Transfer](plans/2027-01-01-affective-transfer.md) (downweighted
+   joyful-memory recall, `RECALL_UCS_SCALE = 0.5`). `remember`/`forget` join
+   Animus once enabled. Multi-step explicit chains await either affective
+   backward chaining or explicit rule comprehension.
 
 4. **Prevent cheat codes and zeroth-order shortcuts.**
    A student that repeats a single winning token (e.g., always emitting `"self"`)
@@ -89,7 +91,7 @@ Legend:
 - **Trans:** Symbolic grounding transition (`1.50–1.95`), bridging grounded signs to compositional words.
 - **S2:** System 2, explicit `Statement / Question / Answer`, compositional grammar, Piagetian & quantitative reasoning.
 
-> **Note on `s1_store_recall`:** Moved from `0.58` to **`0.78`** in `age-chart.json` and `operator-ages.json` (after `0.70` object permanence and `0.75 recognise a form`), with a neutral `anchor` probe (`3a0bf5ceb7`) and disjoint cast `orb`/`arc`/`dot`. Full chaining awaits [Affective Transfer](plans/2027-01-01-affective-transfer.md).
+> **Note on Animus memory (`store`/`recall`/`activate`):** Automatic `store()` + `recall()` and `activate()` now begin in the **Animus Conditioning Battery** (`0.00–0.50`) via simple "keep something in mind" trials (requiring either `activate()` or `recall()`; `remember`/`forget` join here when enabled). Later gates at `0.54 s1_activate` and `0.78 s1_store_recall` (moved from `0.58`, with neutral `anchor` probe `3a0bf5ceb7` and disjoint cast `orb`/`arc`/`dot`) test explicit sign emission after dropping initial stimulus reward. See [Affective Transfer](plans/2027-01-01-affective-transfer.md).
 
 ### 2.1 Animus Conditioning Battery (No Age Gate, `0.00–0.50`)
 
@@ -98,13 +100,14 @@ Legend:
 | `0.00` | `AnimusConditioning` (`habituation`, `sensitization`) | `look`, `act`, `done` | Single-order battery across disjoint `intensity` and `text` modalities; repeated/intense stimuli. | **Habituation:** `text='bell'` × N → response decreases<br>**Sensitization:** `scene=[px@250]` → `text='bell'` → response increases |
 | `0.00` | Classical (`acquisition`, `extinction`, `generalization`, `discrimination`, `second-order`, `blocking`, `overshadowing`, `inhibition`, `patterning`) | `look`, `act`, `done` | CS/US pairing with held-out shifted forms (capitalized word / +1 col, +1 level intensity). | **Acquisition:** `text='bell'` → `scene=[px@250]` (US)<br>**Probe:** `text='Bell'` (shifted CS) → conditioned response<br>**2nd-order:** `text='lamp'` → US; `text='bell'` → `text='lamp'`; probe `text='bell'` → CR |
 | `0.00` | Operant (`positive`, `omission`, `shaping`, `control`, `chain`, `operant-extinction`, `FR-1`, `FR-k`, `FI-k`, `VR`, `VI`) & Arenas (`approach`, `beacon`, `switch`, `steps`) | `look`, `act`, `done` | Spatial lever/pellet strokes; varied target locations to block fixed-direction cheats. | **Operant:** `text='bell', scene=[lever]` → motor stroke (`act`) → reward (`cost < 0`)<br>**Arena:** `scene={agent:(x,y)@255, pellet:(px,py)@170}` → step strokes → `agent == pellet` (`cost < 0`) |
+| `0.00` | Memory / Keep-in-Mind (`delayed-cue`, `joyful-recall`) | `activate`, `recall` *(with `store()` automatic; `remember`/`forget` when enabled)* | Delayed cue retention ("keep something in mind" across silent/distractor steps, requiring either `activate()` or `recall()`). Automatic `store()` + downweighted joyful-memory `recall()` (`RECALL_UCS_SCALE = 0.5`) bootstraps retention before dropping stimulus reward for output reward. | **ctx[0]:** `text='bell', scene=[px@224], valence=+1.0` *(auto-stored)*<br>**ctx[1–k]:** silent/distractor turns (`text=''`, `valence=0.0`)<br>**in:** neutral probe (`valence=0.0`) → keeps `'bell'` in mind (`activate`/`recall`) → conditioned response / `'bell'` |
 
 ### 2.2 System 1 — Pre-Consolidation (`0.54–0.98`, Sleep Consolidation OFF)
 
 | Age | Stage / Game | Operator(s) Introduced | Test & Game Format (Anti-Cheat / Stimulus Isolation) | Example Trial (Input → Output) |
 | :--- | :--- | :--- | :--- | :--- |
 | `0.54` | `s1_activate` | `activate` | Disjoint spatial halves (`x ∈ [0,15]` train, `[16,31]` test), delay `0–4` distractors, cast `Felix`/`self`/`cat`. | **ctx[0]:** `text='Felix', scene=[[2,7,0,224],[3,7,0,224]]`<br>**in:** `text='', scene=[[2,7,0,224],[3,7,0,224]]` → **`'Felix'`** |
-| `0.58` | `s1_conceptualize` | `conceptualize` | Translation invariance: Turn 0 `(sign, form at (u,y))`, Turn 1 `(shifted form at (u+1,y+1))` → sign. Disjoint cast `Ciao`/`dog`/`mat`. | **ctx[0]:** `text='Ciao', scene=[[3,10,0,192],[3,11,0,192]]`<br>**in:** `text='', scene=[[4,11,0,192],[4,12,0,192]]` → **`'Ciao'`** |
+| `0.58` | `s1_conceptualize` | `conceptualize` | Translation invariance with balanced shifted mismatch foils: Turn 0 `(sign, form at (u,y))`, Turn 1 either matching shifted form (`valence=+1.0` → sign) or different shifted form (`valence=-1.0` → `''`). Disjoint cast `Ciao`/`dog`/`mat`. | **Match — ctx[0]:** `text='Ciao', scene=[[3,10,0,192],[3,11,0,192]]`; **in:** `text='', scene=[[4,11,0,192],[4,12,0,192]], valence=+1.0` → **`'Ciao'`**<br>**Foil — ctx[0]:** `text='Ciao', scene=[[3,10,0,192],[3,11,0,192]]`; **in:** `text='', scene=[[4,11,0,128],…(dog)], valence=-1.0` → **`''`** |
 | `0.62` | `s1_visualize` | `visualize` | Cross-modal sign → sensory recall game, disjoint cast `rug`/`bell`/`flash`. | **ctx[0]:** `text='rug', scene=[[0,26,0,96],[0,27,0,96],[0,28,0,96]]`<br>**in:** `text='rug'` → **`'rug'`** |
 | `0.66` | `s1_imagine` | `imagine` | Absent-region query: Turn 0 whole region (`p\|q` or `p`), Turn 1 cue `p`, Probe `q` → sign iff `q ∈ whole`. Disjoint cast `glow`/`stripe`/`shade`. | **ctx[0]:** `text='glow', scene=4px [[11,15,0,208],…]`<br>**ctx[1]:** `text='', scene=[[11,15,0,255]]`<br>**in:** `text='', scene=[[12,15,0,255]]` → **`''`** |
 | `0.70` | `one word` | `cognize` | Object permanence: unseen reserved cast (`Aster` vs `Ash` train) with non-grammatical cue signs `["?", "!"]`. | **ctx[0]:** `'Aster'`<br>**in:** `'?'` → **`'Aster'`** *(also `'!'` → `'Aster'`)* |

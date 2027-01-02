@@ -36,8 +36,13 @@ def recipe(source, directory, batch=1):
         block.find(tag).text = 'true'
     # One lane for each animal presented together.
     arch.find('training/batchSize').text = str(int(batch))
+    # Automatic store() keeps delayed retention single-step (activate or recall).
+    surprise = arch.find('surpriseRememberThreshold')
+    if surprise is None:
+        surprise = ET.SubElement(arch, 'surpriseRememberThreshold')
+    surprise.text = '0.0'
     language = xml.find('SymbolSpace/language')
-    ET.SubElement(language, 'rulesAvailable').text = 'look act done'
+    ET.SubElement(language, 'rulesAvailable').text = 'look act done activate recall'
     directory.mkdir(parents=True, exist_ok=True)
     path = directory/'conditioning.xml'
     xml.write(path)
@@ -53,7 +58,10 @@ CLASSICAL = ('acquisition', 'extinction', 'generalization', 'discrimination', 's
 # A path shaped a unit step at a time: one step to the pellet, and once
 # that meets its criterion two, and so on.
 PATHS = ('steps',)
-SUITES = (('habituation', 'sensitization'), CLASSICAL, OPERANT, ARENAS, PATHS)
+# Delayed retention ("keep something in mind"): automatic store() with
+# activate() or recall() (remember/forget join here when enabled).
+MEMORY = ('keep-in-mind',)
+SUITES = (('habituation', 'sensitization'), CLASSICAL, OPERANT, ARENAS, PATHS, MEMORY)
 MODALITIES = ('intensity', 'text')
 # One word for each intensity a protocol names. The held-out form of a word
 # is its capital, as the held-out form of an intensity is one level and one
@@ -98,9 +106,11 @@ class Animal:
         control = self.model.attention.control
         active = {name for name in control.rule_names if control.runs(name)}
         active.update(control.enabled_tree_operators())
-        # An animal has these three alone. A child brought to a shared
+        # An animal uses conditioning + memory operators (store is automatic;
+        # remember/forget join here when enabled). A child brought to a shared
         # protocol keeps whatever its age has opened.
-        if 'act' not in active or (model is None and active - {'look', 'act', 'done'}):
+        allowed = {'look', 'act', 'done', 'activate', 'recall', 'store', 'remember', 'forget'}
+        if 'act' not in active or (model is None and active - allowed):
             raise ValueError(f'unexpected conditioning operators {active}')
         self.batch = int(batch)
         self.session = self.model.getOptimizer()
@@ -646,12 +656,45 @@ def operant(animal, task, rounds, k, seed, modality='intensity'):
     return result
 
 
+def keep_in_mind(animal, rounds, k, modality='intensity'):
+    """Delayed cue retention across ``k`` neutral distractor steps.
+
+    ``store()`` is automatic on salient observations, so keeping the cue in
+    mind requires either ``activate()`` or ``recall()``.
+    """
+    cue_stim = stimulus(modality, 96)
+    distractor = stimulus(modality, 48)
+    held_cue = stimulus(modality, 96, True)
+    held_probe = stimulus(modality, 48, True)
+    for _ in range(rounds):
+        animal.reset()
+        animal.present(cue_stim, learn=True, valence=1.)
+        for _ in range(k):
+            animal.present(distractor, learn=True, valence=0.)
+        decision = animal.present(distractor, learn=True, valence=0.)
+        animal.reward(decision, 1.)
+    animal.reset()
+    for _ in range(k):
+        animal.present(held_probe, learn=False)
+    baseline = mean(animal.present(held_probe, learn=False).strength)
+    animal.reset()
+    animal.present(held_cue, learn=False, valence=1.)
+    for _ in range(k):
+        animal.present(held_probe, learn=False)
+    retained = mean(animal.present(held_probe, learn=False).strength)
+    ltm = getattr(animal.model, 'ltm', None)
+    return dict(memory_trials=rounds, delay=k, baseline=baseline, retained=retained,
+                heldout=retained - baseline, ltm_entries=0 if ltm is None else len(ltm))
+
+
 def probes(task, modality='intensity'):
     if task in ARENAS:
         return [dict(text='', scene=Arena(task, True, random.Random(task), bright).scene())
                 for bright in (True, False)]
     if task in PATHS:
         return [Walk(distance, True, random.Random(task)).scene() for distance in (1, 2)]
+    if task in MEMORY:
+        return [stimulus(modality, 96, True), stimulus(modality, 48, True)]
     lever = task in OPERANT
     return [stimulus(modality, 96, True, lever=lever), stimulus(modality, 180, True, lever=lever),
             stimulus(modality, 96, True, 180, lever=lever)]
@@ -696,8 +739,10 @@ def present(animal, task, modality, rounds, horizon, k, seed, **path):
         metrics = operant(animal, task, rounds, k, seed, modality)
     elif suite == 4:
         metrics = navigate(animal, task, rounds, horizon, seed)
-    else:
+    elif suite == 5:
         metrics = walk(animal, rounds, seed, **path)
+    else:
+        metrics = keep_in_mind(animal, rounds, k, modality)
     elapsed = perf_counter()-start
     result.update(metrics, training_steps=animal.training_steps-trained, emitted_steps=animal.emitted-emitted,
                   training_emitted=animal.training_emitted-issued, steps=animal.steps-steps,
@@ -738,7 +783,7 @@ def observed(results):
             training_steps=r['training_steps'],
             **{key: r[key] for key in ('schedule', 'reinforcers', 'extinction_trials', 'paired_trials',
                                        'second_order_trials', 'unpaired_trials', 'steps_required',
-                                       'training_by_steps') if r.get(key) is not None})
+                                       'training_by_steps', 'memory_trials') if r.get(key) is not None})
     return seen
 
 

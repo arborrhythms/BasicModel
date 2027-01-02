@@ -1267,9 +1267,11 @@ def conditioning_battery(*, tasks=None, modalities=None):
     asked for as well (``modalities``).
 
     Orienting, the CS-CR paradigms, reinforcement of a response under each
-    schedule and its extinction, then finding a way through a room. This
-    is at once what an animal mind is trained on (``Teacher.condition``)
-    and what it is measured by; no age is earned by it.
+    schedule and its extinction, finding a way through a room, then delayed
+    ``keep-in-mind`` retention (``activate``/``recall`` with automatic
+    ``store()``; ``remember``/``forget`` join when enabled). This is at once
+    what an animal mind is trained on (``Teacher.condition``) and what it is
+    measured by; no age is earned by it.
     """
     from AnimusConditioning import plan
     return plan(tasks, modalities)
@@ -1824,7 +1826,8 @@ def _qualify_records(recipe, checkpoint, test_xml, log, records):
         if stage == 'not':
             needed.add('not')
         elif stage == 's1_store_recall':
-            needed.update(('store', 'recall'))
+            auto_store = float(recipe.findtext('architecture/surpriseRememberThreshold', '1.0')) < 1.0
+            needed.add('recall') if auto_store else needed.update(('store', 'recall'))
         elif stage and stage.startswith('s1_') and stage != 's1_act':
             needed.add(stage.removeprefix('s1_'))
     operator_check = dict(configured_stage=configured_stage, configured=sorted(configured), exercised=sorted(exercised),

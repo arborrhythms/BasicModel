@@ -257,6 +257,7 @@ class Teacher:
         directory.mkdir(parents=True, exist_ok=True)
         base_config_sha256 = hashlib.sha256(Path(config).read_bytes()).hexdigest()
         recipe = ET.parse(config)
+        base_surprise_threshold = recipe.findtext('architecture/surpriseRememberThreshold', '1.0')
         def setting(path, value):
             node = recipe.getroot()
             for part in path.split('/'):
@@ -333,6 +334,11 @@ class Teacher:
                     operators = stage_operators(stage)
                     if operators:
                         setting('SymbolSpace/language/rulesAvailable', ' '.join(operators))
+                    # Automatic store() keeps s1_store_recall single-step (recall only).
+                    if stage == 's1_store_recall':
+                        setting('architecture/surpriseRememberThreshold', '0.0')
+                    else:
+                        setting('architecture/surpriseRememberThreshold', base_surprise_threshold)
                     training_xml = rehearse_xml(datasets['train'], [row['train'] for row in history],
                                                 stage_dir/'rehearsal.xml', batch_size=batch_size)
                     setting('architecture/data/path', training_xml.resolve())
@@ -514,6 +520,8 @@ class Teacher:
     def condition(cls, output, **options):
         """Produce an animal mind: one Animus trained through the battery
         the assessment generates (``Assessment.conditioning_battery``),
+        including delayed ``keep-in-mind`` retention (``activate``/``recall``
+        with automatic ``store()``; ``remember``/``forget`` when enabled),
         saved as ``student.ckpt`` in ``output`` with its report.
 
         The special case among the students: it is not educated to an age
