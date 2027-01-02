@@ -402,9 +402,25 @@ The reference neuron participates in the denominator without voting for a concep
 
 ##### 3.3.3.3 Multiplicative product-to-unity and saturation bounds
 
+Two distinct exponent limits apply to $\Pi$:
+- **Dense `SigmaPi4Layer`:** Each product row obeys $\sum_j |w_{ij}| \le 1$ (a bounded geometric mean).
+- **Conceptual graph `SparseGraph`:** Each *source* column obeys $\sum_i |w_{ij}| + u_j = 1$, matching $\Sigma$ (a product row's own exponents may sum to more than $1$).
+
+**Decoupled dual normalization (`Σ` additive vs. `Π` multiplicative).** Both reference outputs ($g_\Sigma, g_\Pi$) remain **decoupled** from the weight-matrix bias column (`_bias_column`), traveling strictly between normalization boundaries. On $\Pi$, exact product-to-unity is implemented behind the opt-in flag `architecture.piProductNormalization` (default `false`) via `MultiplyingNeuron` / `ProductState` in [`SigmaPiOperator.py`](../bin/SigmaPiOperator.py), restricting the product to the sparse active support $A$ selected by the parameter-free universal Donoho–Johnstone `tail_rms` floor ($1.25\sqrt{2\ln N}\cdot\mathrm{rms}_{\text{tail}}$, matching `SparseGraph.narrow_pool` with exact $y > 0$ fallback when $N \le K$, avoiding arbitrary constants like `0.01`):
+
+| | **$\Sigma$ (Additive, identity $= 0$)** | **$\Pi$ (Multiplicative, identity $= 1$)** |
+| --- | --- | --- |
+| **Incoming bias** | $b_\Sigma \in (0, 1]$ | $B_\Pi \in [1, e]$ ($\log B_\Pi \in (0, 1]$) |
+| **Denominator** | $d_\Sigma = b_\Sigma + \sum_{A} m_i^p$ | $d_\Pi = \log B_\Pi + \sum_{A} (-\log y_i^p)$ |
+| **Normalized output** | $a_i^p = m_i^p / d_\Sigma \in (0, 1)$ | $a_i^p = (y_i^p)^{1/d_\Pi} \in (0, 1]$ |
+| **Bias output** | $g_\Sigma = b_\Sigma / d_\Sigma \in (0, 1]$ | $g_\Pi = \exp(1 - \log B_\Pi / d_\Pi) \in [1, e]$ |
+| **Conservation law** | $g_\Sigma + \sum_{A} a_i^p = 1$ | $g_\Pi \cdot \prod_{A} a_i^p = 1$ |
+| **Exact inverse** | $m_i^p = (b_\Sigma / g_\Sigma)\, a_i^p$ | $y_i^p = (a_i^p)^{d_\Pi},\; d_\Pi = \log B_\Pi / (1 - \log g_\Pi)$ |
+| **Next-layer bias ($u_j$)** | $b_{\Sigma,\text{next}} = g_\Sigma + \sum_{A} a_j^p u_j$ | $\log B_{\Pi,\text{next}} = (1 - \log g_\Pi) + \sum_{A} u_j (-\log a_j^p)$ |
+
 - **Additive identity (`0`) on weights and exponents:** On $\Sigma$ weights and $\Pi$ exponents, `0` means disconnected ($x^0 = 1$).
-- **Multiplicative identity (`1`) on $\Pi$ factors, continuous `[0, 1]` activations:** Each $\Pi$ input and output lives continuously in $[0, 1]$ so inactive seats fade smoothly to `0`.
-- **Per-product L1 exponent budget on $\Pi$:** Every product row obeys $\sum_j |w_{ij}| \le 1$, keeping each product on a bounded geometric-mean scale. Paired with $\Sigma$'s column-simplex budget and the reversible dividing reference neuron ($b_{\text{in}} \ge 10^{-6}$), $\Pi$ and $\Sigma$ remain balanced without a hard `[0.1, 10]` clamp.
+- **Multiplicative identity (`1`) on $\Pi$ factors, continuous `[0, 1]` activations:** Each $\Pi$ input and output lives continuously in $[0, 1]$ so inactive seats fade smoothly to `0`, while `MultiplyingNeuron` excludes zeros/noise via `rms_support_mask` so $g_\Pi \in [1, e]$ stays strictly bounded and reversible.
+- **Exact $u_j$ conservation:** When $u_j = 1$ after a `ProductState`, $\log B_{\Pi,\text{next}} = 1 \implies B_{\Pi,\text{next}} = e$ identically, mirroring $b_{\Sigma,\text{next}} = 1$ in $\Sigma$.
 
 #### 3.3.4 SVD Weights
 

@@ -13408,6 +13408,7 @@ class ConceptualSpace(Space):
         """
         self.normalization_bias = TheXMLConfig.get('architecture.normalizationBias', default=True)
         self.normalization_unexplained_mass = TheXMLConfig.get('architecture.normalizationUnexplainedMass', default=True)
+        self.pi_product_normalization = bool(TheXMLConfig.get('architecture.piProductNormalization', default=False))
         self.normalize_percepts = TheXMLConfig.get('architecture.NormalizePercepts', default=True)
         self.normalize_concepts = TheXMLConfig.get('architecture.NormalizeConcepts', default=True)
         section = self.config_section
@@ -17816,10 +17817,11 @@ class ConceptualSpace(Space):
                 support = coincidence(reading.when)
         ly = store
         S, B, L = sum(caps), a_0.shape[1], a_0.shape[2]
-        from SigmaPiOperator import concept_softmax, unexplained_bias, unused_outgoing_mass
+        from SigmaPiOperator import concept_softmax, unexplained_bias, unexplained_log_bias, unused_outgoing_mass
         normalize = not retained and getattr(self, 'normalize_concepts', False)
         norm_bias = getattr(self, 'normalization_bias', False)
         use_unexplained = bool(getattr(self, 'normalization_unexplained_mass', False) and norm_bias)
+        use_pi_product = bool(getattr(self, 'pi_product_normalization', False))
         if normalize:
             b0 = None
             if use_unexplained and reading is not None and getattr(reading, 'gain', None) is not None:
@@ -17882,7 +17884,10 @@ class ConceptualSpace(Space):
                 pi_u = getattr(pi_op, 'unassigned', None)
                 if pi_u is None and hasattr(pi_op, 'weight'):
                     pi_u = unused_outgoing_mass(pi_op.weight)
-                b_pi = unexplained_bias(field[src_slice], pi_u, prev_gain=prev_gain)
+                if use_pi_product:
+                    b_pi = unexplained_log_bias(field[src_slice], pi_u, prev_state=prev_gain)
+                else:
+                    b_pi = unexplained_bias(field[src_slice], pi_u, prev_gain=prev_gain)
             held_before = len(held) if held is not None else 0
             raw = self._concept_rung_presence(field, start, end, inventory_rows=inventory, previous=previous,
                                               target_order=k, bands=bands, support=support, ascent=ascent, held=held,

@@ -415,14 +415,37 @@ def _window_floor():
 
 
 def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix, slot_idx, valid_mask,
-                 capture=False, normalized=False, normalization_bias=False, incoming_bias=None):
+                 capture=False, normalized=False, normalization_bias=False, incoming_bias=None,
+                 product_norm=False):
     if len(stated) != current_weight.size(1):
         # Unbound callers supply the principal rows alone.
         stated = F.pad(stated, (0, 0, 0, 0, 0, 0, 0, len(y)))
     current = write_products(stated, y, replace, gain)
     with torch.autocast(current.device.type, enabled=False):
-        projected = paired(current_weight, current.float())
-        if normalized:
+        if product_norm and normalized:
+            from SigmaPiOperator import multiplier
+            b = incoming_bias
+            if b is not None and b.size(2) < current.size(2):
+                b = torch.cat((b, b.amax(2, keepdim=True).expand(-1, -1, current.size(2) - b.size(2), -1)), 2)
+            norm_current, reference = multiplier(current.float(), dims=(0, -1), incoming_bias=b)
+            projected = paired(current_weight, norm_current)
+            mean_src = norm_current[:, :, :-1] if capture else norm_current
+            count = current.size(1) * (current.size(2) - int(capture))
+            mean = mean_src.sum((1, 2)) / current.new_full((), max(1, count), dtype=torch.float32)
+            current = norm_current.to(current)
+            total = projected + paired(suffix_weight, suffix.float())
+            if capture:
+                return (
+                    total.index_select(0, slot_idx) * valid_mask[:, None, None, None],
+                    mean,
+                    y.float().mean((1, 2)).to(y),
+                    current,
+                    total,
+                    reference,
+                )
+        else:
+            projected = paired(current_weight, current.float())
+        if normalized and not product_norm:
             from SigmaPiOperator import variable_reference, partition_divisor, divider
             # The scale belongs to this reading only. Delay and bias do
             # not compete with this order's symbols for activation mass.
@@ -452,7 +475,8 @@ def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix
             # double scalar on Metal even when the numerator is float.
             divisor_samples = current.new_full((), count, dtype=torch.float32)
             mean = ((current.float().flatten(1) @ scale) / divisor_samples).to(current)
-        total = projected + paired(suffix_weight, suffix.float())
+        if not (product_norm and normalized):
+            total = projected + paired(suffix_weight, suffix.float())
     selected = total[slot_idx, torch.arange(total.size(1), device=total.device)[None]]
     selected = selected * valid_mask.view(*valid_mask.shape, *([1] * (selected.ndim - valid_mask.ndim)))
     if capture:
@@ -593,6 +617,8 @@ class Sigma:
                 if incoming_bias is not None and incoming_bias.size(2) >= 2:
                     torch._dynamo.maybe_mark_dynamic(incoming_bias, 2)
             extra = {'incoming_bias': incoming_bias} if incoming_bias is not None else {}
+            if getattr(products.layer, 'pi_product_normalization', False):
+                extra['product_norm'] = True
             result = fn(
                 stated, y, self.replace, gain, self.current_weight, self.suffix_weight,
                 suffix, slots.clamp_min(0), valid, capture=held is not None,
