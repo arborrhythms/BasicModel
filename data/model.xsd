@@ -119,6 +119,7 @@
       <xs:element name="bindTargetCritic" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="normalizationBias" type="xs:boolean" minOccurs="0" default="true"/>
       <xs:element name="normalizationUnexplainedMass" type="xs:boolean" minOccurs="0" default="true"/>
+      <xs:element name="piProductNormalization" type="xs:boolean" minOccurs="0" default="false"/>
       <xs:element name="NormalizeConcepts" type="xs:boolean" minOccurs="0" default="true"/>
       <xs:element name="NormalizePercepts" type="xs:boolean" minOccurs="0" default="true"/>
       <xs:element name="activationPlacement" type="xs:boolean" minOccurs="0" default="false"/>
@@ -137,6 +138,10 @@
       <xs:element name="attentionHeads" type="xs:positiveInteger" minOccurs="0" default="1"/>
       <xs:element name="fourCortices" type="xs:boolean" minOccurs="0" default="true"/>
       <xs:element name="propertySpace" type="xs:boolean" minOccurs="0" default="false"/>
+      <xs:element name="dualClock" type="xs:boolean" minOccurs="0" default="false"/>
+      <xs:element name="valuationMode" type="xs:string" minOccurs="0" default="baseline"/>
+      <xs:element name="storagePolicy" type="xs:string" minOccurs="0" default="assisted"/>
+      <xs:element name="valuationTrace" type="xs:string" minOccurs="0"/>
       <xs:element name="surpriseRememberThreshold" minOccurs="0" default="1">
         <xs:simpleType><xs:restriction base="xs:double">
           <xs:minInclusive value="0"/>

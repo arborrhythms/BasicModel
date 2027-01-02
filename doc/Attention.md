@@ -4,6 +4,45 @@ Sensory Cortex and Attention Cortex are graph computations at opposite ends
 of the stable graph. Motor Cortex operates beside Sensory Cortex at
 order zero. CognitiveState holds the history shared across the three cortices.
 
+## Compact attention
+
+With `BASICMODEL_STM=compact` the four-cortex controller calls
+
+```python
+heads, headOrders, operation = attention(cortex, STM)
+```
+
+- `cortex` contains the live graph `[B,V,2]` after blending evidence and
+  priming. `STM` is the [compact forest](STM.md#compact-comparison) with
+  prefix vectors, truth poles, timestamps and the previous head requests.
+  Cortex itself reads only the graph.
+- `heads` contains signed points `[B,H,D]`. Each has an explicit continuous
+  order in `headOrders` of shape `[B,H]`. The pump projects these points
+  for descent and the unit delay.
+- `operation.scores` contains one score per available operator before
+  masking. The bank also carries idle scores and the learning records.
+  Grammar applies legality and selects the action.
+
+The default compact setting `BASICMODEL_ATTENTION_GRAPH=full` reads every
+vertex. Attention sums code vectors weighted by support minus opposition,
+dividing by total absolute weight floored at one. This costs O(BVD).
+Each head adds its previous point to that cue and queries STM by content.
+A miss contributes zero. Activation affects selection only. Truth polarity
+applies to the retrieved point independently.
+
+For review, check the information retained by the fixed-width learning
+record. Its last 24 coordinates pool the STM reads into 16 features and
+the graph cue into eight. The operator critic also sees the individual
+STM reads. This replaces contact in the compact path. Train fresh when
+comparing with the paired controller because the critic inputs have changed.
+
+`BASICMODEL_ATTENTION_GRAPH=compressed` passes only the 200 graph features
+and removes the global cue. Heads still query STM using their previous
+points. Compare accuracy and retention before adopting this ablation.
+The paired ring remains the default comparison path.
+
+## Head execution
+
 One `SummitHeads` network reads Attention Cortex every round.
 `architecture.attentionHeads` defaults to one. Each head emits a whole
 idea and order. Its `.where` selects either an input location or a motor
@@ -203,7 +242,7 @@ At the choice boundary, `CognitiveState.for_attention()` clears the base rows of
 
 ## `act`
 
-[MotorDescent](../bin/MotorDescent.py) uses the emitted point directly.
+[MotorCortex](../bin/MotorCortex.py) uses the emitted point directly.
 World and motor requests occupy separate readings of one graph descent.
 The symbolic inverse uses the same
 contraction coefficients as the forward grammar and retains a witness

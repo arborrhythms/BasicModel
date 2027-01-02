@@ -3781,6 +3781,8 @@ class BaseModel(Mereology, nn.Module):
             from CorpusCheckpoint import collect
             bundle['training_state']['corpus_runtime'] = collect(self)
         from GrammarCheckpoint import catalog
+        if getattr(self, 'valuation', None) and (self.valuation.enabled or self.compact_stm):
+            bundle['valuation'] = self.valuation.save()
         bundle['grammar_catalog'] = catalog(self)
         bundle = stamp_checkpoint_schema(bundle)
         self.environment.write_checkpoint(bundle, path)
@@ -4642,9 +4644,9 @@ class BaseModel(Mereology, nn.Module):
                 component_metadata.add(key)
                 # The sentence roots were saved under STM's clock before
                 # proprioception held the carried state.
-                saved = name.rpartition('.')[0] + '.model_state._extra_state'
-                if saved in state:
-                    state.setdefault(key, state.pop(saved))
+                old_key = name.rpartition('.')[0] + '.model_state._extra_state'
+                if old_key in state:
+                    state.setdefault(key, state.pop(old_key))
                 state.setdefault(key, module._heads.new_empty(0, 1))
             if isinstance(module, (ColumnDictionary, VerbGroups)):
                 module.prepare_checkpoint(state, name + '.')
@@ -5154,6 +5156,14 @@ class BaseModel(Mereology, nn.Module):
         if not resume_training:
             training_state = {}
             optimizer_state = None
+        if getattr(self, 'valuation', None) and 'valuation' in saved:
+            ledger_state = saved['valuation']
+            if resume_training:
+                saved_compact = ledger_state.get('compact') is not None
+                paired_closure = len(ledger_state.get('bank') or ()) > 5
+                if (saved_compact and not self.compact_stm) or (paired_closure and self.compact_stm):
+                    raise ValueError('Cannot resume in-flight STM across layouts')
+            self.valuation.load(ledger_state, resume_training)
         self._pending_optimizer_state = optimizer_state
         self.environment.restore_training(training_state)
         saved_manifest = training_state.get("data_manifest")
@@ -7579,10 +7589,20 @@ class BasicModel(BaseModel):
                         values = [{k: v for k, v in turn.items() if k in ('text', 'scene')} for turn in turns]
                         if rehearsal is not None:
                             rehearsal.begin()
+                        if self.valuation.enabled:
+                            self.valuation.replaying = rehearsal is not None
+                            import json
+                            self.valuation.inputs = [[(json.dumps([t.get('text',''), t.get('scene')]),
+                                -t['valence'] if t.get('observed', 'valence' in t) else None,
+                                None, 0)] for t in turns]
+                        self._turn_valence = torch.tensor([[turn.get('valence', 0.)] for turn in turns])
                         try:
                             reading = self.understand(self.inputSpace.prepInput(values),
                                                       incoming_trust=turns[0].get('trust', 1.))
                         finally:
+                            self.__dict__.pop('_turn_valence', None)
+                            self.valuation.replaying = False
+                            self.valuation.inputs = []
                             if rehearsal is not None:
                                 rehearsal.end()
                         if rehearsal is not None:
@@ -16985,6 +17005,8 @@ class BasicModel(BaseModel):
             self._clear_recall_history()
         if not hard_eos:
             return
+        if getattr(self, 'valuation', None) and (self.valuation.enabled or self.compact_stm):
+            self.valuation.reset(hard_eos)
         trace = getattr(getattr(self, '_inverse_session', None), 'conditioning', None)
         if trace is not None:
             trace.reset(hard_eos)
@@ -17857,6 +17879,14 @@ class BasicModel(BaseModel):
                                     StructuralOpening, lanes, producer.depth, width, masks, trace,
                                     self.__dict__.pop("_opening_index", None))
                             packet.prepare_next = prepare_next
+                    valences = getattr(self.inputSpace.data, 'xml_valence', {}).get(split)
+                    if valences is not None:
+                        if self.valuation.enabled:
+                            self.valuation.prepare(self.inputSpace.data, split, batch_sources)
+                        self._turn_valence = inputTensor.new_tensor([
+                            [valences[row] if row >= 0 else 0. for row in lane]
+                            + [0.] * (plan.max_packed - len(lane)) for lane in batch_sources],
+                            dtype=torch.float32)
                     if self.napping and training:
                         trusts = getattr(self.inputSpace.data, 'xml_trust', {}).get(split)
                         self._brick_nap_trust = inputTensor.new_tensor([
@@ -17886,6 +17916,9 @@ class BasicModel(BaseModel):
                                 producer.publish(next_cursor, brick, accepted)
                         raise
                     finally:
+                        if self.valuation.enabled:
+                            self.valuation.inputs = []
+                        self.__dict__.pop('_turn_valence', None)
                         if opening_pool is not None:
                             packet.prepare_next = None
                             self.__dict__.pop("_opening_index", None)
@@ -18277,6 +18310,18 @@ class BasicModel(BaseModel):
         # Summit issues perception and motor commands alongside grammar.
         self.property_space = bool(TheXMLConfig.get("architecture.propertySpace", default=False))
         from Expectation import unit as _unit
+        from Valuation import Ledger
+        stm_mode = os.environ.get('BASICMODEL_STM', TheXMLConfig.get('architecture.stmMode', default='paired'))
+        if stm_mode not in ('paired', 'compact'):
+            raise ValueError('BASICMODEL_STM must be paired or compact')
+        self.compact_stm = stm_mode == 'compact'
+        self.stm_control = os.environ.get('BASICMODEL_STM_CONTROL', 'natural')
+        if self.stm_control not in ('natural', 'no-stm', 'no-recall', 'no-decay'):
+            raise ValueError('Unknown STM control')
+        self.dual_clock = bool(TheXMLConfig.get('architecture.dualClock', default=False))
+        self.valuation = Ledger(TheXMLConfig.get('architecture.valuationMode', default='baseline'),
+                                TheXMLConfig.get('architecture.storagePolicy', default='assisted'),
+                                TheXMLConfig.get('architecture.valuationTrace', default=''))
         self.surprise_remember_threshold = _unit(
             TheXMLConfig.get("architecture.surpriseRememberThreshold", default=1.0),
             "surpriseRememberThreshold",
@@ -22436,8 +22481,10 @@ class BasicModel(BaseModel):
             # where the store has not the room.
             from SentenceAttends import REM_VALID
             extra = {}
-            if len(pending_rem) > REM_VALID + 1 and hasattr(store, 'ltm_settled'):
+            if len(pending_rem) > REM_VALID + 1 and pending_rem[REM_VALID+1] is not None and hasattr(store, 'ltm_settled'):
                 extra['witnesses'] = pending_rem[REM_VALID+1][b, pending_rem[REM_VALID][b]]
+            if len(pending_rem) > REM_VALID + 2:
+                extra['experience'] = pending_rem[REM_VALID+2][b, pending_rem[REM_VALID][b]]
             written = store.write_wff(clauses, trust=trust, owner=self._concept_owner(), **extra,
                                       limit=limit)
             if written is None:
@@ -23673,8 +23720,10 @@ class BasicModel(BaseModel):
                             and (observation.get('_tensor_only') or bool(r_valid.any()))):
                         self._pending_direct_remembers = tuple(
                             t.detach() for t in remembered[:REM_VALID + 1])
-                        if self.training and getattr(self.attention.network, 'sigma_pi_critic', False):
-                            self._pending_direct_remembers += (remembered[-3].detach(),)
+                        birth, experience = remembered[-3]
+                        witness = (birth.detach() if self.training and
+                                   getattr(self.attention.network, 'sigma_pi_critic', False) else None)
+                        self._pending_direct_remembers += (witness, experience.detach())
                 chosen = self._commit_sentence(chosen, sid, present, observation)
                 opening_cost = self.__dict__.get('_sentence_opening_costs', {}).pop(int(sid), None)
                 if opening_cost is not None:

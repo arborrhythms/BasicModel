@@ -205,11 +205,16 @@ class Ascent(NamedTuple):
     sensed: torch.Tensor | None = None
     prediction: torch.Tensor | None = None
     motor: object = None
+    pending_basic: torch.Tensor | None = None
 
 
 def cognize(model, tick):
     """PS -> CS -> SS. Leave the apex open for Attention's edit and read."""
     perception = model.perceptualSpace(tick)
+    if tick.pending_basic is not None:
+        from CompactSTM import ascend_basic
+        perception = perception._replace(percepts=ascend_basic(
+            tick.owner, tick.bank, tick.pending_basic, perception.percepts))
     if tick.motor is not None:
         from MotorCortex import perceive
         perception = perception._replace(motor=perceive(*tick.motor))
@@ -249,6 +254,7 @@ class Descent(NamedTuple):
     query: object = None
     temporal: torch.Tensor | None = None
     motor: object = None
+    operands: object = None
 
 
 def highlight(tick, emphasis, geometry, issuing, *, heads=None, mtm_tree=None):
@@ -337,7 +343,7 @@ def apply(tick: Descent, request, compilation, pool=None, scorer=None, *, write_
 def imagine(model, tick):
     """SS -> CS -> PS uses the post-apply field and the original ascent receipts."""
     world = getattr(model, 'world_model_inversion', True)
-    if world or tick.motor is not None:
+    if world or tick.motor is not None or tick.operands is not None:
         intent = model.symbolSpace.reverse(tick)
         concepts = model._concept_owner().reverse(intent)
     if world:
@@ -347,6 +353,13 @@ def imagine(model, tick):
                                                 len(tick.active), 2)
         result = advance(tick, tick.inputs, tick.buffer, expected,
                          torch.ones_like(tick.inputs.current.transpose(0, 1)), None)
+    if tick.operands is not None:
+        from CompactSTM import finish_pair
+        inputs = result[0]
+        pending = finish_pair(tick.reader, concepts.operands, tick.operands[1])
+        pending = torch.where(tick.active[:, None], pending, inputs.state.pending_basic)
+        inputs = inputs._replace(state=inputs.state._replace(pending_basic=pending))
+        result = (inputs, *result[1:])
     if tick.motor is None:
         return result
     return (*result, concepts.motor)
@@ -378,7 +391,11 @@ def linked_operands(state, tree):
     children = C.gather(tree[C.CHILDREN], root.clamp_min(0)).masked_fill((root < 0)[:, None], -1)
     branches = C.gather(tree[C.CHILDREN], children.clamp_min(0))
     links = state.linked(children)
-    return children, torch.where(branches[..., 0] >= 0, links, -1)
+    links = torch.where(branches[..., 0] >= 0, links, -1)
+    if state.forest is not None:
+        frozen = state.forest.arguments(root)[2]
+        links = torch.where((root < -1)[:, None], frozen, links)
+    return children, links
 
 
 def unroll(tick, inverse):
@@ -408,6 +425,12 @@ def unroll(tick, inverse):
         # A nested resident node remains a link until Summit activates it.
         composed = (motor.syntax >= 0) & (children[:, 0] >= 0)
         orders = torch.where(composed[:, None], 0., orders).expand_as(valid)
+        if tick.inputs.state.forest is not None:
+            points, terminals, _ = tick.inputs.state.forest.arguments(motor.syntax)
+            frozen = (motor.syntax < -1)[:, None]
+            codes = torch.where(frozen[..., None], points[..., :-1], codes)
+            orders = torch.where(frozen, points[..., -1], orders)
+            valid = torch.where(frozen, terminals, valid)
     if motor.focus.size(1) > 1:
         codes = torch.cat((codes, motor.focus[:, 1:]), 1)
         orders = torch.cat((orders, motor.order[:, 1:]), 1)
@@ -537,7 +560,8 @@ def act(reader, buffer, encoded, strokes, reading=None):
     return buffer._replace(painted=canvas), feedback, trace
 
 
-def concentrate(tick, before, syntax, node, pushing, leaf, refreshing, tau, recalled, retrieved, active):
+def concentrate(tick, before, syntax, node, pushing, leaf, refreshing, tau, recalled, retrieved, active,
+                *, completed_sentence=None, frontier=None):
     """Commit one simultaneous Summit write, independent of the parser's storage.
 
     The leading head takes the internal command when one is issued. All
@@ -576,24 +600,62 @@ def concentrate(tick, before, syntax, node, pushing, leaf, refreshing, tau, reca
         children = C.gather(syntax[C.CHILDREN], at)
         pair = children[:, 1] >= 0
         composer = getattr(getattr(reader.model, 'shared_encoding', None), 'wff_composer', None)
+        operands = None
+        if before.forest is not None:
+            args = children.clamp_min(0)
+            values = C.gather(syntax[C.BUFFER], args) if frontier is None else frontier.read(syntax, args)[0]
+            rows = C.gather(syntax[C.ROWS], args)
+            orders = (rows[..., None] >= syntax[C.BLOCK_ENDS][:, None]).sum(-1)
+            operands = before.point(values, orders).masked_fill((children < 0)[..., None], 0.)
         result = before.contract(op, pair, negate, None if composer is None else composer.weight,
-                                 children=children)
+                                 children=children, operands=operands)
         primary = torch.where(built[:, None], result, primary)
     else:
         built = torch.zeros_like(active)
+    forest = before.forest
+    if forest is not None:
+        from CompactSTM import polarize
+        if completed_sentence is not None:
+            matched, _ = completed_sentence
+            saved, saved_poles, _ = forest.read(forest.previous().long().argmax(1))
+            matched = matched & forest.previous().any(1)
+            retrieved = torch.where(matched[:, None], saved, retrieved)
+        selected_point, selected_truth, _ = forest.read(tau)
+        primary = torch.where(refreshing[:, None], selected_point, primary)
     primary = torch.where(recalled[:, None], retrieved, primary)
     points = torch.cat((primary[:, None], points[:, 1:]), 1)
-    if net.cortex is not None and (s.recall_bank is not None or reader.model.attention.control.composition_enabled):
-        idea, level = before.unpack_point(primary[:, None])
+    if net.cortex is not None and (forest is not None or s.recall_bank is not None or getattr(s, 'automatic_recall', False)
+                                   or reader.model.attention.control.composition_enabled):
+        projecting = primary
+        if forest is not None and reader.model.attention.control.composition_enabled:
+            # Invert the addressed occurrence, even when a different thought
+            # most recently occupied the live graph.
+            target = forest.linked(children)[:, 0]
+            retained, truth, _ = forest.read(target)
+            witness = torch.where((target >= 0)[:, None], retained, operands[:, 0])
+            fallback = C.gather(syntax[C.TRUTH], args[:, 0])
+            opposition = torch.where((target >= 0)[:, None], truth, fallback).flip(-1)
+            projecting = torch.where((built & negate)[:, None], witness, primary)
+        idea, level = before.unpack_point(projecting[:, None])
         projected = net.downward.project_heads(idea.float(), level.clamp(0, net.downward.orders-1),
                                                 reader._downward_basis).squeeze(1)
         material = net.encoding._geometry.expand_rows(projected.transpose(0, 1),
                                                      state.effective_base).transpose(0, 1)
-        extension = state.with_symbols(torch.where((built | recalled)[:, None, None],
+        if forest is not None:
+            if completed_sentence is not None:
+                material = torch.where(matched[:, None, None], polarize(material, saved_poles), material)
+            material = torch.where(refreshing[:, None, None], polarize(material, selected_truth), material)
+        extension = state.with_symbols(torch.where((built | recalled | refreshing)[:, None, None],
                                         material.to(inputs.current), inputs.current)).symbols
         if reader.model.attention.control.composition_enabled:
-            extension = torch.where((built & negate)[:, None, None], before.extension_at().flip(-1), extension)
-    if 'activate' in tick.enabled:
+            inverse = before.extension_at().flip(-1) if forest is None else state.with_symbols(polarize(material, opposition)).symbols
+            extension = torch.where((built & negate)[:, None, None], inverse.to(extension), extension)
+    if completed_sentence is not None and forest is None:
+        matched, field = completed_sentence
+        # A voluntary hit on the immediately preceding sentence can recover
+        # its closing state. Never reinstate old parser or temporary seats.
+        extension = torch.where(matched[:, None, None], state.with_symbols(field).symbols, extension)
+    if forest is None and 'activate' in tick.enabled:
         cached, kept = before.at_delay(tau)
         points = torch.where(refreshing[:, None, None], kept, points)
         extension = torch.where(refreshing[:, None, None], cached, extension)
@@ -614,7 +676,33 @@ def concentrate(tick, before, syntax, node, pushing, leaf, refreshing, tau, reca
     address = torch.where(recalled, -1, address)
     if 'activate' in tick.enabled:
         address = torch.where(refreshing, before.syntax_at(tau), address)
-    following = state.advance(material, points, active, syntax=address)._replace(symbols=extension)
+    if forest is None:
+        following = state.advance(material, points, active, syntax=address)._replace(symbols=extension)
+    else:
+        # Acquire the first live sensory occurrence of an atomic observation,
+        # independently of the simultaneous outward/motor request.
+        composition = reader.model.attention.control.composition_enabled
+        present = (forest.slots[..., 0] > 0) & (forest.slots[..., 1] == forest.clock[:, :1])
+        acquire = active & ~present.any(1) & (leaf.peak.row >= 0) & leaf.codes.ne(0).any(1)
+        if composition:
+            acquire = active & (pushing | built)
+        source = C.at(syntax)
+        source = torch.where(built, node, source)
+        evidence = C.gather(syntax[C.TRUTH], source.clamp_min(0)).float()
+        # Atomic turns use the same sensory poles as ParseFrontier.deposit.
+        evidence = torch.where((source >= 0)[:, None], evidence, leaf.peak.evidence.float())
+        occurrence = torch.where(built[:, None], primary, before.point(leaf.codes, order))
+        witnesses = None
+        if composition:
+            from TreeRead import compact_prefix
+            witnesses = compact_prefix(syntax, source, occurrence, forest, frontier)
+            acquire = acquire & (source >= 0)
+        else:
+            source = torch.full_like(source, -1)
+        forest = forest.write(occurrence, evidence, acquire, source, witnesses=witnesses,
+                              decay=reader.model.stm_control != 'no-decay')
+        forest = forest.tick(active, points, address)
+        following = state._replace(forest=forest, symbols=extension)
     if command.motor is not None and net.cortex is not None:
         request = command.motor
         ideas, levels = state.unpack_point(points)
@@ -630,6 +718,8 @@ def concentrate(tick, before, syntax, node, pushing, leaf, refreshing, tau, reca
             syntax=torch.where(redirect, address, -1),
             pressure=torch.where(redirect, available.to(request.pressure), request.pressure))
         command = command._replace(motor=request, previous_stm=syntax)
+    if forest is not None:
+        return command._replace(inputs=inputs._replace(state=following))
     return command._replace(inputs=inputs._replace(state=following), seed=None, source=None)
 
 
@@ -638,6 +728,8 @@ def intent(tick):
     if tick.temporal is None:
         return _request(tick)
     state = tick.inputs.state
+    if state.forest is not None:
+        return tick
     source = state.base(state.extension_at()).transpose(0, 1).unsqueeze(2)
     return tick._replace(source=torch.where(tick.active[None, :, None, None], source, 0.), seed=source)
 
@@ -821,12 +913,13 @@ def manifest(tick):
     import Salience
     from SentenceAttends import strongest
     (reader, inputs, before, _, buffer, active, tree, enabled, observed,
-     source, seed, down, learning, _, highlight, sensed, _, located, query, _, _) = tick
+     source, seed, down, learning, _, highlight, sensed, _, located, query, _, _, _) = tick
     s = reader._walk_state
     owner = s.owner
     names = reader.model.attention.control.TREE_OPERATORS
     rows = s.bank.row_ids
-    known = Salience.past(owner, down[..., 0], held=None if sensed is None else (rows, sensed))
+    delayed = sensed if isinstance(sensed, tuple) else (rows, sensed)
+    known = Salience.past(owner, down[..., 0], held=None if sensed is None else delayed)
     bottom = Salience.rows_asked_lanes(owner.order_zero, rows, down, charted=True,
                                        known=known).squeeze(2)
     if getattr(s.bank, "image_plan", None) is not None:
@@ -969,7 +1062,7 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
     """Publish prior command and cognitive time together,
     with the focus idea of this pump (``idea``) and proprioception's own
     rows as the descent leaves them (``latch``, what it asked of them)."""
-    from Proprioception import carried, last_round, latch_seats, seated
+    from Proprioception import carried, last_round, latch_seats, seated, ucs_seats
     if not getattr(state.chooser, 'use_proprioception', False):
         return rounds
     model = reader.model
@@ -989,9 +1082,9 @@ def register(reader, rounds, state, inputs, buffer, outgoing, active, live, sent
         phase = control_phase(live, state.accepted, (live & ~state.accepted).any(-1),
                               buffer.unit >= 0, canvas)
         record = torch.cat((record, phase[:, :1].to(record)), 1)
-    if record.shape[-1] > latch_seats().start:
+    if record.shape[-1] > ucs_seats().start:
         raise ValueError(f'the round\'s record needs {record.shape[-1]} rows of proprioception; '
-                         f'{latch_seats().start} stand before the latches')
+                         f'{ucs_seats().start} stand before the UCS seats')
     new = seated(record)[..., 0].to(rounds.seats)
     kept = rounds.seats[:, latch_seats()]
     decay = float(getattr(reader._walk_state.owner, '_priming_decay', .9))

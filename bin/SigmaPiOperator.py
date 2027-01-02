@@ -166,6 +166,8 @@ class DividingNeuron(nn.Module):
 
     @staticmethod
     def reverse(signal, reference):
+        if isinstance(reference, ProductState):
+            return MultiplyingNeuron.reverse(signal, reference)
         work = torch.float64 if signal.dtype == torch.float64 else torch.float32
         if isinstance(reference, DivisiveState):
             scale = (reference.gain.to(work) / reference.bias.to(work).clamp_min(MIN_BIAS))
@@ -175,6 +177,172 @@ class DividingNeuron(nn.Module):
 
 
 divider = DividingNeuron()
+
+
+@dataclass(frozen=True)
+class ProductState:
+    """Reversible multiplicative normalization receipt for ``Pi`` outputs.
+
+    Carries the reference multiplier ``gain`` (``g_Pi in [1, e]``), the
+    incoming bias ``bias`` (``B_Pi in [1, e]``), and the boolean active
+    support mask ``active`` so ``g_Pi * prod_{active} a == 1`` and reversal
+    recovers ``y = a ** d_Pi`` exactly on ``active``.
+    """
+    gain: torch.Tensor
+    bias: torch.Tensor
+    active: torch.Tensor
+
+    def scale(self):
+        log_b = self.bias.float().clamp_min(1.0 + MIN_BIAS).log()
+        log_g = self.gain.float().clamp(1.0, math.e).log()
+        return log_b / (1.0 - log_g).clamp_min(MIN_BIAS)
+
+    def __getitem__(self, key):
+        return ProductState(self.gain[key], self.bias[key], self.active[key])
+
+    def clone(self):
+        return ProductState(self.gain.clone(), self.bias.clone(), self.active.clone())
+
+    def detach(self):
+        return ProductState(self.gain.detach(), self.bias.detach(), self.active.detach())
+
+    def to(self, *args, **kwargs):
+        return ProductState(
+            self.gain.to(*args, **kwargs),
+            self.bias.to(*args, **kwargs),
+            self.active.to(device=kwargs.get('device', args[0] if args and not isinstance(args[0], torch.dtype) else self.active.device)),
+        )
+
+    @property
+    def shape(self):
+        return self.gain.shape
+
+    @property
+    def dtype(self):
+        return self.gain.dtype
+
+    @property
+    def device(self):
+        return self.gain.device
+
+    @property
+    def ndim(self):
+        return self.gain.ndim
+
+    def size(self, dim=None):
+        return self.gain.size() if dim is None else self.gain.size(dim)
+
+
+def rms_support_mask(evidence, dims=(0, -1), *, k=K):
+    """Parameter-free Donoho–Johnstone ``tail_rms`` support mask over ``dims``.
+
+    Matches ``SparseGraph.narrow_pool`` so exact zeros and weak background
+    noise are excluded without an arbitrary constant cutoff. When the
+    competition width ``N <= k``, returns exact ``evidence > finfo.tiny``.
+    """
+    mag = evidence.float().abs()
+    tiny = torch.finfo(torch.float32).tiny
+    norm_dims = tuple(sorted({d % mag.ndim for d in dims}))
+    other_dims = tuple(d for d in range(mag.ndim) if d not in norm_dims)
+    perm = other_dims + norm_dims
+    inv_perm = [0] * mag.ndim
+    for i, d in enumerate(perm):
+        inv_perm[d] = i
+    reordered = mag.permute(perm)
+    batch_shape = reordered.shape[:len(other_dims)]
+    comp_shape = reordered.shape[len(other_dims):]
+    flat = reordered.reshape(*batch_shape, -1)
+    n = flat.shape[-1]
+    width = min(int(k), n)
+    if n <= width:
+        floor = flat.new_zeros((*batch_shape, 1))
+    else:
+        top = flat.topk(width, dim=-1).values
+        tail_sq = (flat.square().sum(-1, keepdim=True) - top.square().sum(-1, keepdim=True)).clamp_min(0.)
+        tail_rms = (tail_sq / max(1, n - width)).sqrt()
+        floor = 1.25 * math.sqrt(2. * math.log(max(2, n))) * tail_rms
+    keep = (flat > floor) & (flat > tiny)
+    return keep.reshape(*batch_shape, *comp_shape).permute(inv_perm)
+
+
+def unexplained_log_bias(activations, unused_mass=None, prev_state=None, *, dims=(0, -1), active=None, eps=MIN_BIAS):
+    """Propagated multiplicative log-bias ``B_next = exp(max(eps, l_prev + sum_{A} u_j * (-log a_j)))``.
+
+    When ``prev_state`` is a ``ProductState`` and all outgoing mass is unused
+    (``u_j = 1``), ``log(B_next) == 1.0`` and ``B_next == e`` identically.
+    """
+    act = activations.float()
+    tiny = torch.finfo(torch.float32).tiny
+    if active is None:
+        if isinstance(prev_state, ProductState) and prev_state.active.shape == act.shape:
+            active = prev_state.active
+        else:
+            active = act > tiny
+    neg_log = torch.where(active, -act.clamp_min(tiny).log(), act.new_zeros(()))
+    if unused_mass is None:
+        weighted = neg_log
+    else:
+        u = unused_mass.float().clamp(0., 1.)
+        weighted = neg_log * u.view(*u.shape, *([1] * (act.ndim - u.ndim)))
+    log_b = weighted.sum(dims, keepdim=True)
+    if prev_state is not None:
+        if isinstance(prev_state, ProductState):
+            prev_l = (1.0 - prev_state.gain.float().clamp(1.0, math.e).log()).clamp_min(0.)
+        else:
+            prev_g = prev_state.gain if isinstance(prev_state, DivisiveState) else prev_state
+            prev_l = prev_g.float()
+        while prev_l.ndim < log_b.ndim:
+            prev_l = prev_l.unsqueeze(-2)
+        if prev_l.shape[-1] == 1 and log_b.shape[-1] == 1:
+            if prev_l.size(-2) == 1 and log_b.size(-2) > 1:
+                pass
+            elif log_b.size(-2) == 1 and prev_l.size(-2) > 1:
+                prev_l = prev_l[..., -1:, :]
+        log_b = log_b + prev_l
+    return log_b.clamp(eps, 1.0).exp()
+
+
+class MultiplyingNeuron(nn.Module):
+    """Fixed multiplicative normalization circuit on sparse active support.
+
+    Guarantees ``g_Pi * prod_{A} a == 1`` with ``g_Pi in [1, e]`` and exact
+    reversibility ``y = a ** d_Pi`` on the active support ``A`` selected by
+    ``rms_support_mask``.
+    """
+
+    def forward(self, evidence, dims=(0, -1), *, enabled=True, incoming_bias=None, k=K):
+        if not enabled:
+            ones = torch.ones_like(DividingNeuron.unity(evidence, dims))
+            active = evidence > torch.finfo(torch.float32).tiny
+            return evidence, ProductState(ones, ones, active)
+        work = torch.float64 if evidence.dtype == torch.float64 else torch.float32
+        tiny = torch.finfo(work).tiny
+        active = rms_support_mask(evidence, dims=dims, k=k)
+        ev = evidence.to(work)
+        if incoming_bias is None:
+            log_b = torch.ones_like(DividingNeuron.unity(ev, dims), dtype=work)
+        else:
+            log_b = incoming_bias.to(work).clamp(1.0 + MIN_BIAS, math.e).log()
+        neg_log = torch.where(active, -ev.clamp_min(tiny).log(), ev.new_zeros(()))
+        d_pi = (log_b + neg_log.sum(dims, keepdim=True)).clamp_min(MIN_BIAS)
+        normalized = torch.where(active, (-neg_log / d_pi).exp(), ev.new_zeros(()))
+        g_pi = (1.0 - log_b / d_pi).exp()
+        return normalized.to(evidence), ProductState(g_pi, log_b.exp(), active)
+
+    @staticmethod
+    def reverse(signal, state):
+        if not isinstance(state, ProductState):
+            return DividingNeuron.reverse(signal, state)
+        work = torch.float64 if signal.dtype == torch.float64 else torch.float32
+        tiny = torch.finfo(work).tiny
+        log_b = state.bias.to(work).clamp_min(1.0 + MIN_BIAS).log()
+        log_g = state.gain.to(work).clamp(1.0, math.e).log()
+        d_pi = log_b / (1.0 - log_g).clamp_min(MIN_BIAS)
+        restored = torch.where(state.active, signal.to(work).clamp_min(tiny).pow(d_pi), signal.to(work).new_zeros(()))
+        return restored.to(signal)
+
+
+multiplier = MultiplyingNeuron()
 
 
 def _ordered_softmax(logits):

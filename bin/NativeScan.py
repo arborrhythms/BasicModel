@@ -95,6 +95,9 @@ def _ldexp(mx, x, power):
 def _lower(mx, op, args, kw, dtype, shape):
     """Functional ATen subset emitted by the recurrent body. Fail closed."""
     x, *a = args
+    if op == "phrase_walk":
+        from PrefixWalk import mlx_walk
+        return mlx_walk(mx, *args)
     if op in ("wff_tail", "bound_tail"):
         from WffKernel import mlx_tail
         return mlx_tail(mx, *args)

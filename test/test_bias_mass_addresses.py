@@ -154,3 +154,26 @@ def test_compiled_window_returns_the_same_reference(inherited):
         normalized, state = divider(symbols, bias=True, incoming_bias=options.get('incoming_bias'))
     torch.testing.assert_close(actual, expected, atol=0, rtol=0)
     torch.testing.assert_close(actual, unexplained_bias(normalized, unused, prev_gain=state))
+
+
+def test_product_reference_takes_each_streams_own_mass():
+    from SigmaPiOperator import unexplained_log_bias
+    activation = torch.rand(4, 2, 3, 2)
+    mass = torch.rand(4, 2)
+    together = unexplained_log_bias(activation * .2 + .8, mass)
+    for stream in range(2):
+        alone = unexplained_log_bias(activation[:, stream:stream+1] * .2 + .8, mass[:, stream])
+        torch.testing.assert_close(together[:, stream:stream+1], alone)
+
+
+def test_opening_sigma_reads_product_normalized_symbols():
+    from SigmaPiOperator import unassigned_budget, unexplained_bias
+    from SparseGraph import _window_core
+    page, unused = torch.rand(5, 2, 3, 2) * .2, torch.rand(5)
+    result = _window_core(page.clone(), page[:0], torch.zeros(0, dtype=torch.long), None, torch.eye(5),
+                          torch.zeros(5, 1), torch.ones(1, 2, 1, 2), torch.zeros(1, 2, dtype=torch.long),
+                          torch.ones(1, 2, dtype=torch.bool), normalized=True, normalization_bias=True,
+                          product_norm=True, unused=unused)
+    from SigmaPiOperator import multiplier
+    symbols, _ = multiplier(page, dims=(0, -1))
+    torch.testing.assert_close(result[3], unexplained_bias(symbols, unused, prev_gain=unassigned_budget(symbols)))

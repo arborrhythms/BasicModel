@@ -815,6 +815,12 @@ class LocalTrainingStep:
                 # Answer and operator proposals meet only in resolve().
                 parts = parts[..., :2]
             weight = float(TheXMLConfig.get('architecture.inverseChainWeight', default=0.))
+            ledger = getattr(getattr(self, 'model', None), 'valuation', None)
+            if ledger is not None and ledger.active and ledger.inputs:
+                if state.chain is not None:
+                    state.chain.loss(self, weight)
+                self._td = None
+                return ledger.teach(self, network.critic)
             terminal = parts.float().sum(-1)
             # A supervised decision ends at the emitted answer. Reconstruction
             # still trains sensory connections locally, and supplies the
@@ -1023,6 +1029,63 @@ class ConditioningTrace:
             1, head[:, None, None].expand(-1, 1, target.size(1)), (amount[:, None] * target)[:, None])
 
 
+@torch.no_grad()
+def associate_ucs(owner, valence, updates, packed=None, judged=None):
+    """Predict the bodily observation on the existing order-zero inputs.
+
+    The unit delay supplies the preceding cue. Its winning sensory reader
+    learns the two UCS columns from this encounter, including their absence.
+    Never rewrite a percept column or a truth pole to fit a reward.
+    """
+    from Proprioception import ucs, ucs_seats
+    sigma = owner.order_zero
+    current = owner._percept_delay_current
+    previous = owner._percept_delay_previous
+    param = getattr(sigma, 'candidate_weight', None)
+    if current is None or previous is None or param is None or not param.numel():
+        return
+    if packed is None:
+        frames, priors = (page.transpose(0, 1)[:, None] for page in (current, previous))
+        completed = None
+    else:
+        frames, priors, completed = packed
+    if valence.shape != frames.shape[:2]:
+        raise ValueError("UCS observations must match the per-turn delay frames")
+    weights = updates.get(param, param).detach()
+    start = owner.proprioceptive_input(ucs_seats().start)
+    links = weights[:, start:start + 2]
+    sensory = weights[:, :len(current)]
+    frozen = owner._frozen_rows()
+    free = torch.tensor([sigma.candidate_start + i not in frozen for i in range(len(weights))],
+                        device=weights.device)
+    def response(percepts):
+        drive = percepts[..., 0].to(weights) @ sensory.T
+        peak, at = drive.masked_fill(~free, 0.).max(-1)
+        rows = torch.arange(len(weights), device=weights.device)
+        return (rows == at[..., None]).to(weights) * (peak > 0)[..., None]
+
+    now, prior = response(frames), response(priors)
+    poles = ucs(valence.to(weights))
+    # Only the two UCS columns change. Read the sensory winners once, then
+    # let each completed turn see the links learned on earlier turns.
+    for slot in range(frames.size(1)):
+        delayed = prior[:, slot].any(1, keepdim=True)
+        selected = torch.where(delayed, prior[:, slot], now[:, slot])
+        if completed is not None:
+            selected = selected * (completed > slot)[:, None]
+        target = torch.maximum(poles[:, slot], .8 * (now[:, slot] @ links))
+        observed = torch.where(delayed, target, poles[:, slot])
+        if judged is not None:
+            # A conditioned stimulus can still transfer predicted affect.
+            selected = selected * (judged[:, slot, None] | (delayed & target.any(1, keepdim=True)))
+        count = selected.sum(0)[:, None]
+        desired = (selected.T @ observed.to(weights)) / count.clamp_min(1.)
+        links = torch.where(count > 0, links.lerp(desired, .25), links)
+    proposal = weights.clone()
+    proposal[:, start:start + 2] = links
+    updates[param] = proposal
+
+
 class LocalLearningSession(LocalTrainingStep):
     """Optimizer-free owner of the proposals for a training brick."""
     cut_upstream = True
@@ -1046,6 +1109,13 @@ class LocalLearningSession(LocalTrainingStep):
             raise ValueError('conditioning requires local learning and the Sigma/Pi cost critic')
         self.conditioning = ConditioningTrace(network.downward, batch, gamma)
         network.downward.exploring = bool(explore)
+
+    @torch.no_grad()
+    def reinforce_outcome(self, poles, expected, judged):
+        """Settle the issued stroke even when the animal resets before another cue."""
+        from ViterbiCredit import OnlineCredit
+        cost = OnlineCredit.bodily_cost(poles)
+        self.reinforce((-cost - expected) * judged)
 
     @torch.no_grad()
     def reinforce(self, error):
@@ -1124,6 +1194,7 @@ class LocalLearningSession(LocalTrainingStep):
 
     def clear(self):
         super().clear()
+        self.packed_ucs = None
         self.numeric = None
         self.lr = self.param_groups[0]['lr']
         self.constraints = {}
@@ -1556,6 +1627,18 @@ class LocalLearningSession(LocalTrainingStep):
             self._separate_lexical_reads(owner, updates)
             self._skew_order_zero_candidates(owner, updates)
             self._pair_order_zero_candidates(owner, updates)
+            valence = getattr(self.model, '_turn_valence', None)
+            if (valence is not None and owner.percept_delay and owner.proprioceptive_rows
+                    and not getattr(owner, '_online_learning_frozen', False)):
+                ledger = getattr(self.model, 'valuation', None)
+                if ledger is not None and ledger.active and ledger.inputs:
+                    judged = valence.new_tensor([
+                        [row is not None and row[1] is not None for row in lane]
+                        + [False]*(valence.size(1)-len(lane)) for lane in ledger.inputs], dtype=torch.bool)
+                    associate_ucs(owner, valence, updates, self.packed_ucs, judged)
+                else:
+                    associate_ucs(owner, valence, updates, self.packed_ucs)
+                self.packed_ucs = None
             if self.placement is not None:
                 self.placement.stage(updates)
                 self.placement = None

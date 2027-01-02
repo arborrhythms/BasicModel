@@ -35,6 +35,11 @@ def detach_carry(value):
     return value
 
 
+def intrinsic_cost(effort, error_change, luminosity_change, *, alpha_e=1., alpha_l=1.):
+    """Local changes only. No reinforcement gradient reaches the world model."""
+    return (effort + alpha_e * error_change - alpha_l * luminosity_change).detach()
+
+
 def bellman_trace_backup(
     step_costs: torch.Tensor,
     terminal_cost: torch.Tensor,
@@ -95,6 +100,11 @@ def bellman_trace_backup(
     else:
         seg = segment_ids.to(device=device, dtype=torch.long).clamp_min(0)
 
+    if terminal_cost.ndim == 1 and segment_ids is not None:
+        # A single outcome belongs to the last active sentence alone.
+        last = torch.where(taken, seg, -1).amax(1, keepdim=True)
+        term_per_round = torch.where(seg == last, term_seg, 0.)
+        use_direct_terminal = True
     # Map each turn to the next taken turn, skipping holes. A segment
     # change terminates the edge even if the same id reappears later.
     terminal = term_per_round if use_direct_terminal else term_seg.gather(
@@ -302,10 +312,11 @@ class DecisionBatch(NamedTuple):
         # A large illegal-action bound must not dilute terminal accuracy.
         # Give a worst-case trajectory at most one terminal budget while
         # preserving all ratios between legal step costs and short horizons.
+        terminal = terminal.detach()
         worst = horizon * max_step
         budget = min(worst, max_terminal) if max_terminal else worst
         scale = 1.25 * (budget + max_terminal) or 1.
-        step = self.cost.clamp(0., max_step) * (budget / worst if worst else 1.) / scale
+        step = self.cost.detach().clamp(-max_step, max_step) * (budget / worst if worst else 1.) / scale
         last = torch.where(self.active, self.episode, -1).amax(0)
         lane = torch.arange(last.size(0), device=last.device) % terminal.size(0)
         if terminal.ndim == 1:
@@ -317,13 +328,13 @@ class DecisionBatch(NamedTuple):
             end = labels.T.gather(0, self.episode.clamp(0, labels.size(1)-1))
         if self.chain is not None:
             end = end + inverse_weight * self.chain.loss(learning, inverse_weight)[None]
-        end = end.clamp(0., max_terminal) / scale
+        end = end.clamp(-max_terminal, max_terminal) / scale
         if successor is not None:
             q, legal, next_episode = successor
             bootstrap = torch.where(legal, q, torch.inf).amin(1)
             continues = (next_episode == last) & legal.any(1)
             end = torch.where((self.episode == last) & continues,
-                              bootstrap.clamp(0., .8), end)
+                              bootstrap.clamp(-.8, .8), end)
         # Associative suffix sum. Segment ids increase independently per lane.
         total = torch.where(self.active, step, 0.)
         distance = 1
@@ -331,7 +342,7 @@ class DecisionBatch(NamedTuple):
             tail = total[distance:] * (self.episode[:-distance] == self.episode[distance:])
             total = torch.cat((total[:-distance] + tail, total[-distance:]), 0)
             distance *= 2
-        return torch.where(self.active, (total + end).clamp(0., .8), 0.)
+        return torch.where(self.active, (total + end).clamp(-.8, .8), 0.)
 
 
 class Decision(NamedTuple):
@@ -401,6 +412,12 @@ class OnlineCredit(NamedTuple):
     chain: ClosedChain | None = None
     live_logs: torch.Tensor | None = None
     motor_sum: torch.Tensor | None = None
+
+    @staticmethod
+    def bodily_cost(poles):
+        """The same detached price for exogenous and contingent outcomes."""
+        pleasure, pain = poles.detach().unbind(-1)
+        return pain - pleasure
 
     def accumulate_motor(self, episode, hidden, witness, issuing):
         # One row per sentence, independent of the number of strokes.
@@ -492,7 +509,7 @@ class OnlineCredit(NamedTuple):
 
     @staticmethod
     def scale_terminal(terminal):
-        """Compress raw nonnegative terminal loss smoothly into [0, 0.5).
+        """Compress signed terminal costs smoothly into (-0.5, 0.5).
 
         Unscaled terminals (typically 2.8–11.9) saturate OperatorCritic's
         1.0 clamp exclusively on the last decision (always ``done`` when
@@ -501,8 +518,8 @@ class OnlineCredit(NamedTuple):
         0.5 preserves monotonicity and leaves headroom for Bellman step
         costs so stopping cleanly beats wasting tail turns.
         """
-        t = terminal.float().clamp_min(0.)
-        return 0.5 * t / (1. + t)
+        t = terminal.detach().float()
+        return 0.5 * t / (1. + t.abs())
 
     def close(self, session, network, terminal, inverse_weight, *, answer=None):
         pending = self.pending

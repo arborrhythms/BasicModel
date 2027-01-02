@@ -217,3 +217,50 @@ def read_scores(seat_match, flag_weight, projection, out_weight, rows, queries):
     pooled = _pooled(seat_match, flag_weight, rows, queries)
     eff = out_weight.to(pooled) @ projection.to(pooled)
     return F.linear(pooled, eff).squeeze(-1)
+
+
+def compact_prefix(tree, root, point, forest, frontier):
+    """Bounded depth-first occurrence walk. A resident branch is a terminal link.
+
+    Unlike a unique-node traversal, visit both uses of a shared leaf. A missing
+    resident branch is still available by its live parse edges. Detect overflow
+    from the pending stack after the last permitted visit.
+    """
+    from CompactSTM import take, mask_rows
+    from Memory import ParseFrontier as C
+    n = forest.points.size(2)
+    edges = tree[C.CHILDREN]
+    gen, world, _, syntax = forest.slots.unbind(-1)
+    addresses = torch.arange(edges.size(1), device=root.device)[None, :, None]
+    match = (syntax[:, None] == addresses+1) & (world == forest.clock[:, :1])[:, None]
+    # Keep small branches inline so a chain of unary modifiers does not pin
+    # eight separate thoughts. Split large clauses at resident phrase roots.
+    # Unary clauses can keep a longer inline branch than binary ones.
+    binary = (take(edges, root.clamp_min(0))[:, 1] >= 0)
+    limit = torch.where(binary, n//2, n-1)
+    split = forest.nodes[:, :, 0, 1] >= limit[:, None]
+    latest = torch.where(match, gen[:, None], 0).amax(-1)
+    refs = torch.where(split[:, None] & (latest[..., None] == gen[:, None]), gen[:, None], 0).amax(-1)
+    refs = torch.where(edges[..., 0] >= 0, refs, 0)
+    from PrefixWalk import walk
+    route = walk(edges, root, refs, n).long()
+    nodes, roles, arities = route[:, :n].unbind(-1)
+    size = route[:, n, 0]
+    pos = torch.arange(n, device=root.device)
+    safe = nodes.clamp_min(0)
+    valid = nodes >= 0
+    codes = C.gather(tree[C.BUFFER], safe) if frontier is None else frontier.read(tree, safe)[0]
+    rows = C.gather(tree[C.ROWS], safe)
+    level = (rows[..., None] >= tree[C.BLOCK_ENDS][:, None]).sum(-1)
+    points = torch.cat((codes, level[..., None].to(codes)), -1)
+    points = torch.cat((point[:, None], points[:, 1:]), 1)
+    truth = C.gather(tree[C.TRUTH], safe)
+    # First position where the subtree has consumed all open argument places.
+    delta = (arities-1).cumsum(1)
+    start = torch.cat((torch.zeros_like(delta[:, :1]), delta[:, :-1]), 1)
+    length = pos[None, :] - pos[:, None] + 1
+    end = (delta[:, None] < start[:, :, None]) & (length > 0)
+    span = torch.where(end, length, n+1).amin(-1)
+    links = torch.where(pos > 0, take(refs, safe), 0)
+    info = torch.stack((roles, span, links), -1)
+    return mask_rows(valid, points, 0.), mask_rows(valid, truth, 0.), mask_rows(valid, info, 0), size > 0

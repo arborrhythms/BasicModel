@@ -77,9 +77,22 @@ class CognitiveState(NamedTuple):
     # Syntax addresses only. Each moves with its paired extension and point.
     syntax_bank: Optional[torch.Tensor] = None
 
-    def temporal(self, dim, heads=1):
+    forest: Optional[tuple] = None
+    pending_basic: Optional[torch.Tensor] = None
+
+    @property
+    def temporal_enabled(self):
+        return self.forest is not None or self.focus_bank is not None
+
+    def temporal(self, dim, heads=1, *, compact=False, prior=None):
         """Allocate once, after the opening has attached its occurrence rows."""
         field = self.stored().symbols
+        if compact:
+            from CompactSTM import Forest
+            forest = Forest.empty(field, dim, heads) if prior is None else prior.resize(field)
+            if forest.heads.shape[1:] != (heads, dim+1):
+                raise ValueError('Incompatible STM head layout')
+            return self._replace(forest=forest)
         trace = field.new_zeros(len(field), TEMPORAL_DEPTH, *field.shape[1:])
         focus = field.new_zeros(len(field), TEMPORAL_DEPTH, heads, dim + 1, dtype=torch.float32)
         summary = field.new_zeros(len(field), TEMPORAL_DEPTH, field.shape[-1], dtype=torch.float32)
@@ -123,9 +136,19 @@ class CognitiveState(NamedTuple):
         return torch.where((self.cursor > tau)[:, None, None], value, 0.)
 
     def extension_at(self, tau=0):
+        if self.forest is not None:
+            if not isinstance(tau, int) or tau != 0:
+                raise ValueError('Project compact history by content')
+            return self.symbols
         return self._read(self.trace_bank, tau)
 
-    def points_at(self, tau=0):
+    def points_at(self, tau=None):
+        if self.forest is not None:
+            if tau is None:
+                return self.forest.heads
+            return self.forest.read(tau)[0][:, None]
+        if tau is None:
+            tau = 0
         return self._read(self.focus_bank, tau)
 
     def at_delay(self, tau):
@@ -138,6 +161,9 @@ class CognitiveState(NamedTuple):
 
     def attention_features(self):
         """Only structural occupancy crosses the fixed-width frontier port."""
+        if self.forest is not None:
+            # Content and slot metadata are private to the reader.
+            return self.symbols.new_zeros(len(self.symbols), 32, dtype=torch.float32)
         live = self._ordered(self.syntax_bank, fill=-1) >= 0
         return torch.nn.functional.pad(live.float(), (0, 32 - self.syntax_bank.size(1)))
 
@@ -150,11 +176,15 @@ class CognitiveState(NamedTuple):
         return live
 
     def has_focus(self):
+        if self.forest is not None:
+            return (self.forest.slots[..., 0] > 0).any(1)
         ideas, _ = self.unpack_point(self.focus_bank.select(2, 0))
         slots = torch.arange(TEMPORAL_DEPTH, device=self.cursor.device)
         return (ideas.ne(0).any(-1) & (slots < self.cursor[:, None])).any(1)
 
-    def nearest(self, cue):
+    def nearest(self, cue, *, decay=True, blocked=False):
+        if self.forest is not None:
+            return self.forest.nearest(cue, decay, blocked)
         ideas, _ = self.unpack_point(self.focus_bank.select(2, 0))
         live = ideas.ne(0).any(-1)
         score = (ideas * (2 * cue[:, None] - ideas)).sum(-1)
@@ -163,12 +193,18 @@ class CognitiveState(NamedTuple):
         best, tau = ordered.max(1)
         return tau, best > -torch.inf
 
-    def syntax_at(self, tau=0):
+    def syntax_at(self, tau=None):
+        if self.forest is not None:
+            return self.forest.address-1 if tau is None else self.forest.read(tau)[2]
+        if tau is None:
+            tau = 0
         node = self.syntax_bank.flatten().index_select(0, self._index(tau))
         return torch.where(self.cursor > tau, node, -1)
 
     def linked(self, children):
         """Newest resident time of each operand. Never read its extension here."""
+        if self.forest is not None:
+            return self.forest.linked(children)
         addresses = self._ordered(self.syntax_bank, fill=-1)
         matches = (children[..., None] == addresses[:, None]) & (children >= 0)[..., None]
         return torch.where(matches.any(-1), matches.long().argmax(-1), -1)
@@ -198,13 +234,14 @@ class CognitiveState(NamedTuple):
         return self.advance(extension, points, active, syntax=self.syntax_at(tau))._replace(
             symbols=torch.where(active[:, None, None], extension, self.symbols))
 
-    def prepare_recall(self, bank, memory):
+    def prepare_recall(self, bank, memory, *, with_row=False):
         """Compute the nonresident candidate from the same state as the chooser."""
         from Memory import memory_candidates, infer_order
         cue, _ = self.unpack_point(self.points_at()[:, 0])
         _, _, _, weight, resident, proposed, row, available = memory_candidates(cue.detach(), bank, memory)
         value = bank[1][row]
-        return self.point(value, infer_order(value, bank[5])), weight, resident, proposed, available
+        candidate = self.point(value, infer_order(value, bank[5])), weight, resident, proposed, available
+        return (candidate, row) if with_row else candidate
 
     @staticmethod
     def commit_recall(candidate, selected):
@@ -216,7 +253,7 @@ class CognitiveState(NamedTuple):
     def recall(self, bank, memory, selected):
         return self.commit_recall(self.prepare_recall(bank, memory), selected)
 
-    def contract(self, operator, pair, negate, weight=None, *, children=None):
+    def contract(self, operator, pair, negate, weight=None, *, children=None, operands=None):
         """Use the shared ordered WFF contraction with the newest argument on the right."""
         from WffFrontier import compose
         # The left argument can predate an entire nested clause. Resolve
@@ -224,10 +261,21 @@ class CognitiveState(NamedTuple):
         left_at, right_at = 1, 0
         if children is not None:
             first_at, second_at = self.linked(children).unbind(1)
-            left_at = torch.where(first_at >= 0, first_at, 1)
-            right_at = torch.where(pair, second_at, first_at).clamp_min(0)
-        right, ro = self.unpack_point(self.points_at(right_at)[:, 0])
-        left, lo = self.unpack_point(self.points_at(left_at)[:, 0])
+            if self.forest is None:
+                left_at = torch.where(first_at >= 0, first_at, 1)
+                right_at = torch.where(pair, second_at, first_at).clamp_min(0)
+            else:
+                left_at, right_at = first_at, torch.where(pair, second_at, first_at)
+        right_point = self.points_at(right_at)[:, 0]
+        left_point = self.points_at(left_at)[:, 0]
+        if self.forest is not None and operands is not None:
+            # A parse operand may have outlived its independently resident
+            # phrase. Use that exact witness, never a physical fallback slot.
+            left_point = torch.where((left_at >= 0)[:, None], left_point, operands[:, 0])
+            fallback = torch.where(pair[:, None], operands[:, 1], operands[:, 0])
+            right_point = torch.where((right_at >= 0)[:, None], right_point, fallback)
+        right, ro = self.unpack_point(right_point)
+        left, lo = self.unpack_point(left_point)
         first = torch.where(pair[:, None], left, right)
         def rails(x):
             return torch.stack((x.relu(), (-x).relu()), -1)
@@ -529,6 +577,8 @@ class CognitiveState(NamedTuple):
             proprio_slots=self.proprio_slots,
             percept_slots=self.percept_slots,
             tree=None if self.tree is None else self.tree.detached(),
+            pending_basic=None if self.pending_basic is None else self.pending_basic.detach(),
+            forest=None if self.forest is None else self.forest.detached(),
             trace_bank=None if self.trace_bank is None else self.trace_bank.detach(),
             focus_bank=None if self.focus_bank is None else self.focus_bank.detach(),
             cursor=None if self.cursor is None else self.cursor.detach(),

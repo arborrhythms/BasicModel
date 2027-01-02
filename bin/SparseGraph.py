@@ -415,14 +415,37 @@ def _window_floor():
 
 
 def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix, slot_idx, valid_mask,
-                 capture=False, normalized=False, normalization_bias=False, incoming_bias=None, unused=None):
+                 capture=False, normalized=False, normalization_bias=False, incoming_bias=None,
+                 product_norm=False, unused=None):
     if len(stated) != current_weight.size(1):
         # Unbound callers supply the principal rows alone.
         stated = F.pad(stated, (0, 0, 0, 0, 0, 0, 0, len(y)))
     current = write_products(stated, y, replace, gain)
     with torch.autocast(current.device.type, enabled=False):
-        projected = paired(current_weight, current.float())
-        if normalized:
+        if product_norm and normalized:
+            from SigmaPiOperator import multiplier
+            b = incoming_bias
+            if b is not None and b.size(2) < current.size(2):
+                b = torch.cat((b, b.amax(2, keepdim=True).expand(-1, -1, current.size(2) - b.size(2), -1)), 2)
+            norm_current, reference = multiplier(current.float(), dims=(0, -1), incoming_bias=b)
+            projected = paired(current_weight, norm_current)
+            mean_src = norm_current[:, :, :-1] if capture else norm_current
+            count = current.size(1) * (current.size(2) - int(capture))
+            mean = mean_src.sum((1, 2)) / current.new_full((), max(1, count), dtype=torch.float32)
+            current = norm_current.to(current)
+            total = projected + paired(suffix_weight, suffix.float())
+            if capture:
+                return (
+                    total.index_select(0, slot_idx) * valid_mask[:, None, None, None],
+                    mean,
+                    y.float().mean((1, 2)).to(y),
+                    current,
+                    total,
+                    reference,
+                )
+        else:
+            projected = paired(current_weight, current.float())
+        if normalized and not product_norm:
             from SigmaPiOperator import variable_reference, partition_divisor, divider
             # The scale belongs to this reading only. Delay and bias do
             # not compete with this order's symbols for activation mass.
@@ -452,7 +475,8 @@ def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix
             # double scalar on Metal even when the numerator is float.
             divisor_samples = current.new_full((), count, dtype=torch.float32)
             mean = ((current.float().flatten(1) @ scale) / divisor_samples).to(current)
-        total = projected + paired(suffix_weight, suffix.float())
+        if not (product_norm and normalized):
+            total = projected + paired(suffix_weight, suffix.float())
     selected = total[slot_idx, torch.arange(total.size(1), device=total.device)[None]]
     selected = selected * valid_mask.view(*valid_mask.shape, *([1] * (selected.ndim - valid_mask.ndim)))
     if capture:
@@ -477,10 +501,11 @@ def _window_core(stated, y, replace, gain, current_weight, suffix_weight, suffix
     # The symbols' unexplained mass at each reading, without a normalized page.
     poles = current.float().sum(-1, keepdim=True)
     left = (poles * unused.float().view(-1, 1, 1, 1)).sum(0, keepdim=True)
-    if normalized and normalization_bias:
+    if normalized and normalization_bias and not product_norm:
         scale, free = (inv_d, reference.gain) if incoming_bias is not None else (reference, reference)
     else:
-        scale = reference if normalized else torch.ones_like(left)
+        # Product normalization has already written its symbols to the page.
+        scale = reference if normalized and not product_norm else torch.ones_like(left)
         free = (1. - poles.sum(0, keepdim=True) * scale).clamp_min(0.)
     left = left * scale + free
     return (*result, left.clamp_min(_window_floor()))
@@ -612,6 +637,8 @@ class Sigma:
             extra = {'incoming_bias': incoming_bias} if incoming_bias is not None else {}
             if unexplained is not None and held is None:
                 extra['unused'] = self.unused
+            if getattr(products.layer, 'pi_product_normalization', False):
+                extra['product_norm'] = True
             result = fn(
                 stated, y, self.replace, gain, self.current_weight, self.suffix_weight,
                 suffix, slots.clamp_min(0), valid, capture=held is not None,
@@ -632,8 +659,9 @@ class Sigma:
                 # zeroed. Scatter the occupied columns once, never cache
                 # a whole occurrence-by-inventory table.
                 if unexplained is not None:
-                    from SigmaPiOperator import unexplained_bias
-                    unexplained.append(unexplained_bias(current, self.unused, prev_gain=reference))
+                    from SigmaPiOperator import ProductState, unassigned_budget, unexplained_bias
+                    left = unassigned_budget(current) if isinstance(reference, ProductState) else reference
+                    unexplained.append(unexplained_bias(current, self.unused, prev_gain=left))
                 lanes = current.new_zeros(self.layer.nInput, *current.shape[1:])
                 lanes.index_add_(0, self.ids, current)
                 lanes[self.layer._bias_column:] = suffix

@@ -274,7 +274,7 @@ clean :
 
 doc : BasicModel.pdf
 
-spec : FormalSpec.pdf
+spec : doc/FormalSpec.pdf doc/LessonPlan.pdf
 
 
 TITLE := Basic Model
@@ -282,8 +282,8 @@ TITLE := Basic Model
 BasicModel.pdf : $(PDF_CHAPTERS) bin/make_pdf.py
 	$(PYTHON) bin/make_pdf.py --title "$(TITLE)" -o $@ $(PDF_CHAPTERS)
 
-FormalSpec.pdf : doc/FormalSpec.md bin/make_pdf.py
-	$(PYTHON) bin/make_pdf.py --compact --title "BasicModel Formal Specification" -o $@ doc/FormalSpec.md
+doc/%.pdf : doc/%.md bin/make_pdf.py
+	$(PYTHON) bin/make_pdf.py --compact --title "BasicModel Formal Specification" -o $@ $<
 
 CORPUS_LOCAL_ROOT ?= .
 .PHONY: corpus corpus_audit

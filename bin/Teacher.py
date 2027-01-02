@@ -242,7 +242,8 @@ class Teacher:
     @staticmethod
     def school(config, output=None, *, student_type='default', stages=None,
                epochs=6, batch_size=48, seed=None, count=32, corpus=None,
-               resume=True, probe_later=False):
+               resume=True, probe_later=False, patience=0, max_passes=12,
+               storage='assisted', valuation='baseline', trace=False, dual_clock=False):
         """External XML/checkpoint orchestration; the student owns all execution."""
         from xml.etree import ElementTree as ET
         from Assessment import generate_corpus, qualify_suites, stage_operators, rehearse_xml
@@ -257,6 +258,7 @@ class Teacher:
         directory.mkdir(parents=True, exist_ok=True)
         base_config_sha256 = hashlib.sha256(Path(config).read_bytes()).hexdigest()
         recipe = ET.parse(config)
+        base_surprise_threshold = recipe.findtext('architecture/surpriseRememberThreshold', '1.0')
         def setting(path, value):
             node = recipe.getroot()
             for part in path.split('/'):
@@ -265,7 +267,15 @@ class Teacher:
                     child = ET.SubElement(node, part)
                 node = child
             node.text = str(value)
-        for key, value in {'trust': '1.0', 'napping': 'true', 'softOpenOperators': '0.5',
+        # Soft opening admits even undeclared tree actions during training.
+        # Use the same stage menu for learning and checkpoint qualification.
+        threshold = '1.0' if storage == 'explicit' else '0.0'
+        setting('architecture/dualClock', str(dual_clock).lower())
+        if trace:
+            setting('architecture/valuationTrace', directory.resolve()/'events.jsonl')
+        # Keep a single recipe across stages so the optimizer and student persist.
+        for key, value in {'trust': '1.0', 'napping': 'true', 'softOpenOperators': '0',
+                           'surpriseRememberThreshold': threshold, 'storagePolicy': storage, 'valuationMode': valuation,
                            'debugRoundCsv': str(directory.resolve()/'training-rounds.csv'),
                            'training/retainBrickLtm': 'true', 'training/batchSize': batch_size,
                            'training/sentencesPerBrick': 4, 'training/autoload': 'false',
@@ -295,6 +305,15 @@ class Teacher:
                         if not all(p.is_file() for p in (ckpt, cfg, trn, tst)):
                             break
                     except (KeyError, OSError, TypeError):
+                        break
+                    prior_recipe = ET.parse(cfg)
+                    if (prior_recipe.findtext('architecture/softOpenOperators') != '0' or
+                            prior_recipe.findtext('architecture/surpriseRememberThreshold') != threshold or
+                            prior_recipe.findtext('architecture/dualClock', 'false') != str(dual_clock).lower() or
+                            prior_recipe.findtext('architecture/storagePolicy','assisted') != storage or
+                            prior_recipe.findtext('architecture/valuationMode','baseline') != valuation or
+                            set(prior_recipe.findtext('SymbolSpace/language/rulesAvailable', '').split())
+                            != set(stage_operators(stage, storage))):
                         break
                     history.append(row)
                     certified, certified_config = ckpt, cfg
@@ -330,7 +349,7 @@ class Teacher:
                     for split, source in corpora[stage].items():
                         datasets[split] = stage_dir/(split+'.xml')
                         shutil.copyfile(source, datasets[split])
-                    operators = stage_operators(stage)
+                    operators = stage_operators(stage, storage)
                     if operators:
                         setting('SymbolSpace/language/rulesAvailable', ' '.join(operators))
                     training_xml = rehearse_xml(datasets['train'], [row['train'] for row in history],
@@ -514,6 +533,8 @@ class Teacher:
     def condition(cls, output, **options):
         """Produce an animal mind: one Animus trained through the battery
         the assessment generates (``Assessment.conditioning_battery``),
+        including delayed ``keep-in-mind`` retention (``activate``/``recall``
+        with automatic ``store()``; ``remember``/``forget`` when enabled),
         saved as ``student.ckpt`` in ``output`` with its report.
 
         The special case among the students: it is not educated to an age
@@ -2515,6 +2536,14 @@ def main(argv=None):
                         help='episodes per epoch for each band in --bands order')
     parser.add_argument('--bands', type=int, nargs='+', choices=range(1, 6), default=list(range(1, 6)))
     parser.add_argument('--eval-examples', type=int, default=16, help='held-out cases per band and split')
+    parser.add_argument('--storage', choices=('explicit','assisted','automatic'), default='assisted')
+    parser.add_argument('--valuation', choices=('baseline','shadow','ucs','it','blend'), default='baseline')
+    parser.add_argument('--trace-events', action='store_true')
+    parser.add_argument('--dual-clock', action='store_true')
+    parser.add_argument('--patience', type=int, default=2,
+                        help='school passes without fewer training errors before stopping (0 uses fixed epochs)')
+    parser.add_argument('--max-passes', type=int, default=12,
+                        help='school safety limit with patience enabled, epochs sets the minimum')
     parser.add_argument('--probe-later', action='store_true',
                         help='continue probing later school stages after a failed stage without advancing achieved_age')
     parser.add_argument('--checkpoint-every', type=int, default=500, help='STEM episodes per consolidation')
@@ -2526,7 +2555,9 @@ def main(argv=None):
         report = Teacher.school(args.model or Teacher.personality_config(args.personality), args.output,
             student_type=args.student_type, stages=args.stage, epochs=args.epochs or 6,
             batch_size=args.batch_size, seed=args.seed, count=32 if args.count is None else args.count,
-            corpus=args.corpus, probe_later=args.probe_later)
+            corpus=args.corpus, probe_later=args.probe_later,
+            patience=args.patience, max_passes=args.max_passes,
+            storage=args.storage, valuation=args.valuation, trace=args.trace_events, dual_clock=args.dual_clock)
         print(json.dumps(report))
         if args.gate:
             print(f"Age gate: model age is {report['achieved_age']:.2f} years")

@@ -1267,9 +1267,11 @@ def conditioning_battery(*, tasks=None, modalities=None):
     asked for as well (``modalities``).
 
     Orienting, the CS-CR paradigms, reinforcement of a response under each
-    schedule and its extinction, then finding a way through a room. This
-    is at once what an animal mind is trained on (``Teacher.condition``)
-    and what it is measured by; no age is earned by it.
+    schedule and its extinction, finding a way through a room, then delayed
+    ``keep-in-mind`` retention (``activate``/``recall`` with automatic
+    ``store()``; ``remember``/``forget`` join when enabled). This is at once
+    what an animal mind is trained on (``Teacher.condition``) and what it is
+    measured by; no age is earned by it.
     """
     from AnimusConditioning import plan
     return plan(tasks, modalities)
@@ -1504,15 +1506,26 @@ def assess_mirror_interaction(model, **kwargs):
 
 
 
-def stage_operators(stage):
+# The school runs these as part of the graph cycle. Keep their historical
+# ages and the behavioral exams, but never offer them as grammar actions.
+GRAPH_EXECUTIONS = frozenset(('conceptualize', 'visualize', 'imagine', 'cognize'))
+
+
+def stage_operators(stage, storage='assisted'):
     """The declarative cumulative execution menu for an authored age stage."""
     from AgeChart import chart, DATA
+    if stage in ('degraded_word', 'previous_word'):
+        return stage_operators('s1_store_recall', storage)
+    if stage == 'previous_sentence':
+        return stage_operators("one word", storage)
     age = next((age for age, name, _ in chart() if name == stage), None)
     if age is None:
         return ()
     rows = json.loads((DATA / 'lessons/operator-ages.json').read_text())
     return tuple(dict.fromkeys(('look', 'done', 'act',
-        *(row['operator'] for row in rows if row['age'] <= age))))
+        *(row['operator'] for row in rows if row['age'] <= age
+          and row['operator'] not in GRAPH_EXECUTIONS
+          and (storage != 'automatic' or row['operator'] != 'store')))))
 
 
 def rehearse_xml(current, earlier, destination, *, batch_size=None):
@@ -1563,7 +1576,13 @@ def emit_stage_xml(stage, out_dir, *, seed=None, count=16):
     directory = Path(out_dir)
     directory.mkdir(parents=True, exist_ok=True)
     early = early_lessons('train')
-    if stage.startswith('s1_') or stage == 'and and or':
+    if stage == 'degraded_word':
+        from AgeChart import degraded_words
+        splits = {split: degraded_words(split, count) for split in ('train', 'test')}
+    elif stage in ('previous_sentence', 'previous_word'):
+        from AgeChart import previous_sentences
+        splits = {split: previous_sentences(split, count, single=stage == 'previous_word') for split in ('train', 'test')}
+    elif stage.startswith('s1_') or stage == 'and and or':
         from SyntheticMath import system1_examples
         splits = {split: system1_examples(stage, split, seed, count) for split in ('train', 'test')}
     elif stage == 'not':
@@ -1643,6 +1662,8 @@ def emit_stage_xml(stage, out_dir, *, seed=None, count=16):
             items = turns(case)
             for at, item in enumerate(items):
                 turn = ET.SubElement(episode, 'turn', trust='1.0')
+                if item.get('valence') is not None:
+                    turn.set('valence', str(float(item['valence'])))
                 ET.SubElement(turn, 'text').text = item['text']
                 if item.get('scene') is not None:
                     ET.SubElement(turn, 'scene', shape='32 32 1').text = json.dumps(item['scene'])
@@ -1759,7 +1780,7 @@ def qualify_suites(config_xml, checkpoint, suite_xmls, *, batch_size=None):
                           if callable(params) and any(p.device.type == 'mps' for p in params())
                           else batch_size)
             for name, test_xml in suites.items():
-                episodes = read_conversations(test_xml)
+                episodes = read_conversations(test_xml, validity=True)
                 log = Path(test_xml).resolve().with_name('rounds.csv')
                 DebugTrace.close_round_csv()
                 DebugTrace.configure_round_csv(str(log))
@@ -1796,7 +1817,8 @@ def _qualify_records(recipe, checkpoint, test_xml, log, records):
     # Availability is a declaration; only CSV execution is evidence that
     # an operator actually ran. Do not infer unexercised flags from silence.
     stage = ET.parse(test_xml).getroot().get('stage')
-    required = set(stage_operators(stage))
+    storage = recipe.findtext('architecture/storagePolicy', 'assisted')
+    required = set(stage_operators(stage, storage))
     configured = set(recipe.findtext('SymbolSpace/language/rulesAvailable', '').split())
     # Retention evaluates earlier test sets with the current stage's menu.
     # Read that stage from the public training XML, never from model state.
@@ -1804,7 +1826,7 @@ def _qualify_records(recipe, checkpoint, test_xml, log, records):
     training_path = recipe.findtext('architecture/data/path')
     if training_path and Path(training_path).is_file():
         configured_stage = ET.parse(training_path).getroot().get('stage') or stage
-    expected_menu = set(stage_operators(configured_stage))
+    expected_menu = set(stage_operators(configured_stage, storage))
     rows = DebugTrace.read_round_csv(log)
     exercised = set(counts) - {'idle'}
     if any(int(row['push']) for row in rows):
@@ -1821,8 +1843,9 @@ def _qualify_records(recipe, checkpoint, test_xml, log, records):
     if configured_stage == stage:
         if stage == 'not':
             needed.add('not')
-        elif stage == 's1_store_recall':
-            needed.update(('store', 'recall'))
+        elif stage in ('s1_store_recall', 'degraded_word'):
+            auto_store = float(recipe.findtext('architecture/surpriseRememberThreshold', '1.0')) < 1.0
+            needed.add('recall') if auto_store else needed.update(('store', 'recall'))
         elif stage and stage.startswith('s1_') and stage != 's1_act':
             needed.add(stage.removeprefix('s1_'))
     operator_check = dict(configured_stage=configured_stage, configured=sorted(configured), exercised=sorted(exercised),

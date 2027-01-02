@@ -13408,6 +13408,7 @@ class ConceptualSpace(Space):
         """
         self.normalization_bias = TheXMLConfig.get('architecture.normalizationBias', default=True)
         self.normalization_unexplained_mass = TheXMLConfig.get('architecture.normalizationUnexplainedMass', default=True)
+        self.pi_product_normalization = bool(TheXMLConfig.get('architecture.piProductNormalization', default=False))
         self.normalize_percepts = TheXMLConfig.get('architecture.NormalizePercepts', default=True)
         self.normalize_concepts = TheXMLConfig.get('architecture.NormalizeConcepts', default=True)
         section = self.config_section
@@ -15526,7 +15527,9 @@ class ConceptualSpace(Space):
             raise RuntimeError('the unit delay is made before a forward compiled whole (prepare_delay)')
         if kind == 'concept':
             from CognitiveState import TEMPORAL_DEPTH
-            self.register_buffer('_concept_ring', torch.zeros(B, TEMPORAL_DEPTH, rows, 2,
+            # The graph still needs current and previous unit-delay buffers.
+            depth = 2 if getattr(getattr(self, '_model', None), 'compact_stm', False) else TEMPORAL_DEPTH
+            self.register_buffer('_concept_ring', torch.zeros(B, depth, rows, 2,
                                  device=device, dtype=dtype), persistent=False)
             for name in (*self._DELAY_KEPT, *self._DELAY_POST):
                 self.register_buffer(name, torch.zeros(rows, B, 2, device=device, dtype=dtype), persistent=False)
@@ -15812,6 +15815,15 @@ class ConceptualSpace(Space):
                     pair_cur.index_put_((rows,), torch.maximum(pair_cur.index_select(0, rows), pair_found))
         if present_only:
             return (pair_values, inputs) if pair_values is not None else (values, inputs)
+        if isinstance(sensed, tuple):
+            # The preceding observation can contain rows entirely absent
+            # from this one. Preserve their own addresses across both paths.
+            prior_rows, prior = sensed
+            before = prior.to(values)[:, :, None].expand(-1, B, E, 2)
+            if pair_values is not None:
+                before = before[..., :1].expand_as(before)
+            return (torch.cat((pair_values if pair_values is not None else values, before)),
+                    torch.cat((rows, capacity + prior_rows)))
         out_inputs = (torch.cat((rows, capacity + rows)) if torch.is_tensor(inputs)
                       else [*inputs, *(capacity + int(row) for row in inputs)])
         if pair_values is not None:
@@ -16848,7 +16860,7 @@ class ConceptualSpace(Space):
             if self.percept_delay:
                 values, inputs = self.delayed_percepts(
                     values, inputs, publish=publish, keep=keep, present_only=present_only,
-                    pair_values=filtered)
+                    pair_values=filtered, sensed=sensed if isinstance(sensed, tuple) else None)
             else:
                 values = filtered
             if own:
@@ -17764,9 +17776,16 @@ class ConceptualSpace(Space):
             # the next look's sensory prediction (or vice versa).
             command, rows, valid = Salience.route(tick)
             source = torch.cat((source, command), 2)
+        if tick.operands is not None:
+            # Share the same held ascent, clock and inverse pass. Auxiliary
+            # readings own no credit (WorldReceipts keeps the world column).
+            source = torch.cat((source, tick.operands[0]), 2)
         down, = Salience.imagine(self, (source,),
                                  previous=(None if prior is None else prior.transpose(0, 1),),
                                  replay=True, learning=higher, held=tick.held, original=before.current)
+        if tick.operands is not None:
+            tick = tick._replace(operands=down[:, :, -2:])
+            down = down[:, :, :-2]
         motor = None
         if tick.motor is not None:
             from MotorCortex import reconstruct
@@ -17818,10 +17837,12 @@ class ConceptualSpace(Space):
                 support = coincidence(reading.when)
         ly = store
         S, B, L = sum(caps), a_0.shape[1], a_0.shape[2]
-        from SigmaPiOperator import concept_softmax, mass_at, unassigned_budget, unexplained_bias, unused_outgoing_mass
+        from SigmaPiOperator import (concept_softmax, mass_at, unassigned_budget, unexplained_bias,
+                                     unexplained_log_bias, unused_outgoing_mass)
         normalize = not retained and getattr(self, 'normalize_concepts', False)
         norm_bias = getattr(self, 'normalization_bias', False)
         use_unexplained = bool(getattr(self, 'normalization_unexplained_mass', False) and norm_bias)
+        use_pi_product = bool(getattr(self, 'pi_product_normalization', False))
         if normalize:
             b0 = None
             if use_unexplained and reading is not None and getattr(reading, 'gain', None) is not None:
@@ -17890,7 +17911,10 @@ class ConceptualSpace(Space):
                     pi_u = unused_outgoing_mass(pi_op.weight)
                 # Only a Pi over concepts has a column for each seat.
                 pi_u = mass_at(pi_u, inventory[src_slice] - self.order_slice(k - 1)[0]) if direct else None
-                b_pi = unexplained_bias(field[src_slice], pi_u, prev_gain=prev_gain)
+                if use_pi_product:
+                    b_pi = unexplained_log_bias(field[src_slice], pi_u, prev_state=prev_gain)
+                else:
+                    b_pi = unexplained_bias(field[src_slice], pi_u, prev_gain=prev_gain)
             unexplained = [] if normalize and use_unexplained else None
             raw = self._concept_rung_presence(field, start, end, inventory_rows=inventory, previous=previous,
                                               target_order=k, bands=bands, support=support, ascent=ascent, held=held,

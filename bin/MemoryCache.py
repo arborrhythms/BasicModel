@@ -85,14 +85,14 @@ def stage_recall(ltm, working, owner, codes, batch):
     return names, bank, memory
 
 
-def settle_recall(ltm, cache, names, initial, final):
+def settle_recall(ltm, cache, names, initial, final, *, spent=None):
     """Publish only the rows present at opening, even if the brick wrote more."""
     n = len(names)
     if not n:
         return
     weights, residents = final
     settled = weights.detach().mean(0)[:n]
-    pulled = (residents.any(0) & ~initial)[:n]
+    pulled = ((residents.any(0) & ~initial) if spent is None else spent.any(0))[:n]
     if cache is not None and cache.open:
         cache.priming.append((names, settled, pulled))
     else:
@@ -101,6 +101,8 @@ def settle_recall(ltm, cache, names, initial, final):
         if pulled_rows and hasattr(ltm, 'ltm_settled'):
             from IdentityCredit import settle_birth
             settle_birth(ltm, pulled_rows, used=True)
+        if pulled_rows:
+            ltm.episodic_ucs[pulled_rows, 2] = 0.
 
 
 class IdeaCache:
@@ -294,6 +296,8 @@ class IdeaCache:
             if pulled_seats and hasattr(durable, 'ltm_settled'):
                 from IdentityCredit import settle_birth
                 settle_birth(durable, pulled_seats, used=True)
+            if pulled_seats:
+                durable.episodic_ucs[pulled_seats, 2] = 0.
             wanted = tuple(pulled_seats) + wanted
         changed = bool(self.priming)
         self.priming.clear()

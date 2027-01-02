@@ -2802,7 +2802,7 @@ class Memory(MemoryStore, nn.Module):
             """The reference a relation holds for the idea at ``row``."""
             return (OCCURRENCE, self.row_name(row))
 
-        def write_wff(self, clauses, *, trust=1., limit=1, owner=None, witnesses=None):
+        def write_wff(self, clauses, *, trust=1., limit=1, owner=None, witnesses=None, experience=None):
             """Write the sentence as one tree, including clauses joined in STM.
 
             ``clauses``: a sequence, each a mapping of one clause's record
@@ -2830,7 +2830,7 @@ class Memory(MemoryStore, nn.Module):
             The write is planned before a row is touched. Returns ``roots``
             (the row of the sentence's root); ``None`` and nothing written where
             the store has not the room."""
-            if self._defer_idea_op('write_wff', clauses, trust=trust, limit=limit, owner=owner, witnesses=witnesses):
+            if self._defer_idea_op('write_wff', clauses, trust=trust, limit=limit, owner=owner, witnesses=witnesses, experience=experience):
                 return None
             from RecalledTrees import describe, validate_admission, CONCEPT, LEFT
             if owner is None:
@@ -2868,13 +2868,14 @@ class Memory(MemoryStore, nn.Module):
                 memo[slot] = len(made) - 1
                 return memo[slot]
 
-            roots = []
-            for clause in clauses:
+            roots, selected = [], []
+            for position, clause in enumerate(clauses):
                 root = int(clause['root'])
                 if root >= 0 and bool(clause['held'].bool()[root]):
                     index = planned(clause, root, {})
                     if index not in roots:
                         roots.append(index)
+                        selected.append(position)
             if len(roots) > limit:
                 raise NotImplementedError('WFF exceeds memoriesPerSentence')
             validate_admission(made, roots, owner)
@@ -2961,8 +2962,10 @@ class Memory(MemoryStore, nn.Module):
                     self._observation_revision = None
                 written.append(row)
             seats = tuple(written[index] for index in roots)
+            if experience is not None:
+                self.episodic_ucs[list(seats)] = experience[selected].detach().to(self.episodic_ucs)
             if witnesses is not None and hasattr(self, 'ltm_settled'):
-                self.ltm_choose_witness.write(seats, witnesses)
+                self.ltm_choose_witness.write(seats, witnesses[selected])
                 self.ltm_settled[list(seats)] = False
             return dict(roots=seats)
 
@@ -5534,7 +5537,7 @@ class LongTermMemory(Memory, Memory.Ideas):
     """One immutable signed claim, typed referent and flat extension per row,
     named by a count. The row is the intension it was given."""
     address_domain='name-v1'
-    columns = (*Memory.Ideas.columns, 'tree_links', 'tree_bands')
+    columns = (*Memory.Ideas.columns, 'tree_links', 'tree_bands', 'episodic_ucs')
     auxiliary = {**Memory.Ideas.auxiliary, 'tree_schema': 'ordered syntax version'}
 
     def tree_reading(self, row, *, owner=None):
@@ -5559,6 +5562,8 @@ class LongTermMemory(Memory, Memory.Ideas):
         self.register_buffer('tree_schema', self.row_names.new_tensor(SCHEMA))
         self.register_buffer('tree_links', self.row_names.new_zeros(self.capacity, LINKS))
         self.register_buffer('tree_bands', self.slots.new_zeros(self.capacity, BANDS))
+        # Episode evidence and outstanding return, never part of the idea key.
+        self.register_buffer('episodic_ucs', self.slots.new_zeros(self.capacity, 3))
         self._has_trees = False
         self.unresolved_trees = ()
         self._writes_deferred = False
@@ -5644,6 +5649,7 @@ class LongTermMemory(Memory, Memory.Ideas):
     def _write_point(self,row,point):
         from RowTime import name_row
         self.slots[row].copy_(point)
+        self.episodic_ucs[row].zero_()
         if hasattr(self, 'use_count'):
             self.use_count[row] = 0
         if hasattr(self, 'ltm_settled'):
@@ -5678,6 +5684,9 @@ class LongTermMemory(Memory, Memory.Ideas):
             self.ltm_settled[first:end] = True
         names = torch.cat([names for _, _, names, _ in selections])
         referents = torch.cat([refs for _, _, _, refs in selections])
+        self.episodic_ucs[first:end] = torch.cat([
+            source.episodic_ucs.index_select(0, rows) if hasattr(source, 'episodic_ucs')
+            else self.episodic_ucs.new_zeros(len(rows), 3) for source, rows, _, _ in selections])
         for column in ('slots', 'trust', 'activity', 'episodic_concepts', 'episodic_values'):
             values = [getattr(source, column).index_select(0, rows) for source, rows, _, _ in selections]
             packed = torch.cat(values)
@@ -5783,6 +5792,7 @@ class LongTermMemory(Memory, Memory.Ideas):
             state[prefix+'use_count'] = torch.zeros_like(self.use_count)
         if hasattr(self, 'ltm_settled') and prefix+'ltm_settled' not in state:
             state[prefix+'ltm_settled'] = torch.ones_like(self.ltm_settled)
+        state.setdefault(prefix+'episodic_ucs', torch.zeros_like(self.episodic_ucs))
         allowed={*self.columns,*self.auxiliary}
         if hasattr(self, 'ltm_settled'):
             self.ltm_choose_witness.prepare(state, prefix+'ltm_choose_witness', state[prefix+'ltm_settled'])

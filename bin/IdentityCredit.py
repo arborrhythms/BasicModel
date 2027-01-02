@@ -166,6 +166,9 @@ def configure(store, critic, session):
 
 @torch.no_grad()
 def settle_birth(store, rows, *, used, cost=None, rebate=None):
+    ledger = getattr(getattr(getattr(store, '_birth_session', None), 'model', None), 'valuation', None)
+    if ledger is not None and ledger.active:
+        return
     if (not hasattr(store, 'ltm_settled') or store._birth_session is None
             or not store._birth_critic.training):
         return
@@ -183,6 +186,9 @@ def settle_birth(store, rows, *, used, cost=None, rebate=None):
         active = ~store.ltm_settled.index_select(0, rows)
         state = store.ltm_choose_witness.index_select(0, rows)
         target = state.new_full(active.shape, cost - rebate if used else cost, dtype=torch.float32)
+        if used and hasattr(store, 'episodic_ucs'):
+            outcome_cost = store.episodic_ucs.index_select(0, rows)[:, 2]
+            target = torch.where(outcome_cost != 0, cost + .9 * outcome_cost, target)
         step = session if session.active else LocalTrainingStep(session.lr)
         teach(step, critic, critic.names.index('store'), state, target, active)
         if step is not session:
@@ -402,10 +408,7 @@ def settle_bind(step, critic, witness, active, error, *, cost, rebate, links=Non
         labels = torch.maximum(labels, dispute)
     inner = outcome(labels, 0., rebate)
     target = option_cost(inner.flatten(), cost)
-    # A normalized Sigma cannot represent a negative price. A signed
-    # correction may cancel the bid, never invert its evidence pole.
-    teach(step, critic, critic.names.index('bind'), witness.detach(),
-          target.clamp_min(0.) if critic.normalized else target, active)
+    teach(step, critic, critic.names.index('bind'), witness.detach(), target, active)
     if routed:
         mass = (links.sigma_weight[:n] * pending).sum(-1)
         links.route(mass, inner[episode, lane], cost=cost, rebate=rebate,

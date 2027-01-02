@@ -661,10 +661,14 @@ def system1_case(stage, x, y, variant, cast, *, delay=None):
                        context=(eturn(a, entity_scene(a, (u, y))),
                                 *_distractor_turns(a, x, u, y, variant, d)))
     if op == 'conceptualize':
-        label = a if variant % 2 == 0 else b
+        label = a if (variant // 2) % 2 == 0 else b
+        other = b if label == a else a
         form = entity_scene(label, (u, y))
-        shifted = entity_scene(label, (u + 1, y + 1))
-        return Example(stage, eturn('', shifted), label,
+        is_match = variant % 2 == 0
+        probe = entity_scene(label if is_match else other, (u + 1, y + 1))
+        valence = 1.0 if is_match else -1.0
+        answer = label if is_match else ''
+        return Example(stage, dict(text='', scene=probe, valence=valence), answer,
                        context=(eturn(label, form),))
     if op == 'visualize':
         return Example(stage, a, a, context=(eturn(a, entity_scene(a, (u, y))),))
@@ -743,6 +747,17 @@ def system1_examples(stage, split, seed, count):
     rng = random.Random(f'{seed}/system1/{stage}/{split}')
     start = 0 if split == 'train' else 16
     locations = [(x, y) for x in range(start, start + 16) for y in range(6, 28)]
+    if stage == 's1_conceptualize':
+        # system1_case folds 16 columns onto 12 safe origins. Shuffle
+        # actual origins so XML deduplication cannot unbalance the foils.
+        origins = [(x, y) for x, y in locations if x < start + 12]
+        rng.shuffle(origins)
+        casts = STAGE_CASTS[stage]
+        # 264 origins span whole cycles of both variant and cast. Rotate
+        # the cast on reuse so the same position gets a different label.
+        return [system1_case(stage, *origins[i % len(origins)], i,
+                             casts[(i + i // len(origins)) % len(casts)])
+                for i in range(min(count, len(locations)))]
     rng.shuffle(locations)
     def _delay_for(i):
         if stage == 's1_activate':

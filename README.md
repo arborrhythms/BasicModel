@@ -70,6 +70,7 @@ for the full design, [Params](doc/Params.md) for XML knobs, and [Testing](doc/Te
 | Document | Description |
 |---|---|
 | [Training](doc/Training.md) | Two-phase training, SBOW embeddings, masked prediction modes, lessons and corpora |
+| [Valid cognizer](doc/ValidCognizer.md) | The error to minimize: least norm that loses nothing that appears (specified, not built) |
 | [Gradient flow](doc/GradientFlow.md) | Which objective trains which parameters |
 | [Ergodic](doc/Ergodic.md) | Gradient energy sensor, adaptive exploration, factor-level noise injection |
 | [Testing](doc/Testing.md) | The bounded test runner, test tiers, and the rules for tests and measurements |

@@ -109,11 +109,11 @@ def test_words_stand_for_intensities_with_their_own_heldout_forms():
 def test_assessment_generates_every_paradigm_in_each_modality_it_has():
     from Assessment import conditioning_battery
     tasks = sum(ac.SUITES, ())
-    assert len(set(tasks)) == len(tasks) == 26
+    assert len(set(tasks)) == len(tasks) == 27
     # An animal's box is a map of intensities. Words are asked for.
     assert conditioning_battery() == tuple((task, 'intensity') for task in tasks)
     entries = conditioning_battery(modalities=ac.MODALITIES)
-    assert len(entries) == len(set(entries)) == 48
+    assert len(entries) == len(set(entries)) == 50
     assert [task for task, _ in entries if _ == 'intensity'] == list(tasks)
     assert {task for task, modality in entries if modality == 'text'} == set(tasks) - set(ac.ARENAS + ac.PATHS)
     # Extinction of a paired stimulus and of a paid response, each schedule
@@ -339,3 +339,23 @@ def test_a_child_can_be_given_the_protocols_it_shares_with_an_animal():
         assert float(model.age.item()) == 0
     finally:
         model.End()
+
+
+def test_animus_keep_in_mind_enables_memory_operators_and_auto_store(tmp_path):
+    from Assessment import conditioning_battery
+    entries = conditioning_battery(modalities=ac.MODALITIES)
+    assert ('keep-in-mind', 'intensity') in entries
+    assert ('keep-in-mind', 'text') in entries
+    animal = ac.Animal(tmp_path, .7)
+    try:
+        control = animal.model.attention.control
+        enabled = set(control.enabled_tree_operators())
+        assert {'activate', 'recall'} <= enabled
+        assert float(animal.model.surprise_remember_threshold) == 0.0
+        for modality in ac.MODALITIES:
+            row = ac.present(animal, 'keep-in-mind', modality, 3, 2, 2, 0)
+            assert row['memory_trials'] == 3 and row['delay'] == 2
+            assert row['training_steps'] >= 3
+            assert row['ltm_entries'] >= 0
+    finally:
+        animal.model.End()
