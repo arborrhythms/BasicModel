@@ -1514,7 +1514,9 @@ GRAPH_EXECUTIONS = frozenset(('conceptualize', 'visualize', 'imagine', 'cognize'
 def stage_operators(stage, storage='assisted'):
     """The declarative cumulative execution menu for an authored age stage."""
     from AgeChart import chart, DATA
-    if stage == "previous_sentence":
+    if stage in ('degraded_word', 'previous_word'):
+        return stage_operators('s1_store_recall', storage)
+    if stage == 'previous_sentence':
         return stage_operators("one word", storage)
     age = next((age for age, name, _ in chart() if name == stage), None)
     if age is None:
@@ -1574,10 +1576,12 @@ def emit_stage_xml(stage, out_dir, *, seed=None, count=16):
     directory = Path(out_dir)
     directory.mkdir(parents=True, exist_ok=True)
     early = early_lessons('train')
-    if stage == 'previous_sentence':
+    if stage == 'degraded_word':
+        from AgeChart import degraded_words
+        splits = {split: degraded_words(split, count) for split in ('train', 'test')}
+    elif stage in ('previous_sentence', 'previous_word'):
         from AgeChart import previous_sentences
-        game_cue = 'One back'
-        splits = {split: previous_sentences(split, count) for split in ('train', 'test')}
+        splits = {split: previous_sentences(split, count, single=stage == 'previous_word') for split in ('train', 'test')}
     elif stage.startswith('s1_') or stage == 'and and or':
         from SyntheticMath import system1_examples
         splits = {split: system1_examples(stage, split, seed, count) for split in ('train', 'test')}
@@ -1839,7 +1843,7 @@ def _qualify_records(recipe, checkpoint, test_xml, log, records):
     if configured_stage == stage:
         if stage == 'not':
             needed.add('not')
-        elif stage == 's1_store_recall':
+        elif stage in ('s1_store_recall', 'degraded_word'):
             auto_store = float(recipe.findtext('architecture/surpriseRememberThreshold', '1.0')) < 1.0
             needed.add('recall') if auto_store else needed.update(('store', 'recall'))
         elif stage and stage.startswith('s1_') and stage != 's1_act':

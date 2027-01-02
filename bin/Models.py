@@ -3781,7 +3781,7 @@ class BaseModel(Mereology, nn.Module):
             from CorpusCheckpoint import collect
             bundle['training_state']['corpus_runtime'] = collect(self)
         from GrammarCheckpoint import catalog
-        if getattr(self, 'valuation', None) and self.valuation.enabled:
+        if getattr(self, 'valuation', None) and (self.valuation.enabled or self.compact_stm):
             bundle['valuation'] = self.valuation.save()
         bundle['grammar_catalog'] = catalog(self)
         bundle = stamp_checkpoint_schema(bundle)
@@ -5157,7 +5157,13 @@ class BaseModel(Mereology, nn.Module):
             training_state = {}
             optimizer_state = None
         if getattr(self, 'valuation', None) and 'valuation' in saved:
-            self.valuation.load(saved['valuation'], resume_training)
+            ledger_state = saved['valuation']
+            if resume_training:
+                saved_compact = ledger_state.get('compact') is not None
+                paired_closure = len(ledger_state.get('bank') or ()) > 5
+                if (saved_compact and not self.compact_stm) or (paired_closure and self.compact_stm):
+                    raise ValueError('Cannot resume in-flight STM across layouts')
+            self.valuation.load(ledger_state, resume_training)
         self._pending_optimizer_state = optimizer_state
         self.environment.restore_training(training_state)
         saved_manifest = training_state.get("data_manifest")
@@ -16999,7 +17005,7 @@ class BasicModel(BaseModel):
             self._clear_recall_history()
         if not hard_eos:
             return
-        if getattr(self, 'valuation', None) and self.valuation.enabled:
+        if getattr(self, 'valuation', None) and (self.valuation.enabled or self.compact_stm):
             self.valuation.reset(hard_eos)
         trace = getattr(getattr(self, '_inverse_session', None), 'conditioning', None)
         if trace is not None:
@@ -18305,6 +18311,13 @@ class BasicModel(BaseModel):
         self.property_space = bool(TheXMLConfig.get("architecture.propertySpace", default=False))
         from Expectation import unit as _unit
         from Valuation import Ledger
+        stm_mode = os.environ.get('BASICMODEL_STM', TheXMLConfig.get('architecture.stmMode', default='paired'))
+        if stm_mode not in ('paired', 'compact'):
+            raise ValueError('BASICMODEL_STM must be paired or compact')
+        self.compact_stm = stm_mode == 'compact'
+        self.stm_control = os.environ.get('BASICMODEL_STM_CONTROL', 'natural')
+        if self.stm_control not in ('natural', 'no-stm', 'no-recall', 'no-decay'):
+            raise ValueError('Unknown STM control')
         self.dual_clock = bool(TheXMLConfig.get('architecture.dualClock', default=False))
         self.valuation = Ledger(TheXMLConfig.get('architecture.valuationMode', default='baseline'),
                                 TheXMLConfig.get('architecture.storagePolicy', default='assisted'),

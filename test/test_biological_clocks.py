@@ -339,7 +339,9 @@ def test_checkpoint_keeps_pending_credit_only_on_resume(tmp_path, monkeypatch):
         model.End()
 
 
-def test_completed_sentence_available_only_on_voluntary_hit(tmp_path, monkeypatch):
+@pytest.mark.parametrize('mode', ['paired', 'compact'])
+def test_completed_sentence_available_only_on_voluntary_hit(tmp_path, monkeypatch, mode):
+    monkeypatch.setenv('BASICMODEL_STM', mode)
     from test_item18_expect import lesson
     from test_item14_tree_operators import supplied
     import GraphPump
@@ -352,12 +354,21 @@ def test_completed_sentence_available_only_on_voluntary_hit(tmp_path, monkeypatc
         result = original(*args, **kwargs)
         prior = kwargs.get('completed_sentence')
         if prior is not None and prior[0].any():
-            hits.append((prior[1].clone(),result.inputs.current.clone()))
+            if mode == 'compact':
+                assert prior[1] is None
+                hits.append((args[1].forest.read(args[1].forest.previous().long().argmax(1))[0],
+                             result.inputs.state.points_at()[:, 0]))
+            else:
+                hits.append((prior[1].clone(),result.inputs.current.clone()))
         return result
     monkeypatch.setattr(GraphPump,'concentrate',inspect)
     observe = model.valuation.consume
     def consume(*args,**kwargs):
-        closing.append(model.valuation.bank[5].clone())
+        if mode == 'compact':
+            assert len(model.valuation.bank) == 5
+            closing.append(model.valuation.forest.read(0)[0].clone())
+        else:
+            closing.append(model.valuation.bank[5].clone())
         return observe(*args,**kwargs)
     monkeypatch.setattr(model.valuation,'consume',consume)
     try:

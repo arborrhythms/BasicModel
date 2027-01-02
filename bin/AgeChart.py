@@ -199,13 +199,18 @@ def lesson_groups(cases, width, *, multimodal=False):
         start = stop
 
 
-def previous_sentences(split, count):
+WORD_PAIRS = (('bat', 'bag'), ('pen', 'pet'), ('cup', 'cub'), ('fan', 'fat'))
+
+
+def previous_sentences(split, count, *, single=False):
     """A one-step echo under continuous input, outside the certified chart.
 
     Keep each adjacent pair balanced. Hold out the combination of the two
     offsets so that complete triples never repeat on the exam.
     """
     messages = [f'{a} {b}' for a in ('ba', 'da', 'ga', 'ka') for b in ('mi', 'mu')]
+    if single:
+        messages = [word for pair in WORD_PAIRS for word in pair]
     shift = {'train': 1, 'test': 3}[split]
     cases = []
     for i in range(min(count, 48)):
@@ -215,3 +220,22 @@ def previous_sentences(split, count):
         cases.append(Question(messages[c], messages[b], context=(
             messages[a], dict(text=messages[b], target=messages[a]))))
     return cases
+
+
+def degraded_words(split, count):
+    """Two stored words, followed by the ambiguous beginning of either.
+
+    Reserve the reverse order of each stem pair for assessment. Cross
+    both endings independently so the distractor cannot supply the answer.
+    """
+    cases = []
+    n = len(WORD_PAIRS)
+    pairs = [(i, (i+1) % n) for i in range(n)] + [(0, 2), (1, 3)]
+    for i, j in pairs:
+        if split == 'test':
+            i, j = j, i
+        for a in WORD_PAIRS[i]:
+            for b in WORD_PAIRS[j]:
+                for target in (a, b):
+                    cases.append(Question(target[:-1], target, context=(a, b)))
+    return cases[:count]

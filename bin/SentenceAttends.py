@@ -274,7 +274,8 @@ def mapped_look(model, bank, request, own, field=None, *, lit=None, opening=Fals
                                                                   and getattr(model, 'world_model_inversion', True)) else None,
                                        motor=projected[6] if len(projected) > 6 else None,
                                        location=sal.where_when, region=projected[4] if len(projected) > 4 else None,
-                                       sensed=projected[5] if len(projected) > 5 else None))
+                                       sensed=projected[5] if len(projected) > 5 else None,
+                                       pending_basic=projected[8] if len(projected) > 8 else None))
     else:
         reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps,
                             proprio=proprio, expectation=sal.row_lanes, beta=model.expectation_beta)
@@ -1397,7 +1398,7 @@ class Attends:
         st = inputs.state
         # Resetting the write count invalidates every old slot without copying either bank.
         updates = {}
-        for name in ('symbols', 'primed', 'observed', 'previous', 'cursor'):
+        for name in ('symbols', 'primed', 'observed', 'previous', 'cursor', 'pending_basic'):
             val = getattr(st, name)
             if torch.is_tensor(val):
                 reset = hard if name == 'primed' and hard is not None else mask
@@ -1491,7 +1492,17 @@ class Attends:
         net = s.attention_network
         heads = getattr(net.downward, 'heads', 1)
         dim = net.encoding.concept_dim
-        inputs = inputs._replace(state=inputs.state.temporal(dim, heads))
+        compact = getattr(self.model, 'compact_stm', False)
+        control_mode = getattr(self.model, 'stm_control', 'natural')
+        inputs = inputs._replace(state=inputs.state.temporal(dim, heads, compact=compact,
+                                 prior=ledger.forest if compact else None))
+        if compact:
+            from CompactSTM import LATTICE, basic_basis
+            s.basic_ops = (enabled_tree | getattr(control, 'perceptual_rules', frozenset())).intersection(LATTICE)
+            if s.basic_ops:
+                s.basic_basis = basic_basis(s.owner, s.bank)
+                pending = inputs.current.new_zeros(len(self.present), s.basic_basis.size(1)+1, dtype=torch.float32)
+                inputs = inputs._replace(state=inputs.state._replace(pending_basic=pending))
         # Where a rule the round takes stands in each row: at the word that
         # last arrived (none yet, -1), or with no word left at the close,
         # of whose rounds the row has taken ``closed``. The round's own
@@ -1747,7 +1758,7 @@ class Attends:
         if frontier is not None:
             grammar = with_tree(grammar, frontier.compact(grammar[2][0]))
         archive = None
-        keep_sentence = automatic and getattr(self.model, 'dual_clock', False)
+        keep_sentence = automatic and not compact and getattr(self.model, 'dual_clock', False)
         if automatic:
             from Valuation import open_bank, exchange, advance_bank
             working = self.model.symbolSpace.ltm_store
@@ -2032,13 +2043,16 @@ class Attends:
             tau = torch.zeros_like(tree)
             refreshing = torch.zeros_like(active)
             if 'activate' in enabled_tree:
-                tau, available = cognition.nearest(leaf.codes)
+                tau, available = cognition.nearest(leaf.codes, decay=control_mode != 'no-decay',
+                                                   blocked=control_mode == 'no-stm')
                 if control.composition_enabled and previous_stm is not None:
                     from GraphPump import linked_operands
                     links = linked_operands(cognition, previous_stm)[1]
                     next_slot = torch.where(links[:, 0] >= 0, links[:, 0], links[:, 1])
                     tau = torch.where(next_slot >= 0, next_slot, tau)
                     available = available | (next_slot >= 0)
+                if compact and control_mode == 'no-stm':
+                    available = torch.zeros_like(available)
                 refreshing = active & available & (tree == self.model.attention.control.TREE_OPERATORS.index('activate'))
                 pushing = pushing & ~refreshing
             grammar, pushing = GraphPump.enqueue(self, leaf, peak, pushing, grammar, arrive[1])
@@ -2152,6 +2166,9 @@ class Attends:
                     if active_trees is not None and op_idx not in active_trees:
                         continue
                     selected = tree == op_idx
+                    if compact and name in ('intersection', 'union'):
+                        # Deferred to the basic-level descent, never operate on symbolic rows.
+                        continue
                     if name in ('wholes', 'parts', 'extend', 'intend', 'visualize', 'imagine'):
                         continue
                     if name == 'cognize':
@@ -2184,6 +2201,8 @@ class Attends:
                 retrieved = cognition.points_at()[:, 0]
                 if s.recall_bank is not None:
                     reading_ltm = (tree == names.index('recall')) & active
+                    if compact and control_mode == 'no-recall':
+                        reading_ltm = torch.zeros_like(active)
                     retrieved, recalled, residency = cognition.commit_recall(candidate, reading_ltm)
                     recalled_cost, spent = recall_cost(recall_trace, recall_row, recalled, memory[2])
                     memory = (*residency, spent)
@@ -2191,6 +2210,8 @@ class Attends:
                 if automatic:
                     from SensoryField import surprise_remember_gate
                     reading_ltm = (tree == names.index('recall')) & active
+                    if compact and control_mode == 'no-recall':
+                        reading_ltm = torch.zeros_like(active)
                     surprise = surprise_remember_gate(ascent[5].values.detach().amax(2),
                                                       carry.expected, 0., active & (step > 0))
                     root = ParseFrontier.at(stm)
@@ -2338,9 +2359,29 @@ class Attends:
                 command = command._replace(query=query, active=command.active | query.second)
             if stm is not None:
                 command = GraphPump.concentrate(command, cognition, stm, node, pushing, leaf,
-                                                refreshing, tau, recalled, retrieved, active,
+                                                refreshing, tau, recalled, retrieved, active, frontier=frontier,
                                                 completed_sentence=(recalled & (source_event == archive[4]),
-                                                                    archive[5]) if keep_sentence else None)
+                                                                    archive[5] if keep_sentence else None)
+                                                if keep_sentence or (compact and automatic) else None)
+            if compact and s.basic_ops:
+                from CompactSTM import LATTICE, descend_pair
+                from OrderContract import rule_id
+                op = torch.zeros_like(tree)
+                children = None
+                if stm is not None:
+                    applied = ParseFrontier.gather(stm[ParseFrontier.RULE], node.clamp_min(0))
+                    children = ParseFrontier.gather(stm[ParseFrontier.CHILDREN], node.clamp_min(0))
+                    children = torch.where((node >= 0)[:, None], children, -1)
+                for i, name in enumerate(LATTICE, 1):
+                    if name in s.basic_ops:
+                        if name in names:
+                            chosen_set = tree == names.index(name)
+                        elif stm is not None:
+                            chosen_set = (node >= 0) & (applied == rule_id(name))
+                        else:
+                            continue
+                        op = torch.where(chosen_set & active, i, op)
+                command = command._replace(operands=descend_pair(self, cognition, op, children))
             result = self.model.reverse(command, field=None)
             inputs, buffer, expected, focus, latch = result[:5]
             buffer, motor_feedback, motor_trace = GraphPump.act(
@@ -2462,16 +2503,20 @@ class Attends:
             nap_tree = grammar[2][0] if nap is not None else None
             rounds, inputs, grammar, slots, buffer, stream_carry, next_live = rollover(
                 rounds, inputs, grammar, slots, buffer, stream_carry)
-            if tracing or automatic:
+            if tracing or automatic or compact:
                 segment = loop_state[-1][0] if stream_carry is not None else torch.zeros_like(tree)
                 finish = (stream_carry[1] > loop_state[-1][1] if stream_carry is not None else
                           rounds.closed | (turn + 1 >= budget))
-                if automatic:
+                if compact or automatic:
                     hard = None
                     if stream_carry is not None and stream_plan.document_end is not None:
                         hard = document_reset(stream_plan.document_end, stream_carry[0],
                                               stream_carry[0] != segment)
-                    archive = advance_bank(archive, finish, hard, closing_field, active=active)
+                    if compact:
+                        forest = inputs.state.forest.finish(finish & active, hard)
+                        inputs = inputs._replace(state=inputs.state._replace(forest=forest))
+                    if automatic:
+                        archive = advance_bank(archive, finish, hard, closing_field, active=active)
             if tracing:
                 empty = torch.zeros_like(bodily)
                 if not automatic and s.recall_bank is not None and stm is not None:
@@ -2592,6 +2637,9 @@ class Attends:
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_memory, archive, audit, final_viterbi_carry, final_stream_carry = loop_out
         if automatic:
             ledger.bank = tuple(t.detach() for t in archive)
+        if compact:
+            ledger.forest = self._look_inputs.state.forest.detached()
+            ledger.forest.check()
         if tracing:
             ledger.consume(audit, local_costs, control.TREE_OPERATORS,
                            net.critic.names if local_costs else ())
@@ -3609,8 +3657,8 @@ class Attends:
                               & (rem_carry[0] < rem_carry[REM_VALID].shape[1])
                               & (rem_carry[-1] < self.model.memories_per_sentence))
             ready = dict(
-                activate=inputs.state.has_focus() if inputs.state.focus_bank is not None else rooted,
-                recall=(inputs.state.unpack_point(inputs.state.points_at()[:, 0])[0].ne(0).any(1) if inputs.state.focus_bank is not None else rooted)
+                activate=inputs.state.has_focus() if inputs.state.temporal_enabled else rooted,
+                recall=(inputs.state.unpack_point(inputs.state.points_at()[:, 0])[0].ne(0).any(1) if inputs.state.temporal_enabled else rooted)
                        & getattr(s, 'ltm_has_entries', False),
                 remember=torch.zeros_like(rooted),
                 forget=torch.zeros_like(rooted),
@@ -4027,7 +4075,7 @@ class Attends:
                                   inputs.current.transpose(0, 1).unsqueeze(2),
                                   None if inputs.observed is None else inputs.observed.transpose(0, 1),
                                   seats, None, (carry.expected.detach(), modality, *attachment, carry.region,
-                                                carry.sensed, motor, s.event_codes),
+                                                carry.sensed, motor, s.event_codes, inputs.state.pending_basic),
                                   sent_idx, modality)
         evidence = ascent[0].evidence[:, :len(active)]
         if s.attention_network.viterbi_credit:

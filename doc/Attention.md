@@ -203,7 +203,7 @@ At the choice boundary, `CognitiveState.for_attention()` clears the base rows of
 
 ## `act`
 
-[MotorDescent](../bin/MotorDescent.py) uses the emitted point directly.
+[MotorCortex](../bin/MotorCortex.py) uses the emitted point directly.
 World and motor requests occupy separate readings of one graph descent.
 The symbolic inverse uses the same
 contraction coefficients as the forward grammar and retains a witness

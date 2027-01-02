@@ -1,5 +1,37 @@
 # Short-Term Memory
 
+## Compact comparison
+
+Select `BASICMODEL_STM=compact` or set `architecture.stmMode` to `compact`.
+The environment takes precedence. The default remains `paired` during
+verification. See the [implementation inventory](../specs/CompactSTM-inventory.md)
+and [measurements](../specs/CompactSTM-results.md).
+
+[Forest](../bin/CompactSTM.py) stores eight bounded phrases per lane. Each
+prefix occurrence has an idea, an order, two evidence poles, an argument
+role, a span and an optional generation link. The role identifies a parent
+prefix offset and its left or right argument. A linked occurrence ends the
+local walk. Each contraction takes a new generation. A physical position
+has no learned meaning. The current sentence can still use its parser. A
+later descent uses frozen occurrences after the parser has been reused.
+
+The reader scores negative squared idea distance (omitting the common
+cue norm), plus `1/(1+age)` on each clock and a unit bonus for the last
+completed root. Ties favor the newer generation, then the earlier prefix
+position. Scores select an occurrence. Its unscaled point projects into
+the live graph and its evidence determines polarity. Stored UCS stays
+outside the phrase. System 1 acquires the first valid sensory point of
+an atomic turn and pins the completed root through the following turn.
+A full protected forest or excess prefix raises an error at the scan
+boundary. Checkpoint resume requires a compatible in-flight layout.
+
+Set operations project two occurrence roots into the same percept basis.
+Their lattice result replaces the conceptual reading on the next active
+ascent, preserving the actual sensory events for reconstruction. This
+shares the ordinary order-zero learning sample. Reprojection preserves
+occurrence evidence but cannot reconstruct every old graph coordinate
+after a change in weights.
+
 ## Paired temporal state
 
 The [paired ring](plans/2026-12-29-temporal-cognitive-state-stm.md) belongs to
