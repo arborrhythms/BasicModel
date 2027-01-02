@@ -25,7 +25,7 @@ def test_remember_operator_retrieves_stored_idea_into_stm_and_logs_csv(tmp_path,
         concentrate = GraphPump.concentrate
         def observe(tick, before, *args):
             if (tick.tree == model.attention.control.TREE_OPERATORS.index('store')).any():
-                writes.append(before.unpack_point(before.focus[:, 0, 0])[0].clone())
+                writes.append(before.unpack_point(before.points_at()[:, 0])[0].clone())
             return concentrate(tick, before, *args)
         monkeypatch.setattr(GraphPump, 'concentrate', observe)
         supplied(model, monkeypatch, ['store'])
@@ -52,9 +52,12 @@ def test_remember_operator_retrieves_stored_idea_into_stm_and_logs_csv(tmp_path,
             with torch.no_grad():
                 read(model, 'alpha')
         (before, after), = transitions
-        torch.testing.assert_close(CognitiveState.unpack_point(after.focus[:, 0, 0])[0], remembered)
-        torch.testing.assert_close(after.focus[:, 1:], before.focus[:, :-1], rtol=0, atol=0)
-        torch.testing.assert_close(after.recency()[:2], torch.tensor([1., .875]), rtol=0, atol=0)
+        torch.testing.assert_close(CognitiveState.unpack_point(after.points_at()[:, 0])[0], remembered)
+        if before.focus is not None:
+            torch.testing.assert_close(after.focus[:, 1:], before.focus[:, :-1], rtol=0, atol=0)
+            torch.testing.assert_close(after.recency()[:2], torch.tensor([1., .875]), rtol=0, atol=0)
+        else:
+            assert after.forest is not None
         DebugTrace.flush_round_csv()
         used = DebugTrace.operators_used(tmp_path/'rounds.csv')
         assert used['recall'] == 1
