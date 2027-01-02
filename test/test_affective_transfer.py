@@ -415,15 +415,16 @@ def test_store_recall_emits_word_after_dropping_stimulus_reward(tmp_path, monkey
         model.End()
 
 
-def test_conceptualize_static_corpus_has_balanced_foils_and_valence(tmp_path):
+@pytest.mark.parametrize('count', [24, 352])
+def test_conceptualize_static_corpus_has_balanced_foils_and_valence(tmp_path, count):
     import json
     import Assessment
 
-    paths = Assessment.emit_stage_xml('s1_conceptualize', tmp_path, count=24)
+    paths = Assessment.emit_stage_xml('s1_conceptualize', tmp_path, count=count)
     seen = {}
     for split in ('train', 'test'):
         episodes = read_conversations(paths[split])
-        assert len(episodes) > 0
+        assert len(episodes) == count
         matches = [ep for ep in episodes if ep[-1]['valence'] == 1.0]
         foils = [ep for ep in episodes if ep[-1]['valence'] == -1.0]
         assert len(matches) == len(foils)
