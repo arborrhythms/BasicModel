@@ -160,3 +160,36 @@ class Ledger:
                     counts[outcome] = counts.get(outcome, 0)+1
                     table[key] = counts
                 self.tables[kind] = table
+
+    def prepare(self, data, split, sources):
+        texts = getattr(data, split+'_input')
+        def row(i):
+            if i < 0:
+                return None
+            x = json.dumps([texts[i], data.xml_scenes[split][i]])
+            u = -data.xml_valence[split][i] if data.xml_observed[split][i] else None
+            return x, u, data.text_answers[split][i], data.source_addresses[split][i]['document']
+        self.inputs = [[row(i) for i in lane] for lane in sources]
+
+    def consume(self, receipt, train, names):
+        from contextlib import nullcontext
+        actions, features = receipt
+        features = features.detach().cpu() if features is not None else None
+        with open(self.trace, 'a') if self.trace else nullcontext() as self.file:
+            for t, batch in enumerate(actions.detach().cpu().tolist()):
+                rows = []
+                for b, data in enumerate(batch):
+                    live, segment, key, action, finish, tree, pushes = map(int, data[:7])
+                    if not live:
+                        continue
+                    x, u, target, doc = self.inputs[b][segment]
+                    if self.lanes.get(b, {}).get('doc', doc) != doc:
+                        self.lanes.pop(b)
+                    extra = dict(tree=names[tree] if 0 <= tree < len(names) else None,
+                                 push=pushes, legacy=data[7:14], memory=data[14:])
+                    f = features[t, b].clone() if features is not None else None
+                    rows.append((b, x, u, target, key, action, f, finish, extra))
+                if rows:
+                    self.tick(rows, train)
+                    for b, *_ in rows:
+                        self.lanes[b]['doc'] = self.inputs[b][int(batch[b][1])][3]

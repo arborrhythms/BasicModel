@@ -49,3 +49,62 @@ def test_clocks_resume_and_assignment():
     book.reset([True])
     turn(0, 'B', 0)
     assert events[-1]['previous'] is None and len(book.targets)==1
+
+
+def test_shadow_exam(tmp_path, monkeypatch):
+    from test_item18_expect import lesson
+    import json
+    model = lesson(tmp_path, monkeypatch, 'look done act activate',
+                   {'attentionBudget': 10, 'fourCortices': True, 'sceneShape': '32 32 1'})
+    try:
+        model.eval()
+        trial = [dict(text='', scene=[[2,7,0,224]], valence=1.), dict(text='a')]
+        with torch.no_grad():
+            model.conversation(trial)  # materialize lazy codebooks
+        with torch.no_grad(), torch.random.fork_rng():
+            baseline = model.conversation(trial)
+            rng = torch.random.get_rng_state()
+            weights = {k:t.clone() for k,t in model.named_parameters()}
+        trace = tmp_path/'trace'
+        model.valuation = Ledger('shadow', trace=trace)
+        with torch.no_grad():
+            assert model.conversation(trial) == baseline
+        assert torch.equal(torch.random.get_rng_state(), rng)
+        assert all(torch.equal(v,weights[k]) for k,v in model.named_parameters())
+        records = [json.loads(line) for line in trace.read_text().splitlines()]
+        assert [e['w'] for e in records if e['event']=='intake'] == [1,2]
+        assert model.valuation.history == dict(U=[], I=[])
+    finally:
+        model.End()
+
+
+@pytest.mark.parametrize('mode', ['shadow', 'blend'])
+def test_packed_training(tmp_path, monkeypatch, mode):
+    from test_decoupled_school import xml_dataset
+    from test_compiled_word_chunk import _tiny_canonical_model
+    import xml.etree.ElementTree as ET
+    import json
+    path = tmp_path/'train.xml'
+    data = xml_dataset(path, [('a','b')])
+    root = ET.parse(path)
+    first, second = root.findall('.//turn')
+    first.remove(first.find("target"))
+    second.set('valence','1')
+    root.write(path)
+    data.loadXML(path)
+    model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, data=data,
+        architecture_overrides={'attentionBudget': 20, 'fourCortices': True, 'perceptDelay': True},
+        training_overrides={'sentencesPerBrick': 2})
+    try:
+        trace = tmp_path/'trace'
+        model.valuation = Ledger(mode, trace=trace)
+        model.valuation.history['U'] = [-1., 1.]*32
+        model.runEpoch(optimizer=model.getOptimizer(), batchSize=1, max_batches=1)
+        events = [json.loads(line) for line in trace.read_text().splitlines()]
+        assert [e['w'] for e in events if e['event']=='intake'] == [1,2]
+        u, = [e for e in events if e['event']=='U']
+        assert u['assigned'] == -.5 and u['unassigned'] == 0.
+        assert len(model.valuation.history['U']) == 65
+        assert not model.valuation.targets
+    finally:
+        model.End()

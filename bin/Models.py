@@ -3781,6 +3781,8 @@ class BaseModel(Mereology, nn.Module):
             from CorpusCheckpoint import collect
             bundle['training_state']['corpus_runtime'] = collect(self)
         from GrammarCheckpoint import catalog
+        if getattr(self, 'valuation', None) and self.valuation.enabled:
+            bundle['valuation'] = self.valuation.save()
         bundle['grammar_catalog'] = catalog(self)
         bundle = stamp_checkpoint_schema(bundle)
         self.environment.write_checkpoint(bundle, path)
@@ -5154,6 +5156,8 @@ class BaseModel(Mereology, nn.Module):
         if not resume_training:
             training_state = {}
             optimizer_state = None
+        if getattr(self, 'valuation', None) and 'valuation' in saved:
+            self.valuation.load(saved['valuation'], resume_training)
         self._pending_optimizer_state = optimizer_state
         self.environment.restore_training(training_state)
         saved_manifest = training_state.get("data_manifest")
@@ -7579,6 +7583,11 @@ class BasicModel(BaseModel):
                         values = [{k: v for k, v in turn.items() if k in ('text', 'scene')} for turn in turns]
                         if rehearsal is not None:
                             rehearsal.begin()
+                        if self.valuation.enabled:
+                            import json
+                            self.valuation.inputs = [[(json.dumps([t.get('text',''), t.get('scene')]),
+                                -t['valence'] if t.get('observed', 'valence' in t) else None,
+                                None, 0)] for t in turns]
                         self._turn_valence = torch.tensor([[turn.get('valence', 0.)] for turn in turns])
                         try:
                             reading = self.understand(self.inputSpace.prepInput(values),
@@ -16987,6 +16996,8 @@ class BasicModel(BaseModel):
             self._clear_recall_history()
         if not hard_eos:
             return
+        if getattr(self, 'valuation', None) and self.valuation.enabled:
+            self.valuation.reset(hard_eos)
         trace = getattr(getattr(self, '_inverse_session', None), 'conditioning', None)
         if trace is not None:
             trace.reset(hard_eos)
@@ -17861,6 +17872,8 @@ class BasicModel(BaseModel):
                             packet.prepare_next = prepare_next
                     valences = getattr(self.inputSpace.data, 'xml_valence', {}).get(split)
                     if valences is not None:
+                        if self.valuation.enabled:
+                            self.valuation.prepare(self.inputSpace.data, split, batch_sources)
                         self._turn_valence = inputTensor.new_tensor([
                             [valences[row] if row >= 0 else 0. for row in lane]
                             + [0.] * (plan.max_packed - len(lane)) for lane in batch_sources],
@@ -18286,6 +18299,10 @@ class BasicModel(BaseModel):
         # Summit issues perception and motor commands alongside grammar.
         self.property_space = bool(TheXMLConfig.get("architecture.propertySpace", default=False))
         from Expectation import unit as _unit
+        from Valuation import Ledger
+        self.valuation = Ledger(TheXMLConfig.get('architecture.valuationMode', default='baseline'),
+                                TheXMLConfig.get('architecture.storagePolicy', default='assisted'),
+                                TheXMLConfig.get('architecture.valuationTrace', default=''))
         self.surprise_remember_threshold = _unit(
             TheXMLConfig.get("architecture.surpriseRememberThreshold", default=1.0),
             "surpriseRememberThreshold",
