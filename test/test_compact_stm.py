@@ -245,3 +245,60 @@ def test_temporary_storage_never_materializes_a_graph_per_phrase():
         assert valid.all()
         assert polarize(live, f.read(key)[1]).shape == live.shape
         assert f.detached().points.shape[:2] == (b, 8)
+
+
+@pytest.mark.parametrize('mode', ['full', 'compressed'])
+def test_two_input_attention_and_delayed_projection(tmp_path, monkeypatch, mode):
+    from test_item18_expect import lesson
+    monkeypatch.setenv('BASICMODEL_STM', 'compact')
+    monkeypatch.setenv('BASICMODEL_ATTENTION_GRAPH', mode)
+    model = lesson(tmp_path, monkeypatch, 'look done act activate recall',
+                   {'fourCortices': True, 'attentionHeads': 2, 'dualClock': True,
+                    'perceptDelay': True, 'attentionBudget': 8})
+    try:
+        model.eval()
+        attention = model.attention
+        net = attention.network
+        dim = net.downward.dim
+        def forbidden(*a, **kw):
+            raise AssertionError('compact attention called the paired contact reader')
+        monkeypatch.setattr(net.downward, 'read', forbidden)
+        graph = torch.rand(2, net.cortex.rows, 2)
+        stm = Forest.empty(graph, dim, heads=2)
+        live = torch.ones(2, dtype=torch.bool)
+        index = torch.zeros(2, dtype=torch.long)
+        point = torch.rand(2, dim+1)
+        written = stm.write(point, torch.eye(2), live, index)
+        written = written.tick(live, stm.heads, index).finish(live)
+        permuted = Forest(*(v.flip(1) if i < 4 else v for i, v in enumerate(written)))
+        cortex = graph if mode == 'full' else net.cortex.compress(graph)
+        with torch.no_grad():
+            heads, orders, bank = attention(cortex, written)
+            assert heads.shape == (2, 2, dim) and orders.shape == (2, 2)
+            assert ((orders >= 0) & (orders <= net.downward.orders-1)).all()
+            assert bank.scores.shape == (2, len(net.critic.names)-1)
+            assert bank.idle.shape == (2, 3)
+            other_heads, other_orders, other = attention(cortex, permuted)
+            assert all(torch.equal(a, b) for a, b in (
+                (heads, other_heads), (orders, other_orders), (bank.scores, other.scores),
+                (bank.value[0], other.value[0])))
+            empty = attention(cortex, stm)[2]
+            assert not torch.equal(bank.encoded, empty.encoded)
+            assert not torch.equal(bank.value[0], empty.value[0])
+            monkeypatch.setattr(net, 'stm_control', 'no-stm')
+            blocked = attention(cortex, written)[2]
+            assert torch.equal(blocked.value[0], empty.value[0])
+            monkeypatch.setattr(net, 'stm_control', 'natural')
+            seen = []
+            def check(module, args, result):
+                field, memory = args
+                assert isinstance(memory, Forest)
+                assert field.shape[1:] == ((net.cortex.rows, 2) if mode == 'full' else (net.cortex.width,))
+                assert len(result) == 3
+                seen.append(memory.previous().any().item())
+            hook = attention.register_forward_hook(check)
+            model.conversation([dict(text='bat'), dict(text='bag')])
+            hook.remove()
+            assert any(seen) and not seen[0]
+    finally:
+        model.End()

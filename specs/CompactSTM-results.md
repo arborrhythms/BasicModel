@@ -1,5 +1,23 @@
 # Compact STM verification
 
+## Two-input attention follow-up
+
+The [compact attention interface](../doc/Attention.md#compact-attention)
+matched sequential ticks exactly on the two-brick CPU scan with learning
+audit. Both graph input modes passed the interface, slot permutation and
+blocked-memory checks.
+
+With full graph input, the CPU `previous_word` diagnostic trained on 48
+trials (144 sentences, B=48, automatic storage, dual clocks). The frozen
+checkpoint scored **16/96** and collapsed. The operator counts were 1,296
+`activate` and 144 `idle`. The previous root reaches attention in the live
+test, but this run does not establish learned one-back use. It also does
+not isolate the effect of compression.
+
+## Original compact STM baseline
+
+The following measurements describe `d6e7c7620` before the attention change.
+
 Branch `codex/compact-stm` starts at `2009dff17d`. Use
 `BASICMODEL_STM=compact` for these runs. The paired ring remains the
 default during evaluation. See the [inventory](CompactSTM-inventory.md)

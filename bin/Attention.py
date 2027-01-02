@@ -491,6 +491,10 @@ class Attention(nn.Module):
         self.syntax = nn.ModuleDict()
         self.network = None
 
+    def forward(self, cortex, STM):
+        """Compact attention. Grammar legality and sampling follow this read."""
+        return self.network.attend(cortex, STM)
+
     def build_router(self, symbols, grammar, size):
         from Language import LanguageLayer, TheXMLConfig, _assert_retired_chart_knobs_absent
         _assert_retired_chart_knobs_absent()
@@ -616,7 +620,7 @@ class Attention(nn.Module):
             cognitive = owner.bind_links.spread(cognitive)
         cognitive = (walk.model.mtm.summit_coactivate(cognitive) if tree is None
                      else tree.ascend(cognitive))
-        if not self.network.cortex.incremental:
+        if cognitive.forest is not None or not self.network.cortex.incremental:
             return cognitive, None
         fields = self.network.cortex.ascend(*cognitive.conceptual_fields(), routes=routes,
             beta=walk.model.expectation_beta, alpha=float(getattr(walk.model, 'attention_alpha', 0.0)))
@@ -633,6 +637,17 @@ class Attention(nn.Module):
             cognitive, fields = ac
         net = self.network
         summit = getattr(net, 'cortex', None)
+        if summit is not None and inputs.state.forest is not None:
+            field = net.graph_input(*cognitive.conceptual_fields(), beta=walk.model.expectation_beta,
+                                    alpha=float(getattr(walk.model, 'attention_alpha', 0.0)))
+            cortex = summit.compress(field) if net.attention_graph == 'compressed' else field
+            heads, orders, operation = self(cortex, inputs.state.forest)
+            source = field.flatten(1)
+            session = getattr(walk.model, '_inverse_session', None)
+            if (net.training and session is not None and session.active
+                    and getattr(session, '_td', None) is not None and not torch.compiler.is_compiling()):
+                session._td.cortex_source['latest'] = source
+            return operation.encoded, operation, (source, heads, orders), operation.encoded
         highlight = ()
         # The pump has already read its active percept window. Only the
         # separate look network consumes the padded percept projection.

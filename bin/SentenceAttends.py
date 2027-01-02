@@ -2341,7 +2341,12 @@ class Attends:
                     pool_carry = effects.pool
             if getattr(s.attention_network, 'downward', None) is not None:
                 net = s.attention_network
-                command = GraphPump.highlight(command, scheduled[-1],
+                # The receiving graph projects the chosen points once. The
+                # same request also drives the next world-attention delay.
+                projection = scheduled[-1]
+                if compact and net.cortex is not None:
+                    projection = net.downward.project_heads(*scheduled[-4], self._downward_basis)
+                command = GraphPump.highlight(command, projection,
                                               net.encoding._geometry, issuing, mtm_tree=mtm_tree,
                                               heads=scheduled[-2] if net.cortex is not None else None)
             compiled = effects.state if parallel else None
@@ -2465,7 +2470,7 @@ class Attends:
             if world_attention:
                 request = carry.request
                 if s.attention_network.downward is not None:
-                    focus_request = scheduled[-1].detach()
+                    focus_request = projection.detach()
                     if focus_request.ndim == 4:
                         focus_request = focus_request.amax(1)
                     request = torch.where(issuing[:, None, None], focus_request, 0.)
@@ -3728,7 +3733,13 @@ class Attends:
             if summit is not None:
                 if net.critic.forest and held_stack is not None and done_open is not None:
                     done_open = done_open & (held_stack[ParseFrontier.DEPTH] <= 1)
-                attention = net.decide(encoded, None, None, *prepared)
+                if inputs.state.forest is not None:
+                    attention = prepared
+                    source, heads, orders = highlight
+                    selected = (heads, orders)
+                    highlight = (source, net.downward.encode(heads, orders), None)
+                else:
+                    attention = net.decide(encoded, None, None, *prepared)
             elif critic:
                 from Proprioception import control_phase
                 # The pump acquires a concept directly. The legacy unit
@@ -3816,9 +3827,10 @@ class Attends:
             # Preserve stable menu addresses for replay. The grammar cannot
             # request either sensory intake or motor pressure.
             # Select from the very same emitted points used for perception.
-            points = highlight[-2].view(len(hidden), net.downward.heads, -1)
-            idea, level = inputs.state.unpack_point(points)
-            selected = (idea * 2. - 1., level * max(1, net.downward.orders - 1))
+            if inputs.state.forest is None:
+                points = highlight[-2].view(len(hidden), net.downward.heads, -1)
+                idea, level = inputs.state.unpack_point(points)
+                selected = (idea * 2. - 1., level * max(1, net.downward.orders - 1))
             drive = selected[0].abs().amax((1, 2)) * has_motor_room * s.has_act
             if len(options['pipeline']) == 3:
                 options['pipeline'] += (False, None)

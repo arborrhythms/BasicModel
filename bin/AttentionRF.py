@@ -260,6 +260,19 @@ class Cortex(nn.Module):
         record = torch.cat((poles, address[..., None], strength[..., None]), -1)
         return torch.where(strength[..., None] > 0, record, 0.).flatten(1)
 
+    def compress(self, field):
+        """Graph-only alternative to delivering the entire settled field.
+
+        Preserve the learned port offsets used by local credit. The compact
+        attention reader owns the remaining context ports after this boundary.
+        """
+        mass = field.sum(-1)
+        canopy = self.select(field, mass[:, -self.canopy:], self.rows - self.canopy)
+        salient = self.select(field, mass + field.amin(-1), 0)
+        learned = self.read.project(field.flatten(1))
+        learned = learned / learned.abs().amax(1, keepdim=True).clamp_min(.001)
+        return torch.cat((canopy, salient, learned, field.new_zeros(len(field), 40)), 1)
+
     def prepare_routes(self):
         """Resolve the frozen port layout before any order needs its values.
 
