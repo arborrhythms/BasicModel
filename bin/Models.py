@@ -7596,6 +7596,7 @@ class BasicModel(BaseModel):
                         finally:
                             self.__dict__.pop('_turn_valence', None)
                             self.valuation.replaying = False
+                            self.valuation.inputs = []
                             if rehearsal is not None:
                                 rehearsal.end()
                         if rehearsal is not None:
@@ -17909,6 +17910,8 @@ class BasicModel(BaseModel):
                                 producer.publish(next_cursor, brick, accepted)
                         raise
                     finally:
+                        if self.valuation.enabled:
+                            self.valuation.inputs = []
                         self.__dict__.pop('_turn_valence', None)
                         if opening_pool is not None:
                             packet.prepare_next = None
@@ -18302,6 +18305,7 @@ class BasicModel(BaseModel):
         self.property_space = bool(TheXMLConfig.get("architecture.propertySpace", default=False))
         from Expectation import unit as _unit
         from Valuation import Ledger
+        self.dual_clock = bool(TheXMLConfig.get('architecture.dualClock', default=False))
         self.valuation = Ledger(TheXMLConfig.get('architecture.valuationMode', default='baseline'),
                                 TheXMLConfig.get('architecture.storagePolicy', default='assisted'),
                                 TheXMLConfig.get('architecture.valuationTrace', default=''))

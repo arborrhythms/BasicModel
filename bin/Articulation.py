@@ -544,3 +544,23 @@ def packed_temporal(model, bank, live, own, scope, plan, lexical):
             current, previous, ids, active, (*pull, basic.capacity))._replace(widths=widths)
         projections.append(item)
     return PackedTemporal(tuple(projections), lexical, lives, frames, priors)
+
+
+class WorldDelay(NamedTuple):
+    """Prior percept field per world step. Only the segment selector moves."""
+    rows: torch.Tensor
+    samples: torch.Tensor
+
+    @classmethod
+    def freeze(cls, priors):
+        # Compact once outside the pump. Never filter by the current sign.
+        rows = priors.detach().ne(0).any((0, 1, 3)).nonzero().flatten()
+        return cls(rows, priors.detach().index_select(2, rows))
+
+    def at(self, segment):
+        if segment is None:
+            sample = self.samples[:, 0]
+        else:
+            lanes = torch.arange(len(segment), device=segment.device)
+            sample = self.samples[lanes, segment]
+        return self.rows, sample.transpose(0, 1)
