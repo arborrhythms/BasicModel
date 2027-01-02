@@ -145,18 +145,18 @@ def test_bank_capacity_content_and_isolation():
     bank = open_bank(None,a,2)
     def step(bank, p, request, surprise):
         return exchange(bank,p,torch.tensor([1.,-1.]),request,surprise,yes,yes,2)
-    bank, _, hit, _, code, src = step(bank, a, yes, yes)
+    bank, _, hit, _, code, src, evicted = step(bank, a, yes, yes)
     assert not hit.any() and code.tolist()==[1,1]
-    bank, _, hit, _, code, src = step(bank, b, yes, yes)
+    bank, _, hit, _, code, src, evicted = step(bank, b, yes, yes)
     assert not hit.any() and code.tolist()==[0,0]
     bank = advance_bank(bank, yes, None)
     bank = advance_bank(step(bank,b,no,yes)[0],yes,None)
-    bank, read, hit, poles, code, src = step(bank, a, yes, yes)
+    bank, read, hit, poles, code, src, evicted = step(bank, a, yes, yes)
     assert hit.all() and torch.equal(read,a) and src.tolist()==[1,1]
     assert poles.tolist()==[1.,-1.] and code.tolist()==[-4,-4]
     bank = advance_bank(bank, yes, torch.tensor([False,True]))
-    assert step(bank,a,yes,no)[-1].tolist()==[2,-1]
-    assert step(open_bank(None,a,1),a,yes,no)[-1].tolist()==[-1,-1]
+    assert step(bank,a,yes,no)[-2].tolist()==[2,-1]
+    assert step(open_bank(None,a,1),a,yes,no)[-2].tolist()==[-1,-1]
 
 
 def test_training_trace_is_read_only(tmp_path, monkeypatch):
@@ -218,3 +218,95 @@ def test_prequential_scoring_and_replay():
     book.replaying=True
     book.consume((torch.ones(1,1,16),None), True, ())
     assert book.history['I']==snapshot
+
+
+@pytest.mark.parametrize('packed', [False, True])
+def test_graph_delays(tmp_path, monkeypatch, packed):
+    """Inspect the actual Order 0 columns and the previous mental state."""
+    from test_decoupled_school import xml_dataset
+    from test_compiled_word_chunk import _tiny_canonical_model
+    import xml.etree.ElementTree as ET
+    import GraphPump
+    path = tmp_path/'turns.xml'
+    data = xml_dataset(path, [('a','b')])
+    root = ET.parse(path)
+    first, second = root.findall('.//turn')
+    first.remove(first.find('target'))
+    root.write(path)
+    data.loadXML(path)
+    model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, data=data,
+        language_overrides={'rulesAvailable':'look done act activate'},
+        architecture_overrides={'attentionBudget':20,'fourCortices':True,'perceptDelay':True,'dualClock':True},
+        training_overrides={'sentencesPerBrick':2})
+    try:
+        assert model.dual_clock
+        assert not {'store', 'recall'}.intersection(model.attention.control.enabled_tree_operators())
+        owner = model._concept_owner()
+        inputs, mental, next_state = [], [], []
+        original = owner.delayed_percepts
+        def observe(values, rows, **kwargs):
+            result, columns = original(values,rows,**kwargs)
+            if kwargs.get('sensed') is not None:
+                prior = result[len(values):,0,0].detach()
+                snapshot = prior.new_zeros(owner.basic_percepts.capacity,2)
+                snapshot.index_copy_(0,columns[len(values):]-len(snapshot),prior)
+                inputs.append(snapshot)
+            return result, columns
+        monkeypatch.setattr(owner,'delayed_percepts',observe)
+        upward, shift = GraphPump.cognize, GraphPump.advance
+        def read(model,tick):
+            mental.append(tick.previous.clone())
+            return upward(model,tick)
+        def advance(*args):
+            result = shift(*args)
+            next_state.append(result[0].observed.transpose(0,1).clone())
+            return result
+        monkeypatch.setattr(GraphPump,'cognize',read)
+        monkeypatch.setattr(GraphPump,'advance',advance)
+        if packed:
+            model.runEpoch(optimizer=model.getOptimizer(), batchSize=1, max_batches=1)
+        else:
+            model.eval()
+            model.conversation([dict(text='a'),dict(text='b')])
+        assert len(inputs)==len(mental)==len(next_state)
+        split = next(i for i,row in enumerate(inputs) if row.any())
+        assert split and len(inputs)>split+1
+        assert all(torch.equal(row,inputs[split]) for row in inputs[split:])
+        assert all(torch.equal(mental[i],next_state[i-1]) for i in range(1,len(inputs)) if i!=split)
+    finally:
+        model.End()
+
+
+def test_two_clock_residency():
+    from Valuation import open_bank, exchange, advance_bank
+    a, b = torch.eye(2), torch.eye(2).flip(0)
+    yes = torch.ones(2, dtype=torch.bool)
+    no = ~yes
+    def step(bank, p, read, write):
+        return exchange(bank,p,torch.tensor([1.,-1.]),read,write,yes,yes,1)
+    bank = open_bank(None,a,2)
+    for p in [a,b]:
+        bank = advance_bank(step(bank,p,no,yes)[0],yes,None)
+    bank, _, _, _, _, source, evicted = step(bank,b,yes,no)
+    assert source.tolist()==[2,2] and not evicted.any()
+    bank, read, hit, _, _, source, evicted = step(bank,a,yes,no)
+    assert hit.all() and torch.equal(read,a)
+    assert source.tolist()==[1,1] and evicted.tolist()==[2,2]
+    assert bank[3].sum(1).tolist()==[1,1]
+
+
+def test_world_delay_resets_and_stationarity():
+    from Articulation import WorldDelay
+    prior = torch.zeros(2,3,6,2)
+    prior[0,1,3,0] = 1
+    prior[1,1,2,0] = 1
+    prior[0,2,5,0] = 1
+    view = WorldDelay.freeze(prior)
+    prior.zero_()
+    a = view.at(torch.tensor([1,1]))
+    for i in range(11):
+        rows, v = view.at(torch.tensor([1,2]))
+        assert torch.equal(v[:,0],a[1][:,0])
+        assert not v[:,1].any()
+    rows, v = view.at(torch.tensor([2,2]))
+    assert rows[v[:,0,0].bool()].tolist() == [5]

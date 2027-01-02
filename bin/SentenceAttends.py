@@ -863,6 +863,7 @@ class Attends:
         self.completed_sentences = None
         self._packed_temporal = None
         self._ucs_frames = None
+        self._world_delay = None
         self._stream_active_hist = None
         self._stream_seg_hist = None
         self._forget = forget
@@ -1464,6 +1465,7 @@ class Attends:
         s.recall_bank = memory = None
         ledger = getattr(self.model, 'valuation', None)
         automatic = ledger is not None and ledger.storage == 'automatic' and 'recall' in enabled_tree
+        s.automatic_recall = automatic
         if automatic:
             s.ltm_has_entries = True
         elif 'recall' in enabled_tree or (getattr(control, 'soft_open_alpha', 0.0) > 0.0 and self.model.training):
@@ -1747,6 +1749,8 @@ class Attends:
         archive = None
         if automatic:
             from Valuation import open_bank, exchange, advance_bank
+            working = self.model.symbolSpace.ltm_store
+            resident_limit = max(1, len(working._occupied_names()[3]))
             archive = open_bank(ledger.bank, inputs.state.points_at()[:, 0],
                                 min(self.model.ltm.capacity, max(1, self.model.attention_budget)))
         tracing = ledger is not None and ledger.enabled and bool(ledger.inputs)
@@ -1755,7 +1759,7 @@ class Attends:
             raise ValueError("parallel WFF attribution is unsupported in valuation experiments")
         audit = None
         if tracing:
-            audit = (inputs.current.new_zeros(budget, B_init, 16, dtype=torch.float32),
+            audit = (inputs.current.new_zeros(budget, B_init, 22, dtype=torch.float32),
                      inputs.current.new_zeros(budget, B_init, net.critic.inputs,
                                               dtype=torch.float32) if local_costs else None)
         initial = (rounds, inputs, (walk.accepted, walk.descended, walk.values), grammar, receipts,
@@ -1896,7 +1900,7 @@ class Attends:
                 bodily = torch.where(active, bodily, 0.)
             poles = ucs(bodily)
             recalled_cost = torch.zeros_like(bodily)
-            remembered = reason = source_event = recalled_cost
+            remembered = reason = source_event = evicted = recalled_cost
             if s.recall_bank is not None:
                 candidate, recall_row = inputs.state.prepare_recall(s.recall_bank, memory[:2], with_row=True)
             if incoming.seats is not None and (valences is not None or s.recall_bank is not None):
@@ -1920,7 +1924,12 @@ class Attends:
                 match = (s.bank.span == inputs.where[:, None]).all(-1)
                 match = match & (s.bank.token == place[:, None]) & (place >= 0)[:, None]
                 place = torch.where(match.any(1), match.long().argmax(1), -1)
-            inputs, ascent = self._pump_up(state, incoming, inputs, carry, grammar[2][0], cur_live,
+            # Keep the pump-local sensory cache separate from the delayed
+            # external columns. Inversion must use exactly the same evidence.
+            sensed = carry.sensed
+            if self._world_delay is not None:
+                sensed = self._world_delay.at(None if stream_carry is None else stream_carry[0])
+            inputs, ascent = self._pump_up(state, incoming, inputs, carry._replace(sensed=sensed), grammar[2][0], cur_live,
                 None if stream_carry is None else stream_carry[0], active,
                 (carry.seed, place), motor=None if motor_read is None else
                 (buffer.painted, motor_read))
@@ -2183,13 +2192,13 @@ class Attends:
                     surprise = surprise_remember_gate(ascent[5].values.detach().amax(2),
                                                       carry.expected, 0., active & (step > 0))
                     root = ParseFrontier.at(stm)
-                    closed = ParseFrontier.closed(stm, root=root, **open_cues(control))
+                    admissible = ParseFrontier.closed(stm, root=root, **open_cues(control))
                     if getattr(control, '_typed_orders', False):
-                        closed = closed & admissible_clause(ParseFrontier.clause(stm, root=root),
+                        admissible = admissible & admissible_clause(ParseFrontier.clause(stm, root=root),
                                                             stm[ParseFrontier.BLOCK_ENDS])
-                    archive, retrieved, recalled, remembered, reason, source_event = exchange(
+                    archive, retrieved, recalled, remembered, reason, source_event, evicted = exchange(
                         archive, retrieved, bodily, reading_ltm, surprise, cognition.storable(s.native_roles),
-                        (root < 0) | closed, archive[2].size(1) if self.model.memories_per_sentence else 0)
+                        (root < 0) | admissible, resident_limit)
                     failures = failures + (reading_ltm & ~recalled).long()
                 surprise_threshold = float(getattr(self.model, 'surprise_remember_threshold', 1.0))
                 need_remember = (rem_carry is not None and (
@@ -2286,7 +2295,7 @@ class Attends:
             slots = (word_at, closed + closing.long(), failed_ops)
             command = GraphPump.Descent(self, inputs, committed_inputs, previous_stm, buffer,
                                         issuing, tree, enabled_tree, ascent[5], held=ascent[8] if len(ascent) > 8 else (),
-                                        sensed=carry.sensed, located=first, motor=motor_intent)
+                                        sensed=sensed, located=first, motor=motor_intent)
             if parallel:
                 swapped = (rule >= 0) & state.chooser._pair_rewrite_rules[rule.clamp_min(0)]
                 grammar = WffRound.refresh(grammar)
@@ -2441,6 +2450,7 @@ class Attends:
             canvas = buffer.painted
             if tracing:
                 point = inputs.state.points_at()[:, 0, :-1].detach().float()
+                completed_by_action = rounds.closed
                 key = point.abs().argmax(1)
                 if canvas is not None:
                     key = key + point.size(1)*canvas[-1]
@@ -2458,10 +2468,19 @@ class Attends:
                                               stream_carry[0] != segment)
                     archive = advance_bank(archive, finish, hard)
                 empty = torch.zeros_like(bodily)
-                values = (active, segment, key, torch.where(legal.any(1), chosen, -1) if local_costs else tree, finish, tree, pushing,
+                if not automatic and s.recall_bank is not None and stm is not None:
+                    source_event = torch.where(recalled, recall_row + 1, -reading_ltm.long())
+                if not automatic and stm is not None and need_remember:
+                    reason = torch.where(remembering, torch.where(chose_by_chooser, 2, 3),
+                                         -(chose_by_chooser | forced_remember).long())
+                taken = torch.where(legal.any(1), chosen, -1) if local_costs else tree
+                values = (active, segment, key, taken, finish, tree, pushing,
                           bodily, recalled_cost, relief, failures, empty + immediate if local_costs else empty,
                           order_cost if local_costs and order_cost is not None else empty,
-                          mental if local_costs and mental is not None else empty, reason, source_event)
+                          mental if local_costs and mental is not None else empty, reason, source_event,
+                          evicted, finish & ~completed_by_action, canvas[-1] if canvas is not None else empty,
+                          stm[ParseFrontier.DEPTH] if stm is not None else empty,
+                          cost if local_costs else empty, remembered)
                 audit = (_write_receipt(turn, audit[0], torch.stack([v.float() for v in values], 1)),
                          _write_receipt(turn, audit[1], features.detach()) if local_costs else None)
             if nap is not None:
@@ -2568,7 +2587,8 @@ class Attends:
         if automatic:
             ledger.bank = tuple(t.detach() for t in archive)
         if tracing:
-            ledger.consume(audit, local_costs, control.TREE_OPERATORS)
+            ledger.consume(audit, local_costs, control.TREE_OPERATORS,
+                           net.critic.names if local_costs else ())
         if frontier is not None:
             grammar = with_tree(grammar, frontier.dense(grammar[2][0]))
             # A discarded brick still owes clause credit, but neither
@@ -3251,6 +3271,7 @@ class Attends:
         word_slots = torch.arange(W, device=own.device)[None]
         self._packed_temporal = None
         self._ucs_frames = None
+        self._world_delay = None
         raw_stream_plan = getattr(model, '_active_stream_plan', None)
         if (has_act and model.answers_text
                 and model.outputSpace.motor_network is not None and raw_stream_plan is None
@@ -3275,8 +3296,9 @@ class Attends:
                     occ_word_scope, stream_plan, self.articulation)
                 if self._packed_temporal is not None:
                     self.articulation = self._packed_temporal.at(init_sent)
-            if (model._sentence_training and getattr(model, '_turn_valence', None) is not None
-                    and owner.percept_delay and owner.proprioceptive_rows
+            if ((getattr(model, 'dual_clock', False) or
+                 (model._sentence_training and getattr(model, '_turn_valence', None) is not None
+                  and owner.proprioceptive_rows)) and owner.percept_delay
                     and owner._percept_delay_previous is not None):
                 if self._packed_temporal is not None:
                     self._ucs_frames = self._packed_temporal.frames, self._packed_temporal.priors
@@ -3289,6 +3311,13 @@ class Attends:
             occ_word_scope = None
             cur_own = own
             stream_window = None
+        if getattr(model, 'dual_clock', False):
+            from Articulation import WorldDelay
+            if not owner.percept_delay or owner._percept_delay_previous is None:
+                raise ValueError('dualClock requires perceptDelay')
+            prior = (self._ucs_frames[1] if self._ucs_frames is not None else
+                     owner._percept_delay_previous.transpose(0, 1)[:, None])
+            self._world_delay = WorldDelay.freeze(prior)
         self._walk_state = SimpleNamespace(
             owner=owner, bank=bank, concepts=concepts, W=W, live=live, supplied_order=self._supplied_order(state),
             full_live=live if stream_plan is not None else None,
@@ -3913,7 +3942,7 @@ class Attends:
             # Leaving it static specializes the product to the first brick.
             if projected is not None and projected[0].size(0) >= 2:
                 torch._dynamo.maybe_mark_dynamic(projected[0], 0)
-                if len(projected) > 5:
+                if len(projected) > 5 and torch.is_tensor(projected[5]):
                     torch._dynamo.maybe_mark_dynamic(projected[5], 0)
                 # The packed state also holds the variable-length occurrence
                 # mask. Isolate the fixed delay view from its changing stride.

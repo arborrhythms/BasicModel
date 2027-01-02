@@ -123,6 +123,7 @@ class Ledger:
                            z=z, For=benefit, Against=cost, net=net, assigned=assigned,
                            unassigned=net-assigned, shares=[v*rate for v in changes]))
             samples[source].append(x)
+            return z
 
         def resolve(record, outcome):
             kind, table, path, witnesses, frame = record
@@ -130,7 +131,9 @@ class Ledger:
             changes = bits(p)
             self.emit(dict(frame, event='forecast', kind=kind, target=outcome,
                            probabilities=p, bits=changes, missing=not p))
-            score('I', math.fsum(changes) if p else None, frame, witnesses, changes)
+            i = score('I', math.fsum(changes) if p else None, frame, witnesses, changes)
+            benefit, cost, net = value(frame['external'], i)
+            self.emit(dict(frame, event='encounter', internal=i, For=benefit, Against=cost, net=net))
             updates.append((kind, outcome, set(path)))
 
         for b, observation, u, target, key, action, features, finish, extra in rows:
@@ -149,7 +152,8 @@ class Ledger:
                                destination=lane.get('last_id')))
                 if 'pending' in lane:
                     resolve(lane.pop('pending'), observation)
-                score('U', u, frame, [lane.get('last')], [u] if u is not None else [])
+                frame['external'] = score('U', u, frame, [lane.pop('last', None)], [u] if u is not None else [])
+                lane.pop('last_id', None)
             lane['k'] += 1
             witness = (action, features) if features is not None and action >= 0 else None
             lane['path'].append(key)
@@ -205,7 +209,7 @@ class Ledger:
             return x, u, data.text_answers[split][i], data.source_addresses[split][i]['document']
         self.inputs = [[row(i) for i in lane] for lane in sources]
 
-    def consume(self, receipt, train, names):
+    def consume(self, receipt, train, names, actions_menu=()):
         from contextlib import nullcontext
         actions, features = receipt
         features = features.detach().cpu() if features is not None else None
@@ -222,7 +226,10 @@ class Ledger:
                     if self.lanes.get(b, {}).get('doc', doc) != doc:
                         self.lanes.pop(b)
                     extra = dict(tree=names[tree] if 0 <= tree < len(names) else None,
-                                 push=pushes, legacy=data[7:14], memory=data[14:])
+                                 operator=actions_menu[action] if 0 <= action < len(actions_menu) else None,
+                                 push=pushes, legacy=data[7:14], memory=data[14:16],
+                                 evicted=int(data[16]), timeout=bool(data[17]), strokes=int(data[18]),
+                                 depth=int(data[19]), recorded_cost=data[20], remembered=data[21])
                     f = features[t, b].clone() if features is not None else None
                     rows.append((b, x, u, target, key, action, f, finish, extra))
                 if rows:
@@ -244,7 +251,7 @@ def open_bank(bank, point, capacity):
     return tuple(map(resize, bank))
 
 
-def exchange(bank, point, bodily, requested, surprise, storable, closed, allowed):
+def exchange(bank, point, bodily, requested, surprise, storable, closed, resident_limit):
     points, affect, stamps, resident, completed = bank
     available = (stamps > 0) & (stamps <= completed[:, None]) & ~resident
     distance = (points.float()-point[:, None].float()).square().sum(-1)
@@ -253,17 +260,24 @@ def exchange(bank, point, bodily, requested, surprise, storable, closed, allowed
     hit = requested & available.any(1)
     source = torch.where(hit, stamps[rows, index], -requested.long())
     slots = torch.arange(stamps.size(1), device=point.device)
+    # Equal initial weights. Evict the first resident on a capacity tie,
+    # matching memory_candidates. Eviction only vacates a working seat.
+    full = resident.long().sum(1) >= resident_limit
+    victim = resident.long().argmax(1)
+    drop = hit & full
+    evicted = torch.where(drop, stamps[rows, victim], 0)
+    resident = resident & ~(drop[:, None] & (victim[:, None] == slots))
     resident = resident | (hit[:, None] & (index[:, None] == slots))
     count = (stamps > 0).long().sum(1)
     already = (stamps > completed[:, None]).any(1)
-    full = (count >= stamps.size(1)) | (count >= allowed)
+    full = count >= stamps.size(1)
     reason = torch.where(already, 0, torch.where(~surprise, -1, torch.where(~storable, -2,
                          torch.where(~closed, -3, torch.where(full, -4, 1)))))
     write = (reason[:, None] == 1) & (count[:, None] == slots)
     updated = (torch.where(write[:, :, None], point.detach()[:, None], points),
                torch.where(write, bodily[:, None], affect),
                torch.where(write, completed[:, None]+1, stamps), resident, completed)
-    return updated, points[rows, index], hit, torch.where(hit, affect[rows, index], 0.), reason, source
+    return updated, points[rows, index], hit, torch.where(hit, affect[rows, index], 0.), reason, source, evicted
 
 
 def advance_bank(bank, finish, hard):

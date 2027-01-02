@@ -15812,6 +15812,15 @@ class ConceptualSpace(Space):
                     pair_cur.index_put_((rows,), torch.maximum(pair_cur.index_select(0, rows), pair_found))
         if present_only:
             return (pair_values, inputs) if pair_values is not None else (values, inputs)
+        if isinstance(sensed, tuple):
+            # The preceding observation can contain rows entirely absent
+            # from this one. Preserve their own addresses across both paths.
+            prior_rows, prior = sensed
+            before = prior.to(values)[:, :, None].expand(-1, B, E, 2)
+            if pair_values is not None:
+                before = before[..., :1].expand_as(before)
+            return (torch.cat((pair_values if pair_values is not None else values, before)),
+                    torch.cat((rows, capacity + prior_rows)))
         out_inputs = (torch.cat((rows, capacity + rows)) if torch.is_tensor(inputs)
                       else [*inputs, *(capacity + int(row) for row in inputs)])
         if pair_values is not None:
@@ -16848,7 +16857,7 @@ class ConceptualSpace(Space):
             if self.percept_delay:
                 values, inputs = self.delayed_percepts(
                     values, inputs, publish=publish, keep=keep, present_only=present_only,
-                    pair_values=filtered)
+                    pair_values=filtered, sensed=sensed if isinstance(sensed, tuple) else None)
             else:
                 values = filtered
             if own:

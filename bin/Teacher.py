@@ -243,7 +243,7 @@ class Teacher:
     def school(config, output=None, *, student_type='default', stages=None,
                epochs=6, batch_size=48, seed=None, count=32, corpus=None,
                resume=True, probe_later=False, patience=0, max_passes=12,
-               storage='assisted', valuation='baseline', trace=False):
+               storage='assisted', valuation='baseline', trace=False, dual_clock=False):
         """External XML/checkpoint orchestration; the student owns all execution."""
         from xml.etree import ElementTree as ET
         from Assessment import generate_corpus, qualify_suites, stage_operators, rehearse_xml
@@ -270,6 +270,7 @@ class Teacher:
         # Soft opening admits even undeclared tree actions during training.
         # Use the same stage menu for learning and checkpoint qualification.
         threshold = '1.0' if storage == 'explicit' else '0.0'
+        setting('architecture/dualClock', str(dual_clock).lower())
         if trace:
             setting('architecture/valuationTrace', directory.resolve()/'events.jsonl')
         # Keep a single recipe across stages so the optimizer and student persist.
@@ -308,6 +309,7 @@ class Teacher:
                     prior_recipe = ET.parse(cfg)
                     if (prior_recipe.findtext('architecture/softOpenOperators') != '0' or
                             prior_recipe.findtext('architecture/surpriseRememberThreshold') != threshold or
+                            prior_recipe.findtext('architecture/dualClock', 'false') != str(dual_clock).lower() or
                             prior_recipe.findtext('architecture/storagePolicy','assisted') != storage or
                             prior_recipe.findtext('architecture/valuationMode','baseline') != valuation or
                             set(prior_recipe.findtext('SymbolSpace/language/rulesAvailable', '').split())
@@ -2537,6 +2539,7 @@ def main(argv=None):
     parser.add_argument('--storage', choices=('explicit','assisted','automatic'), default='assisted')
     parser.add_argument('--valuation', choices=('baseline','shadow','ucs','it','blend'), default='baseline')
     parser.add_argument('--trace-events', action='store_true')
+    parser.add_argument('--dual-clock', action='store_true')
     parser.add_argument('--patience', type=int, default=2,
                         help='school passes without fewer training errors before stopping (0 uses fixed epochs)')
     parser.add_argument('--max-passes', type=int, default=12,
@@ -2554,7 +2557,7 @@ def main(argv=None):
             batch_size=args.batch_size, seed=args.seed, count=32 if args.count is None else args.count,
             corpus=args.corpus, probe_later=args.probe_later,
             patience=args.patience, max_passes=args.max_passes,
-            storage=args.storage, valuation=args.valuation, trace=args.trace_events)
+            storage=args.storage, valuation=args.valuation, trace=args.trace_events, dual_clock=args.dual_clock)
         print(json.dumps(report))
         if args.gate:
             print(f"Age gate: model age is {report['achieved_age']:.2f} years")

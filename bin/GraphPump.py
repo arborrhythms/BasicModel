@@ -583,7 +583,8 @@ def concentrate(tick, before, syntax, node, pushing, leaf, refreshing, tau, reca
         built = torch.zeros_like(active)
     primary = torch.where(recalled[:, None], retrieved, primary)
     points = torch.cat((primary[:, None], points[:, 1:]), 1)
-    if net.cortex is not None and (s.recall_bank is not None or reader.model.attention.control.composition_enabled):
+    if net.cortex is not None and (s.recall_bank is not None or getattr(s, 'automatic_recall', False)
+                                   or reader.model.attention.control.composition_enabled):
         idea, level = before.unpack_point(primary[:, None])
         projected = net.downward.project_heads(idea.float(), level.clamp(0, net.downward.orders-1),
                                                 reader._downward_basis).squeeze(1)
@@ -826,7 +827,8 @@ def manifest(tick):
     owner = s.owner
     names = reader.model.attention.control.TREE_OPERATORS
     rows = s.bank.row_ids
-    known = Salience.past(owner, down[..., 0], held=None if sensed is None else (rows, sensed))
+    delayed = sensed if isinstance(sensed, tuple) else (rows, sensed)
+    known = Salience.past(owner, down[..., 0], held=None if sensed is None else delayed)
     bottom = Salience.rows_asked_lanes(owner.order_zero, rows, down, charted=True,
                                        known=known).squeeze(2)
     if getattr(s.bank, "image_plan", None) is not None:
