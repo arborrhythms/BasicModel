@@ -108,3 +108,52 @@ def test_packed_training(tmp_path, monkeypatch, mode):
         assert not model.valuation.targets
     finally:
         model.End()
+
+
+def test_automatic_without_store(tmp_path, monkeypatch):
+    from test_item18_expect import lesson
+    from test_item14_tree_operators import supplied
+    from Assessment import stage_operators
+    import json
+    menu = stage_operators('s1_store_recall', 'automatic')
+    assert 'store' not in menu and 'recall' in menu
+    model = lesson(tmp_path, monkeypatch, ' '.join(menu),
+                   {'attentionBudget':10, 'fourCortices':True, 'sceneShape':'32 32 1'})
+    try:
+        trace = tmp_path/'trace'
+        model.valuation = Ledger(storage='automatic', trace=trace)
+        model.eval()
+        a = dict(text='', scene=[[2,7,0,224]], valence=1.)
+        with monkeypatch.context() as patch, torch.no_grad():
+            supplied(model, patch, ['activate','recall']*6)
+            model.conversation([a,a])
+        records = [json.loads(line) for line in trace.read_text().splitlines()]
+        memory = [(e['w'],*e['memory']) for e in records if e['event']=='action']
+        assert sum(w==1 and code==1 for w,code,src in memory)==1
+        assert not any(w==1 and src>0 for w,code,src in memory)
+        assert any(w==2 and src==1 for w,code,src in memory)
+        assert model.valuation.bank is None
+    finally:
+        model.End()
+
+
+def test_bank_capacity_content_and_isolation():
+    from Valuation import open_bank, exchange, advance_bank
+    a, b = torch.eye(2), torch.eye(2).flip(0)
+    yes = torch.ones(2, dtype=torch.bool)
+    no = ~yes
+    bank = open_bank(None,a,2)
+    def step(bank, p, request, surprise):
+        return exchange(bank,p,torch.tensor([1.,-1.]),request,surprise,yes,yes,2)
+    bank, _, hit, _, code, src = step(bank, a, yes, yes)
+    assert not hit.any() and code.tolist()==[1,1]
+    bank, _, hit, _, code, src = step(bank, b, yes, yes)
+    assert not hit.any() and code.tolist()==[0,0]
+    bank = advance_bank(bank, yes, None)
+    bank = advance_bank(step(bank,b,no,yes)[0],yes,None)
+    bank, read, hit, poles, code, src = step(bank, a, yes, yes)
+    assert hit.all() and torch.equal(read,a) and src.tolist()==[1,1]
+    assert poles.tolist()==[1.,-1.] and code.tolist()==[-4,-4]
+    bank = advance_bank(bank, yes, torch.tensor([False,True]))
+    assert step(bank,a,yes,no)[-1].tolist()==[2,-1]
+    assert step(open_bank(None,a,1),a,yes,no)[-1].tolist()==[-1,-1]

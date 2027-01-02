@@ -1462,7 +1462,11 @@ class Attends:
         geometry = getattr(s.owner.similarity_codebook, 'mereology', None)
         s.native_roles = geometry is not None and geometry.meaning_pairs > 0
         s.recall_bank = memory = None
-        if 'recall' in enabled_tree or (getattr(control, 'soft_open_alpha', 0.0) > 0.0 and self.model.training):
+        ledger = getattr(self.model, 'valuation', None)
+        automatic = ledger is not None and ledger.storage == 'automatic' and 'recall' in enabled_tree
+        if automatic:
+            s.ltm_has_entries = True
+        elif 'recall' in enabled_tree or (getattr(control, 'soft_open_alpha', 0.0) > 0.0 and self.model.training):
             from MemoryCache import stage_recall
             ltm = self.model.ltm
             cache = s.owner.mtm.idea_cache
@@ -1740,7 +1744,11 @@ class Attends:
         receipts = tree_map(lambda t: t.new_zeros((budget, *t.shape)), report)
         if frontier is not None:
             grammar = with_tree(grammar, frontier.compact(grammar[2][0]))
-        ledger = getattr(self.model, 'valuation', None)
+        archive = None
+        if automatic:
+            from Valuation import open_bank, exchange, advance_bank
+            archive = open_bank(ledger.bank, inputs.state.points_at()[:, 0],
+                                min(self.model.ltm.capacity, max(1, self.model.attention_budget)))
         tracing = ledger is not None and ledger.enabled and bool(ledger.inputs)
         audit = None
         if tracing:
@@ -1750,7 +1758,7 @@ class Attends:
         initial = (rounds, inputs, (walk.accepted, walk.descended, walk.values), grammar, receipts,
                    None if s.forecasts is None else inputs.memory.new_zeros(
                        len(self.present), len(s.forecasts.inventory_rows()), 2),
-                   slots, buffer, pool_carry, rem_carry, memory, audit, viterbi_carry, stream_carry)
+                   slots, buffer, pool_carry, rem_carry, memory, archive, audit, viterbi_carry, stream_carry)
 
         if fixed_schedule:
             # Some configurations have optional columns or fixed layout integers. Only
@@ -1859,7 +1867,7 @@ class Attends:
         routes = cortex.prepare_routes() if cortex is not None and cortex.incremental else None
 
         def _body_step(loop_state, *, write_if=None, has_stroke=True, first=None, observation=None):
-            scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry, memory, audit, viterbi_carry, stream_carry = loop_state
+            scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer, pool_carry, rem_carry, memory, archive, audit, viterbi_carry, stream_carry = loop_state
             cur_live = (
                 current_live(stream_carry[0])
                 if stream_carry is not None else s.live
@@ -1885,6 +1893,7 @@ class Attends:
                 bodily = torch.where(active, bodily, 0.)
             poles = ucs(bodily)
             recalled_cost = torch.zeros_like(bodily)
+            remembered = reason = source_event = recalled_cost
             if s.recall_bank is not None:
                 candidate, recall_row = inputs.state.prepare_recall(s.recall_bank, memory[:2], with_row=True)
             if incoming.seats is not None and (valences is not None or s.recall_bank is not None):
@@ -2165,6 +2174,20 @@ class Attends:
                     recalled_cost, spent = recall_cost(recall_trace, recall_row, recalled, memory[2])
                     memory = (*residency, spent)
                     failures = failures + (reading_ltm & ~recalled).long()
+                if automatic:
+                    from SensoryField import surprise_remember_gate
+                    reading_ltm = (tree == names.index('recall')) & active
+                    surprise = surprise_remember_gate(ascent[5].values.detach().amax(2),
+                                                      carry.expected, 0., active & (step > 0))
+                    root = ParseFrontier.at(stm)
+                    closed = ParseFrontier.closed(stm, root=root, **open_cues(control))
+                    if getattr(control, '_typed_orders', False):
+                        closed = closed & admissible_clause(ParseFrontier.clause(stm, root=root),
+                                                            stm[ParseFrontier.BLOCK_ENDS])
+                    archive, retrieved, recalled, remembered, reason, source_event = exchange(
+                        archive, retrieved, bodily, reading_ltm, surprise, cognition.storable(s.native_roles),
+                        (root < 0) | closed, archive[2].size(1) if self.model.memories_per_sentence else 0)
+                    failures = failures + (reading_ltm & ~recalled).long()
                 surprise_threshold = float(getattr(self.model, 'surprise_remember_threshold', 1.0))
                 need_remember = (rem_carry is not None and (
                     ('store' in enabled_tree and (active_trees is None or names.index('store') in active_trees))
@@ -2411,6 +2434,9 @@ class Attends:
                     torch.where(inverse_flags[0, rule].bool(), node, -1), inverse_flags[1, rule])
                 viterbi_carry = viterbi_carry._replace(chain=chain)
             canvas = buffer.painted
+            if tracing:
+                point = inputs.state.points_at()[:, 0, :-1].detach().float()
+                key = point.abs().argmax(1)
             nap_tree = grammar[2][0] if nap is not None else None
             rounds, inputs, grammar, slots, buffer, stream_carry, next_live = rollover(
                 rounds, inputs, grammar, slots, buffer, stream_carry)
@@ -2418,13 +2444,17 @@ class Attends:
                 segment = loop_state[-1][0] if stream_carry is not None else torch.zeros_like(tree)
                 finish = (stream_carry[1] > loop_state[-1][1] if stream_carry is not None else
                           rounds.closed | (turn + 1 >= budget))
-                point = inputs.state.points_at()[:, 0].detach().float()
-                key = point.abs().argmax(1)
+                if automatic:
+                    hard = None
+                    if stream_carry is not None and stream_plan.document_end is not None:
+                        hard = document_reset(stream_plan.document_end, stream_carry[0],
+                                              stream_carry[0] != segment)
+                    archive = advance_bank(archive, finish, hard)
                 empty = torch.zeros_like(bodily)
                 values = (active, segment, key, chosen if local_costs else tree, finish, tree, pushing,
                           bodily, recalled_cost, relief, failures, empty + immediate if local_costs else empty,
                           order_cost if local_costs and order_cost is not None else empty,
-                          mental if local_costs and mental is not None else empty, empty, empty)
+                          mental if local_costs and mental is not None else empty, reason, source_event)
                 audit = (_write_receipt(turn, audit[0], torch.stack([v.float() for v in values], 1)),
                          _write_receipt(turn, audit[1], features.detach()) if local_costs else None)
             if nap is not None:
@@ -2458,14 +2488,14 @@ class Attends:
                               cur_live if next_live is None else next_live,
                               None if stream_carry is None else stream_carry[-1],
                               idea=command.idea, latch=latch, pending=pending, errors=errors)
-            if rounds.seats is not None and s.recall_bank is not None:
-                recalled_poles = ucs(-recalled_cost)
+            if rounds.seats is not None and (s.recall_bank is not None or automatic):
+                recalled_poles = ucs(remembered if automatic else -recalled_cost)
                 if stream_carry is not None:
                     recalled_poles = torch.where(reset[:, None], 0., recalled_poles)
                 rounds = rounds._replace(seats=with_ucs(rounds.seats, recalled_poles))
             scheduled = (rounds, outgoing)
             return (scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts,
-                    prediction, slots, buffer, pool_carry, rem_carry, memory, audit, viterbi_carry, stream_carry)
+                    prediction, slots, buffer, pool_carry, rem_carry, memory, archive, audit, viterbi_carry, stream_carry)
 
         if fixed_schedule:
             result = _carries_with_grad(pack(initial)) if capturing else pack(initial)
@@ -2527,7 +2557,9 @@ class Attends:
                 if not (self.present & ~scheduled[0].closed).any():
                     break
                 loop_out = _body_step(loop_out, has_stroke=s.has_act, first=located if tick == 0 else None)
-        scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_memory, audit, final_viterbi_carry, final_stream_carry = loop_out
+        scheduled, self._look_inputs, reading, grammar, receipts, prediction, final_slots, buffer, final_pool_carry, final_rem_carry, final_memory, archive, audit, final_viterbi_carry, final_stream_carry = loop_out
+        if automatic:
+            ledger.bank = tuple(t.detach() for t in archive)
         if tracing:
             ledger.consume(audit, local_costs, control.TREE_OPERATORS)
         if frontier is not None:
