@@ -182,17 +182,17 @@ would require a behavioral comparison across those levels.
 
 #### 2.1.2 `.where`, `.when`, and `.state` — Space, Time, and Possibility
 
-Place and time use sine–cosine pairs scaled into $[0,1]$. The modal coordinate records the interaction between world-highlight $I$ and attention-highlight $O$ via $s(I, O) = (z(I, O),\ e_{\text{mind}})$ ([§3.1.1](#modal-state-equation), [stateEquation.md](stateEquation.md)), mapped onto $[0,1]^2$ as $\big(z,\ \tfrac{1 + e_{\text{mind}}}{2}\big)$. The wire counts below describe how the five dimensions are encoded.
+Place and time use sine–cosine pairs scaled into $[0,1]$. The modal coordinate keeps the two sides of an encounter separate: an observed pair, the world-highlight $I = (I^+, I^-)$, and an attention pair, the attention-highlight $O = (O^+, O^-)$. Each pair holds independent evidence for and against, in $[0,1]$. The experienced evidence $z(I, O)$ and the errors are derived from these four values, not stored in the band ([§3.1.1](#modal-state-equation)). The wire counts below describe how the five dimensions are encoded.
 
 | Band | Wires | Meaning |
 | --- | ---: | --- |
 | `.where` | 24 | Start and end of a region. Each endpoint uses four wires on each of three axes $(x,y,z)$. |
 | `.when` | 4 | The onset of the occurrence. |
-| `.state` | 2 | Realized encounter $z(I, O)$ and shifted Mind Error $\tfrac{1 + e_{\text{mind}}}{2}$, stamped when the occurrence is read. |
+| `.state` | 4 | In order: observed for $I^+$, observed against $I^-$, attention sought $O^+$, attention avoided $O^-$. Restamping attention replaces only the last two. |
 
 #### 2.1.3 Muxed Percepts and Common Sense
 
-A coordinate wire of value $c$ occupies two lanes $(c,1-c)$. For example, a state $(s^+,s^-)$ occupies four entries $(s^+,1-s^+,s^-,1-s^-)$. The two state values are independent. Concatenating the bands gives
+A coordinate wire of value $c$ occupies two lanes $(c,1-c)$. For example, the observed pair $(I^+,I^-)$ occupies four entries $(I^+,1-I^+,I^-,1-I^-)$, and the attention pair occupies the next four. The four state values are independent. Concatenating the bands gives
 
 $$
 \mathbf{z} = \Big[\,
@@ -203,7 +203,7 @@ $$
 \,\Big].
 $$
 
-The place and time bands contribute $2(24+4)=56$ entries, or $60$ with state. A missing occurrence has no active wires. The indexed sensory bank retains occurrence addresses, spans and timing so that an attended selection can be materialized by value in **Sensory Cortex**. Its default capacity is 64 occurrences per lane. A seat is a presentation of a percept at a particular place and time. Repeated instances can share a content code while keeping distinct addresses.
+The place and time bands contribute $2(24+4)=56$ entries, or $2(24+4+4)=64$ with state. A missing occurrence has no active wires. The indexed sensory bank retains occurrence addresses, spans and timing so that an attended selection can be materialized by value in **Sensory Cortex**. Its default capacity is 64 occurrences per lane. A seat is a presentation of a percept at a particular place and time. Repeated instances can share a content code while keeping distinct addresses.
 
 Order zero is an **event space**. The shared mux supplies a **common sense** across modalities by binding the evidence for a particular event. Reconstruction first returns to the muxed coordinates and then reads out the corresponding content, location and time together. A pooled attention score alone cannot reconstruct where a particular instance occurred. Above this sensorimotor boundary, concepts remain **opaque**: breaking opacity (separating `.what`, `.where` and `.when`) is permitted only where it is the exact inverse of creating that opacity—muxing at perceptual entry and demuxing at the bottom perceptual and effector reconstruction boundary.
 
@@ -368,13 +368,13 @@ On both poles together, the open request $(1,1)$ means openness to either polari
 
 <a id="modal-state-equation"></a>
 
-**Modal state equation (`.state`).** Rather than storing raw attention $O$ or bare $OI$ alone — which conflate fulfilled, frustrated, unsought, and absent encounters — `.state` records the pair
+**Modal state equation (`.state`).** Raw attention $O$ or bare $OI$ alone would conflate fulfilled, frustrated, unsought, and absent encounters. `.state` therefore stores both sources, $(I^+, I^-, O^+, O^-) \in [0, 1]^4$ ([§2.1.2](#where-when-and-state)). For each pole, the modal state is derived from them as
 
 $$
 s(I, O) = \big(z(I, O),\; e_{\text{mind}}(I, O)\big),
 $$
 
-encoded onto the two `.state` wires as $\big(z,\ \tfrac{1 + e_{\text{mind}}}{2}\big) \in [0, 1]^2$. For any $\alpha_{\text{world}} > 0$, this map is bijective with $(I, O)$ and preserves our own known will $(O, \alpha_{\text{mind}})$ and world openness $\alpha_{\text{world}}$:
+and is not itself written to the `.state` wires. For any $\alpha_{\text{world}} > 0$, the map from $(I, O)$ to $s$ is invertible and preserves our own known will $(O, \alpha_{\text{mind}})$ and world openness $\alpha_{\text{world}}$:
 
 $$
 O = z - e_{\text{mind}},
@@ -665,7 +665,7 @@ With parallel expression evaluation, constructing a well-formed formula (WFF) an
 
 ### 5.1 Spaces of the Basic Model
 
-![Unified sensorimotor ascent and general top-down descent across the central sulcus share one graph at Summit](diagrams/vector_spaces.svg)
+![PerceptualSpace, with its Sensory and Motor Cortices, grounds ConceptualSpace, SymbolSpace and Summit. Ascent and descent share one graph.](diagrams/vector_spaces.svg)
 
 ### 5.2 Ramified Orders of Concepts
 
