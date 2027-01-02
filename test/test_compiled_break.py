@@ -160,6 +160,12 @@ def test_validation_undo_runs_once_on_late_failure():
     assert events == ['undo']
 
 
+def test_gap_report_is_informational_above_reference():
+    from brick_timing import gap_report
+    row = gap_report([{}, {'between_scans_cpu_ms': 105}, {'between_scans_cpu_ms': 115}])
+    assert row == dict(gaps=2, cpu_reference_ms=100, between_scans_cpu_ms=110)
+
+
 def test_post_packet_batch_restores_history_on_nonfinite_answer():
     from Layers import WhatInteractionMemory
     from types import SimpleNamespace

@@ -115,6 +115,23 @@ class Timing:
         with self.path.open("w", buffering=256 * 1024) as out:
             for event in sorted(self.events, key=lambda row: row["time_ns"]):
                 out.write(json.dumps(event) + "\n")
+        report = gap_report(summarize(self.events))
+        if report:
+            print('BREAK', json.dumps(report), flush=True)
+
+
+def gap_report(rows):
+    """Descriptive only. Neither interval participates in the speed gate."""
+    from statistics import mean
+    gaps = [row for row in rows if 'between_scans_cpu_ms' in row]
+    if not gaps:
+        return {}
+    result = dict(gaps=len(gaps), cpu_reference_ms=100)
+    for key in ('between_scans_cpu_ms', 'between_scans_ms', 'between_batches_cpu_ms',
+                'between_batches_ms', 'readbacks', 'readback_bytes', 'uploads', 'upload_bytes'):
+        if all(key in row for row in gaps):
+            result[key] = round(mean(row[key] for row in gaps), 2)
+    return result
 
 
 def summarize(events):

@@ -23104,5 +23104,79 @@ Means below are elapsed / main-thread CPU milliseconds over the three gaps.
 | 48 | 3 | 403 | 6,168,335 | 123 | 24,986,345 |
 
 Opening and post-commit account for 393.26 ms of the 744.54 ms of main-thread
-CPU time at 48 lanes. The narrow interval alone misses both. The compiled
-break and enforcement of the 100 ms budget remain future work.
+CPU time at 48 lanes. The narrow interval alone misses both.
+
+## Compiled brick break
+
+The comparison starts at `01b91a269` with paired STM. Use
+`make speed_gate SPEED_GATE_ARGS="--four-cortices --batch-size 48"` and
+repeat at 16 lanes. For the separate instrumented runs add
+`--bricks 4 --timing-debug output/break48.jsonl` and change the filename
+for the other batch size. `BASICMODEL_TRANSFER_SITES=1` adds transfer
+locations. It only takes effect with timing enabled.
+
+The `BREAK` record gives elapsed and main-thread CPU milliseconds averaged
+over three consecutive gaps. The 100 ms figure is an estimate for comparison.
+The speed gate still checks throughput, rebuilds and graphs independently.
+The transfer count covers ATen transfers seen on the main thread, including
+scalar reads. It excludes worker traffic and shared DLPack views. The meter
+now lets the location registry reuse the same fixed device grid as an
+uninstrumented run. This accounts for part of the reduction in measured
+upload bytes relative to Stage 3.
+
+### Throughput on ArborStudio.local
+
+Both standard runs used `mlx-native` with `[AMP] bf16 active on mps`.
+Each included nine measured bricks after warm-up. The 48-lane run passed.
+At 16 lanes the same 300 words/s gate rejected the measurement. These are
+single runs, so small changes from Stage 3 warrant repeat measurements.
+
+| Lanes | Stage 3 words/s | Stage 4 words/s | Words / seconds | MLX rebuilds | Program rebuilds | Graphs | Peak MLX MiB |
+| ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| 16 | 161.71 | 163.01 | 2,944 / 18.061 | 0 | 0 | 0 | 1,383.08 |
+| 48 | 318.90 | 322.77 | 8,859 / 27.447 | 0 | 0 | 0 | 4,079.32 |
+
+The four-brick traces ran at 148.65 and 300.76 words/s respectively.
+Values below are elapsed / main-thread CPU milliseconds. The full gap
+includes every column after it as well as the gap between batches.
+
+| Lanes | Between batches | Full scan gap | Opening | Record | Bind | Eval to commit | Commit | Post-commit |
+| ---: | --- | --- | --- | --- | --- | --- | --- | --- |
+| 16 | 17.42 / 13.63 | 792.04 / 530.24 | 280.37 / 180.11 | 136.41 / 115.19 | 13.12 / 11.60 | 121.78 / 75.63 | 78.61 / 45.35 | 144.33 / 88.73 |
+| 48 | 34.87 / 25.63 | 1,243.79 / 688.72 | 470.93 / 212.28 | 142.02 / 116.76 | 13.60 / 11.83 | 211.70 / 110.07 | 106.95 / 46.71 | 263.72 / 165.46 |
+
+| Lanes | Gap | Readbacks | Read bytes | Uploads | Upload bytes |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 1 | 30 | 8,319,708 | 145 | 5,646,763 |
+| 16 | 2 | 28 | 8,547,827 | 99 | 8,423,315 |
+| 16 | 3 | 25 | 1,426,103 | 65 | 3,989,230 |
+| 48 | 1 | 30 | 10,384,668 | 150 | 6,775,658 |
+| 48 | 2 | 29 | 11,037,379 | 101 | 8,978,085 |
+| 48 | 3 | 28 | 4,275,619 | 82 | 7,320,801 |
+
+The full 48-lane gap averaged 29 reads and 111 uploads, down from 394 and
+209 in the Stage 3 trace. At 16 lanes it averaged 27.67 reads and 103 uploads,
+down from 128.67 and 192.33. The one-read and one-upload goal remains open.
+The 16-lane trace showed a combined packet read in each gap. Separate reads
+included lexical candidates, the opening index and round logs. Uploads
+included the order-zero table, word and part codes, and reconstruction
+geometry. The narrow batch interval omits this work. The full CPU gap fell
+by 20.19 ms at 16 lanes and 55.82 ms at 48. Both remain above 100 ms.
+
+### Correctness
+
+The two-brick `scan-cpu` run with `--audit-learning` matched sequential
+ticks exactly. Direct MPS checks at 1, 16 and 48 lanes matched CPU spelling
+counts, lossless mixed-dtype slabs and sealed answer delivery. The MPS
+relation lookup matched CPU with duplicate parents and absent names.
+
+Under `BASICMODEL_DEVICE=cpu BASIC_AUTOLOAD=0 PYTHONPATH=bin:test`, 349 tests
+passed across the Stage 3 suite listed above plus `test_compiled_break`,
+`test_break_packet`, `test_brick_resets` and `test_continuous_brick`. A separate
+overlapping run of word concept, document link, meter, compiled break and two
+birth witness tests passed 249 tests. Do not add the counts together.
+
+One earlier run of `test_remember_executes_in_native_reference_scan` rejected
+a non-finite local proposal. The isolated rerun, the 349-test run and a
+comparison run on `01b91a269` passed. The cause remains unresolved. No
+tolerance or rejection condition changed.
