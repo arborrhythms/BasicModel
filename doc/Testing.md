@@ -22848,7 +22848,139 @@ Branch `claude/bias-alignment-and-opening-reads`, CPU fp32 on the local Mac. Not
 
 `test_identity_credit.py::test_bind_and_birth_config_in_training_brick` had run for over 20 minutes without a result when this was written. It is not marked slow.
 
-**Open for review.**
+## Product normalization on field orders
 
-- Looks through `bound_content` pass no `scales`, so the $\Pi$ bias of higher orders omits the previous gain and is too small.
-- `pi_product_normalization` is set on `ConceptualSpace`, while `Sigma.window` reads it from the $\Pi$ layer, where no assignment was found. Turning it on then changes the bias but not the normalization.
+Starting at `51f4022d6b`, the two issues above were reproduced in the
+field order code. The conceptual owner now binds the XML setting to every
+field Π before candidate allocation. A bound look saves the preceding Σ
+gain at each order. The additive comparison remains available by setting
+`architecture.piProductNormalization` to false.
+
+- [Bias and address tests](../test/test_bias_mass_addresses.py) exercise both modes.
+  A Π output near unity may carry very little log mass. The opening test
+  computes the expected reserve plus unused mass in log units.
+- [Product tests](../test/test_pi_product_normalization.py) cover empty
+  competitions, bf16 evidence, the inverse, and the flat capture receipt.
+  The saved aggregate reading is excluded from the learning sample.
+- Run `PYTHONPATH=bin .venv/bin/python test/check_pi_native.py` on Apple
+  silicon for a direct CPU, MPS and native MLX comparison. The native
+  [page kernel](../bin/ProductPage.py) uses eight successive maximum
+  reductions to exclude the strongest eight occurrences from the RMS
+  estimate. This limits neither the number of survivors nor their order.
+  Larger windows and general axes use the tensor implementation.
+- `BASICMODEL_PI_DIAGNOSTICS=1 make age_gate` reports entry-weighted
+  input positivity, active fraction, zero rate and the worst absolute
+  log-product residual across each frozen exam. Empty pages count in
+  those fractions. Training and stationary rehearsal have separate counts.
+
+### Sparsity audit
+
+| Mechanism | Disposition |
+| --- | --- |
+| Conceptual `_sparsity`, WholeSpace `l1Lambda` | Removed the unused module, XML option and sweep override. The old declaration alone did not demonstrate live shrinkage. |
+| Perceptual `SparsityRegLayer` | Retained on perceptual vectors. |
+| `SmoothingRegLayer` | Total variation between adjacent concepts. |
+| `SigmaConceptsFromPercepts.l1_lambda` | Connection weights. |
+| `basicFullL1` | Distance from the initial basic entries. |
+| `gateL1Lambda` | Lift and lower gates. |
+| `narrow_pool` shrink | Structural promotion and pruning of receptive edges. |
+| `SigmaPi4` mass caps | Limits on exponents and initial candidate weights. |
+
+### Verification
+
+The two-brick `test/check_ring_parity.py --engine scan-cpu --audit-learning`
+run matched sequential ticks exactly (B=2, 70 words, 16 sentences).
+A separate `--dynamic --parallel-wff --compare-drain` experiment had
+unequal admission prefixes. The first brick contained 33 sequential
+words and 10 replay words. A matched replay on the unmodified starting
+commit also diverged. This experiment does not establish parity across
+drain policies.
+
+On ArborStudio.local the bf16 probe agreed on support across CPU,
+MPS and MLX. The 128-entry competitions yielded 1.5625% active and
+98.4375% zero overall. At the 484-entry production width the probe
+included ties, a uniform background, both poles and an empty page.
+1.23967% were active and 98.76033% zero. The largest log-product
+residual was 4.77e-7. The inverse matched retained evidence within
+the existing 1e-5 tolerances.
+
+#### ArborStudio speed gate
+
+`[AMP] bf16 active on mps`, `mlx-native`, four cortices, batch 48.
+Layout capture recorded four fused Π instructions in each of the 20
+rehearsal and measurement layouts. All nine warm bricks had zero
+graphs, program rebuilds and MLX rebuilds. STEADY was 8,859 words
+in 28.066 seconds (315.65 words/s), with 4,079.26 MiB peak MLX memory.
+
+| Warm brick | B1 | B2 | B3 | B4 | B5 | B6 | B7 | B8 | B9 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Words/s | 327.94 | 306.62 | 321.51 | 325.74 | 309.00 | 321.16 | 312.83 | 308.55 | 308.23 |
+
+An earlier tensor implementation measured 304.49 words/s. Mean
+submission CPU time changed from 1.233 to 1.203 seconds per warm brick.
+Mean elapsed scan time per tick changed from 19.17 to 18.07 ms. These
+are separate runs with different instrumentation. The CPU submits groups
+of four ticks and calls asynchronous evaluation every 16 ticks. Host
+preparation of the next opening can overlap execution. CPU seconds
+overlap wall time and cannot be added to it.
+
+#### ArborStudio age gate
+
+Fresh `output/pi-age2` and `output/pi-lessons2` on ArborStudio.local,
+MPS bf16, mlx-native, batch 48. Achieved age **0.54**. Counts below
+separate optimizer presentations (including mixed earlier trials) from
+stationary answer rehearsal. Each pair is trials / sentences.
+
+| Exam | Training | Stationary | Exam | Correct | Qualified | Collapsed |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| 0.54 s1_activate | 96 / 380 | 144 / 570 | 48 / 189 | 48/48 (100%) | yes | no |
+| 0.58 s1_conceptualize | 192 / 572 | 576 / 1,716 | 48 / 96 | 8/48 (16.67%) | no | yes |
+| s1_activate retention | 0 / 0 | 0 / 0 | 48 / 189 | 16/48 (33.33%) | no | no |
+
+| Frozen suite | Pages | Positive input | Active | Zero | Max absolute log residual |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| s1_activate | 2,240 | 1.55967% | 0.78238% | 99.21762% | 1.967e-6 |
+| s1_conceptualize | 672 | 1.33893% | 0.64301% | 99.35699% | 1.729e-6 |
+| s1_activate retention | 2,240 | 1.19218% | 0.57105% | 99.42895% | 1.729e-6 |
+
+The mask eliminated roughly half the positive inputs on these exams.
+All three exercised `activate`, `done`, and `look`. The second checkpoint
+answered only the Ciao class correctly on the new exam and only cat on
+retention. The configured menu excludes the graph execution `conceptualize`
+while the examiner still requires it. Even without this discrepancy the
+accuracy, collapse and retention results would fail. No certification
+criteria changed.
+
+The requested seven-file CPU run passed 263 tests, including the two
+new wiring checks and the reduced-precision aggregate inverse.
+
+#### Device-local publication and the 100 ms CPU budget
+
+After the school run, added a device guard and publication counters
+and reduced the stationary rehearsal stopping statistic once per pass.
+Repeated the CPU suite and two-brick learning audit successfully. A
+separate four-brick trace used `make speed_gate SPEED_GATE_ARGS="--four-cortices --bricks 4 --timing-debug output/pi-bricks.jsonl"`.
+Steady throughput was 321.25 words/s with zero rebuilds or graphs.
+Each of the four publications copied 150 proposal tensors
+(13,784,992 bytes) from mps:0 to mps:0. Publication waits for the
+existing failure checks. Only summaries and validation results need
+host inspection at this boundary.
+
+| Phase | Mean elapsed ms | Main-thread CPU ms |
+| --- | ---: | ---: |
+| Opening | 391.88 | 114.78 |
+| Recurrent recording | 99.67 | 74.50 |
+| Binding | 10.16 | 8.45 |
+| Scan | 2,110.72 | 1,263.87 |
+| Evaluation end to commit | 158.63 | 64.92 |
+| Commit | 17.61 | 17.61 |
+| Commit end through synchronized brick end | 285.79 | 90.40 |
+
+Means cover warm bricks 1–3. Enqueueing publication itself took 0.11 ms
+of host time, included above. The GPU copy may finish later. The two
+warm-to-warm intervals from brick end to brick begin averaged 137.11 ms
+elapsed and 46.58 ms of main-thread CPU. From scan evaluation end to the
+next scan start the intervals averaged 1,110.13 ms elapsed and 415.66 ms
+of main-thread CPU. This includes MPS work outside MLX and benchmark
+bookkeeping. Neither interval measures GPU idle time. Target opening,
+recording and post-commit work before changing weight publication.
